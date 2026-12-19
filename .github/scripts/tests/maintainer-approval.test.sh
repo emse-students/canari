@@ -2,7 +2,7 @@
 # shellcheck disable=SC2016,SC2018,SC2019,SC2015,SC2209 # sed programs are literal on purpose; logins are ASCII
 #
 # Self-tests for the `approval` step of `arm-auto-merge.yml` (owner, 2026-12-16, "Toujours"): a pull
-# request from anyone but the owner's account, Dependabot and the App's refresh needs an approval by
+# request from anyone but a maintainer, Dependabot and the App's refresh needs an approval by
 # a MAINTAINER, other than its author, on its CURRENT head commit - posted as the commit status
 # "Maintainer approval" that the ruleset requires, so it holds against a person pressing the merge
 # button too. The status is `pending` (waiting), never red. The SAME step hands its verdict (`approved=`
@@ -37,7 +37,8 @@ awk '
   inside && inrun { sub(/^          /, ""); print }
 ' "$wf" >"$work/step.raw"
 grep -q 'Maintainer approval' "$work/step.raw" || { fail "the approval step could not be extracted - the test and the workflow disagree"; exit 1; }
-MAINT="$(sed -n 's/^  MAINTAINER_LOGIN: *//p' "$wf")"
+# No login is named in the workflow any more: this is merely an admin account of the fixtures.
+MAINT=boss
 ROLES="$(sed -n 's/^  MAINTAINER_ROLES: *//p' "$wf")"
 
 mkdir -p "$work/bin"
@@ -53,13 +54,11 @@ serve() { if [ -n "$jqexpr" ]; then jq -r "$jqexpr" "$1"; else cat "$1"; fi; }
 case "$2" in
   repos/o/r/pulls/5) serve "$FIX/pull.json" ;;
   repos/o/r/pulls/5/reviews*) serve "$FIX/reviews.json" ;;
-  repos/o/r/pulls/5/commits*)
-    [ "${FAKE_COMMITS_FAIL:-}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
-    serve "$FIX/commits.json"
-    ;;
   repos/o/r/collaborators/*/permission)
     login="$(sed 's#.*/collaborators/\(.*\)/permission#\1#' <<<"$2")"
     [ "${FAKE_ROLE_FAIL:-}" = "$login" ] && { echo "HTTP 502" >&2; exit 1; }
+    # Fails the FIRST read of this login only (the exemption's), so the approver loop's read succeeds.
+    if [ "${FAKE_ROLE_FAIL_FIRST:-}" = "$login" ] && [ ! -e "$FIX/role-failed-$login" ]; then : >"$FIX/role-failed-$login"; echo "HTTP 502" >&2; exit 1; fi
     for kv in ${FAKE_ROLES:-}; do [ "${kv%%=*}" = "$login" ] && { echo "${kv#*=}"; exit 0; }; done
     echo read
     ;;
@@ -92,15 +91,13 @@ fixtures() { # <review lines...>
   rm -rf "$work/fix"; mkdir -p "$work/fix"
   echo "{\"head\": {\"sha\": \"$HEAD\"}}" >"$work/fix/pull.json"
   if [ $# -gt 0 ]; then printf '%s\n' "$@" | jq -s . >"$work/fix/reviews.json"; else echo '[]' >"$work/fix/reviews.json"; fi
-  echo '[{"author": {"login": "alice"}, "committer": {"login": "web-flow"}}]' >"$work/fix/commits.json"
-  if [ -n "${FAKE_COMMITS_JSON:-}" ]; then echo "$FAKE_COMMITS_JSON" >"$work/fix/commits.json"; fi
 }
 run_case() { # <author> [<dependabot true|false>]  (FAKE_ROLES etc. in the environment; STEP_RAW to mutate)
   cp "${STEP_RAW:-$work/step.raw}" "$work/step.sh"
   : >"$work/gh.log"
   : >"$work/output"
   out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_STEP_SUMMARY="$work/summary" GITHUB_OUTPUT="$work/output" REPO=o/r PR=5 AUTHOR="$1" IS_FORK="${CASE_FORK:-false}" \
-    MAINTAINER_LOGIN="$MAINT" MAINTAINER_ROLES="$ROLES" GH_TOKEN=x FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
+    MAINTAINER_ROLES="$ROLES" GH_TOKEN=x FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
   st=$?
   state="$(sed -n 's/^api repos\/o\/r\/statuses\/[0-9a-f]* .*-f state=\([a-z]*\) .*/\1/p' "$work/gh.log" | tail -n 1)"
   verdict="$(sed -n 's/^approved=//p' "$work/output" | tail -n 1)"
@@ -112,8 +109,7 @@ expect() { # <name> <state> [<exit>]
 }
 
 # ── who needs no approval ─────────────────────────────────────────────────────────────────────────
-fixtures; run_case "$MAINT"; expect "the maintainer's own pull request passes by itself" success
-fixtures; run_case "$(tr a-z A-Z <<<"$MAINT")"; expect "the maintainer's login is compared without regard to case" success
+fixtures; FAKE_ROLES="$MAINT=admin" run_case "$MAINT"; expect "the maintainer's own pull request passes by itself" success
 fixtures; run_case 'dependabot[bot]'; expect "Dependabot's pull request passes by itself" success
 fixtures; run_case 'canari-auto-merge[bot]'; expect "the App's lockfile refresh passes by itself" success
 # ── who needs one ─────────────────────────────────────────────────────────────────────────────────
@@ -125,8 +121,23 @@ fixtures "$(review boss APPROVED "$HEAD")"; FAKE_ROLES="alice=write boss=admin" 
 expect "an approval by a maintainer (role admin) on the current head passes" success
 fixtures "$(review boss APPROVED "$HEAD")"; FAKE_ROLES="alice=write boss=maintain" run_case alice
 expect "an approval by a login with the maintain role passes" success
-fixtures "$(review alice APPROVED "$HEAD")"; FAKE_ROLES="alice=admin" run_case alice
-expect "the author's own approval does not count, whatever the author's role" pending
+fixtures "$(review alice APPROVED "$HEAD")"; FAKE_ROLES="alice=write" run_case alice
+expect "the author's own approval does not count" pending
+# The author's role is read twice (the exemption, then the approver loop): the second read must still skip her.
+fixtures "$(review alice APPROVED "$HEAD")"; FAKE_ROLE_FAIL_FIRST=alice FAKE_ROLES="alice=admin" run_case alice
+expect "the author's own approval does not count, even when her role was unreadable at the exemption" pending
+# ── a maintainer's own pull request arms itself (2026-12-19) ──────────────────────────────────────
+fixtures; FAKE_ROLES="alice=admin" run_case alice
+expect "a pull request from an admin passes by itself" success
+verdict_of_exempt="$verdict"; [ "$verdict_of_exempt" = exempt ] && pass "and hands 'exempt' to the arming step" || fail "an admin's pull request handed '$verdict_of_exempt'"
+fixtures; FAKE_ROLES="alice=maintain" run_case alice
+expect "a pull request from a login with the maintain role passes by itself" success
+fixtures; FAKE_ROLES="alice=write" run_case alice
+expect "a contributor with only write access is not exempt" pending
+fixtures; CASE_FORK=true FAKE_ROLES="alice=admin" run_case alice
+expect "a fork is never exempt, whatever role its author holds" pending
+fixtures; FAKE_ROLE_FAIL=alice run_case alice
+expect "an author whose role cannot be read is not exempt: the approval is asked" pending
 fixtures "$(review boss APPROVED "$OLD")"; FAKE_ROLES="alice=write boss=admin" run_case alice
 expect "an approval of an OLDER head is stale: a later push asks again" pending
 fixtures "$(review boss APPROVED "$HEAD")" "$(review boss DISMISSED "$HEAD")"; FAKE_ROLES="alice=write boss=admin" run_case alice
@@ -149,40 +160,28 @@ fixtures "$(review boss APPROVED "$HEAD")"; FAKE_ROLES="alice=write boss=admin" 
 verdict_is "an approved pull request hands 'true' and the head it judged to the arming step" true
 fixtures; FAKE_ROLES="alice=write" run_case alice
 verdict_is "an unapproved one hands 'false'" false
-fixtures; run_case "$MAINT"
+fixtures; FAKE_ROLES="$MAINT=admin" run_case "$MAINT"
 verdict_is "the owner's pull request hands 'exempt'" exempt
 # ── unreadable answers never pass: verdict unknown, status pending, the step itself does not go red ──
 fixtures "$(review boss APPROVED "$HEAD")"; FAKE_API_FAIL=1 FAKE_ROLES="boss=admin" run_case alice
 if [ "$verdict" = unknown ] && [ "$state" != success ]; then pass "an unreadable API answer is verdict unknown and posts no success"; else fail "an unreadable answer passed (verdict '$verdict', state '$state')" "$out"; fi
 fixtures "$(review boss APPROVED "$HEAD")"; FAKE_ROLE_FAIL=boss run_case alice
 if [ "$verdict" = unknown ] && [ "$state" = pending ]; then pass "an unreadable role is verdict unknown and leaves the status pending"; else fail "an unreadable role passed (verdict '$verdict', state '$state')" "$out"; fi
-fixtures "$(review boss APPROVED "$HEAD")"; FAKE_COMMITS_FAIL=1 FAKE_ROLES="alice=write boss=admin" run_case alice
-if [ "$verdict" = unknown ] && [ "$state" = pending ]; then pass "unreadable commits (who pushed) are verdict unknown, pending"; else fail "unreadable commits passed (verdict '$verdict', state '$state')" "$out"; fi
 # One unreadable approver must not hide another valid one (reviews are read in login order).
 fixtures "$(review aflaky APPROVED "$HEAD")" "$(review boss APPROVED "$HEAD")"; FAKE_ROLE_FAIL=aflaky FAKE_ROLES="alice=write boss=admin" run_case alice
 if [ "$verdict" = true ] && [ "$state" = success ]; then pass "an approver whose role cannot be read does not block another valid approver"; else fail "one unreadable approver blocked a valid one (verdict '$verdict', state '$state')" "$out"; fi
-# A maintainer who pushed to the branch is not its approver (author and committer of every commit).
-fixtures "$(review boss APPROVED "$HEAD")"; echo '[{"author": {"login": "alice"}, "committer": {"login": "web-flow"}}, {"author": {"login": "Boss"}, "committer": {"login": "web-flow"}}]' >"$work/fix/commits.json"
-FAKE_ROLES="alice=write boss=admin" run_case alice
-expect "a maintainer who pushed commits to the branch does not count as its approver (case-insensitive)" pending
-fixtures "$(review boss APPROVED "$HEAD")"; echo '[{"author": {"login": "alice"}, "committer": {"login": "boss"}}]' >"$work/fix/commits.json"
-FAKE_ROLES="alice=write boss=admin" run_case alice
-expect "and neither does one who only committed them" pending
-fixtures "$(review boss APPROVED "$HEAD")" "$(review other APPROVED "$HEAD")"; echo '[{"author": {"login": "alice"}, "committer": {"login": "boss"}}]' >"$work/fix/commits.json"
-FAKE_ROLES="alice=write boss=admin other=maintain" run_case alice
-expect "another maintainer's approval still counts when the pusher's does not" success
-# The owner's account is the exception: it may fix a contributor's branch AND approve it, on the head only.
-fixtures "$(review "$MAINT" APPROVED "$HEAD")"; echo "[{\"author\": {\"login\": \"alice\"}, \"committer\": {\"login\": \"$MAINT\"}}]" >"$work/fix/commits.json"
-FAKE_ROLES="alice=write $MAINT=admin" run_case alice
-expect "the owner's approval counts on a contributor's branch the owner also pushed to" success
-fixtures "$(review "$MAINT" APPROVED "$OLD")"; echo "[{\"author\": {\"login\": \"$MAINT\"}, \"committer\": {\"login\": \"$MAINT\"}}]" >"$work/fix/commits.json"
-FAKE_ROLES="alice=write $MAINT=admin" run_case alice
-expect "but a push by the owner after the owner's approval still asks again" pending
+# A maintainer who pushed to the branch MAY approve it (2026-12-19): their own pull requests merge by themselves,
+# so the branch's pushers are no longer read.
+fixtures "$(review boss APPROVED "$HEAD")"; FAKE_ROLES="alice=write boss=admin" run_case alice
+expect "a maintainer's approval counts whoever pushed to the branch" success
+if ! grep -q 'pulls/5/commits' "$work/gh.log"; then pass "and the commits of the branch are not read"; else fail "the commits of the branch were read"; fi
+fixtures "$(review boss APPROVED "$OLD")"; FAKE_ROLES="alice=write boss=admin" run_case alice
+expect "but a push after the approval still asks again" pending
 # A status that cannot be posted is not a verdict: unknown for a contributor (the guard fails closed),
 # a red step for an automatic author.
 fixtures "$(review boss APPROVED "$HEAD")"; FAKE_POST_FAIL=1 FAKE_ROLES="alice=write boss=admin" run_case alice
 if [ "$verdict" = unknown ]; then pass "a status that cannot be posted turns even an approval into verdict unknown"; else fail "a failed post kept the verdict '$verdict'" "$out"; fi
-fixtures; FAKE_POST_FAIL=1 run_case "$MAINT"
+fixtures; FAKE_POST_FAIL=1 FAKE_ROLES="$MAINT=admin" run_case "$MAINT"
 if [ "$st" != 0 ]; then pass "an automatic author whose status cannot be posted fails the step"; else fail "an unposted exempt status passed" "$out"; fi
 # ── the roles are configuration, written once ─────────────────────────────────────────────────────
 if [ "$ROLES" = "admin maintain" ] && [ "$(grep -c '^  MAINTAINER_ROLES:' "$wf")" = 1 ]; then pass "the maintainer roles are 'admin maintain', written once in the workflow env"; else fail "MAINTAINER_ROLES is '$ROLES' or repeated"; fi
@@ -209,7 +208,7 @@ if grep -qE '^      statuses: write' "$wf" && grep -q 'GH_TOKEN: ${{ github.toke
 # ── a fork is never exempt, and its approval is judged exactly like any other (owner, 2026-12-17) ─
 # The status goes on the head the reviews were read for, so a push after the verdict leaves the new
 # head without one (pending from its own run) and never inherits it.
-fixtures; CASE_FORK=true run_case "$MAINT"; expect "a fork carrying the owner's login is NOT exempt: pending" pending
+fixtures; CASE_FORK=true FAKE_ROLES="$MAINT=admin" run_case "$MAINT"; expect "a fork whose author holds a maintainer role is NOT exempt: pending" pending
 fixtures; CASE_FORK=true run_case 'dependabot[bot]'; expect "a fork carrying Dependabot's login is NOT exempt: pending" pending
 fixtures "$(review boss APPROVED "$HEAD")"; CASE_FORK=true FAKE_ROLES="stranger=read boss=admin" run_case stranger
 expect "a fork approved by a maintainer on its head passes" success
@@ -249,13 +248,11 @@ flips() { # <name> <sed expression> <expected state once removed> <author> <role
   if [ "$state" = "$want" ]; then pass "mutation: without the $name gate the case flips to $want"; else fail "mutation '$name' did not flip (state '$state', wanted $want)" "$out"; fi
 }
 flips "current-head" 's/\[ "\$commit" = "\$head" \]/true/' success alice "alice=write boss=admin" "$(review boss APPROVED "$OLD")"
-FAKE_COMMITS_JSON='[{"author": {"login": "zed"}, "committer": {"login": "web-flow"}}]' flips "not-the-author" 's/\[ "\$\{login,,\} " != "\$\{AUTHOR,,\}" \] \|\| continue/true/; s/\[ "\$\{login,,\}" != "\$\{AUTHOR,,\}" \] \|\| continue/true/' success alice "alice=admin" "$(review alice APPROVED "$HEAD")"
+FAKE_ROLE_FAIL_FIRST=alice flips "not-the-author" 's/\[ "\$\{login,,\} " != "\$\{AUTHOR,,\}" \] \|\| continue/true/; s/\[ "\$\{login,,\}" != "\$\{AUTHOR,,\}" \] \|\| continue/true/' success alice "alice=admin" "$(review alice APPROVED "$HEAD")"
 flips "maintainer-role" 's/\[ "\$role" = "\$allowed" \]/true/' success alice "alice=write reader=read" "$(review reader APPROVED "$HEAD")"
 flips "latest-review" 's/last\[\$1\] = \$0/last[NR] = $0/' success alice "alice=write boss=admin" "$(review boss APPROVED "$HEAD")" "$(review boss DISMISSED "$HEAD")"
-CASE_FORK=true flips "fork-not-exempt" 's/\[ "\$\{IS_FORK:\?\}" != .true. \] && //' success "$MAINT" "$MAINT=admin"
-flips "exempt-author" 's/\[ "\$\{AUTHOR,,\}" = "\$\{MAINTAINER_LOGIN,,\}" \]/false/' pending "$MAINT" "$MAINT=admin"
-FAKE_COMMITS_JSON='[{"author": {"login": "boss"}, "committer": {"login": "web-flow"}}]' flips "not-a-pusher" 's/if \[ -n "\$pushed" \]; then/if false; then/' success alice "alice=write boss=admin" "$(review boss APPROVED "$HEAD")"
-FAKE_COMMITS_JSON="[{\"author\": {\"login\": \"$MAINT\"}, \"committer\": {\"login\": \"web-flow\"}}]" flips "owner-may-approve-after-a-push" 's/\|\| pushed=..$/|| true/' pending alice "alice=write $MAINT=admin" "$(review "$MAINT" APPROVED "$HEAD")"
+flips "maintainer-author-exempt" 's/\[ "\$author_role" = "\$allowed" \]/false/' pending alice "alice=admin"
+CASE_FORK=true flips "fork-author-role-not-exempt" 's/if \[ "\$\{IS_FORK:\?\}" != .true. \]; then/if true; then/' success alice "alice=admin"
 FAKE_ROLE_FAIL=aflaky flips "unreadable-approver-skips" 's/unreadable="\$login"/unreadable="$login"; break/' pending alice "alice=write boss=admin" "$(review aflaky APPROVED "$HEAD")" "$(review boss APPROVED "$HEAD")"
 flips "approved-state" 's/\[ "\$state" = .APPROVED. \] \|\| continue/true/' success alice "alice=write boss=admin" "$(review boss CHANGES_REQUESTED "$HEAD")"
 

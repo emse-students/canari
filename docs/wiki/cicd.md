@@ -4139,23 +4139,25 @@ Sky, MiGallery, Portail-etu and Le Cercle keep their hooks for now. The converge
 ### Who arms a pull request: the maintainer and Dependabot by themselves, everyone else by label AND a maintainer's approval (2026-12-16)
 
 **The owner's decision** ([decisions](decisions/2026-12-16/contributors-arm-their-own-pull-request-and-the-hooks-are-light.md)): a pull
-request whose author is neither the repository owner's account nor Dependabot is NOT armed on opening.
+request whose author is neither a maintainer (see below) nor Dependabot is NOT armed on opening.
 It needs TWO things, both on its current head commit: **the `ready-to-merge` label**, put on by somebody
 with write access (its author, when happy with the result), AND **an approval by a maintainer** (a
-repository role in `MAINTAINER_ROLES`) who is neither its author nor somebody who pushed to its branch.
-The owner's account is the one exception to the last rule: it may repair a contributor's branch and then
-approve its last commit, because its own commits need no approval anywhere and it is, for now, the only
-maintainer (2026-12-17, #4969).
+repository role in `MAINTAINER_ROLES`) who is not its author (a maintainer who pushed to the branch may approve it since
+2026-12-19: maintainers' own pull requests merge by themselves, so the pushers are no longer read).
 A colleague with write access whose AI-written visual change was merged before anyone looked is what asked
 for it. The owner's and Dependabot's pull requests are as before: automatic, no label, no approval.
+**A maintainer's own pull request is automatic too** (2026-12-19,
+[decision](decisions/2026-12-19/a-maintainer-arms-their-own-pull-request.md)): the author's repository role
+is in `MAINTAINER_ROLES`, read by the `approval` step, which hands the verdict `exempt` to the arming step.
+Never for a fork; a role that cannot be read is no exemption (the approval is then asked).
 
-Both names live ONCE, in the workflow's top-level `env` (`MAINTAINER_LOGIN`, `READY_LABEL`), inside a
-`canari-only` region; the concurrency group cannot read `env`, so it spells the label too, and
-`arm-auto-merge-app.test.sh` B37a-c asserts that the login is written once and the two spellings agree.
+The label lives ONCE, in the workflow's top-level `env` (`READY_LABEL`), inside a `canari-only` region; the
+concurrency group cannot read `env`, so it spells the label too, and `arm-auto-merge-app.test.sh` B37a-c
+asserts that the label is written once and that the two spellings agree. No login is named: the exemption is a role.
 
 | Author | Event | Armed? |
 | --- | --- | --- |
-| the maintainer's account, Dependabot, the App's lockfile refresh | opened, ready, push | as before: yes, no label and no approval needed. A label on their pull request does nothing, and taking the label off never undoes it |
+| any author whose role is admin or maintain (not a fork), Dependabot, the App's lockfile refresh | opened, ready, push | as before: yes, no label and no approval needed. A label on their pull request does nothing, and taking the label off never undoes it |
 | anyone else with write access | opened or push, **no label** | no; the run summary says "waits for the `ready-to-merge` label" |
 | same | label, **no approval of the current head** | no; the summary says a maintainer has not approved the current commit yet |
 | same | label put by a login with write access, then a maintainer approves | **no, until the label is put on again** (take it off and back on): an approval raises no run, see below |

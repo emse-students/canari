@@ -133,9 +133,11 @@ chmod +x "$work/bin/jq"
 
 DEP_EMAIL='49699333+dependabot[bot]@users.noreply.github.com'
 APP='canari-auto-merge[bot]'
-# THE TWO NAMES THE WORKFLOW DECIDES ON are read from its own top-level env, so a login or a label
-# edited there is what these cases run against (one place, asserted by B37a).
-MAINT="$(sed -n 's/^  MAINTAINER_LOGIN: *//p' "$wf")"
+# THE LABEL THE WORKFLOW DECIDES ON is read from its own top-level env, so a label edited there is what these
+# cases run against (one place, asserted by B37a). NO LOGIN IS NAMED in the workflow (2026-12-19): $MAINT is an
+# admin account of the fixtures, whose pull request the `approval` step (tested in maintainer-approval.test.sh)
+# hands the verdict `exempt`; `run_case` defaults the verdict of its pull requests to that.
+MAINT=boss
 READY="$(sed -n 's/^  READY_LABEL: *//p' "$wf")"
 export READY_LABEL="$READY"
 REF='deps/lock-refresh/cargo/dependabot-12'
@@ -192,8 +194,8 @@ run_case() {
   : >"$work/output"
   : >"$work/gh.log"
   : >"$work/summary"
-  out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_OUTPUT="$work/output" IS_DEPENDABOT="$1" IS_FORK="${CASE_FORK:-false}" REPO=o/r PR=5 MAINTAINER_LOGIN="$MAINT" READY_LABEL="$READY" GITHUB_STEP_SUMMARY="$work/summary" AUTHOR="$2" HEAD_REF="$3" GH_TOKEN=x \
-    HEAD_SHA="${CASE_HEAD:-$M2}" EVENT_ACTION="${CASE_ACTION:-synchronize}" APPROVED="${CASE_APPROVED-true}" APPROVED_HEAD="${CASE_APPROVED_HEAD:-${CASE_HEAD:-$M2}}" FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
+  out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_OUTPUT="$work/output" IS_DEPENDABOT="$1" IS_FORK="${CASE_FORK:-false}" REPO=o/r PR=5 READY_LABEL="$READY" GITHUB_STEP_SUMMARY="$work/summary" AUTHOR="$2" HEAD_REF="$3" GH_TOKEN=x \
+    HEAD_SHA="${CASE_HEAD:-$M2}" EVENT_ACTION="${CASE_ACTION:-synchronize}" APPROVED="${CASE_APPROVED-$([ "$2" = "$MAINT" ] && echo exempt || echo true)}" APPROVED_HEAD="${CASE_APPROVED_HEAD:-${CASE_HEAD:-$M2}}" FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
   st=$?
 }
 # Armed: by the shared step (`armable=true`), or - the App's path - by the step itself, bound to the
@@ -880,10 +882,10 @@ fi
 # ── B37: A CONTRIBUTOR WITH WRITE ACCESS IS ARMED BY THEIR OWN LABEL (owner, 2026-12-16) ──────────
 # The truth table, one assertion per row; each GATE has a mutation in the workflow it would fail on
 # (the sed lines of the commit that added them are in docs/wiki/decisions/2026-12-16/contributors-arm-their-own-pull-request-and-the-hooks-are-light.md).
-if [ -n "$MAINT" ] && [ -n "$READY" ] && [ "$(grep -c '^  MAINTAINER_LOGIN:' "$wf")" = 1 ] && [ "$(grep -c "DeMASKe" "$wf")" = 1 ]; then
-  pass "B37a the maintainer's login is written once in the workflow, and the label once in its env"
+if [ -n "$READY" ] && [ "$(grep -c '^  READY_LABEL:' "$wf")" = 1 ]; then
+  pass "B37a the label is written once in the workflow's env"
 else
-  fail "B37a the maintainer's login or the label is missing from the env block, or the login is repeated"
+  fail "B37a the label is missing from the env block, or written more than once"
 fi
 # The concurrency group spells the label too (it cannot read env): the two spellings must agree.
 if grep -qF "github.event.label.name != '$READY'" "$wf" && [ "$(grep -c "'$READY'" "$wf")" = 1 ]; then
@@ -994,9 +996,6 @@ done
 fixtures
 CASE_ACTION=labeled run_case false "$APP" "$REF"
 if [ "$st" = 0 ] && ! armed && grep -q 'nothing to do' <<<"$out"; then pass "B37 a label event on the App's pull request does nothing"; else fail "B37 a label event touched the App's pull request (exit $st)" "$out"; fi
-fixtures
-FAKE_PERMISSION=write run_case false "$(tr a-z A-Z <<<"$MAINT")" 'fix/x'
-if [ "$st" = 0 ] && armed; then pass "B37 the maintainer's login is compared without regard to case"; else fail "B37 the maintainer's login is case-sensitive (exit $st)" "$out"; fi
 
 # The job-level condition is `D && (T || R)` (draft, target event, same repository), written
 # `T && D || D && R` so the siblings' two lines stay as they are: a fork's pull_request_target event runs
@@ -1052,9 +1051,20 @@ done
 fixtures; events labeled alice
 CASE_APPROVED=false FAKE_PERMS="alice=write" run_case false alice 'fix/x'
 if ! grep -qx 'armable=true' "$work/output" && ! grep -q -- '^pr merge' "$work/gh.log"; then pass "B39 an unapproved contributor is handed nothing to merge, directly or by arming"; else fail "B39 an unapproved contributor reached the merge step" "$out"; fi
+# A MAINTAINER ROLE'S OWN pull request is handed the verdict 'exempt' by the approval step (2026-12-19): it arms with
+# no label and no approval, and a label event on it is a no-op, like the owner's.
+fixtures
+CASE_APPROVED=exempt FAKE_PERMS="alice=admin" run_case false alice 'fix/x'
+if [ "$st" = 0 ] && armed; then pass "B42 a maintainer's own pull request (verdict exempt) arms with no label and no approval"; else fail "B42 an exempt maintainer's pull request waited (exit $st)" "$out"; fi
+fixtures
+CASE_ACTION=unlabeled CASE_APPROVED=exempt FAKE_PERMS="alice=admin" run_case false alice 'fix/x'
+if [ "$st" = 0 ] && ! armed && ! disarmed && grep -q 'nothing to do' <<<"$out"; then pass "B42 a label event on an exempt maintainer's pull request does nothing"; else fail "B42 a label event touched an exempt maintainer's pull request (exit $st)" "$out"; fi
+fixtures
+CASE_APPROVED=true FAKE_PERMS="alice=admin" run_case false alice 'fix/x'
+if [ "$st" = 0 ] && ! armed; then pass "B42 an admin whose verdict is not 'exempt' (role unreadable, a fork) still waits for the label"; else fail "B42 a non-exempt admin was armed without the label (exit $st)" "$out"; fi
 # The owner's own, Dependabot's and the App's pull requests do not wait for any approval.
 fixtures
-CASE_APPROVED=false FAKE_PERMISSION=write run_case false "$MAINT" 'fix/x'
+FAKE_PERMISSION=write run_case false "$MAINT" 'fix/x'
 if [ "$st" = 0 ] && armed; then pass "B39 the owner's pull request arms with no approval"; else fail "B39 the owner's pull request waited for an approval (exit $st)" "$out"; fi
 fixtures
 CASE_APPROVED=false run_case true 'dependabot[bot]' 'dependabot/cargo/x'
@@ -1079,17 +1089,25 @@ case_unlabeled_armed() {
   CASE_ACTION=unlabeled FAKE_PERMS="alice=write" run_case false alice 'fix/x'
 }
 case_label_event_maintainer() { fixtures; CASE_ACTION=unlabeled FAKE_PERMISSION=write run_case false "$MAINT" 'fix/x'; }
-mutant_flips "label-required" 's/if \[ "\$\{AUTHOR,,\}" != "\$\{MAINTAINER_LOGIN,,\}" \]; then/if false; then/' case_no_label armed
+mutant_flips "label-required" 's/if \[ "\$APPROVED" != .exempt. \]; then/if false; then/' case_no_label armed
+case_exempt_no_label() { fixtures; CASE_APPROVED=exempt FAKE_PERMS="alice=admin" run_case false alice 'fix/x'; }
+mutant_flips "exempt-arms-itself" 's/if \[ "\$APPROVED" != .exempt. \]; then/if true; then/' case_exempt_no_label not
 mutant_flips "labeler-write-access" '/case "\$lperm" in/{n;s/admin \| maintain \| write\)/*)/}' case_triage_label armed
 mutant_flips "latest-label-event" 's/tail -n 1\)"; then/head -n 1)"; then/' case_relabeled_off armed
 # The disarm mutation must show as 'still armed': read the log instead of the arming verdict.
 sed -E "s/'unlabeled '\*\) disarm_if_armed/never) disarm_if_armed/" "$work/step.raw" >"$work/mutant.raw"
 STEP_RAW="$work/mutant.raw" case_unlabeled_armed
 if ! disarmed; then pass "B38 without the disarm gate an unlabeled armed pull request is NOT disarmed"; else fail "B38 the disarm mutation still disarmed" "$out"; fi
-sed -E 's/\[ "\$IS_DEPENDABOT" = .true. \] \|\| \[ "\$AUTHOR" = .canari-auto-merge\[bot\]. \] \|\| \[ "\$\{AUTHOR,,\}" = "\$\{MAINTAINER_LOGIN,,\}" \]/false/' "$work/step.raw" >"$work/mutant.raw"
+sed -E 's/\[ "\$IS_DEPENDABOT" = .true. \] \|\| \[ "\$AUTHOR" = .canari-auto-merge\[bot\]. \] \|\| \[ "\$APPROVED" = .exempt. \]/false/' "$work/step.raw" >"$work/mutant.raw"
 if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the no-op gate was not found"; else
   fixtures; STEP_RAW="$work/mutant.raw" CASE_ACTION=unlabeled FAKE_PERMISSION=write run_case false "$MAINT" 'fix/x'
   if ! grep -q 'nothing to do' <<<"$out"; then pass "B38 without the automatic-author gate a label event is no longer ignored"; else fail "B38 the no-op mutation changed nothing" "$out"; fi
+fi
+
+sed -E "s/ \|\| \[ \"\\\$APPROVED\" = .exempt. \]; then/; then/" "$work/step.raw" >"$work/mutant.raw"
+if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B42 the exempt label-event gate was not found"; else
+  fixtures; STEP_RAW="$work/mutant.raw" CASE_ACTION=unlabeled CASE_APPROVED=exempt FAKE_PERMS="alice=admin" run_case false alice 'fix/x'
+  if ! grep -q 'nothing to do' <<<"$out"; then pass "B42 without the exempt gate a label event on a maintainer's pull request is no longer ignored"; else fail "B42 the exempt label-event mutation changed nothing" "$out"; fi
 fi
 
 # ── B40: THE DECISION IS A FUNCTION OF THE STATE, NEVER OF THE EVENT (nothing is cancelled, so the run that
@@ -1178,8 +1196,8 @@ case_fork_writer() { fixtures; events labeled alice; CASE_ACTION=labeled CASE_AP
 mutant_flips "fork-never-armed" 's#if \[ "\$\{IS_FORK:\?\}" = .true. \]; then#if false; then#' case_fork_writer armed
 sed -E 's/if \[ "\$\{IS_FORK:\?\}" != .true. \]; then/if true; then/' "$work/step.raw" >"$work/mutant.raw"
 if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the fork label gate was not found"; else
-  fixtures; events labeled boss; STEP_RAW="$work/mutant.raw" CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case "$MAINT"
-  if grep -q 'nothing to do' <<<"$out"; then pass "B38 without the fork gate the owner's login would swallow a fork's label"; else fail "B38 the fork label mutation changed nothing" "$out"; fi
+  fixtures; events labeled boss; STEP_RAW="$work/mutant.raw" CASE_ACTION=labeled CASE_APPROVED=exempt FAKE_PERMS="boss=admin" fork_case "$MAINT"
+  if grep -q 'nothing to do' <<<"$out"; then pass "B38 without the fork gate a (wrong) exempt verdict would swallow a fork's label"; else fail "B38 the fork label mutation changed nothing" "$out"; fi
 fi
 
 # ── B20: `pull_request_target` runs with the base repository's secrets: it never checks out ───────
