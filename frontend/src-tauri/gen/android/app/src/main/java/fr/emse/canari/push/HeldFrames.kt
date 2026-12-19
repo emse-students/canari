@@ -81,6 +81,13 @@ object HeldFrames {
          * ([HeldFrameWorker.handBack]) or for the session's proof ([sessionProven]); no job runs in front.
          */
         HELD_FOR_HANDBACK,
+
+        /**
+         * Held, NO job enqueued: a kept admission ([AdmissionHold]) - a warm process or a server never
+         * reached. A job would replay it at once and meet the same fact, so it is replayed by an EVENT
+         * (a push, the network recovering, the app leaving the front, the next process).
+         */
+        HELD_FOR_EVENT,
     }
 
     /**
@@ -89,6 +96,7 @@ object HeldFrames {
      * never a loss.
      */
     fun admission(foreground: Boolean, frame: HeldFrame): Admission = when {
+        isWake(frame) && AdmissionHold.isAdmission(frame) -> Admission.HELD_FOR_EVENT
         !foreground -> Admission.HELD_AND_ENQUEUED
         isWake(frame) && isEnvelopeWake(frame) -> Admission.HELD_FOR_HANDBACK
         else -> Admission.REFUSED
@@ -99,6 +107,15 @@ object HeldFrames {
      * lines are both remembered, so the replay replaces both.
      */
     fun hold(held: List<HeldFrame>, frame: HeldFrame): List<HeldFrame> {
+        // ONE KEPT ADMISSION PER (group, requester): a newcomer re-asks every minute, each ask a new
+        // envelope, and the older copies would only fill the store ([AdmissionHold.ADMISSION_KEY]).
+        val admission = frame.fields[AdmissionHold.ADMISSION_KEY]
+        if (admission != null && isWake(frame)) {
+            val rest = held.filterNot {
+                isWake(it) && it.fields[AdmissionHold.ADMISSION_KEY] == admission && it.frameKey != frame.frameKey
+            }
+            if (rest.size != held.size) return hold(rest, frame)
+        }
         val existing = held.firstOrNull { it.groupId == frame.groupId && it.frameKey == frame.frameKey }
             ?: return held + frame
         val merged = existing.copy(
@@ -361,6 +378,18 @@ object HeldFrames {
          * and a copy that dies leaves a claim the next process re-takes.
          */
         DRAWING,
+        /**
+         * A held ADMISSION whose lane work now owns its end ([AdmissionHold.endsOnLane]): the dispatch
+         * handed it to the lane and the lane settles it (done) or keeps it (kept). Kept here, never
+         * settled by the dispatch, so a lane that dies leaves the request held for the next run.
+         */
+        ON_LANE,
+        /**
+         * A held admission a WARM process refused ([AdmissionHold.Why.WARM_PROCESS]) and this same
+         * process run meets again: not fetched, kept for a process that is not warm. Says nothing of the
+         * wakes after it.
+         */
+        COLD_ONLY,
         /** The MLS state lock was held - a fact about the lock, not the frame: kept, the job retries. */
         STATE_BUSY,
         /**
@@ -408,7 +437,7 @@ object HeldFrames {
     /** Whether the frame stays in the store after [replay]: only for what says nothing about the frame. */
     fun keeps(replay: Replay): Boolean =
         replay == Replay.STILL_UNREACHABLE || replay == Replay.STATE_BUSY || replay == Replay.FOREGROUND ||
-            replay == Replay.UNTRIED || replay == Replay.DRAWING
+            replay == Replay.UNTRIED || replay == Replay.DRAWING || replay == Replay.ON_LANE || replay == Replay.COLD_ONLY
 
     /**
      * Whether a run stops at [replay] rather than go on to its conversation's next frame. Every kept
@@ -416,7 +445,8 @@ object HeldFrames {
      * front, a window that closed - that the next frame meets too: one more unreachable fetch costs a
      * full network timeout and tells nothing new. A wake another copy is drawing says nothing of the next.
      */
-    fun stopsRun(replay: Replay): Boolean = keeps(replay) && replay != Replay.DRAWING
+    fun stopsRun(replay: Replay): Boolean =
+        keeps(replay) && replay != Replay.DRAWING && replay != Replay.ON_LANE && replay != Replay.COLD_ONLY
 
     /** How a job's run ends. */
     enum class RunEnd { DONE, RETRY }
@@ -438,7 +468,7 @@ object HeldFrames {
      * kept from the user, and the export must show it reached them.
      */
     fun level(replay: Replay): Level = when (replay) {
-        Replay.GONE, Replay.FOREGROUND, Replay.EMPTY, Replay.UNSHOWN, Replay.CONSUMED, Replay.UNTRIED, Replay.DRAWING -> Level.DEBUG
+        Replay.GONE, Replay.FOREGROUND, Replay.EMPTY, Replay.UNSHOWN, Replay.CONSUMED, Replay.UNTRIED, Replay.DRAWING, Replay.ON_LANE, Replay.COLD_ONLY -> Level.DEBUG
         Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED, Replay.HANDLED, Replay.STILL_UNREACHABLE, Replay.STATE_BUSY -> Level.INFO
         Replay.NOT_READABLE -> Level.WARN
         Replay.FAILED -> Level.ERROR

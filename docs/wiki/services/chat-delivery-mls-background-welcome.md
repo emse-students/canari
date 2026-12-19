@@ -48,9 +48,11 @@ other re-add of a removed user, and any push answer to a link's ask, is still re
   and the stage is left for the foreground, which resubmits the recorded commit (the gate answers an
   accepted one `duplicate`), merges, then sends the Welcome its record owes
   (`settleUnresolvedCommits` in the frontend MLS client);
-- only a COLD process stages or settles. If the foreground manager is loaded in the process
-  (`live_manager_in_process`) the prepare refuses `warm-process` and sends nothing; the newcomer
-  re-asks every 60 s while its app is open (`requestReAdd`);
+- only a COLD process stages or settles (owner, 2026-12-19: this stays,
+  [decision](../decisions/2026-12-19/a-warm-phone-keeps-an-admission-for-the-next-open.md)). If the
+  foreground manager is loaded in the process (`live_manager_in_process`) the prepare refuses
+  `warm-process` and sends nothing, and the request is KEPT ([below](#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19));
+  the newcomer also re-asks every 60 s while its app is open (`requestReAdd`);
 - the KeyPackage is bound to the requester the push named; a package naming another device or an
   unpinned key is refused before anything is staged (`identity-mismatch`, `signature-key-changed`);
 - the background never catches a stale group up: an `epoch_mismatch` with the server ahead of the base
@@ -59,6 +61,31 @@ other re-add of a removed user, and any push answer to a link's ask, is still re
 
 A group holding an unsettled stage is not answered again (`commit-pending`), and the native send
 refuses it typed, so the foreground settles first.
+
+### A request that could not run is kept, never dropped (2026-12-19)
+
+Two refusals of `processWelcomeRequestBackground` say nothing about the request, only about this phone
+right now, and used to end the wake ("left to the foreground", which a phone with no app to open never
+reached: Mi 9T, 42 groups, 6 admitted in the best run). `AdmissionHold` (`push/AdmissionHold.kt`, JVM
+tested by `AdmissionHoldTest`) classifies them where they are decided:
+
+- `warm-process` from the pre-lock read, and a server NEVER REACHED (`AddLockAnswer.Unreachable` at the
+  lock, `ServerFetch.Unreachable` at the key-package fetch, now typed at the throw like the lock's) keep
+  the request. A held lock, an HTTP answer, an answer without a package and every other token still end it.
+- A kept request is an ENVELOPE WAKE in the held store (`HeldFrames.wake`, silent, one per group and
+  requester: the newcomer's minute-by-minute re-ask replaces the older copy). It is `HELD_FOR_EVENT`: no
+  replay job, because a job would run at once and meet the same fact. Its replay is an EVENT: a push, the
+  network recovering (an unreachable hold arms `watchRecovery`), the app leaving the front, the next process.
+- A warm hold carries the process run that refused it (`_coldOnlyRun`): that run does not even fetch it
+  again (`Replay.COLD_ONLY`, kept, never stops a pass), a new process does and admits it cold. Opening the app
+  leaves it held, and its replay then finds the request already answered (`already-member` and the like).
+- **The lane owns the end.** The dispatch of a welcome request settles nothing (`EnvelopeRun.HANDED_TO_LANE`,
+  `Replay.ON_LANE`): the run settles the held copy when it is done and keeps it when it could not run, so a
+  lane that dies mid-run leaves the request held. The envelope id rides with the map for this type only
+  (`WakeAnswer.carriesEnvelopeId`); a full push has no envelope and nothing to keep (said at WARN).
+
+Not built, still the entry's: the stale base (`epoch_mismatch` from a state the group left) and the pace of
+a burst of 42 ([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
 
 **Welcomes die with the membership.** Every path that ends a device's membership deletes the Welcomes
 queued for it in the same transaction, through `endDeviceMemberships`: member removal or self-leave,

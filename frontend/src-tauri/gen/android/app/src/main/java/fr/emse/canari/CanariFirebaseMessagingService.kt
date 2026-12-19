@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import fr.emse.canari.call.RingClosed
 import fr.emse.canari.call.RingPhoto
 import fr.emse.canari.push.AddLockAnswer
+import fr.emse.canari.push.AdmissionHold
 import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.ConversationShortcutIcon
 import fr.emse.canari.sound.SocialSoundKinds
@@ -5722,8 +5723,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 Log.e(TAG, "welcome_request_pending: missing fields -> abort")
                 return
             }
+            // The envelope id rides with the map ([WakeAnswer.carriesEnvelopeId]): the run's own end settles
+            // or keeps that wake ([AdmissionHold]). Null for a full push, which has no replay to keep.
+            val envelopeId = data[HeldFrames.ENVELOPE_KEY]
             runSerializedWithWakeLock("welcome_bg", 90_000L) {
-                processWelcomeRequestBackground(groupId, requesterUser, requesterDev)
+                processWelcomeRequestBackground(groupId, requesterUser, requesterDev, envelopeId)
             }
             return
         }
@@ -6707,18 +6711,60 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         groupId: String,
         requesterUserId: String,
         requesterDeviceId: String,
+        envelopeId: String? = null,
     ) {
+        // THE RUN'S END DECIDES THE WAKE'S, here and nowhere else: a request that could not run for a
+        // fact about THIS phone (a warm process, a server never reached) is KEPT for a replay by an
+        // event ([AdmissionHold]); every other end settles the held copy, if the wake was replayed.
+        // A throw settles nothing: the held copy, if any, stays for the next run.
+        when (val end = admitWelcomeRequest(groupId, requesterUserId, requesterDeviceId)) {
+            AdmissionHold.End.Done -> envelopeId?.let { supersedeHeldWake(it) }
+            is AdmissionHold.End.Hold -> holdAdmission(envelopeId, groupId, requesterUserId, requesterDeviceId, end)
+        }
+    }
+
+    /**
+     * KEEPS a background admission that could not run, as an envelope wake that an event replays
+     * ([AdmissionHold], [HeldFrames.Admission.HELD_FOR_EVENT]). An unreachable server also arms the
+     * network's recovery watch: the event that changes it. A request that arrived without an envelope
+     * (a full push) has no replay to keep and is said.
+     */
+    private fun holdAdmission(
+        envelopeId: String?,
+        groupId: String,
+        requesterUserId: String,
+        requesterDeviceId: String,
+        hold: AdmissionHold.End.Hold,
+    ) {
+        if (envelopeId == null) {
+            Log.w(TAG, "processWelcomeRequestBackground: ${hold.why} for group=${ConversationRef.of(groupId)} but the request came with no envelope - nothing to keep, left to the foreground") // log-safe: an enum constant's name and a conversation reference
+            return
+        }
+        val key = AdmissionHold.admissionKey(groupId, requesterUserId, requesterDeviceId)
+        HeldFrameWorker.hold(
+            this,
+            HeldFrames.wake(AdmissionHold.heldFields(envelopeId, key, hold.why, HeldFrameWorker.processRun()), null, hold.userId),
+        )
+        Log.iRecorded(TAG, "processWelcomeRequestBackground: ${hold.why} for group=${ConversationRef.of(groupId)} -> kept for a replay by the next event") // log-safe: an enum constant's name and a conversation reference
+        if (hold.why == AdmissionHold.Why.UNREACHABLE) watchRecovery()
+    }
+
+    private fun admitWelcomeRequest(
+        groupId: String,
+        requesterUserId: String,
+        requesterDeviceId: String,
+    ): AdmissionHold.End {
         // File loads (read-only, outside the lock)
         val ctxRead = MlsContextLoader.readPushContext(this)
         val ctx = ctxRead.context
         if (ctx == null) {
             Log.e(TAG, "processWelcomeRequestBackground: push_context.json ${ctxRead.verdict.describe()} -> abort")
-            return
+            return AdmissionHold.End.Done
         }
         val secret = retrievePushSecret(this)
         if (secret == null) {
             Log.e(TAG, "processWelcomeRequestBackground: pushSecret absent -> abort")
-            return
+            return AdmissionHold.End.Done
         }
         val filesDir = MlsContextLoader.tauriDataDir(this).also { it.mkdirs() }.absolutePath
 
@@ -6739,7 +6785,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val line = "processWelcomeRequestBackground: group=$groupId target=$requesterUserId:$requesterDeviceId refused before the lock ($known) from this mls.bin -> not answered, left to the foreground"
             // A new person, or a state that is someone else's now, is the ordinary case: said quietly.
             if (BackgroundWelcomeAnswer.preLockRefusalIsOrdinary(known)) Log.d(TAG, line) else Log.i(TAG, line)
-            return
+            // A warm process is not a verdict on the request: kept for a process that is not warm.
+            return AdmissionHold.afterPreLockRefusal(known, ctx.userId)
         }
 
         // 1. Acquire the Redis add-lock (HTTP, ONE request, no retry) - outside MlsStateLock
@@ -6748,19 +6795,25 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val hold: AddLockHold = when (val step = BackgroundWelcomeAnswer.acquireLockOnce { acquireAddLock(ctx, secret, groupId) }) {
             is BackgroundWelcomeAnswer.LockStep.Held -> AddLockHold(step.token)
             is BackgroundWelcomeAnswer.LockStep.NotHeld -> {
-                Log.w(TAG, "processWelcomeRequestBackground: add-lock not acquired for group=${ConversationRef.of(groupId)} (${step.answer}) -> not retried, left to the foreground") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
-                return
+                val end = AdmissionHold.afterLockStep(step, ctx.userId)
+                val next = if (end is AdmissionHold.End.Hold) "kept for a replay by the next event" else "not retried, left to the foreground"
+                Log.w(TAG, "processWelcomeRequestBackground: add-lock not acquired for group=${ConversationRef.of(groupId)} (${step.answer}) -> $next") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
+                return end
             }
         }
         Log.d(TAG, "processWelcomeRequestBackground: Redis lock acquired for group=$groupId")
 
         try {
             // 2. Fetch the requester's key package (HTTP) - outside MlsStateLock
-            val keyPackage = fetchKeyPackage(ctx, secret, requesterUserId, requesterDeviceId)
-            if (keyPackage == null) {
-                Log.e(TAG, "processWelcomeRequestBackground: keyPackage not found for $requesterUserId:$requesterDeviceId -> abort")
-                return
+            val fetched = fetchKeyPackage(ctx, secret, requesterUserId, requesterDeviceId)
+            if (fetched !is ServerFetch.Got) {
+                val end = AdmissionHold.afterKeyPackageFetch(fetched, ctx.userId)
+                // A server never reached is no verdict on the target: kept. An answer without a package is.
+                if (end is AdmissionHold.End.Hold) Log.w(TAG, "processWelcomeRequestBackground: keyPackage fetch for $requesterUserId:$requesterDeviceId could not reach the server ($fetched) -> kept for a replay") // log-safe: a ServerFetch holds an HTTP status or an exception class name, never content
+                else Log.e(TAG, "processWelcomeRequestBackground: keyPackage not found for $requesterUserId:$requesterDeviceId ($fetched) -> abort") // log-safe: a ServerFetch holds an HTTP status or an exception class name, never content
+                return end
             }
+            val keyPackage = fetched.body
             Log.d(TAG, "processWelcomeRequestBackground: keyPackage fetched (${keyPackage.length} chars)")
 
             // 3. Stage the Add in mls.bin via Rust JNI (compare-and-swap) - MlsStateLock only here.
@@ -6778,7 +6831,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             if (result == null) {
                 Log.w(TAG, "processWelcomeRequestBackground: not staged (MlsStateLock or mls.bin) -> abort")
-                return
+                return AdmissionHold.End.Done
             }
             if (!result.optBoolean("ok", false)) {
                 // A TOKEN, never prose: `stale-epoch-known`, `already-member`, `foreground-active`, ...
@@ -6791,7 +6844,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     BackgroundWelcomeAnswer.Level.WARN -> Log.w(TAG, line)
                     BackgroundWelcomeAnswer.Level.ERROR -> Log.e(TAG, line)
                 }
-                return
+                return AdmissionHold.End.Done
             }
             val welcomePayload  = result.getString("welcome")
             val ratchetTree     = result.optString("ratchetTree").takeIf { it.isNotEmpty() && it != "null" }
@@ -6851,6 +6904,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             if (outcome is BackgroundWelcomeAnswer.Outcome.Accepted) {
                 announceOwnDevicesAdded(result, "processWelcomeRequestBackground")
             }
+            return AdmissionHold.End.Done
         } finally {
             // 6. Release the Redis lock in all cases
             releaseAddLock(ctx, secret, groupId, hold.token)
@@ -6942,15 +6996,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     /**
-     * Fetches the MLS KeyPackage (base64) of a target device via the PushSecret endpoint.
-     * Returns null on failure.
+     * Fetches the MLS KeyPackage (base64) of a target device via the PushSecret endpoint: [ServerFetch.Got]
+     * with the package, or WHY not ([ServerFetch.Unreachable] is a server never reached, which keeps the request).
      */
     private fun fetchKeyPackage(
         ctx: PushContext,
         secret: String,
         targetUserId: String,
         targetDeviceId: String,
-    ): String? {
+    ): ServerFetch {
         return try {
             val url = URL(
                 "${ctx.baseUrl}/api/mls/push/key-package" +
@@ -6969,17 +7023,19 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 val code = conn.responseCode
                 if (code != 200) {
                     Log.e(TAG, "fetchKeyPackage: HTTP $code target=$targetUserId:$targetDeviceId")
-                    null
+                    ServerFetch.Answered(code)
                 } else {
                     val text = conn.inputStream.bufferedReader().use { it.readText() }
-                    JSONObject(text).optString("keyPackage").takeIf { it.isNotEmpty() }
+                    val keyPackage = JSONObject(text).optString("keyPackage").takeIf { it.isNotEmpty() }
+                    if (keyPackage != null) ServerFetch.Got(keyPackage) else ServerFetch.Answered(code)
                 }
             } finally {
                 conn.disconnect()
             }
         } catch (e: Exception) {
+            // Classified at the throw: a transport failure is no answer about the target, a malformed body is.
             Log.e(TAG, "fetchKeyPackage: exception: ${e.javaClass.simpleName}")
-            null
+            ServerFetch.ofThrowable(e)
         }
     }
 
@@ -7778,10 +7834,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val now = when {
             MainActivity.isInForeground -> HeldFrames.Replay.FOREGROUND
             !HeldFrames.belongsTo(held, userId) -> HeldFrames.Replay.GONE
+            // A warm process refused this admission and is still warm: fetching it again could only be refused again.
+            AdmissionHold.waitsForColdProcess(held, HeldFrameWorker.processRun()) -> HeldFrames.Replay.COLD_ONLY
             else -> null
         }
         if (now != null) {
-            val detail = if (now == HeldFrames.Replay.GONE) "it names no account signed in now - dropped" else "the app is in front"
+            val detail = when (now) {
+                HeldFrames.Replay.GONE -> "it names no account signed in now - dropped"
+                HeldFrames.Replay.COLD_ONLY -> "a warm process refused it - kept for a process that is not warm"
+                else -> "the app is in front"
+            }
             finishHeldWake(held, now, detail, verdict)
             settled.complete(now)
             return HeldArrival(settled, verdict, fetch = {}, leave = {})
@@ -7974,6 +8036,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                         when (dispatchEnvelope(WakeAnswer.refOf(held.fields)?.tag ?: "none", held.frameKey, step.fields)) {
                             EnvelopeRun.DRAWN_NOW -> HeldFrames.Replay.UPGRADED
                             EnvelopeRun.HANDLED_NOW -> HeldFrames.Replay.HANDLED
+                            EnvelopeRun.HANDED_TO_LANE -> HeldFrames.Replay.ON_LANE
                             EnvelopeRun.DROPPED -> HeldFrames.Replay.GONE
                             EnvelopeRun.KEPT -> HeldFrames.Replay.FOREGROUND
                         }
@@ -8107,6 +8170,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         /** Handed to the router, handled with nothing drawn (an admission, a salon read, a silent push). */
         HANDLED_NOW,
 
+        /**
+         * Handed to the lane, whose own run ENDS the wake ([AdmissionHold]): settled when it is done,
+         * kept when it could not run. The dispatch settles nothing - a lane that dies leaves it held.
+         */
+        HANDED_TO_LANE,
+
         /** The app is in front and this type does not act there: kept held for the hand-back. */
         KEPT,
 
@@ -8135,8 +8204,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             else -> Unit
         }
-        dispatchPush(if (WakeAnswer.ledgered(fields["type"])) fields + (HeldFrames.ENVELOPE_KEY to envelopeId) else fields)
-        return if (verdict == WakeAnswer.Dispatch.DRAWS) EnvelopeRun.DRAWN_NOW else EnvelopeRun.HANDLED_NOW
+        dispatchPush(if (WakeAnswer.carriesEnvelopeId(fields["type"])) fields + (HeldFrames.ENVELOPE_KEY to envelopeId) else fields)
+        return when {
+            AdmissionHold.endsOnLane(fields["type"]) -> EnvelopeRun.HANDED_TO_LANE
+            verdict == WakeAnswer.Dispatch.DRAWS -> EnvelopeRun.DRAWN_NOW
+            else -> EnvelopeRun.HANDLED_NOW
+        }
     }
 
     /**

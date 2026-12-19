@@ -56,6 +56,10 @@ already answered `GET /mls/push/wake?envelopeId=`; this is the declaration and t
   add-lock serializes it, and the server accepts one commit per epoch, so a second run finds the member
   already staged or already added and does nothing; the full push had no ledger either and already ran it
   once per delivery. A salon read is a pure cancellation.
+- **An admission that could not run is KEPT, and its lane owns its end** (2026-12-19). The dispatch of a
+  welcome request settles no held copy (`EnvelopeRun.HANDED_TO_LANE`, `Replay.ON_LANE`); the run settles it when
+  done and holds it, as a silent envelope wake replayed by an event with no job, when the process was warm or the
+  server never reached ([admission hold](../services/chat-delivery-mls-background-welcome.md#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19)).
 - **One table of types** (`WakeAnswer.ROUTES`): `ENVELOPE_TYPES`, `ledgered` and `dispatchVerdict` all
   read it. `routePush` (a chain of `msgType ==` tests) cannot, so `pushWakeCompiled.test.ts` asserts its
   branches name exactly the table's keys.

@@ -91,6 +91,9 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                     Log.d(TAG, "hold: the app is in front, its drain reads the frame -> not held group=${ConversationRef.of(frame.groupId)}")
                     return
                 }
+                if (admission == HeldFrames.Admission.HELD_FOR_EVENT) {
+                    Log.d(TAG, "hold: a kept admission -> held, replayed by the next event (a push, the network, the app leaving the front, a new process); no job")
+                }
                 if (admission == HeldFrames.Admission.HELD_FOR_HANDBACK) {
                     Log.d(TAG, "hold: an envelope wake failed while the app is in front -> held, replayed when the app leaves the front group=${ConversationRef.of(frame.groupId)}")
                 }
@@ -226,6 +229,9 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * one per process.
          */
         private val PROCESS_RUN: String = java.util.UUID.randomUUID().toString()
+
+        /** [PROCESS_RUN], for a hold that names the run that refused it ([AdmissionHold.COLD_ONLY_RUN_KEY]). */
+        internal fun processRun(): String = PROCESS_RUN
 
         /**
          * Claims the draw of [queuedMessageId] for this process run ([DrawnWakes.claim]). Under the
