@@ -48,6 +48,7 @@ const BACKDROP_ROUTES: readonly (readonly [
   ['/live-reports', 'feed', false],
   ['/calendar', 'agenda', true],
   ['/events', 'agenda', true],
+  ['/timetable', 'agenda', true],
   ['/chat', 'chat', false],
   ['/g', 'chat', false],
   ['/communities', 'communities', false],

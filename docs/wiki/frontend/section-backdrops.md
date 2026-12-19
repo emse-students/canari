@@ -25,7 +25,7 @@ lists the bare ones (login, auth, legal, camera, `/f`, `/q`, `/vss`, `/dev`, the
 | --- | --- | --- |
 | `/posts`, `/post`, `/lives` | Feed | translucent |
 | `/live-reports` | Feed | opaque |
-| `/calendar`, `/events` | Agenda | translucent |
+| `/calendar`, `/events`, `/timetable` | Agenda | translucent |
 | `/chat`, `/g` (group invite) | Discussions | opaque |
 | `/communities`, `/c` (invite) | Communities | opaque |
 | `/associations`, `/institutions` | Communities | translucent |

@@ -6,7 +6,7 @@ The mechanism is in [section-backdrops](../../frontend/section-backdrops.md).
 
 1. **Every signed-in page has a backdrop.** Plain stay: sign-in and `/auth`, `/legal`, the camera, the public guest pages (`/f`, the CanaQuiz phone page `/q`), the VSS
    reporting space (sober by principle), the SSR shell, the dev previews, `/` (a redirect) and the static `.well-known` files.
-2. **Tint and motifs.** A page wears the tint of the section it belongs to: a post, a live (and the live-report reader) the Feed; an event the Agenda (`/events`
+2. **Tint and motifs.** A page wears the tint of the section it belongs to: a post, a live (and the live-report reader) the Feed; an event and the personal timetable the Agenda (`/events`
    redirects there); an association, an institution and a community invite Communities; a group invite Discussions; the account's purchases the Shop.
    **A page with no parent section shares ONE new neutral tint** (a warm sand) with its own five outline patterns (a bell, a person, a magnifier, a compass, a
    book): notifications, dashboard, profile, search, help, directory, documents, lists, forms, bookings, admin. Light and dark are tuned like the others and

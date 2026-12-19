@@ -19,6 +19,7 @@ const WEARS: readonly (readonly [string, BackdropSection, boolean])[] = [
   ['/calendar', 'agenda', true],
   ['/calendar/export', 'agenda', true],
   ['/events', 'agenda', true],
+  ['/timetable', 'agenda', true],
   ['/chat', 'chat', false],
   ['/g/join/tok', 'chat', false],
   ['/communities', 'communities', false],
