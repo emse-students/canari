@@ -104,7 +104,16 @@ impl<R: Runtime> Keystore<R> {
 }
 
 /// The keyring entry of a presence-bound key, apart from the shared path's `mls_key_` entries.
+/// REFUSED in a release build: a desktop keyring releases it to anything running as the user, so it
+/// is no presence-bound key at all, and only a debug build may stand one in (the caller refuses too).
 fn bound_entry(alias: &str) -> crate::Result<keyring::Entry> {
+    if !cfg!(debug_assertions) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "no presence-bound key on a release desktop build",
+        )
+        .into());
+    }
     Ok(keyring::Entry::new(
         "fr.emse.canari",
         &format!("bound_key_{alias}"),

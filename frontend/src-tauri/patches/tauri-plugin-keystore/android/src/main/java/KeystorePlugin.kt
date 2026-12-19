@@ -464,6 +464,7 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
             generateBoundKey(args.alias)
             Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, boundKey(args.alias)) }
         } catch (e: Exception) {
+            android.util.Log.e("KeystorePlugin", "storeBoundKey failed before the sheet: ${e.javaClass.simpleName}")
             invoke.reject("storeBoundKey failed: ${e.message}")
             return
         }
@@ -510,6 +511,14 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
             return
         } catch (e: Exception) {
             invoke.reject("unreadable: ${e.message}")
+            return
+        }
+        // The key is there and valid; a phone that can raise no sheet it opens to (Android 10 and
+        // older with every fingerprint removed) says so, rather than "try again" for ever.
+        val why = boundKeyUnavailable()
+        if (why != null) {
+            android.util.Log.w("KeystorePlugin", "the bound key cannot be opened on this phone now: $why")
+            invoke.reject("unavailable: $why", BOUND_KEY_UNAVAILABLE)
             return
         }
         authenticateWith(cipher, args.title, args.subtitle, args.cancelTitle, invoke) { authorised ->
@@ -603,7 +612,8 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
 
     /// Raises the sheet over `cipher`, and hands the AUTHORISED cipher to `then` once the user passed
     /// it. One finger not recognised is no answer: the sheet stays open for another try. A sheet the
-    /// user closed is [PROMPT_DISMISSED]; every other end (a lockout) a rejection with its number.
+    /// user closed is [PROMPT_DISMISSED]; a phone with no authenticator the key opens to
+    /// [BOUND_KEY_UNAVAILABLE]; every other end (a lockout) a rejection with its number.
     private fun authenticateWith(
         cipher: Cipher,
         title: String?,
@@ -629,12 +639,20 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 super.onAuthenticationError(errorCode, errString)
+                val code = errorCode
                 if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
                     errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
                     errorCode == BiometricPrompt.ERROR_CANCELED
                 ) {
                     invoke.reject("Authentication dismissed: $errorCode", PROMPT_DISMISSED)
+                } else if (errorCode == BiometricPrompt.ERROR_NO_BIOMETRICS ||
+                    errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL ||
+                    errorCode == BiometricPrompt.ERROR_HW_NOT_PRESENT
+                ) {
+                    android.util.Log.w("KeystorePlugin", "no authenticator the bound key opens to: $code")
+                    invoke.reject("unavailable: authenticator $errorCode", BOUND_KEY_UNAVAILABLE)
                 } else {
+                    android.util.Log.w("KeystorePlugin", "the bound key sheet ended: $code")
                     invoke.reject("Authentication error: $errorCode")
                 }
             }

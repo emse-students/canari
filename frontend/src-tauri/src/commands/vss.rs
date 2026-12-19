@@ -242,58 +242,37 @@ pub(crate) async fn vss_referent_unlock(
         let store = BoundKeyStore::new(app.clone(), prompt.unwrap_or_default());
         let name = alias(&account);
         let recorded = read_file(&memory.device())?.and_then(|b| String::from_utf8(b).ok());
-        let (keys, created) = match recorded {
-            // No device recorded here. The keystore may still hold one (an iOS keychain outlives a
-            // reinstall): it is ADOPTED, never overwritten - a colleague's handover may be sealed to it.
-            None => match store.probe(&name) {
-                BoundProbe::Present => match store.read(&name) {
-                    BoundRead::Found(secret) => {
-                        let keys = referent::device_keys(&Secret32::new(secret)).map_err(code)?;
+        let (mut probe, mut read) = (None, None);
+        // Each turn asks the keystore ONE thing `decide` lacks, so it ends within three turns.
+        let (keys, created) = loop {
+            match decide(recorded.is_some(), probe, read) {
+                Next::Probe => probe = Some(store.probe(&name)),
+                Next::Read => read = Some(store.read(&name)),
+                Next::Refuse(why) => return Err(why.to_string()),
+                Next::Open { secret, adopted } => {
+                    let keys = referent::device_keys(&Secret32::new(secret)).map_err(code)?;
+                    if adopted {
                         write_file(&memory.device(), hex(&keys.id()).as_bytes())?;
                         log::info!("[VSS] the referent device left in the keystore was adopted");
-                        (keys, false)
-                    }
-                    BoundRead::Dismissed => return Err("dismissed".to_string()),
-                    BoundRead::Gone | BoundRead::Unreadable => {
-                        return Err("keystore-unreadable".to_string())
-                    }
-                },
-                BoundProbe::Absent => {
-                    let secret = Secret32::new(random::<32>().map_err(code)?);
-                    match store.store(&secret, &name) {
-                        Ok(()) => {}
-                        Err(BoundWriteError::Unavailable) => {
-                            return Err("device-unsecured".to_string())
-                        }
-                        Err(BoundWriteError::Dismissed) => return Err("dismissed".to_string()),
-                        Err(BoundWriteError::Failed(e)) => return Err(format!("keystore: {e}")),
-                    }
-                    let keys = referent::device_keys(&secret).map_err(code)?;
-                    write_file(&memory.device(), hex(&keys.id()).as_bytes())?;
-                    log::info!("[VSS] a referent device was minted on this phone");
-                    (keys, true)
-                }
-                BoundProbe::Unreadable => return Err("keystore-unreadable".to_string()),
-            },
-            Some(device) => match store.read(&name) {
-                BoundRead::Found(secret) => {
-                    let secret = Secret32::new(secret);
-                    let keys = referent::device_keys(&secret).map_err(code)?;
-                    if hex(&keys.id()) != device {
+                        forget_shared_path_entry(&app, &name);
+                    } else if recorded.as_deref() != Some(hex(&keys.id()).as_str()) {
                         log::error!(
                             "[VSS] the keystore holds another device than the one recorded"
                         );
                         return Err("device-mismatch".to_string());
                     }
-                    (keys, false)
+                    break (keys, false);
                 }
-                BoundRead::Dismissed => return Err("dismissed".to_string()),
-                BoundRead::Gone => {
-                    log::error!("[VSS] the recorded referent device has no key in the keystore");
-                    return Err("key-absent".to_string());
+                Next::Mint => {
+                    let secret = Secret32::new(random::<32>().map_err(code)?);
+                    store.store(&secret, &name).map_err(write_refusal)?;
+                    let keys = referent::device_keys(&secret).map_err(code)?;
+                    write_file(&memory.device(), hex(&keys.id()).as_bytes())?;
+                    log::info!("[VSS] a referent device was minted on this phone");
+                    forget_shared_path_entry(&app, &name);
+                    break (keys, true);
                 }
-                BoundRead::Unreadable => return Err("keystore-unreadable".to_string()),
-            },
+            }
         };
         let device = hex(&keys.id());
         *SESSION
@@ -302,6 +281,81 @@ pub(crate) async fn vss_referent_unlock(
         Ok(json!({ "device": device, "created": created }))
     })
     .await
+}
+
+/// What [`vss_referent_unlock`] does next, from what the keystore has answered so far.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// Ask whether the keystore holds a key, with no sheet.
+    Probe,
+    /// Read the key behind the sheet.
+    Read,
+    /// Make a new device: the keystore PROVED it holds none, and nothing is recorded here.
+    Mint,
+    /// The key read. `adopted`: nothing was recorded here, it is recorded now; otherwise it must be
+    /// the device recorded.
+    Open { secret: [u8; 32], adopted: bool },
+    /// Stop, with the code the space shows.
+    Refuse(&'static str),
+}
+
+/// THE UNLOCK TABLE, pure. With a device recorded, the key is read: proven gone is `key-absent` (the
+/// lost-key door). With none, the keystore is probed first: a key there is ADOPTED, never overwritten
+/// (an iOS keychain outlives a reinstall, and a colleague's handover may be sealed to it); only a
+/// keystore's own proof that nothing is there mints. A key the probe saw and the read then proved
+/// gone (Android: the lock screen removed in between) mints too, since nothing here names it. No
+/// answer short of a proof destroys or replaces anything: `keystore-unreadable` is "try again".
+fn decide(recorded: bool, probe: Option<BoundProbe>, read: Option<BoundRead>) -> Next {
+    let refuse = |r: BoundRead| match r {
+        BoundRead::Dismissed => Next::Refuse("dismissed"),
+        BoundRead::Unavailable => Next::Refuse("device-unsecured"),
+        _ => Next::Refuse("keystore-unreadable"),
+    };
+    match (recorded, probe, read) {
+        (true, _, None) => Next::Read,
+        (true, _, Some(BoundRead::Found(secret))) => Next::Open {
+            secret,
+            adopted: false,
+        },
+        (true, _, Some(BoundRead::Gone)) => {
+            log::error!("[VSS] the recorded referent device has no key in the keystore");
+            Next::Refuse("key-absent")
+        }
+        (true, _, Some(r)) => refuse(r),
+        (false, None, _) => Next::Probe,
+        (false, Some(BoundProbe::Absent), _) => Next::Mint,
+        (false, Some(BoundProbe::Unreadable), _) => Next::Refuse("keystore-unreadable"),
+        (false, Some(BoundProbe::Present), None) => Next::Read,
+        (false, Some(BoundProbe::Present), Some(BoundRead::Found(secret))) => Next::Open {
+            secret,
+            adopted: true,
+        },
+        (false, Some(BoundProbe::Present), Some(BoundRead::Gone)) => {
+            log::warn!("[VSS] the key the probe saw was proven gone by the read - a new device");
+            Next::Mint
+        }
+        (false, Some(BoundProbe::Present), Some(r)) => refuse(r),
+    }
+}
+
+/// The code a refused write shows.
+fn write_refusal(e: BoundWriteError) -> String {
+    match e {
+        BoundWriteError::Unavailable => "device-unsecured".to_string(),
+        BoundWriteError::Dismissed => "dismissed".to_string(),
+        BoundWriteError::Failed(e) => format!("keystore: {e}"),
+    }
+}
+
+/// Deletes what builds before the presence-bound path left under the same alias on the SHARED path
+/// (its unattended copies included). DELETE ONLY: nothing here ever reads that path. Best effort:
+/// a failure is logged and leaves the bound key untouched.
+fn forget_shared_path_entry(app: &tauri::AppHandle, name: &str) {
+    if let Err(e) =
+        crate::keystore_bridge::PluginDeviceKeyStore::new(app.clone()).delete_guarded(name)
+    {
+        log::warn!("[VSS] the shared-path entry of an earlier build could not be deleted: {e}");
+    }
 }
 
 /// Leaves the space: the keys are dropped (and zeroed) from this process.
@@ -676,6 +730,10 @@ pub(crate) async fn vss_referent_forget(
 ) -> Result<(), String> {
     log::debug!("[VSS] vss_referent_forget");
     blocking(move || {
+        // Never beside an unlock: its write, landing after this delete, would outlive the wipe.
+        let _one = UNLOCKING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let memory = memory_of(&app, &account)?;
         {
             let mut guard = SESSION
@@ -690,6 +748,7 @@ pub(crate) async fn vss_referent_forget(
         BoundKeyStore::new(app.clone(), Default::default())
             .delete(&alias(&account))
             .map_err(|e| format!("keystore: {e}"))?;
+        forget_shared_path_entry(&app, &alias(&account));
         match std::fs::remove_dir_all(&memory.dir) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -760,5 +819,108 @@ mod tests {
         assert_eq!(held(&path).unwrap(), vec![a.clone(), b]);
         assert_eq!(remember(&path, &[vec![9u8]]).unwrap_err(), "diverged");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    const K: [u8; 32] = [3u8; 32];
+
+    /// Every row of the unlock table. Swapping "gone" and "cannot read now" anywhere fails here: only
+    /// a proof mints or shows the lost-key door, and nothing short of one replaces a key.
+    #[test]
+    fn the_unlock_table() {
+        use BoundProbe as P;
+        use BoundRead as R;
+        let open = |adopted| Next::Open { secret: K, adopted };
+        // A device recorded: read, never probe.
+        assert_eq!(decide(true, None, None), Next::Read);
+        assert_eq!(decide(true, None, Some(R::Found(K))), open(false));
+        assert_eq!(
+            decide(true, None, Some(R::Gone)),
+            Next::Refuse("key-absent")
+        );
+        assert_eq!(
+            decide(true, None, Some(R::Unreadable)),
+            Next::Refuse("keystore-unreadable")
+        );
+        assert_eq!(
+            decide(true, None, Some(R::Dismissed)),
+            Next::Refuse("dismissed")
+        );
+        assert_eq!(
+            decide(true, None, Some(R::Unavailable)),
+            Next::Refuse("device-unsecured")
+        );
+        // None recorded: probe first.
+        assert_eq!(decide(false, None, None), Next::Probe);
+        assert_eq!(decide(false, Some(P::Absent), None), Next::Mint);
+        assert_eq!(
+            decide(false, Some(P::Unreadable), None),
+            Next::Refuse("keystore-unreadable")
+        );
+        assert_eq!(decide(false, Some(P::Present), None), Next::Read);
+        assert_eq!(
+            decide(false, Some(P::Present), Some(R::Found(K))),
+            open(true)
+        );
+        assert_eq!(decide(false, Some(P::Present), Some(R::Gone)), Next::Mint);
+        assert_eq!(
+            decide(false, Some(P::Present), Some(R::Unreadable)),
+            Next::Refuse("keystore-unreadable")
+        );
+        assert_eq!(
+            decide(false, Some(P::Present), Some(R::Dismissed)),
+            Next::Refuse("dismissed")
+        );
+        assert_eq!(
+            decide(false, Some(P::Present), Some(R::Unavailable)),
+            Next::Refuse("device-unsecured")
+        );
+    }
+
+    /// The table never asks again what it was told, so the unlock loop ends.
+    #[test]
+    fn the_unlock_table_never_asks_twice() {
+        let probes = [
+            BoundProbe::Present,
+            BoundProbe::Absent,
+            BoundProbe::Unreadable,
+        ];
+        let reads = [
+            BoundRead::Found(K),
+            BoundRead::Gone,
+            BoundRead::Unreadable,
+            BoundRead::Dismissed,
+            BoundRead::Unavailable,
+        ];
+        for recorded in [true, false] {
+            for probe in probes.iter().copied().map(Some).chain([None]) {
+                for read in reads.iter().copied().map(Some).chain([None]) {
+                    let next = decide(recorded, probe, read);
+                    assert!(!(next == Next::Probe && (recorded || probe.is_some())));
+                    assert!(!(next == Next::Read && read.is_some()));
+                }
+            }
+        }
+    }
+
+    /// The referent key never goes through the shared keystore path: this file names it only to
+    /// DELETE what earlier builds left there.
+    #[test]
+    fn the_shared_path_is_only_ever_deleted_from() {
+        let source = include_str!("vss.rs");
+        let code = &source[..source.find("#[cfg(test)]").unwrap()];
+        let named = code.matches("PluginDeviceKeyStore").count();
+        let deletes = code
+            .matches("PluginDeviceKeyStore::new(app.clone()).delete_guarded(")
+            .count();
+        assert_eq!(named, 1, "one place names the shared path");
+        assert_eq!(deletes, named, "and it only deletes");
+        for read in [
+            "read_unattended",
+            "retrieve_device_key",
+            "store_guarded",
+            "get_key_bytes",
+        ] {
+            assert!(!code.contains(read), "commands/vss.rs must not call {read}");
+        }
     }
 }

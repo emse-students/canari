@@ -7,6 +7,11 @@
 //! `WhenPasscodeSetThisDeviceOnly`, with no background copy. So a copy of the app's files, or a phone
 //! unlocked once since boot, opens nothing (docs/wiki/vss-referents-space.md, "The device key").
 //!
+//! `KEY_NOT_WRAPPED` IS GONE HERE, unlike on the shared path (`keystore_bridge.rs`, where it is its own
+//! answer and never "absent", since the at-rest key it guards may be the only copy): a bound entry is
+//! minted under its OWN fresh wrapping key, then written behind the sheet, so a wrapping key with
+//! nothing beside it is a write that never finished - no secret was ever held under it.
+//!
 //! THERE IS NO UNATTENDED READ HERE. "Gone" and "cannot read now" are told by the plugin's own answers,
 //! typed at the throw: a resolved `null` is gone, `KEY_NOT_WRAPPED` a key never finished (gone too), a
 //! dismissed sheet `PROMPT_DISMISSED`, a phone that cannot hold such a key `BOUND_KEY_UNAVAILABLE`, and
@@ -28,7 +33,7 @@ use crate::keystore_bridge::{PluginRejection, KEY_NOT_WRAPPED, PROMPT_DISMISSED}
 pub(crate) const BOUND_KEY_UNAVAILABLE: &str = "BOUND_KEY_UNAVAILABLE";
 
 /// What a read behind the sheet answered.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoundRead {
     Found([u8; 32]),
     /// The user closed the sheet: the key is there, it was not asked for.
@@ -37,10 +42,13 @@ pub(crate) enum BoundRead {
     Gone,
     /// The platform could not answer (a lockout, a locked keychain): the key may well be there.
     Unreadable,
+    /// This phone can no longer raise a sheet the key opens to (Android 10 and older: every
+    /// fingerprint removed). The key is there; enrolling one again opens it.
+    Unavailable,
 }
 
 /// What a probe (no sheet, nothing decrypted) answered.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoundProbe {
     Present,
     /// Nothing usable: no entry, or one never finished - a write may take its place.
@@ -66,6 +74,10 @@ fn read_outcome(plugin: Result<Option<String>, PluginRejection>) -> BoundRead {
         Err(r) if r.code.as_deref() == Some(PROMPT_DISMISSED) => {
             log::info!("[BOUND_KEY] the sheet was dismissed - the key was not read");
             return BoundRead::Dismissed;
+        }
+        Err(r) if r.code.as_deref() == Some(BOUND_KEY_UNAVAILABLE) => {
+            log::warn!("[BOUND_KEY] no sheet this key opens to can be raised on this phone now");
+            return BoundRead::Unavailable;
         }
         Err(r) if r.code.as_deref() == Some(KEY_NOT_WRAPPED) => {
             log::warn!("[BOUND_KEY] a wrapping key with no wrapped key beside it: never finished");
@@ -112,7 +124,10 @@ fn store_outcome(plugin: Result<(), PluginRejection>) -> Result<(), BoundWriteEr
             log::info!("[BOUND_KEY] this phone cannot hold a presence-bound key");
             Err(BoundWriteError::Unavailable)
         }
-        Err(r) if r.code.as_deref() == Some(PROMPT_DISMISSED) => Err(BoundWriteError::Dismissed),
+        Err(r) if r.code.as_deref() == Some(PROMPT_DISMISSED) => {
+            log::info!("[BOUND_KEY] the sheet was dismissed - the key was not written");
+            Err(BoundWriteError::Dismissed)
+        }
         Err(r) => {
             let e = r.message;
             log::error!("[BOUND_KEY] the key could not be written: {e}");
@@ -217,6 +232,10 @@ mod tests {
         assert_eq!(
             read_outcome(Err(rejected(Some(PROMPT_DISMISSED), "x"))),
             BoundRead::Dismissed
+        );
+        assert_eq!(
+            read_outcome(Err(rejected(Some(BOUND_KEY_UNAVAILABLE), "x"))),
+            BoundRead::Unavailable
         );
         assert_eq!(
             read_outcome(Err(rejected(None, "OSStatus -25293"))),

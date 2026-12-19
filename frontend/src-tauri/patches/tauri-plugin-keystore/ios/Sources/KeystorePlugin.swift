@@ -378,12 +378,17 @@ class KeystorePlugin: Plugin {
     ]
   }
 
-  /// Whether the presence-bound item is there, WITHOUT a sheet and without decrypting it:
-  /// `errSecInteractionNotAllowed` is the item answering that it needs the user, so it IS there.
+  /// Whether the presence-bound item is there, WITHOUT a sheet and without decrypting it. The
+  /// context forbids interaction, so an item that needs the user answers
+  /// `errSecInteractionNotAllowed`: it IS there. Not `kSecUseAuthenticationUISkip`, which SILENTLY
+  /// skips such an item and would answer `errSecItemNotFound` for a key that exists - read as gone,
+  /// that would mint over it or wipe it.
   private func boundItemStatus(_ alias: String) -> OSStatus {
+    let context = LAContext()
+    context.interactionNotAllowed = true
     var query = boundQuery(alias)
     query[kSecReturnAttributes as String] = true
-    query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUISkip
+    query[kSecUseAuthenticationContext as String] = context
     let status = SecItemCopyMatching(query as CFDictionary, nil)
     return status == errSecInteractionNotAllowed ? errSecSuccess : status
   }
@@ -410,11 +415,16 @@ class KeystorePlugin: Plugin {
     else {
       throw error!.takeRetainedValue() as Error
     }
-    SecItemDelete(boundQuery(args.alias) as CFDictionary)
+    var status = SecItemDelete(boundQuery(args.alias) as CFDictionary)
+    if status != errSecSuccess && status != errSecItemNotFound {
+      KeystoreLog.log.error(
+        "[KeystorePlugin] storeBoundKey: clearing the previous item failed (status=\(status, privacy: .public))"
+      )
+    }
     var add = boundQuery(args.alias)
     add[kSecValueData as String] = keyData
     add[kSecAttrAccessControl as String] = access
-    let status = SecItemAdd(add as CFDictionary, nil)
+    status = SecItemAdd(add as CFDictionary, nil)
     guard status == errSecSuccess else {
       KeystoreLog.log.error(
         "[KeystorePlugin] storeBoundKey: keychain add failed (status=\(status, privacy: .public))")
@@ -424,21 +434,11 @@ class KeystorePlugin: Plugin {
   }
 
   /// Reads the presence-bound key behind the sheet. `{"keyBytes": null}` ONLY when the item is
-  /// absent (`errSecItemNotFound`, before or behind the sheet); a dismissed sheet is
+  /// absent (`errSecItemNotFound`: the read itself says so, no probe before it); a dismissed sheet is
   /// [kPromptDismissed]; every other status THROWS with its OSStatus - a lockout or a locked device
   /// says nothing of whether the key is there, and the caller must not read it as gone.
   @objc public func getBoundKey(_ invoke: Invoke) throws {
     let args = try invoke.parseArgs(GetBoundKeyRequest.self)
-    let present = boundItemStatus(args.alias)
-    if present == errSecItemNotFound {
-      invoke.resolve(["keyBytes": NSNull()])
-      return
-    }
-    guard present == errSecSuccess else {
-      KeystoreLog.log.error(
-        "[KeystorePlugin] getBoundKey: probe failed (status=\(present, privacy: .public))")
-      throw NSError(domain: NSOSStatusErrorDomain, code: Int(present), userInfo: nil)
-    }
     let context = LAContext()
     context.localizedReason = args.reason ?? kBiometricReason
     context.interactionNotAllowed = false
@@ -455,6 +455,7 @@ class KeystorePlugin: Plugin {
       return
     }
     if status == errSecItemNotFound {
+      KeystoreLog.log.notice("[KeystorePlugin] getBoundKey: no bound item")
       invoke.resolve(["keyBytes": NSNull()])
       return
     }
@@ -486,6 +487,8 @@ class KeystorePlugin: Plugin {
     let args = try invoke.parseArgs(BoundKeyAliasRequest.self)
     let status = SecItemDelete(boundQuery(args.alias) as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
+      KeystoreLog.log.error(
+        "[KeystorePlugin] deleteBoundKey: failed (status=\(status, privacy: .public))")
       throw NSError(domain: NSOSStatusErrorDomain, code: Int(status), userInfo: nil)
     }
     invoke.resolve()
