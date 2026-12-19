@@ -296,12 +296,18 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.11.3
+
+The what's-new (`guides/whatsNew1113.ts`), replacing 1.11.2's. ONE id, `whats-new-1-11-3`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, three one-line items: the Calendrier, backdrops on every page, the Minesweeper
+player page. Pinned in `guides/whatsNew1113.test.ts`. 1.11.2's id stays on the allowlist for old clients (retirement
+rule below). `store/whats-new.txt` (`version: 1.11.3`) may say more, the fixes included.
+
 ## What's new in 1.11.2
 
-The what's-new (`guides/whatsNew1112.ts`), replacing 1.11.1's. ONE id, `whats-new-1-11-2`, `news: true`, a centred
+The what's-new of 1.11.2 (retired by 1.11.3), replacing 1.11.1's. ONE id, `whats-new-1-11-2`, `news: true`, a centred
 "Quoi de neuf" summary on `/posts`, three one-line items: joining a group call already in progress, "Tout marquer comme
-lu" on every device, limited places and a waiting list in forms. Pinned in `guides/whatsNew1112.test.ts`.
-1.11.1's id stays on the allowlist for old clients (retirement rule below). **The guide follows the store notes, not
+lu" on every device, limited places and a waiting list in forms. 1.11.1's id stays on the allowlist for old clients (retirement rule below). **The guide follows the store notes, not
 only `package.json`:** `guideNews.test.ts` also requires the declared news id (or `NO_NEWS_FOR`) to match the
 `version:` line of `store/whats-new.txt`, so the pull request that prepares a version's store notes fails until the
 guide moves too, instead of `main` going red at the first alpha.
