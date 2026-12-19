@@ -63,29 +63,20 @@ describe('renderedAvatarPng', () => {
     expect(calls.filter((c) => c.startsWith('drawImage'))).toHaveLength(1);
   });
 
-  it('reads a photo served from another origin through fetch, never the tainting <img>', async () => {
-    // A named group's picture on the native apps: the `<img>` holds the API URL itself.
-    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue({ width: 80, height: 60 }));
-    const get = vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(['x']) });
-    vi.stubGlobal('fetch', get);
+  it('does not read a photo from another origin, which would taint the canvas', async () => {
     const root = document.createElement('span');
-    root.appendChild(photo('https://canari.emse.fr/api/media/public/g1.webp'));
-    expect(await renderedAvatarPng(root)).toBe('data:image/png;base64,x');
-    expect(get).toHaveBeenCalledTimes(1);
-    expect(calls.filter((c) => c.startsWith('drawImage'))).toHaveLength(1);
-    // The same pill redrawn asks nothing again.
-    await renderedAvatarPng(root);
-    expect(get).toHaveBeenCalledTimes(1);
-    vi.unstubAllGlobals();
-  });
-
-  it('draws nothing, and says so, when the foreign photo cannot be read', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('refused')));
-    const root = document.createElement('span');
-    root.appendChild(photo('https://canari.emse.fr/api/media/public/g2.webp'));
+    root.appendChild(photo('https://canari.emse.fr/api/users/a/avatar'));
     expect(await renderedAvatarPng(root)).toBeNull();
     expect(calls.some((c) => c.startsWith('drawImage'))).toBe(false);
-    vi.unstubAllGlobals();
+  });
+
+  it('paints a CORS-mode photo from another origin: its pixels are clean (a named group)', async () => {
+    const root = document.createElement('span');
+    const img = photo('https://canari.emse.fr/api/media/public/g1.webp');
+    img.crossOrigin = 'anonymous';
+    root.appendChild(img);
+    expect(await renderedAvatarPng(root)).toBe('data:image/png;base64,x');
+    expect(calls.filter((c) => c.startsWith('drawImage'))).toHaveLength(1);
   });
 
   it('paints the initials on their own background when there is no photo', async () => {
