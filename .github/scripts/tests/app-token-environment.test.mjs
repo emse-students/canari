@@ -2,7 +2,6 @@
 // The App's private key lives only in the `automerge-app` environment, restricted to main and the release refs,
 // which only admins and the App may create. A job that mints the token without declaring the environment
 // would read nothing (or a repository-level copy, which the hardening deletes).
-// a repository-level copy, which the hardening deletes). A new job joins by declaring it.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
