@@ -9335,7 +9335,16 @@
   "admin_viewas_feed_reels": "CanaReels",
   "admin_viewas_load_error": "This feed could not be loaded. Try again in a moment.",
   "admin_viewas_empty": "Nothing in this feed for this person.",
-  "admin_viewas_media_count": "{count} media",
+  "admin_viewas_media_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} medium",
+        "countPlural=other": "{count} media"
+      }
+    }
+  ],
   "admin_viewas_reasons_label": "Visible because:",
   "admin_viewas_reasons_none": "no door opens it",
   "admin_viewas_more": "Load more",
