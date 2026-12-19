@@ -42,14 +42,13 @@ The neutral patterns are a bell, a person, a magnifier, a compass and a book.
 
 - **Blobs**: three radial gradients (two on a phone, along the top) on one `div`, painted once.
   **Patterns**: five inline outline `svg`s per section, positioned by custom properties; on a
-  desktop width they sit in a gutter measured from the right of the 6 rem rail, on a phone only the
-  first three are drawn, below the title band. No animation, no filter, no `backdrop-filter`, no image
+  desktop width they sit in a gutter measured from the right of the 6 rem rail, a phone draws none (below). No animation, no filter, no `backdrop-filter`, no image
   download (about 1.5 KB of path data per section, in the bundle).
 - **The layer is positioned at `z-index: 0`, first in the shell, and the shell is NOT an isolated
   stacking context**: `isolation` would have turned the shell into one z-level and put every shell
   banner under any portalled sheet. The content column is `z-10`, the rail and banners have their
   own rungs, so the layer is under all of them.
-- **Patterns keep out of the header band (alpha 3 reading, 2026-12-18)**: no desktop slot is above `DESKTOP_MIN_Y` (30 % of the layer), because a pattern behind a page title or subtitle on bare ground reads as drawn over it (`backdropTokens.test.ts`). **The phone slots obey the same rule since 2026-12-19** (`PHONE_MIN_Y`, 25 %): at 4 to 17 % an Agenda pin sat behind "Agenda des associations" on the Mi 9T (1.11.2-alpha.4 reading). A banner tinted with a translucent colour (the Agenda's moderation banner) shows the pattern through it, so such a banner mixes its tint into `--cn-surface-solid` instead.
+- **Patterns keep out of the header band (alpha 3 reading, 2026-12-18)**: no desktop slot is above `DESKTOP_MIN_Y` (30 % of the layer), because a pattern behind a page title or subtitle on bare ground reads as drawn over it (`backdropTokens.test.ts`). A banner tinted with a translucent colour (the Agenda's moderation banner) shows the pattern through it, so such a banner mixes its tint into `--cn-surface-solid` instead.
 - **Navigation and sticky chrome stay opaque** (review, 2026-12-18): `header`, `nav`, `.sticky`, `.fixed` and `.app-nav-rail` take the solid surface back, as do dialogs, menus, listboxes and fields, because with no blur scrolled text would ghost through a bar. The Minesweeper replay page and every place that paints TEXT with the surface colour use `--cn-surface-solid` too.
 - **Translucency** is one rule on `.app-shell[data-backdrop-surfaces='translucent']`: it overrides
   `--cn-surface` and `--cn-surface-card` (so the ~500 `bg-cn-surface` and `bg-(--cn-surface)` sites
@@ -67,7 +66,7 @@ The neutral patterns are a bell, a person, a magnifier, a compass and a book.
 - **Cross-fade**: `transition:fade|global` on the keyed layer, duration `backdropFadeMs`: 200 ms
   from 48 rem of width, 0 on a phone and under reduced motion. Opacity only.
 - **A phone draws the tint and NO pattern** (owner, 2026-12-19, [decision](../decisions/2026-12-19/backdrop-tint-only-on-phone.md)): the patterns blinked when changing screens.
-  `backdropMotifsDrawn` (`backdropPolicy.ts`, wired as `backdropState.motifs`) is true from 48 rem only, so the pattern nodes are not rendered on a phone or a native app. Where the fade is 0
+  `backdropState.desktop` (the 48 rem query) gates the pattern nodes, so none is rendered on a phone or a native phone app. **A phone in landscape or a tablet at 48 rem or more counts as desktop** and keeps the patterns and the keyed fade. Where the fade is 0
   (phone, reduced motion) the layer is ONE persistent `div` whose `data-section` changes, never a `{#key}` re-creation; the keyed fade survives on desktop. Tested in
   `SectionBackdrop.svelte.test.ts`.
 

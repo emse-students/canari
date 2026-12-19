@@ -10,5 +10,4 @@ keep the section tint, drop the decorative drawings, on a phone only. Charter: *
    SVG patterns), with a 0 ms fade on a phone: a hard swap of every node. On a phone (and under reduced motion) the layer is now ONE persistent `div` whose `data-section`
    attribute changes; the tint is a pair of custom properties, so it switches in place. The keyed cross-fade stays on desktop only.
 
-Mechanism and files: [section-backdrops](../../frontend/section-backdrops.md). The unused phone slots of `backdropMotifs.ts` stay as data for now (a reading may bring a
-phone pattern back); the stylesheet rules for them are dead on a phone.
+Mechanism and files: [section-backdrops](../../frontend/section-backdrops.md). The phone pattern slots, their `PHONE_MIN_Y` band and the stylesheet rules for them were deleted (nothing draws them). A phone in landscape or a tablet from 48 rem is "desktop" and keeps patterns and fade.

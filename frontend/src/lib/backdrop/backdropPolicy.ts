@@ -36,13 +36,3 @@ export function backdropsActive(prefs: BackdropPreferences): boolean {
 export function backdropFadeMs(args: { desktop: boolean; reducedMotion: boolean }): number {
   return args.desktop && !args.reducedMotion ? BACKDROP_FADE_MS : 0;
 }
-
-/**
- * Whether the decorative drawings (the five outline patterns) are drawn, once the layer itself is.
- * Desktop-width only (owner, 2026-12-19, "Sur telephone seulement"): on a phone the tint stays and
- * NO drawing is rendered, so nothing is created or destroyed when the screen changes. "Desktop" is
- * the app's 48 rem query (`DESKTOP_QUERY`), so the native phone apps count as phone.
- */
-export function backdropMotifsDrawn(args: { desktop: boolean }): boolean {
-  return args.desktop;
-}

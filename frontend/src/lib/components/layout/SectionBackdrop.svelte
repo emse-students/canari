@@ -23,7 +23,7 @@
   }
 
   let { section }: Props = $props();
-  const motifs = $derived(backdropState.motifs ? motifsOf(section) : []);
+  const motifs = $derived(backdropState.desktop ? motifsOf(section) : []);
 </script>
 
 {#snippet content()}
@@ -32,8 +32,7 @@
     <svg
       class="section-backdrop-motif"
       viewBox="0 0 24 24"
-      style="--dx:{motif.desktop.x};--dy:{motif.desktop.y};--dr:{motif.desktop.rotate};--px:{motif
-        .phone.x};--py:{motif.phone.y};--pr:{motif.phone.rotate}"
+      style="--dx:{motif.desktop.x};--dy:{motif.desktop.y};--dr:{motif.desktop.rotate}"
     >
       {#each MOTIF_PATHS[motif.name] as d (d)}
         <path {d} />

@@ -4330,20 +4330,12 @@ input:not(
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* A PHONE: blobs along the top and the first three patterns BELOW the title band (`PHONE_MIN_Y`); the cards fill the rest. */
+/* A PHONE: the tint only, blobs along the top (no pattern node is rendered there). */
 @media (max-width: 47.99rem) {
   .section-backdrop-blobs {
     background:
       radial-gradient(95% 26% at 14% 0%, var(--bd-blob-color), transparent),
       radial-gradient(70% 22% at 100% 7%, var(--bd-blob-color), transparent);
-  }
-  .section-backdrop-motif {
-    left: calc(var(--px) * 1%);
-    top: calc(var(--py) * 1%);
-    transform: rotate(calc(var(--pr) * 1deg));
-  }
-  .section-backdrop-motif:nth-of-type(n + 4) {
-    display: none;
   }
 }
 

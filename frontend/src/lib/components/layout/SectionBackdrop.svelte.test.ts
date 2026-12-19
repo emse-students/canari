@@ -60,7 +60,7 @@ afterEach(() => {
 });
 
 describe('the section backdrop layer', () => {
-  it('draws the tint and NO drawing on a phone', async () => {
+  it('draws the tint and NO drawing on a phone', () => {
     setDesktop(false);
     const { component } = render();
     mounted = component;
@@ -70,7 +70,7 @@ describe('the section backdrop layer', () => {
     expect(document.body.querySelectorAll('.section-backdrop-motif')).toHaveLength(0);
   });
 
-  it('keeps the SAME layer node when the section changes on a phone', async () => {
+  it('keeps the SAME layer node when the section changes on a phone', () => {
     setDesktop(false);
     const { component, props } = render();
     mounted = component;
@@ -82,10 +82,35 @@ describe('the section backdrop layer', () => {
     expect(after?.getAttribute('data-section')).toBe('agenda');
   });
 
-  it('draws the five patterns on a desktop width', async () => {
+  it('draws the five patterns on a desktop width', () => {
     setDesktop(true);
     const { component } = render();
     mounted = component;
     expect(document.body.querySelectorAll('.section-backdrop-motif')).toHaveLength(5);
+  });
+
+  it('keeps the keyed cross-fade on desktop: a new layer node per section', () => {
+    setDesktop(true);
+    const { component, props } = render();
+    mounted = component;
+    const before = document.body.querySelector('.section-backdrop');
+    props.section = 'agenda';
+    flushSync();
+    const after = document.body.querySelector('.section-backdrop[data-section="agenda"]');
+    expect(after).not.toBeNull();
+    expect(after).not.toBe(before);
+  });
+
+  it('adds the patterns, with one remount, when the window crosses 48 rem', () => {
+    setDesktop(false);
+    const { component } = render();
+    mounted = component;
+    const phoneLayer = document.body.querySelector('.section-backdrop');
+    expect(document.body.querySelectorAll('.section-backdrop-motif')).toHaveLength(0);
+    setDesktop(true);
+    expect(document.body.querySelectorAll('.section-backdrop-motif')).toHaveLength(5);
+    expect(document.body.querySelector('.section-backdrop[data-section="feed"]')).not.toBe(
+      phoneLayer
+    );
   });
 });

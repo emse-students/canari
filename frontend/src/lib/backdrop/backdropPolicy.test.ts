@@ -1,12 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  BACKDROP_FADE_MS,
-  backdropFadeMs,
-  backdropMotifsDrawn,
-  backdropsActive,
-} from './backdropPolicy';
+import { BACKDROP_FADE_MS, backdropFadeMs, backdropsActive } from './backdropPolicy';
 
 describe('when the backdrops are drawn', () => {
   it('draws them when the setting is on and nothing asks for less', () => {
@@ -63,12 +58,5 @@ describe('the stylesheet repeats the two media queries as a guard', () => {
     const rules = css.slice(css.indexOf('DECORATED SECTION BACKDROPS'));
     expect(rules).not.toMatch(/backdrop-filter\s*:/);
     expect(rules).not.toMatch(/filter\s*:\s*blur/);
-  });
-});
-
-describe('the decorative drawings', () => {
-  it('are drawn on a desktop width only; a phone keeps the tint alone', () => {
-    expect(backdropMotifsDrawn({ desktop: true })).toBe(true);
-    expect(backdropMotifsDrawn({ desktop: false })).toBe(false);
   });
 });
