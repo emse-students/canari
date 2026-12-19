@@ -23,7 +23,7 @@ describe('PushController - POST mls/push/mail-sender', () => {
     for (const level of ['log', 'warn', 'debug'] as const) {
       jest
         .spyOn(Logger.prototype, level)
-        .mockImplementation((m: unknown) => void lines.push(String(m)));
+        .mockImplementation((...args: unknown[]) => void lines.push(String(args[0])));
     }
     controller = new PushController(
       {} as never,
