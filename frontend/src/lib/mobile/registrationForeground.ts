@@ -40,7 +40,7 @@ export interface OnScreenSource {
 }
 
 /** The production source: the shell's own flag and event (`appForeground.ts`). */
-export const nativeOnScreen: OnScreenSource = {
+const nativeOnScreen: OnScreenSource = {
   state: readAppScreenState,
   onChange: (listener) => onAppForegroundChange(() => listener()),
 };
