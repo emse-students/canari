@@ -11,7 +11,7 @@
 // NEVER a user's voice note. Needs ffmpeg and tar on the PATH. Nothing is written outside <work>,
 // and nothing in <work> is ever committed.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const at = process.argv.indexOf('--work');

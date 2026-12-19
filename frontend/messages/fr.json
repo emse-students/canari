@@ -8751,7 +8751,7 @@
   "minesweeper_stats_games_rate": "{rate} % de victoires",
   "voice_transcribe_action": "Transcrire",
   "voice_transcribe_action_title": "Transcrire ce message vocal sur ton appareil",
-  "voice_transcribe_consent": "Pour transcrire, ton appareil doit télécharger un modèle de reconnaissance vocale ({size}). Il est gardé sur ton appareil et la transcription s'y fait aussi : ni le son ni le texte ne quittent ton appareil. Télécharger maintenant ?",
+  "voice_transcribe_consent": "Pour transcrire, ton appareil doit télécharger un modèle de reconnaissance vocale ({size}), une seule fois : il est ensuite gardé sur ton appareil. La transcription s'y fait aussi : ni le son ni le texte ne quittent ton appareil, et un message vocal prend environ une demi-minute. Télécharger maintenant ?",
   "voice_transcribe_consent_confirm": "Télécharger ({size})",
   "voice_transcribe_consent_cancel": "Pas maintenant",
   "voice_transcribe_downloading": "Téléchargement du modèle… {percent} %",
@@ -8771,5 +8771,6 @@
   "voice_transcribe_error_decode": "Cet appareil ne sait pas lire ce message vocal.",
   "voice_transcribe_error_runtime": "La transcription a échoué, peut-être par manque de mémoire. Ferme d'autres onglets puis réessaie.",
   "voice_transcribe_error_empty": "Aucune parole n'a été reconnue dans ce message.",
+  "voice_transcribe_error_memory": "La transcription demande plus de mémoire que cet appareil n'en indique. Utilise un ordinateur ou un téléphone récent.",
   "voice_transcribe_error_kit_missing": "Le modèle n'est plus sur ton appareil. Appuie sur Réessayer pour le télécharger de nouveau."
 }

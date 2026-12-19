@@ -26,6 +26,7 @@ function deps(over: Partial<TranscriptionDeps> = {}): TranscriptionDeps {
     readNote: async () => new ArrayBuffer(4),
     decode: async () => new Float32Array(8) as Float32Array<ArrayBuffer>,
     transcribe: async () => 'bonjour a tous',
+    memoryAllows: () => true,
     askConsent: async () => true,
     recall: async () => null,
     remember: async () => undefined,
@@ -48,7 +49,7 @@ function render(over: Partial<TranscriptionDeps> = {}) {
   document.body.appendChild(target);
   const component = mount(VoiceTranscript, {
     target,
-    props: { mediaId: 'media-1', src: 'blob:voice', deps: deps(over) },
+    props: { conversationId: 'c1', messageId: 'm1', src: 'blob:voice', deps: deps(over) },
   });
   mounted.push(() => unmount(component));
   flushSync();

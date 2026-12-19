@@ -71,7 +71,7 @@ describe('runWhisper', () => {
     expect(env.useBrowserCache).toBe(false);
     const cache = env.customCache as { match: (k: string) => Promise<Response | undefined> };
     expect(
-      await cache.match('https://app.example/transcription/v1/whisper-base/config.json')
+      await cache.match('https://app.example/transcription/v1/whisper-small/config.json')
     ).toBeDefined();
     expect(await cache.match('https://huggingface.co/x/config.json')).toBeUndefined();
     const wasm = lib.env.backends.onnx.wasm as Record<string, unknown>;
@@ -80,6 +80,11 @@ describe('runWhisper', () => {
     expect(calls[0].options).toMatchObject({ device: 'wasm' });
     const done = events.at(-1);
     expect(done?.type).toBe('done');
+    // The text so far is offered after each chunk, whole, growing.
+    const partials = events.flatMap((e) => (e.type === 'partial' ? [e.text] : []));
+    expect(partials).toHaveLength(2);
+    expect(partials[1].startsWith(partials[0])).toBe(true);
+    expect(partials[1].length).toBeGreaterThan(partials[0].length);
     // 40 s is two chunks, each reported.
     expect(events.filter((e) => e.type === 'progress')).toHaveLength(3);
   });
@@ -109,12 +114,16 @@ describe('runWhisper', () => {
     expect(vanished.at(-1)).toMatchObject({ type: 'error', fault: 'kit-missing' });
   });
 
-  it('says empty when the model wrote nothing, runtime when it threw', async () => {
+  it('says empty when the model wrote nothing, memory on a RangeError, runtime on any other throw', async () => {
     const silent = fakeLib(async () => ({ text: '  ' }));
     expect((await run(deps(silent.lib), request(5))).at(-1)).toMatchObject({ fault: 'empty' });
     const broken = fakeLib(async () => {
       throw new RangeError('out of memory');
     });
-    expect((await run(deps(broken.lib), request(5))).at(-1)).toMatchObject({ fault: 'runtime' });
+    expect((await run(deps(broken.lib), request(5))).at(-1)).toMatchObject({ fault: 'memory' });
+    const crashed = fakeLib(async () => {
+      throw new TypeError('boom');
+    });
+    expect((await run(deps(crashed.lib), request(5))).at(-1)).toMatchObject({ fault: 'runtime' });
   });
 });

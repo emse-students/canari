@@ -14,7 +14,7 @@ export interface TranscriptionAsset {
 }
 
 /** The kit's version, part of every URL: a new model is a new directory, never an overwrite. */
-export const TRANSCRIPTION_KIT_VERSION: string = manifest.version;
+const TRANSCRIPTION_KIT_VERSION: string = manifest.version;
 
 /**
  * Where the kit is served FROM: this app's own origin, never a third party. The page's CSP

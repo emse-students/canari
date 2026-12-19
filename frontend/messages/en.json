@@ -8751,7 +8751,7 @@
   "minesweeper_stats_games_rate": "{rate}% win rate",
   "voice_transcribe_action": "Transcribe",
   "voice_transcribe_action_title": "Transcribe this voice message on your device",
-  "voice_transcribe_consent": "To transcribe, your device must download a speech recognition model ({size}). It is kept on your device and the transcription runs there too: neither the sound nor the text leaves your device. Download now?",
+  "voice_transcribe_consent": "To transcribe, your device must download a speech recognition model ({size}), once: it is then kept on your device. The transcription runs there too: neither the sound nor the text leaves your device, and a voice message takes about half a minute. Download now?",
   "voice_transcribe_consent_confirm": "Download ({size})",
   "voice_transcribe_consent_cancel": "Not now",
   "voice_transcribe_downloading": "Downloading the model… {percent}%",
@@ -8771,5 +8771,6 @@
   "voice_transcribe_error_decode": "This device cannot read this voice message.",
   "voice_transcribe_error_runtime": "The transcription failed, maybe for lack of memory. Close other tabs and try again.",
   "voice_transcribe_error_empty": "No speech was recognised in this message.",
+  "voice_transcribe_error_memory": "The transcription needs more memory than this device reports having. Use a computer or a recent phone.",
   "voice_transcribe_error_kit_missing": "The model is no longer on your device. Tap Try again to download it again."
 }

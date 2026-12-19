@@ -14,13 +14,16 @@ export type TranscribeStage = 'loading' | 'transcribing';
 export type TranscribeEvent =
   | { type: 'stage'; stage: TranscribeStage }
   | { type: 'progress'; chunksDone: number; chunksTotal: number }
+  /** The text of the chunks finished so far, whole (not a delta): the page draws it as it grows. */
+  | { type: 'partial'; text: string }
   | { type: 'done'; text: string }
   | { type: 'error'; fault: TranscribeFault; detail: string };
 
 /**
  * Why a run failed, typed where it happened:
  * - `kit-missing`: a file of the kit is not in the device's cache (never downloaded, or cleared);
- * - `runtime`: the model runtime could not start or crashed (no WebAssembly, out of memory);
+ * - `memory`: the runtime could not allocate what the model needs (a `RangeError` from WebAssembly);
+ * - `runtime`: the model runtime could not start or crashed;
  * - `empty`: the model heard nothing it could write down.
  */
-export type TranscribeFault = 'kit-missing' | 'runtime' | 'empty';
+export type TranscribeFault = 'kit-missing' | 'memory' | 'runtime' | 'empty';

@@ -31,6 +31,8 @@ export class TranscribeRunError extends Error {
 export interface TranscribeCallbacks {
   onStage?: (stage: TranscribeStage) => void;
   onProgress?: (chunksDone: number, chunksTotal: number) => void;
+  /** The text written so far, whole, after each finished chunk. */
+  onPartial?: (text: string) => void;
 }
 
 /**
@@ -82,6 +84,7 @@ export function transcribeSamples(
       if (message.type === 'stage') options.onStage?.(message.stage);
       else if (message.type === 'progress')
         options.onProgress?.(message.chunksDone, message.chunksTotal);
+      else if (message.type === 'partial') options.onPartial?.(message.text);
       else if (message.type === 'done') finish(() => resolve(message.text));
       else if (message.type === 'error') {
         console.warn('[transcription] run failed', message.fault, message.detail);

@@ -1,7 +1,7 @@
 import { assetOfPath, assetUrl, TRANSCRIPTION_ASSETS, type TranscriptionAsset } from './assets';
 
 /** The Cache Storage bucket of the kit. The version is in the file URLs, not here: one bucket, one `removeKit`. */
-export const TRANSCRIPTION_CACHE_NAME = 'canari-transcription-kit';
+const TRANSCRIPTION_CACHE_NAME = 'canari-transcription-kit';
 
 /**
  * Why the kit could not be stored, as a TYPE decided where it happened - the UI maps it to a

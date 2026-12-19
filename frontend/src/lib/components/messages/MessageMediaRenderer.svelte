@@ -17,8 +17,8 @@
   import { isRetryableMediaFailure, type MediaFailureCause } from '$lib/utils/mediaErrors';
   import { mediaFailureLabel } from '$lib/utils/mediaFailureLabel';
   import VoiceMessagePlayer from './VoiceMessagePlayer.svelte';
-  import VoiceTranscript from './VoiceTranscript.svelte';
-  import { voiceTranscriptionAvailable } from '$lib/transcription/voiceTranscriptionDeps';
+  import { loadVoiceTranscript } from '$lib/transcription/voiceTranscriptLoader';
+  import { isTauriRuntime } from '$lib/utils/tauriRuntime';
   import type { MediaRef } from '$lib/media';
   import MediaFrame from '$lib/components/shared/MediaFrame.svelte';
   import { formatFileSize } from '$lib/utils/fileSize';
@@ -761,8 +761,15 @@
             loudness={mediaRef.loudness}
             onDownload={() => downloadBlob(blobUrl!, mediaRef.fileName ?? 'vocal.webm')}
           />
-          {#if voiceTranscriptionAvailable()}
-            <VoiceTranscript mediaId={mediaRef.mediaId} src={blobUrl} />
+          <!--
+            LOADED ONLY WHEN IT CAN RUN: `loadVoiceTranscript` is null while the switch is off (a module-level
+            constant the bundler folds), so the dynamic import is dropped and the block, its worker and the speech runtime are not in the build
+            (`scripts/check-transcription-chunks.mjs` asserts it). Native shells use the system recogniser.
+          -->
+          {#if loadVoiceTranscript && !isTauriRuntime() && conversationId && messageId}
+            {#await loadVoiceTranscript() then { default: VoiceTranscript }}
+              <VoiceTranscript {conversationId} {messageId} src={blobUrl} />
+            {/await}
           {/if}
         </div>
       {:else if failure}

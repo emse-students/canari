@@ -9,6 +9,7 @@ import {
 } from './assetStore';
 import { AudioDecodeError } from './audioSamples';
 import { collapseRepetitions } from './repetition';
+import type { NoteId } from './transcriptCache';
 import { TranscribeRunError, type TranscribeRunFault } from './transcriber';
 import type { TranscribeStage } from './whisperProtocol';
 
@@ -27,7 +28,8 @@ export type TranscriptionFailure =
   | TranscriptionKitFault
   | TranscribeRunFault
   | 'decode'
-  | 'kit-missing';
+  | 'kit-missing'
+  | 'memory';
 
 /** What the flow needs from the outside; the production wiring is `voiceTranscriptionDeps.ts`. */
 export interface TranscriptionDeps {
@@ -47,12 +49,15 @@ export interface TranscriptionDeps {
       signal: AbortSignal;
       onStage: (stage: TranscribeStage) => void;
       onProgress: (done: number, total: number) => void;
+      onPartial: (text: string) => void;
     }
   ) => Promise<string>;
   /** Asks the user for the download, naming its size. `true` only for a yes. */
   askConsent: (sizeLabel: string) => Promise<boolean>;
-  recall: (mediaId: string) => Promise<string | null>;
-  remember: (mediaId: string, text: string) => Promise<void>;
+  /** Can this device hold the model? Asked BEFORE any download: a refusal costs nothing. */
+  memoryAllows: () => boolean;
+  recall: (note: NoteId) => Promise<string | null>;
+  remember: (note: NoteId, text: string) => Promise<void>;
   language: () => string;
 }
 
@@ -75,6 +80,8 @@ export function failureMessage(failure: TranscriptionFailure): string {
       return m.voice_transcribe_error_empty();
     case 'kit-missing':
       return m.voice_transcribe_error_kit_missing();
+    case 'memory':
+      return m.voice_transcribe_error_memory();
     case 'aborted':
     case 'runtime':
       return m.voice_transcribe_error_runtime();
@@ -95,6 +102,8 @@ export class VoiceTranscription {
   /** 0..1 of the current download or transcription. */
   fraction = $state(0);
   text = $state<string | null>(null);
+  /** The text of the chunks finished so far, drawn while a run is still going. */
+  partial = $state('');
   /** Whether the stored text is drawn: hiding it deletes nothing. */
   shown = $state(true);
   failure = $state<TranscriptionFailure | null>(null);
@@ -104,15 +113,15 @@ export class VoiceTranscription {
   private abort: AbortController | null = null;
 
   constructor(
-    private readonly mediaId: string,
+    private readonly note: NoteId,
     private readonly deps: TranscriptionDeps
   ) {}
 
   /** Reads the stored transcript and the kit's presence. Never rejects. */
   async load(): Promise<void> {
-    console.debug('[transcription] load', { mediaId: this.mediaId });
+    console.debug('[transcription] load', { message: this.note.messageId.slice(0, 8) });
     try {
-      const stored = await this.deps.recall(this.mediaId);
+      const stored = await this.deps.recall(this.note);
       if (stored !== null) {
         this.text = stored;
         this.phase = 'done';
@@ -138,6 +147,13 @@ export class VoiceTranscription {
     }
     this.failure = null;
     this.fraction = 0;
+    this.partial = '';
+    if (!this.deps.memoryAllows()) {
+      console.warn('[transcription] refused: this device reports too little memory for the model');
+      this.failure = 'memory';
+      this.phase = 'failed';
+      return;
+    }
     const controller = new AbortController();
     this.abort = controller;
     try {
@@ -177,12 +193,16 @@ export class VoiceTranscription {
         onProgress: (done, total) => {
           this.fraction = total > 0 ? done / total : 0;
         },
+        onPartial: (text) => {
+          this.partial = text;
+        },
       });
       const cleaned = collapseRepetitions(raw);
       this.text = cleaned;
+      this.partial = '';
       this.shown = true;
       this.phase = 'done';
-      await this.deps.remember(this.mediaId, cleaned);
+      await this.deps.remember(this.note, cleaned);
     } catch (err) {
       this.end(err);
     } finally {

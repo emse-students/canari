@@ -116,7 +116,10 @@ export async function runWhisper(
         max_new_tokens: maxNewTokensFor(seconds),
       });
       const piece = result.text.trim();
-      if (piece) pieces.push(piece);
+      if (piece) {
+        pieces.push(piece);
+        emit({ type: 'partial', text: pieces.join(' ') });
+      }
       emit({ type: 'progress', chunksDone: index + 1, chunksTotal: chunks.length });
     }
     const text = pieces.join(' ').trim();
@@ -127,11 +130,10 @@ export async function runWhisper(
     }
     emit({ type: 'done', text });
   } catch (err) {
-    console.error('[transcription] the runtime failed', err);
-    emit({
-      type: 'error',
-      fault: 'runtime',
-      detail: err instanceof Error ? err.name : 'unknown',
-    });
+    const reason = err instanceof Error ? err.name : 'unknown';
+    // A WebAssembly allocation that cannot be satisfied is a RangeError: the device cannot hold the model.
+    const fault = err instanceof RangeError ? 'memory' : 'runtime';
+    console.error('[transcription] the runtime failed', { fault, reason });
+    emit({ type: 'error', fault, detail: reason });
   }
 }

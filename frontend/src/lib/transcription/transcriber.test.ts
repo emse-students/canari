@@ -34,17 +34,21 @@ describe('transcribeSamples', () => {
     const worker = fakeWorker();
     const stages: string[] = [];
     const progress: number[][] = [];
+    const partials: string[] = [];
     const run = transcribeSamples(samples(), 'fr', {
       createWorker: () => worker,
       onStage: (s) => stages.push(s),
       onProgress: (d, t) => progress.push([d, t]),
+      onPartial: (t) => partials.push(t),
     });
     expect(worker.sent[0]).toMatchObject({ type: 'run', language: 'fr' });
     worker.say({ type: 'stage', stage: 'loading' });
     worker.say({ type: 'stage', stage: 'transcribing' });
     worker.say({ type: 'progress', chunksDone: 1, chunksTotal: 2 });
+    worker.say({ type: 'partial', text: 'bon' });
     worker.say({ type: 'done', text: 'bonjour' });
     await expect(run).resolves.toBe('bonjour');
+    expect(partials).toEqual(['bon']);
     expect(stages).toEqual(['loading', 'transcribing']);
     expect(progress).toEqual([[1, 2]]);
     expect(worker.terminated).toBe(1);

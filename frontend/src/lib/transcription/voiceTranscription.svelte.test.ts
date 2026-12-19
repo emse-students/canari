@@ -9,6 +9,7 @@ import {
   type TranscriptionDeps,
 } from './voiceTranscription.svelte';
 
+const NOTE = { conversationId: 'c1', messageId: 'm1' };
 const READY: KitStatus = { ready: true, missing: [], missingBytes: 0 };
 const MISSING: KitStatus = {
   ready: false,
@@ -17,7 +18,12 @@ const MISSING: KitStatus = {
 };
 
 function makeDeps(over: Partial<TranscriptionDeps> = {}) {
-  const log = { consent: [] as string[], downloads: 0, remembered: [] as [string, string][] };
+  const log = {
+    partials: [] as string[],
+    consent: [] as string[],
+    downloads: 0,
+    remembered: [] as [unknown, string][],
+  };
   const deps: TranscriptionDeps = {
     kitStatus: async () => READY,
     downloadKit: async ({ onProgress }) => {
@@ -27,19 +33,22 @@ function makeDeps(over: Partial<TranscriptionDeps> = {}) {
     removeKit: async () => undefined,
     readNote: async () => new ArrayBuffer(4),
     decode: async () => new Float32Array(16) as Float32Array<ArrayBuffer>,
-    transcribe: async (_s, _l, { onStage, onProgress }) => {
+    transcribe: async (_s, _l, { onStage, onProgress, onPartial }) => {
       onStage('loading');
       onStage('transcribing');
       onProgress(1, 2);
+      onPartial('bonjour');
+      log.partials.push('bonjour');
       return 'bonjour a tous';
     },
+    memoryAllows: () => true,
     askConsent: async (size) => {
       log.consent.push(size);
       return true;
     },
     recall: async () => null,
-    remember: async (id, text) => {
-      log.remembered.push([id, text]);
+    remember: async (note, text) => {
+      log.remembered.push([note, text]);
     },
     language: () => 'fr',
     ...over,
@@ -57,7 +66,7 @@ afterEach(() => vi.restoreAllMocks());
 describe('VoiceTranscription', () => {
   it('shows a stored transcript without any work', async () => {
     const { deps } = makeDeps({ recall: async () => 'deja la' });
-    const flow = new VoiceTranscription('m1', deps);
+    const flow = new VoiceTranscription(NOTE, deps);
     await flow.load();
     expect(flow.phase).toBe('done');
     expect(flow.text).toBe('deja la');
@@ -66,17 +75,46 @@ describe('VoiceTranscription', () => {
 
   it('asks nothing when the model is already on the device, and keeps the text under the note id', async () => {
     const { deps, log } = makeDeps();
-    const flow = new VoiceTranscription('m1', deps);
+    const flow = new VoiceTranscription(NOTE, deps);
     await flow.start();
     expect(log.consent).toEqual([]);
     expect(flow.phase).toBe('done');
     expect(flow.text).toBe('bonjour a tous');
-    expect(log.remembered).toEqual([['m1', 'bonjour a tous']]);
+    expect(log.remembered).toEqual([[NOTE, 'bonjour a tous']]);
+  });
+
+  it('refuses a device that reports too little memory before asking or downloading anything', async () => {
+    const { deps, log } = makeDeps({ kitStatus: async () => MISSING, memoryAllows: () => false });
+    const flow = new VoiceTranscription(NOTE, deps);
+    await flow.start();
+    expect(flow.phase).toBe('failed');
+    expect(flow.failure).toBe('memory');
+    expect(log.consent).toEqual([]);
+    expect(log.downloads).toBe(0);
+    expect(failureMessage('memory')).not.toBe(failureMessage('runtime'));
+  });
+
+  it('draws the text of the finished chunks while the run goes on, and clears it at the end', async () => {
+    let seen = '';
+    let flowRef: VoiceTranscription | null = null;
+    const { deps } = makeDeps({
+      transcribe: async (_s, _l, { onPartial }) => {
+        onPartial('bonjour');
+        seen = flowRef!.partial;
+        return 'bonjour a tous';
+      },
+    });
+    const flow = new VoiceTranscription(NOTE, deps);
+    flowRef = flow;
+    await flow.start();
+    expect(seen).toBe('bonjour');
+    expect(flow.partial).toBe('');
+    expect(flow.text).toBe('bonjour a tous');
   });
 
   it('names the size still to fetch in the consent and downloads only after a yes', async () => {
     const { deps, log } = makeDeps({ kitStatus: async () => MISSING });
-    const flow = new VoiceTranscription('m1', deps);
+    const flow = new VoiceTranscription(NOTE, deps);
     await flow.start();
     expect(log.consent).toHaveLength(1);
     expect(log.consent[0]).toMatch(/4[.,]\d+|5/);
@@ -91,7 +129,7 @@ describe('VoiceTranscription', () => {
       askConsent: async () => false,
       transcribe,
     });
-    const flow = new VoiceTranscription('m1', deps);
+    const flow = new VoiceTranscription(NOTE, deps);
     await flow.start();
     expect(log.downloads).toBe(0);
     expect(transcribe).not.toHaveBeenCalled();
@@ -109,7 +147,7 @@ describe('VoiceTranscription', () => {
         throw new TranscriptionKitError('aborted', 'a', 'aborted');
       },
     });
-    flow = new VoiceTranscription('m1', deps);
+    flow = new VoiceTranscription(NOTE, deps);
     await flow.start();
     expect(flow.phase).toBe('idle');
     expect(flow.failure).toBeNull();
@@ -125,7 +163,7 @@ describe('VoiceTranscription', () => {
         throw new TranscribeRunError('aborted', 'cancelled');
       },
     });
-    flow = new VoiceTranscription('m1', deps);
+    flow = new VoiceTranscription(NOTE, deps);
     await flow.load();
     await flow.start();
     expect(flow.phase).toBe('done');
@@ -169,7 +207,7 @@ describe('VoiceTranscription', () => {
       ],
     ];
     for (const [over, expected] of cases) {
-      const flow = new VoiceTranscription('m1', makeDeps(over).deps);
+      const flow = new VoiceTranscription(NOTE, makeDeps(over).deps);
       await flow.start();
       expect(flow.phase, expected).toBe('failed');
       expect(flow.failure).toBe(expected);
@@ -181,7 +219,7 @@ describe('VoiceTranscription', () => {
     const { deps, log } = makeDeps({
       transcribe: async () => 'salut ' + 'tu te remetras '.repeat(20) + 'fin',
     });
-    const flow = new VoiceTranscription('m1', deps);
+    const flow = new VoiceTranscription(NOTE, deps);
     await flow.start();
     expect(flow.text).toBe('salut tu te remetras fin');
     expect(log.remembered[0][1]).toBe('salut tu te remetras fin');
@@ -195,7 +233,7 @@ describe('VoiceTranscription', () => {
       return 'ok';
     });
     const { deps } = makeDeps({ transcribe });
-    const flow = new VoiceTranscription('m1', deps);
+    const flow = new VoiceTranscription(NOTE, deps);
     const first = flow.start();
     await vi.waitFor(() => expect(flow.busy).toBe(true));
     await flow.start();
@@ -206,7 +244,7 @@ describe('VoiceTranscription', () => {
 
   it('hides and shows the text without deleting it, and removes the model on request', async () => {
     const remove = vi.fn(async () => undefined);
-    const flow = new VoiceTranscription('m1', makeDeps({ removeKit: remove }).deps);
+    const flow = new VoiceTranscription(NOTE, makeDeps({ removeKit: remove }).deps);
     await flow.start();
     flow.toggleShown();
     expect(flow.shown).toBe(false);

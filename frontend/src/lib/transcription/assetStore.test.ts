@@ -183,7 +183,7 @@ describe('readKitFile', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const { env } = setup([], {});
     // A path outside the manifest is refused before the cache is even opened.
-    expect(await readKitFile('whisper-base/elsewhere.bin', env)).toBeNull();
+    expect(await readKitFile('whisper-small/elsewhere.bin', env)).toBeNull();
     warn.mockRestore();
   });
 });
