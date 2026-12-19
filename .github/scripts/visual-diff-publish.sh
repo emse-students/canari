@@ -12,6 +12,7 @@
 # holds ONE commit, amended on every publish, so it never grows a history; a pull request's directory
 # is replaced by each run, and every directory of a MERGED or CLOSED pull request is removed by the
 # next run of ANY pull request (no `closed` trigger: it would run the whole suite on a close).
+# The publisher runs on EVERY successful shoot, a run with no difference included (its old pictures go).
 #
 # Inputs (environment): GH_TOKEN REPO PR RUN_ID RUN_URL SHOOT_RESULT.
 set -euo pipefail
@@ -46,12 +47,11 @@ if [[ "$status" == "no-base-demo" ]]; then
   bun "$TOOLS/comment.mjs" --no-base --run-url "$RUN_URL" > "$body"
 elif [[ "$status" == "ok" ]]; then
   bun "$TOOLS/comment.mjs" --names art/report.json > names.txt
-  if [[ -s names.txt ]]; then
-    log "publishing $(wc -l < names.txt) differing picture(s)"
-    NAMES=names.txt PUBLISHED=published.txt bash "$(dirname "$0")/visual-diff-pictures.sh"
-  else
-    log "nothing differs: no picture to publish"
-  fi
+  # ALWAYS run the publisher, an empty names file included: a run with no difference must still
+  # replace this pull request's older pictures (they would show a difference that no longer exists)
+  # and prune the directories of closed pull requests.
+  log "publishing $(wc -l < names.txt) differing picture(s)"
+  NAMES=names.txt PUBLISHED=published.txt bash "$(dirname "$0")/visual-diff-pictures.sh"
   base_url="https://raw.githubusercontent.com/${REPO}/${BRANCH}/pr-${PR}/${RUN_ID}"
   published=()
   [[ -f published.txt ]] && published=(--published published.txt)

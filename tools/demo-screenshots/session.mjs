@@ -128,15 +128,15 @@ export async function unlockIfGated(side, log = console.log, waitMs = 20_000) {
   const gate = `!!document.querySelector("#encryption-pin")`;
   const app = `!!document.querySelector("[data-hub-row],main,nav")&&!document.querySelector("#encryption-pin")`;
   const state = await until(
-    async () => ((await side.cdp.eval(gate)) ? "gate" : (await side.cdp.eval(app)) ? "app" : false),
-    "the PIN gate or the app",
+    async () => ((await side.cdp.eval(gate)) ? 'gate' : (await side.cdp.eval(app)) ? 'app' : false),
+    'the PIN gate or the app',
     waitMs
   ).catch((e) => {
     log(`demo-shots: neither the PIN gate nor the app showed (${e.message})`);
-    return "none";
+    return 'none';
   });
-  if (state !== "gate") return false;
-  log("demo-shots: PIN gate shown, typing the demo PIN");
+  if (state !== 'gate') return false;
+  log('demo-shots: PIN gate shown, typing the demo PIN');
   await side.cdp.eval(`(()=>{document.querySelector("[data-stay-signed-in]")?.click();document.querySelector("#encryption-pin").focus()})()`);
   // The value is set the way a framework-aware test does (native setter, then an input event): the
   // DevTools `Input` domain waits for a focused, visible page and can wait for ever on a fresh profile.

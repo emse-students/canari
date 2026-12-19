@@ -12,6 +12,7 @@
 #   prune, gh fails - a pull request whose state cannot be read keeps its pictures
 #   prune, closed   - MERGED and CLOSED pull requests lose theirs, an OPEN one keeps them
 #   race            - a publish that loses the compare-and-swap redoes itself and keeps both
+#   empty run       - no difference: the pull request's old pictures are removed, none published
 #   hostile input   - a non-PNG and an oversized file are never copied
 #
 # Run by `make test-ci-scripts`.
@@ -158,6 +159,18 @@ chmod +x "$case_dir/remote.git/hooks/pre-receive"
 if ! publish 1 701 feed-dark-phone.png && [[ "$(tip)" == "$refuse_tip" ]] \
   && grep -q "refused for another reason" "$case_dir/out.log" && ! grep -q "attempt 1 of" "$case_dir/out.log"; then
   ok "a refusal that is not a lost race fails at once, with its own message"; else bad "another refusal was retried or hidden: $(tail -4 "$case_dir/out.log")"; fi
+
+echo "empty run:"
+new_case empty
+png "$case_dir/art/before/feed-dark-phone.png"
+png "$case_dir/art/after/feed-dark-phone.png"
+publish 4 800 feed-dark-phone.png
+echo "4=OPEN" > "$FAKE_DIR/states"
+: > "$case_dir/names.txt"
+if (cd "$case_dir" && PATH="$tmp/bin:$PATH" REPO=o/r PR=4 RUN_ID=801 NAMES="$case_dir/names.txt" \
+  PAGES_REMOTE="$case_dir/remote.git" GH_BIN="$tmp/bin/gh" bash "$script") > "$case_dir/out.log" 2>&1 \
+  && [[ "$(tree)" != *"pr-4/"* ]] && [[ ! -s "$case_dir/published.txt" ]]; then
+  ok "a run with no difference removes the pull request's old pictures and publishes none"; else bad "an empty run kept old pictures: $(tree | tr '\n' ' ') / $(tail -3 "$case_dir/out.log")"; fi
 
 echo "hostile input:"
 new_case hostile
