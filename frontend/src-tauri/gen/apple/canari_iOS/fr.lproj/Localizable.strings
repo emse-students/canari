@@ -120,6 +120,8 @@
 "notif.social.booking_removed.body" = "Vous n'en faites plus partie";
 "notif.social.booking_new.title" = "%@ a fait une réservation";
 "notif.social.booking_new.body" = "Retrouvez-la dans Réservations";
+"notif.social.quiet_activity.title" = "Canari";
+"notif.social.quiet_activity.body" = "Nouvelle activité";
 "notif.social.booking_reminder.title" = "Rappel de réservation";
 "notif.social.booking_reminder.body" = "Votre réservation commence bientôt";
 "notif.form.opening_soon.title" = "Formulaire bientôt ouvert";

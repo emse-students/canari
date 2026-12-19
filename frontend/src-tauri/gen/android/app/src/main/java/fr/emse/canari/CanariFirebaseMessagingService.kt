@@ -9282,6 +9282,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 res.getString(R.string.notif_social_live_cut_title),
                 res.getString(R.string.notif_social_live_cut_body)
             )
+            // The neutral "new activity" (owner, 2026-12-19): a fixed title and body, no actor and
+            // no fragment - nothing on a lock screen says what the activity is.
+            "social_quiet_activity" -> Pair(
+                res.getString(R.string.notif_social_quiet_activity_title),
+                res.getString(R.string.notif_social_quiet_activity_body)
+            )
             "social_live_suspended" -> Pair(
                 res.getString(R.string.notif_social_live_suspended_title),
                 res.getString(R.string.notif_social_live_suspended_body)

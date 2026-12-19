@@ -45,6 +45,13 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
   let document: string | undefined;
   const opened: { id: string; entry: string }[] = [];
   const codes: { locator: string; token: string }[] = [];
+  /** Every call the neutral activity push was asked for, in order (the push itself is not run here). */
+  const told: string[][] = [];
+  const activity = {
+    tell: async (accounts: string[]) => {
+      told.push(accounts);
+    },
+  };
 
   /** The HTTP status and code of a refusal. One with a code is logged, by that code; a 404 is not. */
   async function refusal(run: Promise<unknown>): Promise<[number, string | undefined]> {
@@ -117,10 +124,14 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     const migration = readFileSync(join(__dirname, '../migrations/222_vss_dossiers.sql'), 'utf8');
     await db.query(migration);
     await db.query(migration); // idempotent: a second run is a no-op
-    vss = new VssService(db, {
-      evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
-      get: async () => String(filed),
-    } as never);
+    vss = new VssService(
+      db,
+      {
+        evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
+        get: async () => String(filed),
+      } as never,
+      activity as never
+    );
   });
 
   afterAll(async () => {
@@ -282,10 +293,14 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     const [, entry] = story.find(([kind]) => kind === 'spare')!;
     const deposit = await paid(entry);
     filed = 0;
-    const racing = new VssService(db, {
-      get: async () => '0',
-      evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
-    } as never);
+    const racing = new VssService(
+      db,
+      {
+        get: async () => '0',
+        evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
+      } as never,
+      activity as never
+    );
     filed = 60;
     await expect(racing.deposit(ID, deposit)).rejects.toMatchObject({
       status: 409,
@@ -321,6 +336,7 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
   });
 
   it('takes back from a referent what a restored server lost, and from nobody else', async () => {
+    const toldBefore = told.length;
     const rows = async (table: string, key: string, id: unknown): Promise<string[]> =>
       (await db.query(`SELECT "entry" FROM ${table} WHERE "${key}" = $1 ORDER BY "seq"`, [id])).map(
         (r: { entry: Buffer }) => r.entry.toString('base64')
@@ -358,6 +374,19 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
       409,
       'broken-chain',
     ]);
+    // Handing back what a restore lost is no news to anybody: no push asked for.
+    expect(told).toHaveLength(toldBefore);
     expect(await rows('vss_dossier_entries', 'dossierId', id)).toEqual(log);
+  });
+
+  it('tells the referents of an opening or a message, once each, and of nothing else (owner, 2026-12-19)', () => {
+    // Whatever the story did - openings, messages, admissions, exclusions, keys, restores - only the
+    // first two asked for a push, and each asked with accounts that are sorted and unique.
+    expect(told.length).toBeGreaterThan(0);
+    for (const accounts of told) {
+      expect(accounts.length).toBeGreaterThan(0);
+      expect(accounts).toEqual([...new Set(accounts)].sort());
+      expect(accounts).not.toContain('admin');
+    }
   });
 });

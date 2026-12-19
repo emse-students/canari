@@ -5,6 +5,8 @@ import { describe, it, expect } from 'vitest';
 import {
   NOTIFICATION_CATEGORIES,
   OPT_IN_CATEGORIES,
+  PUSH_ONLY_CATEGORIES,
+  SWITCHED_ELSEWHERE_CATEGORIES,
   categoryOfConversation,
   isNotificationCategory,
 } from './categories';
@@ -40,6 +42,12 @@ describe('notification categories', () => {
     const ids = [...(block ?? '').matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
     expect([...OPT_IN_CATEGORIES].sort()).toEqual(ids.sort());
     expect(OPT_IN_CATEGORIES).toContain('suggestions');
+  });
+
+  it('files the referents neutral push as a PUSH-ONLY opt-in, switched outside the general settings', () => {
+    expect(OPT_IN_CATEGORIES).toContain('referent_activity');
+    expect(PUSH_ONLY_CATEGORIES).toContain('referent_activity');
+    expect(SWITCHED_ELSEWHERE_CATEGORIES).toEqual(['referent_activity']);
   });
 
   it('knows only its own ids', () => {

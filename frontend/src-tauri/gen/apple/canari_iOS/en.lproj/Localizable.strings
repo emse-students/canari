@@ -107,6 +107,8 @@
 "notif.social.booking_removed.body" = "You are no longer part of it";
 "notif.social.booking_new.title" = "%@ made a booking";
 "notif.social.booking_new.body" = "Find it in Bookings";
+"notif.social.quiet_activity.title" = "Canari";
+"notif.social.quiet_activity.body" = "New activity";
 "notif.social.booking_reminder.title" = "Booking reminder";
 "notif.social.booking_reminder.body" = "Your booking starts soon";
 "notif.form.opening_soon.title" = "Form opening soon";

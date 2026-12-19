@@ -207,6 +207,8 @@
     <string name="notif_social_booking_removed_body">Vous n\'en faites plus partie</string>
     <string name="notif_social_booking_new_title">%1$s a fait une réservation</string>
     <string name="notif_social_booking_new_body">Retrouvez-la dans Réservations</string>
+    <string name="notif_social_quiet_activity_title">Canari</string>
+    <string name="notif_social_quiet_activity_body">Nouvelle activité</string>
     <string name="notif_form_opening_soon_title">Formulaire bientôt ouvert</string>
     <string name="notif_form_opening_soon_body">Un formulaire que vous suivez ouvre dans 5 minutes !</string>
     <string name="notif_form_open_title">Formulaire ouvert !</string>
