@@ -1,0 +1,300 @@
+/**
+ * The referents' space without a phone: the native side and the routes are stood in for, so what is
+ * checked is the decision - what is written, when it is written again, and when it stops.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import type { DossierView, TeamView } from './native';
+
+const native = vi.hoisted(() => ({
+  syncDossier: vi.fn(),
+  writeDossierAct: vi.fn(),
+  syncTeam: vi.fn(),
+  writeTeamAct: vi.fn(),
+  cardOf: vi.fn(),
+  forget: vi.fn(),
+  lock: vi.fn(),
+  unlock: vi.fn(),
+}));
+const api = vi.hoisted(() => ({
+  readDossier: vi.fn(),
+  appendDossierEntry: vi.fn(),
+  appendTeamEntry: vi.fn(),
+  listDossiers: vi.fn(),
+}));
+const anonymous = vi.hoisted(() => ({ readScheme: vi.fn() }));
+
+vi.mock('./native', () => native);
+vi.mock('./api', () => api);
+vi.mock('../anonymousApi', () => anonymous);
+
+const { InDoubt, OpenDossier, Team } = await import('./space.svelte');
+const { cardText, invitationText, readCardText, readInvitation } = await import('./qr');
+const { dispositifHex, dispositifUuid, VssError } = await import('../engine');
+
+const SCHEME = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
+
+function team(length = 3): TeamView {
+  return {
+    dispositif: dispositifHex(SCHEME),
+    name: 'Test',
+    demonstration: true,
+    creator: 'admin',
+    length,
+    head: 'ab'.repeat(32),
+    form: null,
+    root: 'root',
+    me: { device: 'cd'.repeat(32), account: 'root' },
+    referents: [],
+    proposals: [],
+    journal: [],
+  };
+}
+
+function dossier(over: Partial<DossierView> = {}): DossierView {
+  return {
+    id: 'ef'.repeat(32),
+    length: 1,
+    form: '00'.repeat(32),
+    excluded: [],
+    readers: [],
+    owed: [],
+    admissions: [],
+    needsRekey: false,
+    holdsKey: true,
+    untoldFaults: [],
+    arrivals: [],
+    forked: false,
+    texts: [{ seq: 0, account: null, text: JSON.stringify({ v: 1, answers: {} }) }],
+    ...over,
+  };
+}
+
+/**
+ * One read of a dossier: the entries the server serves (what proves an entry was kept) and the view the
+ * native side judges from them.
+ */
+function servesDossier(entries: string[], view: DossierView): void {
+  api.readDossier.mockResolvedValueOnce({ dispositif: SCHEME, entries });
+  native.syncDossier.mockResolvedValueOnce({ view, giveBack: [] });
+}
+
+/** One read of the chain: its entries, and the view judged from them. */
+function servesTeam(chain: string[], length = chain.length): void {
+  anonymous.readScheme.mockResolvedValueOnce({ id: SCHEME, chain, document: null });
+  native.syncTeam.mockResolvedValueOnce({ view: team(length), giveBack: [] });
+}
+
+/** A dossier no earlier test touched: what is in doubt outlives a page, and so a test. */
+async function opened(entries: string[] = ['report'], view = dossier()) {
+  const open = new OpenDossier(new Team(SCHEME), crypto.randomUUID().replaceAll('-', ''));
+  servesDossier(entries, view);
+  await open.sync();
+  return open;
+}
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  anonymous.readScheme.mockResolvedValue({ id: SCHEME, chain: [], document: null });
+  native.syncTeam.mockResolvedValue({ view: team(), giveBack: [] });
+  api.readDossier.mockResolvedValue({ dispositif: SCHEME, entries: [] });
+  api.appendDossierEntry.mockResolvedValue({ length: 2 });
+});
+
+describe('the codes two screens show each other', () => {
+  it('reads back what it wrote, and nothing else', () => {
+    const invitation = { dispositif: 'a'.repeat(32), length: 4, head: 'b'.repeat(64) };
+    expect(readInvitation(invitationText(invitation))).toEqual(invitation);
+    const card = { dispositif: 'a'.repeat(32), card: 'AAAA+/==' };
+    expect(readCardText(cardText(card))).toEqual(card);
+    expect(readInvitation(cardText(card))).toBeNull();
+    expect(readCardText(invitationText(invitation))).toBeNull();
+    expect(readInvitation(`${invitationText(invitation)}:more`)).toBeNull();
+    expect(readInvitation('canari-vss-invite:x:1:y')).toBeNull();
+  });
+
+  it('gives back the UUID of a scheme whose bytes a code carried', () => {
+    expect(dispositifUuid(dispositifHex(SCHEME))).toBe(SCHEME);
+  });
+});
+
+describe('the upkeep a log owes from this phone', () => {
+  it('changes the key first, then hands each newcomer the past, then stops', async () => {
+    const owed = [{ device: 'd1', account: 'new' }];
+    const open = await opened(['report'], dossier({ needsRekey: true, admissions: owed }));
+    native.writeDossierAct.mockResolvedValueOnce('rekey').mockResolvedValueOnce('admit');
+    servesDossier(['report', 'rekey'], dossier({ length: 2, admissions: owed }));
+    servesDossier(['report', 'rekey', 'admit'], dossier({ length: 3 }));
+
+    expect(await open.upkeep()).toBe(2);
+    expect(native.writeDossierAct.mock.calls.map((c) => c[2])).toEqual([
+      { kind: 'rekey' },
+      { kind: 'admit', device: 'd1' },
+    ]);
+    expect(api.appendDossierEntry.mock.calls.map((c) => c[1])).toEqual(['rekey', 'admit']);
+  });
+
+  it('stops, never loops, when the log still owes the very act it holds', async () => {
+    const open = await opened(['report'], dossier({ needsRekey: true }));
+    native.writeDossierAct.mockResolvedValue('rekey');
+    // The server keeps the entry and pads the log: it grows, and still owes a new key.
+    servesDossier(['report', 'void', 'rekey'], dossier({ length: 3, needsRekey: true }));
+
+    await expect(open.upkeep()).rejects.toEqual(new VssError('stuck'));
+    expect(api.appendDossierEntry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('writing against somebody else', () => {
+  it('decides again when somebody wrote first, and gives up when nobody did', async () => {
+    const open = await opened();
+    const refused = new ApiRefusalError(400, 'broken-chain', 'refused');
+    api.appendDossierEntry.mockRejectedValueOnce(refused).mockResolvedValueOnce({ length: 3 });
+    native.writeDossierAct.mockResolvedValueOnce('first').mockResolvedValueOnce('second');
+    servesDossier(['report', 'theirs'], dossier({ length: 2 }));
+    servesDossier(['report', 'theirs', 'second'], dossier({ length: 3 }));
+
+    await open.send('bonjour');
+    expect(api.appendDossierEntry.mock.calls.map((c) => c[1])).toEqual(['first', 'second']);
+
+    api.appendDossierEntry.mockRejectedValueOnce(refused);
+    native.writeDossierAct.mockResolvedValueOnce('third');
+    servesDossier(['report', 'theirs', 'second'], dossier({ length: 3 }));
+    await expect(open.send('encore')).rejects.toBe(refused);
+  });
+
+  it('decides again when only the chain moved: the server judges a dossier against it', async () => {
+    const open = await opened();
+    api.appendDossierEntry
+      .mockRejectedValueOnce(new ApiRefusalError(400, 'broken-chain', 'refused'))
+      .mockResolvedValueOnce({ length: 2 });
+    native.writeDossierAct.mockResolvedValueOnce('first').mockResolvedValueOnce('second');
+    servesTeam(['g', 'a', 'b', 'c'], 4);
+    servesDossier(['report'], dossier());
+    servesDossier(['report', 'second'], dossier({ length: 2 }));
+
+    await open.send('bonjour');
+    expect(api.appendDossierEntry.mock.calls.map((c) => c[1])).toEqual(['first', 'second']);
+  });
+
+  it('says a yes is a loss when the log served back lacks the entry', async () => {
+    const open = await opened();
+    native.writeDossierAct.mockResolvedValueOnce('mine');
+    servesDossier(['report', 'theirs'], dossier({ length: 2 }));
+
+    await expect(open.send('bonjour')).rejects.toEqual(new VssError('dropped'));
+  });
+
+  it('keeps the bytes of a lost answer and sends those again, never new ones', async () => {
+    const open = await opened();
+    api.appendDossierEntry.mockRejectedValueOnce(new ApiRefusalError(502, null, 'lost'));
+    native.writeDossierAct.mockResolvedValueOnce('once');
+
+    await expect(open.send('bonjour')).rejects.toBeInstanceOf(InDoubt);
+    expect(open.pending?.entry).toBe('once');
+    // Nothing new is written while it is in doubt.
+    await expect(open.send('autre chose')).rejects.toBeInstanceOf(InDoubt);
+    expect(native.writeDossierAct).toHaveBeenCalledTimes(1);
+
+    servesDossier(['report', 'once'], dossier({ length: 2 }));
+    await open.retry();
+    expect(api.appendDossierEntry.mock.calls.map((c) => c[1])).toEqual(['once', 'once']);
+    expect(open.pending).toBeNull();
+  });
+
+  it('writes the act again when its place was taken while its answer was lost', async () => {
+    const open = await opened();
+    api.appendDossierEntry
+      .mockRejectedValueOnce(new ApiRefusalError(502, null, 'lost'))
+      .mockRejectedValueOnce(new ApiRefusalError(400, 'broken-chain', 'refused'))
+      .mockResolvedValueOnce({ length: 3 });
+    native.writeDossierAct.mockResolvedValueOnce('once').mockResolvedValueOnce('again');
+    await expect(open.send('bonjour')).rejects.toBeInstanceOf(InDoubt);
+
+    servesDossier(['report', 'theirs'], dossier({ length: 2 }));
+    servesDossier(['report', 'theirs', 'again'], dossier({ length: 3 }));
+    await open.retry();
+    expect(native.writeDossierAct.mock.calls.map((c) => c[2])).toEqual([
+      { kind: 'message', text: 'bonjour' },
+      { kind: 'message', text: 'bonjour' },
+    ]);
+    expect(open.pending).toBeNull();
+  });
+
+  it('ends a retry on the entry having landed, even when the copy is refused', async () => {
+    const open = await opened();
+    api.appendDossierEntry
+      .mockRejectedValueOnce(new ApiRefusalError(502, null, 'lost'))
+      .mockRejectedValueOnce(new ApiRefusalError(400, 'broken-chain', 'refused'));
+    native.writeDossierAct.mockResolvedValueOnce('once');
+    await expect(open.send('bonjour')).rejects.toBeInstanceOf(InDoubt);
+
+    servesDossier(['report', 'once', 'theirs'], dossier({ length: 3 }));
+    await open.retry();
+    expect(native.writeDossierAct).toHaveBeenCalledTimes(1);
+    expect(open.pending).toBeNull();
+  });
+});
+
+describe('an entry this phone cannot settle', () => {
+  it('keeps it, and says the refusal as it is, when the log read back is refused here', async () => {
+    const open = await opened();
+    native.writeDossierAct.mockResolvedValueOnce('mine');
+    api.readDossier.mockResolvedValueOnce({ dispositif: SCHEME, entries: ['report', 'mine'] });
+    native.syncDossier.mockRejectedValueOnce(new VssError('diverged'));
+
+    const failure = await open.send('bonjour').catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(InDoubt);
+    expect((failure as InstanceType<typeof InDoubt>).cause).toEqual(new VssError('diverged'));
+    expect(open.pending?.entry).toBe('mine');
+  });
+
+  it('keeps the act when deciding it again fails for a reason that settles nothing', async () => {
+    const open = await opened();
+    api.appendDossierEntry
+      .mockRejectedValueOnce(new ApiRefusalError(502, null, 'lost'))
+      .mockRejectedValueOnce(new ApiRefusalError(400, 'broken-chain', 'refused'));
+    native.writeDossierAct
+      .mockResolvedValueOnce('once')
+      .mockRejectedValueOnce(new VssError('locked'));
+    await expect(open.send('bonjour')).rejects.toBeInstanceOf(InDoubt);
+
+    servesDossier(['report', 'theirs'], dossier({ length: 2 }));
+    await expect(open.retry()).rejects.toEqual(new VssError('locked'));
+    expect(open.pending?.act).toEqual({ kind: 'message', text: 'bonjour' });
+  });
+});
+
+describe('the team', () => {
+  it('sends the published text with the act that signs its hash, and again on a retry', async () => {
+    const t = new Team(SCHEME);
+    native.writeTeamAct.mockResolvedValueOnce('publish');
+    api.appendTeamEntry
+      .mockRejectedValueOnce(new ApiRefusalError(503, null, 'down'))
+      .mockResolvedValueOnce({ length: 4 });
+
+    await expect(
+      t.act({ kind: 'publish-form', hash: '11'.repeat(32) }, '{"v":1}')
+    ).rejects.toBeInstanceOf(InDoubt);
+    // A second publication waits: sending it would put the first's bytes under its text.
+    await expect(
+      t.act({ kind: 'publish-form', hash: '22'.repeat(32) }, '{"v":2}')
+    ).rejects.toBeInstanceOf(InDoubt);
+    servesTeam(['g', 'publish']);
+    await t.retry();
+    expect(api.appendTeamEntry.mock.calls).toEqual([
+      [SCHEME, 'publish', '{"v":1}'],
+      [SCHEME, 'publish', '{"v":1}'],
+    ]);
+    expect(native.writeTeamAct).toHaveBeenCalledTimes(1);
+    expect(t.pending).toBeNull();
+  });
+
+  it('says that the server lost entries this phone holds', async () => {
+    native.syncTeam.mockResolvedValueOnce({ view: team(), giveBack: ['x'] });
+    const t = new Team(SCHEME);
+    await t.sync();
+    expect(t.lost).toBe(true);
+    expect(t.inPost).toBe(true);
+  });
+});

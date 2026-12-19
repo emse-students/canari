@@ -158,6 +158,13 @@ export interface AgendaMonthContext {
    * device keeps the last answer per key and draws it when the server cannot be reached.
    */
   copyKey: () => string;
+  /**
+   * Whether a phone-width viewport reads a ROLLING WINDOW from today (the default, an association's
+   * tab) or the same month the grid reads. `/calendar` passes `false` since 2026-12-18: its phone
+   * draws a mini month poster, which needs a month and a selected day, and `scheduleLayout` still
+   * says "this is a phone" either way.
+   */
+  rolling?: boolean;
 }
 
 /**
@@ -270,6 +277,8 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
    * follows corrects it.
    */
   let scheduleLayout = $state(false);
+  /** The rolling window is read only on a phone that asked for it; everything else reads a month. */
+  const rollingActive = $derived(scheduleLayout && ctx.rolling !== false);
   onMount(() => {
     scheduleLayout = isScheduleAgendaViewport();
     return onViewportChange(SCHEDULE_AGENDA_QUERY, (narrow) => {
@@ -315,14 +324,14 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
     loadError = '';
     fromCopy = false;
     stalled = false;
-    if (scheduleLayout) {
+    if (rollingActive) {
       windowStart = currentCalendarDay();
       focusDate = new SvelteDate(windowStart.getTime());
       selectedDay = null;
       loadedMonths = 0;
     }
     try {
-      if (scheduleLayout) {
+      if (rollingActive) {
         const count = nextChunkSize();
         const read = await readAgendaWindow(`${ctx.copyKey()}|list|0`, () =>
           ctx.load(rollingChunkRangeISO(windowStart, 0, count))
@@ -349,7 +358,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
 
   /** One step forward. Guarded rather than conditional at the call site: the observer fires often. */
   async function loadMore(): Promise<void> {
-    if (!scheduleLayout || loading || loadingMore || stalled || windowComplete) return;
+    if (!rollingActive || loading || loadingMore || stalled || windowComplete) return;
     loadingMore = true;
     const count = nextChunkSize();
     try {
@@ -391,7 +400,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
       void loadMore();
     },
     setVisibleMonth(monthStart: Date) {
-      if (!scheduleLayout) return;
+      if (!rollingActive) return;
       if (
         focusDate.getFullYear() === monthStart.getFullYear() &&
         focusDate.getMonth() === monthStart.getMonth()
@@ -444,7 +453,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
       return scheduleLayout;
     },
     get rolling() {
-      return scheduleLayout ? rolling : null;
+      return rollingActive ? rolling : null;
     },
     get detailEvent() {
       return detailEvent;

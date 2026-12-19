@@ -57,6 +57,7 @@ export const CATALOGUE: readonly AchievementDef[] = [
   def('magritte', 'win'),
   def('infinity', 'win', 3),
   def('back', 'event'),
+  def('youllbeback', 'event'),
   def('topgun', 'event'),
   def('highlander', 'event'),
   def('king', 'event'),
@@ -216,6 +217,8 @@ export interface LossFacts {
 /** What one replay counts, move by move. */
 interface AchievementTally {
   flagActions: number;
+  /** Flags the player PUT on the board: a flag set on a hidden cell, and the mines a chord flagged. Lifts are not counted. */
+  flagsPlaced: number;
   /** "Mission : Impossible" is "no useless click": see {@link observeAchievementMove}. */
   wastedMoves: number;
   /** Flags set on a hidden cell that is not a mine. */
@@ -231,6 +234,7 @@ interface AchievementTally {
 export function createAchievementTally(): AchievementTally {
   return {
     flagActions: 0,
+    flagsPlaced: 0,
     wastedMoves: 0,
     wrongFlags: 0,
     flaggedMines: 0,
@@ -272,6 +276,7 @@ export function observeAchievementMove(
   if (!cell) return;
   if (move.type === 'flag') {
     tally.flagActions++;
+    if (cell.state === 'hidden') tally.flagsPlaced++;
     if (cell.state === 'revealed') tally.wastedMoves++;
     else if (cell.state === 'flagged') tally.wastedMoves++;
     else if (board.minesPlaced && !cell.mine) {
@@ -286,8 +291,10 @@ export function observeAchievementMove(
   }
   if (cell.state === 'hidden') return;
   const chord = chordEffect(board, index);
-  if (chord?.kind === 'flags') tally.flagActions++;
-  else if (chord?.kind !== 'opens') tally.wastedMoves++;
+  if (chord?.kind === 'flags') {
+    tally.flagActions++;
+    tally.flagsPlaced += chord.placed;
+  } else if (chord?.kind !== 'opens') tally.wastedMoves++;
 }
 
 const clock = (at: Date) =>
@@ -399,12 +406,19 @@ function gamesOf(wins: readonly WinFacts[], losses: readonly LossFacts[], now: D
  *
  * `wins` in any order; the earliest win to justify an achievement is its source, so a removal moves the credit to
  * the next one that justifies it rather than revoking it.
+ *
+ * `metaEarnedAt` is when the player earned "any%" (null if they hold it not): the meta is judged against the
+ * catalogue of that date, so a later addition never takes it away, while a removed score still does. `addedAt` is when
+ * each entry JOINED the catalogue, read from the table a migration stamps (`minesweeper_catalogue_epochs`, written by
+ * the migration that ships the entry, so no deploy date is ever guessed in code); an entry it does not list is old.
  */
 export function derivedAchievements(
   wins: readonly WinFacts[],
   losses: readonly LossFacts[] = [],
   now: Date = new Date(),
-  held: ReadonlySet<string> = new Set()
+  held: ReadonlySet<string> = new Set(),
+  metaEarnedAt: Date | null = null,
+  addedAt: ReadonlyMap<string, Date> = new Map()
 ): Derived[] {
   const ordered = wins
     .filter((w) => w.excluded !== true)
@@ -488,7 +502,12 @@ export function derivedAchievements(
   const have = new Set([...out.keys(), ...held]);
   const tiered = CATALOGUE.filter((d) => d.tiers > 0);
   if (tiered.every((d) => have.has(`${d.id}:${d.tiers}`))) grant('goldmine', 0, null);
-  const everyOther = CATALOGUE.filter((d) => d.id !== 'anypct').every((d) =>
+  const everyOther = CATALOGUE.filter(
+    (d) =>
+      d.id !== 'anypct' &&
+      (metaEarnedAt === null ||
+        (addedAt.get(d.id)?.getTime() ?? Number.NEGATIVE_INFINITY) <= metaEarnedAt.getTime())
+  ).every((d) =>
     d.tiers > 0
       ? have.has(`${d.id}:${d.tiers}`)
       : have.has(`${d.id}:0`) || (d.id === 'goldmine' && out.has('goldmine:0'))

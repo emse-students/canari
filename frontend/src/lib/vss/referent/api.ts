@@ -1,0 +1,100 @@
+/**
+ * The referents' routes (`/api/vss/`), signed in. The account says whose phones ask; what they may read
+ * is decided by the signed chain and each dossier's own log, which this phone judges again
+ * (`native.ts`). The chain itself is read on the public route, as every depositor reads it.
+ */
+import { apiFetch, type ApiFetchOptions } from '$lib/utils/apiFetch';
+import { refusalFromResponse } from '$lib/utils/apiRefusalError';
+import { socialUrl } from '$lib/utils/apiUrl';
+import { Log } from '$lib/utils/Log';
+
+/** A scheme this account serves, or one waiting for its root to sign the first entry. */
+export interface MyScheme {
+  id: string;
+  name: string;
+  /** The administrator who created it. */
+  creator: string;
+  demonstration: boolean;
+  /** False until the root signed the first entry. */
+  opened: boolean;
+}
+
+/** A dossier this account's phones read. */
+export interface DossierRow {
+  id: string;
+  length: number;
+  /** The ISO week of its last entry: no finer time is kept. */
+  week: string;
+}
+
+/** What an administrator gives to create a scheme. */
+export interface NewScheme {
+  name: string;
+  /** The salaried referent's account: the root, who signs the first entry. */
+  root: string;
+  demonstration: boolean;
+}
+
+function base(): string {
+  const origin = socialUrl();
+  return origin ? `${origin}/api/vss` : '/api/vss';
+}
+
+async function json<T>(path: string, init?: ApiFetchOptions): Promise<T> {
+  const res = await apiFetch(`${base()}/${path}`, init);
+  if (!res.ok) throw await refusalFromResponse(res, 'The reporting scheme refused');
+  return res.json();
+}
+
+const post = (body: unknown): ApiFetchOptions => ({ method: 'POST', body: JSON.stringify(body) });
+
+/** The schemes this account serves. */
+export function listMySchemes(): Promise<MyScheme[]> {
+  Log.d('VSS', 'listing the schemes this account serves');
+  return json('dispositifs');
+}
+
+/** An administrator creates a scheme; its root then signs the first entry from their phone. */
+export function createScheme(scheme: NewScheme): Promise<{ id: string }> {
+  Log.d('VSS', 'creating a scheme');
+  return json('dispositifs', post(scheme));
+}
+
+/** Appends to the referent chain; `document` with a `publish-form` alone. */
+export function appendTeamEntry(
+  id: string,
+  entry: string,
+  document?: string
+): Promise<{ length: number }> {
+  Log.d('VSS', 'appending to a referent chain');
+  return json(`dispositifs/${encodeURIComponent(id)}/chain`, post({ entry, document }));
+}
+
+/** The dossiers this account's phones hold the key of. */
+export function listDossiers(id: string): Promise<DossierRow[]> {
+  Log.d('VSS', 'listing dossiers');
+  return json(`dispositifs/${encodeURIComponent(id)}/dossiers`);
+}
+
+/** A whole dossier log, page after page. */
+export async function readDossier(
+  dossier: string
+): Promise<{ dispositif: string; entries: string[] }> {
+  const entries: string[] = [];
+  let dispositif = '';
+  for (;;) {
+    const page = await json<{ dispositif: string; entries: string[]; length: number }>(
+      `dossiers/${encodeURIComponent(dossier)}/entries?from=${entries.length}`
+    );
+    dispositif = page.dispositif;
+    entries.push(...page.entries);
+    // An empty page ends it too: a server naming a length it never serves would hold us here.
+    if (page.entries.length === 0 || entries.length >= page.length) return { dispositif, entries };
+  }
+}
+
+/** Writes in a dossier. */
+export function appendDossierEntry(dossier: string, entry: string): Promise<{ length: number }> {
+  Log.d('VSS', 'writing in a dossier');
+  return json(`dossiers/${encodeURIComponent(dossier)}/entries`, post({ entry }));
+}

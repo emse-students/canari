@@ -1,0 +1,471 @@
+/**
+ * THE REFERENTS' SPACE: the unlocked phone, a scheme's team, and its dossiers.
+ *
+ * - The space opens behind the biometric sheet at EVERY entry and closes when it is left or when the
+ *   app goes to the background (docs/wiki/vss-reporting.md, "Referents' side"). Closing drops the key
+ *   from the native side.
+ * - Nothing counts until it is read back from the signed log: an act is sent, the log read again, and
+ *   the screen draws what the log says.
+ * - A writer that loses the race reads again and decides again (`#append`): each turn but the last is
+ *   caused by somebody else's entry, so it ends when they stop. A lost answer keeps the SAME bytes, and
+ *   sending them again is safe: the server keeps an entry once.
+ * - Opening a scheme does the work its logs owe from this phone: a new key where somebody left, the
+ *   keys a newcomer lacks, a seal reported faulty. The handover is that walk, and it resumes after an
+ *   interruption because what is owed is read from the logs, never remembered.
+ */
+import { SvelteMap } from 'svelte/reactivity';
+import { ApiRefusalError } from '$lib/utils/apiRefusalError';
+import { Log } from '$lib/utils/Log';
+import { isTransportFailure } from '$lib/utils/transportFailure';
+import { readScheme } from '../anonymousApi';
+import { decodeMessage, decodeReport, type Report } from '../content';
+import { readSignedDocument, type SchemeDocument } from '../document';
+import { dispositifHex, VssError } from '../engine';
+import type { TalkLine } from '../ownDossier.svelte';
+import {
+  appendDossierEntry,
+  appendTeamEntry,
+  listDossiers,
+  readDossier,
+  type DossierRow,
+} from './api';
+import {
+  cardOf,
+  forget,
+  lock,
+  syncDossier,
+  syncTeam,
+  unlock,
+  writeDossierAct,
+  writeTeamAct,
+  type DossierAct,
+  type DossierView,
+  type TeamAct,
+  type TeamView,
+  type UnlockPrompt,
+} from './native';
+
+/** Whether a failed send may have reached the server: its answer was lost, or it broke down there. */
+function mayHaveLanded(e: unknown): boolean {
+  return (
+    isTransportFailure(e) || (e instanceof ApiRefusalError && (e.status >= 500 || e.status === 408))
+  );
+}
+
+/**
+ * An act whose answer was lost, kept WHOLE: the act decided, the bytes sent, and the document that
+ * travels with a `publish-form`. Its bytes are sent again before anything else, and the act is decided
+ * again only if somebody else took its place in the log.
+ */
+export interface Pending<A> {
+  readonly act: A;
+  readonly entry: string;
+  readonly document?: string;
+}
+
+/** How one log is written: by whom it is judged, and what proves an entry is in it. */
+interface Writer<A> {
+  /** Changes whenever the logs this entry is judged on move (a dossier's quotes the chain too). */
+  progress: () => string;
+  /** Whether the log as last read holds `entry`. */
+  holds: (entry: string) => boolean;
+  write: (act: A) => Promise<string>;
+  send: (entry: string, document?: string) => Promise<unknown>;
+  reread: () => Promise<void>;
+}
+
+/**
+ * Sends `job` (its bytes when a lost answer left some, else what its act decides), then reads the log
+ * again. **IT ENDS ON THE ENTRY BEING IN THE LOG, never on the log growing**: a yes with the entry
+ * missing is `dropped`, and a refusal is decided again only when the log holds somebody else's new
+ * entry and not this one - so a retry that lost its place writes the act again instead of dropping it.
+ */
+async function append<A>(io: Writer<A>, job: { act: A; entry?: string; document?: string }) {
+  let entry = job.entry ?? null;
+  for (;;) {
+    entry ??= await io.write(job.act);
+    const pending: Pending<A> = { act: job.act, entry, document: job.document };
+    const before = io.progress();
+    try {
+      await io.send(entry, job.document);
+    } catch (e) {
+      if (mayHaveLanded(e)) throw new InDoubt(pending, e);
+      if (!(e instanceof ApiRefusalError)) throw e;
+      await readBack(io, pending);
+      // Sent before an answer was lost, and kept: the refusal is of a second copy.
+      if (io.holds(entry)) return;
+      if (io.progress() === before) throw e;
+      Log.d('VSS', 'somebody wrote first: deciding again on the new state');
+      entry = null;
+      continue;
+    }
+    await readBack(io, pending);
+    if (!io.holds(entry)) throw new VssError('dropped');
+    return;
+  }
+}
+
+/**
+ * Reads the log back once `pending` may be in it. Whatever stops the read - the network, or this
+ * phone refusing what the server serves - leaves the entry unsettled: it is kept, and the cause told
+ * as it is ({@link InDoubt.cause}), never as a lost answer it was not.
+ */
+async function readBack<A>(io: Writer<A>, pending: Pending<A>): Promise<void> {
+  try {
+    await io.reread();
+  } catch (e) {
+    throw new InDoubt(pending, e);
+  }
+}
+
+/**
+ * Whether a failure settles an act for good: the server refused it, it would be void, or the server
+ * said yes and dropped it. Anything else (a closed space, a dismissed sheet) leaves it to retry.
+ */
+function settles(e: unknown): boolean {
+  return (
+    e instanceof ApiRefusalError ||
+    (e instanceof VssError && (e.code === 'would-be-void' || e.code === 'dropped'))
+  );
+}
+
+/** A send whose answer was lost: the same bytes are sent again, never new ones. */
+export class InDoubt<A = unknown> extends Error {
+  constructor(
+    readonly pending: Pending<A>,
+    readonly cause: unknown
+  ) {
+    super('reporting scheme: an entry is in doubt');
+    this.name = 'InDoubt';
+  }
+}
+
+/**
+ * Runs one act through `append`, keeping a lost answer on `slot`. **ONE ACT AT A TIME**: while an
+ * answer is in doubt nothing new is written - the doubt is settled first, by sending its bytes again.
+ */
+async function settle<A>(
+  slot: { pending: Pending<A> | null },
+  io: Writer<A>,
+  act: A | null,
+  document?: string
+): Promise<void> {
+  const held = slot.pending;
+  if (act !== null && held !== null) throw new InDoubt(held, null);
+  const job = act === null ? held : { act, document };
+  if (job === null) return;
+  try {
+    await append(io, job);
+    slot.pending = null;
+  } catch (e) {
+    if (e instanceof InDoubt) slot.pending = e.pending as Pending<A>;
+    else if (settles(e)) slot.pending = null;
+    throw e;
+  }
+}
+
+/**
+ * The acts in doubt, by scheme and by dossier. Kept beyond the page that wrote them: leaving and coming
+ * back must send the SAME bytes again, never a message encrypted anew that could land twice.
+ */
+const inDoubtTeams = new SvelteMap<string, Pending<TeamAct>>();
+const inDoubtDossiers = new SvelteMap<string, Pending<DossierAct>>();
+
+/** Where a doubt is kept: per account, since its bytes are signed by that account's device. */
+function doubtKey(id: string): string {
+  return `${referentSession.account ?? ''}:${id}`;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The unlocked phone.
+// ---------------------------------------------------------------------------------------------------
+
+/** Whether the space is open on this phone. */
+class ReferentSession {
+  /** The account the open space belongs to, null while it is closed. */
+  account = $state<string | null>(null);
+  device = $state<string | null>(null);
+  /** The first visit minted this phone's key. */
+  created = $state(false);
+
+  get isOpen(): boolean {
+    return this.account !== null;
+  }
+
+  /** Reads the key behind the biometric sheet, or mints it on the first visit. */
+  async open(account: string, prompt: UnlockPrompt): Promise<void> {
+    Log.d('VSS', 'opening the referents space');
+    const opened = await unlock(account, prompt);
+    this.account = account;
+    this.device = opened.device;
+    this.created = opened.created;
+  }
+
+  /** Drops the key from the native side. Asked again at the next entry. */
+  async close(): Promise<void> {
+    if (!this.isOpen) return;
+    Log.d('VSS', 'closing the referents space');
+    this.account = null;
+    this.device = null;
+    await lock();
+  }
+
+  /** Wipes this phone's VSS data: the role ended, or the referent asked. */
+  async wipe(account: string): Promise<void> {
+    Log.d('VSS', 'wiping this phone of its referent data');
+    this.account = null;
+    this.device = null;
+    // Entries signed by the device being wiped: nothing may send them once its key is gone.
+    inDoubtTeams.clear();
+    inDoubtDossiers.clear();
+    await forget(account);
+  }
+}
+
+export const referentSession = new ReferentSession();
+
+// ---------------------------------------------------------------------------------------------------
+// A scheme's team.
+// ---------------------------------------------------------------------------------------------------
+
+/** A scheme's team as this phone judges it, and its acts. */
+export class Team {
+  view = $state.raw<TeamView | null>(null);
+  /** The document published last, checked against the chain; null before the first. */
+  document = $state.raw<SchemeDocument | null>(null);
+  /** The server lost entries this phone holds. */
+  lost = $state(false);
+  /** An act whose answer was lost: nothing else is written until it is settled. */
+  get pending(): Pending<TeamAct> | null {
+    return inDoubtTeams.get(doubtKey(this.id)) ?? null;
+  }
+  set pending(held: Pending<TeamAct> | null) {
+    if (held) inDoubtTeams.set(doubtKey(this.id), held);
+    else inDoubtTeams.delete(doubtKey(this.id));
+  }
+  /** The chain as the server last served it: what proves an entry was kept. */
+  #served: string[] = [];
+
+  constructor(readonly id: string) {}
+
+  get hex(): string {
+    return dispositifHex(this.id);
+  }
+
+  /** Whether this phone is in post now. */
+  get inPost(): boolean {
+    return this.view?.me.account !== null && this.view?.me.account !== undefined;
+  }
+
+  /** Reads the chain and the document again, judged on this phone. */
+  async sync(): Promise<void> {
+    const served = await readScheme(this.id);
+    const synced = await syncTeam(this.hex, served.chain);
+    this.#served = served.chain;
+    this.lost = synced.giveBack.length > 0;
+    if (this.lost) Log.d('VSS', `the server lost ${synced.giveBack.length} chain entries`);
+    this.view = synced.view;
+    this.document =
+      synced.view.form && served.document !== null
+        ? await readSignedDocument(served.document, synced.view.form)
+        : null;
+  }
+
+  /** Whether the chain as last served holds `entry`. */
+  holds(entry: string): boolean {
+    return this.#served.includes(entry);
+  }
+
+  /**
+   * Signs and sends an act; `document` with a `publish-form` alone, kept with its entry.
+   *
+   * @throws InDoubt while an earlier act is in doubt: it is settled first ({@link Team.retry}).
+   */
+  act(act: TeamAct, document?: string): Promise<void> {
+    return settle(this, this.#writer(), act, document);
+  }
+
+  /** Sends again the act whose answer was lost, its document with it. */
+  retry(): Promise<void> {
+    return settle(this, this.#writer(), null);
+  }
+
+  #writer(): Writer<TeamAct> {
+    return {
+      progress: () => String(this.view?.length ?? 0),
+      holds: (entry) => this.holds(entry),
+      write: (act) => writeTeamAct(this.hex, act),
+      send: (entry, document) => appendTeamEntry(this.id, entry, document),
+      reread: () => this.sync(),
+    };
+  }
+
+  /** What this phone shows a newcomer to add it, for this scheme. */
+  card(): Promise<string> {
+    return cardOf(this.hex);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Dossiers.
+// ---------------------------------------------------------------------------------------------------
+
+/** One dossier open on the screen. */
+export class OpenDossier {
+  view = $state.raw<DossierView | null>(null);
+  report = $state.raw<Report | null>(null);
+  talk = $state.raw<TalkLine[]>([]);
+  lost = $state(false);
+  /** An entry whose answer was lost: nothing else is written until it is settled. */
+  get pending(): Pending<DossierAct> | null {
+    return inDoubtDossiers.get(doubtKey(this.id)) ?? null;
+  }
+  set pending(held: Pending<DossierAct> | null) {
+    if (held) inDoubtDossiers.set(doubtKey(this.id), held);
+    else inDoubtDossiers.delete(doubtKey(this.id));
+  }
+  /** The log as the server last served it: what proves an entry was kept. */
+  #served: string[] = [];
+
+  constructor(
+    readonly team: Team,
+    readonly id: string
+  ) {}
+
+  /** Reads the log again, judged on this phone with its keys. The chain is read first. */
+  async sync(): Promise<void> {
+    const served = await readDossier(this.id);
+    let synced;
+    try {
+      synced = await syncDossier(this.team.hex, this.id, served.entries);
+    } catch (e) {
+      if (!(e instanceof VssError) || e.code !== 'chain-behind') throw e;
+      await this.team.sync();
+      synced = await syncDossier(this.team.hex, this.id, served.entries);
+    }
+    this.#served = served.entries;
+    this.lost = synced.giveBack.length > 0;
+    if (this.lost) Log.d('VSS', `the server lost ${synced.giveBack.length} dossier entries`);
+    this.#draw(synced.view);
+  }
+
+  #draw(view: DossierView): void {
+    this.view = view;
+    const [report, ...messages] = view.texts;
+    this.report = report?.text ? decodeReport(report.text) : null;
+    this.talk = [
+      ...messages.map((message): TalkLine => ({
+        kind: 'message',
+        seq: message.seq,
+        account: message.account,
+        text: message.text === null ? null : decodeMessage(message.text),
+      })),
+      ...view.arrivals.map((arrival): TalkLine => ({ kind: 'arrival', ...arrival })),
+    ].sort((a, b) => a.seq - b.seq);
+  }
+
+  #write(act: DossierAct | null): Promise<void> {
+    return settle(
+      this,
+      {
+        // The server refuses an entry quoting a chain shorter than its own: a colleague's act on the
+        // team moves this log's judge as surely as an entry in the log itself.
+        progress: () => `${this.team.view?.length ?? 0}:${this.view?.length ?? 0}`,
+        holds: (entry) => this.#served.includes(entry),
+        write: (next) => writeDossierAct(this.team.hex, this.id, next),
+        send: (entry) => appendDossierEntry(this.id, entry),
+        reread: async () => {
+          await this.team.sync();
+          await this.sync();
+        },
+      },
+      act
+    );
+  }
+
+  /**
+   * Writes a message to the depositor and the other readers. A new key goes first when owed.
+   *
+   * @throws InDoubt while an earlier entry is in doubt: it is settled first ({@link OpenDossier.retry}).
+   */
+  async send(text: string): Promise<void> {
+    if (this.pending !== null) throw new InDoubt(this.pending, null);
+    await this.upkeep();
+    await this.#write({ kind: 'message', text });
+  }
+
+  /** Sends again the entry whose answer was lost (decided again if its place was taken). */
+  retry(): Promise<void> {
+    return this.#write(null);
+  }
+
+  /**
+   * Does what this log owes from this phone: a new key where a reader left, the keys each newcomer
+   * lacks, the seals that do not open told. Read from the log at each step, so an interrupted walk
+   * resumes where it stopped. Returns how many entries it wrote.
+   *
+   * Each entry it writes is IN the log when `#write` returns. If the log then still owes the very act
+   * just written, writing it again would loop for as long as the server pads the log: it stops, and
+   * the walk counts the dossier as still owing.
+   */
+  async upkeep(): Promise<number> {
+    let written = 0;
+    let last: string | null = null;
+    for (;;) {
+      const view = this.view;
+      if (view === null) return written;
+      const next: DossierAct | null = view.needsRekey
+        ? { kind: 'rekey' }
+        : view.untoldFaults.length > 0
+          ? { kind: 'seal-fault', generation: view.untoldFaults[0] }
+          : view.admissions.length > 0
+            ? { kind: 'admit', device: view.admissions[0].device }
+            : null;
+      if (next === null) return written;
+      const key = JSON.stringify(next);
+      if (key === last) throw new VssError('stuck');
+      last = key;
+      Log.d('VSS', `upkeep: ${next.kind}`);
+      await this.#write(next);
+      written += 1;
+    }
+  }
+}
+
+/** A scheme's dossiers, and the walk that keeps them owed to the right readers. */
+export class Desk {
+  rows = $state.raw<DossierRow[]>([]);
+  /** Dossiers still owing work from this phone after the last walk. */
+  owing = $state(0);
+
+  constructor(readonly team: Team) {}
+
+  async list(): Promise<void> {
+    this.rows = await listDossiers(this.team.id);
+  }
+
+  /**
+   * Opens every dossier and does what it owes. A failure in one is logged and the walk goes on: one
+   * broken log must not stop the handover of the others.
+   */
+  async walk(): Promise<number> {
+    await this.list();
+    let written = 0;
+    let owing = 0;
+    for (const row of this.rows) {
+      const dossier = new OpenDossier(this.team, row.id);
+      try {
+        await dossier.sync();
+        written += await dossier.upkeep();
+      } catch (e) {
+        owing += 1;
+        // A log owing what was just written into it is a defect, never an outage: it accuses.
+        if (e instanceof VssError && e.code === 'stuck')
+          Log.w('VSS', 'a dossier stays owing: stuck');
+        else Log.d('VSS', `the walk could not keep a dossier up: ${String(e)}`);
+      }
+    }
+    this.owing = owing;
+    return written;
+  }
+}

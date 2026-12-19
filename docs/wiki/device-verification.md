@@ -21,6 +21,7 @@ A past sitting, kept in git history only (the command above); the plan entries t
 | The checks, by area | [push](device-checks-push.md), [wake and lifecycle](device-checks-wake-and-lifecycle.md), [sign-in and accounts](device-checks-auth.md), [native shell](device-checks-native.md), [interface](device-checks-ui.md), [media, live and calls](device-checks-media-calls.md), [release](device-checks-release.md) |
 | The latest measured values to compare with | [reference values](device-reference-values.md) |
 | What is still unread, and what the bench can never settle | [readings owed](device-readings-owed.md) |
+| The verdicts of the first `1.11.2` alpha | [readings](device-readings-1-11-2-alpha-1.md) |
 
 ## Before a release
 

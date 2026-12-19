@@ -17,6 +17,7 @@ const EMOJI_STYLE_KEY = 'canari_emoji_style';
 const INFINITE_REELS_KEY = 'canari_infinite_reels_enabled';
 const REELS_ORDER_KEY = 'canari_reels_order';
 const VIDEO_AUTOPLAY_KEY = 'canari_video_autoplay';
+const SECTION_BACKDROPS_KEY = 'canari_section_backdrops_enabled';
 
 function readBool(key: string): boolean {
   return readString(key) !== 'false';
@@ -48,6 +49,7 @@ let emojiStyle = $state(readString(EMOJI_STYLE_KEY));
 let infiniteReelsEnabled = $state(readBool(INFINITE_REELS_KEY));
 let reelsOrder = $state(readString(REELS_ORDER_KEY));
 let videoAutoplay = $state(readString(VIDEO_AUTOPLAY_KEY));
+let sectionBackdropsEnabled = $state(readBool(SECTION_BACKDROPS_KEY));
 
 function persist(key: string, value: boolean | string): void {
   if (typeof localStorage === 'undefined') return;
@@ -170,5 +172,20 @@ export const settings = {
   setVideoAutoplay(value: string): void {
     videoAutoplay = value;
     persist(VIDEO_AUTOPLAY_KEY, value);
+  },
+
+  /**
+   * "Fonds decores" (owner, 2026-12-18): the soft colour and small patterns behind each section, and
+   * the slightly translucent cards of the reading pages over them. ON by default; per device, like
+   * every display preference here. Whether they are ACTUALLY drawn also depends on the platform's
+   * reduce-motion and reduce-transparency options (`$lib/backdrop/backdropPolicy`).
+   */
+  get sectionBackdropsEnabled(): boolean {
+    return sectionBackdropsEnabled;
+  },
+  /** Persists the decorated-backgrounds preference. */
+  setSectionBackdropsEnabled(value: boolean): void {
+    sectionBackdropsEnabled = value;
+    persist(SECTION_BACKDROPS_KEY, value);
   },
 };

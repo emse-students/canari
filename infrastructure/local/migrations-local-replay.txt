@@ -337,4 +337,5 @@ replay apps/social-service/src/migrations/220_sealed_state_records.sql SET timeo
 skip apps/social-service/src/migrations/221_minesweeper_super8_topgun_catchup.sql WITH best AS is not schema-only
 replay apps/social-service/src/migrations/222_vss_dossiers.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
 skip apps/social-service/src/migrations/223_guest_form_files.sql ALTER TABLE form_files is not schema-only
+skip apps/social-service/src/migrations/231_minesweeper_flags_placed.sql INSERT INTO minesweeper_catalogue_epochs is not schema-only
 replay apps/social-service/src/migrations/232_timetable_links.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX

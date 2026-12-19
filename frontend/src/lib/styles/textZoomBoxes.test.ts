@@ -61,7 +61,9 @@ describe('the agenda at 200 % text', () => {
     const values = classValues(`${src}/routes/calendar/+page.svelte`).filter(
       (v) => /(?:^|\s)rounded-xl(?:\s|$)/.test(v) && /(?:^|\s)inline-flex(?:\s|$)/.test(v)
     );
-    expect(values.length).toBeGreaterThanOrEqual(3);
+    // One since 2026-12-18: the rail's other actions became ui/Button (whose box wraps by itself) and
+    // moved into the "..." menu; the deposit button is the one hand-drawn action left.
+    expect(values.length).toBeGreaterThanOrEqual(1);
     for (const value of values) {
       expect(value).not.toMatch(/(?:^|\s)shrink-0(?:\s|$)/);
       expect(value).toMatch(/(?:^|\s)max-w-full(?:\s|$)/);

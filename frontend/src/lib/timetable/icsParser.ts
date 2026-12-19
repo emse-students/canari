@@ -48,8 +48,6 @@ const MAX_PROPS_PER_EVENT = 200;
 const MAX_LINE = 32_768;
 /** VEVENTs read from one file; the rest are counted as skipped. */
 const MAX_EVENTS = 5000;
-/** The widest window a caller may ask for, in days. */
-const MAX_WINDOW_DAYS = 400;
 
 const MAX_TITLE = 200;
 const MAX_ROOM = 200;

@@ -69,8 +69,14 @@ const win = (n: number, over: Partial<WinFacts> = {}): WinFacts => {
   };
 };
 const loss = (startedAt: Date): LossFacts => ({ startedAt });
-const keys = (wins: WinFacts[], losses: LossFacts[] = [], held: string[] = []) =>
-  derivedAchievements(wins, losses, NOW, new Set(held))
+const keys = (
+  wins: WinFacts[],
+  losses: LossFacts[] = [],
+  held: string[] = [],
+  metaEarnedAt: Date | null = null,
+  addedAt: ReadonlyMap<string, Date> = new Map([['youllbeback', new Date('2026-12-18T09:00:00Z')]])
+) =>
+  derivedAchievements(wins, losses, NOW, new Set(held), metaEarnedAt, addedAt)
     .map((d) => `${d.id}:${d.tier}`)
     .sort();
 /** `count` lost games, one every `gapMs`, from `from`. */
@@ -106,7 +112,7 @@ describe('the replay tally', () => {
     const i = board.cells.findIndex((c) => c.mine && c.state === 'hidden');
     const tally = createAchievementTally();
     observeAchievementMove(tally, board, { type: 'flag', ...at(i) });
-    expect(tally).toMatchObject({ flagActions: 1, wastedMoves: 0 });
+    expect(tally).toMatchObject({ flagActions: 1, flagsPlaced: 1, wastedMoves: 0 });
   });
 
   it('a flag on a safe cell, a lifted flag and a flag on an open cell are wasted', () => {
@@ -118,7 +124,8 @@ describe('the replay tally', () => {
     toggleFlag(board, at(safe).x, at(safe).y);
     observeAchievementMove(tally, board, { type: 'flag', ...at(safe) });
     observeAchievementMove(tally, board, { type: 'flag', ...at(open) });
-    expect(tally).toMatchObject({ flagActions: 3, wastedMoves: 3, wrongFlags: 1 });
+    // Only the first flag was PUT: the second lifts it, the third lands on an open cell.
+    expect(tally).toMatchObject({ flagActions: 3, flagsPlaced: 1, wastedMoves: 3, wrongFlags: 1 });
   });
 
   it('a dig on a flagged cell and a chord that does nothing are wasted', () => {
@@ -167,7 +174,9 @@ describe('the replay tally', () => {
         break;
       }
     }
+    // The chord put as many flags as the number had hidden neighbours (every one of them a mine).
     expect(chorded).toMatchObject({ flagActions: 1, wastedMoves: 0 });
+    expect((chorded as unknown as { flagsPlaced: number }).flagsPlaced).toBeGreaterThanOrEqual(1);
   });
 
   it('"Super 8" is seen on any board that holds a safe cell with eight mine neighbours, and only then', () => {
@@ -454,6 +463,23 @@ describe('the judge', () => {
       expect(keys([], [], everyOther)).toContain('anypct:0');
       expect(keys([], [], everyOther.slice(1))).not.toContain('anypct:0');
     });
+
+    it('"Any%" held before "You\'ll be back" existed does not ask for it, and a newcomer to the meta does', () => {
+      const lacking = everyOther.filter((id) => id !== 'youllbeback:0');
+      const before = new Date('2026-12-10T10:00:00Z');
+      expect(keys([], [], lacking, before)).toContain('anypct:0');
+      // Nobody holds it yet: the whole catalogue, the newcomer included, is asked for.
+      expect(keys([], [], lacking, null)).not.toContain('anypct:0');
+      // Earned after the entry joined (2026-12-18 in this table): it is asked for, whatever day that was.
+      expect(keys([], [], lacking, new Date('2026-12-20T10:00:00Z'))).not.toContain('anypct:0');
+      expect(keys([], [], lacking, new Date('2026-12-18T08:59:00Z'))).toContain('anypct:0');
+    });
+
+    it('"Any%" is still revoked when what it counted goes (a removed score), whatever its date', () => {
+      const before = new Date('2026-12-10T10:00:00Z');
+      const lacking = everyOther.filter((id) => id !== 'youllbeback:0' && id !== 'topgun:0');
+      expect(keys([], [], lacking, before)).not.toContain('anypct:0');
+    });
   });
 
   it('the secret ones are the nine of the owner and only those', () => {
@@ -461,7 +487,7 @@ describe('the judge', () => {
       ['ban', 'chief', 'lounes', 'midi', 'og', 'paris', 'super8', 'tchao', 'trap'].sort()
     );
     expect(isSecretAchievement('kachow')).toBe(false);
-    expect(CATALOGUE).toHaveLength(36);
+    expect(CATALOGUE).toHaveLength(37);
   });
 });
 
@@ -568,6 +594,10 @@ function build(
           rows.delete(k(u, a, t));
           return [];
         }
+        // The epochs of the catalogue (a holder of the meta only): none in this fake, every entry is old.
+        if (sql.includes('FROM minesweeper_catalogue_epochs')) return [];
+        // The current-standing events (a settle) are judged on the stored scores, which this fake does not hold.
+        if (sql.includes('/* ach:current-best */')) return [];
         if (sql.includes('/* ach:back */')) return opts.back ? [{ id: params[1] }] : [];
         if (sql.includes('/* ach:overall */'))
           return opts.overall
@@ -1092,6 +1122,24 @@ describe('what a client may read', () => {
       lockedSecrets: SECRET_ACHIEVEMENT_IDS.length,
       total: CATALOGUE.length,
     });
+  });
+
+  it('another member sees the achievements that tell of defeats too: earned and funny (owner, 2026-12-17); only the numbers stay hidden', async () => {
+    const { service, rows } = build();
+    for (const id of ['cheer', 'phoenix', 'chill', 'granny', 'tchao', 'first_step']) {
+      rows.set(`u1|${id}|0`, {
+        userId: 'u1',
+        achievement: id,
+        tier: 0,
+        scoreId: null,
+        earnedAt: new Date(),
+      } as never);
+    }
+    const own = (await service.view('u1', 'u1')).earned.map((e) => e.id);
+    expect(own).toEqual(expect.arrayContaining(['cheer', 'phoenix', 'chill', 'granny', 'tchao']));
+    expect((await service.view('u1', 'viewer')).earned.map((e) => e.id).sort()).toEqual(
+      ['chill', 'cheer', 'first_step', 'granny', 'phoenix', 'tchao'].sort()
+    );
   });
 
   it('a banned player shows nothing, and the unban restores it (rows are kept)', async () => {
