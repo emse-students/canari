@@ -80,6 +80,7 @@
   } from '$lib/minesweeper/haptics';
   import { LongPress } from '$lib/minesweeper/longPress';
   import { isDoubleFlag, type LastFlag } from '$lib/minesweeper/doubleFlag';
+  import { chordsOnPress } from '$lib/minesweeper/chordOnPress';
   import type { Insets } from '$lib/minesweeper/view';
   import { VIEW_TRANSITION_BASE_MS, MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
   import {
@@ -981,6 +982,14 @@
     const i = cellIndexOf(e);
     if (i === null) return;
     clearLongPressTimer();
+    if (chordsOnPress(board, i, vp.scale, vp.fitScale)) {
+      // The chord runs on the touch itself (owner, 2026-12-19): no waiting for the release or the long press.
+      console.debug('[minesweeper] chord on press', { cell: i });
+      longPress.fired = true; // the click that ends this press is the chord's, not a second action
+      countCellTap(i);
+      void digWithSeedIfNeeded(i % board.width, Math.floor(i / board.width));
+      return;
+    }
     const rect = vp.viewportEl?.getBoundingClientRect();
     if (rect) pressRing = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     longPress.arm(i);

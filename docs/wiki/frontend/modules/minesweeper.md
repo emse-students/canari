@@ -1347,3 +1347,7 @@ the totals and their coverage, the drain tick, the global lock, the terminal mar
 ## Double flag guard (2026-12-19)
 
 `doubleFlag.ts`: `flag()` in the modal ignores a second flag toggle of the same cell within 150 ms (a double click would put the flag on and straight off). The ignored toggle is never pushed to the move list.
+
+## Chord on press (2026-12-19)
+
+`chordOnPress.ts`: a press on a revealed number runs the chord (`dig` -> `chordCell`, the flag chord and the open chord alike) from `pointerdown`, and the click that ends the press is swallowed through `longPress.fired`. Only while the view is at its fit scale: zoomed in, a finger on a number may start a pan, so the chord waits for the release. Side effect: the double-tap zoom no longer works on a revealed number at fit scale (hidden cells still zoom).
