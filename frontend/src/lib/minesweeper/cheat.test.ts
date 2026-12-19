@@ -172,6 +172,15 @@ describe('double taps and the slope of time on distance (owner, 2026-12-11)', ()
     expect(gapStatsFault(gapStatsOf(cheat))).toBe('travel_slope');
   });
 
+  it('reads no slope when pauses leave fewer read gaps than SLOPE_MIN_FITTED (2026-12-19)', () => {
+    // 101 moves, every gap after the 40th over the ceiling: 40 read points are too few for a line.
+    const mostlyPaused = sloped(300, 99).map((m, i) => ({
+      ...m,
+      t: m.t + Math.max(0, i - 40) * 20_000,
+    }));
+    expect(travelSlope(gapStatsOf(mostlyPaused))).toBeNull();
+  });
+
   it('says nothing of a game under 100 moves, nor of one whose moves are all as far apart', () => {
     expect(travelSlope(gapStatsOf(sloped(300, 10).slice(0, 99)))).toBeNull();
     expect(doubleTapShare(gapStatsOf(row([1, 2, 3], 10).slice(0, 99)))).toBeNull();

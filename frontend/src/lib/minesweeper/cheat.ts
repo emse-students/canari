@@ -94,6 +94,13 @@ export const TRAVEL_SLOPE_FLOOR_MS = 100;
  */
 export const SLOPE_GAP_CEILING_MS = 10_000;
 
+/**
+ * The read gaps a slope needs. A game made mostly of pauses leaves a handful of points, whose line can fall anywhere
+ * (an honest player refused on noise); half the minimum game is a line, and a cheat that pauses to stay under it pays
+ * 10 s for each of more than half its moves.
+ */
+export const SLOPE_MIN_FITTED = GAME_PACE_MIN_MOVES / 2;
+
 /** Two moves closer in time than this are one gesture's reach; farther in space than {@link LEAP_CELLS}, a leap. */
 const LEAP_GAP_MS = 100;
 const LEAP_CELLS = 15;
@@ -218,7 +225,7 @@ export function doubleTapShare(stats: GapStats): number | null {
  */
 export function travelSlope(stats: GapStats): { slope: number; intercept: number } | null {
   const n = stats.fitted;
-  if (stats.gaps + 1 < GAME_PACE_MIN_MOVES || n < 2) return null;
+  if (stats.gaps + 1 < GAME_PACE_MIN_MOVES || n < SLOPE_MIN_FITTED) return null;
   const varD = stats.sdd - (stats.sd * stats.sd) / n;
   if (varD <= 1e-9) return null;
   const slope = (stats.sdg - (stats.sd * stats.sg) / n) / varD;
