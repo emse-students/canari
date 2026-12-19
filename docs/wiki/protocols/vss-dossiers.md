@@ -211,10 +211,11 @@ which never counts as its owner's own.
 `lp("canari-vss-identity-v1") || dispositif || dossier || lp(account) || lp(device) || depositor's public key`. It holds against
 every other user, not against a server that publishes a false device key, which is what BasicCredential
 is worth everywhere in Canari. The device key may leave the server years before a
-dispute, so the first referent's app to check it records the key and the verdict in the log, as a
-`message` sealed as `{ v, check: { account, device, key } }` (`key` null: keys published, none signed):
-an entry of its own type would tell the server which reports are identified. Each later reader checks the
-signature against the recorded key itself (`identity_key`).
+dispute, so every phone checks it against today's keys, and the first to see the dossier records ONE
+verdict in the NOTES: `{ v, check: { account, device, key } }` (`key` null: none signed; `unlisted`:
+none published), or `{ anonymous: true }`, so nothing tells the identified dossiers. It is never
+believed over a phone's own check, and serves, named, once the device is gone (`identity_key`)
+([vss-referents-space](../vss-referents-space.md#the-screens)).
 
 **Referents' notes** (their private tags) are a SECOND log per dossier, same format under the label
 `canari-vss-notes-v1`, opened by the first referent who writes one, with its own key sealed to the owed

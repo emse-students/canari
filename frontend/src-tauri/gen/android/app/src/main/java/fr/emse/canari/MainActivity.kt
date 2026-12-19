@@ -645,12 +645,6 @@ class MainActivity : TauriActivity() {
     private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
 
     /**
-     * `window.canariOrientation`: which way the app may turn (`screenOrientation.svelte.ts`). The page
-     * sends `portrait` at every boot (a reload must not inherit a screen's landscape) and whatever the
-     * mounted video or camera screen asks; anything else is logged and ignored. One line per change.
-     * Design: docs/wiki/frontend/screen-orientation.md.
-     */
-    /**
      * NOTHING OF THE REFERENTS' SPACE IN THE APP SWITCHER, NOR IN A SCREENSHOT: while a screen holds it
      * (`privacyScreen.ts`), the window is `FLAG_SECURE`. Every page boot releases it, so a reload never
      * leaves it on.
@@ -666,6 +660,12 @@ class MainActivity : TauriActivity() {
         }
     }
 
+    /**
+     * `window.canariOrientation`: which way the app may turn (`screenOrientation.svelte.ts`). The page
+     * sends `portrait` at every boot (a reload must not inherit a screen's landscape) and whatever the
+     * mounted video or camera screen asks; anything else is logged and ignored. One line per change.
+     * Design: docs/wiki/frontend/screen-orientation.md.
+     */
     private inner class OrientationBridge {
         @JavascriptInterface
         fun set(mode: String) {

@@ -155,12 +155,40 @@ function settles(e: unknown): boolean {
 async function handBack(lost: string[], restore: (entries: string[]) => Promise<unknown>) {
   if (lost.length === 0) return false;
   try {
-    await restore(lost);
+    // In order and in pages the server's body takes: each page continues the log the last one left.
+    for (const page of handBackPages(lost)) await restore(page);
     return true;
   } catch (e) {
-    Log.d('VSS', 'the lost entries were not handed back', e);
+    // Not an outage to shrug at: what the server lost stays lost until the next read hands it back.
+    Log.w('VSS', `the lost entries were not handed back: ${String(e)}`);
     return false;
   }
+}
+
+/** Entries per hand-back request (`ArrayMaxSize` of `RestoreEntriesDto`). */
+const HAND_BACK_ENTRIES = 256;
+/** Base64 characters per hand-back request: well under the body the referents' location takes. */
+const HAND_BACK_CHARS = 4 * 1024 * 1024;
+
+/** `lost`, in order, cut into pages of at most {@link HAND_BACK_ENTRIES} and {@link HAND_BACK_CHARS}. */
+export function handBackPages(lost: string[]): string[][] {
+  const pages: string[][] = [];
+  let page: string[] = [];
+  let chars = 0;
+  for (const entry of lost) {
+    if (
+      page.length > 0 &&
+      (page.length === HAND_BACK_ENTRIES || chars + entry.length > HAND_BACK_CHARS)
+    ) {
+      pages.push(page);
+      page = [];
+      chars = 0;
+    }
+    page.push(entry);
+    chars += entry.length;
+  }
+  if (page.length > 0) pages.push(page);
+  return pages;
 }
 
 /** A send whose answer was lost: the same bytes are sent again, never new ones. */
@@ -543,7 +571,7 @@ export class DossierNotes {
     this.#served = served.entries;
     this.lost = synced.giveBack.length > 0;
     this.view = synced.view;
-    this.notes = talkOf(synced.view.texts);
+    this.notes = talkOf(synced.view.texts, true);
     this.checks = synced.view.texts.flatMap((note) => {
       const said = note.text === null ? null : decodeMessage(note.text);
       return said?.kind === 'check' && note.account !== null

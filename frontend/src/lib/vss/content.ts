@@ -27,12 +27,13 @@ export interface Report {
 /**
  * What the first referent phone to see a report saw of its identity, kept in the referents' NOTES
  * (docs/wiki/vss-referents-space.md, "The screens"): the published key that verified the signature,
- * or null when the device had keys and none did - or, for a report that names nobody, that it names
- * nobody. EVERY dossier gets one, as a note like any other: the server can tell neither an
+ * null when the device had keys and none did, `unlisted` when it listed none - or, for a report that
+ * names nobody, that it names nobody. EVERY dossier gets one, as a note like any other: the server can tell neither an
  * identified report from an anonymous one, nor a verdict from words.
  */
 export type IdentityCheck =
   | { account: string; device: string; key: string | null }
+  | { account: string; device: string; unlisted: true }
   | { anonymous: true };
 
 export const encodeReport = (report: Report): string => JSON.stringify({ v: VERSION, ...report });
@@ -71,6 +72,9 @@ export function decodeMessage(sealed: string): Said | null {
   if (typeof check !== 'object' || check === null) return null;
   if (check.anonymous === true) return { kind: 'check', check: { anonymous: true } };
   const { account, device, key } = check;
+  if (typeof account === 'string' && typeof device === 'string' && check.unlisted === true) {
+    return { kind: 'check', check: { account, device, unlisted: true } };
+  }
   const isCheck =
     typeof account === 'string' &&
     typeof device === 'string' &&

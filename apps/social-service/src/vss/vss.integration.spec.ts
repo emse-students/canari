@@ -21,6 +21,13 @@ import { sha256 } from './vss-codec';
 import { isWork } from './vss-work';
 import { VssService, weekOf } from './vss.service';
 
+// The dispositif's disk cap, made small enough to reach: eight chunks (the attachment tests below).
+const CAP_CHUNKS = 8;
+jest.mock('./vss-blobs', () => {
+  const actual = jest.requireActual('./vss-blobs');
+  return { ...actual, BLOB_BYTES_CAP: 8 * actual.BLOB_CHUNK_STORED_BYTES };
+});
+
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
 
@@ -410,6 +417,43 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
       expect(accounts).toEqual([...new Set(accounts)].sort());
       expect(accounts).not.toContain('admin');
     }
+  });
+
+  it('stops at the disk cap counting chunks stored, and two uploads never both take the last room', async () => {
+    // Two dossiers of the story still open under their codes.
+    const open: { code: { locator: string; token: string }; id: string }[] = [];
+    for (const candidate of codes) {
+      const read = await vss.depositorRead(candidate).catch(() => null);
+      if (read && !open.some((o) => o.id === read.id)) open.push({ code: candidate, id: read.id });
+    }
+    if (open.length < 2) throw new Error('the story leaves fewer than two dossiers open');
+    const [a, b] = open;
+    const put = (code: (typeof open)[0]['code'], blob: string, count: number, index: number) =>
+      vss.putBlobChunk({
+        ...code,
+        blob,
+        count,
+        index,
+        data: Buffer.alloc(BLOB_CHUNK_STORED_BYTES, index + 1).toString('base64'),
+      });
+    // A first chunk reserves nothing: a 24-chunk file begun takes one chunk of the cap.
+    await put(b.code, 'bb'.repeat(16), 24, 0);
+    for (let index = 0; index < CAP_CHUNKS - 2; index++)
+      await put(a.code, 'aa'.repeat(16), 8, index);
+    // One chunk of room left, asked for at once from both dossiers: exactly one is kept.
+    const raced = await Promise.allSettled([
+      put(a.code, 'aa'.repeat(16), 8, CAP_CHUNKS - 2),
+      put(b.code, 'bb'.repeat(16), 24, 1),
+    ]);
+    expect(raced.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const [lost] = raced.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+    expect((lost.reason as HttpException).getResponse()).toEqual({ code: 'storage-full' });
+    takeLogged('error', /attachments are at their disk cap$/);
+    takeLogged('warn', /refused: storage-full$/);
+    expect((await db.query('SELECT count(*)::int AS "n" FROM vss_dossier_blobs'))[0].n).toBe(
+      CAP_CHUNKS
+    );
+    await db.query('DELETE FROM vss_dossier_blobs');
   });
 
   it('keeps the chunks of an attachment for its depositor and its readers, gone with the dossier', async () => {

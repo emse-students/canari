@@ -16,7 +16,8 @@ import type { DossierNotes, OpenDossier } from './space.svelte';
  * - `recorded`: the device is listed no more, so only the first verdict the referents recorded is
  *   left, NAMED: `holds` is this phone's check of the signature against the key it recorded (false: the
  *   record is broken), null when it recorded that no key matched.
- * - `unchecked`: no key listed and no verdict recorded, or no answer: nothing is shown as proved.
+ * - `unchecked`: no key listed and no conclusive verdict recorded, or no answer: nothing is shown as
+ *   proved.
  */
 export type IdentityVerdict =
   | { kind: 'anonymous' }
@@ -26,28 +27,63 @@ export type IdentityVerdict =
 
 type Claim = { account: string; device: string; signature: string };
 
-/** The first verdict recorded about this claim, with who wrote it, or null. */
+/**
+ * The first CONCLUSIVE verdict recorded about this claim (a key, or none matched), with who wrote it,
+ * or null. A verdict that found no key listed concludes nothing: it is there to be the one note.
+ */
 function firstRecord(notes: DossierNotes, claim: Claim) {
-  const first = notes.checks.find(
-    ({ check }) =>
-      'account' in check && check.account === claim.account && check.device === claim.device
-  );
-  return first ? { by: first.account, key: (first.check as { key: string | null }).key } : null;
+  const [first] = notes.checks;
+  if (!first || !('account' in first.check) || 'unlisted' in first.check) return null;
+  const { check } = first;
+  if (check.account !== claim.account || check.device !== claim.device) return null;
+  return { by: first.account, key: check.key };
 }
 
 /**
- * Checks the claim against the keys the server lists for its device today: the key that verified it
- * (null when none did), or `undefined` when nothing is listed or nothing answered.
+ * What the server lists today: the claim's device keys, or - for a report naming nobody - THIS
+ * phone's own, a DECOY: every opening of every dossier asks the same route once, so the request does
+ * not tell a signed report from an anonymous one. The route keeps no access line (nginx) and
+ * chat-delivery names nobody when it serves it.
  */
-async function checkNow(dossier: OpenDossier, claim: Claim): Promise<string | null | undefined> {
-  const listed = await globalSession
-    .ensureMls()
-    .fetchDeviceSignatureKeys(claim.account, claim.device);
-  if (listed.kind !== 'keys' || listed.keys.length === 0) {
-    Log.d('VSS', `identity not checked now: ${listed.kind === 'keys' ? 'no key' : 'no answer'}`);
-    return undefined;
+async function lookUp(
+  dossier: OpenDossier,
+  claim: Claim | null
+): Promise<'unanswered' | 'unlisted' | Uint8Array[]> {
+  const mls = globalSession.ensureMls();
+  const own = dossier.team.view?.me?.account;
+  const listed = claim
+    ? await mls.fetchDeviceSignatureKeys(claim.account, claim.device)
+    : own
+      ? await mls.fetchDeviceSignatureKeys(own, mls.getDeviceId())
+      : null;
+  if (listed === null || listed.kind !== 'keys') {
+    if (claim) Log.d('VSS', 'identity not checked now: no answer');
+    return 'unanswered';
   }
-  return identityKey(dossier.team.hex, dossier.id, claim, listed.keys.map(toBase64));
+  return listed.keys.length > 0 ? listed.keys : 'unlisted';
+}
+
+/**
+ * Checks the claim against the keys listed today: the key that verified it, null when none did,
+ * `unlisted` when the device lists none, `undefined` when nothing answered.
+ */
+async function checkNow(
+  dossier: OpenDossier,
+  claim: Claim
+): Promise<string | null | 'unlisted' | undefined> {
+  const listed = await lookUp(dossier, claim);
+  if (listed === 'unanswered') return undefined;
+  if (listed === 'unlisted') {
+    Log.d('VSS', 'identity not checked now: no key listed');
+    return 'unlisted';
+  }
+  return identityKey(dossier.team.hex, dossier.id, claim, listed.map(toBase64));
+}
+
+/** The verdict note a check writes: EVERY answer writes one (no answer is tried again later). */
+function verdictOf(claim: Claim, now: string | null | 'unlisted'): IdentityCheck {
+  const { account, device } = claim;
+  return now === 'unlisted' ? { account, device, unlisted: true } : { account, device, key: now };
 }
 
 /**
@@ -83,13 +119,14 @@ export async function judgeIdentity(
   if (dossier.report === null) return { kind: 'unchecked' };
   const claim = claimOf(dossier);
   if (!claim) {
+    await lookUp(dossier, null);
     await record(notes, { anonymous: true });
     return { kind: 'anonymous' };
   }
   const first = firstRecord(notes, claim);
   const now = await checkNow(dossier, claim);
-  if (now !== undefined) {
-    await record(notes, { account: claim.account, device: claim.device, key: now });
+  if (now !== undefined) await record(notes, verdictOf(claim, now));
+  if (now !== undefined && now !== 'unlisted') {
     const agrees = first === null || first.key === now;
     if (!agrees) Log.w('VSS', 'a recorded identity verdict disagrees with the check of today');
     return { kind: 'verified', holds: now !== null, disputedBy: agrees ? null : first.by };
@@ -104,14 +141,16 @@ export async function judgeIdentity(
 /**
  * THE DESK WALK's part: the first phone to see a dossier records what it saw of its identity, whether
  * or not anybody opens it, so EVERY dossier gets exactly one verdict note, early - the server cannot
- * tell an identified report by its notes. Nothing is fetched once a verdict is there.
+ * tell an identified report by its notes, nor by the lookup (a decoy for an anonymous one). Nothing
+ * is fetched once a verdict is there; a lookup nobody answered is tried again at the next walk.
  */
 export async function recordFirstSight(dossier: OpenDossier, notes: DossierNotes): Promise<void> {
   if (notes.checks.length > 0 || notes.pending !== null || dossier.report === null) return;
   const claim = claimOf(dossier);
-  if (!claim) return record(notes, { anonymous: true });
-  const now = await checkNow(dossier, claim);
-  if (now !== undefined) {
-    await record(notes, { account: claim.account, device: claim.device, key: now });
+  if (!claim) {
+    await lookUp(dossier, null);
+    return record(notes, { anonymous: true });
   }
+  const now = await checkNow(dossier, claim);
+  if (now !== undefined) await record(notes, verdictOf(claim, now));
 }

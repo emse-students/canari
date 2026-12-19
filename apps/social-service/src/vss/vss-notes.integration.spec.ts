@@ -134,6 +134,18 @@ maybe('the referents notes against PostgreSQL (migration 234)', () => {
       409,
       'broken-chain',
     ]);
+    // THE RESIDUAL A RESTORE LEAVES (vss-notes, "A restore and freshness"): a hand-back is judged
+    // without the freshness of now, since a lost note quotes the heads of its own time - so until the
+    // next note lands, the same stale note handed back by a reader is kept. Pinned, then undone.
+    const before = (await noteRows()).length;
+    expect(await vss.restoreNotes('root', dossier, [base64(stale)])).toEqual({
+      length: before + 1,
+    });
+    takeLogged('warn', /^\[VSS\] notes of .*: 1 lost entries handed back$/);
+    await db.query('DELETE FROM vss_dossier_notes WHERE "dossierId" = $1 AND "seq" = $2', [
+      Buffer.from(dossier, 'hex'),
+      before,
+    ]);
     // Excluded from the dossier, ana reads its notes no more.
     expect(await refusal(vss.notesRead('ana', dossier))).toEqual([404, undefined]);
     for (const [, account, entry] of lines('note').slice(1)) {

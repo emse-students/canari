@@ -67,3 +67,12 @@ Each takes the conservative, reversible option.
 | Native commands | `src-tauri/src/commands/vss.rs` (`vss_referent_notes`, `vss_referent_notes_write`, memory `notes-<id>.bin`) |
 | Server mirror | `apps/social-service/src/vss/vss-dossier.ts` (`LogKind`), `vss.service.ts` ("The referents' notes"), `vss-notes.integration.spec.ts` |
 | Client | `frontend/src/lib/vss/referent/space.svelte.ts` (`DossierNotes`, `keepUp`), the dossier page |
+
+## A restore and freshness
+
+A hand-back (`restoreNotes`, and `restoreDossier` for the main log) is judged by the log and the room,
+NOT by the freshness of now: a lost entry quotes the heads of its own time, and nothing tells an
+honest lost entry from a stale one that continues the log. So until the next entry lands, an entry
+sealed before an exclusion (or, in the main log, before a removal) can be handed back by a reader and
+kept, readable by whom it was sealed to. Bounded: one entry at the log's end, by a reader of the
+dossier, and the next entry closes it. `vss-notes.integration.spec.ts` pins it.

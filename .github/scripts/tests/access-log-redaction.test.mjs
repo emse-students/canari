@@ -474,6 +474,8 @@ for (const opening of [
   'location @vss_unavailable {',
   'location /api/vss/ {',
   'location ~ ^/vss(?:/|$) {',
+  // A referent's identity check names the account that signed a report (review of #5043).
+  'location ~ ^/api/mls/devices/[^/]+/[^/]+/signature-keys$ {',
 ]) {
   const at = lines.indexOf(opening);
   if (at === -1) {

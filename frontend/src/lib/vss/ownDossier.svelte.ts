@@ -31,15 +31,19 @@ export type TalkLine =
   | { kind: 'arrival'; seq: number; account: string };
 
 /**
- * The talk lines of the messages of a log. A referent's check of the identity is no line: the
- * referents' page shows it beside the report.
+ * The talk lines of the messages of a log. In the referents' `notes`, an identity verdict is no line:
+ * the referents' page shows it beside the report.
  */
 export function talkOf(
-  messages: { seq: number; account: string | null; text: string | null }[]
+  messages: { seq: number; account: string | null; text: string | null }[],
+  notes = false
 ): TalkLine[] {
   return messages.flatMap((message): TalkLine[] => {
     const said = message.text === null ? null : decodeMessage(message.text);
-    if (said?.kind === 'check') return [];
+    // An identity verdict belongs to the NOTES, where it is no line of the talk. One in a dossier's
+    // main log is a defect: shown as unreadable, and said.
+    if (said?.kind === 'check' && notes) return [];
+    if (said?.kind === 'check') Log.w('VSS', 'an identity verdict in a dossier main log');
     const text = said?.kind === 'text' ? said.text : null;
     return [{ kind: 'message', seq: message.seq, account: message.account, text }];
   });

@@ -110,6 +110,9 @@
   }
 </script>
 
+{#if source && lines.some((line) => line.file)}
+  <p class="text-text-muted mb-3 text-xs" role="note">{m.vss_attachment_saved_hint()}</p>
+{/if}
 <dl class="space-y-4">
   {#each lines as line, position (line.id)}
     <div>

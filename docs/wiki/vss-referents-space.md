@@ -45,16 +45,21 @@ the switcher's snapshot; every page boot releases it.
 - **A dossier**: the report under the form it was filed with, then the talk. A signed report shows the
   account it claims and the check (`referent/identity.ts`). EVERY phone checks for itself: it asks the
   server for the keys the signing device publishes and checks the signature natively. A recorded
-  verdict is never believed over that check: one that disagrees is told, naming who recorded it.
+  verdict is never believed over that check: one that disagrees is told, naming who recorded it. The
+  lookup leaves no trace at rest: nginx serves `/api/mls/devices/<user>/<device>/signature-keys` with
+  no access line, chat-delivery's debug line counts keys and names nobody, and an ANONYMOUS report
+  makes the phone look up its own keys instead, so the requests alone do not sort the dossiers.
 - **One verdict per dossier, in the notes**: the first phone to see a dossier (on its page, or in the
   scheme's walk, opened or not) records what it saw of the identity as a note: the key that verified
-  the signature, none, or "names nobody" for an anonymous report. Every dossier gets exactly one, in
+  the signature, none signed, none published (`unlisted`, inconclusive: never shown as a verdict), or
+  "names nobody" for an anonymous report. No answer from the server writes nothing. Every dossier gets exactly one, in
   the log the depositor never reads and no push follows, so the server can tell neither a signed
   report nor a verdict from words. It serves once the device is published no more: then the page
   shows that verdict, NAMED, re-checked against the key it recorded. No key published and no verdict,
   or no answer: marked unchecked.
 - **The files of a report** are listed by the names the sealed report gives and opened on the phone
-  ([vss-attachments](protocols/vss-attachments.md)).
+  ([vss-attachments](protocols/vss-attachments.md)). "Open" SAVES the decrypted file, in the clear, in
+  the device's downloads, outside the key store: the page says so above the files.
 - **The team's notes**, under the talk on a dossier's page and marked as never seen by the depositor:
   a second log sealed to the dossier's referents alone ([vss-notes](protocols/vss-notes.md)). The first
   note opens it; opening the page and the scheme's walk do what it owes (a new key after an exclusion
@@ -97,5 +102,7 @@ and **push only**:
   only a week).
 - **Untraced on the way out**: the push carries `untraced`, which chat-delivery reads and drops
   (`utils/untraced-push.ts`): no line when it works, no envelope wake (an envelope row has a time), no
-  device stamped `lastPushSentAt`, a failure logged by its code alone. It is counted in the day's
-  tally with every other push of its kind. Google and Apple still see a push reach a phone.
+  device stamped `lastPushSentAt`. A FAILURE is still a line, by its code alone, and a line has its
+  time. It is counted in the day's tally with every other push of its kind. Google and Apple still see
+  a push reach a phone, and since only referents ever receive `social_quiet_activity`, they can tell
+  which devices are a scheme's referents.

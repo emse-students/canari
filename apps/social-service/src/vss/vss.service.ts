@@ -454,11 +454,11 @@ export class VssService {
 
   /**
    * A depositor sends one chunk of a file of their report. The same chunk sent again is kept once; a
-   * file's size class is fixed by its first chunk. A file's whole class is counted against the
-   * dispositif's disk cap from that first chunk, so the cap refuses a NEW file, never the rest of one
-   * begun; past it an error is logged, so a flood fills no disk. The count is serialised per
-   * dispositif (an advisory lock taken last, after the dossier's row), so two uploads cannot both
-   * take the last room.
+   * file's size class is fixed by its first chunk. The dispositif's disk cap counts the chunks STORED
+   * (a reserved class would let first chunks alone fill it for good); past it a chunk is refused and
+   * an error logged, so a flood fills no disk, and a file refused midway is finished from the
+   * follow-up page once there is room. The count is serialised per dispositif (an advisory lock taken
+   * last, after the dossier's row), so two uploads cannot both take the last room.
    */
   async putBlobChunk(dto: BlobChunkDto): Promise<void> {
     await this.guarded('putBlobChunk', () =>
@@ -486,21 +486,17 @@ export class VssService {
         );
         if (verdict === 'same') return;
         if (verdict !== 'keep') throw this.refused(verdict);
-        if (!file) {
-          await m.query("SELECT pg_advisory_xact_lock(hashtext('vss-blobs:' || $1))", [
-            row.dispositifId,
-          ]);
-          const [{ chunks }]: { chunks: string }[] = await m.query(
-            `SELECT COALESCE(sum(f."count"), 0) AS "chunks" FROM (
-               SELECT DISTINCT b."dossierId", b."blobId", b."count" FROM vss_dossier_blobs b
-                 JOIN vss_dossiers d ON d."id" = b."dossierId" WHERE d."dispositifId" = $1
-             ) f`,
-            [row.dispositifId]
-          );
-          if ((Number(chunks) + dto.count) * BLOB_CHUNK_STORED_BYTES > BLOB_BYTES_CAP) {
-            this.logger.error(`[VSS] ${row.dispositifId}: attachments are at their disk cap`);
-            throw this.refused('storage-full');
-          }
+        await m.query("SELECT pg_advisory_xact_lock(hashtext('vss-blobs:' || $1))", [
+          row.dispositifId,
+        ]);
+        const [{ chunks }]: { chunks: string }[] = await m.query(
+          `SELECT count(*) AS "chunks" FROM vss_dossier_blobs b
+             JOIN vss_dossiers d ON d."id" = b."dossierId" WHERE d."dispositifId" = $1`,
+          [row.dispositifId]
+        );
+        if ((Number(chunks) + 1) * BLOB_CHUNK_STORED_BYTES > BLOB_BYTES_CAP) {
+          this.logger.error(`[VSS] ${row.dispositifId}: attachments are at their disk cap`);
+          throw this.refused('storage-full');
         }
         await m.query(
           'INSERT INTO vss_dossier_blobs ("dossierId", "blobId", "count", "index", "data", "week") VALUES ($1, $2, $3, $4, $5, $6)',

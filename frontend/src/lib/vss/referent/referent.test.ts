@@ -35,12 +35,12 @@ const anonymous = vi.hoisted(() => ({ readScheme: vi.fn() }));
 vi.mock('./native', () => native);
 vi.mock('./api', () => api);
 vi.mock('../anonymousApi', () => anonymous);
-const mls = vi.hoisted(() => ({ fetchDeviceSignatureKeys: vi.fn() }));
+const mls = vi.hoisted(() => ({ fetchDeviceSignatureKeys: vi.fn(), getDeviceId: vi.fn() }));
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalSession: { ensureMls: () => mls },
 }));
 
-const { DossierNotes, InDoubt, OpenDossier, Team } = await import('./space.svelte');
+const { DossierNotes, handBackPages, InDoubt, OpenDossier, Team } = await import('./space.svelte');
 const { judgeIdentity, recordFirstSight } = await import('./identity');
 const { cardText, invitationText, readCardText, readInvitation } = await import('./qr');
 const { dispositifHex, dispositifUuid, VssError } = await import('../engine');
@@ -336,6 +336,15 @@ describe('the team', () => {
     expect(t.lost).toBe(false);
   });
 
+  it('hands back in order, in pages the server takes', () => {
+    const small = Array.from({ length: 600 }, (_, i) => `e${i}`);
+    const pages = handBackPages(small);
+    expect(pages.map((p) => p.length)).toEqual([256, 256, 88]);
+    expect(pages.flat()).toEqual(small);
+    const large = Array.from({ length: 10 }, () => 'x'.repeat(1024 * 1024));
+    expect(handBackPages(large).map((p) => p.length)).toEqual([4, 4, 2]);
+  });
+
   it('says the loss once the hand-back is refused, or once a server keeps losing', async () => {
     native.syncTeam.mockResolvedValue({ view: team(), giveBack: ['x'] });
     api.restoreTeamEntries.mockRejectedValueOnce(new ApiRefusalError(404, null, 'gone'));
@@ -375,7 +384,9 @@ describe("the report's identity", () => {
     const view = dossier({ texts: [text(0, null, report)] });
     native.syncDossier.mockResolvedValue({ view, giveBack: [] });
     api.readDossier.mockResolvedValue({ dispositif: SCHEME, entries: ['e0'] });
-    const open = new OpenDossier(new Team(SCHEME), crypto.randomUUID().replaceAll('-', ''));
+    const t = new Team(SCHEME);
+    await t.sync();
+    const open = new OpenDossier(t, crypto.randomUUID().replaceAll('-', ''));
     await open.sync();
     const kept = new DossierNotes(open);
     servesNotes(
@@ -475,32 +486,48 @@ describe("the report's identity", () => {
     expect(native.writeNotesAct).not.toHaveBeenCalled();
   });
 
-  it('records nothing it could not check, and judges nothing it cannot read', async () => {
+  it('writes its one note even when the device lists no key, and nothing when nobody answered', async () => {
+    const unlisted = JSON.stringify({
+      v: 1,
+      check: { account: 'ana', device: 'phone', unlisted: true },
+    });
+    const silent = await read(identified);
+    mls.fetchDeviceSignatureKeys.mockResolvedValueOnce({ kind: 'unanswered', detail: 'offline' });
+    expect(await judgeIdentity(silent.open, silent.notes)).toEqual({ kind: 'unchecked' });
+    expect(native.writeNotesAct).not.toHaveBeenCalled();
+
+    // No key listed: a note all the same, or the dossiers without one would mark the signed reports.
     const { open, notes } = await read(identified);
-    mls.fetchDeviceSignatureKeys
-      .mockResolvedValueOnce({ kind: 'keys', keys: [] })
-      .mockResolvedValueOnce({ kind: 'unanswered', detail: 'offline' });
+    mls.fetchDeviceSignatureKeys.mockResolvedValueOnce({ kind: 'keys', keys: [] });
+    keepsNote(unlisted);
+    await recordFirstSight(open, notes);
+    expect(native.writeNotesAct.mock.calls[0][2]).toEqual({ kind: 'message', text: unlisted });
+    // It concludes nothing: a later phone with nothing listed still says unchecked.
+    mls.fetchDeviceSignatureKeys.mockResolvedValueOnce({ kind: 'keys', keys: [] });
     expect(await judgeIdentity(open, notes)).toEqual({ kind: 'unchecked' });
-    expect(await judgeIdentity(open, notes)).toEqual({ kind: 'unchecked' });
+    expect(native.writeNotesAct).toHaveBeenCalledTimes(1);
 
     const sealed = await read(null);
     expect(await judgeIdentity(sealed.open, sealed.notes)).toEqual({ kind: 'unchecked' });
     await recordFirstSight(sealed.open, sealed.notes);
-    expect(mls.fetchDeviceSignatureKeys).toHaveBeenCalledTimes(2);
-    expect(native.writeNotesAct).not.toHaveBeenCalled();
+    expect(mls.fetchDeviceSignatureKeys).toHaveBeenCalledTimes(3);
   });
 
-  it('records the sight of a report naming nobody too: every dossier gets one verdict', async () => {
+  it('records the sight of a report naming nobody too, after the same lookup: a decoy', async () => {
     const { open, notes } = await read(nameless);
+    mls.getDeviceId.mockReturnValue('my-phone');
+    mls.fetchDeviceSignatureKeys.mockResolvedValue({ kind: 'keys', keys: [new Uint8Array([9])] });
     keepsNote(sighted);
     await recordFirstSight(open, notes);
+    // The route is asked as for a signed report, about this phone itself.
+    expect(mls.fetchDeviceSignatureKeys).toHaveBeenCalledWith('root', 'my-phone');
     expect(native.writeNotesAct.mock.calls[0][2]).toEqual({ kind: 'message', text: sighted });
     expect(notes.checks).toEqual([{ seq: 0, account: 'root', check: { anonymous: true } }]);
 
     // Once there, the walk neither writes nor asks the server anything.
     const seen = await read(identified, [{ account: 'bob', text: check('AQ==') }]);
     await recordFirstSight(seen.open, seen.notes);
-    expect(mls.fetchDeviceSignatureKeys).not.toHaveBeenCalled();
+    expect(mls.fetchDeviceSignatureKeys).toHaveBeenCalledTimes(1);
     expect(native.writeNotesAct).toHaveBeenCalledTimes(1);
     expect(await judgeIdentity(open, notes)).toEqual({ kind: 'anonymous' });
   });

@@ -12,7 +12,8 @@ they travel on are [the anonymous path](vss-dossiers-anonymous-path.md). The own
   none): a picture is re-encoded, which drops its metadata (place, device, time), and one this device
   cannot re-encode is refused (`attachment-not-cleanable`), never sent as picked. The name keeps only
   its extension (`fichier.pdf`): a picked name often dates or places its file. A document's own
-  metadata (a PDF's author) is not touched, and the form says so.
+  metadata is not touched - a video's or a sound's container (place, date, device), a PDF's author -
+  and the form says so.
 - At sealing, each file gets a key drawn for it (AES-256-GCM) and 16 random bytes as its id. It is
   padded (a 4-byte length, the bytes, zeros) to a class of 1, 2, 4, 8, 16 or 24 chunks of 512 KiB and
   each chunk is encrypted alone: nonce = the chunk's index, associated data =
@@ -37,10 +38,11 @@ they travel on are [the anonymous path](vss-dossiers-anonymous-path.md). The own
   at a held index are refused (`taken`);
 - at most five files per dossier (`too-many-files`);
 - **a dispositif's attachments stop at 4 GiB on disk** (`BLOB_BYTES_CAP`, a constant changed by a
-  commit). A file's WHOLE class counts from its first chunk, so the cap refuses a new file
-  (`storage-full`, an error logged), never the rest of one begun; the count is serialised per
-  dispositif (an advisory lock), so two uploads cannot both take the last room. The report itself is
-  already filed: the screen says so and points to the talk.
+  commit). It counts the chunks STORED: a reserved class would let first chunks alone fill it for
+  good. Past it a chunk is refused (`storage-full`, an error logged) and a file cut midway is finished
+  from the follow-up page once there is room; the count is serialised per dispositif (an advisory
+  lock), so two uploads cannot both take the last room. The report itself is already filed: the screen
+  says so and points to the talk.
 - **What a flood can do**: the cap is shared, and an anonymous sender who pays the reports' proof of
   work can fill it, as the hourly wall can be filled for an hour. Then new files are refused until
   the referents delete the dossiers that filled it; the reports themselves still go through. The
@@ -60,6 +62,8 @@ of what is held (`dossier/blobs`, `GET .../blobs`) says which files arrived whol
   cleaned bytes are checked against the report's SHA-256 (`attachment-not-same` otherwise, so a wrong
   pick never mixes two files), and only the chunks the server lacks are sealed under that key and sent
   (`resumeAttachment`). Nothing of a file is kept on the phone meanwhile.
+- **"Open" saves the decrypted file, in the clear**, in the device's downloads, outside the key store,
+  and the page says so above the files: viewing in memory is a later change.
 - **A file is saved under a neutral name** (`piece-jointe-<n>.<ext>`): the shared save path writes the
   name it saves under in the app's exportable log, and a file's name can name a person. The page shows
   the neutral name the report gives.

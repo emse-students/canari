@@ -115,7 +115,9 @@ export class DeviceSignatureKeysService {
         );
       }
     }
-    this.logger.debug(`[DEVICE_KEY] served user=${userId} device=${deviceId} keys=${keys.length}`);
+    // NAMES NOBODY: a referent's phone asks for the keys of the account that signed a VSS report, and
+    // a line here would name the signer at the second (docs/wiki/vss-referents-space.md, "The screens").
+    this.logger.debug(`[DEVICE_KEY] served keys=${keys.length}`);
     return keys;
   }
 
@@ -136,7 +138,8 @@ export class DeviceSignatureKeysService {
       where: { userId, deviceId },
       order: { firstSeenAt: 'ASC' },
     });
-    this.logger.debug(`[DEVICE_KEY] dated user=${userId} device=${deviceId} keys=${rows.length}`);
+    // Names nobody, as `keysFor` above: the same route reads both.
+    this.logger.debug(`[DEVICE_KEY] dated keys=${rows.length}`);
     return rows.map((row) => ({
       signatureKey: row.signatureKey,
       firstSeenAt: row.firstSeenAt.toISOString(),

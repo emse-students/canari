@@ -982,6 +982,31 @@ server {\n\
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
+    # A DEVICE'S SIGNATURE KEYS KEEP NO ACCESS LINE (2026-12-19, review of #5043): a referent's phone\n\
+    # asks this route about the account that signed a VSS report each time it opens it, so the line\n\
+    # would name the signer beside the referent's address and the second (docs/wiki/vss-referents-space.md,\n\
+    # "The screens"). The same body as /api/mls/ below; a regex location wins over that prefix.\n\
+    location ~ ^/api/mls/devices/[^/]+/[^/]+/signature-keys$ {\n\
+    access_log off;\n\
+    error_log /var/log/nginx/error.log crit;\n\
+    auth_request /internal/auth/verify;\n\
+    auth_request_set $user_id $upstream_http_x_user_id;\n\
+    auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
+    auth_request_set $global_admin $upstream_http_x_global_admin;\n\
+    auth_request_set $internal_token $upstream_http_x_internal_token;\n\
+    auth_request_set $session_id $upstream_http_x_session_id;\n\
+    proxy_set_header X-User-Id $user_id;\n\
+    proxy_set_header X-User-Logged-In $user_logged_in;\n\
+    proxy_set_header X-Global-Admin $global_admin;\n\
+    proxy_set_header X-Internal-Token $internal_token;\n\
+    proxy_set_header X-Session-Id $session_id;\n\
+    proxy_set_header X-Internal-Secret "";\n\
+    proxy_pass http://$target_chat_delivery_service;\n\
+    proxy_set_header Host $host;\n\
+    proxy_set_header X-Real-IP $remote_addr;\n\
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
+    }\n\
     location /api/mls/ {\n\
     # nginx spools a request body larger than client_body_buffer_size to a temp file and warns each\n\
     # time (~4300 a day on production, 2026-11-13; still 6 a day above 128k, 2026-12-02): a commit, a Welcome\n\
