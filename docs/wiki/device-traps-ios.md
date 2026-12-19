@@ -5,6 +5,13 @@ Purpose: the traps of the bench iPhone 12 (iOS 27) and of its tools (WebDriverAg
 `tools/ios-device/ios.mjs` and `tools/ios-device/README.md`. The iOS half ships on compilation alone: every
 iOS-specific claim in the wiki is a claim about source until it is run on hardware.
 
+## The device itself
+
+- **The bench iPhone HAS a passcode since 2026-12-19** (it had none before), set for the VSS referent
+  key reading; it is held outside the repository, with the bench's other device codes. Turning it off
+  needs the owner's Apple Account password, so it stays. It also makes "before first unlock" states
+  readable on this phone.
+
 ## Builds and installs
 
 - The `ios-release` workflow artifact CANNOT be installed on a device (export `app-store-connect`, no device

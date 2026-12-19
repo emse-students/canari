@@ -97,6 +97,27 @@ the switcher's snapshot; every page boot releases it.
   depositor's app will judge it before it is signed.
 - **A removed referent** is told so, and wipes this phone's key and memory in one gesture.
 
+## Bench reading 2026-12-19
+
+The presence-bound key path (#5048) read on `1.12.0-alpha.1`, on the dev estate, test account Alpha.
+
+| Step | Mi 9T (Android 16, PIN only) | iPhone 12 (TestFlight `101200001`, passcode, no Face ID enrolled) |
+| --- | --- | --- |
+| No screen lock | PASS: `device-unsecured`, nothing written | PASS: `device-unsecured` (the phone had no passcode) |
+| First entry mints | PASS: the sheet raised on the write; cancelled, nothing kept; next entry minted cleanly | PASS: minted with no sheet |
+| Entry reads the key | PASS: the PIN opens, same device id | PASS: the passcode sheet stands in for Face ID |
+| Sheet cancelled | PASS (above) | PASS: the door stays shut with no error; the next entry opens |
+| Lock removed, then set again | PASS: the alias is gone, `Gone`, the lost-key door | NOT READ: turning the passcode off needs the owner's Apple Account password |
+| App reinstalled | - | PASS: the sheet rose at entry, so the probe saw the item, and the key was ADOPTED, not minted again (the review's blocker, observed fixed) |
+| A new fingerprint | NOT READ: enrolling one needs a finger on the sensor | - |
+| Log | PASS: no `storeBoundKey failed` | PASS |
+
+- **Android 16 deletes the auth-bound alias outright** when the screen lock goes, so `Gone` comes from
+  the missing alias, not from `KeyPermanentlyInvalidatedException`; both lead to the same door.
+- **Unread**: Android 9-10 (no such phone on the bench), and the two cells above.
+- A demonstration scheme was opened on dev by the root on the Mi 9T, its genesis signed with the bound
+  key; its id is in the private dev-writes allowlist.
+
 ## Notifications
 
 A referent may be told, by a push, that something happened in a dossier they read (owner, 2026-12-19;

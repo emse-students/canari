@@ -23,8 +23,8 @@ privacy policy's paragraph, the public face of register row C42. Still open: the
 numbers the referents owe (retention, erase delay, form questions, emergency resources).
 
 Slice 3b, owed before the demonstration opens unless marked. **The owner, 2026-12-19: the demonstration
-waits for the whole of 3b**, and the referent key's own keystore path ([its entry](vss-referent-key-store.md))
-is owed before real dossiers, not before the demonstration.
+waits for the whole of 3b**. The referent key's own keystore path shipped in `1.12.0-alpha.1` and was
+read on both bench phones on 2026-12-19 ([the reading](../vss-referents-space.md#bench-reading-2026-12-19)).
 
 - **Waiting for the owner (asked 2026-12-19)**: keeping the code on the phone, in its secure store, if the
   depositor asks (today it is written down; a code on the phone is what a coercer looks for), and the
