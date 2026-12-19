@@ -1,12 +1,10 @@
-version: 1.11.2
+version: 1.11.3
 Nouveau :
-- Rejoindre un appel de groupe en cours
-- Un nouvel agenda pour les associations, plus clair
-- Des fonds décorés par section, désactivables dans Apparence
-- Places limitées et liste d'attente dans les formulaires
-- Un invité peut joindre un fichier à un formulaire public
-- Une notification d'événement ouvre l'événement
+- Le Calendrier : ton emploi du temps de l'école, depuis ton lien ICS (à activer)
+- Des fonds décorés sur toutes les pages
+- La page joueur du démineur, avec tes succès sur ton profil
+- Le succès « You'll be back »
 Corrigé :
-- Un appel entrant sonne app fermée
-- Plus de blocage en ouvrant beaucoup de pages
-- L'app et les photos de profil se chargent plus vite
+- Les notifications voyagent sans texte lisible, sur tous les téléphones
+- Une notification reçue app ouverte pendant une coupure réseau n'est plus perdue
+- Une partie de démineur en pause n'est plus refusée
