@@ -105,7 +105,10 @@ export function onPersonalLayerChanged(listener: (userId: string) => void): () =
 let chain: Promise<unknown> = Promise.resolve();
 function serial<T>(job: () => Promise<T>): Promise<T> {
   const run = chain.then(job, job);
-  chain = run.catch(() => undefined);
+  chain = run.catch((e: unknown) => {
+    // The caller of the job gets the rejection; the chain only has to go on.
+    Log.w('timetable', `a personal layer job failed: ${String(e)}`);
+  });
   return run;
 }
 
