@@ -103,6 +103,7 @@ run re-pins them.
 | O13 | how a notification is filed | `interruptionLevels(since)`: the `filed interruptionLevel=` line the extension (`by: 'nse'`) and the app's own poster (`by: 'app'`) write on a BENCH build - `timeSensitive` for a mention, `active` for a message, iOS having no channels | DONE, unrun |
 | O14 | a file into the composer | `chat.mjs attachFiles` on a WebKit page: the page builds the `File`s and fires `change` on the composer input (`webkit-files.mjs`) - the app's path from the pick on; the system picker itself still needs WDA | DONE, unrun |
 | O15 | the refresh credential | `clearRefreshCredential()`: `tauri://localhost` keeps it in `auth-native.json`, not a cookie ([sessions](sessions.md)); erased through the store plugin's LIVE instance, so the running app reads it gone | DONE, unrun |
+| O16 | a refused wake (2026-12-19) | `refuseWake(on)` (`phone-ios.mjs`): `bench_native_store` op `refuse_wake` raises a flag file `bench_refuse_wake` in the App Group, and the notification extension of a BENCH build (`CANARI_BENCH`) then fails its wake fetch as `transport` (`[CanariNSE] [BENCH] wake fetch refused by the bench flag`, `outcome=fallback cause=wake-transport`) while APNs still arrives and dev stays reachable. Lower it after the sitting | DONE, unrun |
 
 ### The bench observables: what they are, and why a store build cannot carry them
 
@@ -112,7 +113,7 @@ adds the Cargo feature `bench-observables` (the `bench_native_store` command,
 `src-tauri/src/commands/bench.rs`) and the build condition `CANARI_BENCH` (the filing lines, in
 `NotificationService.swift` and `canari_push.mm`). No release path sets either.
 `.github/scripts/bench-observables.sh` then reads the BUNDLE: every store archive must contain none
-of the three markers, and every bench build must contain all three - the second half is what stops
+of the four markers, and every bench build must contain all four - the second half is what stops
 the first from passing by searching the wrong place. O14 needs no product code; its gate is that
 only a bench build is inspectable at all.
 

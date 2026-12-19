@@ -1433,6 +1433,17 @@ class NotificationService: UNNotificationServiceExtension {
   /// `push`), as Android's `WakeAnswer` does; `silent` is asked only of a queued row, because an
   /// envelope's silence is stored with it.
   private func fetchWake(ref: WakeRef, silent: Bool, ctx: PushContext) -> WakeFetch {
+    #if CANARI_BENCH
+      // A BENCH build only (`bench_native_store` op `refuse_wake`): the flag file the app raised in the
+      // App Group makes this fetch fail as a transport failure, so the refused wake is readable while
+      // APNs still arrives. Absent from every store archive (`bench-observables.sh`).
+      if let dir = Self.appGroupDir(),
+        FileManager.default.fileExists(atPath: dir.appendingPathComponent("bench_refuse_wake").path)
+      {
+        NseLog.log.notice("[CanariNSE] [BENCH] wake fetch refused by the bench flag")
+        return .failed("transport")
+      }
+    #endif
     guard let secret = loadPushSecret() else { return .failed("no-push-secret") }
     let id = Self.encode(ref.id)
     let u = Self.encode(ctx.userId)

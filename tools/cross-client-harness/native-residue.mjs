@@ -74,9 +74,10 @@ export function classifyNativePaths(relative) {
  * What the system puts in EVERY App Group container, whoever owns it: the container manager's
  * metadata file and the `Library/` skeleton. Neither exists because an account was signed in. And
  * an empty lock file (`graine_seeds.lock`), which carries nothing - Android's list does not name its
- * lock either.
+ * lock either. And the rig's own flag (`bench_refuse_wake`, `bench_native_store` op `refuse_wake`):
+ * it is the rig's, not the account's, and a wipe must not be asked to remove it.
  */
-const SYSTEM_IN_APP_GROUP = [/^[.]com[.]apple[.]/, /^Library(\/|$)/, /[.]lock$/];
+const SYSTEM_IN_APP_GROUP = [/^[.]com[.]apple[.]/, /^Library(\/|$)/, /[.]lock$/, /^bench_refuse_wake$/];
 
 /**
  * The iPhone's second native half: paths RELATIVE to the App Group container `group.fr.emse.canari`
