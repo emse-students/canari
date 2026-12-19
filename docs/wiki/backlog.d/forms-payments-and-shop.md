@@ -1,28 +1,8 @@
 ## P2 - Forms, Lydia payments and the shop
 
-target: 1.11.1
+target: 1.12.0
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
-### A file question on a PUBLIC form needs an abuse design first (asked by the user 2026-10-15, re-read 2026-11-11)
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
-
-_2026-12-08: retargeted from `1.9.0` (shipped 2026-12-08)._
-
-**Limits decided by the owner, 2026-11-19:** a guest attaches ONE file of at most 5 MB per answer; a limit
-per address, a global quota, and a purge within 24 h of any file never linked to a submitted answer
-(principle 7 of the [charter](../../principes.md)). **No scan** (owner, same day): the accepted types are images and PDF only, and the server never opens
-or parses a guest's file ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
-
-The user asks for it; #1908 refuses a file question on a public or anonymous form, and `main` still
-does (`assertFileQuestionConfigValid`, `forms.service.ts`). A guest has no account, so nothing bounds
-what it uploads. Before any code, a design in [public-paid-forms-chantier](../public-paid-forms-chantier.md):
-a limit per address or per token, a size cap, a global quota, a scan, and an anonymous upload path
-with its own purge of files never linked to an answer. Nothing in the repository holds that design yet.
 
 ### The shop screens - decided by the user on 2026-10-26: built, what is left (audited 2026-11-19)
 
@@ -62,10 +42,6 @@ The owner asked whether a payment could stay inside Canari. Today "Payer" hands 
 - **What an in-app browser would give**: Android Custom Tabs / iOS `SFSafariViewController` keep Lydia's page, and its card option, on top of Canari, with a native close that lands back on the form - the card payment would then never leave the app, and the return URL would come back to the app that opened the tab.
 - **What it would take**: a Tauri plugin opening a Custom Tab / `SFSafariViewController` (none is used today; a community plugin or a small native one of ours, Kotlin + Swift), a call site in `navigateExternal`'s place for the three checkouts (form, public form, shop), and a phone reading on both platforms of a card payment and a Lydia-app payment through it. The read-on-resume of 2026-11-13 stays: it is what tells the payer where the payment stands whatever brought them back.
 - **Decided YES (owner, 2026-12-12): build it in 1.10.2**, raised from P3 to P2 ([decision](../decisions/2026-12-12/the-owner-answers-of-2026-12-12.md)). **Built (2026-12-12)**, see [forms](../frontend/modules/forms.md#lydias-payer-page-opens-inside-the-app-2026-12-12): Custom Tab on Android, `SFSafariViewController` on iOS, one plugin. **What stays open: the phone reading on both platforms** (a card payment and a Lydia-app payment through it, the iOS sheet's Done and its closing on the payment's return); delete this entry when it is taken.
-
-### P2 - a confirmed Lydia callback answered `open`: built, dormant on production until the sweep switch is on
-
-Built (migration 219): the callback is kept as evidence and re-read by the sweep, which records the payment only on Lydia's verified `paid` ([payments](../frontend/modules/payments.md#a-confirm-callback-lydias-state-lags-behind-migration-219)). **Left:** the sweep is OFF on production (`LYDIA_RECONCILE_ENABLED`, rendered false until the amount format Lydia signs in a `request/state` answer is measured on a sandbox Business, [lydia-api](../lydia-api.md)), so production still waits for a later callback or the payer's return; the switch is the owner's/lead's to flip after that measurement. Delete this entry when it is on.
 
 ### P2 - a Lydia cashier add binds the person and not the number, and overwrites a number Lydia already knows
 
@@ -141,8 +117,8 @@ who leaves kept the row and Lydia's rights - is BUILT with the flip
    typed confirmation; heirs hold `MANAGE_PAYOUT_ACCOUNT`; a cashier is promoted in one step - owner,
    2026-11-20) ([payments](../frontend/modules/payments.md#handing-the-responsable-over-owner-2026-11-19)).
    Items 4 and 6 stand: an erased Responsable's current number stays live at Lydia under no row. It flips
-   after [homologation](../device-verification.md#the-readings-of-2026-11-23-180-alpha4-mi-9t-the-live-sheets-camera-sentence-the-switch-the-bell-the-mute-the-group-creation-log);
-   the owner's production trial is a closed reading ([closed readings](../device-verification.md#readings-closed-on-2026-11-23---no-hand-can-take-them)).
+   after [homologation](../device-verification.md);
+   the owner's production trial is a closed reading ([closed readings](../device-verification.md)).
 8. **The claim fence is a clock.** social waits 30 s for core's removal and then records it NOT
    confirmed and releases the claim; core bounds its three Lydia calls to 24 s, but an axios timeout is
    per socket idle, not a total deadline. A late `removecashier` landing after a re-add of the same
@@ -168,10 +144,9 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 The audit's defects and its decided priced grid (`product_grid`, WP-G0..G5) shipped from `1.6.6` on.
-What it ranked AFTER them is not built, in the recommended order: **G-DUP** duplicate a whole form
-(BUILT, owner 2026-11-30, target 1.8.5: [forms](../frontend/modules/forms.md#duplicating-a-form-g-dup-owner-2026-11-30); read on dev 2026-12-02 ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)); the editor already duplicates a question), **G-EXPORT** accounting
-columns, **G-QUOTA** per option (shares the seat lock), **G-RESULTS** a managers-only summary (BUILT, owner 2026-11-21, target 1.8.0; read on dev as a manager 2026-11-30, 1.8.4-alpha.6), then
-**G-WAITLIST** and **G-SEATS** designed together (both change what a seat is), then the rest. G-EDIT
+Built since: **G-DUP** duplicate a whole form
+(BUILT, owner 2026-11-30, target 1.8.5: [forms](../frontend/modules/forms.md#duplicating-a-form-g-dup-owner-2026-11-30); read on dev 2026-12-02 ([sitting](../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)); the editor already duplicates a question), **G-RESULTS** a managers-only summary (BUILT, owner 2026-11-21, target 1.8.0; read on dev as a manager 2026-11-30, 1.8.4-alpha.6), **G-WAITLIST** ([forms](../frontend/modules/forms.md#a-waiting-list-on-a-limited-form-owner-decision-of-2026-11-23-180)), **G-EXPORT** the payment method and Lydia reference columns ([forms](../frontend/modules/forms.md#the-accounting-columns-of-the-export-g-export-2026-12-17), 2026-12-17) and **G-QUOTA** a quota per option ([forms](../frontend/modules/forms.md#a-quota-per-option-g-quota-2026-12-17), 2026-12-17; **owed: one reading of it on dev**, a limited option greyed "Complet" on the fill page, the editor's "Places" field).
+**Left, in the audit's order: G-SEATS** (a +1 counted as a seat: `submissions.seats`, every capacity read changes - one migration and the waiting list's promotion, to design on its own: `countSeatsTaken`, `seatHoldingWhere`'s counts, `markPaid`, `isFormFull`, the promotion and the results all count ROWS today), then the rest of section 5 (G-SECTIONS, G-DATEPRICE, G-REVIEW, G-PROMO, G-DATE, G-CONFIRM, G-DEPOSIT). G-EDIT
 is closed (won't do) and G-STOCK is "not now" (owner, 2026-11-06); the owner's answers Q1-Q8 are in
 section 8. G-VALID (answer formats) moved to [its own entry](../frontend/modules/forms.md#answer-formats-on-a-short-text-question-and-the-empty-answer-stored-as-absent-owner-2026-11-21-180), owner 2026-11-21.
 
@@ -179,6 +154,8 @@ Impact, effort, files, migration and risk of each, and the benchmark behind them
 [forms capability audit, section 5](../forms-capability-audit-2026-11-06.md#5-the-other-gaps-ranked).
 
 ### P3 - an anonymous form's answer, copied to its sender through the conversation with oneself
+
+_Not built in the 2026-12-17 pass: it needs a durable, encrypted device-side outbox drained by the leader tab into "Mes notes" (the notepad's move, `notepadMigration.ts`, is the model: a message id derived from the account and the answer, `heldAs` before `sendTextTo`, done only once SENT), plus a read-back of that message by id on the fill page. That is verifiable only on a device or dev, so it is left whole._
 
 
 _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._

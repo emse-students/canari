@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { appPathFromPathname, internalPath } from '$lib/utils/internalPath';
+  import { appPathFromPathname, internalPath, isReportingPath } from '$lib/utils/internalPath';
   import { forgetAvatarOutage } from '$lib/utils/userAvatarCache';
   import { resolve } from '$app/paths';
   import '../app.css';
@@ -18,6 +18,9 @@
   import { enforceMediaCacheCap } from '$lib/utils/mediaCacheLedger';
   import { readyOnFirstNavigation } from '$lib/navigation/routerReady';
   import { themeStore } from '$lib/stores/themeStore.svelte';
+  import SectionBackdrop from '$lib/components/layout/SectionBackdrop.svelte';
+  import { backdropOf, hasReadingSurfaces } from '$lib/backdrop/backdropSection';
+  import { attachBackdropQueries, backdropState } from '$lib/backdrop/backdropStore.svelte';
   import ChatBackgroundService from '$lib/components/layout/ChatBackgroundService.svelte';
   import OwedWritesService from '$lib/components/layout/OwedWritesService.svelte';
   import CallBanner from '$lib/components/layout/CallBanner.svelte';
@@ -40,6 +43,7 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import { releaseIosProximityOfPreviousPage } from '$lib/mobile/iosCallProximity';
   import { releaseIosIdleTimerOfPreviousPage } from '$lib/mobile/screenAwake';
+  import { setPrivacyScreen } from '$lib/mobile/privacyScreen';
   import { initScreenOrientation } from '$lib/mobile/screenOrientation.svelte';
   import { initCameraHardware } from '$lib/mobile/cameraHardware.svelte';
   import {
@@ -157,11 +161,27 @@
     pathname === '/login' ||
       pathname.startsWith('/legal') ||
       pathname.startsWith('/f/') ||
-      pathname === '/q'
+      pathname === '/q' ||
+      isReportingPath(pathname)
   );
 
   /** The session question is open: no page is mounted (it would fetch with no token), `BootGate` speaks. */
   const bootBlocked = $derived(bootSessionBlocks(pathname));
+
+  // The decorated backdrop (owner, 2026-12-18 and 2026-12-19): a tint on every signed-in page, drawn only
+  // while the setting and the platform's reduce-motion / reduce-transparency options allow it. The cards
+  // of the pages one reads go translucent over it; the pages one fills in or administers stay opaque.
+  attachBackdropQueries();
+  const backdropPage = $derived(backdropState.active ? backdropOf(pathname) : null);
+  const backdropSection = $derived(backdropPage?.section ?? null);
+  const backdropSurfaces = $derived(hasReadingSurfaces(backdropPage) ? 'translucent' : null);
+  // Logged on a CHANGE only (an effect re-runs when what it reads changes), never per evaluation.
+  $effect(() => {
+    Log.d(
+      'BACKDROP',
+      `section=${backdropSection ?? 'none'} surfaces=${backdropSurfaces ?? 'opaque'}`
+    );
+  });
 
   /**
    * A SESSION OPENED FOR A CALL ANSWERED ON THE RING, WITH THE APP LOCK STILL OWED (owner decision of
@@ -266,6 +286,8 @@
     // may have left set.
     if (isIosTauriRuntime()) releaseIosProximityOfPreviousPage();
     if (isIosTauriRuntime()) releaseIosIdleTimerOfPreviousPage();
+    // And the privacy screen the referents' space of the previous page may have left held.
+    setPrivacyScreen(false);
     // And the orientation a video or camera screen of the previous page may have left turned.
     const teardownOrientation = initScreenOrientation();
     // And the camera's volume-key and sensor flag a camera of the previous page may have left armed.
@@ -957,8 +979,12 @@
        unconditionally and non-passively, which is what cost every scroll in the app its compositor. -->
   <div
     bind:this={appShell}
-    class="app-shell flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-(--safe-area-inset-right) pl-(--safe-area-inset-left)"
+    class="app-shell relative flex h-(--app-viewport-height,100dvh) w-screen flex-col overflow-hidden pt-(--safe-area-inset-top) pr-(--safe-area-inset-right) pl-(--safe-area-inset-left)"
+    data-backdrop-surfaces={backdropSurfaces}
   >
+    {#if backdropSection}
+      <SectionBackdrop section={backdropSection} />
+    {/if}
     <!-- ONE COLUMN FOR THE WINDOW-SCALE BANNERS. Both of these used to place themselves - `fixed top-0`
          at 120 and `fixed top-safe-area` at 50 - so when both were up the maintenance notice simply
          painted over the fatal MLS error, hiding the only message that says the messaging stack is

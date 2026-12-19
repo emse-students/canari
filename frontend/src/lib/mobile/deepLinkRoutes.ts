@@ -1,6 +1,8 @@
 import { MOBILE_APP_PROTOCOL } from './appSiteAssociation';
 import type { OwnLink } from './ownSchemeLink';
 import {
+  CALENDAR_EVENT_PARAM,
+  calendarHref,
   ADMIN_ALUMNI_DUPLICATES_ROUTE,
   ADMIN_MODERATION_ROUTE,
   ADMIN_PROFILE_CORRECTIONS_ROUTE,
@@ -20,7 +22,7 @@ import { BOOKINGS_HREF } from '$lib/bookings/routes';
  * The hosts are the ones the server writes into a social push (`socialDeepLink` in social-service)
  * and the ones Android and iOS build natively: `post/<id>`, `form/<id>`, `posts`, `calendar`,
  * `admin-agenda`, `live/<id>`, `republication-requests` (D38b), `follow-requests` (WP-F4),
- * `notifications` (WP-L8b), `bookings` (WP-N), `mail[/<conversation>]` (a new mail, lot 4), `admin-profile-corrections`, `admin-moderation` and `admin-alumni-duplicates`
+ * `notifications` (WP-L8b), `bookings` (WP-N), `activity` (the referents' neutral push, 2026-12-19), `mail[/<conversation>]` (a new mail, lot 4), `admin-profile-corrections`, `admin-moderation` and `admin-alumni-duplicates`
  * (the global admins' queue notices, 2026-11-18) and
  * `form-responses/<id>` (the organiser alert for a payment over capacity). `posts` is what a payload
  * naming nothing falls back to on the server, and it has no id; the two agenda hosts and
@@ -44,8 +46,10 @@ export function appRouteForDeepLink(u: OwnLink): AppPath | null {
       return id ? formResponsesRoute(id) : null;
     case 'posts':
       return '/posts';
+    // An event notice names its event (`?event=`): the agenda opens it. A build that predates the
+    // query lands on the agenda, which is what the host always meant.
     case 'calendar':
-      return '/calendar';
+      return calendarHref(u.searchParams.get(CALENDAR_EVENT_PARAM));
     case 'admin-agenda':
       return '/admin/agenda';
     // "X est en live" (WP-L7): the live's own page, `/lives/<id>` - the same route its share link
@@ -66,6 +70,11 @@ export function appRouteForDeepLink(u: OwnLink): AppPath | null {
     // where the reader's bookings are listed.
     case 'bookings':
       return BOOKINGS_HREF;
+    // The neutral "new activity" push of a referent (owner, 2026-12-19): the host names nothing of
+    // where it leads - a lock screen reads the link - and this is the one place that knows: the
+    // referents' home. Floored at 1.12.0 with its key (`social_quiet_activity`).
+    case 'activity':
+      return '/vss/referents';
     // A new item in a global admin's queue (owner, 2026-11-18): the queue, where it is handled.
     case 'admin-profile-corrections':
       return ADMIN_PROFILE_CORRECTIONS_ROUTE;

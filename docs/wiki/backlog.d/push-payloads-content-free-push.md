@@ -1,6 +1,6 @@
 ## P1 - Push payloads: nothing for Google and Apple, and the production week
 
-target: 1.11.1
+target: 1.12.0
 
 ### P1 - content-free push: the 7-day production measure of `wake` (G6)
 
@@ -21,17 +21,19 @@ It counts only from the day it is deployed to production, so the attribution sta
 query of G2 for the attribution; the day totals stay on G2):_
 
 ```sql
-SELECT app_version, notification_state,
+SELECT platform, app_version, notification_state,
        SUM(count) FILTER (WHERE outcome = 'woken')                       AS woken,
        SUM(count) FILTER (WHERE outcome IN ('served', 'gone'))          AS answered,
        ROUND(100.0 * (SUM(count) FILTER (WHERE outcome = 'woken')
          - SUM(count) FILTER (WHERE outcome IN ('served', 'gone')))
          / NULLIF(SUM(count) FILTER (WHERE outcome = 'woken'), 0), 2)   AS unfetched_pct
   FROM push_wake_daily
- WHERE platform = 'android' AND code = 'message/visible'
+ WHERE platform IN ('android', 'ios') AND code = 'message/visible'
    AND day >= (now() AT TIME ZONE 'UTC')::date - 6
- GROUP BY 1, 2 ORDER BY woken DESC;
+ GROUP BY 1, 2, 3 ORDER BY platform, woken DESC;
 ```
+
+**Read the `platform` rows apart (WP-W5, iOS declares version 2).** G6 is judged on the `android` rows. An iPhone with notifications denied still registers version 2 and is woken but never fetches, so its `woken` without answers would inflate `unfetched_pct` if the platforms were summed; the `ios` row is read on its own, by `notification_state`.
 
 _2026-12-15 (interim reading by the lead, read-only, ~16:10 UTC, counts only; NOT concluded): only 1.5 days have passed since the 2026-12-14 11:32 UTC switch, all wakes are android. `message/visible`: 2026-12-14 227 woken, 224 served (1.32 %); 2026-12-15 so far 147 woken, 138 served (6.1 %, the day is incomplete); cumulative 374 woken, 362 served, so **3.2 % unfetched, above the 1 % threshold**. `message/silent`: 762 woken, 736 served, 4 gone. The 7-day window continues to about 2026-12-21; the rule "above 1 % over the week, the switch goes back to `full`" applies at its end. Trending above the threshold ([decisions](../decisions/2026-12-15/timed-production-readings-may-conclude-early.md))._
 

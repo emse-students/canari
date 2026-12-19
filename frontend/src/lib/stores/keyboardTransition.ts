@@ -1,7 +1,7 @@
 /**
  * THE KEYBOARD TRANSITIONS: counted, and whether the latest one has come to rest - the one fact a scroll
  * measurement needs to recognise the engine's own move of a thread pane around the soft keyboard
- * (docs/wiki/frontend/modules/chat.md, "the engine's keyboard move is put back, and only it").
+ * (docs/wiki/frontend/modules/chat-thread-scroll.md, "Keyboard transitions").
  *
  * A transition STARTS when the keyboard opens or closes (and, in the iOS shell, when its height
  * changes while open): `keyboardViewport.svelte.ts` is the only writer, once per change, never per

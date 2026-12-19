@@ -2,7 +2,7 @@
 
 /**
  * `POST media/internal/form-file` DATES THE UPLOAD FROM THE MEMBER'S OWN TOKEN, verified here
- * (docs/wiki/services/media-service.md#an-erased-owner-registers-nothing-2026-11-24).
+ * (docs/wiki/services/media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24).
  *
  * social-service forwards the member's bearer token; media-service reads its `iat` only once the
  * signature, the expiry and the subject check out. Anything else - no token, a token that does not

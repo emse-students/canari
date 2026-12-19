@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { updateAssociation, deleteAssociation, type Association } from '$lib/associations/api';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Building2, Trash2 } from '@lucide/svelte';
@@ -100,14 +101,9 @@
     <p class="text-text-muted text-sm">
       {asso.archived ? words.archivedDesc() : words.unarchivedDesc()}
     </p>
-    <button
-      type="button"
-      onclick={handleToggleArchive}
-      disabled={archiving}
-      class="border-cn-border text-text-main hover:bg-cn-bg rounded-xl border px-4 py-2.5 text-sm font-bold disabled:opacity-50"
-    >
+    <Button variant="secondary" onclick={handleToggleArchive} disabled={archiving}>
       {archiving ? '…' : asso.archived ? words.reactivate() : words.archive()}
-    </button>
+    </Button>
   </div>
 
   {#if canDelete}
@@ -119,13 +115,9 @@
       <p class="text-red-err text-sm">
         {words.deleteDesc()}
       </p>
-      <button
-        type="button"
-        onclick={handleDelete}
-        class="bg-cn-surface border-red-err/30 text-red-err hover:bg-red-err/20 rounded-xl border px-4 py-2.5 text-sm font-bold"
-      >
+      <Button variant="danger-outline" onclick={handleDelete}>
         {words.delete()}
-      </button>
+      </Button>
     </div>
   {/if}
 </div>

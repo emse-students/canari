@@ -138,6 +138,8 @@ describe('LydiaReconciliationService.sweepConfirmedCallbacks', () => {
     const where = qb.andWhere.mock.calls.map((c) => String(c[0])).join(' | ');
     expect(where).toContain('"confirmCallbackAt" IS NOT NULL');
     expect(where).toContain("interval '1 minute'");
+    // An order_ref read is unprovable, so a row with no uuid is never asked about here.
+    expect(where).toContain('"requestUuid" IS NOT NULL');
     expect(read).not.toHaveBeenCalled();
   });
 

@@ -133,6 +133,9 @@ services:
       TURN_USERNAME: ${TURN_USERNAME:-user}
       TURN_CREDENTIAL: ${TURN_CREDENTIAL:-password}
       CALL_ROOM_SECRET: ${CALL_ROOM_SECRET:-dev-call-room-secret-change-me}
+      # Where it states that a group room emptied (docs/wiki/services/call-service.md): signed with CALL_ROOM_SECRET (the
+      # estates reach it through the mesh). Unset, the statement is not made (logged at boot).
+      CHAT_DELIVERY_URL: http://chat-delivery-service:3010
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
@@ -275,7 +278,7 @@ services:
 
   # ─────────────────────────────────────────────────────
   # Garage for the LIVE SEGMENTS - a second, separate Garage node (slice 4 of moving media-service's
-  # state, docs/wiki/services/media-service.md "Slice 4"). Segments become replays, and replays are
+  # state, docs/wiki/services/media-state-postgres.md "Moving the state to Postgres (owner, 2026-12-05)"). Segments become replays, and replays are
   # NEVER backed up (D2, docs/wiki/live-replays.md): backup-objects.sh copies the raw `garage_data`
   # volume, where an object is content-addressed blocks, so no bucket or prefix of THAT node can be left
   # out. A node of its own, on volumes the backup's allowlist never names, is what can. It lets two
@@ -354,8 +357,8 @@ services:
       GARAGE_ACCESS_KEY_ID: ${GARAGE_ACCESS_KEY_ID:?run 'make local-env' - infrastructure/.env carries no GARAGE_ACCESS_KEY_ID}
       GARAGE_SECRET_ACCESS_KEY: ${GARAGE_SECRET_ACCESS_KEY:?run 'make local-env' - infrastructure/.env carries no GARAGE_SECRET_ACCESS_KEY}
       GARAGE_BUCKET: ${GARAGE_BUCKET:?run 'make local-env' - infrastructure/.env carries no GARAGE_BUCKET}
-      # THE INDEX IS IN POSTGRES since slice 1 of the move (docs/wiki/services/media-service.md,
-      # "Moving the state to Postgres"): the estate's database, through the variables core reads.
+      # THE INDEX IS IN POSTGRES since slice 1 of the move (docs/wiki/services/media-state-postgres.md,
+      # "Moving the state to Postgres (owner, 2026-12-05)"): the estate's database, through the variables core reads.
       DB_HOST: postgres
       DB_PORT: "5432"
       DB_USERNAME: admin
@@ -369,7 +372,7 @@ services:
       GARAGE_LIVE_PORT: "3900"
       GARAGE_LIVE_BUCKET: canari-live
     volumes:
-      # READ-ONLY since slice 5 of the move (docs/wiki/services/media-service.md "Slice 5"): the
+      # READ-ONLY since slice 5 of the move (docs/wiki/services/media-state-postgres.md "Slice 5: the flip (built 2026-12-07)"): the
       # pre-Postgres JSON index, read once at a boot that has not imported it. Nothing writes the
       # volume, so no writable volume is left and the service can overlap (deploy-replace.test.sh).
       - media_meta:/app/media_meta:ro
@@ -552,9 +555,10 @@ services:
       # The VSS reporting scheme's routes: 404 unless exactly `true` (docs/wiki/vss-reporting.md).
       VSS_ENABLED: ${VSS_ENABLED:-true}
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
-      # nothing unless this is exactly `true`. render-env.sh computes it - `true` on dev, `false` on
-      # production until the amount format Lydia signs is measured.
-      LYDIA_RECONCILE_ENABLED: ${LYDIA_RECONCILE_ENABLED:-true}
+      # nothing unless this is exactly `true`. render-env.sh computes it - `true` on both
+      # estates (production since the measurement of 2026-12-17). OFF by default HERE, empty included:
+      # a local stack must never reconcile against the real Lydia.
+      LYDIA_RECONCILE_ENABLED: ${LYDIA_RECONCILE_ENABLED:-false}
       INTERNAL_SECRET: ${INTERNAL_SECRET:-dev-internal-secret-change-me}
       # EVERY AGENDA READ SIGNS ITS EVENTS' `.ics` LINKS since 2026-11-02 (`withEventIcsSig`), so with
       # no key the local agenda answers 503. A local-only default, like INTERNAL_SECRET's above;
@@ -572,6 +576,7 @@ services:
       # manager's key entry answers 503 and every Lydia callback is refused (the payer's return still
       # confirms). Rotating it makes every stored key unreadable: managers must enter them again.
       LYDIA_KEY_ENCRYPTION_SECRET: ${LYDIA_KEY_ENCRYPTION_SECRET:-}
+      TIMETABLE_KEY_ENCRYPTION_SECRET: ${TIMETABLE_KEY_ENCRYPTION_SECRET:-}
       LIVE_KEY_ENCRYPTION_SECRET: ${LIVE_KEY_ENCRYPTION_SECRET:-}
       SERVICE_ACCOUNT_USER_ID: ${SERVICE_ACCOUNT_USER_ID:-}
       INTERNAL_SHARED_SECRET: ${INTERNAL_SHARED_SECRET:-dev-internal-shared-secret-change-me}

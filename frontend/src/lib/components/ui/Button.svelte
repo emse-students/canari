@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { HTMLAnchorAttributes, HTMLButtonAttributes } from 'svelte/elements';
   import { m } from '$lib/paraglide/messages';
+  import { inGuestVoice } from '$lib/utils/guestVoiceContext';
   import { askProbeWhileBlocked, needsConnectionNow } from '$lib/utils/needsConnection';
 
   /**
@@ -71,6 +72,10 @@
      * with `NeedsConnectionNote` where the reason must be visible, not only on hover.
      */
     requiresServer?: boolean;
+    /** Raw handlers a surface-like control needs, typed so a caller's `(e) =>` is not implicit any. */
+    onkeydown?: (e: KeyboardEvent) => void;
+    onpointerdown?: (e: PointerEvent) => void;
+    onmousedown?: (e: MouseEvent) => void;
     /** Bindable handle on the rendered element, for a caller that anchors a popover or moves focus. */
     el?: HTMLElement | null;
     [key: string]: unknown;
@@ -91,6 +96,8 @@
     el = $bindable(null),
     ...rest
   }: Props = $props();
+  /** The public form says "vous" (owner, 2026-12-18); a member's page keeps "tu". */
+  const guest = inGuestVoice();
 
   const VARIANT: Record<NonNullable<Props['variant']>, string> = {
     primary: 'border-transparent bg-accent text-on-accent hover:bg-accent-hover',
@@ -118,15 +125,17 @@
    * in scale order and the default would otherwise be the later rule (the lesson of controlClasses.ts).
    */
   const BARE_BASE =
-    'cursor-pointer outline-none aria-disabled:pointer-events-none aria-disabled:opacity-50 disabled:cursor-not-allowed';
+    'cursor-pointer outline-none aria-disabled:pointer-events-none disabled:cursor-not-allowed';
   const BARE_RING = 'focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-accent/50';
-  const BARE_DIMMING = 'disabled:opacity-50';
+  const BARE_DIMMING = 'aria-disabled:opacity-50 disabled:opacity-50';
 
   /** The `bare` class list for a caller class, leaving out each default the caller overrides. */
   function bareClasses(caller: string): string {
     const tokens = caller.split(/\s+/);
     const ownRing = tokens.some((t) => /^(?:focus-visible|focus):ring/.test(t));
-    const ownDimming = tokens.some((t) => t.startsWith('disabled:opacity-'));
+    const ownDimming = tokens.some(
+      (t) => t.startsWith('disabled:opacity-') || t.startsWith('aria-disabled:opacity-')
+    );
     return [BARE_BASE, ownRing ? '' : BARE_RING, ownDimming ? '' : BARE_DIMMING, caller]
       .filter(Boolean)
       .join(' ');
@@ -157,7 +166,13 @@
   $effect(() => {
     if (needsServerNow) askProbeWhileBlocked('requiresServer button shown');
   });
-  const blockedTitle = $derived(needsServerNow ? m.needs_connection_note() : undefined);
+  const blockedTitle = $derived(
+    needsServerNow
+      ? guest
+        ? m.form_guest_needs_connection_note()
+        : m.needs_connection_note()
+      : undefined
+  );
 </script>
 
 {#snippet content()}

@@ -82,6 +82,11 @@
      * passes false: its questions take none (`item-block`).
      */
     offerBlocks?: boolean;
+    /**
+     * When set, the ONLY types the menus offer: a builder whose answers no server reads (a VSS report,
+     * `vss/document.ts`) takes fewer than the forms service does.
+     */
+    onlyTypes?: readonly string[] | null;
     /** A priced grid was added (or a question became one): the page switches several answers on. */
     onPricedGridAdded?: () => void;
     /**
@@ -120,6 +125,7 @@
     offerPricedGrid = true,
     offerChoiceNotes = true,
     offerBlocks = true,
+    onlyTypes = null,
     onPricedGridAdded,
     onPricedGridGone,
     formTiers = null,
@@ -134,7 +140,8 @@
     AUTHORABLE_QUESTION_TYPES.filter(
       (t) =>
         (offerPricedGrid || t.value !== PRODUCT_GRID_TYPE) &&
-        (offerBlocks || !isFormBlockType(t.value))
+        (offerBlocks || !isFormBlockType(t.value)) &&
+        (onlyTypes === null || onlyTypes.includes(t.value))
     )
   );
 

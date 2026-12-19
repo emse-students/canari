@@ -36,6 +36,12 @@ describe('startPushService - one registration at a time', () => {
   beforeEach(() => {
     sessionStorage.clear();
     vi.clearAllMocks();
+    // The iOS shell has published that the app is on screen (the registration gate holds otherwise).
+    (window as unknown as Record<string, unknown>).__canariForeground = true;
+  });
+
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).__canariForeground;
   });
 
   it('two overlapping starts send ONE registration and store the secret it returned', async () => {

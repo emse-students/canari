@@ -58,7 +58,7 @@ Order: P0 first (independent), then P1, P2, P3 in parallel, P4 last.
 
 | Point | What is missing | Who can supply it |
 |---|---|---|
-| D1: the Lydia request expires with the seat hold | the name and format of the `request/do` expiry parameter appear nowhere (`plans/stripe-to-lydia-migration.md`, `payments.md`, `core-service.md`, the provider code) | Lydia's documentation (the Livrable A exchange) |
+| D1: the Lydia request expires with the seat hold | the name and format of the `request/do` expiry parameter appear nowhere (`payments.md`, `core-service.md`, the provider code) | Lydia's documentation (the Livrable A exchange) |
 | D2: reuse a pending row and cancel the old Lydia request | no cancel call is documented (only the cashier permission `access_cancelrequest`); `cancel-pending` carries no request id, so an old request's cancel callback could cancel the live one | Lydia, then the request id on the cancel callback |
 | D3: tell the organiser of `paid_over_capacity` | no notification type fits (`form_reminder` links to the fill page); a NEW category needs push text, a `NotificationRow` case and a deep link | The user's approval of a new category |
 

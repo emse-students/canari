@@ -104,6 +104,7 @@ function fakeService(state: CallState) {
     noiseSuppression: writable<NoiseSuppressionView>(initialNoiseSuppressionView()),
     toggleNoiseSuppression: vi.fn(),
     ringingOut: writable(false),
+    waitingForCaller: writable(false),
     currentGroupId: 'g',
     currentCallId: 'c',
     acceptCall: vi.fn(async () => {}),
@@ -162,6 +163,21 @@ describe('the ring', () => {
   it('is a plain dialog once answered', async () => {
     await render(fakeService('incall'));
     expect(screen()?.getAttribute('role')).toBe('dialog');
+  });
+});
+
+describe('a member waiting alone for the caller', () => {
+  it('is told so on the call screen, and only while it waits', async () => {
+    const service = fakeService('incall');
+    await render(service);
+    const line = () => document.querySelector('[data-testid="call-waiting-for-caller"]');
+    expect(line()).toBeNull();
+    service.waitingForCaller.set(true);
+    flushSync();
+    expect(line()?.textContent).toContain(m.call_waiting_for_caller());
+    service.waitingForCaller.set(false);
+    flushSync();
+    expect(line()).toBeNull();
   });
 });
 

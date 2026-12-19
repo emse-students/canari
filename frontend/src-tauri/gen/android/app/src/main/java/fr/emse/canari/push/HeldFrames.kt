@@ -10,12 +10,15 @@ package fr.emse.canari.push
  *   identity `showMessageNotification` handed back for each, which the replay's real line
  *   SUPERSEDES ([SupersededLines]). More than one only when the same frame was pushed twice.
  * @param fields the push's data map, replayed as it arrived: nothing is re-derived
+ * @param seq the hold sequence ([HeldFrameWorker.hold]): a durable counter bumped at every hold, so
+ *   "held before this moment" is a comparison and never a clock. 0 for a frame held before it existed.
  */
 data class HeldFrame(
     val groupId: String,
     val frameKey: String,
     val placeholderStamps: Set<Long>,
     val fields: Map<String, String>,
+    val seq: Long = 0,
 )
 
 /**
@@ -63,6 +66,34 @@ object HeldFrames {
      */
     fun admits(foreground: Boolean): Boolean = !foreground
 
+    /** What a push's hold does with its frame now ([admission]). */
+    enum class Admission {
+        /** The app is in front and its drain reads this queued MLS row: nothing is held. */
+        REFUSED,
+
+        /** Held, and its replay job enqueued: the app is in the background. */
+        HELD_AND_ENQUEUED,
+
+        /**
+         * Held, NO job enqueued: an envelope wake whose fetch failed while the app is in front. An
+         * envelope is not a queued MLS row, so the in-front drain never reads it and refusing it lost
+         * the push (2026-12-19, Mi 9T, airplane mode). The replay waits for the app to leave the front
+         * ([HeldFrameWorker.handBack]) or for the session's proof ([sessionProven]); no job runs in front.
+         */
+        HELD_FOR_HANDBACK,
+    }
+
+    /**
+     * The hold's decision, asked under the store's lock. Only a QUEUED MLS frame is refused in front;
+     * an envelope wake ([isEnvelopeWake]) is held, without a job, so a network failure in front is
+     * never a loss.
+     */
+    fun admission(foreground: Boolean, frame: HeldFrame): Admission = when {
+        !foreground -> Admission.HELD_AND_ENQUEUED
+        isWake(frame) && isEnvelopeWake(frame) -> Admission.HELD_FOR_HANDBACK
+        else -> Admission.REFUSED
+    }
+
     /**
      * Holds [frame] in [held], idempotently: the same frame pushed twice is one entry whose generic
      * lines are both remembered, so the replay replaces both.
@@ -73,6 +104,8 @@ object HeldFrames {
         val merged = existing.copy(
             placeholderStamps = existing.placeholderStamps + frame.placeholderStamps,
             fields = frame.fields,
+            // The newest arrival of the same envelope is the one a proof must not have seen.
+            seq = maxOf(existing.seq, frame.seq),
         )
         return held.map { if (it === existing) merged else it }
     }
@@ -121,7 +154,7 @@ object HeldFrames {
      */
     fun wake(fields: Map<String, String>, lineId: Long?, userId: String?): HeldFrame = HeldFrame(
         groupId = WAKE_QUEUE,
-        frameKey = fields["queuedMessageId"].orEmpty(),
+        frameKey = WakeAnswer.refOf(fields)?.id.orEmpty(),
         placeholderStamps = lineId?.let { setOf(it) } ?: emptySet(),
         fields = if (userId.isNullOrEmpty()) fields else fields + (HELD_FOR_KEY to userId),
     )
@@ -160,7 +193,53 @@ object HeldFrames {
 
         /** The frame is decrypted on the MLS lane, in the replay's mode - it never posts a generic line. */
         data class Decrypt(val fields: Map<String, String>) : WakeStep()
+
+        /**
+         * A held ENVELOPE wake's push ([WakeAnswer.Source.ENVELOPE]): dispatched as the full push it
+         * stands for, in its replay turn - no MLS decrypt of its own, the dispatcher routes it.
+         */
+        data class Dispatch(val fields: Map<String, String>) : WakeStep()
     }
+
+    /**
+     * The key a fetched ENVELOPE's data map carries into the router for a push that DRAWS and is
+     * ledgered ([WakeAnswer.ledgered]): its envelope id, so the branch that posts it claims the id
+     * before drawing and records it when the draw ENDED - never when it was only queued.
+     */
+    const val ENVELOPE_KEY = "_envelopeId"
+
+    /**
+     * The held envelope wakes a PROVEN foreground session clears: every one that would DRAW a banner
+     * (`silent` is not `true`) and was held at or before [beforeSeq] (the hold sequence the page's
+     * `begin()` recorded: a wake held after it is content the registration could not have swept), because the session's registration swept the server's envelopes and
+     * the open app shows their content. NEVER a silent one - the welcome-request admission is silent,
+     * and only a member's device can admit the newcomer. Not called by a plain resume: see [sessionProven].
+     */
+    fun clearedBySyncedSession(held: List<HeldFrame>, beforeSeq: Long): List<HeldFrame> =
+        wakesHeld(held).filter { isEnvelopeWake(it) && it.fields["silent"] != "true" && it.seq <= beforeSeq }
+
+    /**
+     * Whether a held envelope wake that would DRAW a banner is still held: the "could not be loaded"
+     * line stands behind exactly those. A held silent admission draws nothing and must not keep the
+     * line up ([HeldFrameWorker.takenOverByApp]).
+     */
+    fun visibleEnvelopeWakesHeld(held: List<HeldFrame>): Boolean =
+        wakesHeld(held).any { isEnvelopeWake(it) && it.fields["silent"] != "true" }
+
+    /**
+     * THE PROOF that a foreground session has taken over what a held envelope wake stands for, from
+     * facts and no clock: the page began a registration in session [begun] (it asked
+     * `canariWakes.begin()` before sending), the server ANSWERED it (the page calls only then, and a
+     * registration needs the unlocked session, so a page stopped at the PIN gate never proves), the
+     * activity is still that session ([begun] equals [current], a counter bumped at every resume), in
+     * front, and the phone unlocked now. An offline resume, a registration that failed and a
+     * registration of an earlier session all fail it, and the held wake then stays held for its replay.
+     */
+    fun sessionProven(begun: Long, current: Long, foreground: Boolean, deviceUnlocked: Boolean): Boolean =
+        begun == current && foreground && deviceUnlocked
+
+    /** Whether a held wake names an envelope (`envelopeId`) rather than a queued MLS row. */
+    fun isEnvelopeWake(frame: HeldFrame): Boolean = WakeAnswer.refOf(frame.fields)?.source == WakeAnswer.Source.ENVELOPE
 
     /**
      * The step after a held wake's fetch, decided where every fact is known: what the server
@@ -169,7 +248,7 @@ object HeldFrames {
      * the wake was pushed for. A frame is decrypted only when it is the MLS row a wake stands for
      * ([WAKE_FRAME_TYPE]): a cleartext type replayed late - a call ring - must not run at all.
      */
-    fun afterWakeFetch(outcome: WakeAnswer.Outcome, foreground: Boolean): WakeStep = when {
+    fun afterWakeFetch(outcome: WakeAnswer.Outcome, foreground: Boolean, envelope: Boolean = false): WakeStep = when {
         outcome is WakeAnswer.Outcome.Failed -> WakeStep.Done(
             when (outcome.cause) {
                 WakeAnswer.Cause.SILENCE -> Replay.STILL_UNREACHABLE
@@ -180,6 +259,8 @@ object HeldFrames {
         )
         outcome is WakeAnswer.Outcome.Gone -> WakeStep.Done(Replay.DRAINED)
         foreground -> WakeStep.Done(Replay.FOREGROUND)
+        // An envelope's frame was already checked against the envelope types by the classification.
+        envelope -> WakeStep.Dispatch((outcome as WakeAnswer.Outcome.Frame).fields)
         (outcome as WakeAnswer.Outcome.Frame).fields["type"] != WAKE_FRAME_TYPE -> WakeStep.Done(Replay.NOT_READABLE)
         else -> WakeStep.Decrypt(outcome.fields)
     }
@@ -201,7 +282,7 @@ object HeldFrames {
      * which every post of the line takes too ([WakeLineShade]), so the two cannot interleave.
      */
     fun withdrawsWakeLine(replay: Replay, held: List<HeldFrame>, settled: HeldFrame, shownLine: Long?): Boolean {
-        if (replay != Replay.UPGRADED && replay != Replay.DRAINED && replay != Replay.GONE) return false
+        if (replay != Replay.UPGRADED && replay != Replay.DRAINED && replay != Replay.GONE && replay != Replay.HANDLED) return false
         if (shownLine == null) return false
         val wakes = wakesHeld(held)
         if (wakes.none { shownLine in it.placeholderStamps } && shownLine !in settled.placeholderStamps) return false
@@ -236,7 +317,7 @@ object HeldFrames {
      */
     fun passLevel(replays: List<Replay>, stoppedAt: Replay?): Level = when {
         stoppedAt == Replay.STILL_UNREACHABLE -> Level.WARN
-        replays.any { it == Replay.UPGRADED || it == Replay.REPLAYED || it == Replay.DRAINED } -> Level.INFO
+        replays.any { it == Replay.UPGRADED || it == Replay.REPLAYED || it == Replay.DRAINED || it == Replay.HANDLED } -> Level.INFO
         else -> Level.DEBUG
     }
 
@@ -250,6 +331,11 @@ object HeldFrames {
          * and drawn, and the "could not be loaded" line it drew is withdrawn.
          */
         UPGRADED,
+        /**
+         * A held envelope wake's push was dispatched and handled with NOTHING drawn (a salon read, an
+         * admission, a silent push): done, and its "could not be loaded" line, if any, is false.
+         */
+        HANDLED,
         /** A held SILENT wake: its frame was fetched and run as the silent push it is - nothing was drawn. */
         REPLAYED,
         /**
@@ -353,7 +439,7 @@ object HeldFrames {
      */
     fun level(replay: Replay): Level = when (replay) {
         Replay.GONE, Replay.FOREGROUND, Replay.EMPTY, Replay.UNSHOWN, Replay.CONSUMED, Replay.UNTRIED, Replay.DRAWING -> Level.DEBUG
-        Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED, Replay.STILL_UNREACHABLE, Replay.STATE_BUSY -> Level.INFO
+        Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED, Replay.HANDLED, Replay.STILL_UNREACHABLE, Replay.STATE_BUSY -> Level.INFO
         Replay.NOT_READABLE -> Level.WARN
         Replay.FAILED -> Level.ERROR
     }

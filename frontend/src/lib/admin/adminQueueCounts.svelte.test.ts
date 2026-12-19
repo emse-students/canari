@@ -124,7 +124,7 @@ describe('adminQueueCounts', () => {
     expect(adminQueueCounts.total).toBe(2);
   });
 
-  it('a follow asks at once, again on the foreground and on the link coming back - no timer', async () => {
+  it('a follow asks at once, again on the link coming back, never on a bare focus - no timer', async () => {
     apiFetch.mockResolvedValue(answer(200, { counts: { agenda: 3 } }));
     const before = link.listeners.length;
     const stop = followAdminQueueCounts();
@@ -132,16 +132,18 @@ describe('adminQueueCounts', () => {
     await vi.waitFor(() => expect(adminQueueCounts.total).toBe(3));
     expect(apiFetch).toHaveBeenCalledTimes(1);
 
+    // A focus with no change behind it asks nothing (owner web log 1.8.3: 141 such asks).
     document.dispatchEvent(new Event('visibilitychange'));
-    await vi.waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+    await Promise.resolve();
+    expect(apiFetch).toHaveBeenCalledTimes(1);
     link.listeners[link.listeners.length - 1]();
-    await vi.waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
 
     stop();
     expect(link.listeners).toHaveLength(before);
     document.dispatchEvent(new Event('visibilitychange'));
     await Promise.resolve();
-    expect(apiFetch).toHaveBeenCalledTimes(3);
+    expect(apiFetch).toHaveBeenCalledTimes(2);
   });
 
   it('on a native shell the foreground edge asks nothing: the socket reopen asks, once', async () => {
@@ -164,7 +166,7 @@ describe('adminQueueCounts', () => {
     }
   });
 
-  it('on a native shell the edge asks when the socket SURVIVED the background: no reopen is coming', async () => {
+  it('on a native shell whose socket SURVIVED the background the edge still asks nothing without a change', async () => {
     shell.native = true;
     try {
       apiFetch.mockResolvedValue(answer(200, { counts: { agenda: 3 } }));
@@ -173,14 +175,16 @@ describe('adminQueueCounts', () => {
       await vi.waitFor(() => expect(adminQueueCounts.total).toBe(3));
       expect(apiFetch).toHaveBeenCalledTimes(1);
 
+      // The socket survived and nothing was heard: the edge has nothing to ask.
       document.dispatchEvent(new Event('visibilitychange'));
-      await vi.waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(2));
+      await Promise.resolve();
+      expect(apiFetch).toHaveBeenCalledTimes(1);
 
       // The pause released the socket: the reopen asks, the edge does not.
       held = false;
       document.dispatchEvent(new Event('visibilitychange'));
       await Promise.resolve();
-      expect(apiFetch).toHaveBeenCalledTimes(2);
+      expect(apiFetch).toHaveBeenCalledTimes(1);
       stop();
     } finally {
       shell.native = false;

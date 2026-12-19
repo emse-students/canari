@@ -272,7 +272,7 @@ static void CanariDetachWebKitKeyboardInset(WKWebView *webView) {
 /// document kept a range and the offset sits legally inside it (`content` - `bounds` = 301, which the
 /// clamp above never touches); or the page laid the composer out at 186 itself (`composerTop` 186,
 /// both scrolls 0). This line separates the three on the next build, from the bench's syslog alone,
-/// since a store build's WebView cannot be inspected (docs/wiki/device-verification.md).
+/// since a store build's WebView cannot be inspected (docs/wiki/device-traps-ios.md).
 ///
 /// THE THREAD'S HALF (iPhone 12, `1.7.3-alpha.4`, 2026-11-22): in a DM ending in portrait photos the
 /// thread rose 176 pt while the composer rose 278, leaving the last photo 71 pt under the composer,
@@ -455,8 +455,8 @@ static NSUInteger g_keyboardShowSeq = 0;
 
 /// Tells the page the keyboard has come to rest (`window.canariKeyboardAtRest`, `keyboardTransition.ts`):
 /// the end of the keyboard transition during which the page may put back the thread pane WebKit moved
-/// around the keyboard (docs/wiki/frontend/modules/chat.md, "the engine's keyboard move is put back,
-/// and only it").
+/// around the keyboard (docs/wiki/frontend/modules/chat-thread-scroll.md,
+/// "Keyboard transitions").
 ///
 /// IT RESTS ON THE KEYBOARD'S OWN FACTS: a show on `UIKeyboardDidShow`, a hide on `UIKeyboardDidHide`
 /// (WebKit's reveal used to run from its did-show; since `CanariDetachWebKitKeyboardInset` it does not
@@ -1459,6 +1459,67 @@ static void CanariObserveCallIdleTimer(void) {
   NSLog(@"[CanariIOS] listening for the screen idle timer");
 }
 
+/// NOTHING OF THE REFERENTS' SPACE IN THE APP SWITCHER. While a screen holds it, the page posts
+/// `webkit.messageHandlers.canariPrivacyScreen` `{hold: true}` (`privacyScreen.ts`), and `{hold: false}`
+/// when it lets go; every page boot posts `{hold: false}`, so a reload never leaves it on. iOS takes the
+/// switcher's snapshot AFTER `willResignActive`, so a plain opaque view is laid over the window there
+/// and taken off at `didBecomeActive`: what the snapshot shows is that view, never a dossier.
+static BOOL g_canariPrivacyScreen = NO;
+static UIView *g_canariPrivacyCover = nil;
+
+@interface CanariPrivacyScreenHandler : NSObject <WKScriptMessageHandler>
+@end
+@implementation CanariPrivacyScreenHandler
+- (void)userContentController:(WKUserContentController *)controller
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+  NSDictionary *body = [message.body isKindOfClass:[NSDictionary class]] ? message.body : nil;
+  if (![body[@"hold"] isKindOfClass:[NSNumber class]]) {
+    NSLog(@"[CanariIOS] privacy screen ignored, the page posted no {hold}");
+    return;
+  }
+  // No line when it works: one saying the space was opened would date its opening (privacyScreen.ts).
+  g_canariPrivacyScreen = [body[@"hold"] boolValue];
+}
+@end
+
+/// Registers the handler on the WebView of NOW: a WebView made again (its content process gone) gets
+/// it too, since the one it was registered on is remembered weakly and compared.
+static void CanariObservePrivacyScreen(void) {
+  static __weak WKWebView *registeredOn = nil;
+  WKWebView *webView = CanariFindWebView();
+  if (webView == nil || webView == registeredOn) {
+    return;
+  }
+  registeredOn = webView;
+  // A WebView made again may share its controller with the old one, which then holds the name
+  // already: adding it twice raises, so the old registration goes first (a no-op when there is none).
+  WKUserContentController *controller = webView.configuration.userContentController;
+  [controller removeScriptMessageHandlerForName:@"canariPrivacyScreen"];
+  [controller addScriptMessageHandler:[CanariPrivacyScreenHandler new] name:@"canariPrivacyScreen"];
+  NSLog(@"[CanariIOS] listening for the privacy screen");
+}
+
+/// Lays the cover over the window while a screen holds the privacy screen, before the snapshot.
+static void CanariCoverForSwitcher(void) {
+  if (!g_canariPrivacyScreen || g_canariPrivacyCover != nil) return;
+  UIWindow *window = CanariFindWebView().window;
+  if (window == nil) {
+    NSLog(@"[CanariIOS] privacy screen held and no window to cover - the snapshot is not hidden");
+    return;
+  }
+  UIView *cover = [[UIView alloc] initWithFrame:window.bounds];
+  cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  cover.backgroundColor = UIColor.systemBackgroundColor;
+  [window addSubview:cover];
+  g_canariPrivacyCover = cover;
+}
+
+static void CanariUncoverAfterSwitcher(void) {
+  if (g_canariPrivacyCover == nil) return;
+  [g_canariPrivacyCover removeFromSuperview];
+  g_canariPrivacyCover = nil;
+}
+
 /// `canariDeviceLock`: whether the phone is UNLOCKED and the app ACTIVE right now - the fact the
 /// call-only unlock needs before it opens a session over a ringing call (owner decision of
 /// 2026-12-05, "téléphone déverrouillé"; `frontend/src/lib/mobile/deviceLock.ts`). Read natively at
@@ -1504,6 +1565,7 @@ static void CanariObserveDeviceLock(void) {
 /// every activation. Each handler keeps its own `static handler != nil` guard, so a second call
 /// registers nothing twice. The first point that found the WebView is logged once.
 static void CanariMailRefreshPageAppeared(void);
+static void CanariEnsureLoadObserver(WKWebView *webView, NSString *where);
 
 static void CanariRegisterCallPageHandlers(NSString *where) {
   static BOOL registered = NO;
@@ -1513,11 +1575,17 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
     }
     return;
   }
+  // THE FIRST FOREGROUND FACT MUST REACH THE PAGE WHATEVER THE LAUNCH (a launch in the background has
+  // no window yet, which is where the observer used to be attached): the push registration gate
+  // holds while `window.__canariForeground` is absent (`registrationForeground.ts`), so a page that
+  // never got it would hold for ever. Event-driven: this runs at the moments the WebView appears.
+  CanariEnsureLoadObserver(CanariFindWebView(), where);
   // The same moments the WebView may have just come to exist: a background refresh waiting for a
   // page (a cold launch by the system) runs now.
   CanariMailRefreshPageAppeared();
   CanariObserveCallProximity();
   CanariObserveCallIdleTimer();
+  CanariObservePrivacyScreen();
   CanariObserveDeviceLock();
   if (!registered) {
     registered = YES;
@@ -1545,6 +1613,25 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
 }
 @end
 
+/// Attaches the load observer ONCE, to the WebView as soon as it exists - NOT behind the window check
+/// of `CanariPublishSafeAreaInsets`, which a launch in the background does not pass. And when the
+/// page has already finished loading by then, KVO will not fire again, so the page-load publishes
+/// run now: the first foreground fact reaches the page whichever came first, the WebView or the
+/// observer, with no delay involved.
+static void CanariEnsureLoadObserver(WKWebView *webView, NSString *where) {
+  static CanariLoadObserver *observer = nil;
+  if (webView == nil || observer != nil) return;
+  observer = [CanariLoadObserver new];
+  [webView addObserver:observer forKeyPath:@"loading" options:0 context:NULL];
+  NSLog(@"[CanariIOS] load observer attached at %@ (page loading=%d)", where, webView.isLoading ? 1 : 0);
+  if (!webView.isLoading) {
+    CanariPublishSafeAreaInsets();
+    CanariPublishDynamicType();
+    CanariPublishForeground(nil);
+    CanariPublishActive();
+  }
+}
+
 /// Publishes the safe area to the page as `--safe-area-inset-bottom`, `-top`, `-left` and `-right` -
 /// the iOS peer of what Android's window insets give the same consumers (`app.html` names the bottom
 /// variable "the one place this is decided").
@@ -1570,7 +1657,6 @@ static void CanariPublishSafeAreaInsets(void) {
   static CGFloat publishedTop = -1;
   static CGFloat publishedLeft = -1;
   static CGFloat publishedRight = -1;
-  static CanariLoadObserver *loadObserver = nil;
   WKWebView *webView = CanariFindWebView();
   if (webView == nil) {
     return;
@@ -1582,10 +1668,7 @@ static void CanariPublishSafeAreaInsets(void) {
   if (window == nil) {
     return;
   }
-  if (loadObserver == nil) {
-    loadObserver = [CanariLoadObserver new];
-    [webView addObserver:loadObserver forKeyPath:@"loading" options:0 context:NULL];
-  }
+  CanariEnsureLoadObserver(webView, @"safe area publish");
   CGRect inWindow = [webView.superview convertRect:webView.frame toView:nil];
   CGFloat unreached = MAX(0.0, CGRectGetHeight(window.bounds) - CGRectGetMaxY(inWindow));
   CGFloat inset = MAX(0.0, window.safeAreaInsets.bottom - unreached);
@@ -1675,7 +1758,7 @@ void CanariNoteResumeOpening(NSString *deepLink) {
 /// WHY: the page asked `isAppInForeground()`, which answers `true` where the global is absent - so on
 /// iOS it was always `true`, and a frame the page processed in the seconds before suspension, in the
 /// conversation left open, counted as read on arrival (owner, 2026-11-02;
-/// docs/wiki/frontend/modules/chat.md, "Read state between devices").
+/// docs/wiki/frontend/modules/chat-read-state.md, "The census").
 ///
 /// Sent on both edges and after every page load (a page that loads while backgrounded - a launch by
 /// a push - must not start believing it is on screen).
@@ -2110,6 +2193,7 @@ static void CanariWriteNotificationDeliveryState(void) {
 }
 
 static void CanariOnDidBecomeActive(__unused NSNotification *note) {
+  CanariUncoverAfterSwitcher();
   CanariWriteNotificationDeliveryState();
   g_isInForeground = true;
   CanariSetAppGroupForegroundFlag(YES);
@@ -2154,6 +2238,8 @@ static void CanariOnDidBecomeActive(__unused NSNotification *note) {
 }
 
 static void CanariOnWillResignActive(__unused NSNotification *note) {
+  // First: the switcher's snapshot follows this notification.
+  CanariCoverForSwitcher();
   g_isInForeground = false;
   // FIRST after the flag it reads, before any file write: a frame the page takes from now on is not
   // seen landing.

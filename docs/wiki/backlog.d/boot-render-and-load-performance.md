@@ -1,6 +1,6 @@
 ## P2 - Boot, render and load performance
 
-target: 1.11.1
+target: 1.12.0
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -16,7 +16,9 @@ Goal: tap a message notification, be in the conversation, reply, killed or backg
 
 Phase 2 of the restore (`restoreConversations`, `utils/chat/conversations.ts`) runs between `[RESTORE] ... seeded - history follows` and `[RESTORE] unread census`: 17-112 s on 189 conversations. The census line now carries the on-screen and hidden time, and `[RESTORE] replay breakdown` splits it (barrier, decrypt-session open, fetch, decrypt and writes, three slowest conversations; [cold-start](../frontend/cold-start.md#one-owner-asks-for-every-person-the-list-names-and-the-replay-says-where-its-time-goes-2026-12-16)).
 
-**Left:** read that line on the next web log of a large account, then build the lever it names. Candidate: the barrier and session are taken by every walk before it knows its primed first page is empty, so a load with little new may pay both 189 times (the calls are serial on purpose, one WASM client).
+**Built (2026-12-17):** the archive replay's whole-mailbox barrier is taken by the first page that carries a row, not before a walk knows its page is empty ([cold-start](../frontend/cold-start.md#one-owner-asks-for-every-person-the-list-names-and-the-replay-says-where-its-time-goes-2026-12-16)); counted on a 189-conversation bench, 189 barriers before and 0 when nothing is new.
+
+**Left:** the seconds saved on a real large account - read `[RESTORE] replay breakdown` on the next web log of one (`queue` near 0 for the `nothing` walks); then, if `queue` or `session` stays high for walks WITH a row, the group-scoped barrier (`waitForGroupQueueIdle`) needs the MLS deep review.
 
 ### P2 - the universal search's message index, kept SEALED between openings if the phone measures its rebuild too slow
 
@@ -30,15 +32,19 @@ SQLite FTS5 is refused: it would hold every word in clear (charter principle 1; 
 
 Owner log `1.8.3`: 14 loads and 141 `GET /api/channels/workspaces/<id>/distribution-group`, one per community per load, each with its member list; a follower tab and the leader ask the same nine communities within the same second.
 
-**Not buildable frontend-only:** neither route carries a version, epoch or etag, so there is nothing to ask "what changed since" with. It needs (1) a per-community monotonic version on the server, bumped by every membership change and distribution-group commit, returned by the batched `workspaces/boot-reads` and accepted as `?since=` on both routes with an "unchanged" answer; (2) the device storing the last answer WITH its version, sealed. The key-group reference carries the device roster that is unsafe to read before MLS is ready (review of #3332), so a stale copy is a security question: it needs the MLS deep review. The follower-tab half (take the leader's answer over the tab channel) waits for the same stored answer.
+**Re-checked 2026-12-17, still not buildable frontend-only:** neither route carries a version, epoch or etag, so there is nothing to ask "what changed since" with. It needs (1) a per-community monotonic version on the server, bumped by every membership change and distribution-group commit, returned by the batched `workspaces/boot-reads` and accepted as `?since=` on both routes with an "unchanged" answer; (2) the device storing the last answer WITH its version, sealed. The key-group reference carries the device roster that is unsafe to read before MLS is ready (review of #3332), so a stale copy is a security question: it needs the MLS deep review. The follower-tab half (take the leader's answer over the tab channel) waits for the same stored answer.
 
 ### P3 - the thread's render window only grows, at 0.13 MB a bubble: reopen it
+
+_Looked at 2026-12-17, not built: shrinking removes rows ABOVE the viewport, so the scroll position must be compensated in the same frame (Safari has no `overflow-anchor`), the exact correction `resolveRenderWindow`'s comment says could not be made cheap; it needs a browser and a phone to judge, which a worker here does not have._
 
 `renderWindow.ts` never shrinks the mounted range; each `MessageBubble` adds a non-passive `touchmove` listener. Measured on dev (2026-11-14, seeded 5000-message thread): per mounted text bubble 28 DOM nodes, 4 listeners, ~0.13 MB of heap, linear to 1732 bubbles (48.5k thread nodes, 251 MB heap; 5000 mounted would be ~650 MB). The grow-only window is therefore worth reopening for long threads.
 
 **Build:** let the window shrink (drop rows far from the viewport) while keeping scroll anchoring. **Check:** a DOM-node and listener count on a seeded 5k thread that stays bounded.
 
 ### P3 - Split the shared ~1 MB app chunk, then drop the raised chunk-size limit
+
+_Looked at 2026-12-17, not built: the split moves the stores, the MLS client and services behind route-level dynamic imports, which only a built app run on the web and a phone can prove (a green build proves nothing about a lazy import firing at the wrong moment); left for a pull request that can run the built app._
 
 The shared app chunk is 1,058.59 kB (324 kB gzip, 2026-12-08), which is why `build.chunkSizeWarningLimit` is 1060 in `frontend/vite.config.js:167` ([build warnings](../build-warnings.md#chunk-size)). The raise is a measurement, not a fix.
 

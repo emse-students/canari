@@ -267,7 +267,7 @@ export function sanitizeStringIdList(value: unknown): string[] {
  * **NO PLATFORM-ADMIN BYPASS** (owner, 2026-11-02): a global admin is a user like any other on a
  * person's conversations - their groups, rosters, invitations, queued messages, history and the
  * device enrolment that would route a conversation to them. See
- * `docs/wiki/services/chat-delivery.md#no-platform-admin-bypass-on-conversation-data-owner-2026-11-02`.
+ * `docs/wiki/services/chat-delivery-api.md#no-platform-admin-bypass-on-conversation-data`.
  */
 export function assertCallerOwnsUserId(
   headerUserId: string | undefined,

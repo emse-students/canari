@@ -28,7 +28,7 @@ the matching onboarding: Lydia needs the club's legal profile collected by Canar
 
 Lydia has no live status-poll endpoint, no customer object and no saved methods: the flows that do
 not map onto it were removed rather than faked. The provider mapping and the credentials are in
-[`plans/stripe-to-lydia-migration.md`](../../../../plans/stripe-to-lydia-migration.md) (archived).
+[lydia-api](../../lydia-api.md).
 
 **Which Lydia the credentials address is `LYDIA_ENV`, and each estate sets it differently (2026-10-23).**
 `lydia-payment-provider.ts` trims and lowercases the value and uses `https://lydia-app.com` only when
@@ -1061,7 +1061,7 @@ was observed in production, a condition nothing could meet - every production as
 its Responsable, whose current number is never removed, so nothing was removable while adding was off.
 The removal path was measured on Lydia homologation (2026-10-30), and the owner's own first
 production removal is a closed reading, no hand of ours can take it
-([closed readings](../../device-verification.md#readings-closed-on-2026-11-23---no-hand-can-take-them)).
+([closed readings](../../device-verification.md)).
 
 **Reading a removal in the logs** (core, then social; phones only by their last two digits):
 
@@ -1178,8 +1178,8 @@ screens could not name another person: one live Responsable per Business (`LYDIA
 against Lydia. Off, core answers the typed 409 `LYDIA_RESPONSABLE_HANDOVER_DISABLED` before any claim,
 the screen draws no button, and the departure refusal below is off too (refusing a departure while
 nothing lets the Responsable hand over would trap them). It flips once the run on Lydia homologation is read
-([homologation](../../device-verification.md#the-readings-of-2026-11-23-180-alpha4-mi-9t-the-live-sheets-camera-sentence-the-switch-the-bell-the-mute-the-group-creation-log));
-the owner's own production trial is a closed reading ([closed readings](../../device-verification.md#readings-closed-on-2026-11-23---no-hand-can-take-them)).
+([homologation](../../device-verification.md));
+the owner's own production trial is a closed reading ([closed readings](../../device-verification.md)).
 
 **Who may hand over: the live Responsable themselves, or a platform admin** - the same rule as the
 number change, the narrowest the wiki already holds. The route is the cashier screens'
@@ -1559,8 +1559,8 @@ confirm callback of a PAID boutique request end to end, the 81-character order_r
 here:** a request/do that reaches Lydia after core's 60 s bound (Lydia's own processing, not
 Canari's wait) may still create a request after the 3-minute window; if that attempt was meanwhile
 read `not-found` and closed, a payment for it is still recorded by its callback (paid over a closed
-row, at ERROR). What a confirmed callback answered `open` leaves is still open
-([backlog](../../backlog.d/forms-payments-and-shop.md#p2---a-confirmed-lydia-callback-answered-open-built-dormant-on-production-until-the-sweep-switch-is-on)).
+row, at ERROR). What a confirmed callback answered `open` leaves is the sweep's
+([migration 219](#a-confirm-callback-lydias-state-lags-behind-migration-219)).
 Concurrent attempts of DIFFERENT buyers can still oversell `maxPurchasesTotal`, as before this lot.
 
 ## A confirm callback Lydia's state lags behind (migration 219)
@@ -1577,6 +1577,7 @@ checkout), so a verified confirm that still reads `open` changes no money:
   with the signature verified over the row's amount, and settles ONLY on a verified `paid` through
   `applyRequestState`. `open`, unsigned, mismatched or refused answers leave the attempt untouched; the
   end-of-life sweep still owns the cancel and the close.
+- ON in production since 2026-12-17 (the signed amount format was measured, [lydia-api](../../lydia-api.md#7-reconciliation---the-sweep-lydias-documentation-asks-for)).
 - Proven in `lydia-confirmed-callback.spec.ts` (a forged confirm that Lydia keeps answering `open` grants
   nothing; a verified paid records once, the one writer being `settlePaidCheckout` under its row lock).
 

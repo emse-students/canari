@@ -267,9 +267,9 @@ switches still silence it in one gesture. Principle 1 is untouched: the push car
      web push; the bell is the surface), so there is nothing to collapse. If one is ever added it
      takes `tag = collapseId` and `renotify: false`.
    - **The content-free wake (Android, declared)**: the envelope carries the same data map, so
-     `collapseId` and `quiet` reach `dispatchPush` unchanged. The iOS wake (WP-W5) is not built; an
-     extension cannot set a request identifier, so a wake must keep the collapse id in its own APNs
-     headers - owed by WP-W5.
+     `collapseId` and `quiet` reach `dispatchPush` unchanged. **The iOS wake (WP-W5, built 2026-12-19)**: an
+     extension cannot set a request identifier and a wake carries no collapse header (it would name the
+     post to Apple), so the extension removes the delivered notifications carrying the same `collapseId` ([as built](protocols/content-free-push-wp-w5.md#one-live-notification-per-post)).
 5. **The wording**, composed on the device in the app's language, mirroring the bell's Paraglide
    grouping (`notif_grouped_one_other` / `notif_grouped_many_others`): the push keeps its key
    (`social_comment`, `social_reaction`) and gains `contentCount` = the OTHER people of that kind
@@ -413,7 +413,7 @@ inferred, not read. On the Mi 9T and the iPhone 12, app killed and app open, aga
     EXPLAIN on production for the readings: the trend threshold and the cap check. The exact
     queries are [on this page](#the-production-readings---the-exact-queries).
 
-Decision 12 belongs to the live chat ([lives](services/lives.md#live-chat-and-floating-reactions-wp-l6))
+Decision 12 belongs to the live chat ([lives](services/lives-chat.md))
 and is recorded here only; no package on this page builds it.
 
 ## Decisions the lead took (reversible, written here as the rule asks)
@@ -496,7 +496,7 @@ the start and the first frame is not announced (WP-1b's slot requires `NOT archi
 **Proof.** `lives.integration.spec.ts`, "an association's live goes to EVERYONE WHO SEES IT", on a real
 PostgreSQL: a non-follower in the audience is told, a follower is told, a reader of another campus
 holding a read grant is not, a reader who blocked the broadcaster is not, a removed viewer is not, and
-a MEMBER outside the rules' spaces is (the membership door). Mechanism and table: [lives](services/lives.md#the-push-to-the-followers-wp-l7-server-half).
+a MEMBER outside the rules' spaces is (the membership door). Mechanism and table: [lives](services/lives-preview.md#the-push-to-followers).
 
 ### WP-1b - one announced live per association per 6 hours (BUILT, in the same pull request)
 
@@ -600,7 +600,7 @@ L24-L29 above. A FORM opening is never capped; a booking or event opening IS cou
   `FormReminderScheduler` claims and sends every kind: a form keeps `form_opening_soon` /
   `form_open` (type `form_reminder`); a booking space is `booking_open` (push
   `social_booking_open`, category `bookings`, tap: Reservations), an event `event_open` (push
-  `social_event_open`, category `events`, tap: the agenda), both named by the association, its
+  `social_event_open`, category `events`, tap: the agenda, ON that event, [calendar](frontend/modules/calendar.md#a-notification-or-a-push-opens-the-agenda-on-its-event-2026-12-17)), both named by the association, its
   logo on the row. Writers: `FormsService.createNew` (published at once), `publishChanges` (a draft
   published), `update` (a published form's `opensAt` moved - rows follow, followers written again,
   in the save's transaction); `BookingSpacesService.create` / `update` (L29);
@@ -726,7 +726,7 @@ production-SHAPED fixture: 3,000 users on two campuses (80/20), six formations, 
 `user_follows` rows (109,746 accepted, median 29 accepted follows per user, a 5 % tail at ~200);
 150 entities; 24,000 entity follows; 6,000 memberships; 100 blocks; 3,000 dismissals; the indexes
 production carries (`followerUserId`, `followedUserId`, the unique pair). The fixture is a SHAPE, not
-production ([durable-rules](durable-rules.md#a-proportion-measured-in-another-browser-on-another-route-without-the-session-is-a-shape---and-a-shape-can-invert)):
+production ([durable-rules](durable-rules-contracts-claims-and-gates.md)):
 
 | Statement | Viewer | Execution | Buffers |
 | --- | --- | --- | --- |
@@ -1505,7 +1505,7 @@ one claim statement and the GC statement.
 
 Decision 14: the lead runs them, read-only, on production. Each runs inside a read-only transaction
 with a timeout, `EXPLAIN` first, and reports counts per campus and percentiles only - never an id
-([durable-rules](durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
+([durable-rules](durable-rules-contracts-public-repo.md)).
 
 ```sql
 BEGIN TRANSACTION READ ONLY;

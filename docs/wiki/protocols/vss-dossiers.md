@@ -1,11 +1,10 @@
 # VSS dossiers - the cryptographic design (v3, 2026-12-17)
 
-**Status: the core and the server are built (slice 1), no screen yet.** What the scheme is for, and every product decision:
+**Status: the core, the server, the depositor's side and the referents' space are built (slices 1, 2 and 3a).** What the scheme is for, and every product decision:
 [vss-reporting](../vss-reporting.md). This page is the only copy of HOW a dossier is sealed, who can
 open it, and what the server still learns. v3 answers three deep reviews, the last one of the code.
 
-**Specified here and NOT built yet**: the referents' notes log, the identity signature and the verdict
-recorded on it, the attachment routes, any real pin, and everything a screen does.
+**Specified here and NOT built yet**: any real pin, and showing each side the last entry the other had seen. The files of a report: [vss-attachments](vss-attachments.md); the referents' notes: [vss-notes](vss-notes.md).
 
 **The adversaries**: a server under somebody else's control, which reads and rewrites every row,
 answers what it likes and sees every request; a malicious or departed referent; a thief with a
@@ -62,7 +61,10 @@ can be replayed as another, nor into MLS
 ## Keys
 
 - **Referent device**: an Ed25519 pair (its public key IS the device's id) and an X25519 pair, minted
-  for VSS alone. The secrets are sealed under a random key held by the phone's secure hardware, never
+  for VSS alone. The phone stores ONE random 32-byte secret in its keystore (`vss_referent_<account>`)
+  and derives both: HKDF-SHA-256 with the salt `canari-vss-referent-v1`, `info` `sign-seed` then
+  `hpke-ikm` (`referent::device_keys`). Frozen like the rest: another derivation is another device. The secret is sealed under a random key held by the phone's secure hardware, which
+  releases it only behind the user (no unattended copy, [vss-referents-space](../vss-referents-space.md#the-screens)), never
   one derived from a short code. **Referent keys exist only in the phone apps, and the referents'
   space refuses to open in a browser**: the web app's JavaScript is served by the very server this
   design distrusts, and one trapped page would export the keys to every dossier.
@@ -93,6 +95,10 @@ effect since it was made - its own included. Without that, an old approval would
 signature over `lp("canari-vss-device-v1") || dispositif || lp(account) || sign key || HPKE key || platform`.
 An id seen before in the chain is void, and so is adding an account already in post.
 
+**A sealing key must take a seal.** The seven low-order X25519 points (top bit ignored) make every HPKE seal
+fail, so one such device in the list would stop every report. A device, an `open` or a `rotate-depositor`
+bringing one is void. `vss-dead-keys.txt` holds both copies to it.
+
 | Action | Authority |
 | --- | --- |
 | `genesis` (name, demonstration flag, creating administrator, root account, root device) | the root device, entry 0 |
@@ -119,14 +125,15 @@ the server. Without a pin only a dispositif whose GENESIS says demonstration acc
 banner. The checkpoint bounds a rollback to the INSTALLED release, and is how the right branch is chosen if a root
 key is stolen.
 
-**Cooptation is face to face.** The server relays the newcomer's keys and could swap them, so both
-screens compare a fingerprint of the newcomer's device (QR code). The same code gives the newcomer the
-signer's chain head, so a new referent device is never a first visit. For a lost phone BOTH signers
-scan it, the approver included.
+**Cooptation is face to face**, by two QR codes and never through the server; a referent phone keeps no
+chain on the server's word alone, and the journal names a referent only for an entry their device signed:
+[vss-referent-devices](vss-referent-devices.md).
 
 **Memory.** A client keeps the signed chain, not only its head: it refuses a shorter or diverging one,
-and hands the missing entries back to a server restored from a backup. Dossier logs are kept the same
-way, by the referents' apps and by the depositor's if they keep the dossier on their phone.
+and hands the missing entries back to a server restored from a backup (`.../restore`: a reader's
+phone hands back any entry that continues the log, judged as when first kept, once per read). Dossier logs are kept the same
+way, by the referents' apps and by the depositor's if they keep the dossier on their phone. A depositor who
+keeps nothing still holds the chain while the page is open, and refuses one that does not go on from it.
 
 ## A dossier is one signed log
 
@@ -205,91 +212,20 @@ which never counts as its owner's own.
 `lp("canari-vss-identity-v1") || dispositif || dossier || lp(account) || lp(device) || depositor's public key`. It holds against
 every other user, not against a server that publishes a false device key, which is what BasicCredential
 is worth everywhere in Canari. The device key may leave the server years before a
-dispute, so the first referent's app to check it records the key and the verdict in the log.
+dispute, so every phone checks it against today's keys, and the first to see the dossier records ONE
+verdict in the NOTES: `{ v, check: { account, device, key } }` (`key` null: none signed; `unlisted`:
+none published), or `{ anonymous: true }`, so nothing tells the identified dossiers. It is never
+believed over a phone's own check, and serves, named, once the device is gone (`identity_key`)
+([vss-referents-space](../vss-referents-space.md#the-screens)).
 
 **Referents' notes** (their private tags) are a SECOND log per dossier, same format under the label
 `canari-vss-notes-v1`, opened by the first referent who writes one, with its own key sealed to the owed
 referents and never the depositor, and never served on the depositor's routes. Exclusions live in the
 main log, so every notes entry also quotes the MAIN log's head, never going backwards, and owed is
 judged from it. A referent's app that meets an `exclude` rekeys the notes at once: the first thing an
-excluded person must not read is a tag naming them.
+excluded person must not read is a tag naming them. Built: [vss-notes](vss-notes.md).
 
 **The acknowledgement** is no entry: the depositor's app shows it from the text the chain signed, next
 to its own copy of the code. An entry repeating the code would hand the referents the depositor's keys.
 
-## The anonymous path
-
-- Routes under `/api/public/vss/`, on `canari.emse.fr` only, the page included: the legacy names pass through a third-party
-  edge that would read the access token. No cookie, token, account header or app identifier; a separate
-  HTTP client on phones, so no connection is shared with the signed-in traffic. No access log and no
-  client address forwarded by our nginx.
-- **Attachments** use their own anonymous blob routes, padded, deleted with the dossier. The messaging's
-  media routes require a session and would name the depositor.
-- **No push for an anonymous dossier.** A push token is the account's device, so storing one beside a
-  dossier would name its author in the database. The app checks its dossiers when
-  their page is opened, not at every launch, which would pair the two traffics day after day.
-- A proof of work per deposit, over a challenge the server seals to the hash of that very `open`, to an
-  hour and to its price. Nothing remembers it: one `open` creates one dossier. **The price rises with the
-  flood**: 18 zero bits (about a second on a phone), one more for every 30 reports FILED in that
-  dispositif this hour, up to 24. A refused report counts for nothing, or forgeries would close the scheme. A challenge
-  bought before the rise is refused (`price-rose`, the app pays again), and each report is judged on the
-  place it takes in the hour, so sending them all at once gains nothing. It is a cost, not a guarantee: a
-  graphics card pays it in seconds.
-- At 500 reports in an hour a dispositif refuses, for the disk's sake: an error is logged and the app shows
-  the emergency contacts. The counter lives in Redis, so no row dates a report.
-- The code's locator and token travel in the BODY, never in a URL. A wrong token and an unknown locator
-  get one answer. An anonymous request that succeeds logs nothing, nor one that lost a race and
-  is about to succeed: a log line has a time.
-- Plaintexts are padded to the next of 1, 4, 16, 64 KiB, then multiples of 64. Rows carry the ISO week
-  and no finer time, default timestamp or serial id.
-
-## How much a log takes
-
-The server's policy, not a rule of the format (`vss-room.ts`). One wall for everybody would be a weapon:
-whoever filled the log first would stop every removal and every exclusion. Counted from the log, never
-over a clock:
-
-| | Ordinary entries stop at | One writer's share | Beyond that |
-| --- | --- | --- | --- |
-| Chain (2000) | 1200 | 150 and 256 KiB, unless root | two-person acts to 1600; the root, `leave` and removing one's own phone to the end |
-| Dossier (2000, 16 MiB) | the referents together: 1400, 4 MiB | 700, 2 MiB | handovers and owed rekeys to 1800, 14 MiB; the depositor alone to the end, their messages to 1950, 15 MiB |
-
-- The referents' total never counts against the depositor, whose share starts again with a new code.
-- An admission is a handover when it gives a key the reader LACKS, the first time that writer admits them. A
-  rekey often names a newcomer first: they hold the last key and not the past, so "holds the current key"
-  is no test, in the app either (`owed_admissions`).
-- Faults and the repairs that follow have their own share, 50 a writer: a full talk must not stop a repair.
-- An account has 20 phones over its life, whoever added them, unless the root adds one: each phone come and
-  gone costs every dossier two entries nobody may refuse.
-
-An entry that changes nothing is refused as `idle`: a fault told twice, a rekey when nobody has left
-and no fault is reported, an admission that gives nothing. A read answers about 1 MiB at a time with the log's length, and is asked again
-from there.
-
-## What the server still learns
-
-Stated, because the promise is exact: how many dossiers a dispositif has, their entries and size
-classes, each week of activity, and WHO READS each, so whom a depositor excluded. An excluded referent
-is answered as if the dossier did not exist: no row, no count, no notification. A live request has a
-network address, which Canari does not keep and the network in front of it may. A server watching live
-could match an anonymous request with the same phone's other traffic. It can withhold: a hole inside a log is detected, a missing tail
-is not, so each side is shown the last entry the other had seen. And a depositor's WEB page is served by
-the server, with or without an account: the app is safer, and the page says so.
-
-## Where each part lives
-
-- `frontend/mls-core/src/vss/`: the rules, the only implementation a client trusts. Its bindings (WASM,
-  Tauri) come with the first screen that calls them. `tests.rs` holds every attack of the reviews.
-- `apps/social-service/src/vss/`: the store, and **a second copy of the RULES** (no key, no decryption). It
-  has to judge as the apps do: the server decides who is SERVED a dossier from its log, so a referent
-  who sealed a new key to themselves alone would otherwise hide it from their colleagues. No client relies on
-  it, and it refuses what would be void.
-- `frontend/mls-core/tests/fixtures/vss-vectors.txt` keeps the two copies equal: Rust wrote it, and both
-  suites give every entry its verdict and every point of the chain its readers. An attack on one copy is
-  added there first, and must fail the other. `vss-story.txt` is a whole
-  case in real bytes, which the server's integration spec receives in order.
-- Tables: migration 222. Routes: `/api/public/vss/` (depositors, all of them) and `/api/vss/` (referents, and
-  the creation of a dispositif by an administrator, who gets nothing else). Both write no access line.
-- A deleted account keeps its opaque id in the signed chain, and in the dossiers that exclude it: changing
-  an entry would void every later one. **It also stays in post**: reports keep being sealed to that person's
-  phones until a referent removes them. The referents' space must say so (slice 3).
+Continues in [the anonymous path, costs and what the server learns](vss-dossiers-anonymous-path.md).

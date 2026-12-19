@@ -134,7 +134,7 @@ kick gets. The current device has no delete button at all.
 |---|---|---|
 | POST | `/api/mls/send` | Send encrypted message/commit |
 | POST | `/api/mls/welcome` | Deliver Welcome to device |
-| GET | `/api/mls/messages/:userId/:deviceId` | Fetch pending messages |
+| GET | `/api/mls/messages/:userId/:deviceId` | Fetch queued messages for the device, paged by a KEYSET cursor: `?cursor=start`, then the `X-Pull-Cursor` token of each page; `X-Pull-End: 1` ends the pull. The installed apps' `?after=<date>` still works ([the cursor](../frontend/modules/chat-pull-keyset-cursor.md)) |
 | POST | `/api/mls/messages/ack` | Acknowledge messages |
 | POST | `/api/mls/commit` | Submit a commit: validate epoch + store in the commit-log + fan out (one atomic call) |
 | GET | `/api/mls/commits/:groupId?sinceEpoch=N` | Rung-1 replay: ordered commits `baseEpoch >= N` to catch up a lagging device |
@@ -153,8 +153,8 @@ kick gets. The current device has no delete button at all.
 | DELETE | `/api/mls/device-memberships/:userId/:deviceId/:groupId` | Delete one membership |
 | DELETE | `/api/mls/device-memberships/:userId/:deviceId` | Delete all memberships |
 | POST | `/api/mls/kick-stale-device` | Kick stale leaf from group |
-| POST | `/api/mls/welcome-request` | Broadcast welcome_request signal; any roster seat, a waiting one included, never a key-distribution group ([chat-delivery](../services/chat-delivery.md#the-relay-routes-ask-the-group-2026-11-01)) |
-| POST | `/api/mls/history-request` | Ask one RANDOM online member to resend the history bundle (after a fresh join); `no_peer_online` if none. Admitted member only ([chat-delivery](../services/chat-delivery.md#the-relay-routes-ask-the-group-2026-11-01)) |
+| POST | `/api/mls/welcome-request` | Broadcast welcome_request signal; any roster seat, a waiting one included, never a key-distribution group ([chat-delivery](../services/chat-delivery-api-messaging.md#the-relay-routes-ask-the-group)) |
+| POST | `/api/mls/history-request` | Ask one RANDOM online member to resend the history bundle (after a fresh join); `no_peer_online` if none. Admitted member only ([chat-delivery](../services/chat-delivery-api-messaging.md#the-relay-routes-ask-the-group)) |
 | POST | `/api/mls/add-lock` | Acquire distributed add-lock |
 | DELETE | `/api/mls/add-lock` | Release add-lock |
 
@@ -213,7 +213,7 @@ no catch-up, the existing worker-retry + fallback stands.
 1. Creator: `createRemoteGroup(name, isGroup=false)` -> server returns `groupId`
 2. Creator: `createGroup(groupId)` in WASM
 3. Creator: `fetchUserDevices(peerId)` -> get peer's key packages
-4. Creator: `addMembersBulk(groupId, devices, excludeDeviceIds)` -> one staged transaction (C7-A): stage the Add, validate the epoch (`POST /api/mls/commit`), merge on accept and broadcast the commit / roll back on reject. Returns `{ welcome, ratchetTree, addedDeviceIds, skipped }` (`skipped` = `{ deviceId, reason }[]`, the reason a typed `SkippedKeyPackageReason` classified in Rust - see [chat-delivery](../services/chat-delivery.md#a-roster-seat-is-not-a-key-and-only-a-welcome-tells-the-two-apart)) (the ratchet tree is exported post-merge).
+4. Creator: `addMembersBulk(groupId, devices, excludeDeviceIds)` -> one staged transaction (C7-A): stage the Add, validate the epoch (`POST /api/mls/commit`), merge on accept and broadcast the commit / roll back on reject. Returns `{ welcome, ratchetTree, addedDeviceIds, skipped }` (`skipped` = `{ deviceId, reason }[]`, the reason a typed `SkippedKeyPackageReason` classified in Rust - see [chat-delivery](../services/chat-delivery-mls-roster.md#how-it-works-today)) (the ratchet tree is exported post-merge).
 5. Creator: `sendWelcome(welcome, peerId, groupId, deviceId, ratchetTree)` -> POST `/api/mls/welcome`
 6. Creator: `registerMember(groupId, peerId)` + `registerMember(groupId, userId)` - **BEFORE step 5 on every add path**: the server names a joiner before its Welcome can arrive, so an inviter dying between the two leaves nothing half-registered; a user whose registration fails is sent no Welcome (`groupCreation.inviteOrder.test.ts`). **Since ADM-3 the call enrols nobody but the caller, into an empty roster**: the peer was enrolled by the accepted commit of step 4, and the call writes their device rows or answers `409 MEMBER_NOT_ADMITTED` ("The commit is the one writer of a new person")
 
@@ -231,7 +231,7 @@ reports - added while offline, or its Welcome still queued - the `pending` row o
 every member re-derives "already in tree" on every sync for ever. Since 2026-09-15 a member that
 reads the leaf in its OWN tree vouches for it instead of only skipping, which retires the row. A
 vouch proves the Add, never a decryption date, so it does NOT replay the pending window - see
-[chat-delivery](../services/chat-delivery.md#a-fulfilled-invitation-is-retired-by-whoever-can-prove-it-and-a-vouch-does-not-replay).
+[chat-delivery](../services/chat-delivery-mls-roster.md#how-it-works-today).
 
 ### Sending a message
 
@@ -743,7 +743,7 @@ took the group to 5, W1's return logged `refused - cleared`, healed, and W5 neve
 - **A member's FIRST invitation refused by another device's add lock is owed the same way**
   (`add-lock-owed`, 2026-11-17): recorded at the group's current epoch by `acquireAddLockAnswer`'s
   `oweIfHeld` before the refusal arms its wake, and drained by the same events
-  ([chat](../frontend/modules/chat.md#nothing-takes-the-add-lock-it-does-not-commit-under-2026-11-17)).
+  ([chat](../frontend/modules/chat-new-conversations.md)).
 - **The re-planner exists only on a RESTORED map** (`makeLostInvitationReplanner`, registered by
   `useConversations` after a restore that succeeded, removed at sign-out). It answers what happens to
   the entry (`ReplanVerdict`): a `pending` conversation, a row not there yet while the group is held,
@@ -1308,7 +1308,7 @@ read, pinned by `joinRequestSweepOrder.test.ts`).
 one as reaching no handler, so the socket declares `join-ask-1` (`caps=addressed-history-1,join-ask-1`,
 `gatewaySocketUrl`), chat-delivery publishes to a device only when every live session declared it,
 and the gateway keeps a frame naming `requiresCapability` from any session that did not
-([chat-gateway](../services/chat-gateway.md#presence), [legacy-compatibility](../legacy-compatibility.md)). The client raises the announced ask through the same gates as the
+([chat-gateway](../services/chat-gateway-presence.md#presence), [legacy-compatibility](../legacy-compatibility.md)). The client raises the announced ask through the same gates as the
 sweep (`raiseAnnouncedJoinAsk`: a group, the member's own tree read, `automaticAdmission`), and it is
 the same entry, keyed `(group, person)`, so the sweep and the elected device's `welcome_request` do
 not duplicate it. The election stays for the mechanical answer to a member's own new device. A
@@ -2519,8 +2519,9 @@ so it never meets those two reasons. `mergeAccepted` owes them nothing,
 `addMembersBulk` leaves them out of `addedDeviceIds`, the list every caller welcomes. The pending
 sweep registers nobody, sends no Welcome or history, retires the invitation, and answers every other
 invitation of that device in the same sweep from that answer - as it now does a `revoked` or
-`unregistered` key-package answer, which is about the device, not the group (`expired` is not carried
-over). The leaf stays in the tree with no seat; the stray sweep removes it. A `duplicate` answer names
+`unregistered` key-package answer, which is about the device, not the group (an `expired` one is carried
+too, but only to the point where a later row would fetch a package, after its Add lock, never over a row
+whose leaf is in the tree or whose tree is unreadable; [key-package-pool](key-package-pool.md#how-a-client-reads-a-key-package-404-and-which-answers-retire-an-invitation-floor-127)). The leaf stays in the tree with no seat; the stray sweep removes it. A `duplicate` answer names
 no refusal (the first acceptance decided them and nothing records them), so a settled Add still owes
 that Welcome, and its typed refusal ends it: `404 WELCOME_TARGET_UNKNOWN` is
 `WelcomeTargetUnknownError`, terminal like `WELCOME_TARGET_NOT_MEMBER` (`isTerminalWelcomeRefusal`),
@@ -2951,7 +2952,7 @@ be undone by the route the same second. Now the accepted commit is the one write
 | Writer | Since ADM-3 |
 | --- | --- |
 | The accepted commit (`enrolAdmittedPeople` + `liftAwaitingAdmission`) | The ONLY one. Newcomers and awaiting seats, ordered against the invitation's generation, under the seat lock. |
-| `POST mls/groups/:id/members` (`addGroupMember`) | Enrols nobody but the group's recorded creator (`dm_groups."createdBy"`, migration 042), into an empty roster (the bootstrap) - anyone else, and anyone at all on a group with no recorded creator, is refused `403 MEMBERSHIP_NOT_ALLOWED`; creator and roster are re-read under the seat lock taken exclusive, answering `409 MEMBER_NOT_ADMITTED`, nothing written ([chat-delivery](../services/chat-delivery.md#the-creation-bootstrap-admits-the-creator-alone-migration-042-2026-10-29)). For anyone else it re-reads the seat under the seat lock (`writePendingSeats`, `requireAdmitted`): admitted -> writes their device rows, a no-op for the roster; absent or awaiting -> `409 MEMBER_NOT_ADMITTED`, nothing written. |
+| `POST mls/groups/:id/members` (`addGroupMember`) | Enrols nobody but the group's recorded creator (`dm_groups."createdBy"`, migration 042), into an empty roster (the bootstrap) - anyone else, and anyone at all on a group with no recorded creator, is refused `403 MEMBERSHIP_NOT_ALLOWED`; creator and roster are re-read under the seat lock taken exclusive, answering `409 MEMBER_NOT_ADMITTED`, nothing written ([chat-delivery](../services/chat-delivery-mls-roster.md#how-it-works-today)). For anyone else it re-reads the seat under the seat lock (`writePendingSeats`, `requireAdmitted`): admitted -> writes their device rows, a no-op for the roster; absent or awaiting -> `409 MEMBER_NOT_ADMITTED`, nothing written. |
 | A Welcome sent apart (`sendWelcome`) | Admits nobody; refused for an awaiting seat. |
 | An inline Welcome in a commit | Admitted only if the commit's gate admits its target; otherwise the commit is refused. |
 | Link acceptance (`writePendingSeats`, `enrol`) | Writes an ASK, never an admission. After a Decline it may write a new one: a Decline is not a ban. |
@@ -3610,7 +3611,7 @@ their MLS client from ONE snapshot and a send from the tab whose ratchet is behi
 generation the peer has already consumed, then dropped silently (WP-MULTITAB-1).
 
 **The Web Locks API is the path every real browser takes**: one exclusive `canari-tab-leader` lock,
-held until the page LEAVES (the `pagehide` after a `beforeunload`, never the `beforeunload` alone: [chat](../frontend/modules/chat.md#the-lead-is-released-when-the-page-leaves-never-at-beforeunload-2026-11-29)) - or until it is HIDDEN and a visible tab asks for it (the asker steals it), or FROZEN by Chromium (released at `freeze`) ([chat](../frontend/modules/chat.md#the-lead-goes-to-a-tab-that-can-serve-a-hidden-leader-hands-it-over-2026-11-10)) - with mutual exclusion guaranteed by the browser rather than by a
+held until the page LEAVES (the `pagehide` after a `beforeunload`, never the `beforeunload` alone: [chat](../frontend/modules/chat-outbox-leader.md)) - or until it is HIDDEN and a visible tab asks for it (the asker steals it), or FROZEN by Chromium (released at `freeze`) ([chat](../frontend/modules/chat-outbox-leader.md)) - with mutual exclusion guaranteed by the browser rather than by a
 read-modify-write on `localStorage`. The `BroadcastChannel` + heartbeat implementation is the
 fallback for engines without `navigator.locks` (Tauri WebKitGTK, very old browsers), and
 `canari-mls-tab` still carries the promotion messages on both paths (the take-over request was removed on 2026-11-08, with the follower banner).
@@ -3638,7 +3639,7 @@ double commit. A `pending` record is run by the next leader, the one a handover 
 and deleted unrun once the tab that asked is gone (its requester lock free). A leader that cannot
 serve ANSWERS: `leader-unavailable` at the PIN keypad or signed out, `not-delegable` for a kind it
 has no executor for or a follower of another account. The mechanism, the refusals, the wedged
-leader it does not cover, and the guard: [chat](../frontend/modules/chat.md#a-follower-tabs-commits-are-run-by-the-leader-2026-11-08).
+leader it does not cover, and the guard: [chat](../frontend/modules/chat-outbox-leader.md).
 
 ### A follower tab wrote its copy of the MLS state over the leader's - FIXED 2026-11-11
 
@@ -3844,7 +3845,7 @@ prevent.
 ignored what the holder was doing, and two tabs promoted in place reloading in turn made the second
 page steal from the first, already loaded as the leader. The reloaded page now waits in the queue
 while no tab holds `canari-tab-serving`, and follows the tab that does
-([chat](../frontend/modules/chat.md#a-leader-whose-own-session-ended-gives-the-lead-up-2026-11-24));
+([chat](../frontend/modules/chat-outbox-leader.md));
 guarded by `tabLeader.reclaim.test.ts`.
 
 ### A document on its way out took the lead back, and the take-over looped (2026-09-29)

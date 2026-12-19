@@ -54,7 +54,12 @@ type MlsHostOptionalMember = {
 const MLS_HOST_OPTIONAL_METHODS: Record<
   Exclude<MlsHostOptionalMember, MlsHostHandlerMember>,
   true
-> = { processIncomingMessagesBatch: true, fetchHistoryBatch: true };
+> = {
+  processIncomingMessagesBatch: true,
+  fetchHistoryBatch: true,
+  primeGroupRows: true,
+  releasePrimedGroupRows: true,
+};
 
 /** The whole host surface, member by member, in the interface's order. */
 export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
@@ -116,6 +121,8 @@ export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
   releaseAddLock: 'async',
   fetchHistory: 'async',
   fetchHistoryBatch: 'async',
+  primeGroupRows: 'async',
+  releasePrimedGroupRows: 'async',
   commitAcceptedAt: 'async',
   ownRemovalAt: 'async',
   fetchCommitsSince: 'async',

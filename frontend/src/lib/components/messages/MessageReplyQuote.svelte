@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   /**
    * A QUOTED MESSAGE IS A SECOND BUBBLE STACKED FLUSH ABOVE THE REPLY, NOT A STRIP INSIDE IT.
@@ -33,20 +34,20 @@
    * puts the worst of the four cases at 5.2:1. The other three are 4.6 or better.
    *
    * **The quote text is already in this repository.** The reference's two values are rgb(176,179,184)
-   * and rgb(101,104,108); `--text-muted` here is `#b0b3b8` and `#65686c`, which is the same pair
+   * and rgb(101,104,108); `--text-muted` here was `#b0b3b8` and `#65686c` (light is now `#63666a`, one step darker for AA on the input fill, `darkContrast.test.ts`), the same pair
    * exactly - both were measured from the same reference, years apart, and landed on the same
    * numbers. So an incoming quote is `text-text-muted` at full strength, not a dimmed body colour.
    *
    * THE NAME MOVED OUT OF THE QUOTE AND INTO A CAPTION ROW. The reference does not repeat the
    * author inside the quote; it writes one small muted line above the pair saying who answered
-   * whom - "Leon vous a repondu" - with a reply-arrow glyph, and that line is inset to the BUBBLE'S
+   * whom - "Leon t'a repondu" - with a reply-arrow glyph, and that line is inset to the BUBBLE'S
    * TEXT left edge rather than to the bubble's own edge (measured: arrow at x=165, quote text at
    * x=160, quote bubble at x=129). The wording lives in `replyCaption`: when the sender header is already
    * drawn above (a group's first bubble) the caption drops the replier and names the quoted author
    * ("A repondu a Bob" / "A repondu a son message"); otherwise it stays self-contained.
    *
    * THE QUOTED AUTHOR'S PROFILE LINK IS GONE, deliberately. It was an `<a>` nested inside the
-   * quote's `<button>` - invalid markup, and the reference has no such link either: the whole quote
+   * quote's `<Button variant="bare">` - invalid markup, and the reference has no such link either: the whole quote
    * is one target that jumps to the original message, whose own avatar opens the profile. The
    * affordance survives one hop away and the component no longer needs the author's id at all.
    */
@@ -188,8 +189,8 @@
     shape while nothing separates them - see `stackedQuotePosition`, which puts the reply's matching
     tail on the facing corner.
   -->
-  <button
-    type="button"
+  <Button
+    variant="bare"
     class="{getBubbleShapeClass(
       'start',
       isOwn
@@ -220,5 +221,5 @@
     {:else}
       <span class="text-fade block"><EmojiText text={previewText} /></span>
     {/if}
-  </button>
+  </Button>
 </div>

@@ -25,7 +25,9 @@
     type MinesweeperStanding,
   } from '$lib/minesweeper/api';
   import { currentUserId } from '$lib/stores/user';
+  import { isAbsentUser } from '$lib/utils/users/absentUsers';
   import { m } from '$lib/paraglide/messages';
+  import { declareTrainingIfMissing } from '$lib/minesweeper/declareTraining';
   import { Log } from '$lib/utils/Log';
   import { exactDate, shortDateTime } from '$lib/utils/time';
   import { showConfirm } from '$lib/stores/confirm.svelte';
@@ -216,6 +218,8 @@
   }
 
   onMount(async () => {
+    // A training finished before its medal existed was never declared: declare it now (once, only when missing).
+    void declareTrainingIfMissing();
     // The record, the promos and the overall board are three independent reads: one failing blanks
     // only its own part.
     const [best, list] = await Promise.allSettled([fetchMinesweeperMe(), fetchMinesweeperPromos()]);
@@ -312,7 +316,7 @@
                 ? 'ring-accent/40 ring-2'
                 : ''}"
             >
-              <span class="flex min-w-0 items-center gap-2.5">
+              {#snippet who()}
                 <span class="text-text-muted w-8 shrink-0 font-mono text-sm font-bold">
                   #{entry.rank}
                 </span>
@@ -340,7 +344,21 @@
                     </span>
                   {/if}
                 </span>
-              </span>
+              {/snippet}
+              <!-- THE NAME AREA IS A LINK TO THE PLAYER'S PROFILE (owner, 2026-12-17); the replay and the moderation controls
+                   stay separate buttons beside it, so no button is nested in a link. A deleted account is plain text. -->
+              {#if isAbsentUser(entry.userId)}
+                <span class="flex min-w-0 items-center gap-2.5">{@render who()}</span>
+              {:else}
+                <a
+                  href={resolve('/games/player/[id]', { id: entry.userId })}
+                  class="focus-visible:ring-accent-icon -m-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-md p-1 outline-none focus-visible:ring-2"
+                  aria-label={m.minesweeper_player_open_player({ name: entry.displayName })}
+                  data-testid="games-player-link"
+                >
+                  {@render who()}
+                </a>
+              {/if}
               <span class="flex shrink-0 items-center gap-1">
                 <span class="text-text-main font-mono text-sm font-semibold">
                   {formatDurationMs(entry.durationMs)}

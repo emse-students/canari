@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import { Log } from '$lib/utils/Log';
@@ -633,9 +634,9 @@
               >{m.chat_channel_name_label()}</label
             >
             <div class="flex gap-2">
-              <input
+              <Input
                 id="channel-name"
-                class="bg-cn-surface w-full rounded-xl border border-black/10 px-4 py-3 text-sm font-semibold shadow-inner transition-all outline-none dark:border-white/10"
+                class="w-full"
                 bind:value={channelNameInput}
                 onkeydown={(e) => e.key === 'Enter' && handleRenameChannel()}
                 placeholder={m.chat_channel_name_placeholder()}
@@ -856,7 +857,8 @@
                           />
                         </div>
                         {#if canManage}
-                          <button
+                          <Button
+                            variant="bare"
                             type="button"
                             onclick={() => handleRemoveMemberFromChannel(uid)}
                             disabled={memberRemoving[uid]}
@@ -869,7 +871,7 @@
                             {:else}
                               <Trash2 size={16} strokeWidth={2.25} />
                             {/if}
-                          </button>
+                          </Button>
                         {/if}
                       </li>
                     {/each}

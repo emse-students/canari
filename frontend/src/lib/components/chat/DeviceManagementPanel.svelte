@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import {
     Monitor,
@@ -427,22 +428,24 @@
                 <div class="min-w-0 flex-1 pt-0.5 sm:pt-0">
                   {#if row.device && editingDeviceId === row.device.deviceId}
                     <div class="mb-2 flex items-center gap-2">
-                      <input
+                      <Input
                         type="text"
                         bind:value={editingName}
                         placeholder={m.chat_device_name_placeholder()}
                         maxlength="80"
-                        class="text-text-main placeholder:text-text-muted bg-cn-surface flex-1 rounded-lg border border-black/10 px-3 py-1.5 text-sm focus:outline-none dark:border-white/10"
+                        density="compact"
+                        class="flex-1"
                       />
                       <Button onclick={() => void saveName()}>
                         {m.common_ok_button()}
                       </Button>
-                      <button
+                      <Button
+                        variant="bare"
                         onclick={cancelEditing}
                         class="ui-icon-button text-text-muted rounded-lg transition-all hover:bg-black/5 dark:hover:bg-white/5"
                       >
                         <X size={16} />
-                      </button>
+                      </Button>
                     </div>
                   {:else}
                     <div class="mb-1 flex flex-wrap items-center gap-2">
@@ -480,11 +483,11 @@
                               - {m.chat_device_session_count({ count: row.sessions.length })}</span
                             >{/if}
                         </p>
-                        <p class="text-text-muted/70 mt-0.5 text-xs font-medium">
+                        <p class="text-text-muted mt-0.5 text-xs font-medium">
                           {m.settings_sessions_started({ when: exactDate(latest.createdAt) })}
                         </p>
                       {:else}
-                        <p class="text-text-muted/70 text-xs font-medium">
+                        <p class="text-text-muted text-xs font-medium">
                           {m.chat_device_no_session()}
                         </p>
                       {/if}
@@ -512,19 +515,21 @@
                 -->
                 <div class="flex shrink-0 items-center gap-1.5">
                   {#if row.device}
-                    <button
+                    <Button
+                      variant="bare"
                       onclick={() => row.device && startEditing(row.device.deviceId)}
                       class="ui-icon-button bg-cn-border/50 text-text-muted hover:bg-accent/15 hover:text-accent-text focus-visible:ring-accent-icon rounded-xl focus-visible:ring-2"
                       title={m.chat_rename_device_title()}
                       aria-label={m.chat_rename_device_label()}
                     >
                       <Pen size={18} strokeWidth={2} />
-                    </button>
+                    </Button>
                   {/if}
 
                   <!-- One destructive control per row, and never on the machine we are running on. -->
                   {#if !row.isCurrentDevice}
-                    <button
+                    <Button
+                      variant="bare"
                       onclick={() => void handleRemoveRow(row)}
                       disabled={deleting !== null}
                       class="ui-icon-button bg-cn-border/50 text-text-muted rounded-xl hover:bg-red-500/15 hover:text-red-600 focus-visible:ring-2 focus-visible:ring-red-500 dark:hover:bg-red-500/20 dark:hover:text-red-400"
@@ -536,7 +541,7 @@
                       {:else}
                         <Trash2 size={18} strokeWidth={2} />
                       {/if}
-                    </button>
+                    </Button>
                   {/if}
                 </div>
               </div>
@@ -567,7 +572,7 @@
              without a database round trip, so it keeps working until it expires. Hiding that
              would make the deletion look like it did nothing. -->
         {#if sessionsKnown}
-          <p class="text-text-muted/70 text-xs leading-relaxed">
+          <p class="text-text-muted text-xs leading-relaxed">
             {m.settings_sessions_delay_note()}
           </p>
         {/if}
@@ -576,13 +581,9 @@
   </div>
 
   {#snippet footer()}
-    <button
-      onclick={loadDeviceData}
-      disabled={loading}
-      class="text-text-main focus-visible:ring-text-muted inline-flex items-center justify-center gap-2 rounded-xl bg-black/5 px-5 py-2.5 text-sm font-bold transition-all outline-none hover:bg-black/10 focus-visible:ring-2 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white/10 dark:hover:bg-white/20"
-    >
+    <Button variant="secondary" onclick={loadDeviceData} disabled={loading}>
       <RefreshCw size={16} strokeWidth={2.5} class={loading ? 'animate-spin' : ''} />
       {m.common_refresh_button()}
-    </button>
+    </Button>
   {/snippet}
 </Modal>

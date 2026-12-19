@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { X, RotateCw } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { uploadPercent, type UploadView } from '$lib/utils/chat/uploadProgress.svelte';
@@ -37,8 +38,8 @@
      instead of filling: an indeterminate state must not look like 0 %. -->
 <div class="flex shrink-0 items-center gap-1">
   {#if retryable && onRetry}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       onclick={(e) => {
         e.stopPropagation();
         onRetry();
@@ -48,10 +49,10 @@
       class="ui-icon-button rounded-xl outline-none hover:bg-current/10 focus-visible:ring-2 focus-visible:ring-current"
     >
       <RotateCw size={18} strokeWidth={2.5} />
-    </button>
+    </Button>
   {/if}
-  <button
-    type="button"
+  <Button
+    variant="bare"
     disabled={!onCancel}
     onclick={(e) => {
       e.stopPropagation();
@@ -91,5 +92,5 @@
       />
     </svg>
     <X size={14} strokeWidth={2.75} />
-  </button>
+  </Button>
 </div>

@@ -6,6 +6,7 @@
   import { confirmGuestReceipt, switchGuestReceiptToCash, type GuestReceipt } from '$lib/forms/api';
   import { formSubmitRefusalMessage } from '$lib/forms/answerBounds';
   import { Log } from '$lib/utils/Log';
+  import { provideGuestVoice } from '$lib/forms/guestVoice';
   import { formatAmount } from '$lib/forms/fillAnswers';
   import { pollPaymentReturn, type PaymentReturnOutcome } from '$lib/forms/paymentReturnPoll';
   import { SocialApiError } from '$lib/associations/api';
@@ -32,6 +33,8 @@
    * It shares the member return page's poll (`pollPaymentReturn`) and its verdicts, and words them
    * for a guest: no e-mail is promised, and the organiser is reached with the reference.
    */
+  /** The Button below says "vous" here (owner, 2026-12-18). */
+  provideGuestVoice();
   const formId = $derived(page.params.id ?? '');
   const receipt = $derived(page.url.searchParams.get('receipt'));
 
@@ -66,8 +69,8 @@
     confirmed: () => m.form_guest_receipt_confirmed_desc(),
     pending: () => m.form_guest_receipt_pending_desc(),
     overCapacity: () => m.form_guest_receipt_over_capacity_desc(),
-    declined: () => m.form_success_declined_desc(),
-    ended: () => m.form_success_ended_desc(),
+    declined: () => m.form_guest_success_declined_desc(),
+    ended: () => m.form_guest_success_ended_desc(),
     cash: () => m.form_guest_receipt_cash_desc(),
     error: () => m.form_guest_receipt_not_found_desc(),
   };
@@ -99,7 +102,7 @@
         'GuestReceipt',
         `switch to cash refused status=${err instanceof SocialApiError ? err.status : 'transport'}`
       );
-      switchError = formSubmitRefusalMessage(err, m.form_guest_submit_failed());
+      switchError = formSubmitRefusalMessage(err, m.form_guest_submit_failed(), true);
       // What the server offers NOW: a refusal may be transient (a request still open at Lydia),
       // so the offer is read again rather than hidden for good.
       try {

@@ -1508,7 +1508,7 @@ export function useMessaging() {
    * it. That is what makes the wait end - one store of what is held, never a race with a drain
    * refilling it. A row that could not be stored REJECTS the hold ({@link BufferedRowsNotStoredError})
    * and the checkpoint is refused while it stands; the next checkpoint's hold retries it.
-   * See [chat](docs/wiki/frontend/modules/chat.md#rows-before-ratchet-a-checkpoint-stores-the-buffered-rows-first-2026-11-17).
+   * See [chat](docs/wiki/frontend/modules/chat-rows-before-ratchet.md).
    */
   async function holdRowsForCheckpoint(ctx: MessagingContext): Promise<() => void> {
     checkpointsHoldingRows += 1;

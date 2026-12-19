@@ -109,6 +109,11 @@ export interface AlumniOpenMerge {
   duplicateUuid: string;
   duplicateUsername: string;
   targetUuid: string;
+  /**
+   * The target's Canari account, when it has one: the admin page names the person from it (owner,
+   * 2026-12-06: a merge shows NAMES, not uuids). `null` for a target that never signed in to Canari.
+   */
+  targetUserId: string | null;
   status: 'requested' | 'marked';
   mode: AlumniMergeMode;
   reason: string | null;
@@ -148,6 +153,7 @@ interface OpenRow {
   duplicateUuid: string;
   duplicateUsername: string;
   targetUuid: string;
+  targetUserId: string | null;
   held: AlumniHoldings;
   requestedAt: Date;
   markedAt: Date | null;
@@ -158,7 +164,7 @@ interface OpenRow {
 }
 
 /** The columns {@link OpenRow} is read with. */
-const OPEN_ROW_COLUMNS = `id, "actorId", "duplicateUuid", "duplicateUsername", "targetUuid", held, "requestedAt",
+const OPEN_ROW_COLUMNS = `id, "actorId", "duplicateUuid", "duplicateUsername", "targetUuid", "targetUserId", held, "requestedAt",
        "markedAt", mode, reason, "duplicateSubject", "targetSubject"`;
 
 /** Who closes a merge whose duplicate MiConnect no longer has (D54). */
@@ -639,6 +645,7 @@ export class AlumniMergeService {
         duplicateUuid: row.duplicateUuid,
         duplicateUsername: row.duplicateUsername,
         targetUuid: row.targetUuid,
+        targetUserId: row.targetUserId,
         status: row.markedAt ? 'marked' : 'requested',
         mode: row.mode,
         reason: row.reason,

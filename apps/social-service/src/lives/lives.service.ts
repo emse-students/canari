@@ -65,6 +65,7 @@ import {
 import { LiveSeatRefused, LiveSeats } from './live-seats';
 import { LIVE_SEGMENT_STORE, type LiveSegmentStore } from './live-segment-store';
 import { LiveAnnouncer, type ClaimedLive } from './live-announcer';
+import { signalLiveListChanged } from './live-list-signal';
 import {
   consequenceOf,
   lockStanding,
@@ -88,6 +89,8 @@ import {
 } from './live-key-at-rest';
 import { closePosterKeyOutage, posterAgeMsSql, servedPoster } from './live-poster-key';
 import { readLiveReplaysMode } from './live-replays-mode';
+import { replayDurationMs } from './live-replay-duration';
+import { livePollAfterMs } from './live-poll-interval';
 import { readPostOpenVerdict } from '../posts/post-openable';
 import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 import { invalidatePostListCache } from '../posts/post-list-cache';
@@ -213,6 +216,12 @@ export interface LiveManifest {
   lastSegmentAt: Date | null;
   serverNow: Date;
   segments: LiveManifestSegment[];
+  /**
+   * How long the client waits before its next poll, in ms ({@link livePollAfterMs}): told by the
+   * server so the interval follows the audience. A client that does not know the field polls at its
+   * own default (1 s).
+   */
+  pollAfterMs: number;
   /**
    * HOW MANY ACCOUNTS WATCH THIS LIVE - the seats it holds on the host's cap, the caller's own
    * included, the broadcaster never (it takes none). A COUNT ONLY: no response of this API names a
@@ -898,6 +907,7 @@ export class LivesService implements OnModuleDestroy {
       lastSegmentAt: row.lastSegmentAt,
       serverNow: row.serverNow,
       segments,
+      pollAfterMs: livePollAfterMs(viewers),
       viewers,
       chatWithheld: row.chatWithheld,
     };
@@ -1116,6 +1126,9 @@ export class LivesService implements OnModuleDestroy {
     // commit, NOT AWAITED - segment 0's answer and this ingest's slot do not wait for the audience
     // query and the fan-out. Once per live still holds: the claim is the commit, not this call.
     if (outcome.claimed) this.announceInBackground(liveId, outcome.claimed);
+    // THE FEED CARD IS TOLD, NOT POLLING: the first stored segment puts the live on every list that may
+    // carry it, whether or not its push was claimed (an association's slot may be taken).
+    if (index === 0) this.signalListInBackground(liveId);
     this.trimInBackground(liveId);
     return outcome.result;
   }
@@ -1518,6 +1531,14 @@ export class LivesService implements OnModuleDestroy {
       .catch((e: unknown) => {
         this.logger.error(`[LIVE_ANNOUNCE] ${liveId} announce threw: ${causeOf(e)}`);
       })
+      .finally(() => this.announcements.delete(pending));
+    this.announcements.add(pending);
+  }
+
+  /** Tells the accounts whose list now carries the live, tracked like an announcement; never throws. */
+  private signalListInBackground(liveId: string): void {
+    const pending = signalLiveListChanged(this.db, this.redis, liveId)
+      .then(() => undefined)
       .finally(() => this.announcements.delete(pending));
     this.announcements.add(pending);
   }
@@ -2887,7 +2908,7 @@ export class LivesService implements OnModuleDestroy {
    *
    * The post: the broadcaster as author, the live's association, its title as the text, `publishedAt`
    * = the end, `expiresAt` = the end + `retention_live_replay_days` days (the admin setting in force
-   * now, the database clock, written once), `durationMs` from the first to the last kept segment, never "Entre étudiants" (D8),
+   * now, the database clock, written once), `durationMs` from the kept segments ({@link replayDurationMs}), never "Entre étudiants" (D8),
    * no member repost, and `feedNotifiedAt` set so the announcement sweep never pushes it (no push,
    * lead decision). The arrival keys are forgotten after the commit, as at a purge.
    */
@@ -2904,13 +2925,15 @@ export class LivesService implements OnModuleDestroy {
           cut: boolean;
           longEnough: boolean;
           spanMs: string | null;
+          segments: string;
         }[] = await tx.query(
           `SELECT l."broadcasterId", l."associationId", l.title, l."endedAt", l."keepsReplay",
                   l."replayPostedAt" IS NOT NULL AS posted,
                   EXISTS (SELECT 1 FROM live_cuts c WHERE c."liveId" = l.id) AS cut,
                   ${replayLongEnoughSql('$2', 'l')} AS "longEnough",
                   (SELECT (EXTRACT(EPOCH FROM (max(s."createdAt") - min(s."createdAt"))) * 1000)::bigint
-                     FROM live_segments s WHERE s."liveId" = l.id) AS "spanMs"
+                     FROM live_segments s WHERE s."liveId" = l.id) AS "spanMs",
+                  (SELECT count(*) FROM live_segments s WHERE s."liveId" = l.id) AS segments
              FROM lives l WHERE l.id = $1 FOR UPDATE OF l`,
           [liveId, LIVE_REPLAY_MIN_MS]
         );
@@ -2924,7 +2947,10 @@ export class LivesService implements OnModuleDestroy {
           );
           return 'ineligible';
         }
-        const spanMs = Math.min(Number(live.spanMs), 2_147_483_647);
+        const spanMs = Math.min(
+          replayDurationMs(Number(live.spanMs), Number(live.segments)),
+          2_147_483_647
+        );
         // The replay's lifetime IN FORCE NOW, read in this transaction and stamped once (owner,
         // 2026-11-14): a duration an admin changes later never moves a replay already published.
         const { liveReplayDays } = await readRetentionDays(tx, this.logger);

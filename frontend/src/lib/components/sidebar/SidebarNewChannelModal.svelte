@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import Modal from '../shared/Modal.svelte';
   import { tick } from 'svelte';
   import { Globe, Lock } from '@lucide/svelte';
@@ -30,7 +32,7 @@
     onVisibilityChange,
     onSubmitChannel,
   }: Props = $props();
-  let channelInput: HTMLInputElement | undefined;
+  let channelInput = $state<HTMLInputElement | null>(null);
 
   $effect(() => {
     if (!open) return;
@@ -44,14 +46,14 @@
       <label for="new-channel-name" class="text-text-main mb-1 block text-sm font-medium"
         >{m.chat_modal_channel_name_label()}</label
       >
-      <input
-        bind:this={channelInput}
+      <Input
+        bind:el={channelInput}
         id="new-channel-name"
         type="text"
         value={channelName}
         oninput={(e) => onChannelNameChange((e.target as HTMLInputElement).value)}
         placeholder={m.chat_modal_channel_name_placeholder()}
-        class="bg-cn-surface w-full rounded-xl border border-white/60 px-4 py-2.5 text-sm outline-none dark:border-white/10"
+        class="w-full"
         onkeydown={(e) => e.key === 'Enter' && onSubmitChannel()}
       />
     </div>
@@ -62,7 +64,8 @@
         >{m.chat_channel_visibility_label()}</span
       >
       <div class="flex gap-2">
-        <button
+        <Button
+          variant="bare"
           type="button"
           onclick={() => onVisibilityChange('public')}
           class="flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all {visibility ===
@@ -72,8 +75,9 @@
         >
           <Globe size={16} />
           {m.chat_channel_visibility_public()}
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="bare"
           type="button"
           onclick={() => onVisibilityChange('private')}
           class="flex flex-1 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-all {visibility ===
@@ -83,7 +87,7 @@
         >
           <Lock size={16} />
           {m.chat_channel_visibility_private()}
-        </button>
+        </Button>
       </div>
       <p class="text-text-muted mt-1.5 text-xs">
         {visibility === 'public'
@@ -92,12 +96,13 @@
       </p>
     </div>
 
-    <button
+    <Button
+      variant="bare"
       onclick={onSubmitChannel}
       disabled={!channelName.trim()}
       class="text-on-accent bg-accent hover:bg-accent-hover w-full rounded-xl py-2.5 font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50"
     >
       {m.chat_modal_create_channel_button()}
-    </button>
+    </Button>
   </div>
 </Modal>

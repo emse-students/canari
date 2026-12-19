@@ -40,6 +40,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 vi.mock('$lib/utils/associationLogoCache', () => ({
   resolveAssociationLogoDisplayUrl: (url: string) => Promise.resolve(url),
   releaseAssociationLogoDisplayUrl: () => {},
+  isAssociationLogoHeld: () => false,
 }));
 // The second logo's URL is spelled in ONE place. A mark only that derivation produces is how the
 // rendered card proves it went through it, rather than through a second spelling of the same path.
@@ -57,6 +58,10 @@ import type { Association } from '$lib/associations/api';
 import { m } from '$lib/paraglide/messages';
 
 const mounted: (() => void)[] = [];
+
+// The logo is asked for when its tile comes near the screen (`nearViewport`); with no observer in
+// the environment it answers "near" at once, which is what these cases ask about: WHICH logo.
+vi.stubGlobal('IntersectionObserver', undefined);
 
 afterEach(() => {
   while (mounted.length) mounted.pop()!();

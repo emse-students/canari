@@ -7,10 +7,10 @@ Recorded so no question answered here is asked again. Taken by the owner in pers
    cette lecture faite et validée."* It was the one step left of the lives phone-reading entry after
    three `1.7.0` sittings (WebDriverAgent cannot rotate the device and no hand was at the bench); that
    entry is deleted, and no reading of the step exists
-   ([readings](../device-verification.md#the-phone-readings-of-2026-11-18-170-alpha11-a-new-groups-invitation-with-the-creators-web-seat-online-and-reactions-in-the-background),
+   ([readings](../device-verification.md),
    [live-production G9](../frontend/modules/live-production.md#2-the-gates-each-with-its-evidence)). The
    moderation screens and the three broadcaster pushes, owed in their own entry, were read on both phones by
-   sitting S6 and that entry is deleted ([readings](../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)).
+   sitting S6 and that entry is deleted ([readings](../device-verification.md)).
 2. **A reading that needs a human hand on the phone** (rotating it, lighting a scene, a physical button)
    **and is not a regression is deferred by the lead alone to the next version's alpha**, written in
    [device-verification](../device-verification.md) and the [plan](../plan.md) (its entry's `target:`
@@ -27,7 +27,7 @@ The release-authority bullet of `CLAUDE.md` carries 1, 2 and 4 in one sentence p
 ### The morning
 
 Taken by the owner in person, about 09:10 and later that morning, relayed to the sitting S7
-([readings](../device-verification.md#the-web-and-phone-readings-of-2026-11-18-s7-170-alpha12-the-last-sitting-before-the-stable)).
+([readings](../device-verification.md)).
 
 5. **Test accounts: the lead creates and manages as many MiConnect LOCAL test accounts as it needs**,
    on the condition that none is ever signed in on production (*"Le tout est de ne pas les connecter

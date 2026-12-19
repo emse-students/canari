@@ -4,6 +4,7 @@
 mod app_group;
 #[cfg(any(target_os = "ios", test))]
 mod backup_exclusion;
+mod bound_key;
 mod commands;
 mod concurrency;
 mod happy_eyeballs;
@@ -109,6 +110,12 @@ use crate::commands::storage::{
     get_native_flags, load_mls_state, mls_foreground_heartbeat, mls_state_absent, mls_state_owner,
     mls_state_size, pause_mls_foreground, recharger_mls_au_resume, remove_native_flag,
     save_mls_state, set_native_flag,
+};
+use crate::commands::vss::{
+    vss_referent_card, vss_referent_chain, vss_referent_chain_write, vss_referent_dossier,
+    vss_referent_dossier_write, vss_referent_expect, vss_referent_forget, vss_referent_genesis,
+    vss_referent_identity, vss_referent_lock, vss_referent_notes, vss_referent_notes_write,
+    vss_referent_read_card, vss_referent_unlock,
 };
 
 // ─── JNI functions (Android background push) ──────────────────────────────
@@ -2149,6 +2156,20 @@ pub fn run() {
             forget_group_names,
             store_seen_posts,
             forget_seen_posts,
+            vss_referent_unlock,
+            vss_referent_lock,
+            vss_referent_card,
+            vss_referent_read_card,
+            vss_referent_expect,
+            vss_referent_genesis,
+            vss_referent_chain,
+            vss_referent_chain_write,
+            vss_referent_dossier,
+            vss_referent_dossier_write,
+            vss_referent_identity,
+            vss_referent_notes,
+            vss_referent_notes_write,
+            vss_referent_forget,
             // A BENCH build only - see `commands::bench`. Absent, not refusing, everywhere else.
             #[cfg(feature = "bench-observables")]
             bench_native_store

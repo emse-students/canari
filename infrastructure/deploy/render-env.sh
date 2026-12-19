@@ -215,10 +215,12 @@ compute_garage_admin_host_port() {
   if [ "$ENVIRONMENT" = "dev" ]; then printf '19101'; else printf '19011'; fi
 }
 
-# The Lydia reconciliation sweep (docs/wiki/lydia-api.md section 7): ON on dev, OFF on production
-# until the amount format Lydia signs in a request/state answer is measured on a sandbox Business.
+# The Lydia reconciliation sweep (docs/wiki/lydia-api.md section 7): ON on both estates (dev since
+# 2026-10-27, production since the measurement of 2026-12-17 on real requests: the signed amount
+# format is right by request_uuid). The off path: revert this function in a commit. A LOCAL stack
+# restored from a production dump keeps it blank (env-from-prod.sh), so it never asks the real Lydia.
 compute_lydia_reconcile_enabled() {
-  if [ "$ENVIRONMENT" = "dev" ]; then printf 'true'; else printf 'false'; fi
+  printf 'true'
 }
 
 # The mail relay's switch (chat-gateway, docs/wiki/mail-client.md D12): ON on both estates (dev
@@ -241,6 +243,7 @@ min_length() {
   # report with 503 LIVE_REPORT_SIGNING_UNAVAILABLE.
   LIVE_REPORT_SIGNING_KEY) printf '32' ;;
   LYDIA_KEY_ENCRYPTION_SECRET) printf '32' ;;
+  TIMETABLE_KEY_ENCRYPTION_SECRET) printf '32' ;;
   # Seals each live's key at rest (migration 110); shorter, social-service refuses every live start
   # with 503 LIVE_KEY_SEALING_UNAVAILABLE.
   LIVE_KEY_ENCRYPTION_SECRET) printf '32' ;;

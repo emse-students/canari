@@ -34,7 +34,12 @@ vi.mock('./avatarMirror', () => ({ mirrorAvatarToNative: vi.fn(async () => {}) }
 // "Nobody could say" unless a test states otherwise: the avatar is then requested, as before the
 // presence answer existed - which is what every test below the presence one measures.
 const presence = vi.fn<(userId: string) => Promise<boolean | null>>(async () => null);
-vi.mock('./avatarPresence', () => ({ avatarPhotoPresence: (id: string) => presence(id) }));
+vi.mock('./avatarPresence', () => ({
+  avatarPhotoPresence: (id: string) => presence(id),
+  // The version is covered by avatarVersioning.test.ts against the real presence module.
+  knownAvatarVersion: () => undefined,
+  forgetAvatarVersion: () => {},
+}));
 
 /** A fresh user per test: the module holds live blobs keyed by user, so tests must not share one. */
 let userCounter = 0;

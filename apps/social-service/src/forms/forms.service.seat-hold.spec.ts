@@ -2642,10 +2642,11 @@ describe('FormsService - the seat a pending payment holds', () => {
       expect(rows[0].paymentRequestId).toBe('1001');
     });
 
-    // THE OWN-SEAT FACT IS DECIDED ONCE: the hold lapses while Lydia is being called, and another
-    // answer takes the freed place. The retry still goes through (its seat was its own when the
-    // decision was taken); it is never "own seat" before the cancel and FORM_FULL after it.
-    it('does not refuse FORM_FULL after the settle when the hold lapsed during it', async () => {
+    // THE OWN-SEAT FACT IS READ AGAIN UNDER THE LOCK (review of #5002): the hold lapses while Lydia is
+    // being called and another answer takes the freed place. The row re-enters the count like any
+    // released one, so it is refused FORM_FULL - going through would oversell the form. (The payer's
+    // request is already cancelled: nothing was charged, the answer can be retried.)
+    it('refuses FORM_FULL after the settle when the hold lapsed during it and the place was taken', async () => {
       const { service, rows, core } = lydia(
         [released({ paymentStatus: 'pending', paymentRequestedAt: ago(60_000) })],
         { maxSubmissions: 1 }
@@ -2663,8 +2664,10 @@ describe('FormsService - the seat a pending payment holds', () => {
           })
         );
       };
-      await expect(resume(service)).resolves.toMatchObject({ submissionId: 'ans' });
-      expect(core.calls.map((c) => c.route)).toEqual(['cancel-request', 'create-checkout-session']);
+      await expect(resume(service)).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'FORM_FULL' }),
+      });
+      expect(core.calls.map((c) => c.route)).toEqual(['cancel-request']);
     });
 
     // Two taps at once on an open request: both settle it, ONE new request is issued.

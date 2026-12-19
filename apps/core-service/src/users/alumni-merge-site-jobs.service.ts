@@ -101,6 +101,8 @@ export interface AlumniClosedMerge {
   id: string;
   duplicateUsername: string;
   targetUuid: string;
+  /** The target's Canari account, `null` when it never signed in to Canari (the page names it from this). */
+  targetUserId: string | null;
   mode: AlumniMergeMode;
   reason: string | null;
   completedAt: string;
@@ -286,7 +288,7 @@ export class AlumniMergeSiteJobsService implements OnModuleInit, OnModuleDestroy
    */
   async closedMerges(limit?: number): Promise<AlumniClosedMerge[]> {
     const rows = (await this.dataSource.query(
-      `SELECT id, "duplicateUsername", "targetUuid", mode, reason, "completedAt", "completedBy"
+      `SELECT id, "duplicateUsername", "targetUuid", "targetUserId", mode, reason, "completedAt", "completedBy"
          FROM alumni_merges
         WHERE "completedAt" IS NOT NULL AND "cancelledAt" IS NULL
         ORDER BY "completedAt" DESC${limit === undefined ? '' : ' LIMIT $1'}`,
@@ -297,6 +299,7 @@ export class AlumniMergeSiteJobsService implements OnModuleInit, OnModuleDestroy
       id: r.id,
       duplicateUsername: r.duplicateUsername,
       targetUuid: r.targetUuid,
+      targetUserId: r.targetUserId ?? null,
       mode: r.mode,
       reason: r.reason,
       completedAt: new Date(r.completedAt).toISOString(),

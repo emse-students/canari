@@ -1,12 +1,10 @@
-version: 1.11.1
+version: 1.12.0
 Nouveau :
-- Des succès à débloquer au démineur
-- Vos mails en cours d'écriture s'enregistrent seuls
-- Choisir où enregistrer un fichier reçu
-- Les pièces jointes d'un mail s'ouvrent dans l'app
-- Une affiche du mois pour plusieurs espaces
+- Le Calendrier : ton emploi du temps de l'école, depuis ton lien ICS (à activer)
+- Des fonds décorés sur toutes les pages
+- La page joueur du démineur, avec tes succès sur ton profil
+- Le succès « You'll be back »
 Corrigé :
-- Un brouillon se rouvre avec ses destinataires
-- Les pièces jointes de plus de 1 Mo partent
-- Votre réponse apparaît dans le fil du mail
-- Toutes les photos d'un envoi avec légende se voient
+- Les notifications voyagent sans texte lisible, sur tous les téléphones
+- Une notification reçue app ouverte pendant une coupure réseau n'est plus perdue
+- Une partie de démineur en pause n'est plus refusée

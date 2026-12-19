@@ -11,7 +11,7 @@ import {
 import { Live } from './live.entity';
 
 /**
- * One message of a live's chat (WP-L6, migration 098; docs/wiki/services/lives.md "Live chat").
+ * One message of a live's chat (WP-L6, migration 098; docs/wiki/services/lives-chat.md "How it works today").
  *
  * `sealed` is CIPHERTEXT under the live key (C12) - the server never reads a message. A hidden
  * message has it ERASED (`sealed = NULL`, `hiddenAt` set: the CHECK ties the two) and a NEW `seq`,

@@ -1,4 +1,18 @@
-import { getAssociation, getAssociationBySlug, associationLogoSrc } from '$lib/associations/api';
+import {
+  getAssociation,
+  getAssociationBySlug,
+  getCalendarEventById,
+  associationLogoSrc,
+} from '$lib/associations/api';
+import { getSpace } from '$lib/bookings/api';
+import { listOpenLives } from '$lib/live/api';
+import {
+  fetchMinesweeperProfile,
+  fetchMinesweeperReplay,
+  formatDurationMs,
+} from '$lib/minesweeper/api';
+import { intlLocale } from '$lib/utils/intlLocale';
+import { type LinkIconKey } from '$lib/utils/canariLinkRoutes';
 import {
   FormNotFoundError,
   getForm,
@@ -27,8 +41,14 @@ import {
   postAuthorDisplayName,
   postPreviewTitle,
   type CanariLinkPreview,
+  type CanariLinkTarget,
 } from '$lib/utils/canariLinkPreviewFormat';
-import { getUserDisplayNameSync, resolveUserDisplayName } from '$lib/utils/users/displayName';
+import {
+  formatProfileDisplayName,
+  getUserDisplayNameSync,
+  resolveUserDisplayName,
+} from '$lib/utils/users/displayName';
+import { fetchUserProfile, UserProfileFetchError } from '$lib/stores/user';
 
 export type { CanariLinkPreview, CanariLinkTarget } from '$lib/utils/canariLinkPreviewFormat';
 export {
@@ -202,13 +222,207 @@ async function fetchGroupInvitePreview(token: string, href: string): Promise<Can
 }
 
 /**
- * Loads title, subtitle, and optional image for a Canari in-app URL.
- * Results are cached per href string.
+ * The card of an entity the reader cannot read - or that does not exist, the two being one answer.
+ * It names the PAGE (its section and its icon), never the entity, so a refused id and an unknown id
+ * draw the same card and the card says nothing a stranger could not already read from the address.
  */
-export async function fetchCanariLinkPreview(href: string): Promise<CanariLinkPreview | null> {
-  const cached = previewCache.get(href);
-  if (cached) return cached;
+function pageCard(label: string, icon: LinkIconKey): CanariLinkPreview {
+  return {
+    kind: 'route',
+    categoryLabel: CANARI_BADGE_LABEL,
+    title: label,
+    subtitle: m.link_preview_unavailable(),
+    icon,
+  };
+}
 
+/** Thrown by a reader that found nothing the viewer may see: the same answer as a server refusal. */
+class UnreadableTargetError extends Error {}
+
+/** The one-line date of an event card, in the reader's language. */
+function eventWhen(startsAt: string): string {
+  return new Date(startsAt).toLocaleString(intlLocale(), {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+async function fetchEventPreview(eventId: string): Promise<CanariLinkPreview> {
+  const ev = await getCalendarEventById(eventId);
+  // A neutral event reaches a reader with no association name (the server masks it): none is shown.
+  const subtitle = [eventWhen(ev.startsAt), ev.associationName?.trim()].filter(Boolean).join(' · ');
+  return {
+    kind: 'event',
+    categoryLabel: m.link_label_event(),
+    title: ev.title,
+    subtitle,
+    icon: 'calendar',
+    imageUrl: associationLogoSrc(ev.associationLogoUrl),
+  };
+}
+
+/** Whether a profile carries a name the viewer may be shown (the unknown-user label is not one). */
+function profileNamed(profile: {
+  firstName?: string | null;
+  lastName?: string | null;
+  displayName?: string | null;
+}): boolean {
+  return Boolean(
+    profile.firstName?.trim() || profile.lastName?.trim() || profile.displayName?.trim()
+  );
+}
+
+/** A player's minesweeper page: their name (read with the viewer's rights) and their photo. */
+async function fetchGamePlayerPreview(userId: string): Promise<CanariLinkPreview> {
+  // Read through the typed profile read, NOT the name resolver: that one turns a transport failure
+  // into null, and a bad network would then pass for "this player is unreadable" and be cached.
+  let name: string;
+  try {
+    const profile = await fetchUserProfile(userId);
+    name = profileNamed(profile) ? formatProfileDisplayName(profile) : '';
+  } catch (err) {
+    // An answer (absent, deleted, refused) is the page card; anything else is not an answer and
+    // reaches the caller as it is, so it is retried at the next near-view instead of cached.
+    if (err instanceof UserProfileFetchError && err.status >= 400 && err.status < 500) {
+      Log.d('LINK_PREVIEW', `player ${userId}: profile answered ${err.status}`);
+      throw new UnreadableTargetError('player not readable');
+    }
+    Log.d('LINK_PREVIEW', `player ${userId}: profile not reached: ${String(err)}`);
+    throw err;
+  }
+  // A profile that carries no name is the same answer as a refused one: never "unknown user".
+  if (!name) throw new UnreadableTargetError('player carries no name');
+  return {
+    kind: 'game',
+    categoryLabel: m.minesweeper_title(),
+    title: name,
+    subtitle: m.minesweeper_ach_profile_title(),
+    icon: 'gamepad',
+    imageUrl: avatarUrl(userId),
+  };
+}
+
+/** One game (a replay or its rhythm profile): both are a global admin's read, a member gets the page card. */
+async function fetchGameScorePreview(
+  scoreId: string,
+  view: 'replay' | 'profile'
+): Promise<CanariLinkPreview> {
+  const game =
+    view === 'replay'
+      ? await fetchMinesweeperReplay(scoreId)
+      : await fetchMinesweeperProfile(scoreId);
+  return {
+    kind: 'game',
+    categoryLabel: m.minesweeper_title(),
+    title: game.displayName,
+    subtitle: `${view === 'replay' ? m.minesweeper_replay_open() : m.minesweeper_profile_open()} · ${formatDurationMs(game.durationMs)}`,
+    icon: 'gamepad',
+    imageUrl: avatarUrl(game.userId),
+  };
+}
+
+/**
+ * ONE read of the open lives, shared by every live card of the moment (the list is the cheapest
+ * read that names a live and, unlike opening one, takes no seat on its viewer cap).
+ */
+let openLivesRead: Promise<Awaited<ReturnType<typeof listOpenLives>>> | null = null;
+function readOpenLives() {
+  openLivesRead ??= listOpenLives().finally(() => {
+    openLivesRead = null;
+  });
+  return openLivesRead;
+}
+
+async function fetchLivePreview(liveId: string): Promise<CanariLinkPreview> {
+  const live = (await readOpenLives()).find((item) => item.id === liveId);
+  // Ended, removed or never seen by this viewer: the list names none of them, one answer.
+  if (!live) throw new UnreadableTargetError('live not in the open lives');
+  let by: string | null = null;
+  let imageUrl: string | null = avatarUrl(live.broadcasterId);
+  if (live.associationId) {
+    try {
+      const asso = await getAssociation(live.associationId);
+      by = asso.name;
+      imageUrl = associationLogoSrc(asso.logoUrl) ?? imageUrl;
+    } catch (err) {
+      Log.d('LINK_PREVIEW', `live ${liveId}: association not read: ${String(err)}`);
+    }
+  }
+  by ??= await resolveUserDisplayName(live.broadcasterId).catch((err: unknown) => {
+    // The broadcaster's name is garnish: the card is complete without it.
+    Log.d('LINK_PREVIEW', `live ${liveId}: broadcaster name not read: ${String(err)}`);
+    return null;
+  });
+  return {
+    kind: 'live',
+    categoryLabel: m.live_card_badge(),
+    title: live.title?.trim() || m.live_card_title(),
+    subtitle: by ?? undefined,
+    icon: 'radio',
+    imageUrl,
+  };
+}
+
+async function fetchBookingSpacePreview(spaceId: string): Promise<CanariLinkPreview> {
+  const space = await getSpace(spaceId);
+  let imageUrl: string | null = null;
+  if (space.associationId) {
+    try {
+      imageUrl = associationLogoSrc((await getAssociation(space.associationId)).logoUrl);
+    } catch (err) {
+      Log.d('LINK_PREVIEW', `space ${spaceId}: association logo not read: ${String(err)}`);
+    }
+  }
+  return {
+    kind: 'space',
+    categoryLabel: m.link_label_bookings(),
+    title: space.name,
+    subtitle: space.description?.trim()
+      ? truncateForMeta(markdownToPlainText(space.description), 90)
+      : m.link_label_booking_space(),
+    icon: 'calendar-clock',
+    imageUrl,
+  };
+}
+
+/** The page card each entity kind falls to when it cannot be read: its section, never its name. */
+function unreadableCardOf(target: CanariLinkTarget): CanariLinkPreview | null {
+  switch (target.kind) {
+    case 'game-player':
+    case 'game-score':
+      return pageCard(m.minesweeper_title(), 'gamepad');
+    case 'calendar-event':
+      return pageCard(m.link_label_calendar(), 'calendar');
+    case 'live':
+      return pageCard(m.link_label_lives(), 'radio');
+    case 'booking-space':
+      return pageCard(m.link_label_bookings(), 'calendar-clock');
+    default:
+      return null;
+  }
+}
+
+/** Reads in flight, by href: a card drawn twice (a message and its reply, a feed and a chat) asks once. */
+const previewReads = new Map<string, Promise<CanariLinkPreview | null>>();
+
+/**
+ * Loads title, subtitle, and optional image for a Canari in-app URL.
+ * Results are cached per href string, and a read already on its way is joined, not repeated.
+ */
+export function fetchCanariLinkPreview(href: string): Promise<CanariLinkPreview | null> {
+  const cached = previewCache.get(href);
+  if (cached) return Promise.resolve(cached);
+  const running = previewReads.get(href);
+  if (running) return running;
+  const read = readCanariLinkPreview(href).finally(() => previewReads.delete(href));
+  previewReads.set(href, read);
+  return read;
+}
+
+async function readCanariLinkPreview(href: string): Promise<CanariLinkPreview | null> {
   const target = parseCanariLinkTarget(href);
   if (!target) return null;
 
@@ -234,6 +448,21 @@ export async function fetchCanariLinkPreview(href: string): Promise<CanariLinkPr
       case 'group-invite':
         preview = await fetchGroupInvitePreview(target.token, href);
         break;
+      case 'game-player':
+        preview = await fetchGamePlayerPreview(target.userId);
+        break;
+      case 'game-score':
+        preview = await fetchGameScorePreview(target.scoreId, target.view);
+        break;
+      case 'calendar-event':
+        preview = await fetchEventPreview(target.eventId);
+        break;
+      case 'live':
+        preview = await fetchLivePreview(target.liveId);
+        break;
+      case 'booking-space':
+        preview = await fetchBookingSpacePreview(target.spaceId);
+        break;
       case 'route':
         // A plain route has no entity behind it, so the badge falls back to the brand -
         // the in-app equivalent of the host chip an external card shows - and the label
@@ -243,6 +472,7 @@ export async function fetchCanariLinkPreview(href: string): Promise<CanariLinkPr
           categoryLabel: CANARI_BADGE_LABEL,
           title: target.label,
           subtitle: m.link_preview_open_in_canari(),
+          icon: target.icon,
         };
         break;
     }
@@ -251,12 +481,12 @@ export async function fetchCanariLinkPreview(href: string): Promise<CanariLinkPr
     // A 403/404 is the server's ANSWER (restricted, deleted): the generic card is correct and kept.
     // A transport failure is not an answer: the same generic card, but not remembered, so the next
     // card for this link asks again.
-    const answered = isUnreadableAnswer(err);
+    const answered = err instanceof UnreadableTargetError || isUnreadableAnswer(err);
     Log.d(
       'LINK_PREVIEW',
       `${target.kind} ${pathWithoutFragment(href)}: ${answered ? 'unreadable by this viewer' : 'not reached'}: ${String(err)}`
     );
-    const fallback: CanariLinkPreview = {
+    const fallback: CanariLinkPreview = unreadableCardOf(target) ?? {
       kind: 'route',
       categoryLabel: CANARI_BADGE_LABEL,
       // The reader cannot see the target (or it did not answer): no name, no kind of thing.

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
@@ -54,6 +55,7 @@
   import { copyText } from '$lib/utils/clipboard';
   import Picker from '../ui/Picker.svelte';
   import type { PickerOption } from '../ui/picker';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   interface ChannelItem {
     id: string;
@@ -830,9 +832,9 @@
               <label class="text-text-muted text-xs font-bold" for="server-name"
                 >{m.chat_community_name_label()}</label
               >
-              <input
+              <Input
                 id="server-name"
-                class="bg-cn-surface text-text-main border-cn-border w-full rounded-xl border px-4 py-2.5 outline-none read-only:cursor-not-allowed read-only:opacity-60"
+                class="w-full"
                 value={selectedWorkspace ? selectedWorkspace.name : ''}
                 readonly={!canManage}
               />
@@ -972,7 +974,7 @@
             {:else if membersError}
               <div class="text-red-err p-6 text-center">{membersError}</div>
             {:else if communityMembers.length === 0}
-              <div class="text-text-muted p-6 text-center">{m.chat_community_no_members()}</div>
+              <EmptyState layout="inline" titleLevel="p" title={m.chat_community_no_members()} />
             {:else}
               <div class="divide-cn-border/70 divide-y">
                 {#each orderedMembers as member (member.userId)}
@@ -1012,7 +1014,8 @@
                           settles later, or when a member leaves or another admin removes one. The
                           GUARANTEE is the dialog, which names the member the tapped row carried.
                         -->
-                        <button
+                        <Button
+                          variant="bare"
                           type="button"
                           data-remove-member={member.userId}
                           onclick={() => handleRemoveMember(member.userId)}
@@ -1031,7 +1034,7 @@
                           {:else}
                             <Trash2 size={16} strokeWidth={2.25} />
                           {/if}
-                        </button>
+                        </Button>
                       </div>
                     {:else}
                       <span
@@ -1086,12 +1089,7 @@
 
               {#if shareLink}
                 <div class="flex items-center gap-2">
-                  <input
-                    type="text"
-                    readonly
-                    value={shareLink}
-                    class="border-cn-border bg-cn-surface text-text-main min-w-0 flex-1 rounded-xl border px-3 py-2 text-sm"
-                  />
+                  <Input type="text" readonly value={shareLink} class="min-w-0 flex-1" />
                   <Button
                     variant="secondary"
                     size="compact"
@@ -1138,21 +1136,23 @@
 
       <!-- THE ONE COPY. It used to be two, one per layout; there is one layout now. -->
       <div class="border-cn-border/40 mt-8 space-y-2 border-t pt-4">
-        <button
+        <Button
+          variant="bare"
           class="text-red-err bg-red-err/10 hover:bg-red-err/20 flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors"
           onclick={leaveCommunity}
         >
           <LogOut size={18} />
           {m.chat_community_leave_button()}
-        </button>
+        </Button>
         {#if canManage}
-          <button
+          <Button
+            variant="bare"
             class="text-red-err bg-red-err/10 hover:bg-red-err/20 flex w-full items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors"
             onclick={deleteCommunity}
           >
             <Trash2 size={18} />
             {m.chat_community_delete_button()}
-          </button>
+          </Button>
         {/if}
       </div>
     </div>

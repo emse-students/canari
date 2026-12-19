@@ -63,7 +63,7 @@ export function mentionTokenInTextRegex(): RegExp {
  * row writes this token, drawn as a chip reading "@tous" / "@everyone"; the word typed by hand is
  * text. The id is no account id (those are 64 hex), so it can never name a member. The SAME token
  * is read by Android's `NotificationLevelGate` and the iOS extension and push handler, pinned for
- * all three by `libs/contracts/mention-decision.cases.json`. See docs/wiki/services/chat-delivery.md,
+ * all three by `libs/contracts/mention-decision.cases.json`. See docs/wiki/services/chat-delivery-notification-preferences.md,
  * "@tous".
  */
 export const MENTION_EVERYONE_ID = 'everyone';

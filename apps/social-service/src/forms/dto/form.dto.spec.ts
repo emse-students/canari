@@ -29,6 +29,29 @@ const buildItemWithOption = (priceModifier: number): FormItemDto =>
     options: [{ label: 'A', priceModifier }],
   });
 
+/** One option carrying a quota (G-QUOTA), to drive the nested validation. */
+const buildItemWithQuota = (quota: unknown): FormItemDto =>
+  plainToInstance(FormItemDto, {
+    label: 'Q',
+    required: false,
+    type: 'single_choice',
+    options: [{ label: 'A', priceModifier: 0, quota }],
+  });
+
+describe('FormOptionDto.quota', () => {
+  it('accepts a whole number of places, or none', () => {
+    expect(failedProps(buildItemWithQuota(1))).toEqual([]);
+    expect(failedProps(buildItemWithQuota(100000))).toEqual([]);
+    expect(failedProps(buildItemWithQuota(undefined))).toEqual([]);
+  });
+
+  it('rejects zero, a negative, a fraction, a text and a number past the maximum', () => {
+    for (const bad of [0, -2, 2.5, '5', 100001]) {
+      expect(failedProps(buildItemWithQuota(bad))).toEqual(['options']);
+    }
+  });
+});
+
 describe('FormItemDto.type allowlist', () => {
   it('accepts every canonical question type', () => {
     for (const type of SUPPORTED_QUESTION_TYPES) {

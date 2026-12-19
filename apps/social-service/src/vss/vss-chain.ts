@@ -3,6 +3,7 @@ import {
   Reader,
   VssRefusal,
   ZERO_HASH,
+  isDeadKey,
   lp,
   readPayload,
   sha256,
@@ -370,7 +371,11 @@ export class VssChain {
       Buffer.from(card.id + card.hpke, 'hex'),
       Buffer.from([card.platform]),
     ]);
-    if (this.byId.has(card.id) || !verifies(card.id, message, card.consent)) {
+    if (
+      this.byId.has(card.id) ||
+      isDeadKey(card.hpke) ||
+      !verifies(card.id, message, card.consent)
+    ) {
       throw voided('Device');
     }
   }

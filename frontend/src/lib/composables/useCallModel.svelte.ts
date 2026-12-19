@@ -38,6 +38,7 @@ export function useCallModel(getService: () => CallService | null | undefined) {
   let videoSendReduced = $state(false);
   let noiseSuppression = $state<NoiseSuppressionView>(initialNoiseSuppressionView());
   let ringingOut = $state(false);
+  let waitingForCaller = $state(false);
   let localStream = $state<MediaStream | null>(null);
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- replaced whole by the service's store, never mutated here
   let remoteStreams = $state<Map<string, MediaStream>>(new Map());
@@ -68,6 +69,8 @@ export function useCallModel(getService: () => CallService | null | undefined) {
       service.videoSendReduced.subscribe((v) => (videoSendReduced = v)),
       service.noiseSuppression.subscribe((v) => (noiseSuppression = v)),
       service.ringingOut.subscribe((v) => (ringingOut = v)),
+      // Optional: a service stand-in that predates the store (tests) simply never waits.
+      service.waitingForCaller?.subscribe((v) => (waitingForCaller = v)) ?? (() => {}),
       service.localStreamStore.subscribe((v) => {
         localStream = v;
         localVideoTrack = v?.getVideoTracks().find((t) => t.readyState === 'live') ?? null;
@@ -189,6 +192,10 @@ export function useCallModel(getService: () => CallService | null | undefined) {
     /** The caller hears it ring (`CallService.ringingOut`): the ringback plays exactly while true. */
     get ringingOut() {
       return ringingOut;
+    },
+    /** This device answered into an empty room and waits for the caller alone (`CallService.waitingForCaller`). */
+    get waitingForCaller() {
+      return waitingForCaller;
     },
     /** `mm:ss` since the media path connected; frozen once the call ended. */
     get duration() {

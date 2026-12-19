@@ -62,6 +62,15 @@ export interface ExportLabels {
    */
   comment?: string;
   /**
+   * The accounting columns of a paid form (G-EXPORT, 2026-12-17): the header of the payment-method
+   * column, the header of the payment-reference column, and what each stored method reads as.
+   * Optional HERE: a store build older than the columns sends none, and `exportSubmissions` then
+   * leaves the two columns out ([LEGACY], `docs/wiki/legacy-compatibility.md`) rather than refuse.
+   */
+  method?: string;
+  reference?: string;
+  methods?: Record<string, string>;
+  /**
    * The words of the respondent's identity columns (`respondent-identity.ts`, owner 2026-11-16):
    * headers, and what each status and campus reads as. Optional HERE because a store build older
    * than the account fields sends none: `exportSubmissions` then writes the columns in
@@ -212,9 +221,29 @@ export function parseExportLabels(raw: string | undefined): ExportLabels {
     if (typeof label !== 'string')
       throw new BadRequestException(`export label for status "${status}" is not a string`);
 
-  for (const key of ['file', 'fileDeleted', 'email', 'guest', 'edited', 'comment'] as const)
+  for (const key of [
+    'file',
+    'fileDeleted',
+    'email',
+    'guest',
+    'edited',
+    'comment',
+    'method',
+    'reference',
+  ] as const)
     if (labels[key] !== undefined && (typeof labels[key] !== 'string' || labels[key] === ''))
       throw new BadRequestException(`export label "${key}" must be a non-empty string`);
+
+  if (labels.methods !== undefined) {
+    const methods = labels.methods;
+    if (
+      typeof methods !== 'object' ||
+      methods === null ||
+      Array.isArray(methods) ||
+      Object.values(methods).some((v) => typeof v !== 'string')
+    )
+      throw new BadRequestException('export label "methods" must be an object of strings');
+  }
 
   if (labels.identity !== undefined) {
     const identity = labels.identity;

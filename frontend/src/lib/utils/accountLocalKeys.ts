@@ -71,6 +71,17 @@ export const ACCOUNT_KEY = {
   addLockMarkers: (userId: string) => `mls_add_lock_markers:v1:${userId}`,
   /** `calendar/agendaSpaceFilter.ts`: the space the account last narrowed its agenda view to. */
   agendaSpaceFilter: (userId: string) => `canari_agenda_space_filter:v1:${userId}`,
+  /**
+   * `timetable/timetableStore.svelte.ts`: what this device last read of the account's personal
+   * timetable (the switch, the link names and the lessons of the last window), so the section opens
+   * at once and offline. A local copy of the person's own data, never sent anywhere.
+   */
+  timetableSnapshot: (userId: string) => `canari_timetable_snapshot:v1:${userId}`,
+  /**
+   * `calendar/agendaAssociationFilter.ts`: the associations the account hid from its agenda view - a
+   * JSON array of association ids (what is hidden, so a new association shows by default).
+   */
+  agendaAssociationFilter: (userId: string) => `canari_agenda_assoc_filter:v1:${userId}`,
   /** `directory/viewPreference.ts`: the directory view (list or grid) the account last chose. */
   directoryView: (userId: string) => `canari_directory_view:v1:${userId}`,
   /**
@@ -328,6 +339,11 @@ export const ACCOUNT_KEY = {
    */
   mailSwipe: (userId: string) => `canari_mail_swipe:v1:${userId}`,
   /**
+   * `mail/mailListDensity.svelte.ts`: `1`, `2` or `3`, the lines a mail row's preview takes on THIS device
+   * (absent = one). A display preference that does not sync, erased with the account's local data.
+   */
+  mailPreviewLines: (userId: string) => `canari_mail_preview_lines:v1:${userId}`,
+  /**
    * `services/promptDeclinePolicy.ts`: how many times this account answered "later" to one of the
    * app's asking prompts on THIS device (`prompt` is its id, e.g. `push`) - a bare count, or the
    * limit once the person acted on it. Erased with the account's local data.
@@ -446,6 +462,8 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.unopenableHidden(userId),
     ACCOUNT_KEY.seenCipherIndex(userId),
     ACCOUNT_KEY.agendaSpaceFilter(userId),
+    ACCOUNT_KEY.timetableSnapshot(userId),
+    ACCOUNT_KEY.agendaAssociationFilter(userId),
     ACCOUNT_KEY.directoryView(userId),
     ACCOUNT_KEY.recentSearches(userId),
     ACCOUNT_KEY.postComposerDraft(userId),
@@ -492,6 +510,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.mailSentReactions(userId),
     ACCOUNT_KEY.mailGravatar(userId),
     ACCOUNT_KEY.mailSwipe(userId),
+    ACCOUNT_KEY.mailPreviewLines(userId),
     ACCOUNT_KEY.minesweeperPendingSubmits(userId),
     ACCOUNT_KEY.minesweeperSpareChallenge(userId),
   ];

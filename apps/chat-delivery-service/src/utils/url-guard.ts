@@ -1,7 +1,7 @@
 import { BadRequestException, Logger } from '@nestjs/common';
 import { lookup } from 'node:dns/promises';
 import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from 'node:dns';
-import { isIP } from 'node:net';
+import { BlockList, isIP } from 'node:net';
 import { decode as decodeEntities } from 'html-entities';
 import {
   Agent,
@@ -62,6 +62,24 @@ function embeddedIpv4(normalized: string): string | null {
 }
 
 /**
+ * IPv6 ranges a server fetch must never reach, beyond the prefixes tested by hand below: 6to4
+ * (2002::/16, refused whole rather than unwrapped: nothing legitimate is served from it), local-use
+ * NAT64 (64:ff9b:1::/48), deprecated site-local (fec0::/10), Teredo (2001::/32), the discard prefix
+ * (100::/64) and documentation (2001:db8::/32). A `BlockList` parses any textual form of an address.
+ */
+const BLOCKED_IPV6 = new BlockList();
+for (const [network, prefix] of [
+  ['2002::', 16],
+  ['64:ff9b:1::', 48],
+  ['fec0::', 10],
+  ['2001::', 32],
+  ['100::', 64],
+  ['2001:db8::', 32],
+] as const) {
+  BLOCKED_IPV6.addSubnet(network, prefix, 'ipv6');
+}
+
+/**
  * Returns true if `ip` is an IPv6 address a server-side fetch must never reach:
  * unspecified, loopback, unique-local, link-local, multicast, or any form that
  * embeds a private IPv4.
@@ -78,7 +96,8 @@ function isPrivateIpv6(ip: string): boolean {
     normalized === '::1' || // loopback
     /^f[cd]/.test(normalized) || // fc00::/7 unique-local
     /^fe[89ab]/.test(normalized) || // fe80::/10 link-local - NOT just the fe80: hextet
-    normalized.startsWith('ff') // ff00::/8 multicast
+    normalized.startsWith('ff') || // ff00::/8 multicast
+    (isIP(normalized) === 6 ? BLOCKED_IPV6.check(normalized, 'ipv6') : true)
   );
 }
 

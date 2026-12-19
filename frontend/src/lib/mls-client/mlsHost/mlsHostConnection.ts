@@ -7,6 +7,7 @@ import {
   type HostToTab,
   type MlsHostOp,
   type MlsHostRefusal,
+  type MlsHostSignal,
   type MlsHostSnapshot,
   type TabToHost,
 } from './mlsHostProtocol';
@@ -78,6 +79,7 @@ export class MlsHostConnection {
     PendingHostCall & { settle: (outcome: MlsHostCallOutcome) => void }
   >();
   private readonly listeners = new Set<(snapshot: MlsHostSnapshot) => void>();
+  private readonly signalListeners = new Set<(signal: MlsHostSignal) => void>();
   private welcome: ((message: Extract<HostToTab, { kind: 'welcome' }>) => void) | null = null;
   private refuse: ((error: Error) => void) | null = null;
   private readonly aliveWatch = new AbortController();
@@ -155,6 +157,15 @@ export class MlsHostConnection {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * Called for every gateway signal the worker hands to this tab (`gateway-open`, a live game's
+   * frame): the worker model's `tabSignalRelay`. Returns the unsubscribe.
+   */
+  onSignal(listener: (signal: MlsHostSignal) => void): () => void {
+    this.signalListeners.add(listener);
+    return () => this.signalListeners.delete(listener);
+  }
+
   /** The calls sent and not answered, in order: what a waiting gesture shows the member. */
   pendingCalls(): PendingHostCall[] {
     return [...this.pending.values()].map(({ id, op, accepted }) => ({ id, op, accepted }));
@@ -181,7 +192,21 @@ export class MlsHostConnection {
     this.deps.log(`[MLS-HOST] call ${id} ${op} based on v${basedOn}`);
     return new Promise((settle) => {
       this.pending.set(id, { id, op, accepted: false, settle });
-      this.send({ kind: 'call', id, op, args, basedOn });
+      try {
+        this.send({ kind: 'call', id, op, args, basedOn });
+      } catch (error) {
+        // `postMessage` threw (an argument that does not structured-clone): the call never left, so
+        // nothing is pending for it - a leftover entry would show "busy" for ever and wait on an
+        // answer nobody will send. Answered `not-crossable`: the worker ran nothing.
+        this.pending.delete(id);
+        this.deps.log(`[MLS-HOST] ERROR call ${id} ${op} could not be posted: ${String(error)}`);
+        settle({
+          ok: false,
+          refusal: 'not-crossable',
+          detail: String(error),
+          errorName: (error as Error)?.name,
+        });
+      }
     });
   }
 
@@ -278,6 +303,9 @@ export class MlsHostConnection {
       case 'snapshot':
         this.applySnapshot(message.snapshot);
         return;
+      case 'signal':
+        this.deliverSignal(message.signal);
+        return;
       case 'update':
         this.applyUpdate(message);
         return;
@@ -347,6 +375,16 @@ export class MlsHostConnection {
     }
     this.snapshotNow = { ...snapshot };
     this.notify();
+  }
+
+  private deliverSignal(signal: MlsHostSignal): void {
+    for (const listener of this.signalListeners) {
+      try {
+        listener(signal);
+      } catch (error) {
+        this.deps.log(`[MLS-HOST] ERROR a signal listener threw: ${String(error)}`);
+      }
+    }
   }
 
   private notify(): void {

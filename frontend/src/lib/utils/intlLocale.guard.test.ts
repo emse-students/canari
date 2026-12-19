@@ -45,6 +45,10 @@ describe('formatters follow the app language', () => {
       'the UTC offset, read with formatToParts',
     ],
     ["lib/bookings/zonedTime.ts: Intl.DateTimeFormat('en-US'", 'wall-clock parts of a zone'],
+    [
+      "lib/timetable/icsParser.ts: Intl.DateTimeFormat('en-US'",
+      'the UTC offset of a zone, read with formatToParts',
+    ],
     ["lib/utils/dates.ts: Intl.DateTimeFormat('en-US'", 'the day number of an instant in a zone'],
     ["lib/utils/mediaViewerInfo.ts: Intl.DateTimeFormat('en-US'", 'two years compared'],
   ].map(([call]) => call);

@@ -1902,6 +1902,85 @@ describe('useChannelWorkspaces - hydrateJoinedCommunity', () => {
     expect(listUserWorkspaces).toHaveBeenCalledTimes(1);
   });
 
+  it('holds the listing while the app is off screen and runs it once at the return', async () => {
+    const api = useChannelWorkspaces();
+    const ctx = makeContext();
+    api.ensureWorkspaceForChannelEvent(event);
+    (window as unknown as Record<string, unknown>).__canariForeground = false;
+    try {
+      await api.hydrateJoinedCommunity(ctx);
+      await api.resyncAfterLiveStreamGap(ctx);
+      // A parked network cannot answer: nothing is asked while nobody is looking.
+      expect(listUserWorkspaces).not.toHaveBeenCalled();
+      expect(listChannels).not.toHaveBeenCalled();
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__canariForeground;
+    }
+    await api.listOnReturn(ctx);
+    expect(listUserWorkspaces).toHaveBeenCalledTimes(1);
+    // Owed once, not per event: a second return lists nothing.
+    await api.listOnReturn(ctx);
+    expect(listUserWorkspaces).toHaveBeenCalledTimes(1);
+  });
+
+  it('a return makes ONE listing: the held join, the held gap and the foreground retry fold together', async () => {
+    let release: (value: WorkspaceDto[]) => void = () => {};
+    listUserWorkspaces.mockReset();
+    listUserWorkspaces.mockImplementationOnce(
+      () =>
+        new Promise<WorkspaceDto[]>((resolve) => {
+          release = resolve;
+        })
+    );
+    listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws-new', 'UNR-11', 'unr-11')]);
+    const api = useChannelWorkspaces();
+    const ctx = makeContext();
+    (window as unknown as Record<string, unknown>).__canariForeground = false;
+    try {
+      await api.hydrateJoinedCommunity(ctx);
+      await api.resyncAfterLiveStreamGap(ctx);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__canariForeground;
+    }
+    // The screen edge: the one owner lists, once, for everything it held.
+    const back = api.listOnReturn(ctx);
+    await tick();
+    release([makeWorkspaceDto('ws-new', 'UNR-11', 'unr-11')]);
+    await back;
+    await vi.waitFor(() => expect(api.isLoadingWorkspaces).toBe(false));
+    expect(listUserWorkspaces).toHaveBeenCalledTimes(1);
+  });
+
+  it('a gap return heard AFTER the return listing started re-lists once: its read predates the join', async () => {
+    let release: (value: WorkspaceDto[]) => void = () => {};
+    listUserWorkspaces.mockReset();
+    listUserWorkspaces.mockImplementationOnce(
+      () =>
+        new Promise<WorkspaceDto[]>((resolve) => {
+          release = resolve;
+        })
+    );
+    listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws-new', 'UNR-11', 'unr-11')]);
+    const api = useChannelWorkspaces();
+    const ctx = makeContext();
+    (window as unknown as Record<string, unknown>).__canariForeground = false;
+    try {
+      await api.hydrateJoinedCommunity(ctx);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).__canariForeground;
+    }
+    const back = api.listOnReturn(ctx);
+    await tick();
+    // The stream comes up while that listing's read is on the wire: nobody's answer holds a join
+    // published between the two.
+    await api.resyncAfterLiveStreamGap(ctx);
+    release([makeWorkspaceDto('ws-new', 'UNR-11', 'unr-11')]);
+    await back;
+    await vi.waitFor(() => expect(listUserWorkspaces).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(api.isLoadingWorkspaces).toBe(false));
+    expect(listUserWorkspaces).toHaveBeenCalledTimes(2);
+  });
+
   it('owes the join one more listing when one was already in flight', async () => {
     let releaseFirst: (value: WorkspaceDto[]) => void = () => {};
     listUserWorkspaces.mockReset();

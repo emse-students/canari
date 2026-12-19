@@ -7,7 +7,7 @@ import {
 } from '$lib/associations/partnershipCodes';
 import { Log } from '$lib/utils/Log';
 import { getToken } from '$lib/stores/auth';
-import { coreUrl, mediaUrl, socialUrl } from '$lib/utils/apiUrl';
+import { coreUrl, mediaUrl, socialUrl, withTrueImageName } from '$lib/utils/apiUrl';
 import { imageSrcOrNull } from '$lib/utils/imageSrc';
 import {
   setAssociationSuperAdmin,
@@ -569,7 +569,7 @@ export function associationLogoSrc(logoUrl: string | null | undefined): string |
   const u = imageSrcOrNull(logoUrl);
   if (u === null) return null;
   if (u.startsWith('/')) {
-    return `${mediaPublicBaseUrl()}${u}`;
+    return `${mediaPublicBaseUrl()}${withTrueImageName(u)}`;
   }
   return u;
 }
@@ -920,6 +920,17 @@ export async function listAggregatedCalendarFeed(opts: {
   if (opts.formation) q.set('formation', opts.formation);
   if (opts.includePending) q.set('includePending', 'true');
   return request<AssociationCalendarFeedEvent[]>(`/api/associations/calendar/feed?${q.toString()}`);
+}
+
+/**
+ * Signed in - ONE agenda event by id, as the reader's own agenda would show it (a notification or
+ * push names an event this way). The server's agenda rules decide: an event the reader may not see
+ * and one that is gone are the same 404.
+ */
+export async function getCalendarEventById(eventId: string): Promise<AssociationCalendarFeedEvent> {
+  return request<AssociationCalendarFeedEvent>(
+    `/api/associations/calendar/events/${encodeURIComponent(eventId)}`
+  );
 }
 
 /**

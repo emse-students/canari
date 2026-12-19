@@ -2,7 +2,7 @@
  * The minesweeper achievements on the client (owner, 2026-12-16; charter principle 3: nothing here pushes, nags or
  * counts a streak). The SERVER judges and awards them; this file only NAMES what it sends and groups it for display.
  *
- * The 27 public achievements are drawn here (name, condition, art, tier chips). The 9 secret ones are NOT: their id,
+ * The 28 public achievements are drawn here (name, condition, art, tier chips). The 9 secret ones are NOT: their id,
  * name and picture live on the SERVER ONLY and arrive as `label` and `art` once earned, and a locked one is a generic
  * placeholder ([decision](docs/wiki/decisions/2026-12-16/minesweeper-achievements-catalogue-of-35.md)). Nothing in
  * this file or in the Paraglide messages names one (`achievementsSecretText.test.ts` fails otherwise).
@@ -68,7 +68,7 @@ interface AchievementEntry {
   chips?: { kind: ChipKind; values: readonly number[] };
 }
 
-/** The 27 public achievements; the chip values are wording only, the server holds the real limits. */
+/** The 28 public achievements; the chip values are wording only, the server holds the real limits. */
 const CATALOGUE: Record<string, AchievementEntry> = {
   pic_sings: {
     name: () => m.minesweeper_ach_pic_sings_name(),
@@ -109,6 +109,10 @@ const CATALOGUE: Record<string, AchievementEntry> = {
     chips: { kind: 'plain', values: [10, 50, 100] },
   },
   back: { name: () => m.minesweeper_ach_back_name(), desc: () => m.minesweeper_ach_back_desc() },
+  youllbeback: {
+    name: () => m.minesweeper_ach_youllbeback_name(),
+    desc: () => m.minesweeper_ach_youllbeback_desc(),
+  },
   topgun: {
     name: () => m.minesweeper_ach_topgun_name(),
     desc: () => m.minesweeper_ach_topgun_desc(),

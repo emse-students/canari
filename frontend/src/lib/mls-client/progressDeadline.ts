@@ -57,7 +57,7 @@ export class BodyInterruptedError extends Error {
  * captive portal's `511`, a WAF's HTML `403` - which proves nothing about the server.
  */
 export type ProgressDeadlineResult<T> =
-  | { ok: true; status: number; body: T }
+  | { ok: true; status: number; body: T; headers: Headers }
   | { ok: false; status: number; origin: ResponseOrigin };
 
 /**
@@ -171,7 +171,7 @@ export async function fetchJsonUnderProgressDeadline<T>(
       // reading `readApiJson` makes, typed the same way, so the pull never halves against it.
       throw new NotFromApiError(url, res.status, res.headers.get('content-type'), e);
     }
-    return { ok: true, status: res.status, body };
+    return { ok: true, status: res.status, body, headers: res.headers };
   } catch (e) {
     // The abort this function raised is indistinguishable from any other at the catch site, so the
     // classification is made HERE, where the reason is known, and travels as a type.

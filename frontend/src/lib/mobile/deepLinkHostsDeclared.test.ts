@@ -32,6 +32,8 @@ const SERVER_HOSTS = [
   'form-responses',
   // WP-N: a booking cancelled, left, made for the reader, or about to start - the Reservations page.
   'bookings',
+  // The neutral push of a referent (2026-12-19): the host says nothing of where it leads.
+  'activity',
   // A new item in a global admin's queue (2026-11-18): the queue itself.
   'admin-profile-corrections',
   'admin-moderation',

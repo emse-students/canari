@@ -22,13 +22,13 @@ FROM nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f666
 # (HIGH) in `libxml2 2.13.9-r3`, then CVE-2026-11979 and five more in `2.13.9-r5`, and no
 # OPENSSL, 2026-12-01: CVE-2026-124709 is fixed in `3.5.9-r2`, which no `nginx:stable-alpine` build carries yet; it rides the same upgrade.
 # 2026-12-02: busybox 1.37.0-r32 (CVE-2026-140044) and openssl 3.5.10-r0 (CVE-2026-107494) ride the same upgrade.
-# 2026-12-17: busybox 1.37.0-r33 (CVE-2026-38754) rides it too.
+# 2026-12-17: busybox 1.37.0-r33 (CVE-2026-38754) rides it too; 2026-12-18: r35 (CVE-2026-124747).
 # `nginx:stable-alpine` build carried r5 (the base held r3). `apk info -e` fails the
 # build if the repository hands over no fixed `libxml2`, rather than ship an older one under a green build.
 # The upgrade also makes the image scan BUILD this file and read the result, not the base
 # (`image-scan-targets.sh`). Delete this line the day the base carries `libxml2 >= 2.13.9-r5`: the scan
 # says so itself, in an "upgrade is likely a no-op" warning (docs/wiki/cicd.md, container images are scanned).
-RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 busybox ssl_client && apk info -e 'libxml2>=2.13.9-r5' 'libssl3>=3.5.10-r0' 'busybox>=1.37.0-r33' 'ssl_client>=1.37.0-r33'
+RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 busybox ssl_client && apk info -e 'libxml2>=2.13.9-r5' 'libssl3>=3.5.10-r0' 'busybox>=1.37.0-r35' 'ssl_client>=1.37.0-r35'
 
 COPY frontend/build/client /usr/share/nginx/html
 COPY frontend/build/prerendered /usr/share/nginx/html
@@ -174,6 +174,8 @@ map $route_redacted_request_uri $logged_request_uri {\n\
     "~*^(?<uri_before_token>.*[?&])(?<token_key>token)=[^&]*(?<uri_after_token>.*)$" "${uri_before_token}${token_key}=redacted${uri_after_token}";\n\
     default $route_redacted_request_uri;\n\
 }\n\
+# Every named group above and below is a variable: past 1024 the table warns at each start and reload.\n\
+variables_hash_max_size 2048;\n\
 # THE REFERER OF A CAPABILITY PAGE KEEPS ITS ORIGIN ONLY. Those pages send none or only their origin\n\
 # (the policy below), but a client that ignores the policy, or a page reached before it applied, would\n\
 # write the same URL into the referer field. A referer naming a join token (plain, percent-encoded or\n\
@@ -182,8 +184,10 @@ map $route_redacted_request_uri $logged_request_uri {\n\
 # writes "-" for an absent header, but a map hands it an EMPTY value, which it writes as "" (measured).\n\
 # The origin group ends at a delimiter (the lookahead), so a long host cannot be re-split against the\n\
 # wildcard after it, as in the request maps above.\n\
+# A REPORTING PAGE (/vss) READS AS THE HOME PAGE, not as redacted: the mark itself would say it.\n\
 map $http_referer $logged_http_referer {\n\
     "" "-";\n\
+    "~*^(?<ref_site_origin>[a-z][a-z0-9+.-]*://[^/?#]*)/vss(?:[/?#]|$)" "${ref_site_origin}/";\n\
     "~*^(?:(?<ref_join_origin>[a-z][a-z0-9+.-]*://[^/?#]*)(?=[/?#]|$))?.*?(?:/|%%2f|%%252f)[cg](?:/|%%2f|%%252f)join(?:/|%%2f|%%252f)(?:[a-z0-9_.~-]|%%[0-9a-f]{2})" "${ref_join_origin}/redacted";\n\
     "~*^(?:(?<ref_page_origin>[a-z][a-z0-9+.-]*://[^/?#]*)(?=[/?#]|$))?/(?:f/[^/?#]+/receipt|auth/callback/?|api/users/[^/?#]+/avatar)[?]" "${ref_page_origin}/redacted";\n\
     "~*^(?:(?<ref_query_origin>[a-z][a-z0-9+.-]*://[^/?#]*)(?=[/?#]|$))?[^?#]*[?](?:.*&)?(?:t|%%[57]4)(?:o|%%[46]f)(?:k|%%[46]b)(?:e|%%[46]5)(?:n|%%[46]e)(?:=|[[]|%%5b)" "${ref_query_origin}/redacted";\n\
@@ -250,7 +254,7 @@ map $request_method $lives_ingest_key {\n\
 limit_req_zone $lives_ingest_key zone=lives_ingest:1m rate=2r/s;\n\
 \n\
 # THE SEALED SEGMENTS OF A LIVE LEAVE THE STORE ONCE PER SEGMENT, NOT ONCE PER VIEWER (WP-L4,\n\
-# docs/wiki/services/lives.md "Serving a segment"). Every viewer of a live fetches the SAME ciphertext\n\
+# docs/wiki/services/lives-viewers.md "The segment fetch is the same request for every viewer"). Every viewer of a live fetches the SAME ciphertext\n\
 # by the SAME name, so this cache answers all but the first, and `proxy_cache_lock` makes the viewers\n\
 # that arrive together wait for that first one instead of each reaching media-service. Sizes:\n\
 # 2 min (`inactive`, and `proxy_cache_valid 200` below) is far past the manifest window a viewer reads\n\
@@ -553,7 +557,10 @@ server {\n\
     add_header X-Frame-Options "DENY" always;\n\
     }\n\
     \n\
+    # NO ACCESS LINE: the name of a chunk says which page asked for it, so a line here would tell who\n\
+    # opened a page that has none of its own (/vss below).\n\
     location /_app/immutable/ {\n\
+    access_log off;\n\
     try_files $uri =404;\n\
     add_header Cache-Control "public, max-age=31536000, immutable";\n\
     include /etc/nginx/snippets/csp.conf;\n\
@@ -632,6 +639,22 @@ server {\n\
     try_files $uri @ssr;\n\
     add_header Cache-Control "public, max-age=3600";\n\
     include /etc/nginx/snippets/csp.conf;\n\
+    add_header X-Content-Type-Options "nosniff" always;\n\
+    add_header X-Frame-Options "DENY" always;\n\
+    }\n\
+    \n\
+    # THE PAGES OF THE REPORTING SCHEME (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"):\n\
+    # nothing writes down who opened them, here or in frontend-ssr, which is not asked - a reload of\n\
+    # the page would otherwise leave an address beside it. They have no head of their own to compute,\n\
+    # so the prerendered shell is the whole answer. strict-origin for the reason given at the map above.\n\
+    location ~ ^/vss(?:/|$) {\n\
+    access_log off;\n\
+    error_log /var/log/nginx/error.log crit;\n\
+    try_files /app-shell.html =502;\n\
+    add_header Cache-Control "no-store" always;\n\
+    add_header X-Robots-Tag "noindex" always;\n\
+    add_header Referrer-Policy "strict-origin" always;\n\
+    include /etc/nginx/snippets/csp-page.conf;\n\
     add_header X-Content-Type-Options "nosniff" always;\n\
     add_header X-Frame-Options "DENY" always;\n\
     }\n\
@@ -959,6 +982,32 @@ server {\n\
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
+    # A DEVICE'S SIGNATURE KEYS KEEP NO ACCESS LINE (2026-12-19, review of #5043): a referent's phone\n\
+    # asks this route about the account that signed a VSS report each time it opens it, so the line\n\
+    # would name the signer beside the referent's address and the second (docs/wiki/vss-referents-space.md,\n\
+    # "The screens"). The same body as /api/mls/ below; a regex location wins over that prefix. `.+`, not\n\
+    # one segment each: the location matches the DECODED path, so an id carrying %2F still lands here.\n\
+    location ~ ^/api/mls/devices/.+/signature-keys$ {\n\
+    access_log off;\n\
+    error_log /var/log/nginx/error.log crit;\n\
+    auth_request /internal/auth/verify;\n\
+    auth_request_set $user_id $upstream_http_x_user_id;\n\
+    auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
+    auth_request_set $global_admin $upstream_http_x_global_admin;\n\
+    auth_request_set $internal_token $upstream_http_x_internal_token;\n\
+    auth_request_set $session_id $upstream_http_x_session_id;\n\
+    proxy_set_header X-User-Id $user_id;\n\
+    proxy_set_header X-User-Logged-In $user_logged_in;\n\
+    proxy_set_header X-Global-Admin $global_admin;\n\
+    proxy_set_header X-Internal-Token $internal_token;\n\
+    proxy_set_header X-Session-Id $session_id;\n\
+    proxy_set_header X-Internal-Secret "";\n\
+    proxy_pass http://$target_chat_delivery_service;\n\
+    proxy_set_header Host $host;\n\
+    proxy_set_header X-Real-IP $remote_addr;\n\
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
+    }\n\
     location /api/mls/ {\n\
     # nginx spools a request body larger than client_body_buffer_size to a temp file and warns each\n\
     # time (~4300 a day on production, 2026-11-13; still 6 a day above 128k, 2026-12-02): a commit, a Welcome\n\
@@ -983,8 +1032,8 @@ server {\n\
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
-    # THE REPORTING SCHEME, THE DEPOSITOR'S SIDE (docs/wiki/protocols/vss-dossiers.md, "The anonymous\n\
-    # path"). Longer than /api/public/, so it wins, and it keeps what that one passes on FROM reaching\n\
+    # THE REPORTING SCHEME, THE DEPOSITOR'S SIDE (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"). Longer than\n\
+    # /api/public/, so it wins, and it keeps what that one passes on FROM reaching\n\
     # anybody: no access line, no error line carrying a request, no client address, cookie, token or\n\
     # user agent upstream. The errors nginx makes go to a location that logs nothing either: the\n\
     # server-level ones would write the line this location does not.\n\
@@ -1017,6 +1066,8 @@ server {\n\
     proxy_set_header Authorization "";\n\
     proxy_set_header User-Agent "";\n\
     proxy_set_header Referer "";\n\
+    # A browser page that sends no referer sends `Origin: null`, which the service would log as refused.\n\
+    proxy_set_header Origin "";\n\
     proxy_set_header X-Real-IP "";\n\
     proxy_set_header X-Forwarded-For "";\n\
     proxy_pass http://$target_social_service;\n\
@@ -1075,8 +1126,8 @@ server {\n\
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
     }\n\
-    # ONE SEALED LIVE SEGMENT, NO TOKEN, ANSWERED FROM THIS CACHE (WP-L4, docs/wiki/services/lives.md\n\
-    # "Serving a segment"). The bytes are ciphertext under the live key, which only social-service hands\n\
+    # ONE SEALED LIVE SEGMENT, NO TOKEN, ANSWERED FROM THIS CACHE (WP-L4, docs/wiki/services/lives-viewers.md\n\
+    # "The segment fetch is the same request for every viewer"). The bytes are ciphertext under the live key, which only social-service hands\n\
     # out; the names are random uuids learned only from the manifest.\n\
     # THE WHOLE PREFIX IS OWNED HERE, `^~`: no regex location is tried after it, and nothing under\n\
     # /api/media/public/live/ can fall into /api/media/public/ (no cache, no limit) - an upper-case id,\n\
@@ -1241,6 +1292,27 @@ server {\n\
     proxy_set_header X-Session-Id $session_id;\n\
     proxy_set_header X-Internal-Secret "";\n\
     proxy_pass http://$target_media_service;\n\
+    proxy_set_header Host $host;\n\
+    proxy_set_header X-Real-IP $remote_addr;\n\
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;\n\
+    }\n\
+    \n\
+    # The personal timetable (docs/wiki/timetable.md): signed-in only, answered no-store by the service.\n\
+    location /api/timetable {\n\
+    auth_request /internal/auth/verify;\n\
+    auth_request_set $user_id $upstream_http_x_user_id;\n\
+    auth_request_set $user_logged_in $upstream_http_x_logged_in;\n\
+    auth_request_set $global_admin $upstream_http_x_global_admin;\n\
+    auth_request_set $internal_token $upstream_http_x_internal_token;\n\
+    auth_request_set $session_id $upstream_http_x_session_id;\n\
+    proxy_set_header X-User-Id $user_id;\n\
+    proxy_set_header X-User-Logged-In $user_logged_in;\n\
+    proxy_set_header X-Global-Admin $global_admin;\n\
+    proxy_set_header X-Internal-Token $internal_token;\n\
+    proxy_set_header X-Session-Id $session_id;\n\
+    proxy_set_header X-Internal-Secret "";\n\
+    proxy_pass http://$target_social_service;\n\
     proxy_set_header Host $host;\n\
     proxy_set_header X-Real-IP $remote_addr;\n\
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n\

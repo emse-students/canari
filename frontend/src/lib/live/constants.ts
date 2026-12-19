@@ -58,6 +58,15 @@ export const LIVE_RECORDER_MIME = 'video/mp4;codecs=avc1.42E01F,mp4a.40.2';
 export const LIVE_MANIFEST_POLL_MS = 1_000;
 
 /**
+ * The bounds a server-told poll interval (`pollAfterMs`, `liveManifestPoll.ts`) is held to, in ms. A
+ * server that tells less would be a poll storm from a mistaken value; one that tells more would
+ * leave the seat lease (30 s) and the segment window (about 20 s) to lapse. Outside the bounds the
+ * value is clamped, and a missing or non-numeric one is the default {@link LIVE_MANIFEST_POLL_MS}.
+ */
+export const LIVE_POLL_MIN_MS = 500;
+export const LIVE_POLL_MAX_MS = 5_000;
+
+/**
  * The SHORTEST wait for the next media the buffer policy assumes, in ms: one segment plus one poll.
  * A regular producer delivers a segment every {@link LIVE_SEGMENT_MS}, and the viewer learns of it up
  * to one {@link LIVE_MANIFEST_POLL_MS} later, so the wait for the next media is at most their sum - the

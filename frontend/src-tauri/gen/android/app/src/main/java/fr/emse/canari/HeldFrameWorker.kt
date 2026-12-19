@@ -86,11 +86,15 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          */
         fun hold(context: Context, frame: HeldFrame) {
             synchronized(HeldStore.LOCK) {
-                if (!HeldFrames.admits(MainActivity.isInForeground)) {
+                val admission = HeldFrames.admission(MainActivity.isInForeground, frame)
+                if (admission == HeldFrames.Admission.REFUSED) {
                     Log.d(TAG, "hold: the app is in front, its drain reads the frame -> not held group=${ConversationRef.of(frame.groupId)}")
                     return
                 }
-                val (held, dropped) = HeldFrames.boundWakes(HeldFrames.hold(readStore(context), frame))
+                if (admission == HeldFrames.Admission.HELD_FOR_HANDBACK) {
+                    Log.d(TAG, "hold: an envelope wake failed while the app is in front -> held, replayed when the app leaves the front group=${ConversationRef.of(frame.groupId)}")
+                }
+                val (held, dropped) = HeldFrames.boundWakes(HeldFrames.hold(readStore(context), frame.copy(seq = nextHoldSeq(context))))
                 if (dropped.isNotEmpty()) {
                     // THE SERVER'S QUEUE BOUNDS THE WAKES; reaching the cap means it did not - accused.
                     Log.e(TAG, "hold: ${dropped.size} oldest held wake(s) dropped at the cap of ${HeldFrames.WAKE_CAP} - the app's next open drains their rows")
@@ -99,7 +103,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                     Log.e(TAG, "hold: the store could not be written -> the generic line stays until the app opens group=${ConversationRef.of(frame.groupId)}")
                     return
                 }
-                enqueue(context, frame.groupId)
+                if (admission == HeldFrames.Admission.HELD_AND_ENQUEUED) enqueue(context, frame.groupId)
                 Log.iRecorded(TAG, "hold: frame held for a replay group=${ConversationRef.of(frame.groupId)} held=${held.count { it.groupId == frame.groupId }}")
             }
         }
@@ -136,17 +140,44 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
 
         /**
          * The app came to the front: its engine owns the MLS state, so no replay may run beside it -
-         * every job is cancelled. THE FRAMES STAY HELD: the app may have opened offline, and a drain
-         * that never ran read nothing. A frame its drain did read is refused for good when the replay
-         * meets it, and dropped then. Called by [MainActivity.onResume], off the main thread, AFTER
+         * every job is cancelled. THE FRAMES STAY HELD, ENVELOPE WAKES TOO: a resume proves nothing
+         * (the app may have opened offline, or stopped at the PIN gate), and a drain that never ran
+         * read nothing. A frame its drain did read is refused for good when the replay meets it, and
+         * dropped then. The "could not be loaded" line is withdrawn here only while NO envelope wake is
+         * held (what a queued row stands for is drained by the app at once); with one held it waits for
+         * [sessionProven]. Called by [MainActivity.onResume], off the main thread, AFTER
          * `isInForeground = true`, under the hold's lock.
          */
         fun takenOverByApp(context: Context) {
             synchronized(HeldStore.LOCK) {
                 WorkManager.getInstance(context).cancelAllWorkByTag(HeldFrames.WORK_TAG)
                 val held = readStore(context)
-                if (held.isNotEmpty()) Log.d(TAG, "takenOverByApp: ${held.size} held frame(s) kept, replays cancelled while the app is in front")
+                if (HeldFrames.visibleEnvelopeWakesHeld(held)) {
+                    Log.d(TAG, "takenOverByApp: a visible envelope wake is held -> its line stays until this session is proven, replays cancelled while the app is in front")
+                } else {
+                    CanariFirebaseMessagingService.retireWakeLine(context)
+                    if (held.isNotEmpty()) Log.d(TAG, "takenOverByApp: ${held.size} held frame(s) kept, replays cancelled while the app is in front")
+                }
             }
+        }
+
+        /**
+         * THIS FOREGROUND SESSION IS PROVEN ([HeldFrames.sessionProven], decided by the caller): its
+         * registration was answered, which swept the server's envelopes, and the app shows what they
+         * stood for. The held envelope wakes that would draw a banner are settled; the silent admission
+         * never is. The "could not be loaded" line is withdrawn unless an envelope wake is still held.
+         * Called by [MainActivity.WakeSessionBridge], off the main thread.
+         */
+        fun sessionProven(context: Context, beforeSeq: Long) {
+            val settled = synchronized(HeldStore.LOCK) {
+                val held = readStore(context)
+                val clearing = HeldFrames.clearedBySyncedSession(held, beforeSeq)
+                clearing.forEach { settle(context, it) }
+                Log.d(TAG, "sessionProven: ${clearing.size} held envelope wake(s) that would draw a banner cleared, the app shows their content; ${held.size - clearing.size} kept")
+                if (!HeldFrames.visibleEnvelopeWakesHeld(readStore(context))) CanariFirebaseMessagingService.retireWakeLine(context)
+                clearing.size
+            }
+            if (settled > 0) cancelUnmeteredWhenIdle(context)
         }
 
         /**
@@ -189,8 +220,6 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             }
         }
 
-        private const val DRAWN_FILE = "wake_draws.json"
-
         /**
          * This process run's identity in the draw ledger ([DrawnWakes]): a claim of another run is one
          * a dead process left between claim and draw, and is re-taken. One per class load, which is
@@ -203,31 +232,31 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * store's lock; a ledger that cannot be read answers [DrawnWakes.Claim.TAKEN] and says so - a
          * duplicate line is the lesser loss than a message not drawn.
          */
-        internal fun claimDraw(context: Context, queuedMessageId: String): DrawnWakes.Claim = synchronized(HeldStore.LOCK) {
-            val ledger = readDrawn(context) ?: return@synchronized DrawnWakes.Claim.TAKEN
-            val (claim, next) = DrawnWakes.claim(ledger, queuedMessageId, PROCESS_RUN)
-            if (claim.draws) writeDrawn(context, next)
+        internal fun claimDraw(context: Context, queuedMessageId: String, book: DrawnWakes.Book = DrawnWakes.Book.MESSAGES): DrawnWakes.Claim = synchronized(HeldStore.LOCK) {
+            val ledger = readDrawn(context, book) ?: return@synchronized DrawnWakes.Claim.TAKEN
+            val (claim, next) = DrawnWakes.claim(ledger, queuedMessageId, PROCESS_RUN, book.cap)
+            if (claim.draws) writeDrawn(context, book, next)
             claim
         }
 
         /** Records that [queuedMessageId]'s message was posted ([DrawnWakes.drawn]): from now on every copy is refused. */
-        internal fun markDrawn(context: Context, queuedMessageId: String) {
+        internal fun markDrawn(context: Context, queuedMessageId: String, book: DrawnWakes.Book = DrawnWakes.Book.MESSAGES) {
             synchronized(HeldStore.LOCK) {
-                val ledger = readDrawn(context) ?: return
-                writeDrawn(context, DrawnWakes.drawn(ledger, queuedMessageId))
+                val ledger = readDrawn(context, book) ?: return
+                writeDrawn(context, book, DrawnWakes.drawn(ledger, queuedMessageId, book.cap))
             }
         }
 
         /** Releases this run's claim whose draw did not happen ([DrawnWakes.release]). */
-        internal fun releaseDraw(context: Context, queuedMessageId: String) {
+        internal fun releaseDraw(context: Context, queuedMessageId: String, book: DrawnWakes.Book = DrawnWakes.Book.MESSAGES) {
             synchronized(HeldStore.LOCK) {
-                val ledger = readDrawn(context) ?: return
-                writeDrawn(context, DrawnWakes.release(ledger, queuedMessageId, PROCESS_RUN))
+                val ledger = readDrawn(context, book) ?: return
+                writeDrawn(context, book, DrawnWakes.release(ledger, queuedMessageId, PROCESS_RUN))
             }
         }
 
-        private fun readDrawn(context: Context): List<DrawnWakes.Entry>? {
-            val file = File(context.noBackupFilesDir, DRAWN_FILE)
+        private fun readDrawn(context: Context, book: DrawnWakes.Book): List<DrawnWakes.Entry>? {
+            val file = File(context.noBackupFilesDir, book.file)
             if (!file.exists()) return emptyList()
             return try {
                 val array = JSONArray(file.readText())
@@ -241,13 +270,13 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             }
         }
 
-        private fun writeDrawn(context: Context, ledger: List<DrawnWakes.Entry>) {
+        private fun writeDrawn(context: Context, book: DrawnWakes.Book, ledger: List<DrawnWakes.Entry>) {
             try {
                 val array = JSONArray()
                 ledger.forEach { array.put(JSONObject().put("id", it.id).put("state", it.state)) }
-                val tmp = File(context.noBackupFilesDir, "$DRAWN_FILE.tmp")
+                val tmp = File(context.noBackupFilesDir, "${book.file}.tmp")
                 tmp.writeText(array.toString())
-                if (!tmp.renameTo(File(context.noBackupFilesDir, DRAWN_FILE))) Log.e(TAG, "writeDrawn: the rename was refused")
+                if (!tmp.renameTo(File(context.noBackupFilesDir, book.file))) Log.e(TAG, "writeDrawn: the rename was refused")
             } catch (e: Exception) {
                 Log.e(TAG, "writeDrawn: failed: ${throwableSite(e)}")
             }
@@ -297,6 +326,24 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             Log.d(TAG, "cancelUnmeteredWhenIdle: no wake held -> the unmetered job is cancelled")
         }
 
+        private const val SEQ_PREFS = "held_frames_seq"
+
+        /**
+         * The hold sequence: a durable counter bumped under the store's lock at every hold, so a
+         * proof can ask which wakes were held BEFORE a moment ([holdSeq]) by comparison, never by a clock.
+         */
+        private fun nextHoldSeq(context: Context): Long {
+            val prefs = context.getSharedPreferences(SEQ_PREFS, Context.MODE_PRIVATE)
+            val next = prefs.getLong("n", 0L) + 1
+            if (!prefs.edit().putLong("n", next).commit()) Log.e(TAG, "nextHoldSeq: the counter could not be written")
+            return next
+        }
+
+        /** The hold sequence now: every wake held so far has a `seq` at or below it. Under the store's lock. */
+        fun holdSeq(context: Context): Long = synchronized(HeldStore.LOCK) {
+            context.getSharedPreferences(SEQ_PREFS, Context.MODE_PRIVATE).getLong("n", 0L)
+        }
+
         private fun storeFile(context: Context) = File(context.noBackupFilesDir, STORE_FILE)
 
         /** The store, or empty when there is none. An unreadable one is said, and read as empty. */
@@ -314,6 +361,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                         frameKey = o.getString("frameKey"),
                         placeholderStamps = (0 until stamps.length()).mapTo(LinkedHashSet()) { stamps.getLong(it) },
                         fields = fields.keys().asSequence().associateWith { fields.getString(it) },
+                        seq = o.optLong("seq", 0L),
                     )
                 }
             } catch (e: Exception) {
@@ -336,6 +384,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                             put("frameKey", frame.frameKey)
                             put("stamps", JSONArray(frame.placeholderStamps.toList()))
                             put("fields", JSONObject(frame.fields))
+                            put("seq", frame.seq)
                         })
                     }
                     val tmp = File(file.parentFile, "$STORE_FILE.tmp")

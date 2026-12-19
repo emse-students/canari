@@ -56,10 +56,12 @@ describe('every tab the bottom bar draws has a name it does not show', () => {
   });
 
   it('the sidebar hides a gated place whose gate is shut, and only that one', () => {
-    const shut = shownPlaces(APP_PLACES, { mail: false }).map((p) => p.id);
+    const shut = shownPlaces(APP_PLACES, { mail: false, timetable: true }).map((p) => p.id);
     expect(shut).not.toContain('mail');
     expect(shut).toHaveLength(APP_PLACES.length - 1);
-    expect(shownPlaces(APP_PLACES, { mail: true })).toHaveLength(APP_PLACES.length);
+    expect(shownPlaces(APP_PLACES, { mail: true, timetable: true })).toHaveLength(
+      APP_PLACES.length
+    );
   });
 
   it.each(drawn.flatMap((place) => locales.map((locale) => [place.id, locale] as const)))(
@@ -97,6 +99,27 @@ describe('every tab the bottom bar draws has a name it does not show', () => {
       'calendar',
       'dashboard',
     ]);
+  });
+
+  it('the Calendrier place is drawn on a desktop only once switched on, and never in the phone bar', () => {
+    expect(desktopNavPlaces({ mail: false }).map((p) => p.id)).not.toContain('timetable');
+    expect(desktopNavPlaces({ mail: false, timetable: false }).map((p) => p.id)).not.toContain(
+      'timetable'
+    );
+    expect(desktopNavPlaces({ mail: false, timetable: true }).map((p) => p.id)).toEqual([
+      'posts',
+      'communities',
+      'chat',
+      'notifications',
+      'calendar',
+      'timetable',
+      'dashboard',
+    ]);
+    expect(mobileNavPlaces({ mail: true, timetable: true }).map((p) => p.id)).not.toContain(
+      'timetable'
+    );
+    expect(resolveActivePlaceId('/timetable')).toBe('timetable');
+    expect(resolveActivePlaceId('/calendar')).toBe('calendar');
   });
 
   it('every place has a name, drawn here or not', () => {

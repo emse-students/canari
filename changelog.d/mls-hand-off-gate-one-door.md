@@ -1,3 +1,0 @@
-### Fixed - during the hand-off to the background engines, no checkpoint, mint or forget advances the state behind the export
-
-Every native command of the Tauri MLS port now passes one classified door: the free-standing writers wait for the return reload, the leave closes its export explicitly (a later checkpoint is refused as not written and owed, never written over the engines), a forgotten group is applied by the reload, and any other advance is accused by name (page and native counter) instead of surfacing as `live-ahead`. A refused commit replay also keeps a typed code across the MLS worker port. See [offline and weak network](docs/wiki/frontend/offline-and-weak-network.md).

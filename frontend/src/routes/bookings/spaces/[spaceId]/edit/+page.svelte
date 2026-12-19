@@ -9,7 +9,7 @@
   import SpaceEditor from '$lib/components/bookings/organiser/SpaceEditor.svelte';
   import { getManagedSpace, type ManagedSpace } from '$lib/bookings/api';
   import { describeBookingRefusal } from '$lib/bookings/refusals';
-  import { BOOKINGS_HREF, spaceEditorHref } from '$lib/bookings/routes';
+  import { BOOKINGS_HREF } from '$lib/bookings/routes';
   import { getAssociation, type Association, type MembershipTier } from '$lib/associations/api';
   import { editSectionHref } from '$lib/associations/editSections';
   import { cotisationOptionsFor } from '$lib/forms/cotisationSettings';
@@ -39,13 +39,13 @@
       ? editSectionHref(owner.slug, 'bookings', owner.type === 'list' ? '/lists' : '/associations')
       : null
   );
-  const crumbs = $derived.by(() => {
+  /** What the back arrow leads to: the entity's bookings tab, or the Reservations page for a personal space. */
+  const parent = $derived.by(() => {
     if (!space) return undefined;
-    const here = { label: space.name, href: spaceEditorHref(space.id) };
     if (space.associationId === null) {
-      return [{ label: m.bookings_page_title(), href: BOOKINGS_HREF }, here];
+      return { label: m.bookings_page_title(), href: BOOKINGS_HREF };
     }
-    return owner && ownerHref ? [{ label: owner.name, href: ownerHref }, here] : undefined;
+    return owner && ownerHref ? { label: owner.name, href: ownerHref } : undefined;
   });
 
   $effect(() => {
@@ -111,7 +111,8 @@
   <PageHeader
     title={space?.name ?? m.bookings_editor_title()}
     subtitle={space ? m.bookings_editor_title() : undefined}
-    {crumbs}
+    backHref={parent?.href}
+    backLabel={parent ? m.common_back_to({ label: parent.label }) : undefined}
   />
 
   {#if loading}

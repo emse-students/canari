@@ -32,6 +32,26 @@ describe('parseExportLabels', () => {
     expect(() => parseExportLabels('null')).toThrow(/must be an object/);
   });
 
+  it('accepts the accounting words, and refuses them when they are not strings', () => {
+    const accounting = {
+      ...valid,
+      method: 'Moyen',
+      reference: 'Ref',
+      methods: { online: 'Lydia' },
+    };
+    expect(parseExportLabels(JSON.stringify(accounting))).toEqual(accounting);
+    expect(() => parseExportLabels(JSON.stringify({ ...valid, method: '' }))).toThrow(/"method"/);
+    expect(() => parseExportLabels(JSON.stringify({ ...valid, reference: 3 }))).toThrow(
+      /"reference"/
+    );
+    expect(() => parseExportLabels(JSON.stringify({ ...valid, methods: { online: 1 } }))).toThrow(
+      /"methods"/
+    );
+    expect(() => parseExportLabels(JSON.stringify({ ...valid, methods: ['x'] }))).toThrow(
+      /"methods"/
+    );
+  });
+
   it('names the header it is missing', () => {
     const { lastName: _dropped, ...missing } = valid;
     expect(() => parseExportLabels(JSON.stringify(missing))).toThrow(/"lastName"/);

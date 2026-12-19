@@ -18,6 +18,7 @@
     resolveActivePlaceId,
   } from '$lib/navigation/places';
   import { mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
+  import { timetableTabVisible, watchTimetableTab } from '$lib/timetable/timetableStore.svelte';
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { placeBadge, placeBadgeLabel } from '$lib/navigation/placeBadge.svelte';
@@ -75,7 +76,10 @@
 
   // The Mail place is drawn while its gate is open (D10, D12), like the bottom bar's tab.
   watchMailTab();
-  const sidebarPlaces = $derived(desktopNavPlaces({ mail: mailTabVisible() }));
+  watchTimetableTab();
+  const sidebarPlaces = $derived(
+    desktopNavPlaces({ mail: mailTabVisible(), timetable: timetableTabVisible() })
+  );
 
   // OVERFLOW (owner, 2026-12-09): the entries that do not fit the rail's height go into a "Plus"
   // menu, in the same order. The entries are the places and, when signed in, Settings as the LAST
@@ -290,7 +294,7 @@
       ></span>
     {/if}
   {/snippet}
-  <nav bind:this={navEl} class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-3">
+  <nav bind:this={navEl} class="flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-2">
     {#each railPlaces as place (place.id)}
       {@const PlaceIcon = getIcon(place.icon)}
       {@const isActive = place.id === activePlaceId}
@@ -303,7 +307,7 @@
         data-app-place={place.href}
         title={isExpanded ? undefined : place.label()}
         aria-current={isActive ? 'page' : undefined}
-        class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-2xl px-3 text-left transition-all duration-200
+        class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-lg px-4 text-left transition-all duration-200
  {isActive
           ? 'bg-accent/15 text-accent-text shadow-accent/5 hover:bg-accent/25 shadow-sm'
           : 'text-text-muted hover:text-text-main hover:bg-black/10 dark:hover:bg-white/10'}"
@@ -361,7 +365,7 @@
           aria-expanded={moreMenu.open}
           data-active={moreActive ? 'true' : undefined}
           onclick={() => moreMenu.toggle()}
-          class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-2xl px-3 text-left transition-all duration-200
+          class="group relative flex h-12 w-full items-center gap-4 overflow-hidden rounded-lg px-4 text-left transition-all duration-200
  {moreActive
             ? 'bg-accent/15 text-accent-text shadow-accent/5 hover:bg-accent/25 shadow-sm'
             : 'text-text-muted hover:text-text-main hover:bg-black/10 dark:hover:bg-white/10'}"
@@ -400,7 +404,7 @@
         use:preloadRouteOnView={'/settings'}
         title={isExpanded ? undefined : m.settings_page_title()}
         aria-current={settingsActive ? 'page' : undefined}
-        class="group relative mt-auto flex h-12 w-full items-center gap-4 overflow-hidden rounded-2xl px-3 text-left transition-all duration-200
+        class="group relative mt-auto flex h-12 w-full items-center gap-4 overflow-hidden rounded-lg px-4 text-left transition-all duration-200
    {settingsActive
           ? 'bg-accent/15 text-accent-text shadow-accent/5 hover:bg-accent/25 shadow-sm'
           : 'text-text-muted hover:text-text-main hover:bg-black/10 dark:hover:bg-white/10'}"

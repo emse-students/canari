@@ -61,9 +61,9 @@ describe('the hover preview', () => {
     expect(document.body.textContent).not.toContain('blocked-1');
   });
 
-  it('names the reader "Vous" and leads with them', async () => {
+  it('names the reader "Toi" and leads with them', async () => {
     const lines = await restOnBadge(['a', 'me']);
-    expect(lines).toEqual(['Vous', 'Name of a']);
+    expect(lines).toEqual(['Toi', 'Name of a']);
   });
 
   it('draws no "and others" line when everyone fits', async () => {

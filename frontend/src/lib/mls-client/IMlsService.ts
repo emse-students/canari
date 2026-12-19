@@ -55,6 +55,17 @@ export type ServerCallRing = {
   /** How long the ring still lasts, in ms (the server's answer window left to run). */
   ringTimeoutMs: number;
 };
+/**
+ * The server saying that the ring of a group call is OVER for this device (`call_ring_end`): the
+ * relay's own statement that the room is empty, which no participant's hangup could make when the
+ * last two left together. Delivered through {@link IMlsService.onCallRing} beside the ring itself;
+ * `ended` is the discriminator. Ids and a reason only.
+ */
+export type ServerCallRingEnd = {
+  ended: true;
+  callId: string;
+  reason: 'room-empty';
+};
 /** One Welcome the server stored for one device ({@link IMlsService.onWelcomeDelivered}). */
 export type DeliveredWelcome = {
   groupId: string;
@@ -2232,6 +2243,15 @@ export interface IMlsService {
    */
   getGroupRosters(groupIds: string[]): Promise<GroupRosterBatch>;
   /**
+   * Reads the rows of many groups in ONE request and hands each to the next
+   * {@link getGroupServerStatus} / {@link getGroupMeta} of that id, which then sends nothing. For a
+   * pass about to read one row per group: N distinct addresses become one. Never throws. The pass
+   * calls {@link releasePrimedGroupRows} when it ends. Absent on a service with no server behind it.
+   */
+  primeGroupRows?(groupIds: string[]): Promise<void>;
+  /** Drops the rows {@link primeGroupRows} read that no reader took. */
+  releasePrimedGroupRows?(groupIds: string[]): Promise<void>;
+  /**
    * Which of `identities` (leaves of `groupId`'s tree, `userId:deviceId`) belong to a revoked device
    * - the revocation read a KEY group has. Asked by `GET /api/mls/groups/:groupId/revoked-leaves`
    * (the group's device keys and the revoked ones among them, no tree sent), and by the chunked
@@ -2484,7 +2504,7 @@ export interface IMlsService {
    * group it was just admitted to (`call_ring`): the call's MLS invite predates this device's leaf
    * and cannot be read, so the ring comes from server-held call state - ids and flags, never a key.
    */
-  onCallRing(callback: (ring: ServerCallRing) => void): void;
+  onCallRing(callback: (ring: ServerCallRing | ServerCallRingEnd) => void): void;
 
   /**
    * Register a callback invoked when the server tells this device, while it is connected, that a

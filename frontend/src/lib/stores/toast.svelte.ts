@@ -1,6 +1,6 @@
 /**
  * Global in-app notice store ("toast"), ONE small pill at a time (owner decision 2026-12-10,
- * `docs/wiki/decisions/2026-12-10/discreet-notices.md`).
+ * `docs/wiki/decisions/2026-12-10/every-notice-is-a-small-pill-and-a-sent-mail-can-be-taken-back.md`).
  *
  * Usage: call `showToast(message)` (an error) or `showToast(message, 'info')` (a plain notice) from
  * anywhere; ToastContainer in +layout.svelte draws the current one and this store ends it.
@@ -49,16 +49,26 @@ export interface ToastOptions {
   onDismiss?: () => void;
 }
 
-/** How long a plain confirmation stays: long enough to read two or three words, no longer. */
-export const NOTICE_MS = 1500;
-/** How long an error stays (a tap closes it sooner): it explains something that did not work. */
+/**
+ * The FLOOR of a plain confirmation's stay (owner, 2026-12-17: "je n'ai meme pas le temps de lire"
+ * at 1.5 s). A longer text stays longer, see {@link noticeStayMs}.
+ */
+export const NOTICE_MS = 3000;
+/** The floor of an error's stay (a tap closes it sooner): it explains something that did not work. */
 export const ERROR_MS = 5000;
+/** Reading time added per word beyond the floor's budget. */
+const NOTICE_WORD_MS = 300;
+/** No computed stay exceeds this: a pill that must stay longer is an action or a pinned error. */
+export const NOTICE_MAX_MS = 10000;
 /** How long an "Undo" stays offered: it asks for a decision, so longer than a plain notice. */
 export const UNDO_TOAST_MS = 5000;
 
 let _current = $state<Toast | null>(null);
 let _nextId = 0;
 let _timer: ReturnType<typeof setTimeout> | null = null;
+/** When the running timer fires, and how much stay is left while the pill is paused. */
+let _deadline = 0;
+let _remainingMs: number | null = null;
 /** The ONE notice waiting behind a held pill (see the file header); `null` when none waits. */
 let _queued: { message: string; type: Toast['type']; options: ToastOptions } | null = null;
 
@@ -72,6 +82,16 @@ export const toastStore = {
     return _current ? [_current] : [];
   },
 };
+
+/**
+ * How long a pill stays when the caller says nothing: the kind's floor, or a second of settling
+ * plus {@link NOTICE_WORD_MS} per word when the text is longer, never past {@link NOTICE_MAX_MS}.
+ * Reading time follows the TEXT, not a constant tuned on the shortest message.
+ */
+export function noticeStayMs(message: string, floorMs: number): number {
+  const words = message.trim().split(/\s+/).filter(Boolean).length;
+  return Math.min(NOTICE_MAX_MS, Math.max(floorMs, 1000 + words * NOTICE_WORD_MS));
+}
 
 function clearTimer(): void {
   if (_timer !== null) clearTimeout(_timer);
@@ -116,13 +136,39 @@ export function showToast(
   }
   const id = _nextId++;
   const stay =
-    options.durationMs ?? (type === 'error' ? ERROR_MS : action ? UNDO_TOAST_MS : NOTICE_MS);
+    options.durationMs ??
+    (action ? UNDO_TOAST_MS : noticeStayMs(message, type === 'error' ? ERROR_MS : NOTICE_MS));
   Log.d('TOAST', `show ${type}${isPinned ? ' (pinned)' : ''}${action ? ' with an action' : ''}`);
   clearTimer();
   _current = { id, message, type, action, pinned: isPinned, onDismiss: options.onDismiss };
   if (type === 'error') playErrorSoundForUserAction();
-  if (!isPinned) _timer = setTimeout(() => dismissToast(id), stay);
+  _remainingMs = null;
+  if (!isPinned) armTimer(id, stay);
   return id;
+}
+
+function armTimer(id: number, ms: number): void {
+  _deadline = Date.now() + ms;
+  _timer = setTimeout(() => dismissToast(id), ms);
+}
+
+/**
+ * Stops the countdown while the reader's pointer is over the pill or it has the focus: a notice
+ * being read is not a notice to take away. A no-op for a pinned pill (no timer) and a stale id.
+ */
+export function pauseToast(id: number): void {
+  if (_current?.id !== id || _timer === null || _remainingMs !== null) return;
+  _remainingMs = Math.max(0, _deadline - Date.now());
+  clearTimer();
+}
+
+/** Resumes a paused countdown with what was left of it (see {@link pauseToast}). */
+export function resumeToast(id: number): void {
+  if (_current?.id !== id || _remainingMs === null) return;
+  const left = _remainingMs;
+  _remainingMs = null;
+  // A floor of a second: leaving the pill must not take it away under the pointer's feet.
+  armTimer(id, Math.max(1000, left));
 }
 
 /**
@@ -158,6 +204,7 @@ export function dismissToastByReader(id: number): void {
 export function dismissToast(id: number): void {
   if (_current?.id !== id) return;
   clearTimer();
+  _remainingMs = null;
   _current = null;
   const next = _queued;
   _queued = null;

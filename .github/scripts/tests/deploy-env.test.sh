@@ -66,6 +66,7 @@ dev_env() {
     DEV_AGENDA_SIGNING_KEY=d8-0123456789abcdef0123456789abcdef \
     DEV_LIVE_REPORT_SIGNING_KEY=d9-0123456789abcdef0123456789abcdef \
     DEV_LYDIA_KEY_ENCRYPTION_SECRET=d10-0123456789abcdef0123456789abcde \
+    DEV_TIMETABLE_KEY_ENCRYPTION_SECRET=d13-0123456789abcdef0123456789abcde \
     DEV_LIVE_KEY_ENCRYPTION_SECRET=d11-0123456789abcdef0123456789abcde \
     DEV_AVATAR_TOKEN_SECRET=d12-0123456789abcdef0123456789abcde \
     DEV_SCHOOL_MAIL_DIGEST_KEY=d13-0123456789abcdef0123456789abcde
@@ -90,6 +91,7 @@ prod_env() {
     AGENDA_SIGNING_KEY=p8-0123456789abcdef0123456789abcdef \
     LIVE_REPORT_SIGNING_KEY=p9-0123456789abcdef0123456789abcdef \
     LYDIA_KEY_ENCRYPTION_SECRET=p10-0123456789abcdef0123456789abcde \
+    TIMETABLE_KEY_ENCRYPTION_SECRET=p13-0123456789abcdef0123456789abcde \
     LIVE_KEY_ENCRYPTION_SECRET=p11-0123456789abcdef0123456789abcde \
     AVATAR_TOKEN_SECRET=p12-0123456789abcdef0123456789abcde \
     SCHOOL_MAIL_DIGEST_KEY=p13-0123456789abcdef0123456789abcde \
@@ -293,14 +295,14 @@ else
   fail "LIVE_ENABLED renders prod='$live_prod' dev='$live_dev' - both estates must be true (lives_mode is the runtime switch)"
 fi
 
-# THE LYDIA RECONCILIATION SWITCH, by the same rule: production asks Lydia nothing on its own until
-# the signed amount format is measured (docs/wiki/lydia-api.md section 7).
+# THE LYDIA RECONCILIATION SWITCH: ON on both estates since the measurement of 2026-12-17
+# (docs/wiki/lydia-api.md section 7); a regression to false on either fails here.
 reconcile_prod="$(port_of "$TMP/ports-prod.env" LYDIA_RECONCILE_ENABLED)"
 reconcile_dev="$(port_of "$TMP/ports-dev.env" LYDIA_RECONCILE_ENABLED)"
-if [ "$reconcile_prod" = "false" ] && [ "$reconcile_dev" = "true" ]; then
-  pass "LYDIA_RECONCILE_ENABLED renders false on production and true on dev"
+if [ "$reconcile_prod" = "true" ] && [ "$reconcile_dev" = "true" ]; then
+  pass "LYDIA_RECONCILE_ENABLED renders true on production and on dev"
 else
-  fail "LYDIA_RECONCILE_ENABLED renders prod='$reconcile_prod' dev='$reconcile_dev' - production must be false, dev true"
+  fail "LYDIA_RECONCILE_ENABLED renders prod='$reconcile_prod' dev='$reconcile_dev' - both must be true"
 fi
 
 # THE MAIL RELAY SWITCH: ON on both estates since the owner's decision of 2026-12-05 (the RENATER
@@ -669,6 +671,28 @@ elif grep -q 'LYDIA_KEY_ENCRYPTION_SECRET is not set for the dev environment' "$
   pass "a missing LYDIA_KEY_ENCRYPTION_SECRET fails the dev render, naming the secret"
 else
   fail "dev refused a missing LYDIA_KEY_ENCRYPTION_SECRET without naming it"
+fi
+
+out="$TMP/prod-shorttimetable.env"
+# shellcheck disable=SC2046
+render prod "$out" $(prod_env | grep -v '^TIMETABLE_KEY_ENCRYPTION_SECRET=') TIMETABLE_KEY_ENCRYPTION_SECRET=0123456789abcdef0123456789abcde >"$TMP/prod-shorttimetable.log" || true
+if [ -f "$out" ]; then
+  fail "production rendered with a 31-character TIMETABLE_KEY_ENCRYPTION_SECRET"
+elif grep -q 'TIMETABLE_KEY_ENCRYPTION_SECRET is set for the prod environment but is only 31 characters' "$TMP/prod-shorttimetable.log"; then
+  pass "a 31-character TIMETABLE_KEY_ENCRYPTION_SECRET fails the production render, naming the secret"
+else
+  fail "production refused a short TIMETABLE_KEY_ENCRYPTION_SECRET without naming it"
+fi
+
+out="$TMP/dev-notimetable.env"
+# shellcheck disable=SC2046
+render dev "$out" $(dev_env | grep -v '^DEV_TIMETABLE_KEY_ENCRYPTION_SECRET=') >"$TMP/dev-notimetable.log" || true
+if [ -f "$out" ]; then
+  fail "dev rendered with no TIMETABLE_KEY_ENCRYPTION_SECRET"
+elif grep -q 'TIMETABLE_KEY_ENCRYPTION_SECRET is not set for the dev environment' "$TMP/dev-notimetable.log"; then
+  pass "a missing TIMETABLE_KEY_ENCRYPTION_SECRET fails the dev render, naming the secret"
+else
+  fail "dev refused a missing TIMETABLE_KEY_ENCRYPTION_SECRET without naming it"
 fi
 
 out="$TMP/prod-nolivekey.env"

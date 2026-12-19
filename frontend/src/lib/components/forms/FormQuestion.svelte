@@ -7,12 +7,17 @@
   import type { PickerOption } from '$lib/components/ui/picker';
   import { Ban, CircleAlert, Paperclip, Upload, X } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
+  import { inGuestVoice } from '$lib/forms/guestVoice';
   import { composerDropZone } from '$lib/utils/composerDropZone';
   import DropOverlay from '$lib/components/shared/DropOverlay.svelte';
   import { uploadFormAnswerFile, type UploadedAnswerFile } from '$lib/forms/api';
   import {
     FILE_RETENTION_DEFAULT_DAYS,
     FORM_FILE_ACCEPT,
+    FORM_FILE_MAX_BYTES,
+    GUEST_FILE_FORM_QUOTA,
+    GUEST_FILE_GLOBAL_QUOTA,
+    GUEST_FILE_MAX_BYTES,
     pickedFileProblem,
   } from '$lib/forms/fileQuestion';
   import { refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
@@ -52,6 +57,8 @@
     optionModifier?: (item: FormItem, opt: FormOption) => number;
     /** Whether this option leads to a combination the form does not offer. Defaults to never. */
     optionClosed?: (opt: FormOption) => boolean;
+    /** Whether this option has no place left (G-QUOTA): shut and badged "Complet". Defaults to never. */
+    optionFull?: (opt: FormOption) => boolean;
     /** Days a FILE question's file is kept after the answer, said under the picker. */
     fileRetentionDays?: number;
     /** Told whenever a FILE question starts or stops uploading, so the page can hold the send. */
@@ -67,6 +74,8 @@
     ) => Promise<UploadedAnswerFile>;
     /** The line under a FILE picker: who reads the file and when it goes. Defaults to the form's. */
     fileHint?: string;
+    /** The largest file this question takes, in bytes: 8 MiB for a member, 5 MB for a guest. */
+    fileMaxBytes?: number;
     /** What a 429 (too many files uploaded and not sent) reads as. Defaults to the form's. */
     fileTooManyError?: string;
     /**
@@ -87,13 +96,17 @@
     currency = 'eur',
     optionModifier = (_item, opt) => opt.priceModifier,
     optionClosed = () => false,
+    optionFull = () => false,
     fileRetentionDays = FILE_RETENTION_DEFAULT_DAYS,
     onUploadingChange,
     uploadFile = (itemId, file, transport) => uploadFormAnswerFile(formId, itemId, file, transport),
     fileHint,
     fileTooManyError,
+    fileMaxBytes = FORM_FILE_MAX_BYTES,
     error = null,
   }: Props = $props();
+  /** The public form says "vous" (owner, 2026-12-18); a member's page keeps "tu". */
+  const guest = inGuestVoice();
 
   /**
    * A FILE question: the file is uploaded the moment it is picked, and the answer is the id the
@@ -136,7 +149,7 @@
   /** ONE answer file, picked or dropped: the same refusal, then the same upload. */
   async function takeFile(file: File) {
     if (disabled || uploading) return;
-    fileError = pickedFileProblem(file);
+    fileError = pickedFileProblem(file, fileMaxBytes);
     if (fileError) {
       Log.d(
         'FormQuestion',
@@ -174,11 +187,17 @@
       fileError =
         code === OWNER_ERASED
           ? m.form_file_error_account_erased()
-          : status === 413
-            ? m.form_file_error_size()
-            : status === 429
-              ? (fileTooManyError ?? m.form_file_error_too_many())
-              : m.form_file_error_generic();
+          : code === GUEST_FILE_FORM_QUOTA
+            ? m.form_file_error_guest_form_quota()
+            : code === GUEST_FILE_GLOBAL_QUOTA
+              ? m.form_file_error_guest_unavailable()
+              : status === 413
+                ? fileMaxBytes === GUEST_FILE_MAX_BYTES
+                  ? m.form_file_error_size_guest()
+                  : m.form_file_error_size()
+                : status === 429
+                  ? (fileTooManyError ?? m.form_file_error_too_many())
+                  : m.form_file_error_generic();
     } finally {
       if (upload?.controller === current.controller) upload = null;
     }
@@ -196,21 +215,27 @@
     fileError = null;
   }
 
+  /** A closed combination or a full option: shut either way. */
+  const shut = (opt: FormOption) => optionClosed(opt) || optionFull(opt);
+
   /**
    * A dropdown's choices, each read as the option label plus what it changes: closed, or its
    * supplement. An option saved without an id falls back to its label, as a `<select>` did.
    */
   function dropdownOptions(): PickerOption[] {
     return orderedOptions.map((opt) => {
-      const closed = optionClosed(opt);
+      const full = optionFull(opt);
+      const closed = optionClosed(opt) || full;
       const modifier = optionModifier(item, opt);
-      const suffix = closed
-        ? ` - ${m.form_grid_cell_unavailable()}`
-        : modifier > 0
-          ? ` (+${formatAmount(modifier, currency)})`
-          : modifier < 0
-            ? ` (${formatAmount(modifier, currency)})`
-            : '';
+      const suffix = full
+        ? ` - ${m.form_option_full()}`
+        : closed
+          ? ` - ${m.form_grid_cell_unavailable()}`
+          : modifier > 0
+            ? ` (+${formatAmount(modifier, currency)})`
+            : modifier < 0
+              ? ` (${formatAmount(modifier, currency)})`
+              : '';
       return { value: opt.id ?? opt.label, label: `${opt.label}${suffix}`, disabled: closed };
     });
   }
@@ -292,7 +317,14 @@
      hidden when closed: an option that vanishes reads as a bug, and the person needs to see the
      choice exists but is closed to them. -->
 {#snippet optionBadge(opt: FormOption)}
-  {#if optionClosed(opt)}
+  {#if optionFull(opt)}
+    <span
+      class="text-text-muted bg-cn-border/50 flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold"
+      data-testid="option-full-badge"
+    >
+      <Ban size={11} />{m.form_option_full()}
+    </span>
+  {:else if optionClosed(opt)}
     <span
       class="text-text-muted bg-cn-border/50 flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold"
     >
@@ -358,7 +390,9 @@
       class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-muted/50 w-full rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none disabled:opacity-50"
       bind:value
       maxlength={ANSWER_MAX_TEXT_LENGTH}
-      placeholder={m.form_view_answer_placeholder()}
+      placeholder={guest
+        ? m.form_guest_view_answer_placeholder()
+        : m.form_view_answer_placeholder()}
       {disabled}
     />
   {:else if item.type === 'long_text'}
@@ -369,7 +403,9 @@
       bind:value
       maxlength={ANSWER_MAX_TEXT_LENGTH}
       aria-describedby={`count-${formId}-${item.id}`}
-      placeholder={m.form_view_answer_placeholder()}
+      placeholder={guest
+        ? m.form_guest_view_answer_placeholder()
+        : m.form_view_answer_placeholder()}
       {disabled}></textarea>
     <p
       id={`count-${formId}-${item.id}`}
@@ -400,7 +436,7 @@
         <label
           class="flex cursor-pointer items-center gap-3 rounded-2xl border-2 px-4 py-3 transition-all select-none {selected
             ? 'border-accent-icon bg-accent/8'
-            : 'border-cn-border hover:border-accent/60 bg-cn-bg'} {disabled || optionClosed(opt)
+            : 'border-cn-border hover:border-accent/60 bg-cn-bg'} {disabled || shut(opt)
             ? 'cursor-not-allowed opacity-60'
             : ''}"
         >
@@ -410,7 +446,7 @@
               value={opt.id}
               bind:group={value}
               class="accent-accent h-4 w-4 shrink-0 rounded"
-              disabled={disabled || optionClosed(opt)}
+              disabled={disabled || shut(opt)}
             />
           {:else}
             <input
@@ -419,7 +455,7 @@
               value={opt.id}
               bind:group={value}
               class="accent-accent h-4 w-4 shrink-0"
-              disabled={disabled || optionClosed(opt)}
+              disabled={disabled || shut(opt)}
             />
           {/if}
           <span class="text-text-main flex-1 text-sm font-medium">{opt.label}</span>
@@ -564,7 +600,10 @@
         </button>
       {/if}
       <p class="text-text-muted text-xs">
-        {fileHint ?? m.form_file_hint_fill({ days: fileRetentionDays })}
+        {fileHint ??
+          (guest
+            ? m.form_guest_file_hint_fill({ days: fileRetentionDays })
+            : m.form_file_hint_fill({ days: fileRetentionDays }))}
       </p>
       {#if fileError}
         <p class="text-red-err text-xs font-medium" role="alert">{fileError}</p>
@@ -573,7 +612,7 @@
   {:else}
     <div class="bg-accent/10 text-text-main border-accent/30 rounded-xl border p-3 text-xs">
       <!-- A type this build does not know (the coming product_grid): never an empty card. -->
-      {m.form_view_update_app_to_answer()}
+      {guest ? m.form_guest_view_update_app_to_answer() : m.form_view_update_app_to_answer()}
     </div>
   {/if}
 
@@ -596,8 +635,8 @@
       class="mt-2"
       bind:value={other}
       maxlength={ANSWER_MAX_TEXT_LENGTH}
-      placeholder={m.form_fill_other_placeholder()}
-      aria-label={m.form_fill_other_label({
+      placeholder={guest ? m.form_guest_fill_other_placeholder() : m.form_fill_other_placeholder()}
+      aria-label={(guest ? m.form_guest_fill_other_label : m.form_fill_other_label)({
         label: orderedOptions.find((opt) => opt.other)?.label ?? '',
       })}
       data-testid="choice-other"

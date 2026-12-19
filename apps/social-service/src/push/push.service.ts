@@ -16,6 +16,14 @@ export function describePushFailure(e: unknown): string {
 }
 
 /**
+ * The data key asking chat-delivery to date nothing of a push (its `utils/untraced-push.ts`, which
+ * reads and removes it; `notification-client-floor.spec.ts` pins the two spellings). Carried by the referents'
+ * neutral activity push only: its time is an anonymous depositor's (docs/wiki/vss-referents-space.md
+ * #notifications). This service, too, then names no account when the call fails.
+ */
+export const UNTRACED_DATA_KEY = 'untraced';
+
+/**
  * Fire-and-forget FCM dispatcher.
  * Calls the chat-delivery-service internal endpoint so that Firebase Admin SDK
  * is only initialised in one place (chat-delivery-service).
@@ -89,13 +97,20 @@ export class PushService {
         signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS),
       });
       if (!res.ok) {
-        this.logger.warn(`[PUSH] notify HTTP ${res.status} for user=${userId}`);
+        this.logger.warn(`[PUSH] notify HTTP ${res.status} for ${this.whom(userId, data)}`);
       }
     } catch (e: unknown) {
       // THE ERROR IS IN THE MESSAGE: as Nest's second argument it is read as the CONTEXT name and
       // prints as a second, unexplained line. A timeout names the budget it ran out of, so the line
       // says chat-delivery did not answer, not that it refused.
-      this.logger.warn(`[PUSH] notify failed for user=${userId}: ${describePushFailure(e)}`);
+      this.logger.warn(
+        `[PUSH] notify failed for ${this.whom(userId, data)}: ${describePushFailure(e)}`
+      );
     }
+  }
+
+  /** Who a failure line names: the account, unless the push is untraced ({@link UNTRACED_DATA_KEY}). */
+  private whom(userId: string, data: Record<string, string>): string {
+    return data[UNTRACED_DATA_KEY] === 'true' ? 'an untraced push' : `user=${userId}`;
   }
 }

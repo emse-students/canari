@@ -115,6 +115,8 @@ const RAW_TABLES = [
   'calendar_month_publications',
   // migration 218: the link of a month's sheet to its spaces - three ids and a month, no account.
   'calendar_month_project_spaces',
+  // migration 231: when each Minesweeper achievement joined the catalogue - an achievement id and a date, no account.
+  'minesweeper_catalogue_epochs',
 ];
 
 const SRC = join(__dirname, '..');

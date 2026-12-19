@@ -156,7 +156,7 @@ object WakeReport {
      * [HeldFrames.Replay.NOT_READABLE]) recovers nothing.
      */
     fun recovers(replay: HeldFrames.Replay): Boolean = when (replay) {
-        HeldFrames.Replay.UPGRADED, HeldFrames.Replay.REPLAYED, HeldFrames.Replay.DRAINED,
+        HeldFrames.Replay.UPGRADED, HeldFrames.Replay.REPLAYED, HeldFrames.Replay.DRAINED, HeldFrames.Replay.HANDLED,
         HeldFrames.Replay.EMPTY, HeldFrames.Replay.UNSHOWN, HeldFrames.Replay.CONSUMED -> true
         else -> false
     }

@@ -32,7 +32,7 @@ seven columns is a question about room, so a touch laptop keeps the grid):
 
 | | below `md` | at or above `md` |
 | --- | --- | --- |
-| `/calendar` | `CalendarScheduleList`, no grid, no month nav | 360px rail (nav, filter, export, day panel) + `MonthCalendarGridRich` |
+| `/calendar` | since 2026-12-18 three shapes, see the next section (the 360px rail is gone) | |
 | `AssociationCalendarSection` | `CalendarScheduleList`, no grid, no month nav | 360px rail (nav, day panel) + `MonthCalendarGridRich` |
 
 The association's section drew the grid at EVERY width until 2026-09-14 - 48px a day on a 390px
@@ -50,6 +50,30 @@ page IS the filter) and no export block (the section's own header carries subscr
 track is `lg:grid-cols-[360px_minmax(0,1fr)]` in both, `minmax(0,1fr)` rather than `1fr` for the
 reason written at `/calendar`'s copy - `1fr` is `minmax(auto,1fr)`, and `auto` will not shrink below
 the seven-column grid's min-content width.
+
+### THE AGENDA PAGE IS A POSTER, ONE COLUMN, A DRAWER AND A MINI MONTH (2026-12-18)
+
+`/calendar` has three SHAPES, decided by `agendaShape()` (`calendar/agendaShape.ts`) from the viewport alone, with
+the breakpoints stated once in `utils/viewport.ts` (`AGENDA_COLUMN_MIN_WIDTH` = 1240, `AGENDA_CELL_MIN_WIDTH` = 124):
+
+| Shape | Width | What is drawn |
+| --- | --- | --- |
+| `phone` | below 768 | `AgendaMiniMonth` (bars, "+N", folds to a week), the selected day's `AgendaUpcoming`, the event in `CalendarEventDetailModal` (a bottom sheet there), a round "+" for creators |
+| `drawer` | 768 to 1239 | `MonthCalendarGridRich` (scrolls sideways under 7 x 124px), the list and the detail in `AgendaDrawer` |
+| `column` | 1240 and up | the grid and ONE column: `AgendaUpcoming`, replaced by `AgendaDetailPane` ("<- A venir") when an event is open |
+
+- **One detail body.** `CalendarEventDetailBody` is the modal's content, shared by the modal (an association's tab,
+  the search, the admin agenda), the column and the drawer. A deep link (`?event=`, `?fromPost=`) lands on
+  `agenda.detailEvent`; all three read it.
+- **Phones read a month now.** `createAgendaMonth({ rolling: false })`: the page asks for a month on a phone too, because the
+  mini month needs a selected day. An association's tab keeps the rolling window (its default).
+- **The grid** takes `onEventClick` (blocks become buttons; the day is a button UNDER them, so a click on a block never
+  selects the day) and `onAddDay` ("+ ajouter", passed only when `canCreateEvent`). Without them it behaves as before.
+  Layout logic is still ONE (`daySlotLayout`, `fitEventText`, `dayOccupancy`) with two markups; the PDF sheet is pinned
+  byte for byte by `calendarExport.sheetGolden.test.ts`.
+- **The association filter** (`calendar/agendaAssociationFilter.ts`) stores the HIDDEN ids per reader
+  (`ACCOUNT_KEY.agendaAssociationFilter`, swept on account deletion). Decisions:
+  [agenda-redesign](../../decisions/2026-12-18/agenda-redesign.md).
 
 ### BELOW `md` THE UNIT IS A WINDOW, NOT A MONTH - AND THE ARROWS WENT WITH IT
 
@@ -466,7 +490,7 @@ proposal does (user, 2026-09-14). The deposit modal says so (`calendar_deposit_p
 its button reads *Envoyer pour validation* rather than *Publier*; the badge on the `/admin/agenda`
 link counts what is waiting, the deposit included. What `/calendar` still decides that the
 association's page does not is WHO an event belongs to. The server side is
-[social-service](../../services/social-service.md#nothing-is-validated-by-the-act-of-creating-it).
+[social-service](../../services/social-service-associations.md#calendar-events).
 
 ## Entry kind: event vs break
 
@@ -1231,3 +1255,14 @@ campus/formation selector (`AgendaSelectionFields`), defaulted from the reader's
 ## A post's event chip opens the global agenda on the event (2026-11-13)
 
 `PostCard`'s "Evenement : ..." chip links to `/calendar?fromPost=<postId>` (`postEventHref`). `/calendar` resolves the post through `openEventLinkedToPost` (`lib/calendar/postEventLink.ts`, shared with `AssociationCalendarSection`, which still honours old `/associations/<slug>/calendar?fromPost=` links): month grid moves to the event's month, then the detail modal opens, REGARDLESS of the space or association filter; no visible event means the plain agenda (debug line). The URL keeps `fromPost` on close, as the association section always did.
+
+## A notification or a push opens the agenda ON its event (2026-12-17)
+
+Owner's reading on 1.11.1: tapping "X a publie un evenement : Maraude" (`event_open`, `postId` = the EVENT) landed on `/calendar` at the current month and not on the event. ONE mechanism now serves the bell, the notifications page, and the web, Android and iOS push taps: **`/calendar?event=<eventId>`** (`calendarHref`, `CALENDAR_EVENT_PARAM` in `lib/posts/notificationTarget.ts`; the push says `fr.emse.canari://calendar?event=<id>`, read by `appRouteForDeepLink`).
+
+- **The page** (`routes/calendar/+page.svelte`) asks `GET /api/associations/calendar/events/:eventId` through `openEventById` (`lib/calendar/postEventLink.ts`, sharing `showEvent` with the post chip): the grid moves to the event's month, the agenda reloads, the detail modal opens, whatever the space or association filter. A tap while the agenda is already open does the same (`afterNavigate`). Nothing is opened, a short toast says so (`calendar_event_link_unavailable`) and the agenda loads as usual when the server shows the reader nothing. The parameter is SPENT once read (`replaceState` drops it), so a reload or a return never reopens a closed detail or repeats the toast, and tapping the same notice again is a new navigation that opens it again; Back returns to where the reader came from. Only a uuid is ever written into the link (`isUuidLike`), and a typed non-id (the server's 400) is treated like the 404, without a warning.
+- **Visibility is the server's** (`AssociationsService.findCalendarEventForViewer`): the same `listAggregatedCalendarFeed` the agenda reads, narrowed to the event id and to its own instant (plus or minus 1 ms: the column holds microseconds, a JS Date does not), so the audience, promo cutoff, neutral masking and the pending rule are the agenda's, with no second copy. Deleted and not-visible are the same 404; pending events come back to whoever the feed returns them to.
+- **Which rows name an event.** `event_open`: `postId`. `event_pending`, `event_pending_coorganiser` (parties), `event_coorganiser_accepted`: `meta.eventId`, already written for the bell's gate. `event_validated` and `event_updated` now write `meta.eventId` too (no migration: `meta` is JSON). `event_rejected` and `event_deleted` have no event left and keep the plain agenda; the validators' rows (`event_proposed`, `audience: validators`) keep the validation queue. A row stored before this, with no `eventId`, keeps the plain agenda: the event is never guessed by title.
+- **The push** carries `eventId` in its data beside `action` (the id of an event is not content: `postId` and `associationId` already travel); `socialDeepLink` writes the `calendar?event=` link when `action` is not `proposed` and an id is present. Both native platforms already open the server's `deepLink` verbatim (`post/<id>?comment=` precedent), so no native change. A build from before this reads the host `calendar`, ignores the query and lands on the agenda, as before.
+
+A PostgreSQL spec (`calendar-event-by-id.integration.spec.ts`) pins the rules: promo cutoff and out-of-space both 404, an accepted co-organiser's door, a masked neutral event, a multi-day event, microseconds, a pending event shown to a proposer only.

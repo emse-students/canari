@@ -1,6 +1,6 @@
 ## P2 - MLS commits: hand-off gate, settlement, typed refusals and the audit items
 
-target: 1.11.1
+target: 1.12.0
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -13,7 +13,7 @@ _2026-12-09: moved to 1.10.1 (was 1.9.1; 1.10.0 holds in-flight work only)._
 
 **Work to the swept numbers, never the audit's** (eight came back LARGER than claimed). The duplicate
 half is gone ([triage](../protocols/mls-graine-state-machine.md#8-several-paths-to-one-thing---the-duplicates),
-[durable-rules](../durable-rules.md#an-open-item-whose-substance-has-never-been-in-the-repository-is-not-an-open-item));
+[durable-rules](../durable-rules-contracts-claims-and-gates.md));
 what follows is the whole of what is left. `D8` and `R-D8` are REFUTED and not to be re-opened
 ([triage](../protocols/mls-graine-state-machine.md#10-triage---what-is-worth-a-pull-request)). **A few
 conversations rest on ONE holder** (the counts are in the private operations notes): the hourly report
@@ -159,7 +159,7 @@ _2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
 
 Since migration 048 the server stores one message per `(group, sender, device, messageId)` and
 answers a repeat with the first copy's receive time
-([chat-delivery](../services/chat-delivery.md#a-message-sent-twice-under-one-id-is-stored-once-migration-048-2026-11-13)).
+([chat-delivery](../services/chat-delivery-queue.md#a-message-sent-twice-under-one-id-is-stored-once)).
 The native senders have always named the id; the foreground `POST mls/send` does not
 (`postApplicationMessage` in `mlsDeliveryApi.ts` posts no `messageId`, though `sendMessage` in
 `BaseMlsService.ts` already receives it as `_messageId`). So a native send whose answer was lost,

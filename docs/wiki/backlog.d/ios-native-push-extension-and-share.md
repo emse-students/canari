@@ -1,6 +1,6 @@
 ## P2 - iOS native: push registration, the notification extension, share and theme
 
-target: 1.11.1
+target: 1.12.0
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -173,7 +173,7 @@ No frontend TypeScript or Rust code sends a PushSecret, so those two are not cal
 Each of those is one request per EVENT (a push, a launch, a token rotation), not a loop, so the
 production count of `reason=no_stored_secret` is bounded by events, and the server now says a
 session-ended refusal ONCE per device until the device registers again (ledger kind
-`push_secret_refused`, [chat-delivery](../services/chat-delivery.md#the-production-log-of-2026-12-06-which-lines-are-expected-which-were-repeats)).
+`push_secret_refused`, [chat-delivery](../services/chat-delivery-conversations.md#log-lines-reported-as-rates-or-once)).
 A refusal for a device whose session LIVES stays a WARN on every call.
 
 **What would close it:** each iOS caller reads the typed `error` on a 403 and stops its run (and the

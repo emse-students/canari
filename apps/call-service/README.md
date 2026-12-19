@@ -66,7 +66,7 @@ cargo build && bun e2e/run.mjs --scenario sfu-group   # 5 parties through the SF
 
 A group call through the SFU: the seat cap (`max_seats`, 2..=8, reserved atomically), the sender's
 user id as each forwarded track's stream id, and the `mode` claim are described in
-[the wiki](../../docs/wiki/services/call-service.md#the-relay-for-a-group-call-wp-gc4-2026-11-13).
+[the wiki](../../docs/wiki/services/call-service.md#a-relayed-group-call-sfu-mode).
 
 ## Environment Variables
 

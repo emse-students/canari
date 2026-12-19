@@ -16,6 +16,24 @@ measurement or a device nobody here has. None of them is waiting on an implement
 
 ---
 
+### The chat and reactions of a live replayed with the video (PARKED 2026-12-17)
+
+*Asked of the lead's batch brief: build [the replay chat](backlog.d/lives-replay-chat-cap-and-polling.md)?*
+
+The owner wished it on 2026-11-20 and fixed the shape ([decisions](decisions/owner-decisions-of-2026-11-20.md): a fixed
+line under the composer, the author may delete their line from the replay, ONE switch, reactions as anonymous sums). It was
+NOT built in the lives batch because it changes what is KEPT about people: `publishReplay` deletes the chat and the reaction
+bursts today, and the feature keeps every line (sealed under the live key, which social-service holds) for the replay's three days, with
+a new table, a new route (`GET /api/lives/:id/replay/chat`), erasure, block and removal rules, the privacy "Directs" section and
+register rows C19 and C20, and a migration. Principle 1 of [principes](../principes.md) is the one touched.
+
+**Recommendation: build it as designed, in its own pull request**, behind a server switch that ships OFF, after the lead
+confirms the retention (the replay's own expiry, nothing longer, no bound before the first week's measurement) and the
+register wording. What would lift the park: that confirmation, the register rows C19 and C20 written, and the test that the replay's
+purge, an author's delete, a block and an erasure each leave no row.
+
+---
+
 ### DECIDED 2026-11-07 (lead, owner's delegation): build with K=100 behind checkpoint_skip_mode, OFF; flip after the dev readings below
 
 *The question, asked 2026-10-13: may a drain that only RECEIVED application frames skip its full checkpoint?*
@@ -191,7 +209,7 @@ sends `dead` more, the app is relaunched and unlocked. Read from `adb logcat` an
 
 Both on DEV (`dev.canari-emse.fr`, a pre-release carrying the switch), the switch moved to `on` at
 `/admin/platform`, on BOTH bench phones (the Mi 9T and the iPhone 12). The protocol, step by step, is
-[CKS in device-verification](device-verification.md#cks-the-checkpoint-skip-switch-on-dev---owed-on-both-phones-before-the-flip).
+[CKS in device-verification](device-checks-release.md#cks-the-checkpoint-skip-switch-on-dev).
 
 1. **A kill DURING a drain of more than K frames.** The peer queues ~300 frames while the phone is
    dead, the phone is relaunched, and killed again while that catch-up drain runs (the drain reaches
@@ -479,7 +497,7 @@ else their profile name from the phone's own copy - and no push carries a name**
 The per-line attribution has existed on the device since 2026-11-01 (`ChannelBannerAuthor` on Android,
 `channelBannerAuthor` in the iOS extension, `CanariSalonSpeaker` in `canari_push.mm`, each line its own
 Person / subtitle, from `display_names.json`, for a PROVEN author); the nickname is added by
-[chat](frontend/modules/chat.md#per-conversation-nicknames-modifier-les-pseudos-2026-11-08)
+[chat](frontend/modules/chat-new-conversations.md)
 (`conversation_nicknames.json`). The text below is the question as it was asked.
 
 Asked for by the user on 2026-08-20: salon notifications should read like a DM's - successive
@@ -615,7 +633,7 @@ the group client treats the replaced device as gone. The alternative - keys per 
 (`<callId>|<userId>|<deviceId>`) - changes the derivation and every receiver's key map, and buys a
 case (one person, two devices, one call) nobody asked for. Recorded in
 [calls](frontend/modules/calls.md#one-key-per-sender-wp-gc1-2026-11-13); the check that it holds end
-to end is [a reading, PASS on dev 2026-12-14](device-verification.md#the-group-call-mesh-readings-of-2026-12-14-on-dev). Reopen only if two devices
+to end is [a reading, PASS on dev 2026-12-14](device-verification.md). Reopen only if two devices
 of one user in one group call becomes a wanted case.
 
 ## Whether the three legal documents should be localized at all - DECIDED (owner, 2026-12-06)
@@ -739,7 +757,7 @@ line for a backfill of user data) ([cicd](cicd.md#a-migration-the-owner-must-app
 
 ## Should the media cache's sole copies count against its cap? - DECIDED (owner, 2026-12-06)
 
-**The facts** ([media-service](services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10)):
+**The facts** ([media-service](services/media-client-download.md)):
 on the owner's web device, ~730 copies the device cannot prove the server still holds weigh ~1.25 GB
 against a 500 MB cap. They are never evicted (decision 8 of 2026-11-22, charter principle 2), and
 they count against the cap, so every new download is evicted by the pass it triggers: the cache keeps
@@ -815,7 +833,7 @@ the phone's own unlock still required (option B, not B')
 
 ## DECIDED 2026-12-05 (the owner: "Peu importe") - a live's segments go to the object store when media-service runs two replicas
 
-Slice 4 of [moving media-service's state to Postgres](services/media-service.md#moving-the-state-to-postgres-owner-2026-12-05):
+Slice 4 of [moving media-service's state to Postgres](services/media-state-postgres.md#moving-the-state-to-postgres-owner-2026-12-05):
 the object store under a `live/` prefix the object backup excludes, the recommended option taken
 under the standing rule for a reversible design question, which keeps D2 (replays never backed up).
 Recorded in [the decisions of 2026-12-05](decisions/owner-decisions-of-2026-12-05.md), item 11.
@@ -855,3 +873,10 @@ not, delete this entry; if so, it becomes a backlog entry.
 ### Broadcasting a PHONE's screen in a live (owner, 2026-11-14; no entry)
 
 Neither phone engine exposes `getDisplayMedia`, so it is native work (Android `MediaProjection` behind a foreground service, iOS ReplayKit upload extension, both changing the store review); first a design note weighing that against the use, see [live](frontend/modules/live.md#scenes-on-a-desktop-live-owner-2026-11-14).
+
+### DECISION OWED - does "Voir en tant que" write a journal row, reversing "aucune trace"? (2026-12-17)
+
+The 2026-11-19 decision wants no trace; the lead's wall for the tool is a journal (charter principle 1). The
+design ([view-as design](decisions/2026-12-17/admin-view-as-member-design.md)) journals one row per reading
+session (admin, member, surface, time, no content, member not told), migration 224 reserved. Recommended: yes.
+Nothing is built until the owner answers.

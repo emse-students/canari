@@ -86,7 +86,7 @@ export const ALLOWLIST = [
   },
   {
     path: 'infrastructure/authentik/test-blueprints.sh',
-    match: 'docker compose -p "$project"',
+    match: 'compose down -v --remove-orphans',
     reason: 'the throwaway compose project the blueprint test created itself',
   },
   {

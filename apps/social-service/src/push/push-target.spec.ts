@@ -1,6 +1,12 @@
-import { socialDeepLink } from './push-target';
+import { ACTIVITY_TARGET, socialDeepLink } from './push-target';
 
 describe('socialDeepLink - the payload contract of a tap', () => {
+  it('the neutral activity target opens its own host, naming nothing of the matter', () => {
+    expect(socialDeepLink({ type: 'social', target: ACTIVITY_TARGET })).toBe(
+      'fr.emse.canari://activity'
+    );
+  });
+
   it('a post notice opens the post', () => {
     expect(socialDeepLink({ type: 'social', postId: 'p1' })).toBe('fr.emse.canari://post/p1');
   });
@@ -40,6 +46,17 @@ describe('socialDeepLink - the payload contract of a tap', () => {
     for (const action of ['validated', 'rejected', 'updated', 'deleted', 'pending']) {
       expect(socialDeepLink({ ...base, action })).toBe('fr.emse.canari://calendar');
     }
+  });
+
+  it('a notice naming an event that still exists opens that event, the validators queue never does', () => {
+    const base = { type: 'social', associationId: 'a1', eventId: 'e 1' };
+    for (const action of ['validated', 'updated', 'pending', 'opened']) {
+      expect(socialDeepLink({ ...base, action })).toBe('fr.emse.canari://calendar?event=e%201');
+    }
+    expect(socialDeepLink({ ...base, action: 'proposed' })).toBe('fr.emse.canari://admin-agenda');
+    expect(socialDeepLink({ ...base, action: 'deleted', eventId: '' })).toBe(
+      'fr.emse.canari://calendar'
+    );
   });
 
   it('a repost or co-organisation proposal opens the queue of the receiving association, not the feed', () => {

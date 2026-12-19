@@ -3,7 +3,7 @@
 Owner request, 2026-12-15: the orphan objects and the unclassified entries of production are to be dealt with in the next
 days. Two switches do it: `MEDIA_ORPHAN_RECLAIM_APPLY` (media-service, the orphan reconciler) and `MEDIA_CLASSIFY_APPLY`
 (social-service, the classification pass). Both default OFF; neither is flipped until every step below has passed.
-The mechanisms and their reasons are in [media-service](../services/media-service.md#reclaiming-stored-media-reliable-deletes-and-two-reconcilers-owner-2026-12-09);
+The mechanisms and their reasons are in [media-service](../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable);
 the checklist that made them safe is the [backlog entry](../backlog.d/media-retention-reclaim-and-legacy.md).
 Nothing here touches `MEDIA_DELETE_OUTBOX_APPLY` or `MEDIA_RECLAIM_APPLY`: they stay off (their items (c) and (e) are open).
 

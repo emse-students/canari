@@ -14,6 +14,8 @@ describe('the account-id rule', () => {
     ['a b', 'not-visible-ascii'],
     [`caf${String.fromCharCode(0xe9)}`, 'not-visible-ascii'],
     ['user:device', 'colon'],
+    ['alice.b', 'shape'],
+    ['a'.repeat(65), 'shape'],
     ['a11ce9f0c4d2b6e8a11ce9f0c4d2b6e8', null],
   ])('%j breaks %s', (id, rule) => {
     expect(userIdRuleBroken(id)).toBe(rule);

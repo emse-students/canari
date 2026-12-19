@@ -116,7 +116,13 @@
           {#if resolvedIconUrl}
             <!-- Decorative: the caller renders the name this logo stands for as text in `children`,
                  and an alt here could only be a literal, which Paraglide forbids. -->
-            <img src={resolvedIconUrl} alt="" class="h-full w-full object-contain" />
+            <img
+              src={resolvedIconUrl}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              class="h-full w-full object-contain"
+            />
           {:else if FallbackIcon}
             <FallbackIcon size={20} class="text-text-muted" />
           {/if}

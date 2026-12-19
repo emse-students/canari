@@ -1,103 +1,45 @@
-## P2 - UI homogeneity: desktop shell, empty state, back pattern, dark mode and the tu voice
+## P2 - UI homogeneity: desktop shell, back pattern, dark mode and the tu voice (what is left)
 
-target: 1.11.1
+target: 1.12.0
 
-_Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
+_Consolidated by chantier (owner decision, 14 December 2026). 2026-12-17: a batch built the settings master-detail, the
+muted-text and contrast guards, the tu guard and the first back migrations; the one empty state is built too (guard
+`emptyStateGuard.test.ts`). What follows is only what is left; the decisions are in
+[the batch page](../decisions/2026-12-17/ui-layout-batch.md)._
 
 ### P2 - A dedicated dark-mode pass: contrast, shadows, glass
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
-
-Owner decision 2026-12-09 ([decision](../decisions/2026-12-09/dark-mode-pass-in-1-10-0.md)): one
-pass over dark mode in `1.10.0` covering contrast, shadows and glass, with before and after screenshots
-shown to the owner. Measure contrast against the tokens of `app.css` first; any isolated dark-contrast
-fix waits for and joins this pass.
-
-Carried from the closed dark-mode contrast entry (owner items, to be part of this pass):
-
-- the dashboard hub subtitles and the Mail compose and search fields are almost invisible in dark mode;
-- add the contrast helper from [design-reference](../frontend/design-reference.md) and a test asserting AA 4.5:1 for text and 3:1 for a field edge against the dark tokens;
-- check the other hubs (`SectionHub`) and `text-text-muted` on `cn-surface-alt`.
+The tokens are held in both themes (`darkContrast.test.ts`) and a faded muted text element is refused
+(`mutedTextOpacity.test.ts`). Left: the 15 allowlisted faded elements in the forms, admin and mail files of the pull requests in
+flight (delete each line of the allowlist as its file is migrated); every placeholder in LIGHT is 2.4:1 (all fade to 50-60%:
+the owner picks a strength, then `darkContrast.test.ts` stops skipping light); the owner's before and after screenshots of the
+dashboard hubs and the Mail compose and search fields (the Mail fields are in the mail pull request).
 
 ### P2 - One back pattern: migrate the remaining hand-made backs
 
-
-The back arrow ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md), item 3) is built: `layout/PageHeader.svelte` draws a single arrow at
-the top left, no text, with the title beside it, and `backPatternGuard.test.ts` refuses every other
-way to go back, listing today's offenders in `backPatternRatchet.json` (the list only shrinks). The
-foundation pull request migrated the settings and profile sub-pages, the principles page, the space
-dashboard and the lesson page. What remains, run `bun x vitest run src/lib/styles/backPatternGuard.test.ts`
-to see it: the `routes/` pages with a text back or a breadcrumb (the admin layout, the association and
-list edit hubs, the space page and its edit page, the form page, the join pages, the live page, the
-form success and cancel pages, the error page), then the components that draw their own arrow
-(`LegalDocument`, the chat header and area, the reel sheets, the Minesweeper screens, the mail action
-bar, the full-screen viewer, the carte editor), and `Breadcrumb.svelte` itself, deleted last.
-
-Two cases need the owner's reading before they change: the chat header and the reels sheets (a full
-screen with its own chrome, not a page: probably a variant of the header, not the page header), and the
-breadcrumb path of the association hubs ([section-navigation](../frontend/section-navigation.md) decided
-"every crumb a link" before this decision; the arrow now replaces the path text). Each pull request
-lowers the ratchet with `CANARI_RATCHET_WRITE=1`. On native, the bar is OPAQUE, not a floating pill.
-Done when the ratchet is empty: delete `backPatternRatchet.json` and make the guard absolute.
+Run `bun x vitest run src/lib/styles/backPatternGuard.test.ts`; `backPatternRatchet.json` lists the rest. Each is waiting on an
+owner reading or on a pull request in flight: the breadcrumb hubs (association and list edit pages, `AssociationDetailView`,
+`Breadcrumb.svelte` itself: "every crumb a link" against "a single arrow"); the call-to-action texts of terminal states
+(`c/join`, `g/join`, `lives/[liveId]`, `RefundDialog`, `LiveViewer`, the forms success and cancel pages, `+error`, the space
+page's "unavailable" button): the arrow, or the one button of an `EmptyState`; the chat header and the reel sheets (a full screen
+with its own chrome: probably a header variant); the wizard step buttons (`SpaceWizard`, `AddQuestionWizard`) that the guard
+takes for page backs (a step back is not one: either teach the scanner or move them to `Button`); the Minesweeper mode modal and
+lesson runner; `FullScreenViewer`; the admin pages (#5001), the mail action bar (#5006), the chat area (#5007) and the form page
+(#5002). Done when the ratchet is empty: delete `backPatternRatchet.json` and make the guard absolute.
 
 ### P2 - One desktop grid: navigation on the left, a centred column of limited width
 
-
-Part of the 1.10.0 UI-homogeneity programme ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md), item 4), Facebook-style: navigation on
-the left and a centred content column, ONE width rule per page type: about 680px for reading pages
-(the feed, settings, a post), wider for tables and the calendar, and a list plus its detail side by
-side where it fits (directory, settings, forms, shop). The three widths already exist
-(`layout/pageWidth.ts`, `PageContainer.svelte`: reading, tool, grid; see
-[design-reference](../frontend/design-reference.md#15-the-back-arrow-and-the-desktop-grid-owner-2026-12-08)); what is missing is
-the master-detail shape and the proof that EVERY route uses one of them.
-
-Build the master-detail shell (one component, over `PageContainer`), migrate the directory, settings,
-forms and shop onto it, and add a guard (ratchet style, own file) refusing a route that draws its own
-`max-w-*` page column instead of `PageContainer`. Read each route at 1280px and 1920px before and
-after. Done when the guard's list is empty.
+`layout/MasterDetail.svelte` exists and the settings use it. Left: the directory, forms and shop onto it (each needs a decision
+on a route-driven detail, the directory opening a contact card today), read at 1280 and 1920 px before and after. The guard
+refusing a hand-drawn page column is `layout/pageColumn.test.ts` (absolute).
 
 ### P2 - One empty state, with its own icons for payment success and cancel
 
-
-Part of the 1.10.0 UI-homogeneity programme ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md), item 5). Today every list draws its
-own "nothing here" block, and the payment success and cancel pages reuse the 404 page's red cross, so
-a successful payment looks like an error.
-
-Build ONE `ui/EmptyState.svelte` (an icon, a title, one line, an optional action that is a `ui/Button`)
-with the success and cancel variants carrying their own glyphs (a check on the green token, a
-neutral "cancelled" glyph, never the red cross), Paraglide strings, tokens only, `@lucide/svelte`.
-Then migrate every hand-made empty block and the 404 and error pages onto it, and add the guard in the
-ratchet style of `controlsGuard.test.ts` (own ratchet file, the list only shrinks, the file deleted at
-zero) refusing a hand-drawn empty block outside the component. Pages to start from:
-`routes/+error.svelte`, `routes/forms/success`, `routes/forms/cancel`, and the empty branches of
-the feed, the notification list, the directory and the shop. Done when the guard's list is empty.
-
-### P2 - Native "Nouvelle discussion" opens in a real sheet, with a handle and swipe-down to close
-
-
-Part of the 1.10.0 UI-homogeneity programme ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). On the native apps "Nouvelle
-discussion" opens as a full page that cannot be dismissed like the other sheets. It must open in the
-same sheet as the other bottom sheets (a handle, a swipe down to close, the overlay history entry so
-the system back closes it first, [section-navigation](../frontend/section-navigation.md) lists the
-overlay rule). Reuse the existing sheet component, do not draw a second; read it on the Mi 9T and the
-iPhone, with the keyboard open. A test asserts the sheet closes on the handle gesture and on the
-system back.
+Whatever `emptyStateRatchet.json` still lists (`bun x vitest run src/lib/styles/emptyStateGuard.test.ts`): migrate each file with
+`CANARI_RATCHET_WRITE=1` lowering the list. Done when the list is empty: delete the ratchet file and make the guard absolute.
 
 ### P3 - the app says "tu" everywhere
 
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-Canari's register is "tu", like the Mail screens, Sky, Le Cercle and MiConnect (lead decision,
-2026-11-30, reversible; [mail-client-transport](../mail-client-transport.md#the-graphic-consistency-pass-2026-11-30-184)).
-The Settings pages and the two dashboard summaries beside them are converted; about 550 older "vous"
-strings remain (the profile page's own rows, the chat, the legal pages, the auth screens, the PIN
-modal). Convert them with their tests, imperatives included ("Entrez" becomes "Entre"), and leave
-the legal texts to a read by the owner if they are quoted anywhere.
+The French file is converted and guarded (`frenchVoice.test.ts`, no count exemption). Left: the native strings (Android
+`strings.xml`, the iOS strings, `push_text.rs`) still say "vous" and are verified by compiling. The legal texts, the privacy
+policy and the store texts keep their own voice for good (owner, 2026-12-17).

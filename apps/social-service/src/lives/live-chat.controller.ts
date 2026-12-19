@@ -8,7 +8,7 @@ import { LivesService } from './lives.service';
 import { RouteParams } from '../common/route-params';
 
 /**
- * The live chat's WRITES (WP-L6; docs/wiki/services/lives.md "Live chat and floating reactions").
+ * The live chat's WRITES (WP-L6; docs/wiki/services/lives-chat.md "How it works today").
  * The READ is the manifest poll's `chat` block (`LivesController.manifest`, C3): one request a tick.
  *
  * Behind the same two guards as every live route, in the same order: the switch, then an account.

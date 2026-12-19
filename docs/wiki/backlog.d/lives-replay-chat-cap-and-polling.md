@@ -1,8 +1,8 @@
 ## P2 - Lives: replay, chat, viewer cap, moderation, broadcast and polling
 
-target: 1.11.1
+target: 1.12.0
 
-Consolidated by chantier (owner, 2026-12-14). Readings that carry the `Reading owed - ` title stay separate entries.
+Consolidated by chantier (owner, 2026-12-14). Reduced 2026-12-17: the card length, the per-live seat sets and the told poll interval are built. Readings that carry the `Reading owed - ` title stay separate entries.
 
 ### `LIVE_HOST_EGRESS_BPS` (90 Mb/s) rests on the workstation's path, not on the host: re-derive it and the 24-seat cap
 
@@ -28,12 +28,16 @@ agreed with the school IT department (G14).
 ### The chat and the reactions of a live replayed in sync with the video, as on Twitch (owner wish, 2026-11-20; designed, not built)
 
 **Wrong:** the replay design says "the chat is not replayed" ([live-replays](../live-replays.md), C2 of
-[lives](../services/lives.md#live-chat-and-floating-reactions-wp-l6)); the owner wants lines and reactions
+[lives](../services/lives-chat.md)); the owner wants lines and reactions
 back in sync, as on Twitch (principle 1 of [principes](../../principes.md) is the one touched).
 `publishReplay` deletes `live_chat_messages` and `live_reaction_bursts` in the transaction that creates the
 replay post. A line is sealed under the live key (which social-service holds: integrity, not
 confidentiality against the server); reactions are plaintext counts per 2 s window; both carry
 `createdAt` on the database clock, like the replay's segments, so `atMs = createdAt - first createdAt`.
+
+**PARKED 2026-12-17** (a stored chat changes what is kept about people): the question and the recommendation
+are in [open-questions](../open-questions.md#the-chat-and-reactions-of-a-live-replayed-with-the-video-parked-2026-12-17); this
+entry keeps the design below.
 
 **Decided (owner, 2026-11-20, [decisions](../decisions/owner-decisions-of-2026-11-20.md)):** a fixed line
 under the composer on every live, "Vos messages peuvent être conservés avec la rediffusion", plus the
@@ -91,50 +95,28 @@ Charter: principles 4 and 7.
 
 1. Stage 0, a headless viewer swarm for the local estate (24 / 100 / 300 viewers polling: polls/s,
    social-service CPU, pool wait, Redis scripts/s, p95 manifest latency).
-2. Stage 1, the manifest stops costing a full check per poll (one seat set per live, the gate on a seat
-   lease, a server-told `pollAfterMs`), measured before and after with step 1.
+2. Stage 1, the manifest stops costing a full check per poll. **Built 2026-12-17:** one seat set per live (F1) and a
+   server-told `pollAfterMs` (F3, the field and the tiers). **Left:** the gate on a seat lease (F2) and the
+   per-live snapshot of the tail (F3's second half), then the before/after with step 1
+   ([live-scaling](../frontend/modules/live-scaling.md#4-the-follow-ups-this-design-writes-and-does-not-build)).
 3. S1, the bitrate measured in the app WebViews at the 2.0 Mb/s ask on both phones.
 4. Stage 3, the visible cap goes: seats count and never refuse, `LIVE_FULL` retired, admission rate and
    per-account limits in place, `limit_conn` per address deleted; then the first announced production live.
 
 **Check:** the swarm figures before and after each step; no viewer ever sees `live complet`.
 
-### P2 - a bureau holder who is not a content moderator sees no `live_chat` report of its lives
 
-**Wrong:** the moderation page's door is `isContentModerator`, so a `POST_AS_ASSO` holder who is not one
-sees no `live_chat` report of its lives and can hide a line after the end only through the route, with no
-queue to find it in ([moderation-authority](../moderation-authority.md)). The rest of the decisions of
-2026-11-15 is built (#4378, `LivesService.speaksFor`).
-
-**Build:** the bureau's queue for its lives' `live_chat` reports.
-
-**Check (bench phones and dev):** a co-holder ends a live and hides a line on a phone; a moderator hides a
-reported line after the end from the queue.
-
-### P3 - `/api/lives` is polled every 10 s with nothing on air, and sibling-status and admin-queues are asked again on every web focus (owner web log `1.8.3`)
-
-**Wrong:** over two days on one account, 307 `GET /api/lives` (a poll every 10 s with no live on air),
-118 `GET /api/calls/sibling-status` and 141 `GET /api/moderation/admin-queues`, the last two asked again on
-every web tab focus. No answer changed between two asks.
-
-**Build:** the start of a live and a change of the admin queues are events the server publishes on the
-socket; replace the poll and the focus re-ask with them (the poll kept only while the socket is down, if
-at all), so a quiet account asks nothing.
-
-**Check:** a quiet account's network log shows none of the three calls; a live start and a queue change
-still reach it.
-
-### P3 - a replay's card length is short by about 6 s and a saved replay is indexed at about 2 s by the Gallery
+### P3 - a saved replay is indexed at about 2 s by the Gallery
 
 **Wrong:**
 
-- `durationMs` is taken from the FIRST segment's arrival to the last, and the first three segments arrive
-  in one burst after the recorder's start-up, so their media is not counted (64.6 s on the card against
-  70.7 s of media on the Mi); the progress line's total jumps during play.
 - A saved replay is indexed by MediaStore at about 2 s: the Gallery plays the whole fragmented MP4 but the
   listed length and seek bar are wrong.
 
-**Build:** derive the length from the media (`atMs` of the last segment plus its length); write a moov
-duration or remux the saved part so the gallery's index agrees with the file.
+The card's length is DONE (2026-12-17, [live-replays](../live-replays.md#the-cards-length-2026-12-17)); a phone reading of it
+(card within 1 s of the media length) is owed on dev.
 
-**Check:** card length within 1 s of the media length; the Gallery's listed length matches.
+**Build:** write a moov duration or remux the saved part so the gallery's index agrees with the file (native save path,
+needs the Mi 9T).
+
+**Check:** the Gallery's listed length matches.

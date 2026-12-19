@@ -8,6 +8,7 @@ import type { PaymentRequestState } from './paymentReturn';
 import type { ProductGridLine, ProductGridPrices, ProductGridView } from './productGridContract';
 import type { RespondentChoice, RespondentIdentity } from './respondentFields';
 import { CAMPUSES, campusLabel } from '$lib/profile/miconnectProfile';
+import type { FullOption } from './optionQuota';
 
 export interface FormOption {
   label: string;
@@ -25,6 +26,8 @@ export interface FormOption {
    * (the text is kept under `otherKey(item.id)`, `answerText.ts`). At most one per question.
    */
   other?: boolean;
+  /** How many answers may pick this option (G-QUOTA, `optionQuota.ts`); absent for no limit. */
+  quota?: number;
 }
 
 export interface FormItem {
@@ -289,7 +292,7 @@ import { getToken } from '$lib/stores/auth';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { withClientVersionHeader } from '$lib/utils/appVersion';
 import { fetchUpload } from '$lib/media';
-import type { XhrUploadOptions } from '$lib/utils/uploadXhr';
+import { xhrUpload, type XhrUploadOptions } from '$lib/utils/uploadXhr';
 import {
   amountBoundsOf,
   askerCountOf,
@@ -665,6 +668,8 @@ export async function checkSubmission(
   /** The id of the caller's own answer when there is one (a `pending` one is confirmed on load). */
   submissionId?: string;
   formFull: boolean;
+  /** The limited options with no place left (G-QUOTA); absent from a server older than it. */
+  fullOptions?: FullOption[];
   /**
    * [LEGACY] The FIRST cursus slice alone, read only from a server older than D32
    * (`cursusSlicesOf`). Null when the form has one price for everybody.
@@ -795,6 +800,11 @@ export interface Submission {
    * uses (the pending hold's clock included). Absent from a server that predates it.
    */
   holdsSeat?: boolean;
+  /**
+   * A waiting answer whose person ALSO paid over capacity: a refund is owed and the answer cannot be
+   * seated meanwhile. Absent from a server that predates it.
+   */
+  paidTwinOverCapacity?: boolean;
   /** How the answer pays - online (Lydia) or cash; null on a free answer. */
   paymentMethod?: 'online' | 'cash' | null;
   /** What each ordered cell of a priced grid was CHARGED (migration 137); null without a grid. */
@@ -1064,6 +1074,11 @@ export interface ExportLabels {
   edited: string;
   /** The word after a question's label in the header of its free-comment column (`Question - Comment`). */
   comment: string;
+  /** Headers of the payment-method and payment-reference columns, written on a paid form (G-EXPORT). */
+  method: string;
+  reference: string;
+  /** What each stored payment method reads as (`online`, `cash`). */
+  methods: Record<string, string>;
   /** The words of the respondent's identity columns, mirrored by `export-labels.ts`. */
   identity: IdentityExportLabels;
   /**
@@ -1130,6 +1145,9 @@ export function exportLabels({ anonymous }: { anonymous: boolean }): ExportLabel
     guest: m.form_submitter_guest(),
     edited: m.form_export_col_edited(),
     comment: m.form_export_col_comment(),
+    method: m.form_export_col_method(),
+    reference: m.form_export_col_reference(),
+    methods: { online: m.form_responses_method_online(), cash: m.form_responses_method_cash() },
     identity: {
       promo: m.form_respondent_promo_label(),
       formation: m.form_respondent_formation_label(),
@@ -1205,6 +1223,35 @@ export async function uploadFormAnswerFile(
     `${socialUrl()}/api/forms/${encodeURIComponent(formId)}/files`,
     (token) => ({ method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd }),
     await getToken(),
+    transport
+  );
+  if (!res.ok) throw await refusal(res, 'File upload failed');
+  return res.json();
+}
+
+/** A guest's upload answers the member's fields plus the claim, shown ONCE (the server keeps its hash). */
+export interface UploadedGuestAnswerFile extends UploadedAnswerFile {
+  claim: string;
+}
+
+/**
+ * Uploads a GUEST's file for one FILE question of a public form. No session: `xhrUpload` directly,
+ * never `fetchUpload` (whose refresh-and-retry is for a signed-in caller). The answer then cites
+ * `fileId` and quotes `claim` in `fileClaims` (`submitPublicForm`); without it the file attaches to
+ * nothing and is purged within a day.
+ */
+export async function uploadPublicFormFile(
+  formId: string,
+  itemId: string,
+  file: File,
+  transport: XhrUploadOptions = {}
+): Promise<UploadedGuestAnswerFile> {
+  const fd = new FormData();
+  fd.append('itemId', itemId);
+  fd.append('file', file);
+  const res = await xhrUpload(
+    `${socialUrl()}/api/public/forms/${encodeURIComponent(formId)}/files`,
+    { method: 'POST', headers: withClientVersionHeader({}), body: fd },
     transport
   );
   if (!res.ok) throw await refusal(res, 'File upload failed');
@@ -1411,6 +1458,10 @@ export type PublicForm = Pick<
   /** What the page asks a guest about who they are; [] asks nothing (`respondentFields.ts`). */
   guestFields: RespondentChoice[];
   formFull: boolean;
+  /** The limited options with no place left (G-QUOTA); absent from a server older than it. */
+  fullOptions?: FullOption[];
+  /** Days an answer's file is kept, said under a FILE question; absent from an older server. */
+  fileRetentionDays?: number;
   /** [LEGACY] the one slice, read only from a server older than D32 (`cursusSlicesOf`). */
   pricing: PricingView | null;
   /** A guest's slices - one, a guest having no cursus. Absent from a server older than D32. */
@@ -1525,6 +1576,8 @@ export async function submitPublicForm(
     declaredPromo?: number;
     declaredStatus?: string;
     declaredCampus?: string;
+    /** The claims of the answer's files (`uploadPublicFormFile`), one per file question, at most 20. */
+    fileClaims?: { fileId: string; claim: string }[];
   }
 ): Promise<PublicSubmitReply> {
   const url = `${socialUrl()}/api/public/forms/${encodeURIComponent(id)}/submit`;

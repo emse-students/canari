@@ -1,6 +1,6 @@
 ## A desktop app for Windows, macOS and Linux, distributed unsigned (owner, 2026-11-27)
 
-target: 1.11.1
+target: 1.12.1
 
 **macOS is not urgent at all (owner, 2026-11-27: *"Mac ça ne presse pas du tout du tout"*)**: Windows
 and Linux are the first scope; the macOS build may follow later without holding the version. Windows

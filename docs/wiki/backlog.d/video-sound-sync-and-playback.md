@@ -1,6 +1,6 @@
 ## P2 - Video: sound, A/V sync, the gated switch, seek and CanaReel loading
 
-target: 1.11.1
+target: 1.12.0
 
 ### P2 - a CanaReel that never loads (owner, Android, 1.6.8, 2026-11-09): the outcome line is built, the cause is owed one reading
 
@@ -9,12 +9,6 @@ Reel videos stayed on their poster or spinner on a phone whose link shows `[CONN
 Still unmeasured: a media GET with no response head has no watch of its own (`fetchMediaObject`, `httpRangeSource`); a reel whose ref names no codecs is read whole (about 28 MB, about 55 s at 400 kbit/s); a preload still on the wire at the swipe races the stream's own ranges; the engine may take the bytes and decode nothing.
 
 Reading that settles it: pre-release on the Mi 9T, link shaped with the TCP shaper ([offline-and-weak-network](../frontend/offline-and-weak-network.md), profiles 400/400 kbit and 800/50 kbit), open CanaReels from the feed, swipe ten reels at the reader's pace, cut the link mid-download and restore it; export the in-app log and count the `[reel-view]` lines by `stopped at` stage and gate counts. Fix only what that count names.
-
-### P2 - a seek ahead in a streamed video fetches every segment before its target
-
-A stream appends 1 MiB segments in order (`segmentedMediaStream.ts`, `openConsumer`); a seek past the buffer runs the loop on until the target is buffered, so a seek to 90 % of a 60 MB video downloads 54 MB first. No direct seek exists (`tfra` is parsed only for the duration, `mp4Duration.ts`). Segments are byte ranges, not fragments, so one cannot be appended alone.
-
-Build: read the `mfra` index once (the `tfra` entries are each fragment's start time and `moof` offset), on a seek past the buffer abort the in-order loop and `SourceBuffer.abort()`, append from the `moof` at the offset the `tfra` names, go on in order from there, fill the gap only if the reader seeks back into it. Open design points: `streamSeekFloor` becomes a set of ranges, `wholeFile` is built only by a stream holding every segment, and `ManagedMediaSource` eviction on iOS ([video-player](../frontend/modules/video-player.md#a-stream-learns-its-length-from-its-tail-2026-11-11)). Check: a test that a seek fetches only the target fragment's range, then a phone reading on a weak link.
 
 ### P2 - a video's sound ran ahead of its picture: fixed (holes restored, a constant 30 fps), owed the phones' own readings and a CI row
 

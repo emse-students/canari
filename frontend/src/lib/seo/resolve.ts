@@ -57,6 +57,8 @@ export const PRIVATE_PREFIXES = [
   '/institutions',
   '/lists',
   '/login',
+  // The bureau's queue of reported live chat lines.
+  '/live-reports',
   // The school mailbox (D10): a signed-in reader's own mail.
   '/mail',
   '/notifications',
@@ -64,6 +66,8 @@ export const PRIVATE_PREFIXES = [
   // The search page: its words come from the reader, never from a crawler.
   '/search',
   '/settings',
+  // The reporting scheme: reached by whoever is looking for it inside Canari, not from a search.
+  '/vss',
   // Invite links carry a one-time token and now unfurl with the real community or group name.
   // Previewing for whoever holds the link is the point; being listed in a search index is not.
   '/c/join',
@@ -132,6 +136,7 @@ function adminTitle(section: string): string {
 const PAGE_TITLES: Record<string, () => string> = {
   '/help/lydia-pro': () => m.help_lydia_pro_title(),
   '/account/purchases': () => m.purchases_heading(),
+  '/live-reports': () => m.bureau_live_reports_title(),
   '/admin': () => m.admin_title(),
   '/admin/agenda': () => adminTitle(m.admin_pending_agenda_label()),
   '/admin/app-logs': () => adminTitle(m.admin_app_logs_label()),
@@ -243,9 +248,9 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
     return appPageSeo(path, m.minesweeper_replay_open());
   }
 
-  // A player's minesweeper achievements: named for what it is, never for the user id it carries.
+  // A player's minesweeper profile: named for what it is, never for the user id it carries.
   if (path.startsWith('/games/player/')) {
-    return appPageSeo(path, m.minesweeper_ach_profile_title());
+    return appPageSeo(path, m.minesweeper_player_title());
   }
 
   // One game's rhythm profile (a global admin's page): named for what it is, never for the score id it carries.
@@ -284,6 +289,11 @@ export function resolveSeoForPath(pathname: string): SeoMeta {
   // the id it carries, and never indexed (an app page).
   if (/^\/profile\/[^/]+\/posts$/.test(path)) {
     return appPageSeo(path, m.profile_posts_heading());
+  }
+
+  // The tab says nothing of what the page is for: somebody else may be looking at the screen.
+  if (path === '/vss' || path.startsWith('/vss/')) {
+    return appPageSeo(path, SITE.name);
   }
 
   const pageTitle = PAGE_TITLES[path];

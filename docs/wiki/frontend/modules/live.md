@@ -28,7 +28,7 @@ reached by API, and is unaffected.
 | L1 | Who may start a live? | **Any member.** |
 | L2 | Who may watch? | **The whole Canari network** - C9: the live's key travels in the row, as a post CEK does. **Narrowed 2026-10-19 by the lead on review (a safe default, reversible): a live RESPECTS SPACES LIKE A POST** - a member's live is watched by, and pushed to, readers sharing a space with the broadcaster; an association's live by the readers the association reaches (its members, its rules, a read grant for watching only). One predicate, `liveVisibleToUserSql` in `spaces/reader-spaces.ts`, gates the list, the key, the manifest and the push ([lives](../../services/lives.md#who-may-watch-the-rule-of-a-post)). |
 | L3 | Is a live kept afterwards? | **No replay: a live disappears when it ends.** The broadcaster may save it locally on their own device. |
-| L4 | What does the first version carry? | **A short live with a small audience** - tens of viewers, 30 to 60 minutes at most - with an **ephemeral live chat and floating reactions**; the chat is **encrypted with the live's key**. The audience size is superseded by L8 (no cap). **NO DURATION CAP (owner, 2026-10-31):** a live lasts as long as its broadcaster sends; the 60-minute cap and the byte budget derived from it are removed (server, client, sheet), and the server TRIMS the segments behind the newest 20 while the live runs, so what a live stores is at most 20 x 4 MiB whatever its duration ([lives](../../services/lives.md#what-one-broadcaster-may-store)). "30 to 60 minutes" above is a planning figure, no longer a limit. |
+| L4 | What does the first version carry? | **A short live with a small audience** - tens of viewers, 30 to 60 minutes at most - with an **ephemeral live chat and floating reactions**; the chat is **encrypted with the live's key**. The audience size is superseded by L8 (no cap). **NO DURATION CAP (owner, 2026-10-31):** a live lasts as long as its broadcaster sends; the 60-minute cap and the byte budget derived from it are removed (server, client, sheet), and the server TRIMS the segments behind the newest 20 while the live runs, so what a live stores is at most 20 x 4 MiB whatever its duration ([lives](../../services/lives.md#ingest-and-the-end-are-the-rows-state)). "30 to 60 minutes" above is a planning figure, no longer a limit. |
 | L5 | How is a live announced? | **A LIVE card at the top of the feed for everyone**, plus a **push ONLY to the followers** of the member or association broadcasting. |
 | L6 | How is a live moderated? | **The broadcaster hides chat messages and removes viewers; any viewer can report; staff can cut a live remotely.** |
 | L7 | In what order? | **SUPERSEDED 2026-10-19 by [D1](#decisions-of-2026-10-19): lives come BEFORE the calls revival.** Was: revive calls first, then live. The user added that what mostly blocked calls is that **Apple App Review needs a VIDEO recording showing everything works** (still to do), on top of our own tests. |
@@ -44,7 +44,7 @@ reached by API, and is unaffected.
 | SFU | `call-service`, Rust/Axum/webrtc-rs 0.17. Every track a peer publishes becomes one `TrackLocalStaticRTP` that is `add_track`ed to **every other peer in the room**, each followed by a renegotiation. So it IS one-to-many, but **symmetric**: there is no publisher/viewer role, any joined peer that sends media is fanned out to everyone. | `apps/call-service/src/main.rs` (`on_track`, the loop over `room.peers`) |
 | Simulcast | **None.** One encoding per track, forwarded as received; no layer selection. A slow viewer gets the same bitrate as a fast one, and its PLIs reach the publisher. | `main.rs` (no simulcast/RID handling) |
 | Keyframes | Subscriber PLI/FIR is relayed to the publisher, plus a coalesced 3 s recovery timer. With N viewers, every viewer's PLI lands on the broadcaster's encoder. | `forward_pli_from_subscriber`, `periodic_keyframe_recovery` |
-| Room access | `Join { room_id, room_token }`; the token is an HS256 JWT minted by chat-delivery `POST /api/calls/initiate` after a **group membership** check, valid 5 min. A live has no group, so this gate does not fit as is. | [call-service](../../services/call-service.md#websocket-protocol), [calls](calls.md#api-endpoints-chat-delivery-service) |
+| Room access | `Join { room_id, room_token }`; the token is an HS256 JWT minted by chat-delivery `POST /api/calls/initiate` after a **group membership** check, valid 5 min. A live has no group, so this gate does not fit as is. | [call-service](../../services/call-service.md#the-socket), [calls](calls.md#api-endpoints-chat-delivery-service) |
 | Frame E2E | `CallService.ts` derives one key per direction with `mlsService.exportSecret(groupId, 'mls-webrtc-media-v2', '<callId>|<sender role>', 32)` (`utils/callKeys.ts`) and applies AES-GCM in a worker through `RTCRtpScriptTransform` (or `createEncodedStreams`). **An MLS exporter needs an MLS group, and the network is not one**, so a live needs a different key source (L2: the key in the row). | `frontend/src/lib/services/CallService.ts` `setupEncryption`, `workers/encryption.worker.ts` |
 | A silent cleartext path | When `RTCRtpScriptTransform` is missing or `VITE_CALL_E2E_ENCRYPTION=false`, the client logs and sends media **unencrypted** through the SFU. Under the project's no-fallback rule this must not carry over to live: no transform, no broadcast. | `CallService.ts` `attachMediaTransforms` |
 | TURN provider | **Cloudflare TURN (the Calls/Realtime TURN service), a SaaS reached by API**, not the Cloudflare proxy: both `call-service` and chat-delivery mint credentials at `https://rtc.live.cloudflare.com/v1/turn/keys/{id}/credentials/generate-ice-servers`, and the production compose passes `CLOUDFLARE_CALLS_API_TOKEN` / `CLOUDFLARE_TURN_KEY_ID` to both. **No TURN server runs on the host** (`coturn` is in the LOCAL compose only). Whether the production secrets are set today is _(unverified: read from the compose, not the box)_. | `main.rs` `fetch_cloudflare_ice_servers`, `calls.service.ts`, `infrastructure/docker-compose.prod.yml` |
@@ -94,7 +94,7 @@ Three shapes, compared honestly.
 - **The pieces exist.** Media is already sealed in independently authenticated segments (`segmented-v1`,
   `frontend/src/lib/mediaSegmented.ts`), uploaded in parts by a resumable session
   (`PUT /api/media/upload/session/:id/parts/:index`), and read while downloading
-  ([media-service](../../services/media-service.md#segmented-media-play-while-downloading-canareels-r2---the-reader-release-2026-10-01),
+  ([media-service](../../services/media-segmented-format.md),
   [media-streaming-upload](../../services/media-streaming-upload.md)). A live segment would be one
   more object of this kind, keyed by the live key rather than a per-file CEK. What is NOT there: a
   growing object (a live has no known end, while `segmented-v1` binds its last segment), and a
@@ -240,7 +240,7 @@ streaming from Garage, **neither of which is production's path**.
   keyframe-aligned segments, uploads at 17 Mb/s, and plays a growing source through
   `ManagedMediaSource` with no append error; the app's WKWebView already plays `ManagedMediaSource`
   for segmented posts (the iPhone 12 column of the R2 table in
-  [media-service](../../services/media-service.md#segmented-media-play-while-downloading-canareels-r2---the-reader-release-2026-10-01)).
+  [media-service](../../services/media-segmented-format.md)).
 
 **What could NOT be measured, and why.**
 
@@ -271,7 +271,7 @@ visible audience ceiling for a live, "the technique must follow".** The cap of 2
 technical bound, and the "live complet" screen is NOT a product feature - nothing is to be built on
 it or around it, and it goes with the cap. Nothing here is built and no infrastructure is
 touched; this is the work an uncapped audience needs, in the order it should be measured. **What the
-cap protects.** The cap of 24 ([the viewer cap](../../services/lives.md#the-viewer-cap-wp-l4)) exists because every
+cap protects.** The cap of 24 ([the viewer cap](../../services/lives-viewers.md#the-viewer-cap)) exists because every
 viewer's copy of every segment leaves the school host's uplink (~90 Mb/s measured, 3 Mb/s a viewer) from
 Canari's own nginx. Removing the number without removing that cost makes the host the victim: 1 000
 viewers are 3 Gb/s, 1.35 TB per live-hour (3 Mb/s x 3 600 s = 1.35 GB a copy), against a link shared
@@ -281,7 +281,7 @@ with production, dev and the school's other sites.
 
 A segment is ciphertext under the live key; its URL is two uuids, the second chosen at random by the
 server and learned only from the manifest; the public route checks nothing per viewer
-([lives](../../services/lives.md#serving-a-segment-from-the-nginx-cache-wp-l4)). The content is protected by the KEY and
+([lives](../../services/lives-viewers.md#the-segment-fetch-is-the-same-request-for-every-viewer)). The content is protected by the KEY and
 the MANIFEST, never by the fetch, so a cache anywhere may hold the bytes without learning anything:
 **delivery can be offloaded without touching the seal, the key route or the removal rule.** What an
 edge copy adds to the threat model is retention outside the host: an ended live's ciphertext may
@@ -398,7 +398,7 @@ User calls, taken after the server half (WP-L2, WP-L3) was built. They supersede
 
 ## Decisions of 2026-10-20
 
-The user's answers to the moderation questions, in full on [lives](../../services/lives.md#decisions-of-2026-10-20-moderation-reactions-the-audience) (**the server half of the ladder, the 90 days, the reported chat line, the five reactions and the rules version 2 are BUILT 2026-10-21, WP-L8b** - [the ladder](../../services/lives.md#the-strike-ladder-wp-l8b), [the reported line](../../services/lives.md#a-reported-chat-line-wp-l8b); the 24 h alarm and the viewer cap are not): **strike policy** warning, then suspension of the right to broadcast, then withdrawal by staff; a cut is kept **90 days**; **no automatic cut** on N reports; live reports answered within **24 h**; **a reported chat line is kept (encrypted, for staff) until handled - this REVERSES C2** ([the consequences](../../services/lives.md#a-reported-chat-line-is-kept-until-handled-reverses-c2)); the **floating reactions** are heart, laugh, bravo, fire and the canary chick; the **first-live rules are the posts' rules**, no live-specific clause; **no viewer cap** ([the plan](#uncapped-audience---the-plan-2026-10-20)).
+The user's answers to the moderation questions, in full on [lives](../../services/lives-moderation.md) (**the server half of the ladder, the 90 days, the reported chat line, the five reactions and the rules version 2 are BUILT 2026-10-21, WP-L8b** - [the ladder](../../services/lives-moderation.md#the-strike-ladder), [the reported line](../../services/lives-moderation.md#a-reported-chat-line); the 24 h alarm and the viewer cap are not): **strike policy** warning, then suspension of the right to broadcast, then withdrawal by staff; a cut is kept **90 days**; **no automatic cut** on N reports; live reports answered within **24 h**; **a reported chat line is kept (encrypted, for staff) until handled - this REVERSES C2** ([the consequences](../../services/lives-moderation.md#a-reported-chat-line)); the **floating reactions** are heart, laugh, bravo, fire and the canary chick; the **first-live rules are the posts' rules**, no live-specific clause; **no viewer cap** ([the plan](#uncapped-audience---the-plan-2026-10-20)).
 
 ## The client foundation (2026-10-19)
 
@@ -547,7 +547,7 @@ It is reactive on the version check, so an admin closing lives takes the card an
 at the next refresh (focus, reconnect, mount). An open BROADCAST screen is not torn down by it: its
 next segment meets the server's `404`, classified `disabled` by `lib/live/api.ts` (what that screen
 then shows on a flip was not read on a phone). The server refuses on
-every request whatever the client draws ([lives](../../services/lives.md#the-two-switches-live_enabled-and-lives_mode));
+every request whatever the client draws ([lives](../../services/lives.md#the-two-switches));
 the admin control is `/admin/platform`, built like the calls one (a save sends only the fields that
 changed, and is refused when nothing loaded). `livesModesAgree.test.ts` holds the six spellings of
 the two values together.
@@ -564,7 +564,7 @@ the two values together.
 | `lib/live/livePosterCrypto.ts` | The preview's seal (`canari-live-poster-v1`, the segment seal's construction with its own label, so neither opens as the other) and `deriveLivePosterKey`, the HKDF that turns the live key into the poster key |
 | `components/live/` | `LiveFeedCard`, `LivePosterImage` (one preview, object URLs revoked), `LiveViewer`, `LiveIdentity` (who is on air: picture and name, a member or an association), `LiveBadge` |
 
-**The card (reshaped by the owner on 2026-11-07, [lives](../../services/lives.md#titles-and-the-preview-image-owner-2026-11-07)).**
+**The card (reshaped by the owner on 2026-11-07, [lives](../../services/lives-preview.md#titles-and-the-preview-image)).**
 At the top of the feed, under the tab row, FOLLOWING THE TAB (owner, 2026-11-19: "Organisations" lists association lives only, `associationId` set; "Pour toi", "Campus" and the custom tab every live the reader may watch - one predicate, `livesForTab`, on the list the server already filtered, never a second visibility rule); hidden during a search and when nothing
 is on air. ONE live is a LARGE card (4:5): its preview still, the EN DIRECT badge, the viewer count,
 the title (or "X est en live" without one), who broadcasts and the preview's age; SEVERAL are a
@@ -826,7 +826,7 @@ spinner only when the margin is gone, and the `stalled` lines' count in the expo
 | --- | --- |
 | `full` (`503 LIVE_FULL`) | "Live complet" with "Réessayer"; no automatic retry (never hammered); no seat to give back |
 | `seats-unavailable`, `rate-limited`, `unavailable` (a bare 5xx), `retry-segment`, a transport failure | "Reconnexion...", the same step again after 1 s doubling to 8 s - **never "complet"** |
-| `ended` (`410`), or `not-found` once the key was served | "Le live est terminé"; no timer left. Every final screen pauses the video, and gives the seat back: an ordinary end's purge waits for its seated viewers ([lives](../../services/lives.md#deletion-at-the-end-plus-a-sweep-q10-l3)), so a seated viewer reads `410` and fetches the segments its last manifest named; a viewer that joins after the purge reads `404` |
+| `ended` (`410`), or `not-found` once the key was served | "Le live est terminé"; no timer left. Every final screen pauses the video, and gives the seat back: an ordinary end's purge waits for its seated viewers ([lives](../../services/lives.md#deletion)), so a seated viewer reads `410` and fetches the segments its last manifest named; a viewer that joins after the purge reads `404` |
 | `not-found` before the key, `removed`, `disabled`, `refused` | the neutral "Live indisponible" |
 | An engine with no MSE or no `avc1`/`mp4a` support | "Live indisponible" (`unsupported`) |
 | The joining segment that does not open, or three segments in a row | "Live indisponible" (`undecryptable`); one segment that does not open, or one the server no longer has (`404`), is skipped |
@@ -853,7 +853,7 @@ never one line each; the key and segment bytes never.
 
 **Verified by tests only** (`livePlayer.test.ts`, `liveViewerState.test.ts`, `fmp4Segments.test.ts`,
 `openLives.test.ts`, `LiveFeedCard.svelte.test.ts`, `LiveViewer.svelte.test.ts`). **Owed on hardware**:
-check Y of [device-verification](../../device-verification.md#y-watching-a-live---owed-on-both-phones-mi-9t-iphone-12),
+check Y of [device-verification](../../device-checks-media-calls.md#check-y---watching-a-live),
 with the [broadcaster](#the-broadcaster-as-built) on the other phone. **Known gaps:** `ManagedMediaSource`'s `endstreaming` hint is ignored
 (read on the iPhone in check Y); **a live now has its own page, `/lives/<id>`** (2026-10-31): the Share button of both screens shares it (`live/shareLive.ts`, through the post mechanisms: system sheet in the phone apps, a copy elsewhere; whether the Android sheet backgrounds the page, which the broadcaster would read as `away`, is owed on a device), it is claimed as an app link (`/lives/*` in `appSiteAssociation.ts`, `tauri.conf.json`, the Android manifest) and it is where `fr.emse.canari://live/<id>`, the "X est en live" push, lands. The page opens the viewer; a 404/410 (ended, or not visible to the reader - the server answers both alike) reads "Ce live est terminé", never a raw error (`live/liveRoute.ts`). **The push skips devices known to run a build below `1.5.4`** (the lives floor): social-service puts `minAppVersion` in the push data (since 2026-11-10 from the key's floor in `notification-client-floor.ts`, [one table for every key](../../legacy-compatibility.md#the-client-floor-of-every-notification-type-owner-2026-11-10)), chat-delivery's `sendPushToUser` drops tokens whose `key_package.deviceAppVersion` is below it and strips the key; a device whose build was never reported is kept (and counted in the log). **Screens, 2026-10-31 (owner):** the chat has no box and scrolls (`live/chatScroll.ts`: follow only from the bottom, else a chip); a tap on a line opens its Report / Hide; the broadcaster's End is small at the top right and asks; "En direct" in the composer closes it and the posts page hosts the live.
 
@@ -918,7 +918,7 @@ the member no longer learns it from a refused `POST /api/lives`. Rules of the re
 
 Tests: "the right to broadcast, read before Start (WP-L8)" in `liveBroadcast.svelte.test.ts`, the two
 standing cases of `LiveBroadcaster.svelte.test.ts`, the route in `api.test.ts`. Read on the web, the iPhone 12 and the Mi 9T
-(2026-11-16, [readings](../../device-verification.md#the-mi-9t-readings-of-2026-11-16-fourth-sitting-the-pre-live-suspension)).
+(2026-11-16, [readings](../../device-verification.md)).
 
 **The title and the preview (owner, 2026-11-07).** The pre-live sheet carries an optional title field
 when the limits serve `titleMaxChars`: one line, cut at 80 CODE POINTS as typed (`liveTitle.ts`,
@@ -931,7 +931,7 @@ The preview still is grabbed from the screen's own `<video>` (the camera or a sh
 a canvas 480 px wide (never upscaled), JPEG at quality 0.7 - JPEG because WebKit has no WebP
 encoder - sealed under the POSTER key (`deriveLivePosterKey`: WebCrypto HKDF-SHA256 of the live key,
 salt the live id, info `canari-live-poster-v1`, derived once per live - a key that opens this image
-and no segment or chat line, [lives](../../services/lives.md#titles-and-the-preview-image-owner-2026-11-07))
+and no segment or chat line, [lives](../../services/lives-preview.md#titles-and-the-preview-image))
 and `PUT` by `LivePosterSender`. **Its cadence is the segment index, not a clock**: segment 0, then
 every `posterEverySegments(previewPeriodMs)` segments - the server's ONE preview period (16 s) in
 2 s segments, so 8 - and a broadcaster with no segment going out sends no preview. One turn at a time
@@ -1002,7 +1002,7 @@ of `trun`s (Chromium and WebKit write one per track per fragment; several are re
 already stored (three days) and lives from app versions already installed; a second copy at the
 broadcaster would be duplication. **A replay saved to the gallery** (`replaySave.ts`) is a file of the
 recorder's bytes and is NOT corrected - and does not drift: a native player places each fragment by
-its `tfdt` and has no MSE discontinuity rule to drop audio by. **Read (S13, 2026-11-20, `1.7.1-alpha.5`)**: the Mi 9T broadcast 14.6 min watched in desktop Chrome, its front camera in the dark delivering 12.4-12.9 fps for the last 6.4 min (a dark surface and a saturated CPU left the back camera at 30 fps; flipping to the front camera did it); the viewer logged `191 last frames held` and the stream-level offset (audio end minus video end) went 58.6 ms at the start, 78.9 ms at the first fragment under 15 fps, 50.3 ms at the end: it did not grow ([S13](../../device-verification.md#the-readings-of-2026-11-20-s13-171-alpha5-replays-sound-under-15-fps-messages-and-the-iphone)). The method is the stream's own timestamps, not a clap.
+its `tfdt` and has no MSE discontinuity rule to drop audio by. **Read (S13, 2026-11-20, `1.7.1-alpha.5`)**: the Mi 9T broadcast 14.6 min watched in desktop Chrome, its front camera in the dark delivering 12.4-12.9 fps for the last 6.4 min (a dark surface and a saturated CPU left the back camera at 30 fps; flipping to the front camera did it); the viewer logged `191 last frames held` and the stream-level offset (audio end minus video end) went 58.6 ms at the start, 78.9 ms at the first fragment under 15 fps, 50.3 ms at the end: it did not grow ([S13](../../device-verification.md)). The method is the stream's own timestamps, not a clap.
 
 ### Background, a lens taken, and the same live
 
@@ -1151,7 +1151,7 @@ act on), each row with the lift; it is read on every visit, and a lift re-reads 
 UI yet and no client function: add one with its first consumer. The page's success toasts (cut,
 withdrawal, lift) are `'info'`: `showToast` defaults to `'error'`, and the three were drawn red until
 1.7.0. The member is told of the lift by a `live_reinstated` notice
-([lives](../../services/lives.md#the-three-pushes-a-broadcaster-gets-wp-l8b)). Tests: the standing,
+([lives](../../services/lives-moderation.md#the-strike-ladder)). Tests: the standing,
 withdrawal and lift blocks of
 `ModerationLiveBlock.svelte.test.ts`, the route in `live/api.test.ts`.
 
@@ -1171,14 +1171,14 @@ who broadcasts. **Reporting ONE chat line is built (WP-L8b client half, 2026-10-
 (`data-live-chat-report`) on every numbered line that is not the reader's own in `LiveChatPanel`, wired
 by `LiveViewer` (`report={(line) => (reportedLine = line)}`) to `LiveChatReportDialog`
 ([decisions of 2026-10-21](#decisions-of-2026-10-21-reactions-rules-and-the-chat-line-report-client-half),
-[lives](../../services/lives.md#a-reported-chat-line-wp-l8b)). The viewer's TOP-BAR control still
+[lives](../../services/lives-moderation.md#a-reported-chat-line)). The viewer's TOP-BAR control still
 reports the live or the person. Tests: `LiveReportControl.svelte.test.ts`, the flag in
 `LiveViewer.svelte.test.ts`.
 
 **Verified by tests** (fakes for the recorder, camera, uploader and server; no clock, no sleep):
 `fmp4Segments.test.ts`, `liveSegmentPipeline.test.ts`, `liveBroadcast.svelte.test.ts`, `liveDevice.test.ts`,
 `LiveBroadcaster.svelte.test.ts`, the composer chip in `PostComposerBar.svelte.test.ts`. **Owed on the
-phones**: [LIVE-B1](../../device-verification.md#live-b1-the-broadcaster-on-both-bench-phones---owed-on-both) -
+phones**: [LIVE-B1](../../device-checks-media-calls.md#live-b1-the-broadcaster-on-both-bench-phones) -
 ten minutes on air watched, background and return, past the window, a network cut, the end, battery
 unplugged, the screen kept on; and whether the iOS app's WKWebView honours
 `videoKeyFrameIntervalDuration` (WP-L1 read Safari only).
@@ -1186,7 +1186,7 @@ unplugged, the screen kept on; and whether the iOS app's WKWebView honours
 ## The chat and the floating reactions, client half (WP-L6, 2026-10-19, draft)
 
 The server half and its sixteen decisions (C1-C16) are on
-[lives](../../services/lives.md#live-chat-and-floating-reactions-wp-l6); this is what the client
+[lives](../../services/lives-chat.md); this is what the client
 does with them. Behind `LIVE_ENABLED` like the rest: the chat exists only inside the viewer.
 
 | File | What it holds |
@@ -1274,7 +1274,7 @@ The owner's two axes of 2026-11-07: readable over the picture, and more alive.
 
 - **Built, readable.** The bottom block of the viewer carries a taller dark gradient (`via-cn-scrim/30`, `pt-24`, tokens only); a line is medium weight with a double shadow (a tight edge and a soft halo); the oldest lines already fade out at the top of the list (mask). Each line already showed the author's avatar and name; a test now pins it.
 - **Built, the host marked.** `LiveChatPanel` takes `hostId` (the viewer passes `live.broadcasterId`): that account's lines carry a "Host" pill (`live_chat_host`). Nothing new is disclosed: the broadcaster's id is already in the live's list item, and the chat shows authors to its whole audience.
-- **Arrival lines: DECIDED 2026-11-07 (owner), built.** "X a rejoint" lines are visible to every viewer, rate-limited (option (c)); the owner answered knowing it shows everyone who joined. It deliberately reverses the standing rule of [lives](../../services/lives.md#arrival-lines-owner-2026-11-07) ("a count, never an identity"), recorded as decision 12 of the owner's 2026-11-07 list (`docs/wiki/decisions/owner-decisions-of-2026-11-07.md`); the server half, the filters and the rate rule are there. **Client:** `LiveChatSession` sends `arrivalsAfter`, and draws each `arrivals` row as a line of `kind: 'arrival'` (the joiner's avatar, the name resolved like an author's, "a rejoint") and the fold as `kind: 'arrivals-more'` ("et N autres ont rejoint", singular for 1). They carry no id, so the panel offers no report and no hide on them; they sort a half step after the poll's message cursor, so a later message lands under them; they never raise the "new messages" chip; only the newest 20 stay (`LIVE_ARRIVAL_LINES_KEPT`). A withheld block carries no arrival fields and resets the cursor, so the next served poll is a joiner's. The privacy policy and the terms were updated with the register (C19).
+- **Arrival lines: DECIDED 2026-11-07 (owner), built.** "X a rejoint" lines are visible to every viewer, rate-limited (option (c)); the owner answered knowing it shows everyone who joined. It deliberately reverses the standing rule of [lives](../../services/lives-viewers.md#arrival-lines) ("a count, never an identity"), recorded as decision 12 of the owner's 2026-11-07 list (`docs/wiki/decisions/owner-decisions-of-2026-11-07.md`); the server half, the filters and the rate rule are there. **Client:** `LiveChatSession` sends `arrivalsAfter`, and draws each `arrivals` row as a line of `kind: 'arrival'` (the joiner's avatar, the name resolved like an author's, "a rejoint") and the fold as `kind: 'arrivals-more'` ("et N autres ont rejoint", singular for 1). They carry no id, so the panel offers no report and no hide on them; they sort a half step after the poll's message cursor, so a later message lands under them; they never raise the "new messages" chip; only the newest 20 stay (`LIVE_ARRIVAL_LINES_KEPT`). A withheld block carries no arrival fields and resets the cursor, so the next served poll is a joiner's. The privacy policy and the terms were updated with the register (C19).
 
 ## The first rig readings, and what they hold against the `lives_mode` flip (LIVE-WEB, 2026-10-27)
 
@@ -1330,11 +1330,11 @@ Q1 = C; since 2026-10-19 WP-L0 no longer precedes the lives ([D1](#decisions-of-
 | **WP-L1** (**the phone half measured 2026-10-19, [above](#wp-l1---measured-2026-10-19); the host's uplink and the unplugged battery are owed**) | **The C feasibility bench, before any product code**: on both phones, record 720p into short fMP4 segments for 30-60 min, seal and upload them, and play a growing source through MSE in the WebView. **And the host's usable uplink**, from the DSI's answer first (Q3), which sets the viewer cap L8 turns into. | `frontend/src/lib/mediaSegmented.ts`, the camera of [reels](reels.md), the segmented reader | latency, phone uplink, battery and heat measured on Mi 9T and iPhone 12, and the host's usable uplink, written here; or a refutation of C |
 | **WP-L2** (**built 2026-10-18, server only, [lives](../../services/lives.md)**) | **The live row and its key**: a `lives` record (broadcaster, as-association, key, `started_at`, `ended_at`), removed-viewer list, the end as durable state. | social-service posts / reels server ([reels (server)](../../services/reels.md)) | API tests: key served as a post CEK to members; refused to a removed viewer; nothing after `ended_at` |
 | **WP-L3** (**built 2026-10-18, server only, [lives](../../services/lives.md)**) | **Segment ingest and the manifest**: a growing sealed object or one object per segment, a manifest viewers poll, deletion at `ended_at` plus a sweep (Q10). | the upload session ([media-streaming-upload](../../services/media-streaming-upload.md)) | specs: a segment out of order is refused; the manifest stops at `ended_at`; everything is gone after the sweep |
-| **WP-L4** (**built 2026-10-19, server and nginx, [lives](../../services/lives.md#serving-a-segment-from-the-nginx-cache-wp-l4); cap 24 viewers from the measured ~90 Mb/s, [viewer cap](../../services/lives.md#the-viewer-cap-wp-l4)**) | **Segments served by nginx**: an unauthenticated route for sealed live segments answered by Canari's own nginx (cache or static files), never reaching media-service or the database; the per-host viewer cap from WP-L1's uplink figure, refused with a clear "live full" screen. | `infrastructure/local/Dockerfile.frontend` (Canari's nginx), `GET /api/media/public/:id` as the model | a second viewer's fetch is served without a media-service log line; viewer N+1 past the cap is refused |
+| **WP-L4** (**built 2026-10-19, server and nginx, [lives](../../services/lives-viewers.md#the-segment-fetch-is-the-same-request-for-every-viewer); cap 24 viewers from the measured ~90 Mb/s, [viewer cap](../../services/lives-viewers.md#the-viewer-cap)**) | **Segments served by nginx**: an unauthenticated route for sealed live segments answered by Canari's own nginx (cache or static files), never reaching media-service or the database; the per-host viewer cap from WP-L1's uplink figure, refused with a clear "live full" screen. | `infrastructure/local/Dockerfile.frontend` (Canari's nginx), `GET /api/media/public/:id` as the model | a second viewer's fetch is served without a media-service log line; viewer N+1 past the cap is refused |
 | **WP-L5** (**viewer and broadcaster built 2026-10-19 behind `LIVE_ENABLED` (dev builds only until the production flip of 2026-10-30), [viewer](#the-viewer-as-built-2026-10-19), [broadcaster](#the-broadcaster-as-built); the phone readings are owed**) | **Broadcaster and viewer UI**: composer "Live" entry, broadcast screen, viewer screen, reconnect state (Q5), first-live rules (L11). | the composer ([posts](posts.md)) and camera ([reels](reels.md)) | e2e on two browser contexts; phone readings on Mi 9T and iPhone 12 |
-| **WP-L6** (**server half MERGED (#2131), client half in review (#2136), 2026-10-19 - the client is [here](#the-chat-and-the-floating-reactions-client-half-wp-l6-2026-10-19-draft); the 16 decisions C1-C16 are on [lives](../../services/lives.md#live-chat-and-floating-reactions-wp-l6): PostgreSQL rows erased with the live, carried by the manifest poll, NOT the WS gateway**) | **Live comments and floating reactions ARE wanted (user, 2026-10-19, D5)**, encrypted with the live key, ephemeral. | the manifest poll (`lives.controller.ts`), the segment seal (`liveCrypto.ts`) | tests: messages unreadable without the key; nothing persisted after `ended_at` |
-| **WP-L7** (**server half built 2026-10-19, [lives](../../services/lives.md#the-push-to-the-followers-wp-l7-server-half); a tap lands on the feed (`appRouteForDeepLink` owns the `live` host), where the LIVE card is (dev builds only, [viewer](#the-viewer-as-built-2026-10-19)); the live's own viewer route is still owed**) | **Announcement**: LIVE card at the top of the feed; push to followers (L10), sent at the first stored segment. | the feed, `PostNotificationsService` | tests on the follower set incl. mutes; one push per live, never on reconnect |
-| **WP-L8** (**RELEASE BLOCKER before any stable, D3; moderation works like posts, D6: reuse the posts code path, no parallel mechanism. SERVER HALF BUILT 2026-10-19** ([lives](../../services/lives.md#moderation-wp-l8-server-half)): a live reported through `content_reports`, the staff cut `POST /api/lives/:id/cut` (410 `endReason: 'cut'`), the first-live rules acceptance recorded (L11), remove-viewer and blocks as built in WP-L2; **client half built 2026-10-19, the viewer's report control included** (cut screens, bell row, admin cut button: [the moderation client](#the-moderation-client-wp-l8s-client-half-2026-10-19); the broadcaster's rules sheet is built), chat hiding inside WP-L6 by the contract written there, and the strike policy and cut retention, the user's) | **Moderation**: hide message, remove viewer, block, report a live through `content_reports` like a post, staff remote cut (the live equivalent of "delete the post"). | `content_reports`, [moderation-and-blocking](../../moderation-and-blocking.md) | tests: a cut ends the live and the row; a report reaches staff while live |
+| **WP-L6** (**server half MERGED (#2131), client half in review (#2136), 2026-10-19 - the client is [here](#the-chat-and-the-floating-reactions-client-half-wp-l6-2026-10-19-draft); the 16 decisions C1-C16 are on [lives](../../services/lives-chat.md): PostgreSQL rows erased with the live, carried by the manifest poll, NOT the WS gateway**) | **Live comments and floating reactions ARE wanted (user, 2026-10-19, D5)**, encrypted with the live key, ephemeral. | the manifest poll (`lives.controller.ts`), the segment seal (`liveCrypto.ts`) | tests: messages unreadable without the key; nothing persisted after `ended_at` |
+| **WP-L7** (**server half built 2026-10-19, [lives](../../services/lives-preview.md#the-push-to-followers); a tap lands on the feed (`appRouteForDeepLink` owns the `live` host), where the LIVE card is (dev builds only, [viewer](#the-viewer-as-built-2026-10-19)); the live's own viewer route is still owed**) | **Announcement**: LIVE card at the top of the feed; push to followers (L10), sent at the first stored segment. | the feed, `PostNotificationsService` | tests on the follower set incl. mutes; one push per live, never on reconnect |
+| **WP-L8** (**RELEASE BLOCKER before any stable, D3; moderation works like posts, D6: reuse the posts code path, no parallel mechanism. SERVER HALF BUILT 2026-10-19** ([lives](../../services/lives-moderation.md)): a live reported through `content_reports`, the staff cut `POST /api/lives/:id/cut` (410 `endReason: 'cut'`), the first-live rules acceptance recorded (L11), remove-viewer and blocks as built in WP-L2; **client half built 2026-10-19, the viewer's report control included** (cut screens, bell row, admin cut button: [the moderation client](#the-moderation-client-wp-l8s-client-half-2026-10-19); the broadcaster's rules sheet is built), chat hiding inside WP-L6 by the contract written there, and the strike policy and cut retention, the user's) | **Moderation**: hide message, remove viewer, block, report a live through `content_reports` like a post, staff remote cut (the live equivalent of "delete the post"). | `content_reports`, [moderation-and-blocking](../../moderation-and-blocking.md) | tests: a cut ends the live and the row; a report reaches staff while live |
 | **WP-L9** (Q2 answers precede any store submission, D3; **the answers and what is missing: [store-ugc-answers](../../store-ugc-answers.md)**) | **Store review**: UGC answers (Q2), the review video for live, then a pre-release to testers. | [mobile](../mobile.md) submission notes | accepted builds on both stores |
 | **WP-L10** (only if A is kept) | **Low-latency small-audience mode on the SFU**: a `broadcast` room kind (broadcaster-only publish, receive-only viewers, a cap, a server-side kick), frame E2E keyed by the live key with **no cleartext path**, the SFU bench with 1 then 30 subscribers. | `apps/call-service/src/main.rs` `on_track`, `tests/relay_path.rs`, `CallService.ts` `setupEncryption` | Rust tests: a viewer's track is refused, a kicked peer cannot rejoin; a missing transform refuses to broadcast; TURN GB per live-hour measured |
 
@@ -1349,7 +1349,7 @@ Q1 = C; since 2026-10-19 WP-L0 no longer precedes the lives ([D1](#decisions-of-
 
 ## Decisions of 2026-10-21: reactions, rules and the chat-line report (client half)
 
-Built for the owner decisions of 2026-10-20 ([lives](../../services/lives.md#decisions-of-2026-10-20-moderation-reactions-the-audience)); behind `LIVE_ENABLED` (every build since 2026-10-30).
+Built for the owner decisions of 2026-10-20 ([lives](../../services/lives-moderation.md)); behind `LIVE_ENABLED` (every build since 2026-10-30).
 
 - **Reactions.** `LIVE_REACTION_KINDS` (`lib/live/liveChat.ts`) is `like` (heart), `laugh`, `clap` (bravo), `fire`, `canari`; `love` and `happy` are gone from the type, the bar, the layer and the tests. The emoji and names sit in one table there (`LIVE_REACTION_ART`): the three shared kinds reuse the posts' `post_reaction_name_*` labels, `clap` and `fire` have `live_reaction_name_clap` / `_fire`. Pictures are the Noto SVGs already in the set ([emoji](../emoji.md)); nothing was added. **The server's `LIVE_REACTION_KINDS` must become the same five, or a burst of `clap`/`fire` is refused `400 LIVE_REACTION_INVALID`.**
 - **First-live rules.** The sheet shows the posts' rules, i.e. section 5 of the terms of use (`/legal/cgu#regles`): illegal/hateful/privacy, sexual content, harassment, malware and fraud, the sanction line, and a link to the terms. The four live-specific clauses (`live_rules_cut`, `live_rules_responsible`, the old wording) are deleted. **`LIVE_RULES_VERSION` lives on the server only** (the client reads `rulesVersion` from `/api/lives/limits` and `/rules`), so it must be raised there for everyone to re-accept.
@@ -1363,7 +1363,7 @@ Built for the owner decisions of 2026-10-20 ([lives](../../services/lives.md#dec
 broadcaster - a count, never a name or a list, to anybody.** The number is **EXACT, not rounded -
 confirmed by the owner 2026-10-21**. The server side (what a viewer is, blocked accounts counted, the reasoning on
 exactness, what happens when Redis does not answer) is
-[lives](../../services/lives.md#the-viewer-count-2026-10-21), the only copy. Behind
+[lives](../../services/lives-viewers.md#the-viewer-count), the only copy. Behind
 `LIVE_ENABLED` (every build since 2026-10-30), like the rest of the live.
 
 - **No new request.** The manifest carries `viewers` (`number | null`). The viewer's `LivePlayer`
@@ -1493,7 +1493,7 @@ column share ONE flex row (the chat \`flex-1 min-w-0\`, the column \`shrink-0\`)
 whatever the bar leaves and the two cannot meet at any window width - no width is written down; the camera-off and sound notices stay in the same column. Charter: principle
 7 (simplicity). Tested in \`LiveBroadcaster.svelte.test.ts\` (aria-labels and tooltips, no text, one
 row); read at 1280 and ~640 px on a desktop live on `1.7.0-alpha.11` and `alpha.12`
-([readings](../../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)).
+([readings](../../device-verification.md)).
 
 **The control that draws them (owner, 2026-11-16, after a reading of the on-air bar: labelled pills
 wrapped onto a second line and rode over the comment field).** ONE icon-only row, a rounded-full
@@ -1508,7 +1508,7 @@ column share ONE flex row (the chat \`flex-1 min-w-0\`, the column \`shrink-0\`)
 whatever the bar leaves and the two cannot meet at any window width - no width is written down; the camera-off and sound notices stay in the same column. Charter: principle
 7 (simplicity). Tested in \`LiveBroadcaster.svelte.test.ts\` (aria-labels and tooltips, no text, one
 row); read at 1280 and ~640 px on a desktop live on `1.7.0-alpha.11` and `alpha.12`
-([readings](../../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)).
+([readings](../../device-verification.md)).
 
 **The scene state machine** (`planSceneChange`): the scene shown -> nothing; a scene showing the
 screen while none is held -> ASK for one (the picker, from that click), switch only once granted, a
@@ -1631,7 +1631,7 @@ waits for is the reading, not more code. Re-read against the brief of 2026-11-16
   is one condition removed plus a reading on each desktop webview, the day a desktop app is released.
 
 **Work packages**: none left to build for `1.7.0`. **Readings owed**: the one above, read by the bench on `1.7.0-alpha.5` (2026-11-16, a shared TAB through a
-flag that skips the picker, [sitting](../../device-verification.md#the-desktop-screen-share-reading-of-2026-11-16-170-alpha5)); the owner keeps
+flag that skips the picker, [sitting](../../device-verification.md)); the owner keeps
 only the hand rows (the real picker and window, the bar's own button, the camera light). Not measured and not owed for the stable:
 Safari on macOS (it records MP4, so it would get the scenes; no Mac on the bench) and a modest
 laptop's drawing cost (the reading's `[LIVE-STUDIO] drew` line answers it on the owner's machine).
@@ -1729,7 +1729,7 @@ with accounts the server's `mention-audience` lets through; a failed ask offers 
 directory and warns. The text carries `@[id]` tokens; `LiveChatSession.deliver` reads them from the line
 it drew and sends them as `mentions` beside the sealed text, the same ones on a retry. A line draws
 through `LiveChatLineText` and `LiveChatMention`; `mentionsViewer` tints the line of the account it names.
-Server: [lives](../../services/lives.md#mentions-in-the-live-chat-owner-2026-11-09). Owed: a phone
+Server: [lives](../../services/lives-chat.md#mentions). Owed: a phone
 reading of the picker over a playing live (the keyboard and the dropdown above the composer), and the
 push on both phones.
 
@@ -1764,7 +1764,41 @@ back to the top) reads once at once, skipped only if a read is already out. Idem
 top of an open feed now reads the (small) list every 16 s even with nothing on air, as with one on air before.
 A push event (a server-sent start/end) would remove that poll; it is not built (it would need a new
 channel). Tests: `LiveFeedCard.svelte.test.ts` (a start with no card drawn; an end read on re-entry).
-Read on the Mi 9T on `1.7.0-alpha.7` (2026-11-17, [readings](../../device-verification.md#the-mi-9t-readings-of-2026-11-17-170-alpha7-the-envoyer-a-retakes-on-section-22s-screens)): start, end and a backgrounded app all followed with no relaunch; the entry is deleted.
+Read on the Mi 9T on `1.7.0-alpha.7` (2026-11-17, [readings](../../device-verification.md)): start, end and a backgrounded app all followed with no relaunch; the entry is deleted.
+
+
+## The feed card is told, not polling (2026-12-17)
+
+Owner web log `1.8.3`, an account with nothing on air: 307 `GET /api/lives` in two days (a read every 10 s
+while the card's place was watched), none answering differently. The 2026-11-16 design above read the list on
+a timer whenever the place was watched, because "there is no socket event for a live". There is one now.
+
+**The signal.** Segment 0 of a live, once stored, publishes ONE content-free `live.list.changed` frame
+(`signalLiveListChanged`, `apps/social-service/src/lives/live-list-signal.ts`, over `chat:channel_events` like
+`admin.queues.changed`) to every account whose own list may carry that live. **The audience is the list's, not
+the push's**: `liveListAudienceSql()` is `liveAudienceSql(true, { readGrants: true })`, the predicate of
+`GET /api/lives` (`liveVisibleToViewerSql`) over every account, minus blocks and removed viewers - a member's
+live reaches whoever shares a space with them, not only their followers, and read grants count. It is sent
+whether or not the push was claimed (an association's 6 h slot may be taken: listed, never pushed), batched by
+500 accounts per frame. The integration spec pins it: the audience equals the accounts whose own `listOpen`
+carries the live. The END of a live is NOT a frame: while a live is listed the card still reads on the preview
+period and sees the end there.
+
+**The client.** `LiveFeedCard` follows `followLiveListChanges` (`frontend/src/lib/live/liveListSignal.ts`): a
+frame, or the gateway socket (re)opening (`syncConnectionAfterWsOpen`: a frame sent while it was down is never
+replayed), reads the list at once when the place is watched and owes the entry read otherwise. On the web only
+the leader tab holds the socket, so it tells the others over a `BroadcastChannel` (`canari-live-list`), even
+with no card of its own. **With nothing listed the card asks nothing**: no timer, no entry read on a return to
+the place (an empty list stays empty until told), no `GET /api/lives/limits` (they only name the preview
+period). The timer and the entry read run only while a live is listed (`lives.length > 0`).
+
+**An account that gains the live later.** An accepted follow request tells that one account at once when the broadcaster is on air (`LiveListSignal.toAccount`); the other audience changes (a space joined, a read grant, a block lifted) heal at the next feed load or socket reopen ([decision](../../decisions/2026-12-17/boot-and-polling-told-not-asked.md)). A read that fails (transport, 5xx, rate limit) with an empty list is re-run by the link coming back, the place watched again or the next frame, never a timer.
+
+**What is not built, on purpose.** A frame for the END (a second hook on every ending path: the broadcaster,
+the sweeps, a cut); the timer covers it while a live is listed. Old installed apps ignore the frame: the routing
+prefix `live.` is unknown to them, so each frame costs one `Unhandled channel event type` line in THEIR in-app
+log, and their own poll still reads the list
+([legacy-compatibility](../../legacy-compatibility.md#frames-an-old-app-does-not-route-2026-12-17)).
 
 ## The broadcaster's controls are one right-edge column (owner, 2026-11-19)
 

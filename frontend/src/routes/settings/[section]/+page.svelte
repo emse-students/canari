@@ -2,6 +2,7 @@
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import SettingsPreferencesSection from '$lib/components/settings/SettingsPreferencesSection.svelte';
   import SettingsNotificationsSection from '$lib/components/settings/SettingsNotificationsSection.svelte';
+  import SettingsTimetableSection from '$lib/components/settings/SettingsTimetableSection.svelte';
   import SettingsSecuritySection from '$lib/components/settings/SettingsSecuritySection.svelte';
   import SettingsBackupSection from '$lib/components/settings/SettingsBackupSection.svelte';
   import SettingsAboutSection from '$lib/components/settings/SettingsAboutSection.svelte';
@@ -28,6 +29,8 @@
     <SettingsPreferencesSection />
   {:else if section === 'notifications'}
     <SettingsNotificationsSection />
+  {:else if section === 'timetable'}
+    <SettingsTimetableSection />
   {:else if section === 'security'}
     <SettingsSecuritySection />
   {:else if section === 'backup'}

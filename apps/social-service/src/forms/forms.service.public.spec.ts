@@ -195,7 +195,9 @@ describe('FormsService - public forms', () => {
           'currency',
           'cursusSlices',
           'description',
+          'fileRetentionDays',
           'formFull',
+          'fullOptions',
           'guestFields',
           'id',
           'imageUrl',
@@ -518,12 +520,19 @@ describe('FormsService - public forms', () => {
     it.each([
       ['a cotisation grant', { grantsCotisation: true }, 'FORM_PUBLIC_COTISATION_GRANT'],
       ['an audience condition', { submitCondition: { promo: [2026] } }, 'FORM_PUBLIC_AUDIENCE'],
-      ['a file question', { items: [{ id: 'q1', label: 'CV', type: 'file' }] }, 'FORM_PUBLIC_FILE'],
     ])('refuses a public form with %s under its code', async (_name, over, code) => {
       const { service } = makeService();
       const refusal = await service.create(input(over)).catch((e: unknown) => e);
       expect(refusal).toBeInstanceOf(BadRequestException);
       expect((refusal as BadRequestException).getResponse()).toMatchObject({ code });
+    });
+
+    // Guest files (owner, 2026-12-17): a public form may ask for a file, claimed by a secret.
+    // Control: `FORM_PUBLIC_FILE` restored in the option table -> this save is refused.
+    it('accepts a public form with a file question', async () => {
+      const { service, formRepo } = makeService();
+      await service.create(input({ items: [{ id: 'q1', label: 'CV', type: 'file' }] }));
+      expect(formRepo.save).toHaveBeenCalled();
     });
 
     // A guest has no promo, formation or cotisation, so it lands in the "everyone else" tier of each

@@ -235,7 +235,7 @@ describe('JoinRequestRow', () => {
 
     expect(target.querySelector('[data-join-request]')).toBeNull();
     expect(target.querySelector('[data-join-declined="carol"]')!.textContent).toContain(
-      'Vous avez refusé la demande de Name(carol)'
+      'Tu as refusé la demande de Name(carol)'
     );
     // An accepted ask is followed by the ordinary memberAdded notice, written by the Add itself.
     expect(target.querySelector('[data-join-declined="erin"]')).toBeNull();

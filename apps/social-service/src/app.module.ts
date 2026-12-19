@@ -16,6 +16,7 @@ import { InternalModule } from './internal/internal.module';
 import { PublicModule } from './public/public.module';
 import { RedisModule } from './common/redis';
 import { AdminQueueSignalModule } from './admin-queues/admin-queue-signal.service';
+import { LiveListSignalModule } from './lives/live-list-signal';
 import { createDataSource } from './common/synchronize-prerequisites';
 import { PG_SESSION_OPTIONS } from './common/pg-session-options';
 import { CanaquizModule } from './canaquiz/canaquiz.module';
@@ -25,6 +26,7 @@ import { BookingsModule } from './bookings/bookings.module';
 import { LivesModule } from './lives/lives.module';
 import { UsageModule } from './usage/usage.module';
 import { BirthdaysModule } from './birthdays/birthdays.module';
+import { TimetableModule } from './timetable/timetable.module';
 import { VssModule } from './vss/vss.module';
 import { HealthController } from './health.controller';
 import { typeormSynchronize } from './typeorm-synchronize';
@@ -40,6 +42,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
     RedisModule,
     UsageModule,
     AdminQueueSignalModule,
+    LiveListSignalModule,
     TypeOrmModule.forRootAsync({
       useFactory: () => ({
         type: 'postgres',
@@ -87,6 +90,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
     LivesModule,
     // Birthdays on profiles (docs/wiki/birthdays.md): the date, its visibility, the ring, the notice.
     BirthdaysModule,
+    TimetableModule,
     // The VSS reporting scheme (docs/wiki/vss-reporting.md), every route behind VSS_ENABLED.
     VssModule,
   ],

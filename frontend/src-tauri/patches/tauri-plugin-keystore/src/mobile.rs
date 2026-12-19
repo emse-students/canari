@@ -35,10 +35,7 @@ impl<R: Runtime> Keystore<R> {
 
     /// Retrieve a raw 32-byte key by alias. Returns `None` if not found.
     /// Triggers biometric authentication on mobile before returning.
-    pub fn get_key_bytes(
-        &self,
-        payload: GetKeyBytesRequest,
-    ) -> crate::Result<GetKeyBytesResponse> {
+    pub fn get_key_bytes(&self, payload: GetKeyBytesRequest) -> crate::Result<GetKeyBytesResponse> {
         self.0
             .run_mobile_plugin("getKeyBytes", payload)
             .map_err(Into::into)
@@ -62,6 +59,39 @@ impl<R: Runtime> Keystore<R> {
     pub fn delete_key_bytes(&self, payload: DeleteKeyBytesRequest) -> crate::Result<()> {
         self.0
             .run_mobile_plugin("deleteKeyBytes", payload)
+            .map_err(Into::into)
+    }
+
+    /// Write a PRESENCE-BOUND key: no unattended copy exists of it anywhere. Raises the sheet on
+    /// Android (the wrapping key encrypts only behind it). Rust-only, like every bound-key call: not a
+    /// `#[command]`, not in the ACL, so no JS can reach it.
+    pub fn store_bound_key(&self, payload: StoreBoundKeyRequest) -> crate::Result<()> {
+        self.0
+            .run_mobile_plugin("storeBoundKey", payload)
+            .map_err(Into::into)
+    }
+
+    /// Read a presence-bound key behind the sheet. `None` means PROVEN gone.
+    pub fn get_bound_key(&self, payload: GetBoundKeyRequest) -> crate::Result<GetKeyBytesResponse> {
+        self.0
+            .run_mobile_plugin("getBoundKey", payload)
+            .map_err(Into::into)
+    }
+
+    /// Whether a presence-bound entry is there, with no sheet and without decrypting it.
+    pub fn probe_bound_key(
+        &self,
+        payload: BoundKeyAliasRequest,
+    ) -> crate::Result<HasKeyBytesResponse> {
+        self.0
+            .run_mobile_plugin("probeBoundKey", payload)
+            .map_err(Into::into)
+    }
+
+    /// Delete a presence-bound entry. Nothing there is no error.
+    pub fn delete_bound_key(&self, payload: BoundKeyAliasRequest) -> crate::Result<()> {
+        self.0
+            .run_mobile_plugin("deleteBoundKey", payload)
             .map_err(Into::into)
     }
 

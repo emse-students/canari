@@ -62,6 +62,20 @@ export const SWIPE_NAV_QUERY = `${below(TAILWIND_XL)}, ${COARSE_POINTER_QUERY}`;
 export const SCHEDULE_AGENDA_QUERY = below(TAILWIND_MD);
 
 /**
+ * The agenda's "A venir" column sits beside the month from this width up (2026-12-18). Below it the
+ * column is a drawer opened by a button, so the month keeps cells of {@link AGENDA_CELL_MIN_WIDTH}
+ * and the proportions of the poster instead of being squeezed to make room.
+ *
+ * 1240 is the width at which 7 cells of 124px, the column and the page's own gutters all fit beside
+ * the navigation rail; it is NOT a Tailwind step, which is why it is stated here once.
+ */
+export const AGENDA_COLUMN_MIN_WIDTH = 1240;
+export const AGENDA_COLUMN_QUERY = `(min-width: ${AGENDA_COLUMN_MIN_WIDTH}px)`;
+
+/** The narrowest a day cell of the agenda poster is allowed to get, in CSS pixels. */
+export const AGENDA_CELL_MIN_WIDTH = 124;
+
+/**
  * The login page offers the store badges here rather than assuming a desktop browser (matches
  * Tailwind `md`, width alone - a touch laptop with a narrow window is not a phone and gets no
  * install prompt, which pointer-based `NARROW_CHAT_QUERY` would have given it).
@@ -103,6 +117,11 @@ export function isSwipeNavViewport(): boolean {
 /** True where a month grid has no room and the agenda is a schedule list instead. */
 export function isScheduleAgendaViewport(): boolean {
   return matches(SCHEDULE_AGENDA_QUERY);
+}
+
+/** True where the agenda has room for the "A venir" column beside the month. */
+export function isAgendaColumnViewport(): boolean {
+  return matches(AGENDA_COLUMN_QUERY);
 }
 
 /** True on a phone-sized screen, where the login page offers the store badges. */

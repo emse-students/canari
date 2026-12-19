@@ -6,14 +6,18 @@
     toastStore,
     dismissToast,
     dismissToastByReader,
+    pauseToast,
+    resumeToast,
     noticeMotionMs,
     type Toast,
   } from '$lib/stores/toast.svelte';
 
   /**
-   * ONE SMALL DARK PILL, never a stack (owner, 2026-12-10): short text, no icon, no close cross.
+   * ONE SMALL PILL (a soft surface from the tokens, readable in light and dark), never a stack (owner, 2026-12-10): short text, no icon, no close cross.
    * It sits just above the bottom bar (and the keyboard, and the home indicator) on a phone and at
    * the bottom centre on a desktop. A tap on the pill closes it; an error may carry one action.
+   *
+   * The countdown stops while the pointer is over the pill or it has the focus, and resumes after.
    *
    * The two live regions are ALWAYS in the DOM, and the pill goes into the one matching its kind:
    * a region added together with its text is announced by few screen readers, one that exists first
@@ -33,10 +37,14 @@
     data-toast-id={toast.id}
     in:fly|global={{ y: 8, duration: noticeMotionMs(150) }}
     out:fade|global={{ duration: noticeMotionMs(150) }}
-    class="pointer-events-auto flex max-w-full items-center gap-3 rounded-full border bg-neutral-900 px-4 py-2 text-white shadow-lg {toast.type ===
+    onpointerenter={() => pauseToast(toast.id)}
+    onpointerleave={() => resumeToast(toast.id)}
+    onfocusin={() => pauseToast(toast.id)}
+    onfocusout={() => resumeToast(toast.id)}
+    class="bg-surface-elevated text-text-main pointer-events-auto flex max-w-full items-center gap-3 rounded-full border px-4 py-2 shadow-lg {toast.type ===
     'error'
       ? 'border-red-400'
-      : 'border-white/10'}"
+      : 'border-cn-border'}"
   >
     <button
       type="button"

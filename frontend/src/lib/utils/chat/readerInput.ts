@@ -1,7 +1,7 @@
 /**
  * Whether the thread's READER is moving its pane, and when they last did - two of the facts
  * `scrollMeasurementResponse` needs to recognise the engine's own move of the pane around the
- * keyboard (docs/wiki/frontend/modules/chat.md, "the engine's keyboard move is put back, and only it").
+ * keyboard (docs/wiki/frontend/modules/chat-thread-scroll.md, "Keyboard transitions").
  *
  * **DURABLE INPUT STATE, NEVER A CLOCK.** `moving` is raised by the reader's own input on the pane - a
  * touch, a pointer (a scrollbar drag), a wheel, a key, a scrolling key pressed with the focus on the

@@ -10,7 +10,11 @@ import {
   BadRequestException,
   HttpCode,
   Req,
+  Param,
+  ForbiddenException,
 } from '@nestjs/common';
+import * as jwt from 'jsonwebtoken';
+import { RouteParams } from '../common/route-params';
 import { HeaderAuthGuard } from '../guards/header-auth.guard';
 import { PUSH_SECRET_DEVICE, PUSH_SECRET_USER, PushSecretGuard } from '../guards/push-secret.guard';
 import { PushSecretThrottlerGuard } from '../guards/push-secret-throttler.guard';
@@ -63,6 +67,22 @@ export class CallsController {
     const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
     const safeRoomId = sanitizeQueryValue(roomId, 'roomId');
     return this.callsService.requestRoomToken(userId, safeGroupId, safeRoomId, groupCallVersion);
+  }
+
+  /**
+   * The group call of `groupId` this member may join right now, or `{ ongoing: null }`: what the
+   * "join the ongoing call" bar asks when a conversation opens (`CallsService.ongoingGroupCall`).
+   */
+  @UseGuards(HeaderAuthGuard)
+  @Get('calls/ongoing')
+  async getOngoingCall(
+    @Query('groupId') groupId: string,
+    @Headers('x-user-id') userId?: string,
+    @Query('groupCallVersion') groupCallVersion?: string
+  ) {
+    if (!userId) throw new BadRequestException('Missing X-User-Id header');
+    const safeGroupId = sanitizeQueryValue(groupId, 'groupId');
+    return this.callsService.ongoingGroupCall(userId, safeGroupId, groupCallVersion);
   }
 
   /**
@@ -130,6 +150,45 @@ export class CallsController {
         ? body.reason
         : 'cancelled';
     return this.callsService.endRing(userId, safeGroupId, safeCallId, reason);
+  }
+
+  /**
+   * call-service states that a GROUP room is EMPTY (its last seat left or expired): the relay's own
+   * fact about the room, which ends every member's ring ({@link CallsService.onRoomEmptyStated}).
+   * Service-to-service over the mesh, never a session: the caller proves it holds `CALL_ROOM_SECRET`
+   * with an HS256 bearer token naming THIS room and the purpose `room-empty` - a room token (same
+   * secret, same `room_id` claim, no purpose) is never accepted here. An unset secret matches
+   * nothing, so a misconfigured estate fails closed.
+   */
+  @RouteParams({ roomId: 'uuid' })
+  @Post('internal/calls/:roomId/room-empty')
+  @HttpCode(200)
+  async roomEmpty(
+    @Param('roomId') roomId: string,
+    @Headers('authorization') authorization?: string
+  ) {
+    this.logger.debug(`[calls] room-empty statement room=${roomId}`);
+    const secret = process.env.CALL_ROOM_SECRET?.trim();
+    const token = authorization?.startsWith('Bearer ') ? authorization.slice(7) : '';
+    let claims: jwt.JwtPayload | string = '';
+    try {
+      if (!secret || !token) throw new Error(!secret ? 'no secret configured' : 'no bearer token');
+      claims = jwt.verify(token, secret, { algorithms: ['HS256'] });
+    } catch (e) {
+      this.logger.warn(`[calls] room-empty REFUSED room=${roomId}: ${String(e)}`);
+      throw new ForbiddenException();
+    }
+    if (
+      typeof claims === 'string' ||
+      claims.purpose !== 'room-empty' ||
+      claims.room_id !== roomId
+    ) {
+      this.logger.warn(
+        `[calls] room-empty REFUSED room=${roomId}: the token speaks for another room or purpose`
+      );
+      throw new ForbiddenException();
+    }
+    return this.callsService.onRoomEmptyStated(roomId);
   }
 
   /**

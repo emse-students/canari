@@ -38,6 +38,7 @@
   import { m } from '$lib/paraglide/messages';
   import { membersOnlySaveRefusalMessage } from '$lib/associations/paymentRefusal';
   import { wordingFor } from '$lib/associations/kindWording';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
 
   interface Props {
     asso: Association;
@@ -382,13 +383,12 @@
         <label for="new-product-name" class="text-text-muted text-xs font-semibold"
           >{m.asso_boutique_name_label()}</label
         >
-        <input
+        <Input
           id="new-product-name"
-          type="text"
           bind:value={newProductName}
           placeholder="T-shirt promo"
           required
-          class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+          class="w-full"
         />
       </div>
 
@@ -407,14 +407,14 @@
           <label for="new-product-amount" class="text-text-muted text-xs font-semibold"
             >{m.asso_boutique_fixed_price_label()}</label
           >
-          <input
+          <Input
             id="new-product-amount"
             type="number"
             min="0.01"
             step="0.01"
             bind:value={newProductAmountCents}
             placeholder="10.00"
-            class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+            class="w-full"
           />
         </div>
         <div class="flex flex-col justify-end space-y-1">
@@ -431,28 +431,28 @@
             <label for="new-product-min" class="text-text-muted text-xs font-semibold"
               >{m.asso_boutique_min_label()}</label
             >
-            <input
+            <Input
               id="new-product-min"
               type="number"
               min="0.01"
               step="0.01"
               bind:value={newProductMinCents}
               placeholder="5.00"
-              class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+              class="w-full"
             />
           </div>
           <div class="space-y-1">
             <label for="new-product-max" class="text-text-muted text-xs font-semibold"
               >{m.asso_boutique_max_label()}</label
             >
-            <input
+            <Input
               id="new-product-max"
               type="number"
               min="0.01"
               step="0.01"
               bind:value={newProductMaxCents}
               placeholder="100.00"
-              class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+              class="w-full"
             />
           </div>
         </div>
@@ -476,14 +476,14 @@
           <label for="new-product-member-price" class="text-text-muted text-xs font-semibold"
             >{m.asso_boutique_member_price_label()}</label
           >
-          <input
+          <Input
             id="new-product-member-price"
             type="number"
             min="0"
             step="0.01"
             bind:value={newProductAmountCentsMember}
             placeholder={m.asso_boutique_member_price_placeholder()}
-            class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+            class="w-full"
           />
         </div>
         <p class="text-text-muted text-xs">
@@ -510,28 +510,28 @@
               <label for="new-product-max-user" class="text-text-muted text-xs font-semibold"
                 >{m.asso_boutique_max_per_user_label()}</label
               >
-              <input
+              <Input
                 id="new-product-max-user"
                 type="number"
                 min="1"
                 step="1"
                 bind:value={newProductMaxPerUser}
                 placeholder={m.asso_boutique_unlimited_placeholder()}
-                class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+                class="w-full"
               />
             </div>
             <div class="space-y-1">
               <label for="new-product-max-total" class="text-text-muted text-xs font-semibold"
                 >{m.asso_boutique_max_total_label()}</label
               >
-              <input
+              <Input
                 id="new-product-max-total"
                 type="number"
                 min="1"
                 step="1"
                 bind:value={newProductMaxTotal}
                 placeholder={m.asso_boutique_unlimited_placeholder()}
-                class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+                class="w-full"
               />
             </div>
           </div>
@@ -546,11 +546,7 @@
         <Button type="submit" disabled={savingProduct || !newProductName.trim()}>
           {savingProduct ? m.asso_boutique_creating() : m.asso_boutique_create_button()}
         </Button>
-        <button
-          type="button"
-          onclick={resetProductForm}
-          class="text-text-muted hover:text-text-main text-sm">{m.common_cancel_button()}</button
-        >
+        <Button variant="ghost" onclick={resetProductForm}>{m.common_cancel_button()}</Button>
       </div>
     </form>
   {/if}
@@ -563,7 +559,7 @@
       ></div>
     </div>
   {:else if otherProducts.length === 0}
-    <p class="text-text-muted py-6 text-center text-sm">{m.asso_boutique_no_products()}</p>
+    <EmptyState layout="inline" titleLevel="p" title={m.asso_boutique_no_products()} />
   {:else}
     <ul class={CARD_GRID}>
       {#each otherProducts as product (product.id)}
@@ -649,14 +645,15 @@
                     ? m.asso_boutique_deactivate_button()
                     : m.asso_boutique_activate_button()}
                 </Button>
-                <button
-                  type="button"
+                <Button
+                  variant="danger-outline"
+                  icon
                   onclick={() => handleDeleteProduct(product)}
                   title={m.common_delete_button()}
-                  class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 ml-auto rounded-xl border transition-colors"
+                  class="ml-auto"
                 >
                   <Trash2 size={14} />
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -730,7 +727,7 @@
                         class="text-text-muted text-xs font-semibold"
                         >{m.asso_boutique_member_price_label()}</label
                       >
-                      <input
+                      <Input
                         id="member-price-{product.id}"
                         name="memberPriceEuros"
                         type="number"
@@ -740,7 +737,7 @@
                           ? product.amountCentsMember / 100
                           : ''}
                         placeholder={m.asso_boutique_member_price_placeholder()}
-                        class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+                        class="w-full"
                       />
                     </div>
                   {/if}
@@ -782,14 +779,13 @@
                       class="text-text-muted text-xs font-semibold"
                       >{m.asso_card_badge_label()}</label
                     >
-                    <input
+                    <Input
                       id="badge-text-{product.id}"
                       name="badgeText"
-                      type="text"
                       maxlength="30"
                       value={product.badgeText ?? ''}
                       placeholder={m.asso_card_badge_placeholder()}
-                      class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+                      class="w-full"
                     />
                   </div>
                   <label class="flex cursor-pointer items-center gap-2 text-sm sm:col-span-2">
@@ -805,14 +801,14 @@
                     <label for="max-user-{product.id}" class="text-text-muted text-xs font-semibold"
                       >{m.asso_boutique_max_per_user_field_label()}</label
                     >
-                    <input
+                    <Input
                       id="max-user-{product.id}"
                       name="maxPerUser"
                       type="number"
                       min="1"
                       value={product.maxPurchasesPerUser ?? ''}
                       placeholder={m.asso_boutique_unlimited_placeholder()}
-                      class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+                      class="w-full"
                     />
                   </div>
                   <div class="space-y-1">
@@ -821,14 +817,14 @@
                       class="text-text-muted text-xs font-semibold"
                       >{m.asso_boutique_max_total_field_label()}</label
                     >
-                    <input
+                    <Input
                       id="max-total-{product.id}"
                       name="maxTotal"
                       type="number"
                       min="1"
                       value={product.maxPurchasesTotal ?? ''}
                       placeholder={m.asso_boutique_unlimited_placeholder()}
-                      class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
+                      class="w-full"
                     />
                   </div>
                   <Button
