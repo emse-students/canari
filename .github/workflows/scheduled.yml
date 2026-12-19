@@ -620,7 +620,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' &&
       contains(fromJSON('["all", "arming-bypass"]'), inputs.job))
     runs-on: ubuntu-24.04
-    # The App key lives only in this environment, restricted to main, tags and release branches.
+    # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
     environment: automerge-app
     timeout-minutes: 5
     permissions:
@@ -1230,7 +1230,7 @@ jobs:
       github.event.schedule == '0 9 * * *' ||
       (github.event_name == 'workflow_dispatch' && inputs.job == 'cargo-lock-refresh')
     runs-on: ubuntu-24.04
-    # The App key lives only in this environment, restricted to main, tags and release branches.
+    # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
     environment: automerge-app
     timeout-minutes: 20
     # ONE RUN AT A TIME: two runs reading "no refresh pull request yet" at once would both build

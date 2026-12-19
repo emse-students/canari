@@ -69,22 +69,29 @@ Fail closed is kept on purpose: an unreadable lineage never becomes an exemption
 
 **The App key lives in one environment (hardening)**: the two secrets `AUTOMERGE_APP_CLIENT_ID` and
 `AUTOMERGE_APP_PRIVATE_KEY` are held by the `automerge-app` environment, whose deployment policy admits only
-`main`, the `release/*` branches and the `v*` tags. Every job that mints the token (`arm`; `bump`, `land`,
-`notes`; `arming-bypass`, `cargo-lock-refresh`) declares `environment: automerge-app`, and
-`app-token-environment.test.mjs` fails when a job that uses `create-github-app-token` does not. Triggers: the
-`pull_request_target` and `schedule` events run on `main`, a `release` event on its tag, a `workflow_dispatch`
-on the branch chosen (so only from `main` or a release branch). A job with an environment records a
-deployment per run; that is the accepted cost of the policy being enforced by GitHub itself.
+`main`, the `release/v*` branches and the `v*` tags. **The property holds only together with two rulesets**
+that restrict who may create those refs: an environment policy matches names, so the names must be ones that only
+admins and the App may create. Every job that mints the token (`arm`; `bump`, `land`, `notes`; `arming-bypass`,
+`cargo-lock-refresh`) declares `environment: automerge-app`, and `app-token-environment.test.mjs` fails when a
+job that uses `create-github-app-token` does not. Triggers: the `pull_request_target` and `schedule` events run
+on `main`, a `release` event on its tag, a `workflow_dispatch` on the branch chosen (so only from `main` or a
+release branch). A job with an environment records a deployment per run; that is the accepted cost of the policy
+being enforced by GitHub itself. The existing ruleset (22152902) covers the default branch only, and tag
+protection is not configured, hence steps 1 and 2.
 
-Owner steps (a repository setting, done by hand, in this order):
+Owner steps (repository settings, done by hand, in this order):
 
-1. Settings, Environments: create `automerge-app`.
-2. Deployment branches and tags: "Selected branches and tags"; add branch `main`, branch `release/*`, tag `v*`.
-3. Add the two secrets above to that environment (same values).
-4. Delete the two repository-level copies.
-5. Check: a manual run of `scheduled.yml` from any other branch is refused at the environment.
-
-Until step 3 is done the jobs above find no secret: do steps 1 to 4 BEFORE merging this pull request.
+1. A BRANCH ruleset on `release/v*`: restrict creation, update and deletion; bypass actors are the admin role
+   and the canari-auto-merge App.
+2. A TAG ruleset on `v*`: restrict creation, update and deletion; same bypass actors.
+3. Create the `automerge-app` environment BEFORE any run that declares it (GitHub creates it unrestricted on first use).
+4. Set its deployment policy to "Selected branches and tags": branch `main`, branch `release/v*`, tag `v*`.
+5. Add the two secrets to the environment (same values).
+6. Merge this pull request.
+7. THEN delete the two repository-level copies. Before the merge, main's workflows read only the repository
+   secrets: deleting them first breaks arming and releases.
+8. Verify: a `workflow_dispatch` from a feature branch is refused at the environment; a write-role account cannot
+   push `release/probe` or a tag `vprobe`.
 
 **The same flaw in the contributor path, fixed in the same way**: the rule "an approver who pushed to the branch
 does not count" read the commits' logins too, so a maintainer could push under another name and approve their

@@ -1,6 +1,7 @@
 // Every job that mints the arming App's token declares the ONE environment that holds its key.
-// The App's private key lives only in the `automerge-app` environment, restricted to main, tags and
-// release branches, so a job that mints it without declaring the environment would read nothing (or
+// The App's private key lives only in the `automerge-app` environment, restricted to main and the release refs,
+// which only admins and the App may create. A job that mints the token without declaring the environment
+// would read nothing (or a repository-level copy, which the hardening deletes).
 // a repository-level copy, which the hardening deletes). A new job joins by declaring it.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -44,7 +45,7 @@ check(offenders(bad.replace('    runs-on', `      environment: ${ENV_NAME}\n    
 
 const dir = '.github/workflows';
 let minting = 0;
-for (const f of readdirSync(dir).filter((n) => n.endsWith('.yml'))) {
+for (const f of readdirSync(dir).filter((n) => /\.ya?ml$/.test(n))) {
   const text = readFileSync(join(dir, f), 'utf8');
   minting += Object.values(jobsOf(text)).filter((b) => b.includes(MINT)).length;
   const bad = offenders(text);

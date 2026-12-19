@@ -151,7 +151,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     # canari-only:begin
-    # The App key lives only in this environment, restricted to main, tags and release branches.
+    # The App key lives only in this environment, restricted to main and the release refs, which only admins and the App may create.
     environment: automerge-app
     # The `approval` step posts a commit status with the workflow's own token (the App is not asked
     # for a permission it may not have); everything else below uses the App token.
@@ -182,8 +182,8 @@ jobs:
       # created with the App's installation token carries the App's own `app.slug`, and only check runs
       # of that slug are read. The App has `checks: write` (measured with `GET /apps/<slug>`); it has
       # NO `statuses` permission, which is why the marker is a check run and not a commit status. The
-      # App's key lives only in the `automerge-app` environment, restricted to main, tags and release
-      # branches. Same `if:` as the approval step, and the token asks for `checks: write` only.
+      # App's key lives only in the `automerge-app` environment, restricted to main and the release refs
+      # (`release/v*`, `v*`), which only admins and the App may create (two rulesets). Same `if:` as the approval step, and the token asks for `checks: write` only.
       - name: Mint the identity that records who pushed
         id: lineage-token
         if: (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
@@ -260,7 +260,7 @@ jobs:
           # deleted nor edited by a user, so a write-role user cannot clear a m=0: the absence of proof is
           # the fail-safe state and only a maintainer's vouch restores it. Check runs from any app but this
           # App (the Actions bot included) are not read. The App's key lives only in the `automerge-app`
-          # environment, restricted to main, tags and release branches.
+          # environment, restricted to main and the release refs, which only admins and the App may create.
           is_hex40() { [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]]; }
           role_is_maintainer() { # <login>: an unreadable role is NOT a maintainer
             local r

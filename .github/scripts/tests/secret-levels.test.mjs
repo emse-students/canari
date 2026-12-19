@@ -100,7 +100,7 @@ function readJobs() {
     const envs = new Set();
     if (/\bproduction\b/.test(j.envText)) envs.add('production');
     if (/\bdevelopment\b/.test(j.envText)) envs.add('development');
-    if (/\bautomerge-app\b/.test(j.envText)) envs.add('automerge-app');
+    if (/^\s*environment:\s*automerge-app\s*$|\bname:\s*automerge-app\b/m.test(j.envText)) envs.add('automerge-app');
     j.envs = envs;
   }
   return jobs;
