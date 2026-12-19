@@ -46,6 +46,17 @@ const STILL_CSS =
   '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}';
 
 /**
+ * Makes the page answer as a FOCUSED window, whatever the headless browser's own focus is: the app
+ * marks an open conversation read only when `document.hasFocus()` holds, and a headless Chrome gives
+ * the page focus only when it happens to (a relaunched Chrome did not: the unread badge of the open
+ * conversation never went and `chat-open` timed out in CI). Fixed at the source, never waited out.
+ * @param {{ send: (method: string, params?: object) => Promise<unknown> }} cdp
+ */
+export async function emulateFocusedWindow(cdp) {
+  await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+}
+
+/**
  * Opens a Chrome on `url` as a fresh profile, frozen as described above.
  * @param {{ url: string, profileDir: string, theme: 'light'|'dark', viewport: keyof typeof VIEWPORTS,
  *   live: Set<unknown>, log?: (s: string) => void }} opts
@@ -66,6 +77,7 @@ export async function openDemo({ url, profileDir, theme, viewport, live, log = c
   const { cdp } = side;
   await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Paris' });
   await cdp.send('Emulation.setLocaleOverride', { locale: 'fr-FR' });
+  await emulateFocusedWindow(cdp);
   // THE APP'S LANGUAGE IS PINNED, NOT INHERITED: Paraglide reads localStorage, then the browser's language,
   // and a Linux runner's Chrome answers English (the locale override above does not reach `navigator.language`),
   // so every shot waiting for a French label timed out in CI while a French Windows machine passed. The
