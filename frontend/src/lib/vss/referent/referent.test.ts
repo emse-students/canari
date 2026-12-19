@@ -4,12 +4,14 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
-import type { DossierView, TeamView } from './native';
+import type { DossierView, NotesView, TeamView } from './native';
 
 const native = vi.hoisted(() => ({
   identityKey: vi.fn(),
   syncDossier: vi.fn(),
   writeDossierAct: vi.fn(),
+  syncNotes: vi.fn(),
+  writeNotesAct: vi.fn(),
   syncTeam: vi.fn(),
   writeTeamAct: vi.fn(),
   cardOf: vi.fn(),
@@ -24,6 +26,9 @@ const api = vi.hoisted(() => ({
   listDossiers: vi.fn(),
   restoreTeamEntries: vi.fn(),
   restoreDossierEntries: vi.fn(),
+  readNotes: vi.fn(),
+  appendNoteEntry: vi.fn(),
+  restoreNoteEntries: vi.fn(),
 }));
 const anonymous = vi.hoisted(() => ({ readScheme: vi.fn() }));
 
@@ -35,7 +40,7 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalSession: { ensureMls: () => mls },
 }));
 
-const { InDoubt, OpenDossier, Team } = await import('./space.svelte');
+const { DossierNotes, InDoubt, OpenDossier, Team } = await import('./space.svelte');
 const { judgeIdentity } = await import('./identity');
 const { cardText, invitationText, readCardText, readInvitation } = await import('./qr');
 const { dispositifHex, dispositifUuid, VssError } = await import('../engine');
@@ -101,6 +106,26 @@ async function opened(entries: string[] = ['report'], view = dossier()) {
   servesDossier(entries, view);
   await open.sync();
   return open;
+}
+
+function notesView(over: Partial<NotesView> = {}): NotesView {
+  return {
+    length: 0,
+    open: false,
+    holdsKey: false,
+    needsRekey: false,
+    admissions: [],
+    untoldFaults: [],
+    forked: false,
+    texts: [],
+    ...over,
+  };
+}
+
+/** One read of the notes: the entries served, and the view judged from them. */
+function servesNotes(entries: string[], view: NotesView, giveBack: string[] = []): void {
+  api.readNotes.mockResolvedValueOnce({ entries });
+  native.syncNotes.mockResolvedValueOnce({ view, giveBack });
 }
 
 beforeEach(() => {
@@ -402,5 +427,90 @@ describe("the report's identity", () => {
     expect(await judgeIdentity(open)).toEqual({ kind: 'unchecked' });
     expect(await judgeIdentity(open)).toEqual({ kind: 'unchecked' });
     expect(native.writeDossierAct).not.toHaveBeenCalled();
+  });
+});
+
+describe("the referents' notes", () => {
+  // Every write reads the chain and the dossier again before the notes: they stand still here.
+  beforeEach(() => native.syncDossier.mockResolvedValue({ view: dossier(), giveBack: [] }));
+
+  it('opens with the first note, read back from the notes log, never the dossier', async () => {
+    const notes = new DossierNotes(await opened());
+    servesNotes([], notesView());
+    await notes.sync();
+    expect(await notes.upkeep()).toBe(0);
+
+    native.writeNotesAct.mockResolvedValueOnce('opened');
+    api.appendNoteEntry.mockResolvedValueOnce({ length: 1 });
+    servesNotes(
+      ['opened'],
+      notesView({
+        length: 1,
+        open: true,
+        holdsKey: true,
+        texts: [{ seq: 0, account: 'root', text: SAID }],
+      })
+    );
+    await notes.add('bonjour');
+
+    expect(native.writeNotesAct.mock.calls[0][2]).toEqual({ kind: 'message', text: SAID });
+    expect(api.appendNoteEntry).toHaveBeenCalledWith(notes.dossier.id, 'opened');
+    expect(api.appendDossierEntry).not.toHaveBeenCalled();
+    expect(notes.notes).toEqual([{ kind: 'message', seq: 0, account: 'root', text: 'bonjour' }]);
+  });
+
+  it('changes the notes key once somebody left, before the note', async () => {
+    const notes = new DossierNotes(await opened());
+    servesNotes(['opened'], notesView({ length: 1, open: true, holdsKey: true, needsRekey: true }));
+    await notes.sync();
+    native.writeNotesAct.mockResolvedValueOnce('rekey').mockResolvedValueOnce('note');
+    servesNotes(['opened', 'rekey'], notesView({ length: 2, open: true, holdsKey: true }));
+    servesNotes(['opened', 'rekey', 'note'], notesView({ length: 3, open: true, holdsKey: true }));
+
+    await notes.add('bonjour');
+    expect(native.writeNotesAct.mock.calls.map((c) => c[2].kind)).toEqual(['rekey', 'message']);
+  });
+
+  it('reads the dossier again when the notes quote one newer than this phone holds', async () => {
+    const notes = new DossierNotes(await opened());
+    api.readNotes.mockResolvedValueOnce({ entries: ['opened'] });
+    native.syncNotes
+      .mockRejectedValueOnce(new VssError('chain-behind'))
+      .mockResolvedValueOnce({ view: notesView({ length: 1, open: true }), giveBack: [] });
+    servesDossier(['report', 'message'], dossier({ length: 2 }));
+
+    await notes.sync();
+    expect(native.syncDossier).toHaveBeenCalledTimes(2);
+    expect(notes.view?.length).toBe(1);
+  });
+
+  it('hands back lost notes once, then says the loss', async () => {
+    const notes = new DossierNotes(await opened());
+    servesNotes([], notesView(), ['n0']);
+    api.restoreNoteEntries.mockResolvedValueOnce({ length: 1 });
+    servesNotes([], notesView(), ['n0']);
+
+    await notes.sync();
+    expect(api.restoreNoteEntries).toHaveBeenCalledTimes(1);
+    expect(api.restoreNoteEntries).toHaveBeenCalledWith(notes.dossier.id, ['n0']);
+    expect(notes.lost).toBe(true);
+  });
+
+  it('keeps a note whose answer was lost and sends the same bytes again', async () => {
+    const notes = new DossierNotes(await opened());
+    servesNotes(['opened'], notesView({ length: 1, open: true, holdsKey: true }));
+    await notes.sync();
+    native.writeNotesAct.mockResolvedValueOnce('note');
+    api.appendNoteEntry.mockRejectedValueOnce(new ApiRefusalError(502, null, 'lost'));
+
+    await expect(notes.add('bonjour')).rejects.toBeInstanceOf(InDoubt);
+    expect(notes.pending?.entry).toBe('note');
+    api.appendNoteEntry.mockResolvedValueOnce({ length: 2 });
+    servesNotes(['opened', 'note'], notesView({ length: 2, open: true, holdsKey: true }));
+    await notes.retry();
+
+    expect(native.writeNotesAct).toHaveBeenCalledTimes(1);
+    expect(api.appendNoteEntry.mock.calls.map((c) => c[1])).toEqual(['note', 'note']);
+    expect(notes.pending).toBeNull();
   });
 });

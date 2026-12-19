@@ -15,7 +15,7 @@
   import { encodeMessage } from '$lib/vss/content';
   import { readSignedDocument, type SchemeDocument } from '$lib/vss/document';
   import { judgeIdentity, type IdentityVerdict } from '$lib/vss/referent/identity';
-  import { OpenDossier, referentSession, Team } from '$lib/vss/referent/space.svelte';
+  import { DossierNotes, OpenDossier, referentSession, Team } from '$lib/vss/referent/space.svelte';
   import { referentName } from '$lib/vss/wording';
   import { spaceFailure } from '$lib/vss/referent/wording';
 
@@ -28,16 +28,22 @@
   const dossierId = $derived(page.params.dossier ?? '');
   const team = $derived(new Team(id));
   const dossier = $derived(new OpenDossier(team, dossierId));
+  const notes = $derived(new DossierNotes(dossier));
 
   let filed = $state<SchemeDocument | null>(null);
   let failure = $state('');
   let loaded = $state(false);
   let sending = $state(false);
   let text = $state('');
+  let noting = $state(false);
+  let note = $state('');
   let claimedName = $state<string | null>(null);
   let identity = $state<IdentityVerdict>({ kind: 'unchecked' });
 
-  guardUnsavedChanges(() => text.trim().length > 0, m.vss_ref_message_leave);
+  guardUnsavedChanges(
+    () => text.trim().length > 0 || note.trim().length > 0,
+    m.vss_ref_message_leave
+  );
 
   const nameOf = (account: string) => referentName(account, team.document, filed);
 
@@ -47,6 +53,15 @@
       await team.sync();
       await dossier.sync();
       await dossier.upkeep();
+      // The notes are judged on the dossier just read; what they owe is done before anything else.
+      // Their failure is told without hiding the dossier, which is read already.
+      await notes.sync().then(
+        () => notes.upkeep(),
+        (e: unknown) => {
+          Log.d('VSS', 'the notes were not read', e);
+          failure = spaceFailure(e);
+        }
+      );
       const view = dossier.view;
       if (view) {
         filed =
@@ -86,6 +101,27 @@
       return false;
     } finally {
       sending = false;
+    }
+  }
+
+  /** Writes a note for the team, settling first one whose answer was lost, like `send`. */
+  async function addNote(wanted: string): Promise<boolean> {
+    noting = true;
+    failure = '';
+    try {
+      const held = notes.pending;
+      if (held) {
+        await notes.retry();
+        if (held.act.kind === 'message' && held.act.text === encodeMessage(wanted)) return true;
+      }
+      await notes.add(wanted);
+      return true;
+    } catch (e) {
+      Log.d('VSS', 'the note was not written', e);
+      failure = spaceFailure(e);
+      return false;
+    } finally {
+      noting = false;
     }
   }
 
@@ -158,6 +194,34 @@
           bind:text
           me={referentSession.account}
           closed={dossier.view.holdsKey ? undefined : m.vss_ref_no_key()}
+        />
+      </section>
+
+      <section
+        class="border-cn-border bg-cn-bg space-y-3 rounded-2xl border border-dashed p-5"
+        data-testid="vss-notes"
+      >
+        <h2 class="text-text-main font-bold">{m.vss_ref_notes_title()}</h2>
+        <p class="text-text-muted text-sm" role="note">{m.vss_ref_notes_hint()}</p>
+        {#if notes.lost}<p class="text-red-err text-sm" role="alert">
+            {m.vss_ref_server_lost()}
+          </p>{/if}
+        {#if notes.view?.forked}
+          <p class="text-red-err text-sm" role="alert">{m.vss_ref_forked()}</p>
+        {/if}
+        <Talk
+          lines={notes.notes}
+          {nameOf}
+          onSend={addNote}
+          sending={noting}
+          bind:text={note}
+          me={referentSession.account}
+          closed={!notes.view?.open || notes.view.holdsKey ? undefined : m.vss_ref_notes_no_key()}
+          wording={{
+            title: m.vss_ref_notes_title(),
+            empty: m.vss_ref_notes_empty(),
+            field: m.vss_ref_notes_field(),
+          }}
         />
       </section>
     {/if}

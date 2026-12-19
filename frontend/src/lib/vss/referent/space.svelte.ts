@@ -32,9 +32,12 @@ import { talkOf, type TalkLine } from '../ownDossier.svelte';
 import {
   appendDossierEntry,
   appendTeamEntry,
+  appendNoteEntry,
   listDossiers,
   readDossier,
+  readNotes,
   restoreDossierEntries,
+  restoreNoteEntries,
   restoreTeamEntries,
   type DossierRow,
 } from './api';
@@ -43,12 +46,16 @@ import {
   forget,
   lock,
   syncDossier,
+  syncNotes,
   syncTeam,
   unlock,
   writeDossierAct,
+  writeNotesAct,
   writeTeamAct,
   type DossierAct,
   type DossierView,
+  type NotesView,
+  type OwedView,
   type TeamAct,
   type TeamView,
   type UnlockPrompt,
@@ -196,6 +203,43 @@ async function settle<A>(
  */
 const inDoubtTeams = new SvelteMap<string, Pending<TeamAct>>();
 const inDoubtDossiers = new SvelteMap<string, Pending<DossierAct>>();
+const inDoubtNotes = new SvelteMap<string, Pending<DossierAct>>();
+
+/** What a log owes from this phone next, in the order the handover does it; null when nothing. */
+function owedAct(view: OwedView): DossierAct | null {
+  if (view.needsRekey) return { kind: 'rekey' };
+  if (view.untoldFaults.length > 0) return { kind: 'seal-fault', generation: view.untoldFaults[0] };
+  if (view.admissions.length > 0) return { kind: 'admit', device: view.admissions[0].device };
+  return null;
+}
+
+/**
+ * Does what a log owes from this phone: a new key where a reader left, the keys each newcomer lacks,
+ * the seals that do not open told. Read from the log at each step (`view`), so an interrupted walk
+ * resumes where it stopped. Returns how many entries it wrote.
+ *
+ * Each entry it writes is IN the log when `write` returns. If the log then still owes the very act
+ * just written, writing it again would loop for as long as the server pads the log: it stops, and
+ * the walk counts the log as still owing.
+ */
+async function keepUp(
+  view: () => OwedView | null,
+  write: (act: DossierAct) => Promise<void>
+): Promise<number> {
+  let written = 0;
+  let last: string | null = null;
+  for (;;) {
+    const now = view();
+    const next = now === null ? null : owedAct(now);
+    if (next === null) return written;
+    const key = JSON.stringify(next);
+    if (key === last) throw new VssError('stuck');
+    last = key;
+    Log.d('VSS', `upkeep: ${next.kind}`);
+    await write(next);
+    written += 1;
+  }
+}
 
 /** Where a doubt is kept: per account, since its bytes are signed by that account's device. */
 function doubtKey(id: string): string {
@@ -244,6 +288,7 @@ class ReferentSession {
     // Entries signed by the device being wiped: nothing may send them once its key is gone.
     inDoubtTeams.clear();
     inDoubtDossiers.clear();
+    inDoubtNotes.clear();
     await forget(account);
   }
 }
@@ -458,36 +503,108 @@ export class OpenDossier {
     return this.#write(null);
   }
 
+  /** Does what this log owes from this phone ({@link keepUp}). Returns how many entries it wrote. */
+  upkeep(): Promise<number> {
+    return keepUp(
+      () => this.view,
+      (act) => this.#write(act)
+    );
+  }
+}
+
+/**
+ * THE REFERENTS' NOTES of one dossier: a second log the depositor never reads, sealed to the team's
+ * readers of the dossier alone (docs/wiki/protocols/vss-notes.md). Written like the dossier, judged on
+ * the chain AND the dossier this phone holds: the main log is read before the notes, always.
+ */
+export class DossierNotes {
+  view = $state.raw<NotesView | null>(null);
+  notes = $state.raw<TalkLine[]>([]);
+  lost = $state(false);
+  /** A note whose answer was lost: nothing else is written until it is settled. */
+  get pending(): Pending<DossierAct> | null {
+    return inDoubtNotes.get(doubtKey(this.dossier.id)) ?? null;
+  }
+  set pending(held: Pending<DossierAct> | null) {
+    if (held) inDoubtNotes.set(doubtKey(this.dossier.id), held);
+    else inDoubtNotes.delete(doubtKey(this.dossier.id));
+  }
+  /** The notes as the server last served them: what proves an entry was kept. */
+  #served: string[] = [];
+
+  constructor(readonly dossier: OpenDossier) {}
+
   /**
-   * Does what this log owes from this phone: a new key where a reader left, the keys each newcomer
-   * lacks, the seals that do not open told. Read from the log at each step, so an interrupted walk
-   * resumes where it stopped. Returns how many entries it wrote.
-   *
-   * Each entry it writes is IN the log when `#write` returns. If the log then still owes the very act
-   * just written, writing it again would loop for as long as the server pads the log: it stops, and
-   * the walk counts the dossier as still owing.
+   * Reads the notes again. Notes quoting a chain or a dossier newer than this phone holds read both
+   * again first; entries a restored server lost are handed back, once (`handingBack`).
    */
-  async upkeep(): Promise<number> {
-    let written = 0;
-    let last: string | null = null;
-    for (;;) {
-      const view = this.view;
-      if (view === null) return written;
-      const next: DossierAct | null = view.needsRekey
-        ? { kind: 'rekey' }
-        : view.untoldFaults.length > 0
-          ? { kind: 'seal-fault', generation: view.untoldFaults[0] }
-          : view.admissions.length > 0
-            ? { kind: 'admit', device: view.admissions[0].device }
-            : null;
-      if (next === null) return written;
-      const key = JSON.stringify(next);
-      if (key === last) throw new VssError('stuck');
-      last = key;
-      Log.d('VSS', `upkeep: ${next.kind}`);
-      await this.#write(next);
-      written += 1;
+  async sync(handingBack = true): Promise<void> {
+    const { id, team } = this.dossier;
+    const served = await readNotes(id);
+    let synced;
+    try {
+      synced = await syncNotes(team.hex, id, served.entries);
+    } catch (e) {
+      if (!(e instanceof VssError) || e.code !== 'chain-behind') throw e;
+      await team.sync();
+      await this.dossier.sync();
+      synced = await syncNotes(team.hex, id, served.entries);
     }
+    if (synced.giveBack.length > 0) {
+      Log.d('VSS', `the server lost ${synced.giveBack.length} notes`);
+      if (handingBack && (await handBack(synced.giveBack, (e) => restoreNoteEntries(id, e)))) {
+        return this.sync(false);
+      }
+    }
+    this.#served = served.entries;
+    this.lost = synced.giveBack.length > 0;
+    this.view = synced.view;
+    this.notes = talkOf(synced.view.texts);
+  }
+
+  #write(act: DossierAct | null): Promise<void> {
+    const { id, team } = this.dossier;
+    return settle(
+      this,
+      {
+        // A note quotes the chain and the dossier: either moving decides it again.
+        progress: () =>
+          `${team.view?.length ?? 0}:${this.dossier.view?.length ?? 0}:${this.view?.length ?? 0}`,
+        holds: (entry) => this.#served.includes(entry),
+        write: (next) => writeNotesAct(team.hex, id, next),
+        send: (entry) => appendNoteEntry(id, entry),
+        reread: async () => {
+          await team.sync();
+          await this.dossier.sync();
+          await this.sync();
+        },
+      },
+      act
+    );
+  }
+
+  /**
+   * Writes a note for the team; the first one opens the notes. A new key goes first when owed.
+   *
+   * @throws InDoubt while an earlier note is in doubt: it is settled first ({@link DossierNotes.retry}).
+   */
+  async add(text: string): Promise<void> {
+    if (this.pending !== null) throw new InDoubt(this.pending, null);
+    await this.upkeep();
+    await this.#write({ kind: 'message', text: encodeMessage(text) });
+  }
+
+  /** Sends again the note whose answer was lost (decided again if its place was taken). */
+  retry(): Promise<void> {
+    return this.#write(null);
+  }
+
+  /** Does what the notes owe from this phone ({@link keepUp}); nothing before they are opened. */
+  upkeep(): Promise<number> {
+    return keepUp(
+      () => (this.view?.open ? this.view : null),
+      (act) => this.#write(act)
+    );
   }
 }
 
@@ -516,6 +633,10 @@ export class Desk {
       try {
         await dossier.sync();
         written += await dossier.upkeep();
+        // The notes owe the same handover, judged on the dossier just kept up.
+        const notes = new DossierNotes(dossier);
+        await notes.sync();
+        written += await notes.upkeep();
       } catch (e) {
         owing += 1;
         // A log owing what was just written into it is a defect, never an outage: it accuses.

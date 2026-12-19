@@ -28,7 +28,6 @@ is owed before real dossiers, not before the demonstration.
 
 - **Attachments**, which the owner wants in the demonstration: their own anonymous, padded blob routes;
   at most 5 files of 10 MB each per report (owner, 2026-12-19).
-- **The referents' private tags**: the notes log, specified and not built.
 - **Neutral notifications** to a dossier's referents, opt-in, worded "Nouvelle activité" whatever moved, so a
   locked screen says nothing of the scheme (owner, 2026-12-19).
 - **Keeping the code on the phone**, in its secure store, if the depositor asks; today it is written down.

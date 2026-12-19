@@ -4,7 +4,7 @@
 [vss-reporting](../vss-reporting.md). This page is the only copy of HOW a dossier is sealed, who can
 open it, and what the server still learns. v3 answers three deep reviews, the last one of the code.
 
-**Specified here and NOT built yet**: the referents' notes log, the attachment routes, any real pin, and showing each side the last entry the other had seen.
+**Specified here and NOT built yet**: the attachment routes, any real pin, and showing each side the last entry the other had seen.
 
 **The adversaries**: a server under somebody else's control, which reads and rewrites every row,
 answers what it likes and sees every request; a malicious or departed referent; a thief with a
@@ -221,7 +221,7 @@ signature against the recorded key itself (`identity_key`).
 referents and never the depositor, and never served on the depositor's routes. Exclusions live in the
 main log, so every notes entry also quotes the MAIN log's head, never going backwards, and owed is
 judged from it. A referent's app that meets an `exclude` rekeys the notes at once: the first thing an
-excluded person must not read is a tag naming them.
+excluded person must not read is a tag naming them. Built: [vss-notes](vss-notes.md).
 
 **The acknowledgement** is no entry: the depositor's app shows it from the text the chain signed, next
 to its own copy of the code. An entry repeating the code would hand the referents the depositor's keys.

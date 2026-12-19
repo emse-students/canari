@@ -76,21 +76,51 @@ export function listDossiers(id: string): Promise<DossierRow[]> {
   return json(`dispositifs/${encodeURIComponent(id)}/dossiers`);
 }
 
+/** A whole log, page after page, and the last page's other fields. */
+async function readPages<P extends { entries: string[]; length: number }>(
+  path: string
+): Promise<{ last: P; entries: string[] }> {
+  const entries: string[] = [];
+  for (;;) {
+    const page = await json<P>(`${path}?from=${entries.length}`);
+    entries.push(...page.entries);
+    // An empty page ends it too: a server naming a length it never serves would hold us here.
+    if (page.entries.length === 0 || entries.length >= page.length) return { last: page, entries };
+  }
+}
+
 /** A whole dossier log, page after page. */
 export async function readDossier(
   dossier: string
 ): Promise<{ dispositif: string; entries: string[] }> {
-  const entries: string[] = [];
-  let dispositif = '';
-  for (;;) {
-    const page = await json<{ dispositif: string; entries: string[]; length: number }>(
-      `dossiers/${encodeURIComponent(dossier)}/entries?from=${entries.length}`
-    );
-    dispositif = page.dispositif;
-    entries.push(...page.entries);
-    // An empty page ends it too: a server naming a length it never serves would hold us here.
-    if (page.entries.length === 0 || entries.length >= page.length) return { dispositif, entries };
-  }
+  const { last, entries } = await readPages<{
+    dispositif: string;
+    entries: string[];
+    length: number;
+  }>(`dossiers/${encodeURIComponent(dossier)}/entries`);
+  return { dispositif: last.dispositif, entries };
+}
+
+/** A dossier's whole notes log, page after page: the referents' routes alone serve it. */
+export async function readNotes(dossier: string): Promise<{ entries: string[] }> {
+  Log.d('VSS', 'reading the notes of a dossier');
+  const { entries } = await readPages(`dossiers/${encodeURIComponent(dossier)}/notes`);
+  return { entries };
+}
+
+/** Writes in a dossier's notes. */
+export function appendNoteEntry(dossier: string, entry: string): Promise<{ length: number }> {
+  Log.d('VSS', 'writing in the notes of a dossier');
+  return json(`dossiers/${encodeURIComponent(dossier)}/notes`, post({ entry }));
+}
+
+/** Hands back to a restored server the notes it lost, in order. */
+export function restoreNoteEntries(
+  dossier: string,
+  entries: string[]
+): Promise<{ length: number }> {
+  Log.d('VSS', 'handing back lost notes');
+  return json(`dossiers/${encodeURIComponent(dossier)}/notes/restore`, post({ entries }));
 }
 
 /** Hands back to a restored server the chain entries it lost, in order. */
