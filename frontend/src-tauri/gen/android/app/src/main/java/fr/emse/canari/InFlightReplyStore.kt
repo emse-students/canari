@@ -28,6 +28,10 @@ internal object InFlightReplyStore {
     fun record(context: Context, entry: InFlightReplies.Entry): Boolean =
         InFlightSweep.record(records(context), entry, LOGGER)
 
+    /** The handler's record-before, clear-after sequence around [body] ([InFlightSweep.around]). */
+    internal inline fun <T> around(context: Context, entry: InFlightReplies.Entry, body: () -> T): T =
+        InFlightSweep.around(records(context), entry, LOGGER, body)
+
     /** Clears the record of [replyId]: the handler decided. */
     fun clear(context: Context, replyId: String) = InFlightSweep.clear(records(context), replyId, LOGGER)
 
@@ -70,14 +74,14 @@ internal object InFlightReplyStore {
         )
     }
 
-    private val LOGGER = object : InFlightSweep.Logger {
+    internal val LOGGER = object : InFlightSweep.Logger {
         override fun d(msg: String) { Log.d(TAG, msg) }
         override fun i(msg: String) { Log.i(TAG, msg) }
         override fun w(msg: String) { Log.w(TAG, msg) }
         override fun e(msg: String) { Log.e(TAG, msg) }
     }
 
-    private fun records(context: Context) = object : InFlightSweep.Records {
+    internal fun records(context: Context) = object : InFlightSweep.Records {
         override fun all(): Map<String, String> =
             prefs(context).all.mapNotNull { (id, v) -> (v as? String)?.let { id to it } }.toMap()
 

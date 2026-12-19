@@ -116,4 +116,37 @@ class InFlightSweepTest {
         assertEquals(setOf("r1"), prefs.map.keys)
         assertEquals(true, log.lines.any { it.startsWith("E sweepAtStart: reply id=r1") })
     }
+
+    // ---- the handler's own order: record BEFORE the work, clear AFTER the decision ----
+
+    private class Journal : InFlightSweep.Records {
+        val events = mutableListOf<String>()
+        val map = linkedMapOf<String, String>()
+        override fun all() = map.toMap()
+        override fun put(replyId: String, json: String): Boolean { events += "record"; map[replyId] = json; return true }
+        override fun remove(replyId: String): Boolean { events += "clear"; map.remove(replyId); return true }
+    }
+
+    @Test
+    fun theRecordIsWrittenBeforeTheSendAndClearedAfterTheDecision() {
+        val j = Journal()
+        InFlightSweep.around(j, entry("r1", "alice", "me"), log) {
+            j.events += "send"
+            assertEquals(setOf("r1"), j.map.keys)
+            j.events += "decide"
+        }
+        assertEquals(listOf("record", "send", "decide", "clear"), j.events)
+    }
+
+    @Test
+    fun anEarlyReturnOrAThrowInTheHandlerStillClears() {
+        val j = Journal()
+        fun early(): Int { InFlightSweep.around(j, entry("r1", "alice", "me"), log) { return 1 }; return 0 }
+        assertEquals(1, early())
+        assertEquals(emptyMap<String, String>(), j.map)
+        try {
+            InFlightSweep.around(j, entry("r2", "alice", "me"), log) { throw IllegalStateException("drain") }
+        } catch (_: IllegalStateException) {}
+        assertEquals(emptyMap<String, String>(), j.map)
+    }
 }

@@ -46,7 +46,9 @@ object ShortcutPushFlow {
             publish = publish,
             withdraw = {
                 val gone = removeFromPlatform(listOf(id))
-                if (gone) writeRecord(readRecord().filter { it != id })
+                if (gone && !writeRecord(readRecord().filter { it != id })) {
+                    say.error("push: the withdrawn shortcut could not be struck from the record - the next clear names it again")
+                }
                 gone
             },
         )
@@ -54,7 +56,7 @@ object ShortcutPushFlow {
             ShortcutPublishGuard.Outcome.PUBLISHED, ShortcutPublishGuard.Outcome.REFUSED_BY_PLATFORM -> {}
             ShortcutPublishGuard.Outcome.REFUSED_SIGNED_OUT -> {
                 say.warn("push: nobody is signed in - nothing published")
-                writeRecord(recorded - id)
+                if (!writeRecord(recorded - id)) say.error("push: the refused id could not be struck from the record - the next clear names it again")
             }
             ShortcutPublishGuard.Outcome.WITHDRAWN ->
                 say.warn("push: the account signed out or changed during the publish - the shortcut was withdrawn")

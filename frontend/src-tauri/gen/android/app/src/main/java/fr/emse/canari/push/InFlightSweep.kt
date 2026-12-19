@@ -83,6 +83,21 @@ object InFlightSweep {
     }
 
     /**
+     * THE HANDLER'S OWN SEQUENCE: records [entry] BEFORE [body] (which queues and decides the reply),
+     * and clears it AFTER, however [body] ends - a return or a throw. Only a process death skips the
+     * clear, which is what the next [sweep] repairs. `CanariNotificationActionReceiver` runs its whole
+     * send-and-decide inside this, so the order is tested here, on the code it ships.
+     */
+    inline fun <T> around(records: Records, entry: InFlightReplies.Entry, log: Logger, body: () -> T): T {
+        record(records, entry, log)
+        try {
+            return body()
+        } finally {
+            clear(records, entry.replyId, log)
+        }
+    }
+
+    /**
      * The start-of-process sweep: decides the records of a DEAD handler ([thisProcess] is never
      * touched), drops the records of another account unread and never re-posts them, keeps every
      * record when the account could not be read. [readDelivered] is read only when something is to
@@ -103,7 +118,7 @@ object InFlightSweep {
             log.w("sweepAtStart: the signed-in account could not be read - the records are kept for the next start")
         }
         for (entry in plan.drop) {
-            log.w("sweepAtStart: reply id=${entry.replyId.take(8)} belongs to an account no longer signed in - dropped, never re-posted")
+            log.w("sweepAtStart: reply id=${entry.replyId.take(8)} belongs to an account no longer signed in - dropped, never re-posted group=${ConversationRef.of(entry.groupId)}")
             clear(records, entry.replyId, log)
         }
         if (plan.decide.isEmpty()) {
@@ -117,17 +132,17 @@ object InFlightSweep {
             try {
                 when (val decision = InFlightReplies.decide(entry, delivered)) {
                     is InFlightReplies.Decision.Answered -> {
-                        log.i("sweepAtStart: reply id=${entry.replyId.take(8)} was delivered - its banner is answered")
+                        log.i("sweepAtStart: reply id=${entry.replyId.take(8)} was delivered - its banner is answered group=${ConversationRef.of(entry.groupId)}")
                         banner.answered(entry, decision.receivedAt)
                     }
                     InFlightReplies.Decision.RepostPending -> {
-                        log.w("sweepAtStart: reply id=${entry.replyId.take(8)} not seen delivered - its banner is re-posted as pending")
+                        log.w("sweepAtStart: reply id=${entry.replyId.take(8)} not seen delivered - its banner is re-posted as pending group=${ConversationRef.of(entry.groupId)}")
                         banner.repostPending(entry)?.let { late -> banner.answered(entry, late) }
                     }
                 }
                 clear(records, entry.replyId, log)
             } catch (e: Exception) {
-                log.e("sweepAtStart: reply id=${entry.replyId.take(8)} not decided, kept for the next start: ${throwableSite(e)}")
+                log.e("sweepAtStart: reply id=${entry.replyId.take(8)} not decided, kept for the next start group=${ConversationRef.of(entry.groupId)}: ${throwableSite(e)}")
             }
         }
     }
