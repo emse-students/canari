@@ -5,7 +5,7 @@
 //! Android keeps it under an AES key the Keystore refuses to use before the sheet (auth-bound, one
 //! operation, through a `CryptoObject`); iOS as one Keychain item `.userPresence` +
 //! `WhenPasscodeSetThisDeviceOnly`, with no background copy. So a copy of the app's files, or a phone
-//! unlocked once since boot, opens nothing (docs/wiki/vss-referents-space.md, "The device key").
+//! unlocked once since boot, opens nothing (docs/wiki/vss-referents-space.md#the-screens).
 //!
 //! `KEY_NOT_WRAPPED` IS GONE HERE, unlike on the shared path (`keystore_bridge.rs`, where it is its own
 //! answer and never "absent", since the at-rest key it guards may be the only copy): a bound entry is
