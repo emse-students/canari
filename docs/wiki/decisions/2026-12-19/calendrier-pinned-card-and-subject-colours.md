@@ -34,3 +34,5 @@ Owner, 2026-12-19, desktop web and phone. Charter principle 7 (simplicity), [pri
    (`PageHeader` `inlineActions`: the stacking under the title exists for wide labelled buttons).
    "Mes liens" became an icon beside the gear, the app's existing header-action pattern, rather than a
    menu. The date and the previous / today / next group share one row, nothing below it.
+
+Review round: the card FOLLOWS a scroll or resize (it never closes on them); Escape returns the focus without a tooltip replacing the card; a pin moves the focus to the card; a pinned lesson that leaves the grid (a link hidden) closes it. A block's hover is an outline, the tint stays at 18 % so the muted text keeps 4.5:1 on every slot (measured from `app.css` by `subjectColor.test.ts`). The type scale is followed through a `MutationObserver` on the root's style.
