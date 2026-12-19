@@ -35,6 +35,11 @@ believed. The checks are in [device-verification](device-verification.md); the s
 - **A real device, genuinely.** Screen really locked and app really killed for a push check: a backgrounded app is a different
   path and proves nothing about the one under test. Never confirm a Doze or background reading with workstation-side cuts:
   use phone-side triggers.
+- **A strict read of the iPhone's factory wipe needs the BENCH build, not an alpha.** `graine_seeds.json` sits in the
+  App Group, which a backup excludes, so a backup read of a store build is PASS-weak (1.11.2-alpha.1). On a `local_url`
+  build `bun archive/footprint.mjs --device <iphone seat>` lists both containers through `bench_native_store`
+  (`nativeResidue`: `graine_seeds.json`, `mls.bin`, `push_secret.txt` all count) and a wiped phone reads `residue 0`;
+  a build that cannot be asked voids the verdict instead of passing it.
 - **A wipe or revoke check asserts the disk state** (database count, storage estimate, native residue), never only
   `[RESET] done`, because the log reports the steps that ran. A race or lifecycle class is closed by lettered checks one at
   a time, never by a fix written against a lifecycle bug nobody has seen.
