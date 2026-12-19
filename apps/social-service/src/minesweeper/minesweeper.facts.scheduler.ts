@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+import { MinesweeperMedalsService } from './minesweeper.medals.service';
 import { MinesweeperPlayerService } from './minesweeper.player.service';
 
 /** Replays read per tick: about four seconds of CPU at the measured 380 ms, yielding to the loop between two. */
@@ -31,5 +32,20 @@ export class MinesweeperFactsScheduler {
     } finally {
       this.running = false;
     }
+  }
+}
+
+/**
+ * THE RARITY OF THE MEDALS (owner, 2026-12-19): one aggregate over the achievements table every ten minutes, held in
+ * memory by `MinesweeperMedalsService`; a request never runs it. A tick that fails keeps the previous figures.
+ */
+@Injectable()
+export class MinesweeperRarityScheduler {
+  constructor(private readonly medals: MinesweeperMedalsService) {}
+
+  /** One tick; the service logs its own failure and never throws. */
+  @Cron('0 */10 * * * *')
+  async tick(): Promise<void> {
+    await this.medals.refreshRarity();
   }
 }

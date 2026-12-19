@@ -338,6 +338,27 @@ export async function fetchMyMinesweeperAchievements(): Promise<MinesweeperAchie
   return res.json();
 }
 
+/**
+ * Saves the player's choice of medals: the five of the profile strip (null = the five rarest they hold) and the ones
+ * hidden from the other members. Answers with the refreshed own view. Throws on a refusal (a medal not held).
+ */
+export async function saveMedalChoice(
+  strip: string[] | null,
+  masked: string[]
+): Promise<MinesweeperAchievementsView> {
+  Log.d(
+    'minesweeper',
+    `save medal choice strip=${strip?.length ?? 'default'} masked=${masked.length}`
+  );
+  const res = await apiFetch(`${minesweeperBase()}/achievements/choice`, {
+    method: 'PUT',
+    headers: languageHeader(),
+    body: JSON.stringify({ strip, masked }),
+  });
+  if (!res.ok) throw await refusalFromResponse(res, 'Failed to save the medal choice');
+  return res.json();
+}
+
 /** A fact the phone saw that the server cannot (it names the fact, never the achievement it settles). */
 export type AchievementEvent =
   | 'tutorial_done'

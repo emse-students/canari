@@ -14,6 +14,7 @@ describe('MinesweeperController declare', () => {
     {
       declareAchievement,
     } as unknown as MinesweeperService,
+    {} as never,
     {} as never
   );
 
@@ -63,6 +64,7 @@ describe('MinesweeperController submit', () => {
   const submit = jest.fn().mockResolvedValue({ ok: true });
   const controller = new MinesweeperController(
     { submit } as unknown as MinesweeperService,
+    {} as never,
     {} as never
   );
 
