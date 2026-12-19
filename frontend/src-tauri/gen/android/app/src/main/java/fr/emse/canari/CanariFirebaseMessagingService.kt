@@ -5737,12 +5737,19 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 Log.d(TAG, "welcome_request_pending: envelope=${envelopeId.take(8)} already on the lane in this process -> not queued again") // log-safe: the first 8 characters of an opaque envelope id
                 return
             }
-            runSerializedWithWakeLock("welcome_bg", 90_000L) {
-                try {
-                    processWelcomeRequestBackground(groupId, requesterUser, requesterDev, envelopeId, askOrder)
-                } finally {
-                    if (envelopeId != null) ADMISSIONS_IN_FLIGHT.release(envelopeId)
+            try {
+                runSerializedWithWakeLock("welcome_bg", 90_000L) {
+                    try {
+                        processWelcomeRequestBackground(groupId, requesterUser, requesterDev, envelopeId, askOrder)
+                    } finally {
+                        if (envelopeId != null) releaseAdmission(envelopeId)
+                    }
                 }
+            } catch (e: Throwable) {
+                // The lane refused the task (a shut executor): the run never starts, so its `finally` never
+                // releases - the claim is given back here, or the copy would be skipped for the rest of the run.
+                if (envelopeId != null) ADMISSIONS_IN_FLIGHT.release(envelopeId)
+                Log.e(TAG, "welcome_request_pending: the lane refused the run: ${throwableSite(e)}") // log-safe: a throw site (class and line)
             }
             return
         }
@@ -6733,6 +6740,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         envelopeId: String? = null,
         askOrder: Long = 0L,
     ) {
+        // The line the reading counts: one per run that STARTED on the lane, after the claim.
+        Log.d(TAG, "processWelcomeRequestBackground: run start group=${ConversationRef.of(groupId)}") // log-safe: a conversation reference
         // THE RUN'S END DECIDES THE WAKE'S, here and nowhere else: a request that could not run for a
         // fact about THIS phone (a warm process, a server never reached) is KEPT for a replay by an
         // event ([AdmissionHold]); every other end settles the held copy, if the wake was replayed.
@@ -6771,6 +6780,19 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         )
         if (failures >= AdmissionHold.MAX_FAILURES) {
             Log.e(TAG, "processWelcomeRequestBackground: the run threw $failures times for group=${ConversationRef.of(groupId)} -> no longer replayed, left to the app's open") // log-safe: a count and a conversation reference
+        }
+    }
+
+    /**
+     * Ends an admission run's claim. A pass that skipped the copy while this run held it
+     * ([AdmissionHold.InFlight.noteSkipped]) used up its event on it (a network recovery, a push): one
+     * more pass starts now, on the pass thread, so that event is not lost - the copy is replayed by the
+     * pass itself if the run kept it, and skipped as settled if it did not.
+     */
+    private fun releaseAdmission(envelopeId: String) {
+        if (ADMISSIONS_IN_FLIGHT.release(envelopeId)) {
+            Log.d(TAG, "welcome_request_pending: a pass skipped envelope=${envelopeId.take(8)} while it ran -> one more pass") // log-safe: the first 8 characters of an opaque envelope id
+            onPassThread("in-flight-release") { if (HeldFrameWorker.holdsWakes(applicationContext)) rearriveHeldWakes("in-flight") }
         }
     }
 
@@ -6873,7 +6895,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // tryLock may throw InterruptedException if the FCM thread is interrupted by Android.
             val result = withMlsStateLock(10) {
                 val stateBytes = MlsContextLoader.loadMlsState(this)
-                    ?: return@withMlsStateLock JSONObject().put("ok", false).put("reason", "state-absent")
+                    ?: return@withMlsStateLock JSONObject().put("ok", false).put("reason", BackgroundWelcomeAnswer.STATE_ABSENT)
                 JSONObject(nativePrepareWelcomeBackground(
                     filesDir, stateBytes, ctx.deviceKeyB64, ctx.userId, ctx.deviceId,
                     groupId, "$requesterUserId:$requesterDeviceId", keyPackage,
@@ -7889,6 +7911,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             // A kept admission a run already holds, one that threw too often, or one a warm process refused
             // and is still warm: not fetched, not queued ([AdmissionHold.skipAtArrival]).
             else -> AdmissionHold.skipAtArrival(held, HeldFrameWorker.processRun(), ADMISSIONS_IN_FLIGHT)
+                ?.also { if (it == HeldFrames.Replay.IN_FLIGHT) ADMISSIONS_IN_FLIGHT.noteSkipped(held.frameKey) }
         }
         if (now != null) {
             val detail = when (now) {

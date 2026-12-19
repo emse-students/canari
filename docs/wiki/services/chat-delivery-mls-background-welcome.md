@@ -82,12 +82,12 @@ tested by `AdmissionHoldTest`) classifies them where they are decided:
 - **Also kept:** the app opening between the pre-lock read and the prepare (the prepare answers `warm-process` or
   `foreground-active`), the MLS state lock not acquired, and a run that THREW. A throw is counted on the copy
   (`_failures`, durable) and bounded: after `MAX_FAILURES` (3) the copy stays held but is no longer replayed
-  (`Replay.EXHAUSTED`, said once at ERROR), the app's open admits it. No clock anywhere.
+  (`Replay.EXHAUSTED`, said once at ERROR), the app's open admits it, and the app's PROVEN session (`sessionProven`, the same proof as a drawn wake's) removes it - it is the one silent wake that proof clears. An exhausted copy starts no pass and keeps no job alive (`replayableWakesHeld`). The count is throws IN A ROW: a run that ended without throwing resets it. No clock anywhere.
 - **One run per held copy (the herd guard).** Every push starts a pass that finds the same copies still held;
   a copy a run holds on the lane is claimed per process run (`AdmissionHold.InFlight`, taken where the request is
   handed to the lane, released in the run's `finally`) and skipped by the pass (`Replay.IN_FLIGHT`): 42 copies
   and a burst of pushes queue 42 runs, not 42 per push (the shape Android killed the process for,
-  `runSerializedWithWakeLock`). A claim dies with its process run, like a draw's.
+  `runSerializedWithWakeLock`). A claim dies with its process run, like a draw's. A pass that skipped a claimed copy owes it one more pass when the run ends (`InFlight.release`), so a network recovery used up on a copy the lane still held is not lost; a lane that refuses the task gives the claim back.
 - **The newer ask wins by arrival order, not by the order the runs end in** (`_askOrder`, the durable hold
   counter stamped where the envelope is dispatched and carried through a replay): an older run ending last cannot
   replace the newer copy, whose envelope may be the only one the server still holds.

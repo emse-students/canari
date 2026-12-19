@@ -291,4 +291,12 @@ class BackgroundWelcomeAnswerTest {
         assertEquals(1, requests)
         assertEquals(BackgroundWelcomeAnswer.LockStep.Held("tok"), step)
     }
+
+    /** A missing mls.bin on a signed-in device is a defect: said at ERROR, never folded into the warnings. */
+    @Test
+    fun `a missing state is an error and every other unknown prepare refusal a warning`() {
+        assertEquals(BackgroundWelcomeAnswer.Level.ERROR, BackgroundWelcomeAnswer.prepareRefusalLevel(BackgroundWelcomeAnswer.STATE_ABSENT))
+        assertEquals(BackgroundWelcomeAnswer.Level.WARN, BackgroundWelcomeAnswer.prepareRefusalLevel("anything-new"))
+        assertEquals(BackgroundWelcomeAnswer.Level.DEBUG, BackgroundWelcomeAnswer.prepareRefusalLevel("warm-process"))
+    }
 }

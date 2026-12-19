@@ -208,13 +208,21 @@ class AdmissionHoldTest {
 
     // ---- a run that throws every time is bounded by durable state ----
 
+    /** The count is throws IN A ROW: a throw holds with previous + 1, any other hold resets it. */
     @Test
-    fun `failures only grow when a copy is held again, and the bound stops its replays`() {
-        var store = HeldFrames.hold(emptyList(), held(Why.FAILED, failures = 1, order = 5))
+    fun `failures count throws in a row, a run that ended without throwing resets them`() {
+        var store = HeldFrames.hold(emptyList(), held(Why.FAILED, failures = 2, order = 5))
+        assertEquals(2, AdmissionHold.failures(store.single()))
+        store = HeldFrames.hold(store, held(Why.FAILED, failures = 3, order = 5))
+        assertEquals("a further throw adds", 3, AdmissionHold.failures(store.single()))
         store = HeldFrames.hold(store, held(Why.UNREACHABLE, failures = 0, order = 4))
         val copy = store.single()
-        assertEquals("a later hold never forgets the failures", 1, AdmissionHold.failures(copy))
-        assertEquals("nor lowers the ask's order", 5L, AdmissionHold.askOrder(copy))
+        assertEquals("a run that held without throwing resets the count", 0, AdmissionHold.failures(copy))
+        assertEquals("and never lowers the ask's order", 5L, AdmissionHold.askOrder(copy))
+    }
+
+    @Test
+    fun `the bound stops a copy's replays`() {
         val third = held(Why.FAILED, failures = AdmissionHold.MAX_FAILURES)
         assertTrue(AdmissionHold.exhausted(third))
         assertFalse(AdmissionHold.exhausted(held(Why.FAILED, failures = AdmissionHold.MAX_FAILURES - 1)))
@@ -223,5 +231,45 @@ class AdmissionHoldTest {
             assertTrue(it.name, HeldFrames.keeps(it))
             assertFalse(it.name, HeldFrames.stopsRun(it))
         }
+    }
+
+    // ---- an exhausted copy ends by proof: the app's proven session ----
+
+    /**
+     * An exhausted copy is replayed by nobody, so nothing would ever meet `already-member` or `gone` for
+     * it: it would keep a pass running at every push for ever. The app's open is the owner the background
+     * left it to, and the proven session clears it.
+     */
+    @Test
+    fun `a proven session clears an exhausted admission and keeps every other silent one`() {
+        val exhausted = held(Why.FAILED, envelope = "x", failures = AdmissionHold.MAX_FAILURES).copy(seq = 4)
+        val live = held(Why.UNREACHABLE, envelope = "y", group = "g2").copy(seq = 4)
+        val late = held(Why.FAILED, envelope = "z", group = "g3", failures = AdmissionHold.MAX_FAILURES).copy(seq = 9)
+        val store = listOf(exhausted, live, late)
+        assertEquals(listOf("x"), HeldFrames.clearedBySyncedSession(store, beforeSeq = 5).map { it.frameKey })
+        assertEquals("one held after the registration began is not the session's", listOf("x", "z"), HeldFrames.clearedBySyncedSession(store, beforeSeq = 9).map { it.frameKey })
+        val after = store.filterNot { it in HeldFrames.clearedBySyncedSession(store, 5) }
+        assertEquals(listOf("y", "z"), after.map { it.frameKey })
+    }
+
+    @Test
+    fun `an exhausted admission starts no pass and keeps no job alive`() {
+        val exhausted = held(Why.FAILED, failures = AdmissionHold.MAX_FAILURES)
+        assertTrue(HeldFrames.replayableWakesHeld(listOf(exhausted)).isEmpty())
+        assertEquals(1, HeldFrames.replayableWakesHeld(listOf(exhausted, held(Why.UNREACHABLE, envelope = "e2", group = "g2"))).size)
+    }
+
+    // ---- a pass that skipped a claimed copy is owed one more pass at the run's end ----
+
+    @Test
+    fun `releasing a claim says whether a pass skipped the copy meanwhile`() {
+        val inFlight = AdmissionHold.InFlight()
+        assertTrue(inFlight.claim("e1"))
+        assertFalse("nobody skipped it", inFlight.release("e1"))
+        assertTrue(inFlight.claim("e1"))
+        inFlight.noteSkipped("e1")
+        assertTrue("a pass skipped it: its event is owed", inFlight.release("e1"))
+        assertTrue(inFlight.claim("e1"))
+        assertFalse("the owed event is paid once", inFlight.release("e1"))
     }
 }

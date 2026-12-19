@@ -293,7 +293,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
 
         /** Whether any wake is held - asked on every push before it takes its place, so cheap when none is. */
         internal fun holdsWakes(context: Context): Boolean =
-            storeFile(context).exists() && HeldFrames.wakesHeld(heldNow(context)).isNotEmpty()
+            storeFile(context).exists() && HeldFrames.replayableWakesHeld(heldNow(context)).isNotEmpty()
 
         /**
          * Removes a held wake once its replay settled it - the wake path's [settle], called where the
@@ -327,7 +327,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * or the wake order's monitor.
          */
         internal fun cancelUnmeteredWhenIdle(context: Context) {
-            if (HeldFrames.wakesHeld(heldNow(context)).isNotEmpty()) return
+            if (HeldFrames.replayableWakesHeld(heldNow(context)).isNotEmpty()) return
             WorkManager.getInstance(context).cancelUniqueWork(UNMETERED_WORK)
             Log.d(TAG, "cancelUnmeteredWhenIdle: no wake held -> the unmetered job is cancelled")
         }

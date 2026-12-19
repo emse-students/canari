@@ -246,6 +246,50 @@ describe('the wake-up push the registration promises', () => {
     expect(service).toMatch(/is HeldFrames\.WakeStep\.Dispatch -> \{[\s\S]*?dispatchEnvelope\(/);
   });
 
+  /**
+   * THE WIRING OF THE KEPT ADMISSION, pinned as the service writes it: the JVM tests drive the pure
+   * decisions, these pins say the service asks them. Deleting the claim, its release, the busy-lock or
+   * prepare keep, or the throw's count must fail here.
+   */
+  it('the service claims, releases, keeps and counts a background admission as AdmissionHold decides', () => {
+    const service = read(ANDROID);
+    const router = service.slice(service.indexOf('private fun routePush('));
+    const welcome = router.slice(
+      router.indexOf('if (msgType == "welcome_request_pending")'),
+      router.indexOf('if (data["isWelcome"] == "true")')
+    );
+    // The claim is taken before the run is queued, and released in the run's own finally and on a refused lane.
+    expect(welcome).toContain('!ADMISSIONS_IN_FLIGHT.claim(envelopeId)');
+    expect(welcome).toMatch(
+      /finally \{\s*if \(envelopeId != null\) releaseAdmission\(envelopeId\)/
+    );
+    expect(welcome).toMatch(
+      /catch \(e: Throwable\) \{[\s\S]*?ADMISSIONS_IN_FLIGHT\.release\(envelopeId\)/
+    );
+    expect(service).toContain('if (ADMISSIONS_IN_FLIGHT.release(envelopeId))');
+    expect(service).toContain('rearriveHeldWakes("in-flight")');
+    // A pass notes the copy it skipped as in flight.
+    expect(service).toContain('ADMISSIONS_IN_FLIGHT.noteSkipped(held.frameKey)');
+    // Every keep is asked of AdmissionHold at the place the refusal is decided.
+    const admit = service.slice(
+      service.indexOf('private fun admitWelcomeRequest('),
+      service.indexOf('private class AddLockHold')
+    );
+    expect(admit).toContain('AdmissionHold.afterPreLockRefusal(known, ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterLockStep(step, ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterKeyPackageFetch(fetched, ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterStateLockBusy(ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterPrepareRefusal(reason, ctx.userId)');
+    // A throw is counted on the copy, and the run's start line is printed after the claim, once per run.
+    const wrapper = service.slice(
+      service.indexOf('private fun processWelcomeRequestBackground('),
+      service.indexOf('private fun holdAfterThrow(')
+    );
+    expect(wrapper).toContain('processWelcomeRequestBackground: run start group=');
+    expect(wrapper).toMatch(/catch \(e: Throwable\) \{[\s\S]*?holdAfterThrow\(/);
+    expect(service).toContain('AdmissionHold.failures(it)');
+  });
+
   it('an envelope is dispatched at most once by its id, and its failure line is decided at failure time (#4963)', () => {
     const service = read(ANDROID);
     const run = service.slice(

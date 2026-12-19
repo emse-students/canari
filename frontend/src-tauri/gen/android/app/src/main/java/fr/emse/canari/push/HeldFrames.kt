@@ -239,7 +239,20 @@ object HeldFrames {
      * and only a member's device can admit the newcomer. Not called by a plain resume: see [sessionProven].
      */
     fun clearedBySyncedSession(held: List<HeldFrame>, beforeSeq: Long): List<HeldFrame> =
-        wakesHeld(held).filter { isEnvelopeWake(it) && it.fields["silent"] != "true" && it.seq <= beforeSeq }
+        wakesHeld(held).filter {
+            isEnvelopeWake(it) && it.seq <= beforeSeq &&
+                // An EXHAUSTED admission ([AdmissionHold.exhausted]) is the one silent wake a proven session
+                // clears: it is no longer replayed by anyone, so nothing else would ever remove it, and the
+                // app's own open is the owner the background left it to.
+                (it.fields["silent"] != "true" || (AdmissionHold.isAdmission(it) && AdmissionHold.exhausted(it)))
+        }
+
+    /**
+     * The held wakes a pass can still replay: every one but an exhausted admission, which waits for the
+     * app's proven session ([clearedBySyncedSession]) and must start no pass and keep no job alive.
+     */
+    fun replayableWakesHeld(held: List<HeldFrame>): List<HeldFrame> =
+        wakesHeld(held).filterNot { AdmissionHold.isAdmission(it) && AdmissionHold.exhausted(it) }
 
     /**
      * Whether a held envelope wake that would DRAW a banner is still held: the "could not be loaded"

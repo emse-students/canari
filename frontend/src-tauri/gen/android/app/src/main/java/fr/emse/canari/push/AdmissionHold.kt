@@ -62,7 +62,7 @@ object AdmissionHold {
     /** The key of a held copy's arrival order: durable and monotone, so "newer ask" is a comparison, never a clock. */
     const val ASK_ORDER_KEY = "_askOrder"
 
-    /** The key of a held copy's count of runs that THREW. */
+    /** The key of a held copy's count of runs that THREW IN A ROW: a run that ends without throwing holds it with 0. */
     const val FAILURES_KEY = "_failures"
 
     /**
@@ -143,15 +143,16 @@ object AdmissionHold {
     fun exhausted(frame: HeldFrame): Boolean = failures(frame) >= MAX_FAILURES
 
     /**
-     * The fields of a copy that is held AGAIN under the same envelope: the new ones, with the counters
-     * that only grow kept - a hold after a failure must not forget the failures, nor an older ask's
-     * order replace a newer one.
+     * The fields of a copy that is held AGAIN under the same envelope: the new ones, with the ask's order
+     * kept at its newest (an older ask's order never replaces a newer one). The failure count is the
+     * incoming one, never merged: it counts throws in a row ([FAILURES_KEY]).
      */
     fun mergedFields(existing: Map<String, String>, incoming: Map<String, String>): Map<String, String> {
         if (!incoming.containsKey(ADMISSION_KEY)) return incoming
         val order = maxOf(existing[ASK_ORDER_KEY]?.toLongOrNull() ?: 0L, incoming[ASK_ORDER_KEY]?.toLongOrNull() ?: 0L)
-        val failures = maxOf(existing[FAILURES_KEY]?.toIntOrNull() ?: 0, incoming[FAILURES_KEY]?.toIntOrNull() ?: 0)
-        return incoming + (ASK_ORDER_KEY to order.toString()) + (FAILURES_KEY to failures.toString())
+        // The failure count is the INCOMING one: a throw holds with previous + 1, any other hold with 0, so
+        // it counts throws IN A ROW and a run that ended without throwing resets it.
+        return incoming + (ASK_ORDER_KEY to order.toString())
     }
 
     /**
@@ -168,9 +169,21 @@ object AdmissionHold {
         /** True when this caller took the claim; false when a run already holds it. */
         fun claim(key: String): Boolean = claimed.add(key)
 
-        /** Ends the claim ([claim] returned true). */
-        fun release(key: String) {
+        private val skipped = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        /** A pass met [key] claimed and skipped it ([HeldFrames.Replay.IN_FLIGHT]): the event it carried is owed to the run's end. */
+        fun noteSkipped(key: String) {
+            skipped.add(key)
+        }
+
+        /**
+         * Ends the claim ([claim] returned true). True when a pass skipped the copy meanwhile: the event
+         * that started that pass (a network recovery, a push) was used up on a copy this run still held, so
+         * the caller starts one more pass now that the claim is free.
+         */
+        fun release(key: String): Boolean {
             claimed.remove(key)
+            return skipped.remove(key)
         }
 
         /** Whether a run holds [key] now. */
