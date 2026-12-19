@@ -14,6 +14,354 @@ folded under its version by the stable release that ships it.
 
 ## [Unreleased]
 
+## [1.11.2] - 2026-12-19
+
+### Changed - the usage and status pages of the admin observatory show account totals and say "not measured"
+
+`/admin/usage` gains the account total, this month's active people and the new accounts per month
+(counts from core-service, never an account); `/admin/status` draws the platforms on the shared bar chart
+and says "not measured" for a service that did not answer, instead of hiding the page or showing a zero
+([admin](docs/wiki/frontend/modules/admin.md#the-observatory-adminstorage-owner-2026-12-06)).
+
+### Changed - the profile corrections and the Alumni duplicates are views of the admin people page
+
+`/admin/people?view=corrections` and `?view=duplicates` replace the two standalone pages, whose old
+addresses (the push notice, the native links) forward there; a merge now names its target by account
+instead of a uuid ([admin](docs/wiki/frontend/modules/admin.md#people-views-and-the-person-tabs-s6-s7-2026-12-17)).
+
+### Added - the admin person page has its tabs
+
+Profil, Acces, Corrections, Alumni and Moderation (`?tab=`): the person's own correction requests,
+the Alumni duplicates that touch the account (with the Alumni e-mail and last sign-in), and the
+account restriction with its mute and unmute
+([admin](docs/wiki/frontend/modules/admin.md#people-views-and-the-person-tabs-s6-s7-2026-12-17)).
+
+### Fixed - the Agenda's phone header stays on one line, "+ ajouter" no longer covers an event, backdrop patterns keep off the text
+
+The month title and its arrows sit on one line on a phone (the space filter goes below), the "+ ajouter" pill moves to the day-number row, the moderation banner is opaque over the backdrop, desktop patterns stay below the page header, and the phone month is a little shorter so the day list starts above the tab bar ([backdrops](docs/wiki/frontend/section-backdrops.md)). The dev-only console CSP error is Cloudflare's bot-detection script, not ours ([edge](docs/wiki/infrastructure/cloudflare-edge.md#settings-that-are-deliberate)).
+
+### Changed - the agenda is a calmer poster with one "A venir" column
+
+The month keeps the PDF sheet's look, the list lives in one column (a drawer on narrower screens, a mini month and a bottom sheet on phones), an event opens in that column, and an "Associations" menu hides what you do not follow. See [the decision](docs/wiki/decisions/2026-12-18/agenda-redesign.md).
+
+### Fixed - the agenda's calendar download always says which spaces it covers
+
+A platform admin is offered every space's published calendar, and a single one carried no name: a
+month published for the wrong space looked published for everyone
+([calendar](docs/wiki/frontend/modules/calendar.md#where-the-button-sits)).
+
+### Fixed - an incoming call on Android rings again
+
+On a caller whose photo the phone already had, the call notification was posted twice in 20 ms and
+Android stopped the ring after under a second: the call screen came, the phone stayed silent. The
+ring is now posted once, with the photo if it is already cached
+([calls](docs/wiki/frontend/modules/calls.md#the-native-ring-ships-in-152-owner-2026-10-30)).
+
+### Added - Android takes the envelope wake (`wakeVersion` 2), so salon, social and welcome-request pushes can go content-free
+
+The Android build now declares `wakeVersion: 2`, fetches `GET /mls/push/wake?envelopeId=` when a wake names an envelope and routes the answer through the same dispatcher a full push takes, the welcome-request admission included, in arrival order; a held envelope is replayed like a held message wake. Nothing changes for a user while the server's `push_mode` stays `full`, and the production switch and the wake counters are untouched ([design](docs/wiki/protocols/content-free-push-wp-w4.md)).
+
+### Fixed - an approval no longer leaves a red run on the pull request
+
+The `pull_request_review` trigger of the arming workflow is removed: every run it raised ended in `startup_failure`. After an approval that came second, put the `ready-to-merge` label on again to re-judge the arming ([cicd](docs/wiki/cicd.md)).
+
+### Changed - a new association or list is seen by the same people as its BDE
+
+It takes a copy of its BDE's audience (FISA included under the main BDE), the creation form says who
+will see it, and a BDE can now see and narrow the audience of its lists
+([decision](docs/wiki/decisions/2026-12-17/a-new-entity-takes-its-bdes-audience.md)).
+
+### Changed - a face whose photo has not changed is no longer asked for again within the day
+
+The presence answer now carries each photo's version, the avatar address names it, and the server marks a
+proven version immutable (no revalidation within the day, the daily token stays in the address); a changed
+photo or face box is a new address
+([core-service](docs/wiki/services/core-service-avatars.md#the-version-in-the-address-2026-12-17)).
+
+### Fixed - the blocked people screen says the server cannot be reached, with a retry
+
+When the read gets no answer, the screen now says so and offers "Reessayer" instead of loading on
+([request bursts](docs/wiki/decisions/2026-12-17/request-bursts.md)).
+
+### Changed - a quiet account no longer polls: the live card, the admin badges and the sibling-call notice are told
+
+The feed's live card reads `GET /api/lives` only when the server says a live went on air (a new `live.list.changed` frame), the admin badges stop re-asking on every web focus, and the "another device is in a call" check runs when a device reports its call instead of on every focus ([live](docs/wiki/frontend/modules/live.md#the-feed-card-is-told-not-polling-2026-12-17)). The history replay after a load no longer waits for the whole mailbox for each conversation that has nothing new ([cold-start](docs/wiki/frontend/cold-start.md#one-owner-asks-for-every-person-the-list-names-and-the-replay-says-where-its-time-goes-2026-12-16)).
+
+### Added - the bureau of an association reads the reported chat lines of its own lives
+
+A holder of the right to post as the association, who is not a content moderator, gets a page listing them (no reporter) and can hide a line; the dashboard shows the entry only while a report waits ([moderation-authority](docs/wiki/moderation-authority.md#the-bureaus-queue-of-reported-live-chat-lines)).
+
+### Fixed - the image scan is green again after busybox CVE-2026-124747
+
+The frontend image now upgrades busybox to 1.37.0-r35; the upstream images (adminer, postgres, nginx, bun, redis) have no fixed digest yet and are allowlisted by purl, since nothing runs busybox wget against FTP ([cicd](docs/wiki/cicd.md)).
+
+### Fixed - the agenda page imports SvelteURLSearchParams once
+
+Two pull requests merged the same lint fix, and main carried the import twice, which does not compile.
+
+### Changed - the CanaQuiz characters make sense in every configuration
+
+A hat no longer deletes the hair: it covers it or sits on it, the ten outfits are redrawn and all follow the outfit colour, and the picker hides a row that would change nothing ([canaquiz](docs/wiki/frontend/modules/canaquiz.md#characters)).
+
+### Added - CanaQuiz is open in production
+
+`CANAQUIZ_ENABLED` is `true` on both estates; the switch is its row of the deploy manifest ([canaquiz](docs/wiki/frontend/modules/canaquiz.md)).
+
+### Changed - CanaQuiz: the player's screens fill the page, and a member can go back
+
+The code screen and the other player screens share one stage: a background over the whole window (no more
+seam), the content centred, drifting shapes and, on a wide screen, the player's character with two friends.
+A signed-in member gets the back arrow, and leaving a running game asks first; a guest on the QR link has no
+arrow ([canaquiz](docs/wiki/frontend/modules/canaquiz.md#the-players-stage-and-the-way-back-2026-12-17)).
+
+### Fixed - a green `CI passed` on main no longer hides a red parent
+
+On a push, the CI change-set is measured from the nearest main commit whose own CI was green, not from the parent, so a docs-only commit after a red one still runs the jobs the red one skipped ([cicd](docs/wiki/cicd.md#a-green-on-main-covers-everything-since-the-last-green-2026-12-18)).
+
+### Changed - more of the short CI jobs run on the self-hosted boxes, and only while they are not the longer queue
+
+The seven npm audits, the secret scan, the two lockfile guards and the harness self-tests join the jobs
+routed to the `canari-pve` runners, and the router now reads the queues of the boxes and of hosted at
+decision time instead of routing blind, and `Detect changes` itself runs on the box from the event alone ([cicd](docs/wiki/cicd.md#the-short-linux-jobs-run-on-a-self-hosted-runner-when-the-switch-is-on)).
+
+### Fixed - Concentric rounded corners on nested web UI containers
+
+Adjusted outer container radii, inner item radii, and padding on the web navigation rail, discussions mini-panel, segmented controls, popovers, and post media tray so nested corners follow `R_outer = R_inner + padding`. All the large desktop panels now share one `--radius-panel` token (16 px) ([design-reference](docs/wiki/frontend/design-reference.md#41-canaris-radius-scale-and-the-concentric-rule-owner-2026-12-17)).
+
+### Fixed - behind a captive portal the app now knows it is offline, and sends resume when the portal ends
+
+A send, a commit or the version probe answered by a portal's page marks the server unreachable, so the
+end of the portal is a reconnect and a kept send leaves at once instead of waiting up to a minute
+([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md#22-only-our-apis-answer-proves-the-server-is-there-2026-11-01)).
+
+### Added - `bun run demo`: the interface with fictional data, no Docker and no Rust
+
+A contributor with only bun and git can now see a visual change: the demo build swaps the MLS service and the WASM bindings for stand-ins, answers the app's network calls from typed fixtures and shows a fictional signed-in student on a frozen clock. It is chosen when the bundle is built, and every production build asserts it carries nothing of it ([demo-mode](docs/wiki/frontend/demo-mode.md)).
+
+### Changed - the chat module page is condensed
+
+The 132,000-word `chat.md` became an index plus 17 short `chat-*.md` pages (inbound pipeline, outbox, envelope and events, channels, unread and read state, thread scrolling, composer, GIFs, search); the history of past defects stays in git ([index](docs/wiki/frontend/modules/chat.md)).
+
+### Changed - the device verification runbook is condensed
+
+The 192,000-word `device-verification.md` became an index plus 14 short `device-*.md` pages (bench rules, driving commands, traps per device, the checks by area, reference values, readings owed); the history of past readings stays in git ([index](docs/wiki/device-verification.md)).
+
+### Changed - the durable rules page is condensed
+
+The 122,000-word `durable-rules.md` became an index plus 49 area pages (`durable-rules-<area>.md`), one bullet per rule with its reason and the test that enforces it; the incident stories stay in git ([index](docs/wiki/durable-rules.md)).
+
+### Changed - documentation keeps how things work today, not their history
+
+A documentation standard with a per-page word budget enforced by a test (a listed oversized page may not grow by more than 10 %), a French newcomer path and handover guide, a shorter wiki map, and `docs/wiki/services/` condensed from 185k to 75k words (the changelog archive and the Stripe plan are gone, the Cercle link page moved into the wiki). See [the standard](docs/wiki/documentation-standard.md) and [the plan](docs/wiki/backlog.d/documentation-overhaul-remaining-areas.md).
+
+### Fixed - an event notification opens the event itself
+
+Tapping a notification about an event ("X a publie un evenement"), in the app, on the web or from the push, opened the agenda at the current month. It now opens the event, in its own month; an event that is gone or that you cannot see gives a short message. See [calendar](docs/wiki/frontend/modules/calendar.md#a-notification-or-a-push-opens-the-agenda-on-its-event-2026-12-17).
+
+### Changed - a fork's pull request now gets its `Maintainer approval` status, and a maintainer merges it with the button
+
+A fork's pull request is never armed by the workflow; the approval status follows its last commit and the `ready-to-merge` label refreshes it, instead of leaving it to an admin bypass ([cicd](docs/wiki/cicd.md#a-forks-pull-request-is-never-armed-the-approval-status-is-what-works-2026-12-17)).
+
+### Added - the forms export carries how each answer was paid and its Lydia reference
+
+A paid form's spreadsheet has two more columns, the payment method and Lydia's request reference, so the
+treasurer can match each row to the statement
+([forms](docs/wiki/frontend/modules/forms.md#the-accounting-columns-of-the-export-g-export-2026-12-17)).
+
+### Added - a choice option may be limited to a number of places
+
+An organiser can set "Places" on an option of a choice question ("navette : 50"); a full option is greyed
+with "Complet", a pick that overbooks it is refused, and a late payment on a full option is flagged for refund
+like a full form; an expired or cancelled answer paid again, or switched to cash, is refused over a full option too ([forms](docs/wiki/frontend/modules/forms.md#a-quota-per-option-g-quota-2026-12-17)).
+
+### Added - join a group call that is already under way
+
+A member who missed or declined the ring, or joined the group after it, can now join the call from a
+bar in the conversation; and a group call answered while a release moves its caller no longer ends as
+an empty room
+([calls](docs/wiki/frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)).
+
+### Fixed - a group call's ring stops when the last two participants hang up together
+
+Each read the other as still seated, so neither said the room was empty and every member still
+ringing (CallKit, the full-screen ring, the in-app ring) ran to the end of its window. The call
+relay now states the empty room itself
+([calls](docs/wiki/frontend/modules/calls.md#the-relay-states-an-emptied-group-room-and-an-ongoing-group-call-is-joined-2026-12-17)).
+
+### Changed - one kind-aware read of a caller's standing on a group
+
+The roster-keyed gates and the acting routes now answer a key-distribution group from the same function, which takes the intent ([backlog entry closed](docs/wiki/backlog.d/server-hardening-waf-refusals-and-validators.md)); no behaviour change, proven per route.
+
+### Added - a public form can ask a guest for a file
+
+A file question is no longer refused on a public form: a guest sends a PDF or an image of at most 5 MB, bounded per address (3 unsent), per form (200 files, 400 MB) and overall (2 GB), kept by a claim secret only its sender holds, and deleted within a day if the answer never follows. See [forms](docs/wiki/frontend/modules/forms.md#a-guests-file-on-a-public-form-2026-12-17).
+
+### Fixed - a history answer is cut by size as well as by message count
+
+A history bundle chunk now holds at most 1 MiB of messages, so an answer made of very long messages can no longer produce a frame too big to send ([history-reconciliation](docs/wiki/protocols/history-reconciliation.md)).
+
+### Fixed - "Envoyer l'historique" is offered once per addition, and only when a message precedes it
+
+Under "X added A, B to the group" there is now ONE button (a dialog lists the people, ticked, sent one by
+one), drawn only if a real message stands before the addition (system lines do not count; older pages not
+loaded are read from the local store)
+([history-reconciliation](docs/wiki/protocols/history-reconciliation.md)).
+
+### Fixed - a device with an expired key package is asked about once per sweep, not once per group
+
+A pending invitation sweep asked the server for the same expired device again in every group it was
+pending in (344 requests for one device from five clients in one production day). The answer is about
+the device, so the rest of the sweep retires its rows from it
+([backlog](docs/wiki/backlog.d/repeated-reads-of-the-same-answer.md)).
+
+### Fixed - a Canari link shows the real card of its page
+
+A link to a minesweeper player, a replay, an agenda event, a live or a booking space now shows what it is (name, photo or date), and every other page of the app shows its own name and its section's icon instead of "Lien". What you may not see is still never named. See [sharing](docs/wiki/frontend/sharing.md#every-page-has-a-card-every-entity-its-own-2026-12-17).
+
+### Changed - lives: a viewer count that no longer walks every seat, a poll pace the server tells, a replay card that counts the whole media
+
+A live's viewer count is read from its own seat set instead of a walk of every seat of the host, the manifest tells
+the poll interval (1 s up to 100 viewers, slower above; older apps keep 1 s), and a replay card's length counts the
+segments' media, so a burst at the start no longer shortens it by about 6 s
+([lives](docs/wiki/services/lives-viewers.md#the-viewer-count), [live-replays](docs/wiki/live-replays.md#the-cards-length-2026-12-17)).
+
+### Changed - a Lydia payment whose callback was lost is now recorded in production too
+
+The Lydia reconciliation sweep is on in production, after its signature was measured on 28 real requests (all verify by request uuid). A read by order_ref, whose signature Lydia composes differently, is now `unprovable` instead of a `mismatch`: it never settles a payment ([lydia-api](docs/wiki/lydia-api.md#7-reconciliation---the-sweep-lydias-documentation-asks-for)).
+
+### Added - a picture attached to a mail shows its thumbnail
+
+In the composer, a PNG, JPEG, WebP or GIF chip draws a small preview beside its name and size. [decision](docs/wiki/decisions/2026-12-17/mail-list-density-and-day-groups.md)
+
+### Added - the mail list has day headings and a preview length
+
+Mails are grouped under sticky headings (Aujourd'hui, Hier, Cette semaine, Ce mois-ci, Plus ancien), and Settings > Preferences lets you choose one, two or three lines of preview. [decision](docs/wiki/decisions/2026-12-17/mail-list-density-and-day-groups.md)
+
+### Changed - a mail that is only a reaction no longer makes a notification
+
+An Outlook, Gmail or Canari reaction ("Ana reacted to your message") stays in the list but raises no banner, on the page and on Android's native watch. [decision](docs/wiki/decisions/2026-12-17/mail-list-density-and-day-groups.md)
+
+### Added - "Tout marquer comme lu" on Discussions clears the badges on your other devices too
+
+One silent, end-to-end encrypted frame on your own "Mes notes" thread tells your other devices; nobody
+else sees anything and no "Vu" moves
+([decision](docs/wiki/decisions/2026-12-17/mark-all-read-reaches-the-other-devices.md)).
+
+### Fixed - the message pull can no longer skip or repeat a message
+
+The pull resumes after a row (`createdAt` at full resolution and id) instead of a millisecond date and an OFFSET, so no message is lost or served twice at any conversation size, whatever shares a timestamp or changes between two pages. Apps already installed keep working ([chat](docs/wiki/frontend/modules/chat-pull-keyset-cursor.md)).
+
+### Fixed - during the hand-off to the background engines, no checkpoint, mint or forget advances the state behind the export
+
+Every native command of the Tauri MLS port now passes one classified door: the free-standing writers wait for the return reload, the leave closes its export explicitly (a later checkpoint is refused as not written and owed, never written over the engines), a forgotten group is applied by the reload, and any other advance is accused by name (page and native counter) instead of surfacing as `live-ahead`. A refused commit replay also keeps a typed code across the MLS worker port. See [offline and weak network](docs/wiki/frontend/offline-and-weak-network.md).
+
+### Changed - the browser-wide MLS worker closes its socket and persister correctly, and its signals reach every tab (switch still off)
+
+A worker closing pauses its gateway socket, fences the commits of its service (an external join parked before its lock included) and waits for those it started, awaits a final checkpoint, then destroys the service; one whose lock was stolen destroys it at once without writing; a worker out of the race re-elects itself at the next tab's attach or call; a tab no longer shows a call that could not be posted as busy for ever. Gateway signals (CanaQuiz) get a transport seam: unchanged on the tab model, over the worker's ports otherwise ([mls-shared-worker](docs/wiki/frontend/mls-shared-worker.md#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17)).
+
+### Fixed - native residuals: the iPhone share sheet no longer offers message senders as people, the factory wipe empties the App Group, a refused wake alerts once, a killed quick reply ends its spinner, a shortcut cannot outlive a sign-out, and the glass pill draws an unnamed group's faces
+
+Four of the six are proven by compiling and tests only on the iPhone side
+([mobile](docs/wiki/frontend/mobile.md#native-residuals-closed-together-2026-12-17)).
+
+### Changed - "Nouvelle discussion" opens in the same bottom sheet as the others on a phone
+
+A handle, a swipe down to close and the system Back close it, like the comments sheet
+([chat](docs/wiki/frontend/modules/chat-new-conversations.md)).
+
+### Changed - "Modifier les pseudos" lists the members by family name
+
+In a conversation and in a community, like every other member list ([chat](docs/wiki/frontend/modules/chat.md)).
+
+### Changed - the notice pill stays as long as its text needs, on a softer surface
+
+A notice stays at least 3 s plus reading time per word (10 s at most), stops counting while the pointer
+is over it or it has the focus, and is drawn on the elevated surface instead of near-black
+([discreet notices](docs/wiki/decisions/2026-12-10/every-notice-is-a-small-pill-and-a-sent-mail-can-be-taken-back.md)).
+
+### Changed - comment likes, edits and deletes tapped offline are kept and sent later; forms, associations and the directory open offline; the admin console says it needs a connection
+
+A heart, an edit or a delete on a comment made with no network is kept on the phone, shown at once and sent when the network is back, even after the app was closed; a refusal is told and an edit's text is kept in the message, and a delete is not sent if the comment received replies you never saw. The forms list, a form to fill, the associations and the directory open from a saved copy ([offline](docs/wiki/offline-comment-writes-and-saved-copies.md)).
+
+### Changed - the repository owner may repair a contributor's branch and approve it
+
+A contributor's pull request the only maintainer had pushed a fix to could never get its approval
+([cicd](docs/wiki/cicd.md)).
+
+### Changed - public images are served and asked for under their real file name
+
+Logos, group images and card icons are now requested as `/api/media/public/<id>.webp`, which the host in
+front of Canari treats as a static file instead of a distinct dynamic address; the old address keeps working
+([decision](docs/wiki/decisions/2026-12-18/public-images-carry-their-true-name.md)).
+
+### Fixed - opening Canari no longer asks for hundreds of different addresses at once
+
+Logos and group images are fetched only when their tile comes near the screen, and the sweep over the
+communities and salons a device holds reads their rows in ONE request (`POST /api/mls/group-rows`)
+instead of one per group, so people behind a shared address are no longer blocked by the host's crawl
+protection ([request bursts](docs/wiki/decisions/2026-12-17/request-bursts.md)).
+
+### Added - sealed community state, step E1a: the app learns to hold a sealed record (nothing is written yet)
+
+Groundwork, invisible to members: the app and the social service can now place, keep, serve and open a sealed community state record (a community's name and slug, its role labels, a salon's name) as a one-message Graine session, under every rule that held a seed back (history rule, salon roster, retention, push mirror); the server gains the table (migration 220) and a read-only endpoint. Every record, a private salon's included, rides the community key group: the seal hides names from the server, not from members. Nothing writes a record until the next step. See [sealed-names](docs/wiki/protocols/sealed-names-slice-e1-design.md).
+
+### Added - a soft decorated background per section, with a switch
+
+Each section (Feed, Agenda, Discussions, Communities, Mail, Games, CanaQuiz, Settings, Shop) now has
+its own colour and small patterns behind the app, and the cards of the reading pages are slightly
+see-through over it. "Fonds decores" in Settings turns it off; it is also off when the device asks for
+less motion or less transparency ([section-backdrops](docs/wiki/frontend/section-backdrops.md)).
+
+### Changed - post, poll and calendar-event bodies are bounded, and a refused origin names its request
+
+Posts, polls and calendar events now state their largest body, so the edge's 1000-argument limit
+can be checked for them ([request-body-ceiling](docs/wiki/infrastructure/request-body-ceiling.md)),
+and the services' `CORS DENIED` line carries the method and path of the refused request
+([nginx](docs/wiki/infrastructure/nginx.md)).
+
+### Changed - associations, chat, sidebar, messages, live and notifications use the shared controls, and one empty state
+
+261 hand-drawn buttons and fields in 80 files became `ui/Button` and `ui/Input` (the raw-controls ratchet went from 639 to 378 controls and 199 to 120 files). One `EmptyState` now draws the 404, the payment success and cancel pages (a cancelled payment no longer shows the red cross) and the empty lists, held by a new ratchet ([entry](docs/wiki/backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md)).
+
+A pending file without a thumbnail in the chat composer (a freshly prepared video) now gives its remove cross, its icon and its name each their own row instead of drawing them on top of one another, with the video's placeholder behind when the entry carries one.
+
+A class defined only in a component's scoped style is refused when handed to a child component (`scopedClassOnComponent.test.ts`); the live chat glass it broke is global again.
+
+### Changed - the settings open beside their list on a wide window, the French texts say "tu", and faded grey text is gone
+
+On a computer the settings hub stays at the left while a section opens beside it; on a phone nothing changes. The French texts
+(chat, calls, posts, forms, shop, bookings, live) now all speak to you with "tu", imperatives included. Subtitles, dates and ids are no longer dimmed below
+readable contrast, and two colour tokens moved a hair to reach AA ([decision](docs/wiki/decisions/2026-12-17/ui-layout-batch.md)).
+
+### Changed - a user id is minted in one stated shape
+
+`libs/contracts/user-id.json` (`^[a-zA-Z0-9_-]{1,64}$`) is now enforced where an id is made; production holds no id outside it
+([profiles-and-access](docs/wiki/profiles-and-access.md)).
+
+### Fixed - a seek ahead in a streamed video reads the target's fragment instead of every segment before it
+
+The stream reads the file's own index once and jumps to the fragment holding the target; the part
+skipped is fetched only if the reader seeks back into it or saves the video
+([video-player](docs/wiki/frontend/modules/video-player.md#a-seek-ahead-of-the-download-reads-its-own-fragment-2026-12-17)).
+
+### Added - the depositor's side of the reporting scheme, still closed behind `VSS_ENABLED`
+
+Filing a report, choosing who reads it, and coming back with a follow-up code to talk with the
+referents ([vss-reporting](docs/wiki/vss-reporting.md#the-depositors-pages)). The server's logs no longer
+name any content-hashed chunk.
+
+### Added - VSS reporting scheme: the sealed dossiers and their server, closed behind a switch
+
+The core and the server of a reporting scheme whose dossiers only its named referents can open, anonymous deposits included; no screen yet, and every route is a 404 until `VSS_ENABLED` is true. See [vss-reporting](docs/wiki/vss-reporting.md) and [how a dossier is sealed](docs/wiki/protocols/vss-dossiers.md).
+
+### Changed - the 1.11.2 what's-new names the new Agenda and the decorated backgrounds
+
+The store notes add the association Agenda and the per-section backgrounds; the in-app guide swaps "mark all as read" for the Agenda ([readings](docs/wiki/device-readings-1-11-2-alpha-1.md)).
+
+### Added - the in-app news of 1.11.2
+
+Joining a group call already in progress, "Tout marquer comme lu" on every device, and limited places with a waiting list in forms; the news now has to match the store notes' version ([guided-help](docs/wiki/frontend/guided-help.md#whats-new-in-1112)).
+
 ## [1.11.1] - 2026-12-17
 
 ### Fixed - a global admin no longer gets the agenda red dot or notice for an event a manager already holds
