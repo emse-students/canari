@@ -34,17 +34,17 @@ const EXCLUSIONS: [&[&str]; 5] = [
     &["ana", "bob", "eve", "root"],
 ];
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex(text: &str) -> Vec<u8> {
+pub(super) fn unhex(text: &str) -> Vec<u8> {
     (0..text.len() / 2)
         .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
         .collect()
 }
 
-fn outcome(result: Result<Verdict, VssError>) -> String {
+pub(super) fn outcome(result: Result<Verdict, VssError>) -> String {
     match result {
         Ok(Verdict::Applied) => "applied".into(),
         Ok(Verdict::Void(reason)) => format!("void:{reason:?}"),
@@ -52,14 +52,20 @@ fn outcome(result: Result<Verdict, VssError>) -> String {
     }
 }
 
-/// The lines a replay of `chain` and `dossiers` gives.
-fn describe(chain_entries: &[Vec<u8>], dossiers: &[(Vec<u8>, Vec<Vec<u8>>)]) -> String {
+/// The `dispositif` and `chain` lines of a replay of `chain_entries`, and the chain they give.
+pub(super) fn chain_lines(chain_entries: &[Vec<u8>]) -> (String, Chain) {
     let mut out = format!("dispositif {}\n", hex(&DISPOSITIF));
     let mut chain = Chain::replay(DISPOSITIF, &chain_entries[..1]).unwrap();
     writeln!(out, "chain applied {}", hex(&chain_entries[0])).unwrap();
     for entry in &chain_entries[1..] {
         writeln!(out, "chain {} {}", outcome(chain.push(entry)), hex(entry)).unwrap();
     }
+    (out, chain)
+}
+
+/// The lines a replay of `chain` and `dossiers` gives.
+fn describe(chain_entries: &[Vec<u8>], dossiers: &[(Vec<u8>, Vec<Vec<u8>>)]) -> String {
+    let (mut out, chain) = chain_lines(chain_entries);
     for length in 1..=chain.length() {
         for excluded in EXCLUSIONS {
             let owed = chain.owed(length, &names(excluded));
@@ -163,7 +169,7 @@ fn write_dead_keys() {
     let id = dossier_id(&me.keys.id());
     let empty = Dossier::empty(&w.chain, id);
     let (secret, key) = empty
-        .new_key(&w.chain, &reader(&me.keys), &names(&[]))
+        .new_key(&w.chain, Some(&reader(&me.keys)), &names(&[]))
         .unwrap();
     let action = DossierAction::Open {
         hpke: dead[0],
@@ -183,7 +189,7 @@ fn write_dead_keys() {
     let id_new = newer.keys.id();
     let made = case
         .dossier
-        .new_key(&w.chain, &reader(&newer.keys), &names(&[]));
+        .new_key(&w.chain, Some(&reader(&newer.keys)), &names(&[]));
     let consent = rotation_bytes(&DISPOSITIF, case.dossier.id(), &id_new, &dead[1]);
     let rotate = DossierAction::RotateDepositor {
         id: id_new,
@@ -416,13 +422,15 @@ fn write() {
     for excluded in [&[][..], &["eve"]] {
         let made = third
             .dossier
-            .new_key(&w.chain, &reader(&me.keys), &names(excluded));
+            .new_key(&w.chain, Some(&reader(&me.keys)), &names(excluded));
         let key = made.unwrap().1;
         send(&w, &mut third, &own, 1, &DossierAction::Rekey { key });
     }
-    let made = third
-        .dossier
-        .new_key(&w.chain, &reader(&me.keys), &names(&["eve", "friend2"]));
+    let made = third.dossier.new_key(
+        &w.chain,
+        Some(&reader(&me.keys)),
+        &names(&["eve", "friend2"]),
+    );
     let key = made.unwrap().1;
     for (author, account) in [(&me.keys, "eve"), (&own, "honest"), (&me.keys, "friend2")] {
         let action = DossierAction::Exclude {
@@ -476,7 +484,7 @@ fn kept(w: &World, eve: &VssKeys, ana: &VssKeys) -> (Vec<u8>, Vec<Vec<u8>>) {
     let mut dossier = Dossier::replay(&w.chain, id, std::slice::from_ref(&entry)).unwrap();
     let mut entries = vec![entry];
     let after = keeping(&["friend2", "root"], &[eve, ana]);
-    let made = dossier.new_key(&w.chain, &reader(&me.keys), &after);
+    let made = dossier.new_key(&w.chain, Some(&reader(&me.keys)), &after);
     let key = made.unwrap().1;
     for (account, kept) in [
         ("friend2", [[1; 32]].into()),
@@ -497,7 +505,7 @@ fn kept(w: &World, eve: &VssKeys, ana: &VssKeys) -> (Vec<u8>, Vec<Vec<u8>>) {
 
     // Ana excluded once her phone was kept: the exclusion wins. Then the same list out of order.
     let after = keeping(&["ana", "friend2", "root"], &[eve, ana]);
-    let made = dossier.new_key(&w.chain, &reader(&me.keys), &after);
+    let made = dossier.new_key(&w.chain, Some(&reader(&me.keys)), &after);
     let action = |account: &str, kept| DossierAction::Exclude {
         account: account.into(),
         kept,
@@ -528,7 +536,7 @@ fn unread(w: &World) -> (Vec<u8>, Vec<Vec<u8>>) {
     let id = dossier_id(&me.keys.id());
     let dossier = Dossier::empty(&w.chain, id);
     let excluded = names(&["root"]);
-    let made = dossier.new_key(&w.chain, &reader(&me.keys), &excluded);
+    let made = dossier.new_key(&w.chain, Some(&reader(&me.keys)), &excluded);
     let (secret, key) = made.unwrap();
     assert_eq!(key.seals.len(), 1);
     let action = DossierAction::Open {

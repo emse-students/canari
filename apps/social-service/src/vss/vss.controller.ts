@@ -93,6 +93,38 @@ export class VssController {
     return this.vss.restoreDossier(userId, hex32OrNotFound(dossier), dto.entries);
   }
 
+  /** A dossier's notes, from entry `from`: the referents' alone, never served to the depositor. */
+  @Get('dossiers/:dossier/notes')
+  readNotes(
+    @Headers('x-user-id') userId: string,
+    @Param('dossier') dossier: string,
+    @Query('from', new DefaultValuePipe(0), ParseIntPipe) from: number
+  ) {
+    return this.vss.notesRead(userId, hex32OrNotFound(dossier), from);
+  }
+
+  /** Writes in a dossier's notes. */
+  @Post('dossiers/:dossier/notes')
+  @HttpCode(200)
+  appendNote(
+    @Headers('x-user-id') userId: string,
+    @Param('dossier') dossier: string,
+    @Body() dto: DossierEntryDto
+  ) {
+    return this.vss.notesAppend(userId, hex32OrNotFound(dossier), dto.entry);
+  }
+
+  /** Hands back to a restored server the notes it lost. */
+  @Post('dossiers/:dossier/notes/restore')
+  @HttpCode(200)
+  restoreNotes(
+    @Headers('x-user-id') userId: string,
+    @Param('dossier') dossier: string,
+    @Body() dto: RestoreEntriesDto
+  ) {
+    return this.vss.restoreNotes(userId, hex32OrNotFound(dossier), dto.entries);
+  }
+
   /** Writes in a dossier. */
   @Post('dossiers/:dossier/entries')
   @HttpCode(200)

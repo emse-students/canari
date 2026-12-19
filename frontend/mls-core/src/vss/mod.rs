@@ -17,9 +17,14 @@ pub mod chain;
 pub mod codec;
 pub mod dossier;
 pub mod keys;
+pub mod notes;
 pub mod referent;
 pub mod work;
 
+#[cfg(test)]
+mod notes_tests;
+#[cfg(test)]
+mod notes_vectors;
 #[cfg(test)]
 mod referent_tests;
 #[cfg(test)]
