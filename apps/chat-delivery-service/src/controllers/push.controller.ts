@@ -921,6 +921,69 @@ export class PushController {
   }
 
   /**
+   * WHO SENT A NEW MAIL, for the phone's background notice (owner, 2026-12-17; docs/wiki/mail-client.md,
+   * "The face on a new-mail notice"). The native mail watcher has no page and no session, so it proves
+   * its device by the push secret (`PushSecretGuard`, like `channel-read`) and sends ONE sender address in the
+   * BODY - never a URL, so no access line keeps it. This service forwards it, with the service credential
+   * and the proven account, to core's `users/internal/mail-sender`: the very decision the screen's lookup
+   * makes (mail mode, the account's class, the daily cap, blocks, the review cohort, a shared digest), so a
+   * person who is blocked or hidden stays hidden. The answer is `{ userId }` (the member, or `null`) and the
+   * device then fetches the face through the avatar route below, which has its own cache.
+   *
+   * NOTHING OF THE MAIL IS WRITTEN HERE: not the address, not the member id (the line carries 8 characters
+   * of it at most), and the answer is `no-store`. A refusal of core is forwarded as its status (429 is the
+   * daily cap), a failure to reach it is a 503 and said at warn: the device keeps the initials either way.
+   */
+  @UseGuards(PushSecretGuard, PushSecretThrottlerGuard)
+  @Post('mls/push/mail-sender')
+  @HttpCode(200)
+  async mailSenderForPush(
+    @Body() body: { userId?: string; deviceId?: string; address?: unknown },
+    @Res({ passthrough: true }) res: Response
+  ): Promise<{ userId: string | null; unknown?: true }> {
+    const startedAt = Date.now();
+    const requesterId = sanitizeQueryValue(body.userId ?? '', 'userId');
+    if (typeof body.address !== 'string' || !body.address) {
+      throw new BadRequestException('address must be a non-empty string');
+    }
+    const internalSecret = process.env.INTERNAL_SECRET ?? '';
+    if (!internalSecret) {
+      this.logger.warn('[PUSH_MAIL_SENDER] outcome=unavailable status=503 INTERNAL_SECRET unset');
+      throw new HttpException('internal secret unset', 503);
+    }
+    res.set({ 'Cache-Control': 'no-store' });
+    const line = (outcome: string, status: number, target?: string | null, detail?: string) =>
+      `[PUSH_MAIL_SENDER] outcome=${outcome} status=${status} ms=${Date.now() - startedAt}` +
+      (target ? ` target=${target.slice(0, 8)}` : '') +
+      (detail ? ` detail=${detail}` : '');
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(coreUrl('users/internal/mail-sender'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-internal-secret': internalSecret },
+        body: JSON.stringify({ requesterId, address: body.address }),
+        signal: AbortSignal.timeout(4_000),
+      });
+    } catch (e) {
+      this.logger.warn(line('unreachable', 503, null, e instanceof Error ? e.name : 'error'));
+      throw new HttpException('core unreachable', 503);
+    }
+    if (!upstream.ok) {
+      // Only the status travels: a refusal is an answer the device logs and never retries at once.
+      this.logger.warn(line('refused', upstream.status));
+      throw new HttpException('the sender lookup was refused', upstream.status);
+    }
+    const answer = (await upstream.json()) as { userId?: unknown; unknown?: unknown };
+    const userId = typeof answer.userId === 'string' && answer.userId ? answer.userId : null;
+    this.logger.log(line(userId ? 'member' : answer.unknown ? 'unknown' : 'none', 200, userId));
+    return userId
+      ? { userId }
+      : answer.unknown === true
+        ? { userId: null, unknown: true }
+        : { userId: null };
+  }
+
+  /**
    * Avatar proxy for the Android background service (PushSecret auth, no JWT).
    * Called by CanariFirebaseMessagingService.fetchAvatar() to display the sender's
    * photo in the notification large icon.

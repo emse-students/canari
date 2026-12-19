@@ -20,6 +20,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { UsersService } from './users.service';
+import { assertInternalSecret } from '../internal/internal-secret.util';
 import { UserBlocksService } from './user-blocks.service';
 import {
   AvatarService,
@@ -392,6 +393,19 @@ export class UsersController {
         `[MAIL_SENDER] ${requesterId.slice(0, 8)}: ${addresses.length - lookedUp.length} over-long sender(s) answered as no member`
       );
     }
+    return this.mailSendersAnswer(requesterId, lookedUp);
+  }
+
+  /**
+   * The decision of both mail-sender doors (the screen's `POST mail-senders`, and the phone's background
+   * notice through chat-delivery, `mailSenderForPush`): `mail_mode`, the digest, the caller's class, the
+   * daily cap, blocks and the review cohort are THIS ONE path, so a notification never shows a face the
+   * screen would not.
+   */
+  private async mailSendersAnswer(
+    requesterId: string,
+    lookedUp: string[]
+  ): Promise<{ senders: Record<string, string>; unknown?: true }> {
     const { mailMode } = await this.platform.getConfig();
     if (mailMode !== 'on') {
       this.logger.debug(
@@ -414,6 +428,41 @@ export class UsersController {
       `[MAIL_SENDER] ${requesterId.slice(0, 8)}: asked ${asked}, matched ${matched}, unmatched ${asked - matched}`
     );
     return { senders };
+  }
+
+  /**
+   * WHO THE SENDER OF A NEW MAIL IS, FOR THE PHONE'S BACKGROUND NOTICE (owner, 2026-12-17; chat-delivery's
+   * `POST /mls/push/mail-sender`, which proves the device by its push secret and calls this with
+   * `INTERNAL_SECRET`). ONE address in the BODY (never a URL), the same answer as the screen's lookup
+   * (`mailSendersAnswer`) for exactly the account that asked: a member's id, `null` for no member, a block,
+   * the review cohort's boundary or a shared digest (all the same answer), `unknown` when this estate cannot
+   * tell. No log line names the address, the digest or the member.
+   */
+  @Post('internal/mail-sender')
+  @HttpCode(200)
+  async mailSenderForPush(
+    @Body() body: { requesterId?: unknown; address?: unknown },
+    @Headers('x-internal-secret') secret?: string
+  ): Promise<{ userId: string | null; unknown?: true }> {
+    assertInternalSecret(secret);
+    const { requesterId, address } = body ?? {};
+    if (
+      typeof requesterId !== 'string' ||
+      !requesterId ||
+      requesterId.length > 128 ||
+      typeof address !== 'string'
+    ) {
+      throw new BadRequestException('requesterId and address must be strings');
+    }
+    if (address.length > MAX_MAIL_ADDRESS_LENGTH) {
+      this.logger.debug(
+        `[MAIL_SENDER] ${requesterId.slice(0, 8)}: an over-long sender answered as no member (push)`
+      );
+      return { userId: null };
+    }
+    const answer = await this.mailSendersAnswer(requesterId, [address]);
+    if (answer.unknown) return { userId: null, unknown: true };
+    return { userId: Object.values(answer.senders)[0] ?? null };
   }
 
   /**

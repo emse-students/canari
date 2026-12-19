@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import {
   UsersController,
@@ -142,5 +142,110 @@ describe('POST /users/mail-senders', () => {
     const addresses = Array.from({ length: MAX_MAIL_SENDERS + 1 }, (_, i) => `a${i}@etu.emse.fr`);
     await expect(controller.mailSenders({ addresses }, 'me')).rejects.toThrow('too many addresses');
     expect(mailSendersOf).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * `POST /users/internal/mail-sender` - the phone's background notice asks who the sender of ONE new mail
+ * is, through chat-delivery (which proved the device by its push secret). It is the screen's lookup for
+ * the same account (`mailSendersAnswer`), behind `INTERNAL_SECRET`, answering a member id or none.
+ */
+describe('POST /users/internal/mail-sender', () => {
+  const SECRET = 'the-internal-secret';
+  const ADDRESS = 'jane.doe@etu.emse.fr';
+  let previous: string | undefined;
+  beforeEach(() => {
+    previous = process.env.INTERNAL_SECRET;
+    process.env.INTERNAL_SECRET = SECRET;
+  });
+  afterEach(() => {
+    if (previous === undefined) delete process.env.INTERNAL_SECRET;
+    else process.env.INTERNAL_SECRET = previous;
+  });
+
+  function makeController(
+    mailMode: 'on' | 'off' = 'on',
+    found: Record<string, string> | null = {}
+  ) {
+    const mailSendersOf = jest.fn().mockResolvedValue(found);
+    const controller = new UsersController(
+      { mailSendersOf } as unknown as UsersService,
+      ...(Array.from({ length: 8 }, () => ({})) as [
+        never,
+        never,
+        never,
+        never,
+        never,
+        never,
+        never,
+        never,
+      ]),
+      { getConfig: jest.fn().mockResolvedValue({ mailMode }) } as unknown as PlatformService
+    );
+    return { controller, mailSendersOf };
+  }
+
+  it('refuses a missing or wrong secret before any lookup', async () => {
+    const { controller, mailSendersOf } = makeController();
+    await expect(
+      controller.mailSenderForPush({ requesterId: 'u-1', address: ADDRESS }, undefined)
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      controller.mailSenderForPush({ requesterId: 'u-1', address: ADDRESS }, 'wrong')
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(mailSendersOf).not.toHaveBeenCalled();
+  });
+
+  it('asks the SAME decision as the screen, for the account that asked, and answers the member id', async () => {
+    const { controller, mailSendersOf } = makeController('on', { [ADDRESS]: 'member-9' });
+    await expect(
+      controller.mailSenderForPush({ requesterId: 'u-1', address: ADDRESS }, SECRET)
+    ).resolves.toEqual({ userId: 'member-9' });
+    expect(mailSendersOf).toHaveBeenCalledWith('u-1', [ADDRESS]);
+  });
+
+  it('answers none for no member (a block, the cohort boundary and a shared digest included), and unknown when it cannot tell', async () => {
+    expect(
+      await makeController('on', {}).controller.mailSenderForPush(
+        { requesterId: 'u-1', address: ADDRESS },
+        SECRET
+      )
+    ).toEqual({ userId: null });
+    expect(
+      await makeController('on', null).controller.mailSenderForPush(
+        { requesterId: 'u-1', address: ADDRESS },
+        SECRET
+      )
+    ).toEqual({ userId: null, unknown: true });
+    const off = makeController('off');
+    expect(
+      await off.controller.mailSenderForPush({ requesterId: 'u-1', address: ADDRESS }, SECRET)
+    ).toEqual({ userId: null, unknown: true });
+    expect(off.mailSendersOf).not.toHaveBeenCalled();
+  });
+
+  it('an over-long address is no member, a non-string body is a 400, and no line names the address', async () => {
+    const { controller, mailSendersOf } = makeController();
+    const logs: string[] = [];
+    for (const level of ['log', 'debug', 'warn'] as const) {
+      jest
+        .spyOn(
+          (controller as unknown as { logger: Record<string, (m: string) => void> }).logger,
+          level
+        )
+        .mockImplementation((m: string) => void logs.push(String(m)));
+    }
+    await expect(
+      controller.mailSenderForPush(
+        { requesterId: 'u-1', address: 'a'.repeat(MAX_MAIL_ADDRESS_LENGTH + 1) },
+        SECRET
+      )
+    ).resolves.toEqual({ userId: null });
+    await expect(
+      controller.mailSenderForPush({ requesterId: 'u-1', address: 3 }, SECRET)
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(mailSendersOf).not.toHaveBeenCalled();
+    await controller.mailSenderForPush({ requesterId: 'u-1', address: ADDRESS }, SECRET);
+    expect(logs.join('\n')).not.toMatch(/jane|@etu/);
   });
 });
