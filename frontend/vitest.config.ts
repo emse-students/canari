@@ -1,8 +1,11 @@
 import { defineConfig, coverageConfigDefaults } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { resolve } from 'path';
+import { transcriptionSwitchDefine } from './transcriptionRuntime.js';
 
 export default defineConfig({
+  // The transcription switch is a bundler literal in the app (vite.config.js); the tests read the same file.
+  define: transcriptionSwitchDefine(import.meta.dirname),
   // No `svelte.config.js` exists any more (SvelteKit 3 reads its options from `vite.config.js`), so
   // the plugin is told not to look for one - it logs "no Svelte config found" otherwise.
   plugins: [svelte({ configFile: false })],

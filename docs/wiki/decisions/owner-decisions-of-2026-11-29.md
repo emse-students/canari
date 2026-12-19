@@ -6,7 +6,7 @@ Recorded so no question answered here is asked again.
    preset is 1600 px / 0.85, the switch keeps 2560 px / 0.92, off by default and applying to the photos of that send. Charter
    principle 7 (simple, light) and the cost on a slow link; principle 2 is kept by the switch: the large format stays one tap away,
    and a photo under 2 MB that needs no resize is still sent as it is.
-   [chat](../frontend/modules/chat.md#chat-photos-are-sent-at-1600-px-with-an-hd-switch-2026-11-29).
+   [chat](../frontend/modules/chat-composer.md).
 
 2. **Videos are compressed on the device to 720p by default** (owner, 2026-11-29): they are sent uncompressed today. Native work
    (Android `MediaCodec`, iOS `AVAssetExportSession`, through Tauri) is planned in
@@ -22,10 +22,10 @@ Recorded so no question answered here is asked again.
 
 6. **A picture is always re-encoded; one that cannot be is refused** (lead, 2026-11-29, reversible; charter principles 1 and 7): no
    original bytes leave with their EXIF or GPS, GIF and SVG excepted, and the byte parser written first is deleted
-   ([chat](../frontend/modules/chat.md#a-picture-is-always-re-encoded-and-one-that-cannot-be-is-refused-2026-11-29)).
+   ([chat](../frontend/modules/chat-composer.md)).
 
    **Closed (2026-12-07):** an animated WebP and an APNG are no longer a residual, they are rewritten by an allowlist
-   ([chat](../frontend/modules/chat.md#a-picture-is-always-re-encoded-and-one-that-cannot-be-is-refused-2026-11-29)).
+   ([chat](../frontend/modules/chat-composer.md)).
 
 7. **Canari never writes a setting, rule, filter or preference to the member's Partage mailbox; no third party in the mail
    path** (owner, 2026-11-29: *"On ne modifie pas Partage, jamais."*). Lot 5 (Cloudflare Email Routing via a `canari-alerte`

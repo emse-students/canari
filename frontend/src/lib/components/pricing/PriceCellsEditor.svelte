@@ -219,7 +219,7 @@
         type="button"
         onclick={applyBulk}
         disabled={bulkValue === null}
-        class="tap-target bg-text-main text-cn-surface rounded-full px-3 py-1.5 text-xs font-bold disabled:opacity-40"
+        class="tap-target bg-text-main rounded-full px-3 py-1.5 text-xs font-bold text-(--cn-surface-solid) disabled:opacity-40"
       >
         {m.form_grid_apply()}
       </button>

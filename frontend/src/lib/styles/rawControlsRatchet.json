@@ -139,11 +139,6 @@
     "select": 0,
     "input": 0
   },
-  "src/lib/components/calendar/CalendarEventDetailModal.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
   "src/lib/components/calendar/CalendarScheduleList.svelte": {
     "button": 2,
     "select": 0,
@@ -161,11 +156,6 @@
   },
   "src/lib/components/calendar/EventFormModal.svelte": {
     "button": 6,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/calendar/MonthCalendarGridRich.svelte": {
-    "button": 1,
     "select": 0,
     "input": 0
   },
@@ -519,11 +509,6 @@
     "select": 0,
     "input": 5
   },
-  "src/routes/admin/profile-corrections/+page.svelte": {
-    "button": 5,
-    "select": 0,
-    "input": 0
-  },
   "src/routes/admin/spaces/+page.svelte": {
     "button": 5,
     "select": 0,
@@ -550,7 +535,7 @@
     "input": 0
   },
   "src/routes/calendar/+page.svelte": {
-    "button": 4,
+    "button": 1,
     "select": 0,
     "input": 0
   },

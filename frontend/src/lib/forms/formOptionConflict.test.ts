@@ -36,6 +36,14 @@ describe('editorOptionState', () => {
 
   it('sees a file question', () => {
     expect(editorOptionState({ ...EMPTY, items: [{ type: 'file' }] }).hasFileQuestion).toBe(true);
+    expect(
+      editorOptionState({ ...EMPTY, items: [{ type: 'single_choice', options: [{ quota: 3 }] }] })
+        .hasOptionQuota
+    ).toBe(true);
+    expect(
+      editorOptionState({ ...EMPTY, items: [{ type: 'single_choice', options: [{}] }] })
+        .hasOptionQuota
+    ).toBe(false);
   });
 });
 
@@ -51,8 +59,8 @@ describe('formConflictMessage', () => {
 describe('conflictHint', () => {
   it('is null for an open switch, and says every reason of a shut one', () => {
     expect(conflictHint([])).toBeNull();
-    expect(conflictHint(['FORM_PUBLIC_COTISATION_GRANT', 'FORM_PUBLIC_FILE'])).toBe(
-      `${m.form_option_conflict_public_grant()} ${m.form_option_conflict_public_file()}`
+    expect(conflictHint(['FORM_PUBLIC_COTISATION_GRANT', 'FORM_PUBLIC_AUDIENCE'])).toBe(
+      `${m.form_option_conflict_public_grant()} ${m.form_option_conflict_public_audience()}`
     );
   });
 });

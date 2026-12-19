@@ -17,6 +17,8 @@
  * because `apiFetch` hands the caller a live `Response` rather than a parsed body.
  */
 
+import { loggedRequestPath } from './requestPath';
+
 /** What kind of call a request is, which is what picks its deadline. */
 export type RequestClass = 'read' | 'write' | 'probe';
 
@@ -138,7 +140,8 @@ export async function fetchUnderDeadline(
     // The abort this function raised is indistinguishable from a caller's at the catch site, so
     // the classification is made HERE, where the reason is known, and travels as a type.
     if (expired) {
-      const path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+      // The path a log may name (requestPath.ts): this message reaches the log ring.
+      const path = loggedRequestPath(url);
       throw new RequestDeadlineError(
         requestClass,
         deadlineMs,

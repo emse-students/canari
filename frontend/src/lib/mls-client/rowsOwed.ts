@@ -27,7 +27,7 @@
  * CAPTURE where the platform has one (the web: `checkpointCapturesAtCall`), so a slow or hung seal
  * and put never stop the drain there; on native the export runs inside the command, so the gate
  * stays closed for the whole write (~1.7 s on the phone) and a hung command stops the drain.
- * See docs/wiki/frontend/modules/chat.md#rows-before-ratchet-the-decrypt-half-2026-11-19.
+ * See docs/wiki/frontend/modules/chat-rows-before-ratchet.md.
  */
 
 /** The settle of one owed row: idempotent, so a handler may settle early and in its `finally`. */

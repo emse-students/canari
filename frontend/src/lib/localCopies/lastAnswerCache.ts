@@ -31,6 +31,8 @@ interface LastAnswerCache<T> {
   remember(key: string, value: T): Promise<void>;
   /** Forgets one key. */
   forget(key: string): void;
+  /** Every key held for the account in hand with its value, oldest first (empty with no key in hand). Never rejects. */
+  all(): Promise<[string, T][]>;
 }
 
 /** The settings of one cache. */
@@ -139,6 +141,13 @@ export function createLastAnswerCache<T>(opts: LastAnswerCacheOptions<T>): LastA
     },
     forget(key) {
       if (entries.delete(key)) scheduleWrite();
+    },
+    async all() {
+      const access = localCopiesAccess();
+      if (!access) return [];
+      await ensureLoaded(access);
+      if (localCopiesAccess()?.userId !== access.userId) return [];
+      return [...entries.entries()];
     },
   };
 }

@@ -5,6 +5,7 @@ import {
   fileQuestionProblem,
   hasFileQuestion,
   isValidFileRetention,
+  GUEST_FILE_MAX_BYTES,
   pickedFileProblem,
   pickedFileType,
 } from './fileQuestion';
@@ -88,6 +89,19 @@ describe('pickedFileProblem', () => {
     expect(
       pickedFileProblem({ name: 'a.png', type: 'image/png', size: FORM_FILE_MAX_BYTES + 1 })
     ).toBe(m.form_file_error_size());
+  });
+
+  // A guest's cap is 5 MB, said as 5 (the member's sentence says 8): the server's GUEST_FILE_MAX_BYTES.
+  it('judges a guest file against 5 MB and says so', () => {
+    const png = { name: 'a.png', type: 'image/png' };
+    expect(
+      pickedFileProblem({ ...png, size: GUEST_FILE_MAX_BYTES }, GUEST_FILE_MAX_BYTES)
+    ).toBeNull();
+    expect(
+      pickedFileProblem({ ...png, size: GUEST_FILE_MAX_BYTES + 1 }, GUEST_FILE_MAX_BYTES)
+    ).toBe(m.form_file_error_size_guest());
+    // The same file is fine for a member.
+    expect(pickedFileProblem({ ...png, size: GUEST_FILE_MAX_BYTES + 1 })).toBeNull();
   });
 
   it('judges a file with NO declared type (an Android picker) by its extension', () => {

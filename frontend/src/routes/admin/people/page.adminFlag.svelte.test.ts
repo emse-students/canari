@@ -11,6 +11,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
 
 vi.mock('$app/navigation', () => ({ goto: vi.fn(async () => {}) }));
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/admin/people') } }));
 vi.mock('$lib/stores/user', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/user')>()),
   isGlobalAdmin: () => true,

@@ -13,6 +13,10 @@ import {
   dismissToastByReader,
   ERROR_MS,
   noticeMotionMs,
+  noticeStayMs,
+  NOTICE_MAX_MS,
+  pauseToast,
+  resumeToast,
   NOTICE_MS,
   showErrors,
   showToast,
@@ -223,5 +227,37 @@ describe('reduced motion', () => {
   it('is 0 when the reader asks for reduced motion', () => {
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce') }));
     expect(noticeMotionMs(150)).toBe(0);
+  });
+});
+
+describe('the stay follows the text (owner, 2026-12-17: 1.5 s was too short to read)', () => {
+  const LONG = Array.from({ length: 20 }, (_, i) => `mot${i}`).join(' ');
+
+  it('a short notice stays at least the floor, a long one longer, never past the ceiling', () => {
+    expect(NOTICE_MS).toBeGreaterThanOrEqual(3000);
+    expect(noticeStayMs('Enregistre', NOTICE_MS)).toBe(NOTICE_MS);
+    expect(noticeStayMs(LONG, NOTICE_MS)).toBeGreaterThan(NOTICE_MS);
+    expect(noticeStayMs(LONG.repeat(20), NOTICE_MS)).toBe(NOTICE_MAX_MS);
+  });
+
+  it('a long notice is still up where a short one has gone', () => {
+    showToast(LONG, 'info');
+    vi.advanceTimersByTime(NOTICE_MS + 1);
+    expect(toastStore.current?.message).toBe(LONG);
+    vi.advanceTimersByTime(noticeStayMs(LONG, NOTICE_MS));
+    expect(toastStore.current).toBeNull();
+  });
+
+  it('stops counting while the pointer is over the pill, and resumes after', () => {
+    const id = showToast('Enregistre', 'info')!;
+    vi.advanceTimersByTime(NOTICE_MS - 500);
+    pauseToast(id);
+    vi.advanceTimersByTime(60_000);
+    expect(toastStore.current?.id).toBe(id);
+    resumeToast(id);
+    vi.advanceTimersByTime(999);
+    expect(toastStore.current?.id).toBe(id);
+    vi.advanceTimersByTime(2);
+    expect(toastStore.current).toBeNull();
   });
 });

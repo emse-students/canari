@@ -223,7 +223,7 @@
                   >{hostOf(link.url)}</span
                 >
                 <span class="text-text-muted text-fade w-full text-xs">{link.url}</span>
-                <span class="text-text-muted/80 text-2xs"
+                <span class="text-text-muted text-2xs"
                   >{senderName(link.senderId)} · {dateFmt.format(link.timestamp)}</span
                 >
               </Button>

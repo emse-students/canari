@@ -4078,7 +4078,7 @@ hold). `channelPushFields.test.ts` now expects `signature` in the inline group o
 ### 21.5b What a salon EDIT trusts (2026-10-05)
 
 A salon edit is a silent row whose authorship every reader checks against the row's sender
-(`applyChannelEdit`, [chat](../frontend/modules/chat.md#editing-your-own-message-in-a-salon-2026-10-05)).
+(`applyChannelEdit`, [chat](../frontend/modules/chat-composer.md)).
 **That sender is PROVEN only for a row under a v2 session** (signature and minter checked by
 `openChannelMessage`). A row still opened under a v1 session carries a server-supplied, unsigned
 `senderId`, so a malicious server, or a v1 row from before G2-5, could forge an edit "from" the
@@ -4557,7 +4557,7 @@ per fact, in place of "Échec de l'envoi" or "pas encore prêt".
 
 **Since 2026-10-13 a salon TEXT no longer reaches `unknown-channel`.** It waits for its salon to be
 entered (`salonSendGate.ts`) and is sealed and signed only when released. It is never queued
-unsealed. See [chat](../frontend/modules/chat.md#a-salon-not-yet-loaded-holds-the-send-it-does-not-refuse-it-2026-10-13).
+unsealed. See [chat](../frontend/modules/chat-outbox-sending.md).
 
 **Old clients (1.0.3 to 1.1.2) carry the same cache and keep re-joining until they update.** No
 server change can stop the loop without making it worse. The re-join FORGETS the tree before it
@@ -5303,7 +5303,7 @@ that is not well formed matches no device, as `same_identity` answers; a user ha
 `canonical_identity` and the user half), on a commit bringing 120 leaves of every kind the loop
 tells apart, under a bound of 20 per leaf; the shape with only the first scan removed still
 counted 134 524. The rule is in
-[durable-rules](../durable-rules.md#mls-state-and-keys---mls-protocol-auth).
+[durable-rules](../durable-rules-mls-state-writes.md).
 
 **Why a commit costs more the further behind the device is.** In the bench the key group GROWS by one
 device per commit behind (206 to 606), and every term rises with it in proportion: instrumented over
@@ -5325,7 +5325,7 @@ measured here. The log line the phones are read by (`catchup: replay since epoch
 added to the Android service and the iOS extension; it is written for a refused replay too) was
 read on both bench phones on `1.7.0-alpha.9`, 32 commits behind: 363 ms on the Mi 9T and 67 ms in
 the iPhone 12's extension (peak 3 MB), the banner showing the text on both
-([readings](../device-verification.md#the-phone-readings-of-2026-11-17-170-alpha9-both-phones-and-the-rig)).
+([readings](../device-verification.md)).
 Neither figure is near the ~10 s that would make persisting the catch-up the next step.
 
 **`dropGroupState`'s reason is the caller's (2026-11-18).** `forgetDistributionGroupById(groupId, reason)` takes the reason the `[MLS] dropped local state` line prints: `absent from server` for a 1:1 or group the server no longer lists, its own sentence for each key-group re-join, `distribution group left` only for a community leaving.

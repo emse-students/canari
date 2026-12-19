@@ -5,7 +5,7 @@
  * `LiveManifest`, `LiveIngestResult`, `LiveEndResult`) and `live.constants.ts` (`liveLimits`), not
  * from the wiki. Every server `Date` crosses the network as an ISO-8601 string, so it is typed
  * `string` here - a caller parses it where it needs a number, it is never silently a `Date`.
- * Contract: docs/wiki/services/lives.md, "The API contract".
+ * Contract: docs/wiki/services/lives.md, "The API".
  */
 
 /**
@@ -115,6 +115,11 @@ export interface LiveManifest {
   lastSegmentAt: string | null;
   serverNow: string;
   segments: LiveManifestSegment[];
+  /**
+   * How long to wait before the next poll, in ms, told by the server so the interval follows the
+   * audience. Absent on an older server: the client's own default applies (`manifestPollMs`).
+   */
+  pollAfterMs?: number;
   /**
    * How many accounts watch the live: the seats it holds on the host's cap, the caller's own
    * included, the broadcaster never. A COUNT ONLY - no answer of the API names a viewer. `null` when

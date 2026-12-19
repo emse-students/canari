@@ -29,8 +29,8 @@ export const OWED_DECLARES_KEY = 'canari.minesweeper.owed-declares';
 
 export const SETTINGS_STORAGE_KEY = 'canari.minesweeper.settings';
 
-/** The range the long-press slider offers: under 150 ms a tap flags by accident (owner, 2026-11-13: lowered from 200), over 600 it feels broken. */
-export const LONG_PRESS_RANGE = { min: 150, max: 600, step: 50 } as const;
+/** The range the long-press slider offers: under 100 ms a tap flags by accident (owner, 2026-12-19: lowered from 150, itself lowered from 200 on 2026-11-13), over 600 it feels broken. */
+export const LONG_PRESS_RANGE = { min: 100, max: 600, step: 50 } as const;
 
 export const ANIMATION_SPEEDS: readonly AnimationSpeed[] = ['normal', 'fast', 'off'];
 
@@ -39,7 +39,7 @@ const ANIMATION_FACTOR: Record<AnimationSpeed, number> = { normal: 1, fast: 0.5,
 
 export const DEFAULT_SETTINGS: MinesweeperSettings = {
   doubleTapZoom: true,
-  longPressMs: 350,
+  longPressMs: 100,
   haptics: true,
   animations: 'normal',
 };

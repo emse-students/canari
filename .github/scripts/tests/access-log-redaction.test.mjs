@@ -240,6 +240,22 @@ if (routeMap && tokenMap && refererMap) {
       ['/auth/callbacks?code=keep', '/auth/callbacks?code=keep'],
       ['/auth/callback//?code=keep', '/auth/callback//?code=keep'],
       ['/auth/login?code=keep', '/auth/login?code=keep'],
+      // "Voir en tant que" leaves NO trace (owner, 2026-12-19): the member it reads as is in the query.
+      ['/api/posts/admin/view-as?asUserId=u-1&feed=all', '/api/posts/admin/view-as?query-redacted'],
+      [
+        '/api/posts/admin/view-as/post/p-1?asUserId=u-1',
+        '/api/posts/admin/view-as/post/p-1?query-redacted',
+      ],
+      ['/api/posts/admin/view-as/?asUserId=u-1', '/api/posts/admin/view-as?query-redacted'],
+      ['/api/posts/admin/view-ass?x=keep', '/api/posts/admin/view-ass?x=keep'],
+      // Express routes case-insensitively, so the rule must too.
+      ['/api/posts/Admin/View-As?asUserId=u-1', '/api/posts/Admin/View-As?query-redacted'],
+      // The PAGE carries the member in its path: a reload or a deep link must not log it.
+      ['/admin/people/u-1/view-as', '/admin/people/redacted/view-as'],
+      ['/admin/people/u-1/view-as/?x=1', '/admin/people/redacted/view-as'],
+      ['/ADMIN/people/u-1/View-As?x=1', '/ADMIN/people/redacted/View-As'],
+      ['/admin/people/u-1', '/admin/people/u-1'],
+      ['/admin/people/u-1/view-as-not?x=keep', '/admin/people/u-1/view-as-not?x=keep'],
       // A user's avatar carries the viewer's avatar token in `t` (2026-11-03): the query goes.
       ['/api/users/u-1/avatar?t=SID.20000.MACSECRET', '/api/users/u-1/avatar?query-redacted'],
       ['/api/users/u-1/avatar?x=1&t=SECRET', '/api/users/u-1/avatar?query-redacted'],
@@ -333,6 +349,10 @@ if (routeMap && tokenMap && refererMap) {
     ['https://canari.emse.fr/x?a=1&%74oken=SECRET', 'https://canari.emse.fr/redacted'],
     ['https://canari.emse.fr/api/ws?token=SECRET', 'https://canari.emse.fr/redacted'],
     ['https://canari.emse.fr/chat', 'https://canari.emse.fr/chat'],
+    // A reporting page reads as the home page: a mark of its own would say what it hides.
+    ['https://canari.emse.fr/vss', 'https://canari.emse.fr/'],
+    ['https://canari.emse.fr/vss/0707/x?y=1', 'https://canari.emse.fr/'],
+    ['https://canari.emse.fr/vssx', 'https://canari.emse.fr/vssx'],
     ['https://canari.emse.fr/c/joinx/keep', 'https://canari.emse.fr/c/joinx/keep'],
     ['https://canari.emse.fr/f/abc/receipt', 'https://canari.emse.fr/f/abc/receipt'],
     ['https://canari.emse.fr/f/abc?receipt=keep', 'https://canari.emse.fr/f/abc?receipt=keep'],
@@ -444,6 +464,7 @@ const QUIET_LOCATIONS = [
   // The auth subrequest (review of #4323): an upstream error in it is logged with the CLIENT's raw
   // request line, so every authenticated route's query - the socket and call tokens, the Gravatar
   // hash - would reach the error log through it, whatever the calling location declares.
+  ['location ~* ^/api/posts/admin/view-as(?:/|$) {', 'the member "Voir en tant que" reads as'],
   ['location = /internal/auth/verify {', 'the raw request line of the request it verifies'],
 ];
 for (const [opening, what] of QUIET_LOCATIONS) {
@@ -460,6 +481,86 @@ for (const [opening, what] of QUIET_LOCATIONS) {
       `\`${opening}\` does not set its own error_log at crit or above ` +
         `(found: ${errorLogs.join(' | ') || 'none'}) - the error log would record ${what}`
     );
+  }
+}
+
+// THE view-as LOCATION IS A COPY OF /api/posts, AND A COPY CAN DRIFT OPEN: dropping its
+// `proxy_set_header X-Global-Admin` line would forward the client's own header, trusted by the
+// service. Its body must equal the /api/posts body once its `error_log` line is removed.
+{
+  const bodyOf = (opening) => {
+    const at = lines.indexOf(opening);
+    if (at === -1) {
+      fail(`no \`${opening}\` was found - the copy check below would see nothing`);
+      return [];
+    }
+    const end = lines.findIndex((l, j) => j > at && l === '}');
+    return lines.slice(at + 1, end);
+  };
+  const copy = bodyOf('location ~* ^/api/posts/admin/view-as(?:/|$) {').filter(
+    (l) => !l.startsWith('error_log ')
+  );
+  const original = bodyOf('location /api/posts {');
+  if (original.length === 0 || JSON.stringify(copy) !== JSON.stringify(original)) {
+    fail(
+      'the view-as location differs from /api/posts beyond its error_log line: a dropped ' +
+        'X-Global-Admin or auth line would fail open'
+    );
+  }
+  if (!copy.includes('proxy_set_header X-Global-Admin $global_admin;')) {
+    fail('the view-as location does not overwrite X-Global-Admin');
+  }
+}
+
+// THE REPORTING SCHEME (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"): no line anywhere,
+// access or error, says that somebody opened it, filed through it or reads it.
+for (const opening of [
+  'location ^~ /api/public/vss/ {',
+  'location @vss_unavailable {',
+  'location /api/vss/ {',
+  'location ~ ^/vss(?:/|$) {',
+  // A referent's identity check names the account that signed a report (review of #5043).
+  // `.+`: nginx matches the DECODED path, so an id carrying an encoded slash must still land here.
+  'location ~ ^/api/mls/devices/.+/signature-keys$ {',
+]) {
+  const at = lines.indexOf(opening);
+  if (at === -1) {
+    fail(`no \`${opening}\` was found - its requests fall where they are logged`);
+    continue;
+  }
+  let end = lines.findIndex((l, j) => j > at && /^location\s/.test(l));
+  if (end === -1) end = lines.length;
+  const block = lines.slice(at + 1, end);
+  if (!block.includes('access_log off;')) fail(`\`${opening}\` writes an access line`);
+  const errorLogs = block.filter((l) => /^error_log\s/.test(l));
+  if (errorLogs.length !== 1 || !LOUD_ENOUGH_LEVEL.test(errorLogs[0])) {
+    fail(`\`${opening}\` does not set its own error_log at crit or above`);
+  }
+}
+// The key lookup's location matches what the client can send, DECODED: an id carrying an encoded
+// slash, or a device id with one, must still fall in it and not in the logged /api/mls/.
+{
+  const keys = lines.find((l) => l.startsWith('location ~ ^/api/mls/devices/'));
+  const pattern = keys && new RegExp(keys.slice('location ~ '.length, -' {'.length));
+  for (const path of [
+    '/api/mls/devices/user/device/signature-keys',
+    '/api/mls/devices/us/er/de/vice/signature-keys',
+  ]) {
+    if (!pattern?.test(path)) fail(`${path} would be logged: the key lookup's location misses it`);
+  }
+}
+// And a chunk is named for the page that asks for it.
+if (lines[lines.indexOf('location /_app/immutable/ {') + 1] !== 'access_log off;') {
+  fail('the content-hashed chunks are logged: the name of one tells that a reporting page was opened');
+}
+// What the depositor's side may pass on to the service: nothing that comes from the caller.
+{
+  const at = lines.indexOf('location ^~ /api/public/vss/ {');
+  const block = lines.slice(at, lines.findIndex((l, j) => j > at && /^location\s/.test(l)));
+  for (const header of ['Cookie', 'Authorization', 'User-Agent', 'Referer', 'Origin', 'X-Real-IP', 'X-Forwarded-For']) {
+    if (!block.includes(`proxy_set_header ${header} "";`)) {
+      fail(`/api/public/vss/ passes ${header} on to the service`);
+    }
   }
 }
 

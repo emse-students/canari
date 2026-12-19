@@ -7,6 +7,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Confetti from './Confetti.svelte';
+  import PlayStage from './PlayStage.svelte';
   import type { CanaquizCharacter } from '$lib/canaquiz/character';
   import type { AnswerBody, GameState } from '$lib/canaquiz/gameTypes';
   import {
@@ -38,9 +39,19 @@
     busy?: boolean;
     /** Skip every animation to its end (tests, screenshots, prefers-reduced-motion). */
     still?: boolean;
+    /** The arrow back to Canari, for a signed-in member; absent for a guest. */
+    backHref?: string;
   }
 
-  let { game, character, fetchedAt, onAnswer, busy = false, still = false }: Props = $props();
+  let {
+    game,
+    character,
+    fetchedAt,
+    onAnswer,
+    busy = false,
+    still = false,
+    backHref,
+  }: Props = $props();
 
   let tick = $state(Date.now());
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -159,202 +170,202 @@
   }
 </script>
 
-<div class="scr {surface}" data-view={view} data-surface={surface}>
-  {#if view === 'removed'}
-    <div class="mid">
-      <div class="brand">{m.canaquiz_game_brand_a()}<span>{m.canaquiz_game_brand_b()}</span></div>
-      <p class="hint">{m.canaquiz_game_removed()}</p>
-    </div>
-  {:else if view === 'count'}
-    <div class="mid" data-count={countLeft}>
-      <CanaCharacter {character} mood="think" fill decorative class="ph-who {calm ? '' : 'bob'}" />
-      <p class="hint">
-        {m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}
-      </p>
-      <h2>{m.canaquiz_game_count_ready()}</h2>
-      {#if layout.phoneShowsText && question}<p class="hint count-q">{question.prompt}</p>{/if}
-    </div>
-  {:else if view === 'lobby'}
-    <div class="mid">
-      <CanaCharacter {character} {mood} fill decorative class="ph-who {calm ? '' : 'bob'}" />
-      <h2>{m.canaquiz_game_lobby_in({ name: me?.name ?? '' })}</h2>
-      <p class="hint">{m.canaquiz_game_lobby_hint()}</p>
-    </div>
-  {:else if view === 'question' && question}
-    <div class="top">
-      <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
-      <b>{m.canaquiz_game_seconds({ s: seconds })}</b>
-    </div>
-    <div class="pbar"><i style="width:{fraction * 100}%"></i></div>
-    {#if layout.phoneShowsText}<h2 class="qt">{question.prompt}</h2>{/if}
-    {#if isTyped}
-      <form
-        class="typed"
-        onsubmit={(e) => {
-          e.preventDefault();
-          submitTyped();
-        }}
-      >
-        <label for="cq-typed">{m.canaquiz_game_typed_label()}</label>
-        <Input
-          id="cq-typed"
-          class="ph-typed"
-          bind:value={typed}
-          maxlength="20"
-          autocomplete="off"
-        />
-        <Button variant="bare" class="ph-btn big" type="submit" disabled={busy}
-          >{m.canaquiz_game_send()}</Button
-        >
-        <small>{m.canaquiz_game_typed_limit()}</small>
-      </form>
-    {:else}
-      <div class="tiles" class:one={tileCount === 2}>
-        {#each { length: tileCount } as _, i (i)}
-          <Button
-            variant="bare"
-            class="ph-tile ph-k{i % 4} {calm ? '' : 'in'}"
-            style="animation-delay:{i * 60}ms"
-            disabled={busy}
-            onclick={() => tap(i)}
-          >
-            <AnswerShape index={i} class="ph-tsh" />
-            {#if layout.phoneShowsText || tileCount === 2}
-              <span class="tx"
-                >{isTrueFalse
-                  ? i === 0
-                    ? m.canaquiz_tf_true()
-                    : m.canaquiz_tf_false()
-                  : choices[i]}</span
-              >
-            {/if}
-          </Button>
-        {/each}
+<PlayStage
+  {surface}
+  {character}
+  {backHref}
+  ambient={view === 'question' || view === 'sent' ? 'sides' : 'shapes'}
+  still={calm}
+>
+  <div class="scr" data-view={view} data-surface={surface}>
+    {#if view === 'removed'}
+      <div class="mid">
+        <div class="brand">{m.canaquiz_game_brand_a()}<span>{m.canaquiz_game_brand_b()}</span></div>
+        <p class="hint">{m.canaquiz_game_removed()}</p>
       </div>
-    {/if}
-  {:else if view === 'sent'}
-    <!-- The timer stays on screen after the answer, like the mock-up: the round is still running. -->
-    <div class="top">
-      <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
-      <b>{m.canaquiz_game_seconds({ s: seconds })}</b>
-    </div>
-    <div class="pbar"><i style="width:{fraction * 100}%"></i></div>
-    <div class="mid">
-      <CanaCharacter {character} mood="think" fill decorative class="ph-who {calm ? '' : 'bob'}" />
-      <h2>{m.canaquiz_game_sent()}</h2>
-      <p class="hint">{m.canaquiz_game_sent_wait()}</p>
-    </div>
-  {:else if view === 'reveal'}
-    <div class="mid">
-      <CanaCharacter {character} {mood} fill decorative class="ph-who {calm ? '' : 'bob'}" />
-      {#if isPoll}
-        <h2>{m.canaquiz_game_poll_thanks()}</h2>
+    {:else if view === 'count'}
+      <div class="mid" data-count={countLeft}>
+        <CanaCharacter
+          {character}
+          mood="think"
+          fill
+          decorative
+          class="ph-who {calm ? '' : 'bob'}"
+        />
         <p class="hint">
-          {pollChoice
-            ? m.canaquiz_game_poll_chose({ choice: pollChoice })
-            : m.canaquiz_game_poll_none()}
+          {m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}
         </p>
-      {:else if result?.correct}
-        <h2>{m.canaquiz_game_right()}</h2>
-        <div class="gain {calm ? '' : 'pop'}">+{result.gained}</div>
-        {#if result.streak >= 2}<div class="pill">
-            {m.canaquiz_game_streak_pill({ n: result.streak })}
-          </div>{/if}
-        {#if result.answerMs != null}<p class="hint">
-            {m.canaquiz_game_answered_in({
-              s: (result.answerMs / 1000).toFixed(1).replace('.', ','),
-            })}
-          </p>{/if}
+        <h2>{m.canaquiz_game_count_ready()}</h2>
+        {#if layout.phoneShowsText && question}<p class="hint count-q">{question.prompt}</p>{/if}
+      </div>
+    {:else if view === 'lobby'}
+      <div class="mid">
+        <CanaCharacter {character} {mood} fill decorative class="ph-who {calm ? '' : 'bob'}" />
+        <h2>{m.canaquiz_game_lobby_in({ name: me?.name ?? '' })}</h2>
+        <p class="hint">{m.canaquiz_game_lobby_hint()}</p>
+      </div>
+    {:else if view === 'question' && question}
+      <div class="top">
+        <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
+        <b>{m.canaquiz_game_seconds({ s: seconds })}</b>
+      </div>
+      <div class="pbar"><i style="width:{fraction * 100}%"></i></div>
+      {#if layout.phoneShowsText}<h2 class="qt">{question.prompt}</h2>{/if}
+      {#if isTyped}
+        <form
+          class="typed"
+          onsubmit={(e) => {
+            e.preventDefault();
+            submitTyped();
+          }}
+        >
+          <label for="cq-typed">{m.canaquiz_game_typed_label()}</label>
+          <Input
+            id="cq-typed"
+            class="ph-typed"
+            bind:value={typed}
+            maxlength="20"
+            autocomplete="off"
+          />
+          <Button variant="bare" class="ph-btn big" type="submit" disabled={busy}
+            >{m.canaquiz_game_send()}</Button
+          >
+          <small>{m.canaquiz_game_typed_limit()}</small>
+        </form>
       {:else}
-        <h2>{me?.answered ? m.canaquiz_game_wrong() : m.canaquiz_game_timeout()}</h2>
-        {#if correctText}<div class="pill">
-            {m.canaquiz_game_right_answer({ answers: correctText })}
-          </div>{/if}
+        <div class="tiles" class:one={tileCount === 2}>
+          {#each { length: tileCount } as _, i (i)}
+            <Button
+              variant="bare"
+              class="ph-tile ph-k{i % 4} {calm ? '' : 'in'}"
+              style="animation-delay:{i * 60}ms"
+              disabled={busy}
+              onclick={() => tap(i)}
+            >
+              <AnswerShape index={i} class="ph-tsh" />
+              {#if layout.phoneShowsText || tileCount === 2}
+                <span class="tx"
+                  >{isTrueFalse
+                    ? i === 0
+                      ? m.canaquiz_tf_true()
+                      : m.canaquiz_tf_false()
+                    : choices[i]}</span
+                >
+              {/if}
+            </Button>
+          {/each}
+        </div>
       {/if}
-    </div>
-  {:else if view === 'slide'}
-    <div class="mid">
-      {#if layout.phoneShowsText && question}
-        <h2>{question.prompt}</h2>
-        {#if question.body}<p class="hint">{question.body}</p>{/if}
-      {:else}
-        <h2>{m.canaquiz_game_watch()}</h2>
-      {/if}
-    </div>
-  {:else if view === 'ranking'}
-    <div class="mid">
-      <CanaCharacter
-        {character}
-        mood={standing && standing.rank <= 3 ? 'joy' : 'happy'}
-        fill
-        decorative
-        class="ph-who {calm ? '' : 'bob'}"
-      />
-      <div class="after">{m.canaquiz_game_after({ n: game.index + 1 })}</div>
-      <div class="score">{shownScore}</div>
-      <div class="after">{m.canaquiz_game_points()}</div>
-      <div class="pill rank">
-        {#if standing && note === 'rank' && standing.of != null}
-          {m.canaquiz_game_you_are({ rank: rankLabel(standing.rank), n: standing.of })}
-        {:else if note === 'last'}
-          {m.canaquiz_game_last_done()}
+    {:else if view === 'sent'}
+      <!-- The timer stays on screen after the answer, like the mock-up: the round is still running. -->
+      <div class="top">
+        <span>{m.canaquiz_game_question_of({ n: game.index + 1, total: game.questionCount })}</span>
+        <b>{m.canaquiz_game_seconds({ s: seconds })}</b>
+      </div>
+      <div class="pbar"><i style="width:{fraction * 100}%"></i></div>
+      <div class="mid">
+        <CanaCharacter
+          {character}
+          mood="think"
+          fill
+          decorative
+          class="ph-who {calm ? '' : 'bob'}"
+        />
+        <h2>{m.canaquiz_game_sent()}</h2>
+        <p class="hint">{m.canaquiz_game_sent_wait()}</p>
+      </div>
+    {:else if view === 'reveal'}
+      <div class="mid">
+        <CanaCharacter {character} {mood} fill decorative class="ph-who {calm ? '' : 'bob'}" />
+        {#if isPoll}
+          <h2>{m.canaquiz_game_poll_thanks()}</h2>
+          <p class="hint">
+            {pollChoice
+              ? m.canaquiz_game_poll_chose({ choice: pollChoice })
+              : m.canaquiz_game_poll_none()}
+          </p>
+        {:else if result?.correct}
+          <h2>{m.canaquiz_game_right()}</h2>
+          <div class="gain {calm ? '' : 'pop'}">+{result.gained}</div>
+          {#if result.streak >= 2}<div class="pill">
+              {m.canaquiz_game_streak_pill({ n: result.streak })}
+            </div>{/if}
+          {#if result.answerMs != null}<p class="hint">
+              {m.canaquiz_game_answered_in({
+                s: (result.answerMs / 1000).toFixed(1).replace('.', ','),
+              })}
+            </p>{/if}
         {:else}
-          {m.canaquiz_game_encourage()}
+          <h2>{me?.answered ? m.canaquiz_game_wrong() : m.canaquiz_game_timeout()}</h2>
+          {#if correctText}<div class="pill">
+              {m.canaquiz_game_right_answer({ answers: correctText })}
+            </div>{/if}
         {/if}
       </div>
-      {#if line}<p class="hint">{line}</p>{/if}
-      {#if standing && standing.streak >= 2}
-        <div class="pill hot">{m.canaquiz_game_streak_long({ n: standing.streak })}</div>
-      {/if}
-    </div>
-  {:else if view === 'finished'}
-    <div class="mid">
-      <CanaCharacter {character} mood="joy" fill decorative class="ph-who {calm ? '' : 'bob'}" />
-      <h2>
-        {headline === 'win'
-          ? m.canaquiz_game_final_win()
-          : headline === 'podium'
-            ? m.canaquiz_game_final_podium()
-            : m.canaquiz_game_final_thanks()}
-      </h2>
-      <div class="score">{shownScore}</div>
-      <div class="after">
-        {standing && standing.of != null && standing.rank > 3
-          ? m.canaquiz_game_final_points({ rank: rankLabel(standing.rank), n: standing.of })
-          : m.canaquiz_game_points()}
+    {:else if view === 'slide'}
+      <div class="mid">
+        {#if layout.phoneShowsText && question}
+          <h2>{question.prompt}</h2>
+          {#if question.body}<p class="hint">{question.body}</p>{/if}
+        {:else}
+          <h2>{m.canaquiz_game_watch()}</h2>
+        {/if}
       </div>
-    </div>
-    {#if !calm && headline !== 'thanks'}<Confetti count={60} seed={game.index + 3} />{/if}
-  {/if}
-</div>
+    {:else if view === 'ranking'}
+      <div class="mid">
+        <CanaCharacter
+          {character}
+          mood={standing && standing.rank <= 3 ? 'joy' : 'happy'}
+          fill
+          decorative
+          class="ph-who {calm ? '' : 'bob'}"
+        />
+        <div class="after">{m.canaquiz_game_after({ n: game.index + 1 })}</div>
+        <div class="score">{shownScore}</div>
+        <div class="after">{m.canaquiz_game_points()}</div>
+        <div class="pill rank">
+          {#if standing && note === 'rank' && standing.of != null}
+            {m.canaquiz_game_you_are({ rank: rankLabel(standing.rank), n: standing.of })}
+          {:else if note === 'last'}
+            {m.canaquiz_game_last_done()}
+          {:else}
+            {m.canaquiz_game_encourage()}
+          {/if}
+        </div>
+        {#if line}<p class="hint">{line}</p>{/if}
+        {#if standing && standing.streak >= 2}
+          <div class="pill hot">{m.canaquiz_game_streak_long({ n: standing.streak })}</div>
+        {/if}
+      </div>
+    {:else if view === 'finished'}
+      <div class="mid">
+        <CanaCharacter {character} mood="joy" fill decorative class="ph-who {calm ? '' : 'bob'}" />
+        <h2>
+          {headline === 'win'
+            ? m.canaquiz_game_final_win()
+            : headline === 'podium'
+              ? m.canaquiz_game_final_podium()
+              : m.canaquiz_game_final_thanks()}
+        </h2>
+        <div class="score">{shownScore}</div>
+        <div class="after">
+          {standing && standing.of != null && standing.rank > 3
+            ? m.canaquiz_game_final_points({ rank: rankLabel(standing.rank), n: standing.of })
+            : m.canaquiz_game_points()}
+        </div>
+      </div>
+      {#if !calm && headline !== 'thanks'}<Confetti count={60} seed={game.index + 3} />{/if}
+    {/if}
+  </div>
+</PlayStage>
 
 <style>
   .scr {
-    position: relative;
+    flex: 1;
     display: flex;
     flex-direction: column;
-    min-height: 100dvh;
     width: 100%;
-    max-width: 26rem;
-    margin: 0 auto;
-    padding: 1rem 1.1rem 1.4rem;
     box-sizing: border-box;
-    overflow: hidden;
-    background: var(--cn-bg);
-    color: var(--text-main);
-    font-family: var(--font-body);
-  }
-  .scr.win {
-    background: var(--cq-ok);
-    color: var(--cq-white);
-  }
-  .scr.lose {
-    background: var(--cq-bad);
-    color: var(--cq-white);
-  }
-  .scr.party {
-    background: linear-gradient(160deg, var(--cq-party-1), var(--cq-party-2));
-    color: var(--cq-ink);
   }
   .mid {
     flex: 1;
@@ -399,6 +410,12 @@
   :global(.ph-who) {
     width: 8.5rem;
     height: 12.4rem;
+  }
+  @media (min-width: 48rem) {
+    :global(.ph-who) {
+      width: 11rem;
+      height: 16rem;
+    }
   }
   :global(.ph-who.bob) {
     animation: cq-phone-bob 2.2s ease-in-out infinite;
@@ -569,9 +586,14 @@
     font-weight: 800;
     font-size: 1rem;
   }
+  /* A darker chip on the green and red reveals, so its white text keeps its contrast. */
+  .scr[data-surface='win'] .pill,
+  .scr[data-surface='lose'] .pill {
+    background: rgb(0 0 0 / 0.24);
+  }
   .pill.hot {
     background: var(--cq-a);
-    color: var(--cq-white);
+    color: var(--cq-on-accent);
   }
   .score {
     font-family: var(--font-display);
@@ -583,8 +605,8 @@
     font-weight: 700;
     color: var(--text-muted);
   }
-  .party .after {
-    color: var(--cq-ink);
+  .scr[data-surface='party'] .after {
+    color: var(--cq-on-accent);
     opacity: 0.8;
   }
   @media (prefers-reduced-motion: reduce) {

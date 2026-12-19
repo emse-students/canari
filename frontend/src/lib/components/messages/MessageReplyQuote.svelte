@@ -34,13 +34,13 @@
    * puts the worst of the four cases at 5.2:1. The other three are 4.6 or better.
    *
    * **The quote text is already in this repository.** The reference's two values are rgb(176,179,184)
-   * and rgb(101,104,108); `--text-muted` here is `#b0b3b8` and `#65686c`, which is the same pair
+   * and rgb(101,104,108); `--text-muted` here was `#b0b3b8` and `#65686c` (light is now `#63666a`, one step darker for AA on the input fill, `darkContrast.test.ts`), the same pair
    * exactly - both were measured from the same reference, years apart, and landed on the same
    * numbers. So an incoming quote is `text-text-muted` at full strength, not a dimmed body colour.
    *
    * THE NAME MOVED OUT OF THE QUOTE AND INTO A CAPTION ROW. The reference does not repeat the
    * author inside the quote; it writes one small muted line above the pair saying who answered
-   * whom - "Leon vous a repondu" - with a reply-arrow glyph, and that line is inset to the BUBBLE'S
+   * whom - "Leon t'a repondu" - with a reply-arrow glyph, and that line is inset to the BUBBLE'S
    * TEXT left edge rather than to the bubble's own edge (measured: arrow at x=165, quote text at
    * x=160, quote bubble at x=129). The wording lives in `replyCaption`: when the sender header is already
    * drawn above (a group's first bubble) the caption drops the replier and names the quoted author

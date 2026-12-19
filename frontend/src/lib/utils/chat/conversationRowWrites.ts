@@ -15,7 +15,7 @@
  * its rows land and takes them; a writer that asks after it finds no conversation and inserts
  * nothing. Every registration is released in a `finally`, so the wait terminates when the writes do.
  *
- * [chat](../../../../../docs/wiki/frontend/modules/chat.md#adds-to-one-conversation-are-not-serialized-so-an-add-renders-onto-the-row-as-it-is-now-2026-11-23)
+ * [chat](../../../../../docs/wiki/frontend/modules/chat-inbound-pipeline.md)
  */
 
 interface KeyWrites {

@@ -32,8 +32,8 @@ import {
  *     and vault documents only when the row says `vault`). A scan that could not read a table
  *     decides NOTHING: the rows wait, the failed table is named in the log and in the report.
  *  4. THE DELETE PROTOCOL, ONE ORDERING POINT. media-service's index section is the single place
- *     where "reserved", "cited" and "deleted" are ordered (`docs/wiki/services/media-service.md`,
- *     "The delete reservation"). Per chunk of {@link OUTBOX_CHUNK} ids the drain
+ *     where "reserved", "cited" and "deleted" are ordered (`docs/wiki/services/media-reclaim-and-erasure.md`,
+ *     "Rules in force"). Per chunk of {@link OUTBOX_CHUNK} ids the drain
  *       a. takes every id's advisory lock in ONE sorted batch ({@link lockMediaReferences}), inside
  *          a short transaction, and keeps only ids still queued;
  *       b. RESERVES the ids in media-service under a fresh token (one call, the reservation lives in

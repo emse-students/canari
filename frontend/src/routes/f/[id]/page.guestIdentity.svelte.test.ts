@@ -129,7 +129,7 @@ describe('the guest identity block', () => {
     type('email', 'marie@x.fr');
     await send();
     // No second prompt: the request goes out with the one address typed.
-    expect(document.body.textContent).not.toContain(m.payer_email_title());
+    expect(document.body.textContent).not.toContain(m.form_guest_payer_email_title());
     expect(api.submit).toHaveBeenCalledTimes(1);
     expect(api.submit.mock.calls[0][1]).toMatchObject({ guestEmail: 'marie@x.fr' });
     expect(api.submit.mock.calls[0][1]).not.toHaveProperty('payerEmail');
@@ -140,6 +140,6 @@ describe('the guest identity block', () => {
     await render(form({ basePrice: 1200 }));
     await send();
     expect(api.submit).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain(m.payer_email_title());
+    expect(document.body.textContent).toContain(m.form_guest_payer_email_title());
   });
 });

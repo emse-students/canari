@@ -89,7 +89,7 @@ auteur recoit une notification. La coupure est enregistree (qui, quand, quel mot
 signalements en attente sur ce live sont marques comme traites. Le nombre de lives deja coupes d'un
 membre est affiche ; aucune sanction automatique n'en decoule, la restriction du compte (muet) reste
 une decision du moderateur. Le bouton arrive avec la partie application du chantier
-([lives](../wiki/services/lives.md#moderation-wp-l8-server-half)).
+([lives](../wiki/services/lives-moderation.md)).
 
 ---
 

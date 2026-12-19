@@ -25,6 +25,11 @@
      * itself is not drawn. `backHref` wins when both are passed.
      */
     crumbs?: Crumb[];
+    /**
+     * `2` when another page heading already owns the document's h1 (the settings hub beside an open
+     * section on a wide window): the heading keeps its look and is announced as a level 2.
+     */
+    headingLevel?: 1 | 2;
     /** One line under the title. Omit for a page whose title says everything. */
     subtitle?: string;
     /** Controls on the title's own line, at the far end (a "publish" button, a filter). */
@@ -33,7 +38,16 @@
     children?: Snippet;
   }
 
-  let { title, subtitle, backHref, backLabel, crumbs, actions, children }: Props = $props();
+  let {
+    title,
+    subtitle,
+    backHref,
+    backLabel,
+    crumbs,
+    headingLevel = 1,
+    actions,
+    children,
+  }: Props = $props();
 
   const back = $derived(
     resolveHeaderBack(backHref, backLabel, crumbs, {
@@ -89,7 +103,12 @@
         <BackArrow href={back.href} label={back.label} />
       {/if}
       <div class="min-w-0 {back ? 'pt-1' : ''}">
-        <h1 class="text-text-main text-2xl font-bold break-words">{title}</h1>
+        <h1
+          aria-level={headingLevel === 2 ? 2 : undefined}
+          class="text-text-main text-2xl font-bold break-words"
+        >
+          {title}
+        </h1>
         {#if subtitle}
           <p class="text-text-muted mt-0.5 text-sm">{subtitle}</p>
         {/if}

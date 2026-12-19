@@ -21,7 +21,12 @@ import {
 import type { Request, Response } from 'express';
 import { UsersService } from './users.service';
 import { UserBlocksService } from './user-blocks.service';
-import { AvatarService, AVATAR_SUBJECT_ID } from './avatar.service';
+import {
+  AvatarService,
+  AVATAR_SUBJECT_ID,
+  AVATAR_VERSION,
+  avatarVersionOfEtag,
+} from './avatar.service';
 import { ProfileEditService } from './profile-edit.service';
 import { ProfileCorrectionService } from './profile-correction.service';
 import { AlumniMergeService } from './alumni-merge.service';
@@ -42,6 +47,7 @@ import {
 import { AuthSessionsService } from '../auth/auth-sessions.service';
 import { UserIdTakenError } from './user-write';
 import { userIdRuleBroken } from './user-id';
+import { DELETED_ACCOUNT } from '../account-erasure/erasure-policy';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { AccountErasureService } from '../account-erasure/account-erasure.service';
@@ -324,8 +330,13 @@ export class UsersController {
     // client cache "Compte supprime" for it - for a whole membership notice whose payload held
     // strings instead of ids. It is named apart in `malformed`, by the one mint rule (`user-id.ts`),
     // and said at warn with a count, never the strings.
-    const wellFormed = requested.filter((id) => userIdRuleBroken(id) === null);
-    const malformed = requested.filter((id) => userIdRuleBroken(id) !== null);
+    // THE ERASURE MARKER IS NOT MALFORMED: the server writes `[deleted]` in place of an erased
+    // account's id (authors, journal rows), so a client that resolves what it was handed may send
+    // it. It names a deleted account, exempt from the rule and from the warn below.
+    const erasedMarker = requested.filter((id) => id === DELETED_ACCOUNT);
+    const rest = requested.filter((id) => id !== DELETED_ACCOUNT);
+    const wellFormed = rest.filter((id) => userIdRuleBroken(id) === null);
+    const malformed = rest.filter((id) => userIdRuleBroken(id) !== null);
     if (malformed.length > 0) {
       this.logger.warn(
         `[USERS_BATCH] ${malformed.length} of ${requested.length} requested id(s) are not account ids ` +
@@ -336,7 +347,11 @@ export class UsersController {
     const open = await this.usersService.profilesOpenTo(requesterId, wellFormed);
     const users = await this.usersService.findManyPublic(open);
     const found = new Set(users.map((u) => u.id));
-    return { users, deleted: wellFormed.filter((id) => !found.has(id)), malformed };
+    return {
+      users,
+      deleted: [...erasedMarker, ...wellFormed.filter((id) => !found.has(id))],
+      malformed,
+    };
   }
 
   /**
@@ -437,8 +452,14 @@ export class UsersController {
     if (requested.some((id) => !AVATAR_SUBJECT_ID.test(id))) {
       throw new BadRequestException('ids must be identifiers');
     }
-    const withPhoto = await this.avatarService.fetchAvatarPresence(requested);
-    return { withPhoto: withPhoto === null ? null : requested.filter((id) => withPhoto.has(id)) };
+    const presence = await this.avatarService.fetchAvatarPresenceWithVersions(requested);
+    if (presence === null) return { withPhoto: null };
+    const withPhoto = requested.filter((id) => presence.present.has(id));
+    // `versions` ADDED BESIDE `withPhoto`, never instead of it: an installed client reads only the
+    // list. Left out when the gallery stated none (an older one), which a client reads as "not stated".
+    return presence.versions.size > 0
+      ? { withPhoto, versions: Object.fromEntries(presence.versions) }
+      : { withPhoto };
   }
 
   /**
@@ -460,7 +481,7 @@ export class UsersController {
    * - the image, `no-cache` + the upstream ETag: the browser and the edge MAY store it but must ask
    *   before each reuse, and a matching `If-None-Match` is answered 304. A changed photo therefore
    *   shows on the next render instead of up to 24 h later (the shape is in
-   *   `docs/wiki/services/core-service.md`, "One lifetime");
+   *   `docs/wiki/services/core-service.md`, "Tokens and sessions");
    * - `absent` - the upstream says this user has no photo - is a real ANSWER and is cached briefly,
    *   which is what stops a browser re-asking for the same missing face on every single render;
    * - `unavailable` is not an answer about the avatar, so it is a **502 marked `no-store`**: the
@@ -524,6 +545,44 @@ export class UsersController {
       throw e;
     }
 
+    // A VERSIONED URL IS IMMUTABLE ONLY WHEN THE BODY IS THAT VERSION. `?v=` is what the presence
+    // answer said the photo was on; this process may still hold the photo from before (its image
+    // copy lives an hour), and caching that body for ever under the new version is the "old photo for
+    // ever" defect. So the version is CHECKED against the body's own validator: equal, the URL is
+    // immutable; different, the held copy is dropped and the gallery asked once more; still
+    // different, the answer is served revalidating like an unversioned URL. No version asked, or a
+    // body with no validator: the revalidating answer, as before.
+    // ONLY A WELL-FORMED VERSION IS A VERSION: anything else (`?v=x`) is an unversioned request, so it
+    // can never drop the held copy and force a full gallery download in a loop.
+    const askedVersion =
+      typeof req.query.v === 'string' && AVATAR_VERSION.test(req.query.v) ? req.query.v : undefined;
+    let versionMatches = false;
+    if (askedVersion !== undefined && outcome.kind === 'image' && outcome.etag) {
+      versionMatches = avatarVersionOfEtag(outcome.etag) === askedVersion;
+      if (!versionMatches) {
+        this.avatarService.forgetStale(userId);
+        try {
+          outcome = await this.avatarService.fetchUserAvatar(userId);
+        } catch (e) {
+          log('rejected', e instanceof HttpException ? e.getStatus() : 500);
+          throw e;
+        }
+        versionMatches =
+          outcome.kind === 'image' &&
+          outcome.etag !== undefined &&
+          avatarVersionOfEtag(outcome.etag) === askedVersion;
+        if (!versionMatches) {
+          // A SIGNAL: the presence answer named a version that the gallery's own body does not carry
+          // (the photo changed between the two reads, or the two repos disagree on the hash). Served
+          // revalidating, never pinned; its rate says which.
+          this.logger.warn(
+            `[AVATAR_VERSION] ${userId.slice(0, 8)}: asked ${askedVersion.slice(0, 8)} but the gallery's body is ` +
+              `${outcome.kind === 'image' && outcome.etag ? avatarVersionOfEtag(outcome.etag).slice(0, 8) : 'unversioned'} - served revalidating`
+          );
+        }
+      }
+    }
+
     if (outcome.kind === 'absent') {
       log('absent', 404);
       res.set({ 'Cache-Control': 'public, max-age=600' });
@@ -554,9 +613,11 @@ export class UsersController {
     // `no-cache` is "store it, revalidate before every reuse" - NOT `max-age=86400`, which republished
     // an upstream `no-cache` as fresh for a day and made a changed photo invisible that long. `public`
     // stays so the edge may keep the bytes; the validator is what makes asking cheap.
+    // IMMUTABLE ONLY WHEN `?v=` WAS PROVEN AGAINST THIS BODY (above), and `private`: the answer
+    // depends on the reader's token, so an edge must not hand it out without the origin's check.
     res.set({
       'Content-Type': outcome.contentType,
-      'Cache-Control': 'public, no-cache',
+      'Cache-Control': versionMatches ? 'private, max-age=31536000, immutable' : 'public, no-cache',
     });
     // THE ORIGIN'S VALIDATOR RATHER THAN A PROXY'S INVENTION - AND THAT IS ALL IT IS.
     //
@@ -738,6 +799,16 @@ export class UsersController {
   @Get('admin/people-summary')
   adminPeopleSummary() {
     return this.usersService.peopleSummary();
+  }
+
+  /**
+   * The account totals the observatory draws (`/admin/usage`): how many accounts exist and how many
+   * were created each month. Aggregates only, never an account. Global admin only.
+   */
+  @UseGuards(NginxAuthGuard, GlobalAdminGuard)
+  @Get('admin/account-totals')
+  adminAccountTotals() {
+    return this.usersService.accountTotals();
   }
 
   /** The names of the accounts a journal mentions, by id (at most 100). Global admin only. */

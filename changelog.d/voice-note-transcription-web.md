@@ -1,0 +1,3 @@
+### Added - "Transcrire" on voice notes, on the device only (web build, the model is served by us, switched off until a phone reading)
+
+A voice note can be transcribed by the accurate speech model (`whisper-small`, 266 MB, downloaded once after the user's yes naming that size, from our own origin and checked by hash), run locally in a worker: neither the sound nor the text leaves the device, and the text is erased with its message. The image now serves the model without logging who fetches it; the action stays hidden until a phone reading passes ([voice-transcription](docs/wiki/frontend/voice-transcription.md)).

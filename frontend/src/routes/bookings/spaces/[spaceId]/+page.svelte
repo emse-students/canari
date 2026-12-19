@@ -5,7 +5,7 @@
   import { Bell, CalendarDays } from '@lucide/svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
-  import Breadcrumb from '$lib/components/navigation/Breadcrumb.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import SpaceBanner from '$lib/components/bookings/booker/SpaceBanner.svelte';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import QrCodeModal from '$lib/components/shared/QrCodeModal.svelte';
@@ -89,11 +89,10 @@
 
 <PageContainer width="grid">
   {#if space}
-    <Breadcrumb
-      crumbs={[
-        { label: m.bookings_page_title(), href: BOOKINGS_HREF },
-        { label: space.name, href: spaceHref(space.id) },
-      ]}
+    <BackArrow
+      href={BOOKINGS_HREF}
+      label={m.common_back_to({ label: m.bookings_page_title() })}
+      class="mb-2 -ml-2"
     />
     <SpaceBanner {space} onQr={() => (qrOpen = true)} />
   {:else}

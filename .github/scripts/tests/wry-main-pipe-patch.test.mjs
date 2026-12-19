@@ -18,7 +18,7 @@
  *   - a Java exception left pending by a message that did not fail, poisoning the next one;
  *   - a drain with no bound, which does not terminate while other threads keep sending.
  * Each is a fact about the SOURCE TEXT, so this reads the text. The device behaviour is owed on real
- * hardware: docs/wiki/device-verification.md#wmp-the-wry-main-pipe-after-an-activity-destroy---owed-on-android.
+ * hardware: docs/wiki/device-checks-native.md#wmp-wry-main-pipe-after-activity-destroy.
  *
  * Every predicate is also run against the UPSTREAM shape of the same code, which it must REJECT: a
  * check that cannot fail on the defect it names proves nothing.
@@ -201,7 +201,7 @@ const PREDICATES = [
     // Not a main-pipe fix, but the same risk: a Kotlin hunk Android-only, compiled and never run in
     // CI. Dropped by a rebase, the WebView reads a pick's STATED length again and a provider stating
     // 0 hands the composer an empty file (P1 of 1.8.1,
-    // docs/wiki/frontend/modules/chat.md#a-picked-file-is-read-at-the-pick-p1-of-181-2026-11-26).
+    // docs/wiki/frontend/modules/chat-outbox-sending.md).
     file: 'kotlin/RustWebChromeClient.kt',
     what: 'the file chooser hands the page PickedFiles copies, never the picker URIs',
     holds: (s) => {

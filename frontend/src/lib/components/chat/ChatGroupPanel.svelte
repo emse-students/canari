@@ -72,7 +72,7 @@
     imageMediaId?: string | null;
     /** A group with no name of its own: its avatar draws the members' faces. */
     unnamedGroup?: boolean;
-    /** ID of the currently authenticated user (used to label "Vous" in the member list). */
+    /** ID of the currently authenticated user (used to label "Toi" in the member list). */
     currentUserId: string;
     /** List of member user IDs in the group. */
     groupMembers: string[];

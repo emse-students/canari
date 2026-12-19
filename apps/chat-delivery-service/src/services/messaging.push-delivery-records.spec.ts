@@ -162,6 +162,29 @@ describe('MessagingService - the push delivery record', () => {
       ]);
     });
 
+    it('an UNTRACED push is counted but dates nothing: no line, no stamp, and the key never travels', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
+      log.mockClear(); // the module's own boot lines
+      pushTokenRepo.find.mockResolvedValue([token('t-and', 'u1', 'pixel', 'android')]);
+      fcmSend.mockResolvedValue('id');
+
+      await expect(
+        service.sendPushToUser('u1', 'Nouvelle activité', '', {
+          type: 'social',
+          // A key outside any opt-in category, so the mocked switches cannot refuse it.
+          contentKey: 'social_comment',
+          untraced: 'true',
+        })
+      ).resolves.toEqual({ sent: 1, failed: 0 });
+      await settle();
+
+      expect(log).not.toHaveBeenCalled();
+      expect(writes(/push_delivery_daily/)).toHaveLength(1);
+      expect(writes(/"lastPushSentAt"/)).toEqual([]);
+      const sent = fcmSend.mock.calls[0][0] as { data: Record<string, string> };
+      expect(sent.data).not.toHaveProperty('untraced');
+    });
+
     it('writes nothing when no push was attempted', async () => {
       pushTokenRepo.find.mockResolvedValue([]);
       await push();

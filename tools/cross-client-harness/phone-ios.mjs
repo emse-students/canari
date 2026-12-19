@@ -240,8 +240,8 @@ export function killAdbServer() {
  * launches the app to ask: on a killed app it reports that it could not ask, and the row decides.
  *
  * @param {string} op `list` | `footprint` | `graine` | `forget_graine` | `mls` | `snapshot` |
- *   `restore` | `damage` | `clear_refresh` (see `src-tauri/src/commands/bench.rs`)
- * @param {{ channelId?: string, mode?: 'truncate' | 'flip', port?: number }} [opts]
+ *   `restore` | `damage` | `refuse_wake` | `clear_refresh` (see `src-tauri/src/commands/bench.rs`)
+ * @param {{ channelId?: string, mode?: 'truncate' | 'flip' | 'on' | 'off', port?: number }} [opts]
  */
 export function nativeStore(op, { channelId, mode, port } = {}) {
   let out;
@@ -254,6 +254,23 @@ export function nativeStore(op, { channelId, mode, port } = {}) {
     return { error: `iosbench.mjs did not run: ${String(e.message || e).slice(0, 200)}` };
   }
   return readBenchAnswer(out);
+}
+
+/**
+ * Raises or lowers the bench flag that makes the notification extension's wake fetch be REFUSED
+ * (`[CanariNSE] [BENCH] wake fetch refused by the bench flag`, then `outcome=fallback
+ * cause=wake-transport`), so the refused wake is read while APNs still arrives and the dev host
+ * stays reachable. A BENCH build only. LOWER IT AFTER THE SITTING: while up, every wake on that
+ * phone is refused. Returns `{ refusing }` (the state after the call), or `{ error }`.
+ *
+ * @param {boolean} on
+ * @param {{ port?: number }} [opts]
+ */
+export function refuseWake(on, { port } = {}) {
+  console.log(`[phone-ios] refuseWake on=${on}`);
+  const r = nativeStore('refuse_wake', { mode: on ? 'on' : 'off', port });
+  if (r.error) console.log(`[phone-ios] refuseWake FAILED: ${r.error}`);
+  return r;
 }
 
 /** The last JSON line `iosbench.mjs` printed, as the command's value or `{ error }`; never throws. */

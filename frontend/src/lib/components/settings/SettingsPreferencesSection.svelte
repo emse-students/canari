@@ -18,6 +18,7 @@
     Smile,
     Play,
     Infinity as InfinityIcon,
+    Palette,
   } from '@lucide/svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import { Log } from '$lib/utils/Log';
@@ -39,6 +40,7 @@
   import ActivitySharingSetting from './ActivitySharingSetting.svelte';
   import MailGravatarSetting from './MailGravatarSetting.svelte';
   import MailSwipeSetting from './MailSwipeSetting.svelte';
+  import MailPreviewLinesSetting from './MailPreviewLinesSetting.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import {
     EMOJI_STYLES,
@@ -66,6 +68,12 @@
   function setVideoAutoplay(mode: VideoAutoplayMode) {
     Log.d('SETTINGS', `video autoplay: ${mode}`);
     settings.setVideoAutoplay(mode);
+  }
+
+  /** "Fonds décorés" (owner, 2026-12-18): per device, applied at once. */
+  function setSectionBackdrops(enabled: boolean) {
+    Log.d('SETTINGS', `decorated backgrounds: ${enabled ? 'on' : 'off'}`);
+    settings.setSectionBackdropsEnabled(enabled);
   }
 
   /** "Défilement infini des CanaReels" (owner, 2026-11-10): read at the next feed video opened. */
@@ -293,6 +301,17 @@
       />
     </div>
 
+    <div data-section-backdrops-setting>
+      <Toggle
+        layout="row"
+        icon={Palette}
+        checked={settings.sectionBackdropsEnabled}
+        label={m.settings_section_backdrops_label()}
+        hint={m.settings_section_backdrops_hint()}
+        onchange={setSectionBackdrops}
+      />
+    </div>
+
     <RepostConsentSetting />
 
     <ActivitySharingSetting />
@@ -300,6 +319,8 @@
     <MailGravatarSetting />
 
     <MailSwipeSetting />
+
+    <MailPreviewLinesSetting />
 
     <div data-infinite-reels-setting>
       <Toggle

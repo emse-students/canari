@@ -1,6 +1,6 @@
 ## P2 - History reconciliation, Graine repair and restored history
 
-target: 1.11.1
+target: 1.12.1
 
 ### History withheld from a member device that let itself in (built 2026-10-27): what is still owed
 
@@ -122,11 +122,6 @@ Owed:
 - turn the shared-payload writer on: `QUEUED_PAYLOAD_SHARED_WRITES` is still `false` in every compose file
   (`infrastructure/docker-compose.prod.yml:293`), a pull request flipping it in a later release, then one
   re-measure of the queue's bytes ([chat-delivery](../services/chat-delivery.md#a-key-group-frame-is-stored-once-migration-034-2026-10-22)).
-
-### P3 - a history bundle has no byte cap per chunk
-
-**A history bundle has no byte cap per chunk, only a message count**, and each message now carries body and
-  proof beside its content (about 2.5x). A byte cap is owed before bundles of long messages are common.
 
 ### P3 - Device-local rows written as `system` are relayed into other members' timelines
 

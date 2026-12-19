@@ -9,7 +9,7 @@ import type { MlsQueuedMessage } from '$lib/mls-client/mlsPerGroupScheduler';
  * ONE READER FOR BOTH SOCKETS (web and Tauri), because each field read here is read downstream as a
  * fact: `createdAt` becomes `queuedCreatedAt`, the server time a received `read_watermark` is
  * bounded by - a live frame that lost it had every read mark refused
- * (docs/wiki/frontend/modules/chat.md, "Conversations are ordered by the server's clock").
+ * (docs/wiki/frontend/modules/chat-conversation-list.md, "One clock per message").
  * `channel` is left to `enqueueMessage`, which alone decides the route that counts.
  */
 export function liveMlsFrameMessage(

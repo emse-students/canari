@@ -10,7 +10,7 @@ import {
 } from 'typeorm';
 
 /*
- * The tables of migration 222, which says what each is for and why a dossier carries no time finer
+ * The tables of migrations 222 and 234, which say what each is for and why a dossier carries no time finer
  * than a week. The service reads and writes them in SQL; these classes hold the schema.
  */
 
@@ -117,6 +117,23 @@ export class VssDossierEntryRow {
   week: string;
 }
 
+/** An entry of a dossier's notes, the referents' second log (migration 234): no time at all. */
+@Entity('vss_dossier_notes')
+export class VssDossierNoteRow {
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_notes_pkey' })
+  dossierId: Buffer;
+
+  @ManyToOne(() => VssDossierRow, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'dossierId', foreignKeyConstraintName: 'vss_dossier_notes_dossierId_fkey' })
+  dossier?: VssDossierRow;
+
+  @PrimaryColumn({ type: 'int', primaryKeyConstraintName: 'vss_dossier_notes_pkey' })
+  seq: number;
+
+  @Column({ type: 'bytea' })
+  entry: Buffer;
+}
+
 /** A referent device that holds a dossier's current key. */
 @Entity('vss_dossier_readers')
 export class VssDossierReaderRow {
@@ -130,4 +147,30 @@ export class VssDossierReaderRow {
   @Index('vss_dossier_readers_device')
   @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_readers_pkey' })
   device: Buffer;
+}
+
+/** One encrypted chunk of a file attached to a report (`vss-blobs.ts`, migration 233). */
+@Entity('vss_dossier_blobs')
+export class VssDossierBlobRow {
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_blobs_pkey' })
+  dossierId: Buffer;
+
+  @ManyToOne(() => VssDossierRow, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'dossierId', foreignKeyConstraintName: 'vss_dossier_blobs_dossierId_fkey' })
+  dossier?: VssDossierRow;
+
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_blobs_pkey' })
+  blobId: Buffer;
+
+  @PrimaryColumn({ type: 'int', primaryKeyConstraintName: 'vss_dossier_blobs_pkey' })
+  index: number;
+
+  @Column({ type: 'int' })
+  count: number;
+
+  @Column({ type: 'bytea' })
+  data: Buffer;
+
+  @Column({ type: 'date' })
+  week: string;
 }

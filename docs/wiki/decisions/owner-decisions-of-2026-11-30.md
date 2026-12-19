@@ -12,7 +12,7 @@ Recorded so no question answered here is asked again. Most were given during the
    question."*). The lead puts no question to the owner: a reversible choice is taken by the lead and
    written to the wiki with its reason; an irreversible one is parked in
    [open-questions](../open-questions.md). The standing limits of the absence rules
-   ([durable-rules](../durable-rules.md#release-and-ci---cicd)) are unchanged.
+   ([durable-rules](../durable-rules-release-deploy.md)) are unchanged.
 
 3. **`school_mail` reaches production with the `1.8.4` stable, not by a manual blueprint apply** (owner,
    2026-11-29/30). Until then one dev account's mail class was set by hand for testing, on dev only.
@@ -67,7 +67,7 @@ Recorded so no question answered here is asked again. Most were given during the
     d'internet est mis en attente."*). Every action that can finish later is queued durably, every one that
     cannot says so before the tap, and a screen opens on what the device has. The audit, the fixes and the
     versions that carry the rest are in [offline](../offline.md); the durable line is in
-    [durable-rules](../durable-rules.md#offline---offline). Charter principle 2, *the essential is never
+    [durable-rules](../durable-rules-mobile-offline-and-mail.md). Charter principle 2, *the essential is never
     lost* ([principes](../../principes.md)): what a member typed is never lost to a lost network or a kill.
 
 13. **Ranked Minesweeper is playable offline, and a late win is accepted** (owner, 2026-11-30). A weaker

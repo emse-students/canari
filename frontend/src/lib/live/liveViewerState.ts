@@ -38,8 +38,7 @@ export type LiveViewerState =
  * backoff, while the screen says "reconnecting").
  *
  * `joined` says whether this viewer has already played the live. A `404 LIVE_NOT_FOUND` after that
- * is the END: the broadcaster's end deletes the row at once (L3, docs/wiki/services/lives.md, "The
- * API contract"), so a viewer polling a second later is told "not found", not `410`. Before the
+ * is the END: the broadcaster's end deletes the row at once (L3, docs/wiki/services/lives.md, "The API"), so a viewer polling a second later is told "not found", not `410`. Before the
  * join it is what it says - absent, invisible or blocked - and the screen is the neutral one.
  */
 export function liveFailureOutcome(

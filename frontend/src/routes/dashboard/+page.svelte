@@ -10,6 +10,8 @@
   import { adminScopeLabels, ensureMayOpenAdmin } from '$lib/admin/access';
   import { adminQueueCounts, loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
   import { isCanaquizAvailable } from '$lib/canaquiz/api';
+  import { timetableTabVisible, watchTimetableTab } from '$lib/timetable/timetableStore.svelte';
+  import { fetchBureauLiveChatReports } from '$lib/moderation/api';
   import { dashboardHubGroups } from '$lib/navigation/dashboardSections';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
@@ -24,8 +26,11 @@
   let isReviewer = $state(false);
   let memberships = $state<Association[]>([]);
   let canaquizAvailable = $state(false);
+  let bureauLiveChatPending = $state(0);
   let probesSettled = $state(false);
   const signOut = createGuardedSignOut('dashboard');
+  // The Calendrier row follows the account's switch; the phone's bar draws no entry for it.
+  watchTimetableTab();
 
   onMount(() => {
     Log.d('dashboard', 'mount: probing memberships, admin tier and reviewer access');
@@ -37,6 +42,9 @@
       ensureMyAssociations().then((list) => (memberships = list)),
       // The server's CanaQuiz switch: a 404 (off, as on production) hides the entry.
       isCanaquizAvailable().then((v) => (canaquizAvailable = v)),
+      // The bureau's reported live chat lines still visible: the server answers [] to a reader who
+      // speaks for no association, so only a holder with a line waiting gets the entry.
+      fetchBureauLiveChatReports().then((list) => (bureauLiveChatPending = list.length)),
       // The SAME predicate `/admin` admits on, so no console is offered that would refuse its reader.
       ensureMayOpenAdmin().then((v) => {
         mayOpenAdmin = v;
@@ -47,7 +55,13 @@
       // A failed probe hides only what it gates (its state keeps its `false` / `[]` default).
       for (const [i, r] of results.entries()) {
         if (r.status === 'rejected') {
-          const probe = ['reviewer access', 'memberships', 'CanaQuiz switch', 'admin tier'][i];
+          const probe = [
+            'reviewer access',
+            'memberships',
+            'CanaQuiz switch',
+            'bureau live reports',
+            'admin tier',
+          ][i];
           console.warn(
             `[dashboard] ${probe} probe failed, the rows it gates stay hidden`,
             r.reason
@@ -66,9 +80,11 @@
         displayName: getSavedDisplayName(),
         mayOpenAdmin,
         adminPending: adminQueueCounts.total,
+        bureauLiveChatPending,
         adminScope: adminScopeLabels(isGlobalAdmin()),
         isReviewer,
         canaquizAvailable,
+        timetableEnabled: timetableTabVisible(),
         memberships,
         probesSettled,
         signingOut: signOut.busy,

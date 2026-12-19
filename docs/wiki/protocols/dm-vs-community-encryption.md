@@ -9,7 +9,7 @@ real community existed, and three of them have since turned out wrong.
 
 Measured on production with read-only `SELECT`s (`default_transaction_read_only = on`) on
 2026-10-21. Counts only, no person and no group id
-([durable-rules](../durable-rules.md#a-measurement-taken-from-production-names-roles-and-counts-never-people---this-repository-is-public)).
+([durable-rules](../durable-rules-contracts-public-repo.md)).
 
 ## The model in one paragraph
 
@@ -159,7 +159,7 @@ and this page carries the reasoning.
    first and its writer is switched on in a later release.** It keeps the
    per-device row as the delivery record and stores the ciphertext once, instead of a log with a
    cursor, so ACK, pull and push are unchanged for every client
-   ([chat-delivery](../services/chat-delivery.md#a-key-group-frame-is-stored-once-migration-034-2026-10-22)).
+   ([chat-delivery](../services/chat-delivery-mls-key-group-frames.md#how-it-works-today)).
 4. **`joined` exists and no community uses it** (16 of 16 are `shared`). The weak forward secrecy
    above is the price of `shared`. Nothing needs building, but no admin can choose `joined` today
    unless it is offered.

@@ -21,6 +21,6 @@
  * this binding, and `media.segmentedWriter.e2e.test.ts` runs the whole path - prepared video,
  * segmented upload, ranged streaming, seek, whole-blob read - with it ON, so the day it is flipped
  * the path has already been exercised. Only VIDEO is segmented even then (`writesSegmented`).
- * The gate is written down in docs/wiki/services/media-service.md ("The writer flip").
+ * The gate is written down in docs/wiki/services/media-segmented-format.md ("The writer switch").
  */
 export const SEGMENTED_MEDIA_WRITER_ENABLED = true;

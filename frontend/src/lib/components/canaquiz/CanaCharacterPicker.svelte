@@ -7,6 +7,7 @@
   import { Log } from '$lib/utils/Log';
   import {
     CHARACTER_SLOTS,
+    characterOptionName,
     DEFAULT_CHARACTER,
     randomCharacter,
     stepCharacter,
@@ -14,6 +15,7 @@
     type CharacterMood,
   } from '$lib/canaquiz/character';
   import { loadMyCharacter, saveMyCharacter } from '$lib/canaquiz/characterApi';
+  import { slotsDrawn } from '$lib/canaquiz/characterArt';
   import CanaCharacter from './CanaCharacter.svelte';
 
   /** Called with the saved spec once the server has stored it on the account. */
@@ -22,6 +24,8 @@
   let character = $state<CanaquizCharacter>({ ...DEFAULT_CHARACTER });
   let mood = $state<CharacterMood>('happy');
   let saving = $state(false);
+  /** A row that would change nothing for the choices made so far is not offered (its value is kept). */
+  const rows = $derived(slotsDrawn(CHARACTER_SLOTS, character));
 
   onMount(async () => {
     Log.d('CANAQUIZ', 'character picker opened');
@@ -66,7 +70,7 @@
   </div>
 
   <ul class="flex w-full flex-col gap-2">
-    {#each CHARACTER_SLOTS as slot (slot.field)}
+    {#each rows as slot (slot.field)}
       <li class="flex items-center justify-between gap-2">
         <Button
           variant="soft"
@@ -77,7 +81,7 @@
         >
         <div class="min-w-0 flex-1 text-center">
           <p class="text-text-muted text-xs">{slot.label()}</p>
-          <p class="truncate font-semibold">{slot.names[character[slot.field]]()}</p>
+          <p class="truncate font-semibold">{characterOptionName(slot, character)}</p>
         </div>
         <Button
           variant="soft"

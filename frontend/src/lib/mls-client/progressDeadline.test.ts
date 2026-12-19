@@ -70,7 +70,7 @@ describe('fetchJsonUnderProgressDeadline', () => {
       const pending = run<number[]>(fetchFn, 1_000);
       await vi.advanceTimersByTimeAsync(20_000);
 
-      await expect(pending).resolves.toEqual({
+      await expect(pending).resolves.toMatchObject({
         ok: true,
         status: 200,
         body: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],

@@ -82,7 +82,7 @@ export interface PushMessageInput {
    * When true, the recipient set this conversation to `mentions`: the device must draw the message
    * ONLY if its decrypted content mentions the recipient. The server cannot decide it - it never
    * sees the plaintext - so the fact travels to where the decision can be made. A non-mention, and a
-   * message the device cannot read, never ALERT (docs/wiki/services/chat-delivery.md, "A
+   * message the device cannot read, never ALERT (docs/wiki/services/chat-delivery-notification-preferences.md, "A
    * conversation's notification level"). Absent or false: the ordinary `all`.
    */
   mentionsOnly?: boolean;

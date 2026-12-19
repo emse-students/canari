@@ -10,6 +10,8 @@ export interface SiblingCallStatus {
   deviceId?: string;
   callId?: string;
   groupId?: string;
+  /** When the sibling's claim was written (ms): a call's identity when it names no id. */
+  since?: number;
 }
 
 let lastWarnedSiblingDevice: string | null = null;
@@ -56,7 +58,7 @@ export async function publishCallPresence(params: {
 
 /**
  * Shows a toast when another device is already in a call.
- * Dedupes by sibling device id until the remote call ends.
+ * Dedupes by the sibling's CALL (device and call identity) until that call ends.
  */
 export async function warnIfSiblingDeviceInCall(deviceId: string): Promise<boolean> {
   Log.d('callPresence', 'checking whether a sibling device is in a call');
@@ -69,7 +71,10 @@ export async function warnIfSiblingDeviceInCall(deviceId: string): Promise<boole
       return false;
     }
 
-    const siblingKey = status.deviceId ?? 'unknown';
+    // THE GUARD IS KEYED ON THE CALL, NOT THE DEVICE: a claim that EXPIRED (a crash, a lost clear) is
+    // never read as inactive here, so a device-only key would swallow the next call of the same device.
+    // The call id names it; a claim without one is named by when it was written. No clock decides.
+    const siblingKey = `${status.deviceId ?? 'unknown'}:${status.callId ?? status.since ?? ''}`;
     if (lastWarnedSiblingDevice === siblingKey) return true;
 
     lastWarnedSiblingDevice = siblingKey;

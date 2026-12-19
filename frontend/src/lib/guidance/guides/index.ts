@@ -11,7 +11,7 @@ import { createFormHint } from './createFormHint';
 import { createPostHint } from './createPostHint';
 import { feedTabsHint } from './feedTabsHint';
 import { reelsHint } from './reelsHint';
-import { whatsNew1111 } from './whatsNew1111';
+import { whatsNew1121 } from './whatsNew1121';
 import { welcomeTour } from './welcomeTour';
 
 /**
@@ -33,8 +33,8 @@ export const GUIDES: readonly GuideDefinition[] = [
   // before the contextual hints (one help per visit, so those wait for the next).
   profilePhotoPrompt,
   profilePhotoReminder,
-  // The version's news: one id (whatsNew1111.ts).
-  whatsNew1111,
+  // The version's news: one id (whatsNew1121.ts).
+  whatsNew1121,
   createPostHint,
   feedTabsHint,
   reelsHint,

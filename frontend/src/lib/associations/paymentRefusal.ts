@@ -35,7 +35,7 @@ const PAYMENT_PROVIDER_REFUSED = 'PAYMENT_PROVIDER_REFUSED';
  * unexplained fragment without the sentence that says who said it. Classified by the typed `code`,
  * never by the message.
  */
-export function providerRefusalMessage(err: unknown): string | null {
+export function providerRefusalMessage(err: unknown, guest = false): string | null {
   if (err instanceof SocialApiError && err.code === PAYMENT_PROVIDER_REFUSED) {
     return m.shop_payment_refused({ reason: err.message });
   }
@@ -58,19 +58,23 @@ export function providerRefusalMessage(err: unknown): string | null {
     return m.delegation_chain_refused();
   }
   if (err instanceof SocialApiError && err.code === PREVIOUS_PAYMENT_OPEN) {
-    return m.form_previous_payment_open();
+    return guest ? m.form_guest_previous_payment_open() : m.form_previous_payment_open();
   }
   if (err instanceof SocialApiError && err.code === PREVIOUS_PAYMENT_UNVERIFIED) {
-    return m.form_previous_payment_unverified();
+    return guest
+      ? m.form_guest_previous_payment_unverified()
+      : m.form_previous_payment_unverified();
   }
   if (err instanceof SocialApiError && err.code === PAYMENT_IN_PROGRESS) {
-    return m.form_payment_resume_in_progress();
+    return guest ? m.form_guest_payment_resume_in_progress() : m.form_payment_resume_in_progress();
   }
   if (err instanceof SocialApiError && err.code === PAYMENT_NOT_RESUMABLE) {
     return m.form_payment_not_resumable();
   }
   if (err instanceof SocialApiError && err.code === PAYMENT_PRICE_CHANGED) {
-    return m.form_payment_resume_price_changed();
+    return guest
+      ? m.form_guest_payment_resume_price_changed()
+      : m.form_payment_resume_price_changed();
   }
   if (err instanceof SocialApiError && err.code === PAYMENT_NOT_SWITCHABLE) {
     return m.form_payment_not_switchable();
@@ -79,10 +83,12 @@ export function providerRefusalMessage(err: unknown): string | null {
     return m.form_cash_not_offered();
   }
   if (err instanceof SocialApiError && err.code === PAYMENT_ISSUE_WITHDRAWN) {
-    return m.form_payment_issue_withdrawn();
+    return guest ? m.form_guest_payment_issue_withdrawn() : m.form_payment_issue_withdrawn();
   }
   if (err instanceof SocialApiError && err.code === CASH_SWITCH_LOST_AFTER_CANCEL) {
-    return m.form_cash_switch_lost_after_cancel();
+    return guest
+      ? m.form_guest_cash_switch_lost_after_cancel()
+      : m.form_cash_switch_lost_after_cancel();
   }
   if (err instanceof SocialApiError && err.code === AMOUNT_OUT_OF_RANGE && err.amountBounds) {
     const { minCents, maxCents } = err.amountBounds;

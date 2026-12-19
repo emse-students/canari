@@ -7,8 +7,7 @@
    * with the live). Outcomes are typed, never read from a message: `409 ALREADY_REPORTED`,
    * `404 LIVE_NOT_FOUND`, anything else keeps the dialog open to try again.
    *
-   * Built against the CONTRACT in docs/wiki/services/lives.md ("A reported chat line is kept until
-   * handled"); the server route is another pull request's, so until it lands a report answers an
+   * Built against the CONTRACT in docs/wiki/services/lives-moderation.md ("A reported chat line"); the server route is another pull request's, so until it lands a report answers an
    * error and the dialog stays open. Lives are dev builds only.
    */
   import ReportReasonDialog from '$lib/components/moderation/ReportReasonDialog.svelte';

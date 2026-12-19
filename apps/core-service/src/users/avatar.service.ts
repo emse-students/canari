@@ -1,6 +1,7 @@
 import { Injectable, HttpException, HttpStatus, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import axios from 'axios';
+import { createHash } from 'node:crypto';
 import { AvatarCache, isCacheableAbsence } from './avatar.cache';
 import { loadDevAvatars, type DevAvatar } from './dev-avatar-override';
 import { AvatarChoiceStore } from './avatar-choice.store';
@@ -89,6 +90,29 @@ const MAX_CACHED_AVATARS = 500;
  * Prevents SSRF and path traversal: only a safe alphanumeric identifier leaves this service.
  */
 export const AVATAR_SUBJECT_ID = /^[a-zA-Z0-9_-]{1,128}$/;
+
+/** The shape of a photo version as MiGallery states it: 16 lowercase hex (`avatarVersionOfAsset`). */
+export const AVATAR_VERSION = /^[0-9a-f]{16}$/;
+
+/**
+ * The version of the photo an upstream `ETag` names: the first 16 hex of a SHA-256 over the validator
+ * (the CROP key MiGallery names its ETag by: asset, face and box) with its weak marker and quotes removed. MiGallery derives the SAME string from the asset id the
+ * ETag is keyed on (`avatarVersionOfEtag` there), so a body served here can be checked against the
+ * version a client asked for. Pinned by the shared vector in `avatar-version.spec.ts`.
+ */
+export function avatarVersionOfEtag(etag: string): string {
+  return createHash('sha256')
+    .update(etag.replace(/^W\//, '').replace(/^"|"$/g, ''))
+    .digest('hex')
+    .slice(0, 16);
+}
+
+/** Who has a photo, and the version each photo is on when the gallery states it. */
+export interface AvatarPresence {
+  readonly present: Set<string>;
+  /** Only ids in `present`; EMPTY from a gallery that predates versions, which is "not stated". */
+  readonly versions: Map<string, string>;
+}
 
 @Injectable()
 export class AvatarService {
@@ -191,11 +215,27 @@ export class AvatarService {
    *   avatar as before. Logged once per call at warn, since the client then pays the refusals again.
    */
   async fetchAvatarPresence(userIds: readonly string[]): Promise<Set<string> | null> {
+    return (await this.fetchAvatarPresenceWithVersions(userIds))?.present ?? null;
+  }
+
+  /**
+   * {@link fetchAvatarPresence} plus the version each photo is on, when the gallery states it (an
+   * older one does not: `versions` is then empty and a client revalidates as before). A dev
+   * account's explicit avatar has no version either. The versions of members who chose "no photo"
+   * leave with them, so a withdrawn photo can never keep a version.
+   */
+  async fetchAvatarPresenceWithVersions(
+    userIds: readonly string[]
+  ): Promise<AvatarPresence | null> {
     const own = userIds.filter((id) => this.devAvatars.has(id));
     const upstream = await this.fetchGalleryPresence(userIds);
     if (upstream === null) return null;
-    const present = own.length === 0 ? upstream : new Set([...upstream, ...own]);
-    return this.withoutChosenNone(userIds, present);
+    const present = own.length === 0 ? upstream.present : new Set([...upstream.present, ...own]);
+    const kept = await this.withoutChosenNone(userIds, present);
+    if (kept === null) return null;
+    const versions = new Map<string, string>();
+    for (const [id, version] of upstream.versions) if (kept.has(id)) versions.set(id, version);
+    return { present: kept, versions };
   }
 
   /**
@@ -225,21 +265,60 @@ export class AvatarService {
    * Drops the cached answer for one member, so the next request asks the gallery again. Called when
    * the member returns from MiGallery's own picker: the 1 h image and the 10 min absence would
    * otherwise hide the change from them. This process only; other viewers wait for the lifetimes in
-   * docs/wiki/services/core-service.md ("The avatar choice").
+   * docs/wiki/services/core-service-avatars.md ("The avatar choice").
    */
   forgetCached(userId: string): void {
     this.logger.log(`[AVATAR_CHOICE] ${userId.slice(0, 8)}: cached avatar dropped`);
     this.cache.forget(userId);
   }
 
+  /**
+   * The versions the gallery stated, held to what a URL part may be: only ids it also listed as having
+   * a photo, only 16 lowercase hex. Anything else is DROPPED and logged once per call, because an
+   * unreadable version must read as "not stated" (the client revalidates) and never reach a URL.
+   */
+  private versionsOf(raw: unknown, present: ReadonlySet<string>): Map<string, string> {
+    const out = new Map<string, string>();
+    if (raw === undefined) return out; // an older gallery: nothing stated, nothing to say
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+      this.logger.warn('Avatar presence versions are not an object - clients will revalidate');
+      return out;
+    }
+    let dropped = 0;
+    for (const [id, version] of Object.entries(raw)) {
+      if (present.has(id) && typeof version === 'string' && AVATAR_VERSION.test(version)) {
+        out.set(id, version);
+      } else dropped++;
+    }
+    if (dropped > 0) {
+      this.logger.warn(
+        `Avatar presence: ${dropped} unusable version(s) dropped - those faces revalidate`
+      );
+    }
+    return out;
+  }
+
+  /**
+   * Drops the held copy of one member because a client asked for a version it does not match: the
+   * copy is older than the photo the presence answer named. This process only; logged, since a held
+   * copy found stale is the evidence the hour-long image lifetime is doing work.
+   */
+  forgetStale(userId: string): void {
+    this.logger.log(
+      `[AVATAR_VERSION] ${userId.slice(0, 8)}: held copy does not match the asked version, dropped`
+    );
+    this.cache.forget(userId);
+  }
+
   /** The gallery's half of {@link fetchAvatarPresence}. */
-  private async fetchGalleryPresence(userIds: readonly string[]): Promise<Set<string> | null> {
-    if (!this.avatarApiKey) return new Set();
-    if (userIds.length === 0) return new Set();
+  private async fetchGalleryPresence(userIds: readonly string[]): Promise<AvatarPresence | null> {
+    const nobody = { present: new Set<string>(), versions: new Map<string, string>() };
+    if (!this.avatarApiKey) return nobody;
+    if (userIds.length === 0) return nobody;
     const admission = this.health.admit();
     if (admission === 'skip') return null;
     try {
-      const response = await axios.get<{ withPhoto?: unknown }>(
+      const response = await axios.get<{ withPhoto?: unknown; versions?: unknown }>(
         `${this.avatarApiUrl}/api/users/avatar-presence`,
         {
           headers: { 'x-api-key': this.avatarApiKey },
@@ -256,7 +335,8 @@ export class AvatarService {
         );
         return null;
       }
-      return new Set(withPhoto.filter((id): id is string => typeof id === 'string'));
+      const present = new Set(withPhoto.filter((id): id is string => typeof id === 'string'));
+      return { present, versions: this.versionsOf(response.data?.versions, present) };
     } catch (error) {
       const status = axios.isAxiosError(error) ? error.response?.status : undefined;
       const detail = axios.isAxiosError(error)
@@ -282,6 +362,21 @@ export class AvatarService {
   }
 
   /**
+   * The answer owed to a member who chose "Aucune photo", or `null` when they did not (and when no
+   * choice store is wired). FAILS CLOSED: an unreadable choice is `unavailable`, not an answer about the
+   * avatar, because a 502 is retried at once where a photo would silently override a member's "no photo".
+   */
+  private async chosenNoneOutcome(userId: string): Promise<AvatarOutcome | null> {
+    if (!this.choices) return null;
+    try {
+      return (await this.choices.noneAmong([userId])).has(userId) ? { kind: 'absent' } : null;
+    } catch (error) {
+      this.logger.warn(`Avatar choice unreadable for ${userId.slice(0, 8)}: ${String(error)}`);
+      return { kind: 'unavailable' };
+    }
+  }
+
+  /**
    * Fetch one user's avatar from MiGallery.
    *
    * NEVER THROWS FOR AN UPSTREAM CONDITION. An avatar is an optional decoration: whatever happens
@@ -297,8 +392,15 @@ export class AvatarService {
       throw new HttpException('Invalid user ID', HttpStatus.BAD_REQUEST);
     }
 
+    // A DEV ACCOUNT'S EXPLICIT FACE YIELDS TO THE MEMBER'S "AUCUNE PHOTO" (bench fixture, 2026-12-19):
+    // choosing none in the app clears it and choosing the gallery's own photo back restores it, so the
+    // "no photo" paths can be read on dev without MiGallery. Presence already worked this way.
     const dev = this.devAvatars.get(userId);
-    if (dev) return { kind: 'image', body: dev.body, contentType: dev.contentType, etag: dev.etag };
+    if (dev) {
+      const refused = this.choices ? await this.chosenNoneOutcome(userId) : null;
+      if (refused) return refused;
+      return { kind: 'image', body: dev.body, contentType: dev.contentType, etag: dev.etag };
+    }
 
     // NOT `unavailable`: see the type's docblock. This cannot change while the process lives, so
     // answering "try again" to every render is a storm with no exit.
@@ -306,17 +408,11 @@ export class AvatarService {
 
     // "AUCUNE PHOTO" COMES BEFORE ANY CACHE AND ANY ASK: the member's word, one primary-key read. A
     // member who chose nothing has no row and is served as ever (the gallery's own choice or pick).
+    // Guarded here so a build with no choice store adds no await to this path (the outage specs
+    // count microtasks).
     if (this.choices) {
-      let none = false;
-      try {
-        none = (await this.choices.noneAmong([userId])).has(userId);
-      } catch (error) {
-        // Not an answer about the avatar: a 502 is retried at once, where the gallery's photo would
-        // silently override a member's "no photo".
-        this.logger.warn(`Avatar choice unreadable for ${userId.slice(0, 8)}: ${String(error)}`);
-        return { kind: 'unavailable' };
-      }
-      if (none) return { kind: 'absent' };
+      const refused = await this.chosenNoneOutcome(userId);
+      if (refused) return refused;
     }
 
     const cached = this.cache.lookup(userId);

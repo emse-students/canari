@@ -1244,7 +1244,7 @@ the rule. Now **one pure function** decides: `frontend/src/lib/forms/formOptionR
 | anonymous + "Autoriser la modification de la réponse" | refused | `FORM_ANONYMOUS_ANSWER_EDIT` | an anonymous answer names nobody who could reopen it ([changing an answer](#a-respondent-changes-their-own-answer-owner-2026-11-13)) |
 | public + restricted audience, or a question shown by promo, formation or cotisation | refused | `FORM_PUBLIC_AUDIENCE` | a guest has no profile to check |
 | public + cotisation grant | refused | `FORM_PUBLIC_COTISATION_GRANT` | a guest has no account |
-| public + file question | refused | `FORM_PUBLIC_FILE` | a guest has no account to upload with |
+| public + file question | allowed | - | a guest's file, claimed by a secret ([below](#a-guests-file-on-a-public-form-2026-12-17)) |
 | public + payment | allowed | - | WP-P1: a guest pays with the e-mail it types |
 | public + grid on promo, formation or cotisation | allowed | - | the guest pays the "everyone else" tier |
 | public + grid whose every guest cell is unavailable | refused | `FORM_PUBLIC_GUEST_TIER_UNAVAILABLE` | no guest could answer: a public form in name only |
@@ -1902,15 +1902,15 @@ server must be able to hand it to them. That one fact decides the whole design.
 |---|---|---|
 | Pick | `FormQuestion.svelte` | PDF, JPEG, PNG or WebP, 8 MiB at most - the per-request budget under the host WAF ([host-waf-body-limit](../../infrastructure/host-waf-body-limit.md)) (`fileQuestion.ts`); checked before upload to say it in the reader's language. A file with an EMPTY `type` (some Android pickers) is judged by its EXTENSION (`pickedFileType`), and `accept` lists the extensions too; **HEIC is refused with its own sentence**, not converted - only Apple's engine decodes it, so a conversion would work on one phone in two |
 | Upload | `POST /api/forms/:id/files` (social-service, `FormFilesService.upload`) | the member must be ELIGIBLE to answer (`assertMayUploadAnswerFile`: the form's `submitCondition`, the same audience check as submit); the TYPE is read from the bytes, never from the name or the claimed type; the form must exist, be open, NOT public, and the item must be a file question (an `itemId` over 64 characters is a 400); at most 10 unsent uploads per member per form (429), counted again under a `pg_advisory_xact_lock` on (form, uploader) in the transaction that inserts the row, so twelve parallel uploads keep exactly ten - a loser's blob is taken back. Sent through `fetchUpload` (XHR): the card shows the percentage and offers a cancel, and the page REFUSES to send the answer while any file is still travelling (`form_file_wait_upload`) - an optional file question would otherwise go out empty |
-| Store | `POST /media/internal/form-file` (media-service, secret-gated) | retention class `form-file`, the uploader as owner, **no contentType recorded**, an image's EXIF/GPS removed by re-encoding (a PDF is untouched). The STORED size never exceeds 8 MiB - a re-encode can grow a low-quality photo, so the quality steps down - and the manager's download is bounded by that same 8 MiB. An image that does not decode, declares over 40 Mpx, or cannot fit is a 400 "send it as a PDF" - see [media-service](../../services/media-service.md#the-form-file-class-plaintext-read-by-the-server-only-2026-10-15). The member's own bearer token is forwarded so media-service dates the upload; its `410 OWNER_ERASED` reaches the question as a final "account deleted" refusal ([erased owner](../../services/media-service.md#an-erased-owner-registers-nothing-2026-11-24)) |
+| Store | `POST /media/internal/form-file` (media-service, secret-gated) | retention class `form-file`, the uploader as owner, **no contentType recorded**, an image's EXIF/GPS removed by re-encoding (a PDF is untouched). The STORED size never exceeds 8 MiB - a re-encode can grow a low-quality photo, so the quality steps down - and the manager's download is bounded by that same 8 MiB. An image that does not decode, declares over 40 Mpx, or cannot fit is a 400 "send it as a PDF" - see [media-service](../../services/media-retention.md#the-form-file-class). The member's own bearer token is forwarded so media-service dates the upload; its `410 OWNER_ERASED` reaches the question as a final "account deleted" refusal ([erased owner](../../services/media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24)) |
 | Submit | `FormsService.submit` -> `FormFilesService.attach` | the answer is the file's id; one `UPDATE ... RETURNING` inside the submission's transaction claims the `form_files` row, matching id, form, question, UPLOADER, not purged, and either unsent within one day or already this submission's. No row = the whole submission is refused. `attachedAt = GREATEST(NOW(), submission.createdAt)`: a pending submission reused later keeps its old `createdAt`, and the retention must count from the claim. A transaction whose `NOW()` was read just before the one-day edge may claim a file the purge is deleting at that instant - benign: the manager's first download reads "Fichier supprimé" and marks the row purged |
 | Read | `GET /api/forms/:id/files/:fileId` | `assertFormManager` FIRST, then the bytes from `GET /media/internal/form-file/:id` with their own Content-Type, `Content-Disposition: attachment` (ASCII + RFC 5987 name), `nosniff`, `no-store`. Never through `GET /media/:id`, the push proxy's `GET /media/internal/:id` (no per-object ACL - both refuse the class) nor `/media/public` |
 | Purge | `FormFileRetentionScheduler`, hourly at :37 | see below |
 
 **Refused at save**, with the sentence on the save bar (the shared option rule,
-`FORM_PUBLIC_FILE` and `FORM_ANONYMOUS_FILE`, on both sides):
+`FORM_ANONYMOUS_FILE`, on both sides; `FORM_PUBLIC_FILE` was dropped on 2026-12-17 when a guest
+file was built, [below](#a-guests-file-on-a-public-form-2026-12-17)):
 
-- **a public form** (D40): a guest has no account to upload with;
 - **an anonymous form**: the `form_files` row and the blob's owner name the uploader, which would
   re-join an anonymous answer to its author (confirmed by the user 2026-10-15; "a file without an
   account" is a future work package);
@@ -1960,6 +1960,32 @@ id sits in an answer. One log per deleted file and per failure (`[FORM_FILE_GC]`
 **For reuse (bookings):** `purgeExpiredFiles` in `apps/social-service/src/forms/file-retention-purge.ts`
 takes each candidate's START date as data (`{ fileId, ownerId, start, retentionDays }`), so a caller
 whose clock starts somewhere else - a booking slot's end - passes that instead of `attachedAt`.
+
+## A guest's file on a public form (2026-12-17)
+
+Built from [the abuse design](../../decisions/2026-12-17/a-guests-file-on-a-public-form-the-abuse-design.md),
+accepted by the owner the same day. A public form may now ask for a file. A guest has no account, so the
+member rules (an uploader, ten unsent files) cannot bound it; four things do.
+
+| Piece | What holds |
+|---|---|
+| Route | `POST /api/public/forms/:id/files` (`PublicFormsController.uploadFile`), `ClientIpThrottlerGuard`, **6 a minute** per address (the answer's 30 is far too high for a 5 MB body). The form must be public, open, NOT anonymous (a file names its sender), and the item a file question; a form that is not public is a 404, as `getPublic`. The page is the member's own `FormQuestion` with another `uploadFile` and a 5 MB cap (`uploadPublicFormFile`, `xhrUpload`: no session) |
+| Bytes | 5 MB at most (`GUEST_FILE_MAX_BYTES`; the member's path stays 8 MiB). The type is read from the bytes (PDF, JPEG, PNG, WebP; HEIC refused), never the name; media-service re-encodes an image, so a polyglot is stored as the encoder's output or refused `422` (`media.service.form-file.spec.ts`). The blob is stored under the synthetic owner `guest-form:<formId>` (`guestFileOwnerId`): media-service deletes a `form-file` object only on the owner it was stored under, and a guest has no account id to name |
+| Claim | the upload answers `{ fileId, claim, fileName, sizeBytes, contentType }`; `claim` is 128 random bits, shown ONCE, and only its SHA-256 is stored (`form_files."claimHash"`). The submit names `fileClaims: [{ fileId, claim }]` (a bounded list of at most 20, declared on `GuestSubmitFormDto`: a map would be an object with no declared size, which the request-body budget refuses) and `attachGuest` adds `"uploaderId" IS NULL AND "claimHash" = sha256(claim)` to the member rule's one `UPDATE`: a file id alone, another guest's, or a member's file attaches nothing. A claim of any other shape is the same refusal, never a 500. The claim lives in the page's memory only, like the guest's receipt, and is never logged |
+| Limits | counted from the `form_files` rows of **guests' files not yet purged, SENT OR NOT**, under ONE advisory lock for every guest upload, so twelve parallel uploads cannot overshoot any of them (`assertGuestRoom`): 3 UNSENT per address and form and 30 STORED (429 `GUEST_FILE_LIMIT`; the address is the keyed `guestVisitorKey`, kept while the file is stored and cleared by the purge), 200 files and 400 MB stored per form (429 `GUEST_FILE_FORM_QUOTA`), 2 GB stored overall (503 `GUEST_FILE_GLOBAL_QUOTA`, logged at ERROR with the totals and no address or form). **A sent file counts until its retention purge**: a file leaves the unsent state at submit and lives `fileRetentionDays` more, so counting unsent rows only let one address upload three, submit and repeat for tens of gigabytes a day (review of #5025). The first check runs BEFORE the bytes are stored, so a refused flood stores no blob; the locked re-check is the gate. The numbers are constants in `guest-file-limits.ts`, pinned by its spec (the 30 is the reviewer's, not the owner's). No clock decides: a row counts until the purge takes its blob. **An address shared by many people** (a school network at an event) shares its places: one address can keep 30 stored files per form, and those places free up as the files are purged (the answer's retention, at most 30 days) |
+| Purge | the member path's unsent pass, unchanged: a guest's unsent file is deleted (blob under its synthetic owner, then the row) after the one-day window, which IS the owner's 24 h; its answer file keeps the form's `fileRetentionDays` like a member's. The two purge queries name the owner as `COALESCE("uploaderId", 'guest-form:' \|\| "formId")` (`formFileOwnerSql`) |
+| Schema | migration 223: `form_files."uploaderId"` nullable, `claimHash` and `guestVisitorKey` columns, CHECK `form_files_one_identity` (a member has an uploader and neither guest column, a guest has a claim hash and no uploader), a partial index of the guest rows not yet purged. Additive: migrate first, deploy second |
+| Manager | the download is the member's (`attachment`, `nosniff`); the responses panel adds one line under a guest's file, `form_responses_guest_file_note` (*"Fichier envoyé par un invité, non analysé."*): Canari never opens it, the manager's own reader does |
+| Erasure | no account's erasure reaches a guest row: the map's statement is `WHERE "uploaderId" = $1` and a guest's is NULL (asserted against the real statement). `claimHash` and `guestVisitorKey` hold no account id (classified `NO_ACCOUNT` in `account-erasure.ts`); the key, a keyed per-form hash of an address, lives as long as its file is stored (at most `fileRetentionDays`, 30) and is cleared by the purge |
+
+**What it does not promise.** A guest replacing or removing a file keeps the old one counted against the
+three until the purge (a day): the card removes the id, not the blob, as for a member. A room of guests
+behind one address shares the three. A determined person can fill one form's 400 MB for a day; it costs
+that form one day and no other form or the platform.
+
+**Mind the order in `submit`.** A guest's FREE answer returns early, so the file attach is one function
+(`attachAnswerFiles`) called on that path and at the end of the others: a free guest answer with a file
+is the commonest case, and the first draft of this skipped it (`forms.service.file.spec.ts` asserts it).
 
 ## A question's image (2026-11-06)
 
@@ -2028,7 +2054,7 @@ PUBLIC asset a guest on `/f/:id` can read, re-encoded to WebP with EXIF dropped,
 2 MiB, cited through `form_item_images`, released when no form or revision cites it and swept by the
 hourly reconciliation - all of it keyed on `items[].imageUrl` whatever the item's type
 ([a question's image](#a-questions-image-2026-11-06)). Only a form MANAGER uploads one, so the
-guest-upload abuse design ([backlog](../../backlog.d/forms-payments-and-shop.md#a-file-question-on-a-public-form-needs-an-abuse-design-first-asked-by-the-user-2026-10-15-re-read-2026-11-11))
+guest-upload abuse design ([a guest's file](#a-guests-file-on-a-public-form-2026-12-17))
 does not apply; no E2E path is involved, a public form being unencrypted.
 
 **What makes a block not a question - one module per side** (`apps/social-service/src/forms/form-blocks.ts`,
@@ -3428,7 +3454,7 @@ A row that `markPaid` settles `paid_over_capacity` owes a refund nobody was told
 - **What: the form's title, nothing else** - no payer, no amount (a lock screen is read by whoever holds the phone). One bell row per recipient, type `form_paid_over_capacity`, `postId` = the form, actor `system` / `Canari`; one push per recipient, `contentKey` `form_paid_over_capacity` with the title as its only argument, filed under the EXISTING `forms` category (`push-category.ts`: a new category id is a switch older clients cannot draw), no icon. `FormOrganiserAlertService` (`apps/social-service/src/forms/organiser-alert.service.ts`) owns the who and the what; the claim is `FormsService.alertOrganisersOnce`.
 - **Where a tap lands: that form's responses.** They are an accordion on `/forms`, not a page, so the server writes the explicit deep link `fr.emse.canari://form-responses/<formId>` (`FORM_RESPONSES_TARGET` in `push-target.ts`, checked BEFORE the plain `form/<id>` that opens the page answering the form), `appRouteForDeepLink` and `notificationHref` both answer `/forms?responses=<formId>` (`frontend/src/lib/forms/responsesLink.ts`), and the list opens that accordion once it has loaded and scrolls to it. A form the list does not hold is said by `Log.i('forms.responsesLink', ...)` (so it reaches the in-app log a device reading sees) and nothing opens.
 - **A push only fails a push.** The bell rows are what the claim covers; the pushes are LAUNCHED WITHOUT BEING AWAITED once the rows are written (bounded, best-effort), so a failed one is logged per recipient (`[FORM-ALERT] push failed`), the bell row stays, and the claim is not released - re-sending the whole notice to retry one push would tell the others twice.
-- **THE SWITCH: `FORM_ORGANISER_ALERT_ENABLED = true` since 2026-11-20 (the `1.7.0` floor on both estates, owner decision of 2026-11-18; #2228 shipped in `v1.4.0`); the constant stays as the kill switch, and its phone reading is owed on the next alpha ([reading](../../device-verification.md#the-readings-of-2026-11-23-180-alpha4-mi-9t-the-live-sheets-camera-sentence-the-switch-the-bell-the-mute-the-group-creation-log)). What follows is the rule it was held under.** A client older than #1911 draws an unknown notification type as a COMMENT linking to `/posts/<formId>`, so a new type ships only once the floor covers that fix ([legacy-compatibility](../../legacy-compatibility.md#no-date-yet---a-notification-type-the-client-does-not-know-from-any-new-server-type)). #1911's first stable is `v1.2.9`; the floor reads `1.2.7` since 2026-10-17. **The switch stays ONE one-line constant (user, 2026-10-22).** **The exact precondition to set it to `true`:** `minClientVersion` at or above the version that CARRIES #2228 (its first stable, not merely `1.2.9`), on BOTH estates (production and dev each hold their own row in `/admin/platform`), once BOTH Play AND the App Store serve that version. **The flip is a follow-up pull request** that changes the constant AND the spec pinning it (`organiser-alert.service.spec.ts`, "ships switched off"), and nothing else; someone else runs it. While it is off, a row settled over capacity is NOT claimed (`organiserNotifiedAt` stays NULL) and a debug line says so; the WARN of `markPaid` is unchanged. **Why `1.2.9` is not enough:** a build between `1.2.9` and the release carrying #2228 would show the bell row as the neutral "cannot show" row of #1911, and on Android drop the tap's link (the host `form-responses` is declared in `tauri.conf.json` and the manifest only from #2228 on), so the app would open where it was. The precondition above is what removes both.
+- **THE SWITCH: `FORM_ORGANISER_ALERT_ENABLED = true` since 2026-11-20 (the `1.7.0` floor on both estates, owner decision of 2026-11-18; #2228 shipped in `v1.4.0`); the constant stays as the kill switch, and its phone reading is owed on the next alpha ([reading](../../device-verification.md)). What follows is the rule it was held under.** A client older than #1911 draws an unknown notification type as a COMMENT linking to `/posts/<formId>`, so a new type ships only once the floor covers that fix ([legacy-compatibility](../../legacy-compatibility.md#no-date-yet---a-notification-type-the-client-does-not-know-from-any-new-server-type)). #1911's first stable is `v1.2.9`; the floor reads `1.2.7` since 2026-10-17. **The switch stays ONE one-line constant (user, 2026-10-22).** **The exact precondition to set it to `true`:** `minClientVersion` at or above the version that CARRIES #2228 (its first stable, not merely `1.2.9`), on BOTH estates (production and dev each hold their own row in `/admin/platform`), once BOTH Play AND the App Store serve that version. **The flip is a follow-up pull request** that changes the constant AND the spec pinning it (`organiser-alert.service.spec.ts`, "ships switched off"), and nothing else; someone else runs it. While it is off, a row settled over capacity is NOT claimed (`organiserNotifiedAt` stays NULL) and a debug line says so; the WARN of `markPaid` is unchanged. **Why `1.2.9` is not enough:** a build between `1.2.9` and the release carrying #2228 would show the bell row as the neutral "cannot show" row of #1911, and on Android drop the tap's link (the host `form-responses` is declared in `tauri.conf.json` and the manifest only from #2228 on), so the app would open where it was. The precondition above is what removes both.
 - **Tests and controls.** `forms.service.seat-hold.spec.ts` (the claim around a stubbed service: off, once, replays sequential and concurrent, a failed write released then retried, a seated payment never told), `organiser-alert.service.spec.ts` (recipients, the row, the push payload, a failed write throws, a failed push logged), `organiser-alert.integration.spec.ts` against real Postgres (migration 102 applied to a `synchronize`d table and re-run, the real `markPaid`, `listFlagHolders` and `post_notifications`, every case above). Each guard was removed and the tests failed, then restored byte for byte: the switch check (2 fail), the claim (8), the release (2), the over-capacity condition (2), the `MANAGE_FORMS` holders (6), the responses deep link (1), the switch flipped on (1). On the client: the bell href, the deep-link host, the row sentence and the list's link handling each fail their test when removed.
 
 Tests: `forms.service.seat-hold.spec.ts` runs the service on an in-memory store that evaluates its own `where` clauses and refuses any transaction that is not READ COMMITTED (the boundary one second either side of the hold, two simultaneous submits on the last seat, the reuse restarting the hold on a full form, the job twice, a late payment with and without room, two simultaneous late payments on the last seat with a real per-form mutex, replays, a failed grant retried, one payment confirmed under both ids in both orders, a cancel against a paid row, a cancel naming another request (not even read at Lydia), a verified cancel whose request Lydia reads open, unmeasured, paid or not at all (the seat kept, or the payment recorded) and one whose request a retry replaced during the read, the request lifetime (1680 s), the old request settled before the new one with the row still naming it, an old request found PAID stopping the retry, a failed cancel / open state / failed state read / request being issued each refused with `PREVIOUS_PAYMENT_OPEN`, the old request's cancel callback landing DURING the retry and taken back, the submitter's cancel settling the request, a confirmation naming another request accused at ERROR, a late payment on a one-answer form whose payer already has a seat or a payment, the payer's return (`confirmPayment`) recording a payment no callback confirmed, then a late callback as a silent replay, and leaving an open/unknown/unreadable request pending, and the bodies core-service posts entering through `InternalFormsController`: webhook confirm and the payer return's uuid in both orders and at once, a cancel or expire callback after the payment, one between the two confirmations, a payment after its own expiry - one transition, one grant, one purchase each). Controls (each makes it fail): the lock removed from `markPaid`; REPEATABLE READ put back in `submit`; the cancel comparison removed; error 2 read as cancelled without the state read; a failed settle carried past; the one-answer check removed; the foreign-id accusation removed; the take-back of a self-caused cancel removed. The core half is in `lydia-payment-provider.spec.ts` (`expire_time`, `request_id`, `request/cancel` and its error 2, `request/state` and its codes) and `payment.controller.spec.ts` (`request-state` takes the uuid as Lydia issues it, 32 hex digits; it fails on the old dashed pattern). **Real Postgres is NOT in CI**: the Postgres 18 runs quoted on this page (concurrency, migration 084 twice, the hold restart surviving the id write, the real core controllers wired to the real internal route) were throwaway scripts on the pull request, not committed tests - the committed proof is the in-memory store above. `paymentStatus.test.ts` and `paymentReturn.test.ts` (with `paymentCancelView`) on the client.
@@ -4510,6 +4536,122 @@ cut by whole characters.
 non-editor and a global admin; the unpublished revision as source; no submission touched; image copied and cited; an image failure
 creates nothing, a gone image names its question; the copies released when the create is refused or lost a race to its key; a repeated key answers the copy), `form-duplicate.spec.ts` (id remapping at depth, a grid
 left alone, a label never rewritten, no old id left in a rich fixture, the exact columns read, the create's input), `form-item-images.fetch.spec.ts` (the bound, the typed unavailable image), `forms/duplicate.test.ts` and the "duplicate" block of
-`FormsManagerList.svelte.test.ts` (the action, one copy for two taps, the refusal branch). The reading on dev PASSED on `1.8.5-alpha.3` (2026-12-02, [sitting](../../device-verification.md#the-web-and-dev-readings-of-2026-12-02-185-alpha3-seats-on-dev-and-read-only-production)).
+`FormsManagerList.svelte.test.ts` (the action, one copy for two taps, the refusal branch). The reading on dev PASSED on `1.8.5-alpha.3` (2026-12-02, [sitting](../../device-verification.md)).
 
 **The fill page's Back arrow returns to where it was opened (2026-12-13).** In the native shell `openFormView(href, from)` and the editor's "Voir le formulaire" navigate in place with the opening page as `?redirect=` (`formViewHrefFrom`), which `leaveForm` in `routes/forms/[id]/+page.svelte` already honoured; without it Back landed on the feed. Test: `openFormView.test.ts`.
+
+## A quota per option (G-QUOTA, 2026-12-17)
+
+"Navette : 50 places", "menu vegetarien : 30". A CHOICE question's option may carry `quota`, a whole number from 1
+to 100000 (absent: no limit). It is a second ceiling beside `maxSubmissions`, counted by the SAME writers under the
+SAME lock (`lockFormSeats`), so two people cannot take the last place of an option any more than the last seat of
+the form. The rule is `apps/social-service/src/forms/option-quota.ts`; the client reads it through
+`frontend/src/lib/forms/optionQuota.ts` and never counts.
+
+- **Stored in `forms.items` (jsonb): no migration.** `FormOptionDto.quota` (`@IsInt @Min(1) @Max`); the save
+  (`normaliseOptionQuotas`, beside `normaliseChoiceNotes`) drops it, with a warn line, from a non-choice question,
+  an "Autre" option, an option with no id or a value out of range: the editor cannot draw those, so it is a
+  correction and not a refusal.
+- **Which answers hold a place of an option** (`QUOTA_COUNTED_SQL`): the rows that hold a seat (`seatHoldingWhere`:
+  paid, free, cash waiting, an online payment within its hold, a promoted one within its hold) AND the rows on the
+  waiting list (they are promised a seat, so a pick of a limited option is theirs) - EXCEPT a waiting answer whose
+  person also has a `paid_over_capacity` answer on the form (below), which holds no phantom place. A `paid_over_capacity`,
+  cancelled, expired or refunded row frees its pick. The hold's own clock (`PENDING_HOLD_CUTOFF_SQL`) is read in the
+  statement, so a lapsed hold frees its place with no job. Single choices and multiple choices are both counted
+  (`jsonb_array_elements_text`, one pick per element).
+- **Three writers, one count.** `submit` (after the form's own capacity check, the row a retry reuses excluded by
+  id, so a person never counts against themselves), `editAnswer` (only a pick the row did NOT already hold takes a
+  place: lowering a quota below the picks that exist never locks anybody out of correcting another question) and
+  `markPaid` (a late payment whose option was filled meanwhile lands `paid_over_capacity`, ERROR line "refund
+  owed", the outcome of a full form). A refusal is `400 OPTION_FULL` naming the question (`itemId`); **a full
+  option refuses, it never joins the waiting list** (the list queues for seats of the FORM; an option has no queue).
+- **ONE DOOR for a row that re-enters the count** (review of #5002). A row that holds no place (expired, cancelled,
+  over capacity, a lapsed hold) counts again the moment a write makes it `pending`, `pending_cash`, `paid`, `free`
+  or `payment_due`. Every such write asks `option-quota.ts` first, UNDER `lockFormSeats`, with the row itself left
+  out of the count: `optionsOverbookedByRow` (answers the options that would be overbooked) and its refusing twin
+  `assertRowReenters` (`OPTION_FULL`). Every transition from a NOT counted status to a counted one, and who checks:
+
+  | Transition | Writer | Checked by |
+  | --- | --- | --- |
+  | (none) -> `pending` / `free` / `pending_cash` / `payment_due` | `submit` (a new row, or the reused pending one, itself excluded) | `assertOptionPlaces` |
+  | counted -> counted, a changed pick | `editAnswer` | `assertOptionPlaces`, only for a pick not already held |
+  | `expired` / `cancelled` / lapsed `pending` or `payment_due` -> `pending` | `resumePayment` | `assertRowReenters`, before the settle at Lydia AND under the lock, capped form or not |
+  | `expired` / `cancelled` / lapsed -> `pending_cash` | `switchToCash` | `assertRowReenters`, before the cancel at Lydia AND under the lock (`finishCashSwitch`), capped form or not |
+  | `expired` / `cancelled` / lapsed -> `paid` | `markPaid`, so the Lydia callback, the return page, the reconciliation sweep and the late-payment path | `optionsOverbookedByRow` in the `!holdsSeat` branch: lands `paid_over_capacity` |
+  | `paid_over_capacity` -> `paid` (its waiting twin deleted) | `planPromotion`, the choke point of the automatic AND the manual promotion | `optionsOverbookedByRow`, the waiting twin excluded too: a filled option leaves it over capacity (WARN, refund owed) and the waiting twin STAYS waiting (see below) |
+  | `pending` -> `payment_due` (restore, a resume of a promoted answer that could not issue its request) | `releaseUnissuedRow` / `moveLockedSubmission` | nothing: the row counted while `pending`, and comes back with its hold counted from the PROMOTION, so a lapsed one is simply no longer counted - it never re-enters |
+  | a pick moved OFF a limited option (frees a place) | `editAnswer` | promotes the waiting list in the SAME transaction (`promoteFromWaitlist`, trigger `answer-edit`), told after the commit, like every freeing that writes a row |
+  | `waiting` -> `free` / `pending_cash` / `payment_due` | the promotion | nothing: `waiting` already counts (QUOTA_COUNTED_SQL) |
+  | `pending_cash` -> `paid`, `pending` -> `payment_due`, any counted -> `cancelled` / `expired` / `refunded` | manager actions, the expiry job, refunds, account erasure | nothing: counted to counted, or only a release |
+
+  There is no manager "mark paid" and no "refund undone" write. A new writer of `paymentStatus` that moves a row
+  INTO the counted statuses calls the door, or the quota is oversold. **Judgement calls**: `waiting` rows count
+  toward a quota (they are promised a seat); and a `paid_over_capacity` answer whose option filled stays over
+  capacity when its turn comes (a refund stays owed) instead of overbooking. **Its waiting twin then STAYS
+  waiting** (`planPromotion` answers null): promoting it to `payment_due` would ask the person to pay twice, and
+  `resumePayment` would refuse it as an answer already given while its seat sat held for nothing. It keeps its rank,
+  but it holds NO place of any option while its twin is over capacity (`QUOTA_COUNTED_SQL`): it only converts when a
+  place exists, and `planPromotion` asks the one door for the twin's picks (the waiting row and the twin left out)
+  before it converts, so the conversion cannot overbook. The same check guards a plain waiting answer: one whose own
+  option filled meanwhile (a quota lowered, a refunded twin whose pick counts again) stays waiting too. The
+  automatic promotion passes to the NEXT in line (the list is read again past the answers that stayed, so the head
+  never blocks it); the promotion by hand answers 409, in two words: `WAITLIST_PAID_TWIN_FULL` (the person already paid, a refund is owed) or `WAITLIST_OPTION_FULL` (no place is left on its option, nothing was paid) - `planPromotion` returns which (`PromotionStay`), the client words each (`form_refusal_waitlist_paid_twin_full`, `form_refusal_waitlist_option_full`) and moves nothing; nobody is told, since the notice follows a promotion. **The state is accused ONCE, where
+  it is entered**: `markPaid` logs the refund owed at ERROR when the payment lands over capacity; each promotion
+  pass only logs at debug that the answer stays. **The manager's list says it**: `getSubmissions` marks such an
+  answer `paidTwinOverCapacity` and the status pill reads "En attente · a deja paye, remboursement du".
+  It leaves the list when the refund is made (the twin becomes `refunded`, the waiting answer counts again) or
+  when a place exists and a later promotion converts it.
+  **The pre-settle checks** of `resumePayment` and `switchToCash` skip a row that holds its own seat (a quota lowered
+  by a manager after the pick was taken never locks that person out of paying). **The settle speaks first**: a `FORM_FULL` or
+  `OPTION_FULL` raised before the settle of a row that names a request first READS that request (read-only,
+  `paidBeforeFullRefusal`): read paid, it is recorded like a callback (`markPaid`, over capacity when nothing is
+  left: a refund is owed) and the payer is answered `alreadyPaid`; read open, declined or cancelled, the refusal
+  stands; a read that fails NOW or answers `unknown` is `PREVIOUS_PAYMENT_OPEN`, as the settle itself answers an unknown
+  state; a request that can NEVER be read (no `request_uuid`, written before migration 084, or no recorded Business)
+  is `PREVIOUS_PAYMENT_UNVERIFIED` (accused at WARN: no promise of a wait, the payer is sent to the organisers, as for
+  any earlier request that stays unverifiable) - never "no place left" over money that may have left the account. **The hold is judged again under the
+  lock** (`resumePayment`, database clock): one that lapsed during the call to Lydia asks for the form's capacity
+  AND the option's places again, so it cannot re-enter over a full quota (the old "decided once" rule, which
+  let it, is gone; a refusal then comes after the request was cancelled, nothing charged, the answer retryable). The person and the managers are told
+  of a `paid_over_capacity` by the same channels whatever its cause (return page, responses list, organiser bell,
+  guest receipt), and since #5002 those texts name "the form or an option" instead of "the form".
+- **Not on an anonymous form**: its answers wait in `form_answer_held` for their batch, outside the rows counted.
+  One more pair of the shared option rule, `FORM_ANONYMOUS_OPTION_QUOTA` (`anonymous` with `hasOptionQuota`), both
+  copies byte for byte, so the editor shuts the switch and the save bar says why, in either order of clicks.
+- **The page is told which options are full**: `fullOptions: [{ itemId, optionId }]` on `check` (`hasSubmission`) and
+  on the public read (`getPublic`, on the allowlist). `FormQuestion` greys a full option, badges it "Complet" and
+  suffixes it in a drop-down; the member page keeps open a full option the person already holds while changing their
+  answer (`isOptionShutFor`). A refusal `OPTION_FULL` re-reads the list (the option filled while they typed) and says
+  "Cette option est complete" (`form_option_full_refused`).
+- **The editor**: a "Places" field per option in `ChoiceOptionsEditor`, offered where the forms service stores the
+  answers (`offerChoiceNotes`: not a booking space), never on "Autre"; `quotaPayload` sends no key for an empty,
+  zero, fractional or huge field.
+- **[LEGACY]** An app older than this sends a full option's answer like any other and reads `400 OPTION_FULL` as the
+  generic "answer refused" sentence (the code is unknown to it); an old editor round-trips `quota` through its
+  `...option` spread, so it never erases one.
+
+**Tests.** `option-quota.spec.ts` (the pure rules), `option-quota.integration.spec.ts` (PostgreSQL: each status,
+single and multiple choice, a lapsed hold, a retry's own row, three concurrent submits taking ONE place, an edit
+that keeps and one that switches, a late payment over and under the quota; mutation-checked: the submit call, the
+edit call, the late-payment block, the waiting rows, the resume check, the cash-switch check and the promotion
+check each removed makes it fail; also a hidden conditional answer counted nowhere, an update of an anonymous form
+carrying a quota refused, a duplicate keeping the quota, `fullOptions` asking the database nothing with no quota), `optionQuota.test.ts`,
+`itemsPayload.test.ts`, `FormQuestion.svelte.test.ts`, `ChoiceOptionsEditor.svelte.test.ts`,
+`formOptionRules.test.ts`. **Not read on a phone or on dev.**
+
+## The accounting columns of the export (G-EXPORT, 2026-12-17)
+
+A paid form's sheet gains two columns after "Statut": **how it was paid** and **the Lydia reference**, so a
+treasurer reconciles the sheet with the statement row by row. A free form has neither column. **The method is
+DERIVED from the row** (`payment-method.ts`, review of #5002), because the database stores `'cash'` for cash alone:
+an online payment leaves `paymentMethod` NULL and names `paymentRequestId` / `stripeSessionId`, a free or fully
+discounted row names nothing. So: ONLY where money landed (`paid`, `paid_over_capacity`, `refunded`): `cash` -> cash; a request id on the row, or
+`totalPaid > 0` -> `online`. Every other status (pending, expired, cancelled, cash expected, free) is blank, even when
+the row still names a request: nobody paid by it. The reference is the Lydia request id, written for an online row only. The
+words travel as every other (the server owns none): `ExportLabels.method`, `.reference` and `.methods` (derived
+method to word), built by `exportLabels()`. A build older than the columns sends none, and the export is then
+written without them, with a `[LEGACY]` debug line (never a refusal). A method with no word is written as its key
+and accused at warn, like a status. The per-option totals of the audit's G-EXPORT already exist for a priced grid
+(the "Articles" and "Totaux" sheets) and as the managers' summary (G-RESULTS). The responses table's "Payé · Lydia" pill reads the same rule (`frontend/src/lib/forms/paymentMethod.ts`): a
+paid row that is not cash and charged something was paid online (the list carries no request id). Tests: `forms.service.export.spec.ts` (fixtures with the real stored shape), `payment-method.spec.ts`,
+`export-labels.spec.ts`, `exportLabels.test.ts`.

@@ -84,6 +84,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // The holder's agenda subscription links (migration 173): theirs, and every link they handed out
   // answers 403 once the rows are gone.
   'agenda_subscriptions.userId': { action: 'delete' },
+  // The personal timetable (migration 232): the section's switch and the encrypted ICS links, theirs alone.
+  'timetable_settings.userId': { action: 'delete' },
+  'timetable_links.userId': { action: 'delete' },
   // The agenda and reported items this staff member has already seen (migration 192): theirs alone.
   'admin_queue_seen.userId': { action: 'delete' },
   'engagement_push_days.userId': { action: 'delete' },
@@ -104,8 +107,20 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'opening_reminders.userId': { action: 'delete' },
   // A form file is its uploader's document: the row goes with the account, and media-service's
   // part of the erasure deletes the blob (class `form-file`, owned by the uploader).
+  // A GUEST's file (migration 223) has no uploader: `uploaderId` is NULL, so this statement never
+  // reaches it, and no account's erasure should - the row names nobody. Its two own columns hold no
+  // account id: `claimHash` is the SHA-256 of a random secret, `guestVisitorKey` a keyed per-form hash
+  // of a network address, kept while the file is stored (it counts the visitor's stored files) and
+  // cleared when the purge takes the blob. A guest's `fileName` is the device's own name for a file of someone with no account,
+  // kept as long as the answer's file (the form's retention) like any other guest datum.
   'form_files.uploaderId': { action: 'delete' },
   'form_files.fileName': { action: 'delete', via: 'uploaderId' },
+  'form_files.claimHash': NO_ACCOUNT(
+    'the hash of a guest file claim secret, a random value (migration 223)'
+  ),
+  'form_files.guestVisitorKey': NO_ACCOUNT(
+    'a keyed per-form hash of a guest address, kept while its file is stored, cleared by the purge (migration 223)'
+  ),
   // A form question's image (migration 136) belongs to its form, not to whoever uploaded it: the row
   // is the licence of its release, so it stays and only the uploader becomes `[deleted]`. An unbound
   // one (never saved) is then citable by nobody and goes with the hourly reconciliation.
@@ -128,6 +143,14 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'minesweeper_achievements.userId': { action: 'delete' },
   'minesweeper_challenges.userId': { action: 'delete' },
   'minesweeper_bans.userId': { action: 'delete' },
+  'minesweeper_medal_prefs.userId': { action: 'delete' },
+  // The same row's two lists (migration 236): achievement ids only, deleted with the row by the statement above.
+  'minesweeper_medal_prefs.strip': NO_ACCOUNT(
+    'the achievement ids of the profile strip, deleted with the row of its player'
+  ),
+  'minesweeper_medal_prefs.masked': NO_ACCOUNT(
+    'the achievement ids hidden from other members, deleted with the row of its player'
+  ),
   // A won game's timed move log (migration 175): a list of digs and flags and when, naming nobody. It
   // hangs off the score by a foreign key with ON DELETE CASCADE, so the score's deletion above removes it.
   'minesweeper_replays.moves': NO_ACCOUNT(
@@ -780,6 +803,15 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'agenda_subscriptions',
     sql: `DELETE FROM agenda_subscriptions WHERE "userId" = $1`,
   },
+  // The personal timetable (migration 232): the switch and the encrypted links.
+  {
+    label: 'timetable_settings',
+    sql: `DELETE FROM timetable_settings WHERE "userId" = $1`,
+  },
+  {
+    label: 'timetable_links',
+    sql: `DELETE FROM timetable_links WHERE "userId" = $1`,
+  },
   // The daily engagement push counters (engagement WP-8): the recipient's own rows.
   {
     label: 'engagement_push_days',
@@ -848,6 +880,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     sql: `DELETE FROM minesweeper_challenges WHERE "userId" = $1`,
   },
   { label: 'minesweeper_bans', sql: `DELETE FROM minesweeper_bans WHERE "userId" = $1` },
+  {
+    label: 'minesweeper_medal_prefs',
+    sql: `DELETE FROM minesweeper_medal_prefs WHERE "userId" = $1`,
+  },
   {
     label: 'distribution_departures',
     sql: `DELETE FROM distribution_departures WHERE "userId" = $1`,

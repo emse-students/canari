@@ -55,6 +55,7 @@ import { RefusedRenewedToken, renewingOn401, resendAfter401 } from '$lib/utils/r
 import { RefreshFailedError, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
 import { DEVICE_REVOKED_BY_OWNER, REVIEW_COHORT_BOUNDARY_CODE } from '$lib/utils/refusalCodes';
 import { isUnavailableStatus } from '$lib/utils/unavailableAnswer';
+import { redactRequestText } from '$lib/utils/requestPath';
 import { readBaseStoreAnswer, type BaseStoreAnswer } from './baseStoreAnswer';
 
 /**
@@ -178,6 +179,25 @@ export function boundAddLockWait(stated: number | undefined): number | undefined
  */
 const PENDING_PAGE_STALL_MS = 10_000;
 
+/** The pull's query parameter for the keyset form, and the value of a first page's (server: `pull-cursor.ts`). */
+const PULL_CURSOR_PARAM = 'cursor';
+const PULL_CURSOR_START = 'start';
+/** Response headers of a page: the token to resume after it, and the end-of-queue marker. */
+const PULL_CURSOR_HEADER = 'X-Pull-Cursor';
+const PULL_END_HEADER = 'X-Pull-End';
+
+/** A JSON date one millisecond earlier; an unreadable one is returned as it was (and the page logs). */
+function oneMillisecondBefore(createdAt: string): string {
+  const t = Date.parse(createdAt);
+  if (!Number.isFinite(t)) {
+    console.warn(
+      `[PENDING] unreadable createdAt "${createdAt.slice(0, 40)}" - not relisting its millisecond`
+    );
+    return createdAt;
+  }
+  return new Date(t - 1).toISOString();
+}
+
 /**
  * The largest number of groups `POST /api/mls/history/batch` will accept in one request.
  *
@@ -195,6 +215,12 @@ export const HISTORY_BATCH_MAX_GROUPS = 50;
  * reason {@link HISTORY_BATCH_MAX_GROUPS} gives: a client must not learn a limit by being refused.
  */
 export const GROUP_ROSTERS_MAX_GROUPS = 200;
+
+/**
+ * MIRRORS `GROUP_ROWS_MAX_GROUPS` in chat-delivery-service's `groups.controller.ts`: the most group
+ * rows one `POST /api/mls/group-rows` may ask for. A request over it is refused whole.
+ */
+export const GROUP_ROWS_MAX_GROUPS = 100;
 
 /**
  * The most leaf identities this client puts in one `POST /api/mls/groups/:groupId/revoked-leaves`.
@@ -1449,6 +1475,9 @@ export class MlsDeliveryApi {
     );
   }
 
+  /** Whether the once-per-session line about a server without the keyset cursor was written. */
+  private olderServerReported = false;
+
   /**
    * Raw JSON rows from `GET /api/mls/messages/:userId/:deviceId` (pending queue), page by page.
    *
@@ -1463,6 +1492,11 @@ export class MlsDeliveryApi {
    * deadline and the halving below are a detector and a response, not two answers to one question:
    * the deadline decides when to stop waiting, the ladder decides what to ask next, and neither can
    * do the other's job.
+   *
+   * RESUMING is by the server's keyset token (`X-Pull-Cursor`, sent back as `cursor`) and ENDS on its
+   * own marker (`X-Pull-End`), so no row is listed twice or skipped whatever shares an instant or
+   * changes between two pages. Against a server that sends no token the pull pages by date, as it
+   * always did, and says so once.
    *
    * @throws {PendingPullIncompleteError} A page answered non-2xx: the pull is INCOMPLETE, never a
    *   drained mailbox (pages already handed to `onPage` stay handed on).
@@ -1480,12 +1514,37 @@ export class MlsDeliveryApi {
     const stallTimeoutMs = opts?.stallTimeoutMs ?? PENDING_PAGE_STALL_MS;
     const all: unknown[] = [];
     let pageLimit = 500;
-    let afterCreatedAt: string | undefined;
+    /**
+     * THE RESUME POINT, in one of two forms (docs/wiki/legacy-compatibility.md, "Removal once `minClientVersion` passes the release
+     * carrying the keyset pull cursor"). The keyset token the server hands back in `X-Pull-Cursor`, which starts as
+     * `start` ("I speak the keyset form"); or, against a server that predates it (no header on a
+     * page), the last row's `createdAt` as the older servers want it.
+     */
+    let cursor: string | undefined = PULL_CURSOR_START;
+    /** The `createdAt` of the last row of the previous page, as the server wrote it. */
+    let lastSeen: string | undefined;
+    /** The ids already read of the millisecond `lastSeen`, over every page it spans: what a relist may repeat. */
+    let lastMsIds = new Set<string>();
+    /** The next date-form request starts one millisecond EARLY (after a keyset page, see below). */
+    let relistNext = false;
 
     while (true) {
+      // THE DATE FORM CAN NAME A MILLISECOND, NEVER A ROW. A keyset page may end between two rows
+      // of one millisecond T, and an older replica (a rolling deploy) that ignores `cursor` and
+      // applies `after=T` STRICTLY would skip the rest of T, which then arrives behind newer frames.
+      // So whenever the date form could be the one that answers, it is sent ONE MILLISECOND EARLY:
+      // the older replica relists T, and the rows of T this pull already has are dropped by id below
+      // (before the drain, so no "arrived twice" accusation is spent on a known relist).
+      const relisting = cursor !== undefined || relistNext;
+      const sentAfter =
+        lastSeen === undefined ? undefined : relisting ? oneMillisecondBefore(lastSeen) : lastSeen;
       const url = new URL(`${this.historyUrl}/api/mls/messages/${this.userId}/${this.deviceId}`);
       url.searchParams.set('limit', String(pageLimit));
-      if (afterCreatedAt) url.searchParams.set('after', afterCreatedAt);
+      // BOTH FORMS, WHEN BOTH ARE KNOWN: the server lets `cursor` win, and a page asked of an older
+      // replica during a rolling deploy (it ignores `cursor`) then resumes from `after` instead of
+      // restarting from the top of the queue.
+      if (cursor) url.searchParams.set(PULL_CURSOR_PARAM, cursor);
+      if (sentAfter) url.searchParams.set('after', sentAfter);
       // The same declaration the socket makes: the server hands an ADDRESSED row only to a session
       // that applies rule 5 (history-answer-addressing, rule 6), and withholds it from any other.
       url.searchParams.set('caps', ADDRESSED_HISTORY_CAPABILITY);
@@ -1498,11 +1557,14 @@ export class MlsDeliveryApi {
       // the stall timer - a slow refresh is not a silent page, and must not halve one.
       const fetchPage = (
         bearer: string
-      ): Promise<ProgressDeadlineResult<Array<{ createdAt?: string }>>> =>
-        fetchJsonUnderProgressDeadline<Array<{ createdAt?: string }>>(
+      ): Promise<ProgressDeadlineResult<Array<{ id?: string; createdAt?: string }>>> =>
+        fetchJsonUnderProgressDeadline<Array<{ id?: string; createdAt?: string }>>(
           this.rawF,
           url.toString(),
-          { headers: this.headersFor(bearer) },
+          // `no-store`: the paging answer rides in HEADERS, which a conditional request (304) does not
+          // carry, and a browser merges a 304's headers into the entry it stored - so a cached page
+          // would hand back an old `X-Pull-End`.
+          { headers: this.headersFor(bearer), cache: 'no-store' },
           stallTimeoutMs
         );
       // THE LADDER, one step: what a page that did not ARRIVE changes about the next request. Shared by
@@ -1539,7 +1601,7 @@ export class MlsDeliveryApi {
         // never an unclassified failure read by its message (`BaseMlsService.fetchPendingMessages`).
         throw new PendingPageNeverArrivedError(e);
       };
-      let page: ProgressDeadlineResult<Array<{ createdAt?: string }>>;
+      let page: ProgressDeadlineResult<Array<{ id?: string; createdAt?: string }>>;
       try {
         page = await fetchPage(token);
       } catch (e) {
@@ -1597,23 +1659,102 @@ export class MlsDeliveryApi {
         // already handed to `onPage` stay handed on.
         throw new PendingPullIncompleteError(page.status, page.origin);
       }
+      // Spent only once its page ARRIVED: a relist that stalled is asked again as a relist.
+      relistNext = false;
       const batch = page.body;
-      if (!Array.isArray(batch) || batch.length === 0) break;
-
-      if (opts?.onPage) await opts.onPage(batch);
-      else all.push(...batch);
-
-      // TERMINATION IS AN EMPTY PAGE, never a short one. A short page used to mean "the queue is
-      // exhausted", which was an INFERENCE from the row limit being the only thing that bounded a
-      // page - and it stopped being true the moment the server started capping a page in bytes.
-      // Measured on production the day that shipped: the server capped a 500-row request at 53
-      // rows / 1 039 524 bytes, the client read 53 < 500 as the end of the queue, and stopped with
-      // 870 frames still waiting. It would have taken one reconnection per page. An empty page is
-      // the only answer that PROVES there is nothing left, and it costs one extra request.
+      // WHAT THE SERVER SAYS ABOUT PAGING, read before the body is judged.
+      const nextCursor = page.headers.get(PULL_CURSOR_HEADER) ?? undefined;
+      // `0` or `1` on a current server, ALWAYS; absent on an older one (or one a proxy stripped).
+      const endHeader = page.headers.get(PULL_END_HEADER);
+      if (!Array.isArray(batch)) break;
 
       const lastCreatedAt = batch[batch.length - 1]?.createdAt;
-      if (!lastCreatedAt || lastCreatedAt === afterCreatedAt) break;
-      afterCreatedAt = lastCreatedAt;
+      // THE RELIST'S REPEATS, dropped by id before anything sees them: rows already read of
+      // the last millisecond. A page full of one millisecond cannot loop on this: the page is dropped
+      // whole, the cursor or `after` still moves (below), and a relisting date request is followed
+      // by a STRICT one.
+      const fresh =
+        relisting && lastMsIds.size > 0
+          ? batch.filter((r) => !(r.id && lastMsIds.has(r.id)))
+          : batch;
+      if (fresh.length !== batch.length) {
+        console.log(
+          `[PENDING] ${batch.length - fresh.length} row(s) of the last millisecond relisted by a date-form answer, dropped by id`
+        );
+      }
+      if (fresh.length > 0) {
+        if (opts?.onPage) await opts.onPage(fresh);
+        else all.push(...fresh);
+      }
+      if (batch.length > 0) {
+        // A millisecond may span several pages: its ids add up until a page ends in another one. An
+        // empty page (the server gave up on withheld rows) moves nothing, so it forgets nothing.
+        if (lastCreatedAt !== lastSeen) lastMsIds = new Set();
+        for (const r of batch) if (r.createdAt === lastCreatedAt && r.id) lastMsIds.add(r.id);
+      }
+      let transitioned = false;
+
+      // THE KEYSET FORM: the server's own end marker terminates (a read that came up short with no
+      // cap cut in), and the token it hands back is the whole resume point. An EMPTY body with no
+      // header is an end too: the server reads past a page with every row withheld, and only when it
+      // gives up after a count of turns does it answer empty - with the cursor and `X-Pull-End: 0`,
+      // which is followed above. (`X-Pull-End` saves the confirming request an empty page cost.)
+      if (cursor !== undefined) {
+        const advance = (token: string): void => {
+          // A token that does not move would repeat the same page for ever: the server's defect.
+          if (token === cursor) {
+            console.error(
+              '[PENDING] the server answered the same pull cursor again - pull stopped, never looped'
+            );
+            throw new PendingPullIncompleteError(page.status, 'gateway');
+          }
+          cursor = token;
+          if (lastCreatedAt) lastSeen = lastCreatedAt;
+        };
+        if (endHeader === '1') break;
+        if (endHeader === '0') {
+          if (nextCursor === undefined) {
+            console.error(
+              '[PENDING] the server said more rows follow (X-Pull-End: 0) but sent no X-Pull-Cursor - pull stopped'
+            );
+            throw new PendingPullIncompleteError(page.status, 'gateway');
+          }
+          advance(nextCursor);
+          continue;
+        }
+        if (nextCursor !== undefined) {
+          // A TOKEN WITH NO END MARKER IS AN ANOMALY, NEVER AN END (a proxy dropped one header, or a
+          // cached answer lost it): accused, and the pull goes on from the token.
+          console.error(
+            '[PENDING] a page carried X-Pull-Cursor but no X-Pull-End - headers altered on the way? following the cursor, not ending'
+          );
+          advance(nextCursor);
+          continue;
+        }
+        if (batch.length === 0) break;
+        // NO MARKER AND NO TOKEN ON A PAGE WITH ROWS: a server that predates the keyset cursor (the
+        // estates run different versions for a while), or one whose headers were stripped. It pages
+        // by date, as before, and says so once: a fallback is a signal, and one line per session is
+        // what makes its rate readable.
+        if (!this.olderServerReported) {
+          this.olderServerReported = true;
+          console.warn(
+            '[PENDING] the server sent no pull cursor or end marker - it predates the keyset form, or its headers were stripped; paging by createdAt'
+          );
+        }
+        cursor = undefined;
+        // This page may have been a keyset page cut inside a millisecond whose headers were
+        // stripped, so the next date request relists that millisecond too.
+        transitioned = true;
+        relistNext = true;
+      }
+      if (batch.length === 0) break;
+
+      // NO PROGRESS: a STRICT date request answered with the very instant it was cut at. A relisting
+      // one legitimately ends at the same millisecond (a page of one millisecond) and is followed by
+      // a strict request, which cannot.
+      if (!lastCreatedAt || (!relisting && !transitioned && lastCreatedAt === lastSeen)) break;
+      lastSeen = lastCreatedAt;
     }
 
     return all;
@@ -1694,7 +1835,11 @@ export class MlsDeliveryApi {
         { headers: await this.auth() }
       );
     } catch (e) {
-      return { kind: 'unanswered', detail: `unreachable: ${String(e).slice(0, 120)}` };
+      // Redacted BEFORE the cut: a failure may quote the url, which names the signer (requestPath.ts).
+      return {
+        kind: 'unanswered',
+        detail: `unreachable: ${redactRequestText(String(e)).slice(0, 120)}`,
+      };
     }
     if (!res.ok) return { kind: 'unanswered', detail: `HTTP ${res.status}` };
     try {
@@ -1718,9 +1863,8 @@ export class MlsDeliveryApi {
         firstSeen.push({ key: fromBase64(e.signatureKey), firstSeenAt: at });
       }
       if (dropped > 0) {
-        console.error(
-          `[MLS] ${dropped} malformed key age(s) for ${deviceId.slice(0, 12)}... dropped`
-        );
+        // No device: this serves a VSS referent's check of a report's signer too (requestPath.ts).
+        console.error(`[MLS] ${dropped} malformed key age(s) dropped`);
       }
       return { kind: 'keys', keys, firstSeen };
     } catch (e) {
@@ -3564,6 +3708,121 @@ export class MlsDeliveryApi {
     return out;
   }
 
+  /**
+   * Group rows read by {@link primeGroupRows}, waiting for the one reader that asked for them
+   * ({@link readGroupRow} TAKES an entry: it is an answer to a question already put, never a cache).
+   * A value that is an Error is the batch's failure to answer, rethrown to that reader.
+   */
+  /** The delivery service answered 404 to the batch route: it predates it (see {@link primeGroupRows}). */
+  private groupRowsRouteMissing = false;
+
+  private readonly primedGroupRows = new Map<
+    string,
+    | {
+        ok: boolean;
+        status: number;
+        text: string;
+        fromApi: boolean;
+        contentType: string | null;
+        serverNow: number | undefined;
+      }
+    | Error
+  >();
+
+  /**
+   * Reads the rows of MANY groups in ONE `POST /api/mls/group-rows` and hands each to the next
+   * `GET /api/mls/groups/:id` reader of that id, which then sends nothing. A caller that is about to
+   * ask for one row per group (the sweeps over key-distribution groups: one per community and salon)
+   * primes first, so N distinct addresses become one request - the host's crawl protection counts
+   * distinct addresses.
+   *
+   * Never throws and decides nothing. A TRANSPORT failure is held for each id and rethrown to its
+   * reader, which reads it as it always read a failed single read (`'error'`, nothing purged): the
+   * dead link is not asked again N times. A REFUSAL (a delivery service older than the route answers
+   * 404) primes nothing: the readers send the single read they always sent, and the refusal is warned
+   * once with the server's words.
+   *
+   * The pass ends with {@link releasePrimedGroupRows}, which drops whatever was not taken.
+   */
+  async primeGroupRows(groupIds: string[]): Promise<void> {
+    // A server that answered 404 once does not have the route, and will not grow it before the next
+    // deploy: asking again every sweep is a request per pass for a known answer. Remembered per
+    // instance (a new session asks once more); the readers send their own single read.
+    if (this.groupRowsRouteMissing) return;
+    const ids = [...new Set(groupIds)];
+    for (let i = 0; i < ids.length; i += GROUP_ROWS_MAX_GROUPS) {
+      const chunk = ids.slice(i, i + GROUP_ROWS_MAX_GROUPS);
+      try {
+        const res = await this.f(`${this.historyUrl}/api/mls/group-rows`, {
+          method: 'POST',
+          headers: await this.auth({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ groupIds: chunk }),
+          cache: 'no-store',
+        });
+        const fromApi = responseOrigin(res) === 'gateway';
+        if (res.status === 404) {
+          // The route is absent: an old delivery service (Nest answers 404 for an unknown route) or an edge.
+          this.groupRowsRouteMissing = true;
+          console.warn(
+            `[MLS] group rows route answered 404 - this server predates it; each group is read on its own for this session`
+          );
+          return;
+        }
+        if (res.status >= 500) {
+          // A server fault is a fact about the server, not about these groups: nothing is decided and
+          // the readers are NOT sent to ask one by one into a server that is failing.
+          console.warn(
+            `[MLS] group rows batch of ${chunk.length} failed with ${res.status} - nothing is decided for these groups`
+          );
+          const failure = new Error(`group rows batch answered ${res.status}`);
+          for (const id of chunk) this.primedGroupRows.set(id, failure);
+          continue;
+        }
+        if (!res.ok || !fromApi) {
+          console.warn(
+            `[MLS] group rows batch of ${chunk.length} not answered: ${res.status} ` +
+              `body=${(await res.text()).slice(0, 200)} - each group is read on its own`
+          );
+          continue;
+        }
+        const serverNow = serverDateOf(res);
+        const data = (await res.json()) as { groups?: Record<string, unknown> };
+        for (const [id, row] of Object.entries(data.groups ?? {})) {
+          if (!chunk.includes(id)) continue;
+          this.primedGroupRows.set(id, {
+            ok: true,
+            status: 200,
+            text: JSON.stringify(row),
+            fromApi,
+            contentType: 'application/json',
+            serverNow,
+          });
+        }
+      } catch (e) {
+        if (isSuspendedFailure(e)) {
+          console.info(`[MLS] group rows batch cut by the app's suspension - nothing is decided`);
+        } else if (isTransportFailure(e)) {
+          console.warn(
+            `[MLS] group rows batch of ${chunk.length} got no answer - nothing is decided:`,
+            e
+          );
+        } else {
+          console.error('[MLS] group rows batch could not be read:', e);
+        }
+        // Deciding nothing, and not asking the same dead link once per group.
+        if (isTransportFailure(e)) {
+          const failure = e instanceof Error ? e : new Error(String(e));
+          for (const id of chunk) this.primedGroupRows.set(id, failure);
+        }
+      }
+    }
+  }
+
+  /** Drops the rows {@link primeGroupRows} read that no reader took (the pass ended). */
+  releasePrimedGroupRows(groupIds: string[]): void {
+    for (const id of groupIds) this.primedGroupRows.delete(id);
+  }
+
   /** Requests currently on the wire, by key: a second identical ask joins instead of repeating. */
   private readonly inFlightReads = new Map<string, Promise<unknown>>();
 
@@ -3593,6 +3852,11 @@ export class MlsDeliveryApi {
     contentType: string | null;
     serverNow: number | undefined;
   }> {
+    const primed = this.primedGroupRows.get(groupId);
+    if (primed) {
+      this.primedGroupRows.delete(groupId);
+      return primed instanceof Error ? Promise.reject(primed) : Promise.resolve(primed);
+    }
     return this.joinInFlight(`group:${groupId}`, async () => {
       // `no-store`: the answer's `Date` is the server's clock NOW (`GroupMeta.serverNow`), which a
       // stored answer would not be.

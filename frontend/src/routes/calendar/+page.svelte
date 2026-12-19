@@ -7,7 +7,8 @@
   import { resolve } from '$app/paths';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
+  import { SvelteURLSearchParams } from 'svelte/reactivity';
   import { afterNavigate, goto } from '$app/navigation';
   import { page } from '$app/state';
   import {
@@ -58,8 +59,22 @@
   import { describeApiRefusal, refusalStatus } from '$lib/utils/apiRefusal';
   import Card from '$lib/components/ui/Card.svelte';
   import MonthCalendarGridRich from '$lib/components/calendar/MonthCalendarGridRich.svelte';
-  import CalendarDayEventsPanel from '$lib/components/calendar/CalendarDayEventsPanel.svelte';
-  import CalendarScheduleList from '$lib/components/calendar/CalendarScheduleList.svelte';
+  import AgendaUpcoming from '$lib/components/calendar/AgendaUpcoming.svelte';
+  import AgendaDetailPane from '$lib/components/calendar/AgendaDetailPane.svelte';
+  import AgendaDrawer from '$lib/components/calendar/AgendaDrawer.svelte';
+  import AgendaMiniMonth from '$lib/components/calendar/AgendaMiniMonth.svelte';
+  import AgendaAssociationList from '$lib/components/calendar/AgendaAssociationList.svelte';
+  import FloatingSurface from '$lib/components/ui/FloatingSurface.svelte';
+  import { OverflowMenuState } from '$lib/components/ui/overflowMenuState.svelte';
+  import { AGENDA_SHAPE_QUERIES, agendaShape, type AgendaShape } from '$lib/calendar/agendaShape';
+  import {
+    applyAssociationFilter,
+    coerceHiddenAssociations,
+    readRememberedHiddenAssociations,
+    rememberHiddenAssociations,
+    toggleHiddenAssociation,
+  } from '$lib/calendar/agendaAssociationFilter';
+  import { onViewportChange } from '$lib/utils/viewport';
   import CalendarEventDetailModal from '$lib/components/calendar/CalendarEventDetailModal.svelte';
   import CalendarSubscribeModal from '$lib/components/calendar/CalendarSubscribeModal.svelte';
   import PublishedMonthDownloads from '$lib/components/calendar/PublishedMonthDownloads.svelte';
@@ -76,6 +91,7 @@
     type EventFormValues,
   } from '$lib/calendar/eventForm';
   import { daySquareDate } from '$lib/calendar/feedEvents';
+  import { isToday } from '$lib/utils/dates';
   import { createAgendaMonth } from '$lib/calendar/agendaMonth.svelte';
   import SavedCopyNotice from '$lib/components/layout/SavedCopyNotice.svelte';
   import {
@@ -85,12 +101,22 @@
     CalendarPlus,
     ShieldAlert,
     FileDown,
+    Filter,
+    Ellipsis,
+    ListTodo,
+    Plus,
   } from '@lucide/svelte';
   import { createEventPoster } from '$lib/calendar/eventPoster.svelte';
   import { eventReachOffered } from '$lib/calendar/eventReach';
-  import { fromPostOf, openEventLinkedToPost } from '$lib/calendar/postEventLink';
+  import {
+    eventParamOf,
+    fromPostOf,
+    openEventById,
+    openEventLinkedToPost,
+  } from '$lib/calendar/postEventLink';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
+  import { intlLocale } from '$lib/utils/intlLocale';
 
   let associations = $state<Association[]>([]);
   /** Set only by a deep link (`?association=`); no control sets it any more. */
@@ -101,6 +127,20 @@
    */
   let spaceValue = $state('');
   let reachedSpaces = $state<{ formation: string; campus: string }[]>([]);
+  /**
+   * THE ASSOCIATIONS THE READER HID (owner, 2026-12-18), remembered per reader like the space. It
+   * narrows what is DRAWN, client-side: the month is already loaded and the feed asks for one
+   * association at most. Read at mount, once the user id is known.
+   */
+  let hiddenAssociations = $state<Set<string>>(new Set());
+
+  /** phone / drawer / column, from the viewport alone - see `calendar/agendaShape.ts`. */
+  let shape = $state<AgendaShape>('column');
+  let drawerOpen = $state(false);
+  let miniFolded = $state(false);
+  const assocMenu = new OverflowMenuState();
+  const moreMenu = new OverflowMenuState();
+
   /** Empty - and the filter not drawn - unless the reader's agenda reaches several spaces. */
   const spaceOptions = $derived<PickerOption[]>(agendaSpaceOptions(reachedSpaces));
 
@@ -112,6 +152,8 @@
    * submitters, BDE admins and global admins.
    */
   const agenda = createAgendaMonth({
+    // The phone draws a mini month poster, so it reads a month like everyone else (2026-12-18).
+    rolling: false,
     copyKey: () => `feed:${filterAssociationId || ''}:${filterAssociationId ? '' : spaceValue}`,
     load: ({ from, to }) => {
       // A deep-linked association is asked for whole: the remembered space is ignored meanwhile.
@@ -165,6 +207,14 @@
     void agenda.reload();
   }
 
+  function setHiddenAssociations(next: Set<string>) {
+    Log.d(`calendar.associationFilter: ${next.size} hidden`);
+    hiddenAssociations = next;
+    rememberHiddenAssociations(getSavedUserId(), next);
+    // A hidden day is not a selected one: the list and the cell must not point at nothing.
+    agenda.selectedDay = null;
+  }
+
   async function loadAssociations() {
     try {
       const list = await listAssociations();
@@ -172,7 +222,14 @@
       // choices, whose order is `groupAssociationsForSelect`. A default that moved with the API
       // response order would be a different association on two loads of the same page.
       associations = [...list].sort((a, b) => a.name.localeCompare(b.name, 'fr'));
-    } catch {
+      // A remembered choice naming an association that is gone is dropped, never kept invisible.
+      const kept = coerceHiddenAssociations(
+        hiddenAssociations,
+        associations.map((a) => a.id)
+      );
+      if (kept.size !== hiddenAssociations.size) setHiddenAssociations(kept);
+    } catch (err) {
+      Log.d('calendar.associationFilter: associations unavailable, menu empty', err);
       associations = [];
     }
   }
@@ -252,6 +309,20 @@
     }
   }
 
+  /** Opens the event a link names; the server shows nothing it may not, and then the reader is told. */
+  async function openNamedEvent(eventId: string, search: string) {
+    // The parameter is spent once read: a reload or a return would otherwise reopen a detail the
+    // reader closed and repeat the toast. Tapping the same notice again is a new navigation to the
+    // same address, which arrives here again.
+    const rest = new SvelteURLSearchParams(search);
+    rest.delete('event');
+    const kept = rest.toString();
+    void goto(`${resolve('/calendar')}${kept ? `?${kept}` : ''}`, { replace: true, reset: false });
+    if (await openEventById(agenda, eventId, { showItsMonth: true })) return;
+    showToast(m.calendar_event_link_unavailable(), 'info');
+    void agenda.reload();
+  }
+
   onMount(() => {
     filterAssociationId = page.url.searchParams.get('association')?.trim() ?? '';
     /**
@@ -265,10 +336,24 @@
     // The REMEMBERED choice is applied to the first month at once; `loadReachedSpaces` drops it if
     // this reader's spaces no longer offer it.
     spaceValue = readRememberedSpaceValue(getSavedUserId());
+    hiddenAssociations = readRememberedHiddenAssociations(getSavedUserId());
+    shape = agendaShape();
+    const stops = AGENDA_SHAPE_QUERIES.map((query) =>
+      onViewportChange(query, () => {
+        shape = agendaShape();
+        Log.d(`calendar.shape: ${shape}`);
+      })
+    );
+    onDestroy(() => stops.forEach((stop) => stop()));
     // A post's event chip names the POST: resolve it first so the first load is the event's month
     // (one load, no race), and fall back to the plain agenda when it opens nothing.
     const fromPost = fromPostOf(page.url);
-    if (fromPost) {
+    // A notification or a push names its event (`?event=`): same first-load rule, plus a sentence
+    // when the server shows the reader nothing (deleted, refused, or not theirs to see).
+    const eventId = eventParamOf(page.url);
+    if (eventId) {
+      void openNamedEvent(eventId, page.url.search);
+    } else if (fromPost) {
       void openEventLinkedToPost(agenda, fromPost, { showItsMonth: true }).then((opened) => {
         if (!opened) void agenda.reload();
       });
@@ -287,6 +372,13 @@
     const path = n.to.url.pathname;
     if (!path.startsWith('/calendar')) return;
     const next = n.to.url.searchParams.get('association')?.trim() ?? '';
+    // A tap on a notice while the agenda is already open: the mount above handled a first arrival.
+    const namedEvent = eventParamOf(n.to.url);
+    if (n.type !== 'enter' && namedEvent) {
+      filterAssociationId = next;
+      void openNamedEvent(namedEvent, n.to.url.search);
+      return;
+    }
     if (next !== filterAssociationId) {
       filterAssociationId = next;
       void agenda.reload();
@@ -335,10 +427,56 @@
   });
 
   const sortedEvents = $derived(
-    [...agenda.events].sort(
-      (a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()
+    applyAssociationFilter(
+      [...agenda.events].sort(
+        (a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()
+      ),
+      hiddenAssociations
     )
   );
+
+  /** The day the "A venir" list starts from: the selected day, else today in this month, else the 1st. */
+  const upcomingFrom = $derived.by(() => {
+    const f = agenda.focusDate;
+    if (agenda.selectedDay !== null)
+      return new Date(f.getFullYear(), f.getMonth(), agenda.selectedDay);
+    const t = new Date();
+    if (t.getFullYear() === f.getFullYear() && t.getMonth() === f.getMonth()) {
+      return new Date(t.getFullYear(), t.getMonth(), t.getDate());
+    }
+    return new Date(f.getFullYear(), f.getMonth(), 1);
+  });
+  const monthEnd = $derived(
+    new Date(agenda.focusDate.getFullYear(), agenda.focusDate.getMonth() + 1, 0)
+  );
+  /** The phone lists the ONE selected day; the column lists from it to the month's end. */
+  const upcomingTo = $derived(shape === 'phone' ? upcomingFrom : monthEnd);
+
+  /** A phone month always has a selected day (today, else the 1st): its list is that day. */
+  $effect(() => {
+    if (shape !== 'phone' || agenda.selectedDay !== null || agenda.loading) return;
+    const f = agenda.focusDate;
+    const t = new Date();
+    agenda.selectedDay =
+      t.getFullYear() === f.getFullYear() && t.getMonth() === f.getMonth() ? t.getDate() : 1;
+  });
+
+  function closeDetail() {
+    agenda.detailModalOpen = false;
+    agenda.detailEvent = null;
+  }
+
+  function goToday() {
+    Log.d('calendar: back to today');
+    agenda.focusDate = new Date();
+    agenda.selectedDay = null;
+    void agenda.reload();
+  }
+
+  const monthName = $derived(
+    new Intl.DateTimeFormat(intlLocale(), { month: 'long' }).format(agenda.focusDate)
+  );
+  const monthYear = $derived(agenda.focusDate.getFullYear());
 
   let canModerateAgenda = $state(false);
   let canExportPdf = $state(false);
@@ -383,6 +521,7 @@
 
   function handleDetailEdit(ev: AssociationCalendarFeedEvent) {
     agenda.detailModalOpen = false;
+    agenda.detailEvent = null;
     void openEditEvent(ev);
   }
 
@@ -560,12 +699,13 @@
     onChanged: () => agenda.reload(),
   });
 
-  function openDeposit() {
+  function openDeposit(day: number | null = agenda.selectedDay) {
+    Log.d(`calendar.deposit: opened${day === null ? '' : ` on day ${day}`}`);
     editingEventId = null;
     editingOwnerName = '';
     depositValues = {
       // The square the user clicked seeds the date - see `blankEventFormValues`.
-      ...blankEventFormValues(daySquareDate(agenda.focusDate, agenda.selectedDay)),
+      ...blankEventFormValues(daySquareDate(agenda.focusDate, day)),
       // The month filter seeds the target only when the user may post there; otherwise the first
       // association they may post on does, so the form never opens aimed at a refusal.
       targetAssociationId: depositableAssociations.some((a) => a.id === filterAssociationId)
@@ -644,18 +784,17 @@
   dashboard's - the navigation already carries those icons.
 -->
 <PageContainer width="grid">
-  <!-- The subtitle is an instruction, so it has to be true of the view actually on screen: the
-       schedule list has no day to click, and telling a reader to click one is worse than saying
-       nothing. -->
+  <!-- THE SUBTITLE IS AN INSTRUCTION, so it is true of the shape on screen: a phone taps a day, the
+       other shapes click an event (the old "click a day" was no longer all there is to it). -->
   <PageHeader
     title={m.calendar_heading()}
-    subtitle={agenda.scheduleLayout ? m.calendar_subtitle_schedule() : m.calendar_subtitle()}
+    subtitle={shape === 'phone' ? m.calendar_subtitle_phone() : m.calendar_subtitle()}
   >
     {#snippet actions()}
-      {#if canCreateEvent}
+      {#if canCreateEvent && shape !== 'phone'}
         <button
           type="button"
-          onclick={openDeposit}
+          onclick={() => openDeposit()}
           use:guideAnchor={'calendar.deposit'}
           class="bg-accent text-on-accent hover:bg-accent-hover inline-flex max-w-full min-w-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-center text-sm font-bold shadow-sm transition-colors"
         >
@@ -666,11 +805,11 @@
     {/snippet}
   </PageHeader>
 
-  <div class="space-y-6">
+  <div class="space-y-5">
     {#if canModerateAgenda}
       <a
         href={resolve('/admin/agenda')}
-        class="border-amber-warn/30 bg-amber-warn/10 hover:border-amber-warn/40 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 transition-colors"
+        class="flex items-center justify-between gap-3 rounded-2xl bg-[color-mix(in_srgb,var(--color-amber-warn)_10%,var(--cn-surface-solid))] px-4 py-3 transition-colors hover:bg-[color-mix(in_srgb,var(--color-amber-warn)_15%,var(--cn-surface-solid))]"
       >
         <span class="text-accent-text flex min-w-0 items-center gap-2 text-sm font-semibold">
           <ShieldAlert size={18} class="shrink-0" />
@@ -687,51 +826,53 @@
       </a>
     {/if}
 
-    <!-- THE CONTROLS ARE SNIPPETS BECAUSE THEY HAVE TWO HOMES, NOT TO SAVE TYPING. The phone
-         keeps them in a bar above a list; the desktop puts them in the left rail beside the
-         month. Copying them would be two month navigations that can disagree about what a month
-         step resets - the class of bug that `createAgendaMonth` now owns outright. -->
+    <!-- THE MONTH NAVIGATION, ONCE. The month's name is the poster's big title, the year beside it
+         lighter; the arrows and "today" are quiet. -->
     {#snippet monthNav()}
-      <div class="flex items-center gap-2">
-        <button
-          type="button"
+      <div class="flex shrink-0 items-center gap-1.5">
+        <h2
+          class="text-text-main shrink-0 text-xl font-bold whitespace-nowrap capitalize sm:text-3xl"
+        >
+          {monthName}
+          <span class="text-text-muted font-medium">{monthYear}</span>
+        </h2>
+        <Button
+          variant="ghost"
+          icon
           onclick={agenda.prevMonth}
-          class="ui-icon-button border-cn-border text-text-main rounded-xl border transition-colors hover:bg-(--cn-surface)"
           aria-label={m.calendar_prev_month()}
         >
           <ChevronLeft size={20} />
-        </button>
-        <span class="text-text-main flex-1 text-center text-sm font-bold capitalize">
-          {agenda.titleMonth}
-        </span>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="ghost"
+          icon
           onclick={agenda.nextMonth}
-          class="ui-icon-button border-cn-border text-text-main rounded-xl border transition-colors hover:bg-(--cn-surface)"
           aria-label={m.calendar_next_month()}
         >
           <ChevronRight size={20} />
-        </button>
+        </Button>
+        {#if shape !== 'phone'}
+          <Button variant="ghost" size="compact" class="text-accent-text" onclick={goToday}>
+            {m.calendar_today_button()}
+          </Button>
+        {/if}
       </div>
     {/snippet}
 
     <!-- THE SPACE FILTER NARROWS THE VIEW AND NOTHING ELSE (owner, 2026-11-10), and exists only for a
-         reader whose agenda reaches several spaces: for one space it would be a control that changes
-         nothing. A deep-linked association (`?association=`) has no select any more, so it gets a
-         way out instead. -->
-    {#snippet agendaFilters()}
+         reader whose agenda reaches several spaces. A deep-linked association (`?association=`) has
+         no menu, so it gets a way out instead. -->
+    {#snippet spaceFilter()}
       {#if spaceOptions.length > 0 && !filterAssociationId}
-        <div class="text-text-muted flex flex-col gap-1 text-xs font-semibold sm:min-w-56">
-          <label for="calendar-space-filter">{m.calendar_space_filter_label()}</label>
-          <Picker
-            id="calendar-space-filter"
-            value={spaceValue}
-            options={spaceOptions}
-            label={m.calendar_space_filter_label()}
-            triggerClass="border-cn-border text-text-main flex items-center justify-between gap-2 rounded-xl border bg-(--cn-surface) px-3 py-2 text-left text-sm font-medium"
-            onValueChange={onSpaceChange}
-          />
-        </div>
+        <Picker
+          id="calendar-space-filter"
+          value={spaceValue}
+          options={spaceOptions}
+          label={m.calendar_space_filter_label()}
+          triggerClass="text-text-main hover:bg-cn-bg flex items-center justify-between gap-2 rounded-xl bg-(--cn-surface) px-3 py-2 text-left text-sm font-medium"
+          onValueChange={onSpaceChange}
+        />
       {/if}
       {#if filterAssociationId}
         <Button variant="secondary" onclick={clearAssociationFilter} class="max-w-full">
@@ -740,137 +881,168 @@
       {/if}
     {/snippet}
 
-    <!-- THESE ACTIONS MAY WRAP THEIR LABEL, AND ARE NEVER SHRINK-0 (nor is the deposit button above).
-         At Android's 200 % text the subscribe label is wider than its card; `shrink-0` held it at
-         that width and the row's `justify-end` pushed the overflow 33 px out of the card's LEFT
-         edge (Mi 9T, 2026-10-13). `max-w-full min-w-0` keep each action inside its row, and the
-         label breaks onto a second line instead. -->
-    {#snippet exportActions()}
-      <!-- The month's sheet as its BDE published it: nothing at all until it is published (owner,
-           2026-12-01). On a phone the list keeps `focusDate` on the month scrolled to. -->
-      <PublishedMonthDownloads focusDate={agenda.focusDate} />
-      {#if canExportPdf}
-        <a
-          href={resolve(internalPath(exportHref))}
-          class="border-cn-border text-text-main hover:bg-cn-bg inline-flex max-w-full min-w-0 items-center justify-center gap-2 rounded-xl border bg-(--cn-surface) px-4 py-2.5 text-center text-sm font-bold transition-colors"
+    {#snippet associationList()}
+      <AgendaAssociationList
+        {associations}
+        hidden={hiddenAssociations}
+        onToggle={(id) => setHiddenAssociations(toggleHiddenAssociation(hiddenAssociations, id))}
+        onShowAll={() => setHiddenAssociations(new Set())}
+      />
+    {/snippet}
+
+    <!-- THE "..." MENU holds what is not needed every minute: the subscription, the month's sheet
+         and the PDF tool - and, on a phone, the association filter too (owner, 2026-12-18). -->
+    {#snippet moreMenuBody()}
+      <div class="flex w-72 max-w-full flex-col gap-3">
+        <Button
+          variant="ghost"
+          class="w-full justify-start"
+          data-calendar-subscribe
+          onclick={() => {
+            moreMenu.close();
+            showSubscribeModal = true;
+          }}
         >
-          <FileDown size={18} />
-          {m.calendar_export_pdf()}
-        </a>
+          <CalendarCheck size={18} />
+          {m.calendar_subscribe()}
+        </Button>
+        {#if shape === 'phone' && !filterAssociationId && associations.length > 0}
+          {@render associationList()}
+        {/if}
+        <PublishedMonthDownloads focusDate={agenda.focusDate} />
+        {#if canExportPdf}
+          <a
+            href={resolve(internalPath(exportHref))}
+            class="hover:bg-cn-bg text-text-main flex items-center gap-3 rounded-xl px-2 py-2.5 text-sm font-semibold transition-colors"
+          >
+            <FileDown size={18} />
+            {m.calendar_export_pdf()}
+          </a>
+        {/if}
+      </div>
+    {/snippet}
+
+    {#snippet moreButton()}
+      <div bind:this={moreMenu.anchor} class="relative">
+        <Button
+          variant="ghost"
+          icon
+          onclick={() => moreMenu.toggle()}
+          aria-expanded={moreMenu.open}
+          aria-label={m.calendar_more_options()}
+        >
+          <Ellipsis size={20} />
+        </Button>
+      </div>
+    {/snippet}
+
+    {#snippet toolbarActions()}
+      {@render spaceFilter()}
+      {#if shape !== 'phone' && !filterAssociationId && associations.length > 0}
+        <div bind:this={assocMenu.anchor} class="relative">
+          <Button
+            variant={hiddenAssociations.size > 0 ? 'soft' : 'ghost'}
+            size="compact"
+            onclick={() => assocMenu.toggle()}
+            aria-expanded={assocMenu.open}
+            data-agenda-association-button
+          >
+            <Filter size={16} />
+            {m.calendar_association_filter_button()}
+          </Button>
+        </div>
       {/if}
-      <button
-        type="button"
-        onclick={() => (showSubscribeModal = true)}
-        data-calendar-subscribe
-        class="bg-accent text-on-accent hover:bg-accent-hover inline-flex max-w-full min-w-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-center text-sm font-bold shadow-sm transition-colors"
-      >
-        <CalendarCheck size={18} />
-        {m.calendar_subscribe()}
-      </button>
+      {#if shape === 'drawer'}
+        <Button
+          variant="ghost"
+          size="compact"
+          onclick={() => (drawerOpen = true)}
+          data-agenda-drawer-button
+        >
+          <ListTodo size={16} />
+          {m.calendar_upcoming_title()}
+        </Button>
+      {/if}
+      {@render moreButton()}
     {/snippet}
 
     {#snippet loadErrorBox()}
-      <div class="bg-red-err/10 border-red-err/30 text-red-err rounded-xl border p-4 text-sm">
+      <div class="bg-red-err/10 text-red-err rounded-xl p-4 text-sm">
         {agenda.loadError}
       </div>
     {/snippet}
 
-    {#if agenda.scheduleLayout && agenda.rolling}
-      {@const rolling = agenda.rolling}
-      <!-- THE PHONE IS A LIST, NO GRID: seven columns of 48px say which days exist and nothing
-           about what is on them. `CalendarScheduleList` takes its own window out of the feed, so
-           there is no selected day to carry here, and no day panel to place.
-
-           AND THE MONTH NAV IS GONE FROM THIS BAR (user, 2026-09-20). The list rolls forward from
-           today, so there is no month to name and no arrow to press - the scroll does both, and a
-           control that steps a unit the view no longer has is a control that lies. The filter and
-           the export stay: one changes what is in the window, the other exports the month the
-           reader is scrolled to, which the list keeps `focusDate` pointed at.
-
-           A FAILED LOAD STILL REPLACES THE LIST rather than banner-ing above it, but only for the
-           FIRST window - an append that fails leaves the rows it already drew and offers a retry
-           at the foot, because those rows are still exactly what they claim to be. -->
-      <Card class="space-y-4 p-4 sm:p-5">
-        {#if spaceOptions.length > 0 || filterAssociationId}
-          <div class="flex flex-col gap-3">
-            {@render agendaFilters()}
-          </div>
-        {/if}
-        <!-- THE ROW ALWAYS HAS SOMETHING UNDER ITS RULE, SO IT HAS NO BREAKPOINT OF ITS OWN.
-
-             It used to be `hidden sm:flex` for a reader without the PDF right, because the
-             subscribe button was not drawn below `sm` (d90f06397, on the premise that phones have
-             no `webcal://` handler) and the row was a 1px rule over nothing (2026-09-22). That
-             premise was wrong for the iPhone, whose Calendar subscribes from a `webcal:` link, and
-             the modal now orders what works per platform - so the button is on every screen and
-             the row with it (2026-10-01). -->
-        <div class="border-cn-border/60 flex flex-wrap justify-end gap-2 border-t pt-4">
-          {@render exportActions()}
+    {#if shape === 'phone'}
+      <!-- THE PHONE: a mini poster, then what the selected day holds; an event opens as a sheet. -->
+      <!-- ONE LINE AT 360-390 px: the month, its two arrows, and "..." (alpha 3 reading: the title
+           wrapped onto two lines and the arrow sat over it). The space filter, which has a label
+           of its own length, goes on a line below instead of squeezing the title. -->
+      <div class="flex items-center justify-between gap-2" data-agenda-phone-head>
+        {@render monthNav()}
+        {@render moreButton()}
+      </div>
+      {#if spaceOptions.length > 0 || filterAssociationId}
+        <div class="flex min-w-0 flex-wrap items-center gap-2" data-agenda-phone-filter>
+          {@render spaceFilter()}
         </div>
-      </Card>
-
+      {/if}
       {#if agenda.fromCopy}
         <SavedCopyNotice />
       {/if}
       {#if agenda.loadError}
         {@render loadErrorBox()}
-      {/if}
-      {#if agenda.events.length > 0 || !agenda.loadError}
-        <CalendarScheduleList
+      {:else}
+        <AgendaMiniMonth
+          focusDate={agenda.focusDate}
           events={sortedEvents}
-          {rolling}
-          loading={agenda.loading}
-          onEventClick={agenda.openDetail}
+          selectedDay={agenda.selectedDay}
+          folded={miniFolded}
+          onSelect={(day) => (agenda.selectedDay = day)}
+          onToggleFold={() => (miniFolded = !miniFolded)}
         />
+        {#if agenda.loading}
+          <div class="flex justify-center py-8">
+            <div
+              class="border-accent-icon h-6 w-6 animate-spin rounded-full border-4 border-t-transparent"
+            ></div>
+          </div>
+        {:else}
+          <AgendaUpcoming
+            events={sortedEvents}
+            fromDay={upcomingFrom}
+            toDay={upcomingTo}
+            onEventClick={agenda.openDetail}
+            emptyText={m.calendar_day_no_events()}
+          />
+        {/if}
+      {/if}
+      {#if canCreateEvent}
+        <Button
+          variant="bare"
+          onclick={() => openDeposit()}
+          aria-label={m.calendar_deposit_button()}
+          class="bg-accent text-on-accent hover:bg-accent-hover fixed right-4 bottom-[calc(var(--bottom-nav-reserve)+1rem)] z-20 flex h-14 w-14 items-center justify-center rounded-full shadow-lg"
+          data-agenda-fab
+        >
+          <Plus size={24} />
+        </Button>
       {/if}
     {:else}
-      <!-- THE SHAPE IS `/calendar/export`'S, DELIBERATELY AND EXACTLY (user, 2026-09-10:
-           *"On pourrait reprendre exactement les formes de /calendar/export pour /calendar (pour
-           la version web du moins), avec le calendrier a droite et le panneau a gauche"*).
-
-           It is also Google Agenda's, which is the reference this page was measured against: a
-           fixed rail on the left, the month taking whatever is left. Stacking instead - a
-           full-width control bar, then the month, then the selected day BELOW it - is what made
-           the page read wide, because the month then had the whole 1600px column to spread seven
-           columns across, and the day you clicked was under the fold.
-
-           `minmax(0,1fr)` AND NOT `1fr`: a track written `1fr` is `minmax(auto,1fr)`, and `auto`
-           as a minimum means the track may not shrink below its content's min-content width -
-           the rule that made this page's sibling overflow its column in the same sweep. The
-           month grid has seven columns of its own and a min-content width worth respecting, so
-           the floor is stated as zero and `min-w-0` repeats it on the flex/grid child. -->
-      <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[360px_minmax(0,1fr)]">
+      <!-- ONE GRID OF THE PAGE: the poster, and the "A venir" column beside it when there is room
+           (from AGENDA_COLUMN_MIN_WIDTH). The column is the only list; with none, a drawer. -->
+      <div
+        class="grid items-start gap-x-8 gap-y-4 {shape === 'column'
+          ? 'grid-cols-[minmax(0,1fr)_20rem]'
+          : 'grid-cols-1'}"
+        data-agenda-shape={shape}
+      >
         <div
-          class="border-cn-border bg-cn-surface space-y-5 rounded-2xl border p-5 shadow-sm lg:sticky lg:top-4"
+          class="flex min-w-0 flex-wrap items-center justify-between gap-3 {shape === 'column'
+            ? 'col-span-2'
+            : ''}"
         >
           {@render monthNav()}
-
-          {#if spaceOptions.length > 0 || filterAssociationId}
-            <hr class="border-cn-border/60" />
-
-            <div class="flex flex-col gap-3">
-              {@render agendaFilters()}
-            </div>
-          {/if}
-
-          <hr class="border-cn-border/60" />
-
-          <div class="flex flex-col gap-2">
-            {@render exportActions()}
-          </div>
-
-          {#if !agenda.loadError && !(!agenda.loading && sortedEvents.length === 0)}
-            <hr class="border-cn-border/60" />
-            <!-- The selected day belongs BESIDE the month it was clicked in, not under it. The
-                 panel renders its own "pick a day" state when nothing is selected, so the rail
-                 never collapses as you navigate. -->
-            <CalendarDayEventsPanel
-              focusDate={agenda.focusDate}
-              selectedDay={agenda.selectedDay}
-              events={sortedEvents}
-              onEventClick={agenda.openDetail}
-            />
-          {/if}
+          <div class="flex flex-wrap items-center gap-1">{@render toolbarActions()}</div>
         </div>
 
         <div class="min-w-0 space-y-4">
@@ -884,29 +1056,106 @@
               focusDate={agenda.focusDate}
               events={sortedEvents}
               loading={agenda.loading}
+              showTitle={false}
               bind:selectedDay={agenda.selectedDay}
+              onEventClick={agenda.openDetail}
+              onAddDay={canCreateEvent ? (day) => openDeposit(day) : undefined}
             />
-
             {#if !agenda.loading && sortedEvents.length === 0}
               <Card class="text-text-muted p-8 text-center text-sm">{m.calendar_empty()}</Card>
             {/if}
           {/if}
         </div>
+
+        {#if shape === 'column'}
+          <aside class="min-w-0" aria-label={m.calendar_upcoming_title()}>
+            {#if agenda.detailEvent}
+              <AgendaDetailPane
+                event={agenda.detailEvent}
+                canEdit={canEditDetailEvent}
+                canDelete={canDeleteDetailEvent}
+                onBack={closeDetail}
+                onEdit={handleDetailEdit}
+                onDelete={handleDetailDelete}
+              />
+            {:else}
+              <h2 class="text-text-main mb-3 px-1 text-lg font-bold">
+                {m.calendar_upcoming_title()}
+              </h2>
+              <AgendaUpcoming
+                events={sortedEvents}
+                fromDay={upcomingFrom}
+                toDay={upcomingTo}
+                onEventClick={agenda.openDetail}
+                emptyText={m.calendar_upcoming_empty()}
+              />
+            {/if}
+          </aside>
+        {/if}
       </div>
     {/if}
 
+    <!-- Below the column width the list, and an opened event, live in a drawer. -->
+    <AgendaDrawer
+      open={shape === 'drawer' && (drawerOpen || agenda.detailEvent !== null)}
+      title={m.calendar_upcoming_title()}
+      onClose={() => {
+        drawerOpen = false;
+        closeDetail();
+      }}
+    >
+      {#if agenda.detailEvent}
+        <AgendaDetailPane
+          event={agenda.detailEvent}
+          canEdit={canEditDetailEvent}
+          canDelete={canDeleteDetailEvent}
+          onBack={closeDetail}
+          onEdit={handleDetailEdit}
+          onDelete={handleDetailDelete}
+        />
+      {:else}
+        <AgendaUpcoming
+          events={sortedEvents}
+          fromDay={upcomingFrom}
+          toDay={monthEnd}
+          onEventClick={agenda.openDetail}
+          emptyText={m.calendar_upcoming_empty()}
+        />
+      {/if}
+    </AgendaDrawer>
+
+    <!-- A PHONE OPENS AN EVENT AS A SHEET: the modal is one there (bottom-anchored). -->
     <CalendarEventDetailModal
-      open={agenda.detailModalOpen}
+      open={shape === 'phone' && agenda.detailEvent !== null}
       event={agenda.detailEvent}
       canEdit={canEditDetailEvent}
       canDelete={canDeleteDetailEvent}
-      onClose={() => {
-        agenda.detailModalOpen = false;
-        agenda.detailEvent = null;
-      }}
+      onClose={closeDetail}
       onEdit={handleDetailEdit}
       onDelete={handleDetailDelete}
     />
+
+    <FloatingSurface
+      open={assocMenu.open}
+      asSheet={assocMenu.asSheet}
+      anchor={assocMenu.anchor}
+      label={m.calendar_association_filter_title()}
+      popoverWidth="content"
+      onClose={(refocus) => assocMenu.close(refocus)}
+    >
+      {@render associationList()}
+    </FloatingSurface>
+
+    <FloatingSurface
+      open={moreMenu.open}
+      asSheet={moreMenu.asSheet}
+      anchor={moreMenu.anchor}
+      label={m.calendar_more_options()}
+      popoverWidth="content"
+      onClose={(refocus) => moreMenu.close(refocus)}
+    >
+      {@render moreMenuBody()}
+    </FloatingSurface>
 
     <CalendarSubscribeModal
       open={showSubscribeModal}

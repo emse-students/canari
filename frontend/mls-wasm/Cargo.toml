@@ -1,6 +1,6 @@
 [package]
 name = "mls-wasm"
-version = "1.11.1-alpha.5"
+version = "1.12.1-alpha.1"
 edition = "2021"
 
 [lib]
@@ -13,6 +13,8 @@ console_error_panic_hook = "0.1"
 getrandom = { version = "0.2", features = ["js"] }
 getrandom_v04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 js-sys = "0.3.90"
+base64 = "0.23"
+serde_json = "1.0"
 log = "0.4.29"
 
 # THE HOST TOOLS ARE NEVER STRIPPED (2026-11-18). A release build strips debuginfo by default, the

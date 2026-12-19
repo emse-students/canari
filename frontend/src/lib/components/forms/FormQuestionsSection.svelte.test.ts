@@ -523,11 +523,11 @@ describe('FormQuestionsSection - pricing by answer', () => {
     });
     rowButton(target, 1).click();
     flushSync();
-    expect(target.querySelector('input[type=number]')).toBeNull();
+    expect(target.querySelector('input[placeholder="0.00"]')).toBeNull();
     (offer(target) as HTMLButtonElement).click();
     flushSync();
     expect(seen.at(-1)).toBe(true);
-    expect(target.querySelector('input[type=number]')).not.toBeNull();
+    expect(target.querySelector('input[placeholder="0.00"]')).not.toBeNull();
     expect(offer(target)).toBeNull();
   });
 

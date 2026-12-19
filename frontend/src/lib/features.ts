@@ -121,12 +121,15 @@ export const LIVE_ENABLED = true;
  *
  * - `android: 2` - the service's `onWakePush` takes both ids (WP-W4, 2026-12-16): it fetches the
  *   envelope and routes its type, the welcome request included.
- * - `ios: 0` - **the owner's order of 2026-11-02**: the wake push goes on in production for
- *   Android ONLY until the iOS "notifications without content" P1 is closed
- *   (its backlog entry was withdrawn by the owner on 2026-11-03); the wake would make the
- *   extension the only source of content and hide that measurement behind a second cause. The
- *   handlers (`handleWake`, `CanariHandleWakeBackgroundFrame`) are built and stay built; turning
- *   iOS on is this one value and a store build.
+ * - `ios: 2` - the extension's `handleWake` takes both ids (WP-W5, 2026-12-19): it fetches the
+ *   envelope, applies its `presentation` and draws the alert kinds; `canari_push.mm` takes a silent
+ *   one. **NOT INERT: production's `push_mode` is already `wake` (since 2026-12-14) and the server
+ *   tests no platform, so the first release carrying this value turns the DM, group and envelope
+ *   wakes on for every iPhone at its next registration, with no further switch.** The guard is
+ *   gate 9: the iPhone sitting is a `Reading owed - ` entry targeting the version, and a stable
+ *   is refused while it stands (`backlog-plan.test.mjs` keeps it on the earliest tier while this
+ *   value is 2 or more). A background launch of the iOS app does not register
+ *   (`registrationForeground.ts`).
  *
  * A compile-time fact, honest only because the web bundle ships INSIDE the store binary
  * (`frontendDist`): the TypeScript that registers is always the build whose native code receives.
@@ -134,7 +137,7 @@ export const LIVE_ENABLED = true;
  */
 export const PUSH_WAKE_DECLARED: Readonly<Record<'android' | 'ios', 0 | 1 | 2>> = {
   android: 2,
-  ios: 0,
+  ios: 2,
 };
 
 /**
@@ -154,3 +157,22 @@ export const PUSH_WAKE_DECLARED: Readonly<Record<'android' | 'ios', 0 | 1 | 2>> 
  * the lead's to flip under the release authority (`CLAUDE.md`).
  */
 export const SHARED_WORKER_MLS_COMPILED = false;
+
+/**
+ * The "Transcrire" action on voice notes, as the WEB build carries it: a small speech model that
+ * runs on the device after the user's consent (`lib/transcription/`, owner decision of 2026-12-16 -
+ * on the device only, never a server, never the browser's Web Speech API).
+ *
+ * **OFF**, and the model kit is SHIPPED DARK on purpose: the pipeline already stages it into the nginx
+ * image and serves `/transcription/<version>/` (`build.yml`, `Dockerfile.frontend`), so a dev
+ * alpha can be asked for its files BEFORE the action is visible. The switch is a bundler define read
+ * from this line (`transcriptionSwitchDefine`): off, none of the lazy block, its worker or the
+ * erasure is in the build.
+ *
+ * **Turn it on when** (1) the dev alpha carrying the kit answers 200 for every file of
+ * `assets.manifest.json` under `/transcription/<version>/`, and (2) the phone-browser reading has
+ * passed (the 266 MB download, a short and a long note, memory, cancel, offline, remove the model, a
+ * note deleted for everyone loses its text). The lead's to flip
+ * (`docs/wiki/frontend/voice-transcription.md`, "What is left").
+ */
+export const VOICE_TRANSCRIPTION_COMPILED = false;

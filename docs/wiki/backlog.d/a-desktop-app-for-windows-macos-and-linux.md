@@ -1,6 +1,8 @@
 ## A desktop app for Windows, macOS and Linux, distributed unsigned (owner, 2026-11-27)
 
-target: 1.11.1
+target: 1.12.4
+
+_2026-12-19: retargeted from `1.12.1` to the last tier, `1.12.4`: the owner says "dans tres longtemps" ([decision](../decisions/2026-12-19/the-desktop-app-is-for-much-later.md)). Nothing in the tiers before it waits for it; the mail client's raw TCP need is the only dependent ([mail-client](../mail-client.md))._
 
 **macOS is not urgent at all (owner, 2026-11-27: *"Mac ça ne presse pas du tout du tout"*)**: Windows
 and Linux are the first scope; the macOS build may follow later without holding the version. Windows

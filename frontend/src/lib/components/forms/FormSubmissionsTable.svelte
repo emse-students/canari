@@ -1,5 +1,6 @@
 <script lang="ts">
   import { intlLocale } from '$lib/utils/intlLocale';
+  import { paidMethodOf } from '$lib/forms/paymentMethod';
   import { ChevronDown, ChevronRight, Download, X } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -200,14 +201,16 @@
       sub.paymentStatus
     )}"
   >
-    {#if sub.paymentStatus === 'paid' && sub.paymentMethod}
+    {#if paidMethodOf(sub)}
       {m.form_responses_status_with_method({
         status: statusLabel(sub.paymentStatus),
         method:
-          sub.paymentMethod === 'cash'
+          paidMethodOf(sub) === 'cash'
             ? m.form_responses_method_cash()
             : m.form_responses_method_online(),
       })}
+    {:else if sub.paidTwinOverCapacity}
+      {m.form_responses_waiting_refund_owed({ status: statusLabel(sub.paymentStatus) })}
     {:else}
       {statusLabel(sub.paymentStatus)}
     {/if}
@@ -303,6 +306,12 @@
                 <span class="truncate">{file.name}</span>
               </button>
             </dd>
+            {#if sub.userId === null}
+              <!-- A guest's file: stored after its type and size were read, never opened (decision 2026-12-17). -->
+              <dd class="text-text-muted text-2xs mt-0.5" data-testid="guest-file-note">
+                {m.form_responses_guest_file_note()}
+              </dd>
+            {/if}
           {:else}
             {#if text !== ''}
               <dd class="text-text-main mt-0.5 text-sm break-words whitespace-pre-wrap">{text}</dd>

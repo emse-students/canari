@@ -329,6 +329,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/ceiling.test.sh
 	@bash .github/scripts/tests/apt-install.test.sh
 	@bun .github/scripts/tests/ci-runner.test.mjs
+	@bash .github/scripts/tests/box-cleanup.test.sh
 	@bash .github/scripts/tests/workflow-expressions.test.sh
 	@bun .github/scripts/tests/action-pins.test.mjs
 	@bun .github/scripts/tests/image-digest-pins.test.mjs
@@ -387,6 +388,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/visual-diff-pictures.test.sh
 	@bun .github/scripts/tests/changes-outputs.test.mjs
 	@bun .github/scripts/tests/ci-passed-gate.test.mjs
+	@bash .github/scripts/tests/ci-base.test.sh
 	@bun .github/scripts/tests/gradle-cache-key.test.mjs
 	@bun .github/scripts/tests/smoke-login.test.mjs
 	@bun .github/scripts/tests/ssr-routes.test.mjs
@@ -433,6 +435,8 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/backlog-closed.test.mjs
 	@bun .github/scripts/tests/backlog-fragments.test.mjs
 	@bun .github/scripts/tests/decisions-one-file-each.test.mjs
+	@bun .github/scripts/tests/docs-page-budget.test.mjs
+	@bun .github/scripts/tests/docs-citations.test.mjs
 	@bun .github/scripts/tests/backlog-plan.test.mjs
 	@bun .github/scripts/tests/moderation-grid-parity.test.mjs
 	@bun .github/scripts/tests/static-headers.test.mjs
@@ -659,6 +663,8 @@ local-frontend:
 	@echo "${BLUE}🔄 Building SvelteKit pour la pile locale (BUILD_WEB=1, adapter-node)…${RESET}"
 	@cd frontend && BUILD_WEB=1 VITE_FRONTEND_URL=http://localhost:$${CANARI_LOCAL_API_PORT:-8081} bun run build
 	@for f in frontend/build/index.js frontend/build/client frontend/build/prerendered; do 	  if [ ! -e "$$f" ]; then 	    echo "${RED}❌ $$f absent : le build n'a pas la forme web. BUILD_WEB=1 a-t-il été pris ?${RESET}"; 	    exit 1; 	  fi; 	done
+	@echo "${BLUE}🔄 Kit de transcription sur l'appareil (le modèle, vérifié par SHA-256)…${RESET}"
+	@bun tools/transcription-assets/build.mjs --out frontend/build/transcription
 	@echo "${GREEN}✅ Forme web vérifiée (index.js + client/ + prerendered/)${RESET}"
 	@echo "${BLUE}🔄 Rebuild des DEUX images frontend (nginx sert les assets, ssr sert le HTML)…${RESET}"
 	@$(LOCAL_COMPOSE) up -d --build frontend-ssr nginx

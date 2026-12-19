@@ -433,6 +433,7 @@ class MainActivity : TauriActivity() {
         webView.addJavascriptInterface(DeviceLockBridge(), "canariDeviceLock")
         webView.addJavascriptInterface(WakeSessionBridge(), "canariWakes")
         webView.addJavascriptInterface(OrientationBridge(), "canariOrientation")
+        webView.addJavascriptInterface(PrivacyScreenBridge(), "canariPrivacyScreen")
         webView.addJavascriptInterface(CameraBridge(), "canariCamera")
         // The ongoing-call service (WP-C-BG-A) is declared in the main manifest since the calls flip;
         // the page reads an absent `canariCall` as a build that lost the declaration.
@@ -642,6 +643,22 @@ class MainActivity : TauriActivity() {
 
     /** The configuration's orientation last seen, so `onConfigurationChanged` logs a turn once. */
     private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
+
+    /**
+     * NOTHING OF THE REFERENTS' SPACE IN THE APP SWITCHER, NOR IN A SCREENSHOT: while a screen holds it
+     * (`privacyScreen.ts`), the window is `FLAG_SECURE`. Every page boot releases it, so a reload never
+     * leaves it on.
+     */
+    private inner class PrivacyScreenBridge {
+        @JavascriptInterface
+        fun set(hold: Boolean) {
+            runOnUiThread {
+                if (hold) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                // No line: one saying the space was opened would date its opening (privacyScreen.ts).
+            }
+        }
+    }
 
     /**
      * `window.canariOrientation`: which way the app may turn (`screenOrientation.svelte.ts`). The page

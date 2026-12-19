@@ -1,12 +1,7 @@
-version: 1.11.1
+version: 1.12.1
 Nouveau :
-- Des succès à débloquer au démineur
-- Vos mails en cours d'écriture s'enregistrent seuls
-- Choisir où enregistrer un fichier reçu
-- Les pièces jointes d'un mail s'ouvrent dans l'app
-- Une affiche du mois pour plusieurs espaces
-Corrigé :
-- Un brouillon se rouvre avec ses destinataires
-- Les pièces jointes de plus de 1 Mo partent
-- Votre réponse apparaît dans le fil du mail
-- Toutes les photos d'un envoi avec légende se voient
+- Démineur : les 37 succès deviennent des médailles dessinées, à gagner
+- Ta vitrine de médailles : celles qui restent à gagner sont grisées
+- Cinq médailles de ton choix sur ton profil, et tu peux en cacher aux autres
+- Sur chaque médaille, la part des joueurs qui l'ont
+- Démineur : l'appui long se déclenche plus vite

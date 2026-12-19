@@ -107,7 +107,7 @@ served to every visitor of that minute.
 **Why each source is there** is written once, beside the directives, in `cspPolicy.js`. The ones a
 narrowing must not touch: `'wasm-unsafe-eval'` (`WebAssembly.instantiate` of the MLS engine - without
 it every encrypted conversation stops), `img-src https:` (a GIF pasted from any host is drawn
-directly, owner decision 2026-10-18, [chat](../frontend/modules/chat.md#the-gif-relay-no-readers-browser-asks-klipy-for-a-gif-2026-10-18)),
+directly, owner decision 2026-10-18, [chat](../frontend/modules/chat-gif.md)),
 and `style-src 'unsafe-inline'` (Svelte `style=` attributes; styles cannot run code). `connect-src`
 names no bare `ws:`/`wss:` any more: both WebSockets are same-origin, and the estate's own `wss://`
 names are listed, because `'self'` matches `wss:` only under CSP Level 3 (an older Safari).
@@ -191,10 +191,10 @@ old value after the other two are updated. One definition makes that impossible.
 `frontend/src/lib/security/csp.test.ts` asserts the invariants: one declaration per snippet, more
 than one `include`, the three policies above free of `'unsafe-inline'`/`'unsafe-eval'`, KLIPY's GIF host `static.klipy.com` present in `connect-src` and its search API
 `api.klipy.com` ABSENT (the search goes through chat-delivery since 2026-10-16,
-[chat](../frontend/modules/chat.md#the-gif-search-goes-through-canari-2026-10-16)), and no bare
+[chat](../frontend/modules/chat-gif.md)), and no bare
 scheme there. Since the GIF relay (2026-10-18) the current bundle reads no byte from
 `static.klipy.com` either; the host stays listed for a web tab still on an older bundle
-([chat](../frontend/modules/chat.md#the-gif-relay-no-readers-browser-asks-klipy-for-a-gif-2026-10-18)). It lives in the
+([chat](../frontend/modules/chat-gif.md)). It lives in the
 frontend suite on purpose - what invalidates the policy is frontend code calling a host nobody
 added.
 
@@ -262,6 +262,7 @@ Read the live values with `GET /zones/{zone}/settings`; these are the ones with 
 | `browser_cache_ttl` | `14400` | **Left alone on purpose.** It looks like it should override the origin's `max-age=31536000, immutable` on `/_app/immutable/`, and it does not - measured through the edge, the origin's value arrives intact. The theory was refuted, so the setting stays |
 | `ssl` | `full` | The edge reaches the school host over TLS and accepts its own certificate ([topology](#topology)); it was not a meaningful control while every name crossed a tunnel |
 | `0rtt` | `off` | 0-RTT permits replay of early data |
+| JavaScript detections (bot management) | **on in the dev zone, off in production (measured 2026-12-18)** | The dev zone's HTML carries one extra inline script, Cloudflare's own detection loader (it builds an iframe and loads `/cdn-cgi/challenge-platform/scripts/jsd/main.js`), whose body holds a per-request ray id: no stable hash exists, so the page policy refuses it and the console logs `Executing inline script violates ... script-src` once per document load. Nothing of ours breaks: every inline script of the build is hashed and runs, and the refused one is only the detection beacon. A production login page was read once (headers and every inline script): all seven hashes of the build are in its policy and no foreign script is present. The fix is the zone setting (Security > Bots > JavaScript detections off), not a hash and never `'unsafe-inline'`. Kept as is (owner, 2026-12-19): the API refuses JavaScript detections off while Bot Fight Mode is on (`cannot enable Fight_Mode while EnableJS is disabled`), so silencing the line means dropping Bot Fight Mode for the whole zone, and the owner keeps the protection. The line is Cloudflare's, dev-only, and accepted |
 
 ## Zone rulesets
 
@@ -467,7 +468,7 @@ does not cross it and is not limited, and nothing downstream is (frontend nginx 
 50 MB). The repair is a body-size limit and unbuffered request proxying in the relay's server blocks,
 which are hand-written on the relay and not in this repository (owed to the user).
 
-The client no longer retries a 413 (#1583, [chat](../frontend/modules/chat.md#a-413-ends-the-entry-2026-10-08)):
+The client no longer retries a 413 (#1583, [chat](../frontend/modules/chat-outbox-sending.md)):
 the entry ends with a visible notice. The client sends a media as ONE `POST /api/media/upload` and only
 chunks above `CHUNK_SIZE = 50 MB` (`media.ts`). Dropping `CHUNK_SIZE` under 1 MiB to dodge a
 one-line misconfiguration on a retiring relay is NOT recommended; the 301 on documents already moves

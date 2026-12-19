@@ -180,7 +180,7 @@ preselection, never a destination by itself.
   publish - 23 in one sync on the Mi 9T: rows a Welcome makes are seeded with the admission's time
   and fall to their real place when their history lands from a peer, a DM's name is read from a
   cache no effect tracks, a salon's community loads late - and the end of a first sync is not a
-  fact the client holds ([read on both phones](../device-verification.md#the-phone-readings-of-2026-11-19-s9-171-alpha3)).
+  fact the client holds ([read on both phones](../device-verification.md)).
   The list is sent only when its ordered ids and names differ from what the native side was last
   told (`shareTargetsNative.ts`) - idempotence from that state, no debounce and no clock. A
   signed-out or still-loading session publishes nothing and erases nothing: the gate is
@@ -507,7 +507,7 @@ A link to `/posts/<id>` in a conversation or a channel draws `SharedPostCard` (c
 picture decrypted by `PostMedia` (client-side CEK, no new crypto), a video as its ThumbHash with the
 decorative glass play glyph (`VideoGlassGlyph`, no button), a reel as the 9:16 card with a
 "CanaReel" chip and a tap that opens the reels viewer, the caption on four lines.
-- **The caption is the feed's own rendering** (owner, 2026-11-16: it was flat text, line breaks and `#` lost). The preview kept `markdownToPlainText(post.markdown)`; it now keeps the bounded markdown SOURCE (`sharedPostCaptionSource`, 600 chars, a torn `@[uuid]` dropped) and the card draws it through `PostMarkdown`, the component of the feed and the reel viewer (hashtags, mentions, links, emphasis, line breaks, no raw HTML). A picture written in the caption (`![](https://...)`) is reduced to its alt text by `sharedPostCaptionSource`: the card is drawn in every chat showing the post, a remote image would be a tracking fetch per reader (principle 3). It is `inert` and `pointer-events-none`: the whole card is the one link, so a tap on a hashtag opens the post, not the hashtag feed (a nested link would be a second control). The card reads the live post, not a stored excerpt, so no old message needs a migration. Read on both phones for a post (S3) and a CanaReel ([S6](../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)), 2026-11-18.
+- **The caption is the feed's own rendering** (owner, 2026-11-16: it was flat text, line breaks and `#` lost). The preview kept `markdownToPlainText(post.markdown)`; it now keeps the bounded markdown SOURCE (`sharedPostCaptionSource`, 600 chars, a torn `@[uuid]` dropped) and the card draws it through `PostMarkdown`, the component of the feed and the reel viewer (hashtags, mentions, links, emphasis, line breaks, no raw HTML). A picture written in the caption (`![](https://...)`) is reduced to its alt text by `sharedPostCaptionSource`: the card is drawn in every chat showing the post, a remote image would be a tracking fetch per reader (principle 3). It is `inert` and `pointer-events-none`: the whole card is the one link, so a tap on a hashtag opens the post, not the hashtag feed (a nested link would be a second control). The card reads the live post, not a stored excerpt, so no old message needs a migration. Read on both phones for a post (S3) and a CanaReel ([S6](../device-verification.md)), 2026-11-18.
 - **Wire format unchanged**: the message is still the bare link, so an older app draws its generic card.
 - **Recipient's rights**: `sharedPostPreview.ts` reads `GET /api/posts/:id` under the reader's
   session. 403/404/410 is a verdict (cached per viewer for the session, drawn "Publication
@@ -731,7 +731,7 @@ Android leaves - from there, steps 3 to 6 above are the same code.
 first two below was read between 2026-11-15 and 2026-11-18. The last were the sign-out
 (`ShareTargets: clear: 5 target(s) removed`, `ConversationShortcuts: clear: 13 ... removed`, 0
 shortcuts left) and a second account publishing only its own five targets
-([S6](../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)).
+([S6](../device-verification.md)).
 On the iPhone 12, S4 was read from Photos, Safari, Notes and Files, cold behind the PIN, and as a
 share then a sign-out. S5's suggestion row and its pick were read ten of ten on `1.7.0-alpha.5`, and
 so was a finger tap on the banner. Never read, and not part of the closed entry: the launcher's
@@ -928,3 +928,15 @@ public media id now goes through `publicMediaSrc` (`apiUrl.ts`, built on `mediaU
 ## A link shows its address, its card names the page (2026-12-13)
 
 In message text `AppLink` shows `shortUrlForDisplay(href)` (scheme and `www.` dropped, punycode never decoded, full URL in `title` and `aria-label`); the in-app card title comes from the `ROUTE_LABELS` table in `publicAppUrl.ts`, and is "Lien" when the reader cannot see the target. [Decision](../decisions/2026-12-13/a-link-shows-where-it-goes.md).
+
+## Every page has a card, every entity its own (2026-12-17)
+
+Owner: a link to `/games/player/<id>` drew "Canari / Lien". Cause: only the entities of #4833 had a card and every route without a case fell to the generic label. Now:
+
+- **Names.** `routeNameFor` (`utils/canariLinkRoutes.ts`) is the ONE answer for a page: the `ROUTE_LABELS` wording of 2026-12-13 first, then the tab titles of `resolveSeoForPath` (settings and profile sections included), then a small `SECTION_NAMES` table for the CanaQuiz game pages and the app shell. The icon is the SECTION's (`SECTION_ICONS`, drawn by `CanariLinkPreviewMedia` on the tile instead of the logo).
+- **Neutral pages.** `/vss` (the reporting scheme) and `/live-reports` draw the brand name and NO glyph (`isNeutralRoute`, same rule as `seo/resolve.ts`, whose VSS tab says nothing of the page: someone else may be looking at the screen, and the card sits in a chat they can read). `canariLinkRoutes.coverage.test.ts` asserts `icon === null` and the brand title for every such path.
+- **Entities** (read with the reader's own session, existing reads only, no public route): a minesweeper player (`fetchUserProfile`, the typed read: a 4xx answer, a deleted account or a nameless profile is the page card, with no avatar request; a transport failure is NOT cached and is retried at the next near-view), a replay and a rhythm profile (`fetchMinesweeperReplay` / `Profile`, a global admin's reads), an agenda event (`/calendar?event=<uuid>`, `GET /api/associations/calendar/events/:id`: title, date, association, none for a masked owner), a live (the open-lives list, which takes no seat, unlike opening a live), a booking space (`getSpace`; replay, profile and space ids are shape-checked as UUIDs before any request, like event ids), and the public sections of an association page. Communities and chat have no address that names a space or a channel (a name is sealed and the page takes no id), and a shop item has none: they keep their section card.
+- **What the reader may not see is never named.** An entity the server refuses, hides or does not know draws the PAGE card (section name, icon, "unavailable"): the same card for a refused id and an unknown one (`canariLinkPreview.entities.test.ts`). "Lien" is left only for an address the app does not know.
+- **Cost.** One read per distinct link: the per-href cache, plus an in-flight map so a card drawn twice at once joins the read, plus one shared open-lives read for several live links. A card still reads nothing until it is near the viewport (`nearViewport`), so a conversation the reader is not looking at sends nothing.
+- **The gate.** `canariLinkRoutes.coverage.test.ts` walks the route tree (`import.meta.glob`) and fails for a page that is neither an entity card nor named with a section icon, unless listed in `GENERIC_ON_PURPOSE` with a reason (empty today). It failed on four pages the day it was written.
+- **External preview.** The Open Graph head already takes its title from `resolveSeoForPath` and an anonymous visitor gets what `serverSeo` allows for that page; nothing here widens it.

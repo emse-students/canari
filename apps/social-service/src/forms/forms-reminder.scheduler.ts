@@ -220,7 +220,11 @@ export class FormReminderScheduler {
         }),
         text: r.linkOnly ? '' : (r.targetName ?? ''),
         // A booking opens Reservations; an event the agenda (`action`, read by `socialDeepLink`).
-        pushData: r.kind === 'booking' ? { target: BOOKINGS_TARGET } : { action: 'opened' },
+        // The event's own id: the tap opens THAT event in the agenda (`socialDeepLink`).
+        pushData:
+          r.kind === 'booking'
+            ? { target: BOOKINGS_TARGET }
+            : { action: 'opened', eventId: r.targetId },
         skipPush: withhold,
       });
     }

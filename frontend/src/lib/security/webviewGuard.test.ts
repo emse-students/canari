@@ -145,7 +145,7 @@ describe('what the guard does on a page', () => {
     const { appended, listeners } = runGuard(ANDROID_WEBVIEW(67));
     expect(appended).toHaveLength(1);
     const text = textOf(appended[0]);
-    expect(text).toContain('Mettez à jour Android System WebView');
+    expect(text).toContain('Mets à jour Android System WebView');
     expect(text).toContain('Version détectée : 67');
     expect(listeners.error).toBeUndefined();
   });

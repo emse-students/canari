@@ -123,6 +123,7 @@
     type MissingAnswer,
   } from '$lib/forms/fillAnswers';
   import { commentKey, otherKey } from '$lib/forms/answerText';
+  import { errorShownWhileUploading, setUploadBusy } from '$lib/forms/uploadWait';
   import { useFormWindow } from '$lib/forms/useFormWindow.svelte';
   import { gridRequiredSwitchOn } from '$lib/forms/gridRequiredGate';
   import {
@@ -160,6 +161,7 @@
     formSubmitRefusalMessage,
   } from '$lib/forms/answerBounds';
   import { offersAnswerEdit } from '$lib/forms/answerEditGate';
+  import { isOptionShutFor, OPTION_FULL, type FullOption } from '$lib/forms/optionQuota';
   import { serverFormAnswerEdit } from '$lib/stores/appVersionCheck.svelte';
   import { FORM_PREVIEW_PARAM, isDraftForm, isPreview, offersOnlyCash } from '$lib/forms/publish';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
@@ -243,6 +245,8 @@
   /** The answer the resume's address prompt is for (the released one, or the pending one retried). */
   let resumePromptTarget = $state<string | null>(null);
   let formFull = $state(false);
+  /** The limited options with no place left (G-QUOTA), from the server's `check`. */
+  let fullOptions = $state<FullOption[]>([]);
   /**
    * The caller's seat hold ("Reserver ma place"): when it ends on the browser's monotonic clock
    * (`performance.now()`, from the seconds the server answered), or null with none. `holdLapsed` says
@@ -508,6 +512,7 @@
     openRetryable = false;
     payerPromptFor = 'submit';
     formFull = false;
+    fullOptions = [];
     holdEndsAtMs = null;
     holdLapsed = false;
     holdTaken = false;
@@ -657,6 +662,7 @@
       } = submission;
       submitted = hasSubmitted;
       formFull = full;
+      fullOptions = submission.fullOptions ?? [];
       resumable = submission.resumable ?? null;
       adoptSeatHold(submission.seatHold);
       adoptWaitlist(submission);
@@ -767,6 +773,16 @@
     return !!opt.id && price.unavailableOptionIds.has(opt.id);
   }
 
+  /** Whether an option has no place left for this person: full, and not one they already hold. */
+  function optionFull(opt: { id?: string }, itemId: string): boolean {
+    return isOptionShutFor(
+      fullOptions,
+      itemId,
+      opt.id,
+      editing?.answers as Record<string, unknown>
+    );
+  }
+
   function calculateTotal(): number {
     return form ? price.total : 0;
   }
@@ -791,6 +807,16 @@
 
   /** The FILE questions whose file is still travelling: the answer is not sent while any is. */
   const uploadingFiles = new SvelteSet<string>();
+  /** A send was refused for a file in flight; the sentence is derived (`shownError`), so it clears itself. */
+  let uploadWaitRefused = $state(false);
+  const shownError = $derived(
+    errorShownWhileUploading(
+      uploadWaitRefused,
+      uploadingFiles.size,
+      m.form_file_wait_upload(),
+      error
+    )
+  );
 
   /** Starts watching a pending answer: a new checkout, so a new reader (its generation). */
   function watchCheckout(submissionId: string, checkoutUrl: string | null): void {
@@ -882,6 +908,7 @@
       const check = await checkSubmission(formShown);
       if (form?.id !== formShown) return;
       formFull = check.formFull;
+      fullOptions = check.fullOptions ?? [];
       // The released answer may now be paid again on itself (`resumable`), or settled in person
       // (`cashSwitchable`), rather than re-filled.
       resumable = check.resumable ?? null;
@@ -1017,9 +1044,12 @@
    * while the member believes the file is attached. True when it refused (and said so).
    */
   function refusedWhileUploading(): boolean {
-    if (uploadingFiles.size === 0) return false;
+    if (uploadingFiles.size === 0) {
+      uploadWaitRefused = false;
+      return false;
+    }
     Log.d('FormView', `submit refused: ${uploadingFiles.size} file(s) still uploading`);
-    error = m.form_file_wait_upload();
+    uploadWaitRefused = true;
     return true;
   }
 
@@ -1226,8 +1256,25 @@
       // The form's join changed since this page read it (principle 1): the form is read again so
       // the notice shows what WILL go with the answer, and what the member typed is kept.
       if (refusalCode(e) === FORM_RESPONDENT_FIELDS_CHANGED) await reloadFormKeepingAnswers();
+      // An option filled while the member typed: the page is told which, and greys it.
+      if (refusalCode(e) === OPTION_FULL) await refreshFullOptions();
     } finally {
       submitting = false;
+    }
+  }
+
+  /** Re-reads which options have no place left, after a refusal that named one. */
+  async function refreshFullOptions(): Promise<void> {
+    if (!form) return;
+    const shown = form.id;
+    try {
+      const check = await checkSubmission(shown);
+      if (form?.id === shown) fullOptions = check.fullOptions ?? [];
+    } catch (err) {
+      console.warn(
+        `[FormView] re-reading the full options failed status=${refusalStatus(err) ?? 'transport'}`,
+        err
+      );
     }
   }
 
@@ -1354,6 +1401,7 @@
         const check = await checkSubmission(formShown);
         if (form?.id !== formShown) return;
         formFull = check.formFull;
+        fullOptions = check.fullOptions ?? [];
         adoptSeatHold(check.seatHold);
         if (check.seatHold) holdRefused = false;
       } catch (err) {
@@ -1452,6 +1500,7 @@
       if (form?.id !== formShown) return;
       submitted = check.hasSubmitted;
       formFull = check.formFull;
+      fullOptions = check.fullOptions ?? [];
       resumable = check.resumable ?? null;
       cashSwitchable = check.cashSwitchable ?? null;
       openRetryable = check.openRetryable ?? false;
@@ -1537,6 +1586,7 @@
         cashSwitchable = check.cashSwitchable ?? null;
         openRetryable = check.openRetryable ?? false;
         formFull = check.formFull;
+        fullOptions = check.fullOptions ?? [];
         submitted = check.hasSubmitted;
         adoptWaitlist(check);
         paymentPending = check.hasSubmitted && check.paymentStatus === 'pending';
@@ -1604,6 +1654,7 @@
         cashSwitchable = check.cashSwitchable ?? null;
         openRetryable = check.openRetryable ?? false;
         formFull = check.formFull;
+        fullOptions = check.fullOptions ?? [];
         // A form full with a list open: the person joins it by the ordinary send (`joinOffered`).
         adoptWaitlist(check);
         submitted = check.hasSubmitted;
@@ -2275,9 +2326,10 @@
             fileRetentionDays={form.fileRetentionDays}
             {optionModifier}
             {optionClosed}
+            optionFull={(opt) => optionFull(opt, item.id)}
             error={questionError(item)}
             onUploadingChange={(busy) =>
-              busy ? uploadingFiles.add(item.id) : uploadingFiles.delete(item.id)}
+              setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
           />
         {/if}
         <!-- A question that set the price stays as answered: no top-up, no partial refund - said
@@ -2335,11 +2387,11 @@
     {/if}
 
     <!-- ── Error ── -->
-    {#if error}
+    {#if shownError}
       <div
         class="border-red-err/30 bg-red-err/10 text-red-err mt-4 rounded-2xl border px-4 py-3 text-sm font-medium dark:bg-red-950/20"
       >
-        {error}
+        {shownError}
       </div>
     {/if}
   {/if}

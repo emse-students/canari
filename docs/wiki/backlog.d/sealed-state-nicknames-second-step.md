@@ -1,6 +1,6 @@
 ## P2 - sealed community state: the nicknames, as their own step after the names
 
-target: 1.12.0
+target: 1.12.1
 
 Owner, 2026-12-16 ([decision](../decisions/2026-12-16/the-sealed-state-hides-names-from-the-server-only.md)): nicknames are sealed too, in a second step, after the community, salon and roles names.
 
@@ -11,4 +11,4 @@ REPORT CARRY the nickname concerned (the reporter's device opens it and sends th
 so moderation keeps working with the server holding only ciphertext; keep the server's ordering on a
 clear revision column; and leave the plaintext in place until its readers moved, as the names do. It
 starts only once the names' E2 readers have shipped. Design in
-[sealed-names](../protocols/sealed-names.md#slice-e1---the-design-2026-12-16-revised-after-review-e1a-built-2026-12-16-e1b-waits).
+[sealed-names](../protocols/sealed-names-slice-e1-design.md).

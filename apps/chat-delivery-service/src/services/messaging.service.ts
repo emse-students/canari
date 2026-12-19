@@ -66,6 +66,7 @@ import {
 } from '../utils/push-delivery-records';
 import { categoryOfDataPush, pushKindOf } from './push-category';
 import { appVersionAtLeast, MIN_APP_VERSION_DATA_KEY } from '../utils/app-version';
+import { UNTRACED_DATA_KEY } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
@@ -210,9 +211,17 @@ import {
   HISTORY_STREAM_MAXLEN,
   PENDING_FETCH_CHUNK_ROWS,
   PENDING_PAGE_MAX_BYTES,
+  PULL_MAX_EMPTY_TURNS,
   RETENTION_WINDOW_MS,
 } from '../retention.constants';
 import { assertCommitListCeiling } from '../commit-ceiling';
+import {
+  PULL_CURSOR_INSTANT_SQL,
+  PULL_CURSOR_START,
+  decodePullCursor,
+  encodePullCursor,
+  type PullPosition,
+} from '../utils/pull-cursor';
 
 export interface SendMessageBody {
   proto?: string;
@@ -1099,6 +1108,15 @@ export interface HistoryBatchResponse {
 const HISTORY_FULL_PAGE_LIMIT = 1000;
 
 /** What dates a caller's arrival in one group: its row, and the caller's earliest device row there. */
+/** One page of the pending pull and where it resumes ({@link MessagingService.pullMessages}). */
+export interface PullPage {
+  rows: QueuedMessage[];
+  /** The keyset token to resume after the last row served; null for a page with no row. */
+  next: string | null;
+  /** True when the read reached the end of the queue: the client needs no further page. */
+  end: boolean;
+}
+
 /** An accepted external commit's admission reading, counted after the lock is released. */
 type ServerAdmissionCount = {
   groupId: string;
@@ -9277,8 +9295,8 @@ export class MessagingService {
   }
 
   /**
-   * Fetches all queued (undelivered) messages for a specific device from the DB queue,
-   * ordered by creation time ascending.  Enforces that the caller owns the userId.
+   * The rows of one pull page, WITHOUT the paging answer: {@link pullMessages} is the real reader,
+   * and this is its rows for the callers that only want them.
    */
   async fetchMessages(
     userId: string,
@@ -9286,8 +9304,80 @@ export class MessagingService {
     headerUserId: string | undefined,
     limit = 500,
     after?: string,
-    caps?: string
+    caps?: string,
+    cursor?: string
   ): Promise<QueuedMessage[]> {
+    return (await this.pullMessages(userId, deviceId, headerUserId, limit, after, caps, cursor))
+      .rows;
+  }
+
+  /**
+   * One page of the queued (undelivered) messages of a device, oldest first, and the answer to
+   * "where does the next page start, and is there one".
+   *
+   * TWO WAYS TO RESUME, SIDE BY SIDE (docs/wiki/legacy-compatibility.md, "Removal once `minClientVersion` passes the release carrying the keyset pull cursor"):
+   *  - `cursor`: the opaque KEYSET token this method hands back ({@link PullPage.next}), or
+   *    `start` for the first page (a request with no cursor is an installed app's), the
+   *    position `(createdAt at full resolution, id)` of the last row served. The next page is the
+   *    rows strictly after that pair, so a row is never listed twice and never skipped, whatever
+   *    shares an instant and whatever was acknowledged or inserted between two pages. A page may
+   *    end anywhere, tie groups included.
+   *  - `after`: the date an INSTALLED APP still sends (the last row's `createdAt` as a JSON date,
+   *    milliseconds). It cannot name a row, so its page keeps the rule that never ends inside a
+   *    group of rows sharing one instant, and compares at the resolution it was handed out in.
+   * `cursor` wins when both are sent. Inside one request the table is read in chunks by KEYSET too
+   * (never OFFSET), for both forms: a row deleted while a request is filling its page moves nothing.
+   */
+  async pullMessages(
+    userId: string,
+    deviceId: string,
+    headerUserId: string | undefined,
+    limit = 500,
+    after?: string,
+    caps?: string,
+    cursor?: string
+  ): Promise<PullPage> {
+    let resume = cursor;
+    for (let turn = 1; ; turn++) {
+      const page = await this.pullOnePage(
+        userId,
+        deviceId,
+        headerUserId,
+        limit,
+        after,
+        caps,
+        resume
+      );
+      // A KEYSET PAGE IS EMPTY ONLY AT AN END, EXCEPT PAST A CAP: when every row read was dropped as
+      // undeliverable (a tombstoned group), the read goes on from where it stopped, so an empty body
+      // is an end whatever happens to the paging headers on the way. Each turn moves the cursor past
+      // at least one row, so it ends; and the turns are COUNTED (below) so one request stays bounded.
+      if (resume?.trim() && page.rows.length === 0 && !page.end && page.next) {
+        // BOUNDED BY A COUNT: past PULL_MAX_EMPTY_TURNS the empty page goes out WITH its cursor and
+        // `end: false` (`X-Pull-End: 0`), which a client follows by design.
+        if (turn >= PULL_MAX_EMPTY_TURNS) {
+          this.logger.warn(
+            `[MSG_FETCH] ${turn} consecutive pages of only undeliverable rows for ${userId} - answering empty with the cursor`
+          );
+          return page;
+        }
+        resume = page.next;
+        continue;
+      }
+      return page;
+    }
+  }
+
+  /** One read of a page ({@link pullMessages}); the page may hold no row when all were dropped. */
+  private async pullOnePage(
+    userId: string,
+    deviceId: string,
+    headerUserId: string | undefined,
+    limit: number,
+    after: string | undefined,
+    caps: string | undefined,
+    cursor: string | undefined
+  ): Promise<PullPage> {
     const traceId = this.makeTraceId('fetch-msg');
     // AN ADDRESSED ROW REACHES ONLY A SESSION THAT DECLARED IT APPLIES RULE 5
     // (history-answer-addressing, rule 6): the same `caps` its socket declares, sent on the fetch.
@@ -9299,9 +9389,23 @@ export class MessagingService {
     assertCallerOwnsUserId(headerUserId, safeUserId, 'Cannot fetch messages for another user');
 
     const safeLimit = Math.min(Math.max(limit, 1), 1000);
+    const keyset = cursor?.trim() ? cursor.trim() : undefined;
+    let position: PullPosition | null = null;
+    if (keyset) {
+      try {
+        position = keyset === PULL_CURSOR_START ? null : decodePullCursor(keyset);
+      } catch (e) {
+        this.logger.warn(
+          `[MSG_FETCH][${traceId}] REFUSED a malformed pull cursor from ${safeUserId}`
+        );
+        throw e;
+      }
+    }
+    const legacyAfter = keyset ? undefined : after?.trim() || undefined;
 
     this.logger.log(
-      `[MSG_FETCH][${traceId}] START user=${safeUserId} device=${safeDeviceId} limit=${safeLimit} after=${after ?? 'none'}`
+      `[MSG_FETCH][${traceId}] START user=${safeUserId} device=${safeDeviceId} limit=${safeLimit} ` +
+        `form=${keyset ? 'cursor' : legacyAfter ? 'after' : 'legacy-first'}`
     );
 
     // Fill the page up to a BYTE budget, reading the table in small chunks.
@@ -9312,47 +9416,74 @@ export class MessagingService {
     // 12 MB. The chunked read is what keeps the SERVICE bounded too; see PENDING_PAGE_MAX_BYTES and
     // PENDING_FETCH_CHUNK_ROWS for why each number is what it is.
     const messages: QueuedMessage[] = [];
+    /** The position of every row read, by id: the full-resolution instant the entity cannot hold. */
+    const positions = new Map<string, PullPosition>();
     let pageBytes = 0;
-    let offset = 0;
     let cappedBy: 'bytes' | 'rows' | null = null;
     let done = false;
+    /** The read reached the end of the queue: a chunk shorter than asked, with no cap cut in. */
+    let reachedEnd = false;
 
     while (!done) {
       const qb = this.queuedMessageRepo
         .createQueryBuilder('q')
         // The payload in the SAME statement as the record - see `PAYLOAD_RELATION`.
         .leftJoinAndSelect('q.payload', 'payload')
+        // The instant as the database spells it: the entity's `Date` holds milliseconds.
+        .addSelect(PULL_CURSOR_INSTANT_SQL, 'pull_instant')
         .where('q.recipientId = :userId', { userId: safeUserId })
         .andWhere('q.deviceId = :deviceId', { deviceId: safeDeviceId })
         .orderBy('q.createdAt', 'ASC')
         // Two records of one device can share a `createdAt` (one transaction, one `now()`): the id
-        // makes the order total, or OFFSET paging could hand one row twice and skip another.
+        // makes the order total, which the keyset below needs to be a partition of the queue.
         .addOrderBy('q.id', 'ASC')
-        // SQL `OFFSET`/`LIMIT`, not `skip`/`take`: with a join TypeORM turns `skip`/`take` into a
-        // DISTINCT-ids query plus a second read, and a many-to-one join cannot multiply rows.
-        .offset(offset)
         .limit(PENDING_FETCH_CHUNK_ROWS);
 
-      if (after?.trim()) {
-        // The cursor travelled as a JSON date, which is MILLISECONDS; a row written with the
-        // database default (`now()`, microseconds) is strictly greater than its own truncation, so
-        // `createdAt > :after` listed the last row of every capped page AGAIN at the head of the
-        // next one - and a device that had acknowledged it meanwhile saw a delivered row come
-        // back. Compare at the resolution the cursor was given; the ORDER BY keeps microseconds.
+      if (legacyAfter) {
+        // The installed app's cursor travelled as a JSON date, which is MILLISECONDS; a row written
+        // with the database default (`now()`, microseconds) is strictly greater than its own
+        // truncation, so `createdAt > :after` listed the last row of every capped page AGAIN at the
+        // head of the next one - and a device that had acknowledged it meanwhile saw a delivered
+        // row come back. Compare at the resolution the cursor was given.
         qb.andWhere("date_trunc('milliseconds', q.createdAt) > :after", {
-          after: new Date(after),
+          after: new Date(legacyAfter),
         });
+      }
+      if (position) {
+        // THE KEYSET: strictly after the pair, in the order of the ORDER BY. Compared as a
+        // zone-less `timestamp` against the column, never through a JS Date.
+        qb.andWhere(
+          '(q."createdAt", q."id") > (CAST(:pullInstant AS timestamp), CAST(:pullId AS uuid))',
+          {
+            pullInstant: position.instant,
+            pullId: position.id,
+          }
+        );
       }
       if (!readsAddressed) qb.andWhere('q.addressed = false');
 
-      const chunk = await qb.getMany();
-      if (chunk.length === 0) break;
-      offset += chunk.length;
+      const { entities: chunk, raw } = await qb.getRawAndEntities();
+      for (const r of raw as Array<{ q_id: string; pull_instant: string }>) {
+        positions.set(r.q_id, { instant: r.pull_instant, id: r.q_id });
+      }
+      if (chunk.length === 0) {
+        reachedEnd = true;
+        break;
+      }
+      // The next chunk starts after the last row READ, served or not: a row withheld below (its
+      // payload is gone) is still a row of the table this pages over.
+      position = positions.get(chunk[chunk.length - 1].id) ?? null;
+      if (!position) {
+        // The row was read but its instant was not selected: paging on would repeat the chunk for
+        // ever. Never happens with the select above; a loud stop if it ever does.
+        throw new Error(
+          `pull chunk row ${chunk[chunk.length - 1].id} came back without its instant`
+        );
+      }
       // Materialised BEFORE the byte budget is measured: a record pointing at a shared payload
       // stores no `proto`, and a page sized on the stored bytes alone would hand over megabytes it
       // believed were nothing - the 2026-08-13 failure this budget exists to prevent. A record whose
-      // payload is missing is withheld there, never served empty; `offset` above counts it anyway,
-      // because it is still a row of the table this pages over.
+      // payload is missing is withheld there, never served empty.
       const served = materializeDeliveries(chunk, this.logger, traceId);
 
       for (const row of served) {
@@ -9368,14 +9499,12 @@ export class MessagingService {
           else if (messages.length >= safeLimit) cappedBy = 'rows';
         }
 
-        // A PAGE NEVER ENDS INSIDE A GROUP OF ROWS SHARING ONE `createdAt`. The client resumes with
-        // `createdAt > <last row seen>`, which is strict - so splitting such a group drops the rest
-        // of it from every later page, permanently, and the frame is never delivered at all.
-        // `@CreateDateColumn` writes millisecond precision from the application, so collisions are
-        // real rather than theoretical: one pair was present in the live queue when this was
-        // written. Rows sharing the boundary instant are therefore taken even past the cap, which
-        // is why a page can exceed its budget by one group and never by more.
-        if (cappedBy !== null && !sameInstant) {
+        // A KEYSET PAGE MAY END ANYWHERE: the cursor names the last row, not an instant. The date
+        // form cannot, so its page never ends inside a group of rows sharing one `createdAt` (the
+        // client resumes with `createdAt > <last row seen>`, strict, and a split group would lose
+        // the rest of it permanently): such rows are taken even past the cap, so a page can exceed
+        // its budget by one group and never by more.
+        if (cappedBy !== null && (keyset !== undefined || !sameInstant)) {
           done = true;
           break;
         }
@@ -9385,12 +9514,21 @@ export class MessagingService {
       }
 
       // A short chunk is the end of the queue; there is nothing left to read.
-      if (chunk.length < PENDING_FETCH_CHUNK_ROWS) break;
+      if (chunk.length < PENDING_FETCH_CHUNK_ROWS) {
+        reachedEnd = !done;
+        break;
+      }
     }
+    // The end is proven only by a read that came up short with no cap cut in: a page the budget
+    // stopped says nothing about what follows.
+    const end = cappedBy === null && reachedEnd;
+    const lastServed = messages[messages.length - 1];
+    const lastPosition = lastServed ? positions.get(lastServed.id) : undefined;
+    const next = lastPosition ? encodePullCursor(lastPosition) : null;
 
     if (cappedBy !== null) {
       this.logger.log(
-        `[MSG_FETCH][${traceId}] page capped by ${cappedBy} at ${messages.length} row(s), ${pageBytes} byte(s) - the client pages again from the last createdAt`
+        `[MSG_FETCH][${traceId}] page capped by ${cappedBy} at ${messages.length} row(s), ${pageBytes} byte(s) - the client pages again from the cursor`
       );
     }
 
@@ -9454,7 +9592,7 @@ export class MessagingService {
     this.logger.log(
       `[MSG_FETCH][${traceId}] DONE user=${safeUserId} device=${safeDeviceId} count=${deliverable.length}`
     );
-    return deliverable;
+    return { rows: deliverable, next, end };
   }
 
   /**
@@ -9663,7 +9801,8 @@ export class MessagingService {
     tokens: PushToken[],
     userId: string,
     minAppVersion: string | undefined,
-    traceId: string
+    traceId: string,
+    untraced = false
   ): Promise<PushToken[]> {
     if (!minAppVersion || tokens.length === 0) return tokens;
     const rows = await this.keyPackageRepo.find({
@@ -9680,7 +9819,7 @@ export class MessagingService {
     // Said only when the floor DID something: since every push key carries its floor (#3312), a
     // line per push where every device meets it would be noise.
     const skipped = tokens.length - kept.length;
-    if (skipped > 0 || unknown > 0) {
+    if ((skipped > 0 || unknown > 0) && !untraced) {
       this.logger.log(
         `[SOCIAL_PUSH][${traceId}] floor=${minAppVersion} user=${userId}: ${skipped} device(s) below it skipped, ${unknown} of unknown build kept`
       );
@@ -9816,7 +9955,17 @@ export class MessagingService {
   ): Promise<{ sent: number; failed: number }> {
     // The floor is read here and NEVER forwarded: it is an instruction to the server, not a field a
     // device should see.
-    const { [MIN_APP_VERSION_DATA_KEY]: minAppVersion, ...data } = rawData;
+    const {
+      [MIN_APP_VERSION_DATA_KEY]: minAppVersion,
+      [UNTRACED_DATA_KEY]: untracedFlag,
+      ...data
+    } = rawData;
+    // AN UNTRACED PUSH IS DATED NOWHERE HERE (utils/untraced-push.ts): what a working send would log
+    // is not said, and a failure names its code and never the account.
+    const untraced = untracedFlag === 'true';
+    const say = (line: string): void => {
+      if (!untraced) this.logger.log(line);
+    };
     if (getApps().length === 0) {
       // Not a quiet no-op: with Firebase uninitialised NOTHING notifies, on any platform, and the
       // caller's own log would still read as a success.
@@ -9833,9 +9982,7 @@ export class MessagingService {
     if (category) {
       const disabled = await readDisabledCategories(this.pushTokenRepo.manager, userId);
       if (disabled.has(category)) {
-        this.logger.log(
-          `[SOCIAL_PUSH][${traceId}] category=${category} disabled by user=${userId} - not sent`
-        );
+        say(`[SOCIAL_PUSH][${traceId}] category=${category} disabled by user=${userId} - not sent`);
         return { sent: 0, failed: 0 };
       }
     }
@@ -9860,14 +10007,21 @@ export class MessagingService {
     }
 
     const allTokens = await this.pushTokenRepo.find({ where: { userId } });
-    const pushTokens = await this.tokensAbleToOpen(allTokens, userId, minAppVersion, traceId);
+    const pushTokens = await this.tokensAbleToOpen(
+      allTokens,
+      userId,
+      minAppVersion,
+      traceId,
+      untraced
+    );
 
     if (pushTokens.length === 0) {
-      this.logger.log(`[SOCIAL_PUSH][${traceId}] No token for user=${userId}`);
+      say(`[SOCIAL_PUSH][${traceId}] No token for user=${userId}`);
       return { sent: 0, failed: 0 };
     }
 
-    const capableCount = pushTokens.filter(isEnvelopeCapable).length;
+    // An untraced push never takes the envelope path: an envelope row has a time.
+    const capableCount = untraced ? 0 : pushTokens.filter(isEnvelopeCapable).length;
     const mode =
       capableCount > 0
         ? await this.readEnvelopeWakeMode(
@@ -9958,15 +10112,15 @@ export class MessagingService {
             });
           }
           sent++;
-          delivery.accepted(pt);
-          this.logger.log(
+          delivery.accepted(pt, !untraced);
+          say(
             `[SOCIAL_PUSH][${traceId}] sent user=${userId} device=${pt.deviceId} platform=${pt.platform} ` +
               `mode=full kind=${pushKindOf(data)} inline=${Object.keys(inline).length === 0 ? 'none' : half.inlined} bytes=${half.bytes}`
           );
           if (Object.keys(inline).length > 0 && !half.inlined) {
             // Not a failure - the device fetches the message and draws the fallback - but a budget
             // that is routinely too small is the fixed fields growing, and nothing else watches them.
-            this.logger.log(
+            say(
               `[PUSH_SIZE][${traceId}] inline group not inlined on ${pt.platform}: ${half.bytes}B without it, ` +
                 Object.entries(inline)
                   .map(([k, v]) => `${k}=${Buffer.byteLength(v, 'utf8')}B`)
@@ -9981,7 +10135,7 @@ export class MessagingService {
             // the refusal of the old one must not delete.
             await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
             delivery.pruned(pt);
-            this.logger.log(
+            say(
               `[SOCIAL_PUSH][${traceId}] deleted invalid token user=${userId} device=${pt.deviceId} code=${fcmErrorCode(e)} (expected: the provider called the token gone)`
             );
           }
@@ -9989,7 +10143,9 @@ export class MessagingService {
           if (!isTerminalPushTokenError(e)) {
             const failure = describeFcmFailure(e);
             this.logger[failure.level](
-              `[SOCIAL_PUSH][${traceId}] FCM failed user=${userId} device=${pt.deviceId} ${failure.text}`
+              untraced
+                ? `[SOCIAL_PUSH] an untraced push failed: ${pushFailureCode(e)}`
+                : `[SOCIAL_PUSH][${traceId}] FCM failed user=${userId} device=${pt.deviceId} ${failure.text}`
             );
           }
         }

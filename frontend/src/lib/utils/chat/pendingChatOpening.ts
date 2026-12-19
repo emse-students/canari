@@ -16,7 +16,7 @@ import type { SelectionCause } from './selectionCause';
  * kind `open` or `restore`, `selectionAcrossReload.ts`), and a profile's "Message" button names a
  * PERSON. Both used to go through the one key, so the profile's USER id was selected as if it were a
  * map key: no conversation is ever keyed by a user id
- * ([chat](../../../../../docs/wiki/frontend/modules/chat.md#one-key-per-conversation---the-a-dm-has-two-keys-premise-audited-and-refuted-2026-10-04)),
+ * ([chat](../../../../../docs/wiki/frontend/modules/chat-group-lifecycle.md)),
  * the selection watchdog dropped it in the same frame (`[SELECT] ... is not in the conversation map`)
  * and "Message" opened nothing - whether a DM with that person existed or not.
  *

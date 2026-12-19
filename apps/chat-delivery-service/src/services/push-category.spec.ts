@@ -68,6 +68,7 @@ describe('categoryOfDataPush', () => {
     ['social_booking_changed', 'bookings'],
     ['social_booking_removed', 'bookings'],
     ['social_booking_new', 'booking_managers'],
+    ['social_quiet_activity', 'referent_activity'],
     ['social_booking_open', 'bookings'],
     ['social_event_open', 'events'],
   ])('files contentKey %s under %s', (contentKey, expected) => {
@@ -176,13 +177,19 @@ describe('CATEGORY_MIN_CLIENT', () => {
     expect(categoriesNameableBy(undefined)).not.toContain('suggestions');
     // Moderation notices (decision 14) have their switch from 1.9.0: 1.6.10 names all the others.
     expect(categoriesNameableBy('1.6.10')).toEqual(
-      NOTIFICATION_CATEGORIES.filter((c) => c !== 'moderation' && c !== 'booking_managers')
+      NOTIFICATION_CATEGORIES.filter(
+        (c) => c !== 'moderation' && c !== 'booking_managers' && c !== 'referent_activity'
+      )
     );
     expect(categoriesNameableBy('1.9.0')).toEqual(
-      NOTIFICATION_CATEGORIES.filter((c) => c !== 'booking_managers')
+      NOTIFICATION_CATEGORIES.filter((c) => c !== 'booking_managers' && c !== 'referent_activity')
     );
     // The managers' booking switch (decision 2026-12-13) is drawn from 1.10.2.
-    expect(categoriesNameableBy('1.10.2')).toEqual([...NOTIFICATION_CATEGORIES]);
+    expect(categoriesNameableBy('1.10.2')).toEqual(
+      NOTIFICATION_CATEGORIES.filter((c) => c !== 'referent_activity')
+    );
+    // The referents' neutral push (owner, 2026-12-19) is switched from 1.12.0, on their home page.
+    expect(categoriesNameableBy('1.12.0')).toEqual([...NOTIFICATION_CATEGORIES]);
   });
 
   it('gives the moderation notices a switch and NO push: no content key files under it', () => {
@@ -210,11 +217,15 @@ describe('CATEGORY_MIN_CLIENT', () => {
 /** "Nos principes" (owner, 2026-11-10): a suggestion is something the reader asks for. */
 describe('effectiveDisabledCategories', () => {
   it('names suggestions and the managers booking switch as the opt-in categories', () => {
-    expect(OPT_IN_CATEGORIES).toEqual(['suggestions', 'booking_managers']);
+    expect(OPT_IN_CATEGORIES).toEqual(['suggestions', 'booking_managers', 'referent_activity']);
   });
 
   it('answers the opt-in categories off, and nothing else, for an account with no row', () => {
-    expect(effectiveDisabledCategories(null)).toEqual(['suggestions', 'booking_managers']);
+    expect(effectiveDisabledCategories(null)).toEqual([
+      'suggestions',
+      'booking_managers',
+      'referent_activity',
+    ]);
   });
 
   it('files the new-booking push under the managers switch, off by default (2026-12-13)', () => {
@@ -224,20 +235,32 @@ describe('effectiveDisabledCategories', () => {
         disabledCategories: [],
         enabledCategories: ['booking_managers'],
       })
-    ).toEqual(['suggestions']);
+    ).toEqual(['suggestions', 'referent_activity']);
+  });
+
+  it('files the neutral referent push under its own opt-in switch, off by default (2026-12-19)', () => {
+    expect(categoryOfDataPush({ contentKey: 'social_quiet_activity' })).toBe('referent_activity');
+    expect(effectiveDisabledCategories(null)).toContain('referent_activity');
+    expect(
+      effectiveDisabledCategories({
+        disabledCategories: [],
+        enabledCategories: ['referent_activity'],
+      })
+    ).not.toContain('referent_activity');
   });
 
   it('turns an opt-in category on only from the enabled set, never from its absence', () => {
     expect(effectiveDisabledCategories({ disabledCategories: [] })).toEqual([
       'suggestions',
       'booking_managers',
+      'referent_activity',
     ]);
     expect(
       effectiveDisabledCategories({
         disabledCategories: ['posts'],
         enabledCategories: ['suggestions'],
       })
-    ).toEqual(['posts', 'booking_managers']);
+    ).toEqual(['posts', 'booking_managers', 'referent_activity']);
   });
 
   it('pushes an opt-in category only when it is on in the app AND its push is on ("Deux niveaux")', () => {
@@ -246,7 +269,7 @@ describe('effectiveDisabledCategories', () => {
         disabledCategories: ['suggestions', 'retired'],
         enabledCategories: ['suggestions', 'retired'],
       })
-    ).toEqual(['suggestions', 'booking_managers']);
+    ).toEqual(['suggestions', 'booking_managers', 'referent_activity']);
   });
 });
 

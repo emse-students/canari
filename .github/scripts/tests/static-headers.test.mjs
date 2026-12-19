@@ -51,10 +51,11 @@ const BROWSER_FACING = new Set([
   '/',
   '@ssr',
   '@app_shell',
+  '~ ^/vss(?:/|$)',
 ]);
 
 /** The blocks that answer an HTML page, whose Content-Security-Policy SvelteKit writes. */
-const PAGE_BLOCKS = new Set(['@ssr', '@app_shell']);
+const PAGE_BLOCKS = new Set(['@ssr', '@app_shell', '~ ^/vss(?:/|$)']);
 
 /** The three the CSP comment at the top of the Dockerfile requires of any block that sets a header. */
 const SECURITY = [

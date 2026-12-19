@@ -18,6 +18,22 @@ import { Form } from './entities/form.entity';
 import { respondentFormWhere } from './form-status';
 import { mediaUrl } from '../internal/service-urls';
 import { describeHttpError } from '../common/http-error-log';
+import {
+  GUEST_FILE_CLAIM_RE,
+  GUEST_FILE_FORM_BYTES,
+  GUEST_FILE_FORM_QUOTA,
+  GUEST_FILE_GLOBAL_BYTES,
+  GUEST_FILE_GLOBAL_QUOTA,
+  GUEST_FILE_LIMIT,
+  GUEST_FILE_MAX_BYTES,
+  GUEST_FILE_PER_ADDRESS,
+  GUEST_FILE_PER_ADDRESS_STORED,
+  GUEST_FILE_PER_FORM,
+  guestFileOwnerId,
+  hashFileClaim,
+  newFileClaim,
+} from './guest-file-limits';
+import { guestVisitorKey } from './guest-visitor';
 
 /**
  * THE FILE QUESTION OF A FORM - upload, ownership at submit, the managers' download.
@@ -170,6 +186,11 @@ export function fileAnswersOf(
   return out;
 }
 
+/** What a guest's upload answers: a member's, plus the claim shown ONCE (only its hash is stored). */
+export interface UploadedGuestFile extends UploadedFormFile {
+  claim: string;
+}
+
 /** What an upload answers: the id the answer will carry, and what the page shows of the file. */
 export interface UploadedFormFile {
   fileId: string;
@@ -202,43 +223,8 @@ export class FormFilesService {
     uploaderId: string,
     authorization?: string
   ): Promise<UploadedFormFile> {
-    if (
-      typeof itemId !== 'string' ||
-      itemId.length === 0 ||
-      itemId.length > FORM_ITEM_ID_MAX_LENGTH
-    ) {
-      throw new BadRequestException('This question does not ask for a file.');
-    }
-    // A draft answers what an absent form answers: nobody uploads to a form nobody may answer.
-    const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
-    if (!form) throw new NotFoundException('Form not found');
-    const item = (form.items ?? []).find((i: { id: string }) => i.id === itemId);
-    if (!item || item.type !== FILE_QUESTION_TYPE) {
-      this.logger.debug(`[FORM_FILES] upload refused: no file question ${itemId} on ${formId}`);
-      throw new BadRequestException('This question does not ask for a file.');
-    }
-    // A public form cannot hold a file question (refused at save); said again here because this is
-    // the one route that writes a file, and a guest has no account to own one.
-    if (form.isPublic) {
-      throw new BadRequestException('A public form cannot receive a file.');
-    }
-    if (form.opensAt && new Date(form.opensAt) > new Date()) {
-      throw new BadRequestException('The form is not open yet.');
-    }
-    if (form.closedAt && new Date(form.closedAt) < new Date()) {
-      throw new BadRequestException('The form is closed.');
-    }
-    if (!file.buffer || file.size === 0) {
-      throw new BadRequestException('The file is empty.');
-    }
-    if (file.size > FORM_FILE_MAX_BYTES || file.buffer.length > FORM_FILE_MAX_BYTES) {
-      throw new PayloadTooLargeException(`A file answer is at most ${FORM_FILE_MAX_BYTES} bytes.`);
-    }
-    const contentType = detectFormFileType(file.buffer);
-    if (!contentType) {
-      this.logger.debug(`[FORM_FILES] upload refused: not a PDF, JPEG, PNG or WebP (${formId})`);
-      throw new BadRequestException('A file answer must be a PDF, JPEG, PNG or WebP file.');
-    }
+    const { item } = await this.fileQuestionOf(formId, itemId, 'member');
+    const contentType = this.inspectFile(file, FORM_FILE_MAX_BYTES, formId);
 
     // Read before the bytes travel, so a member at the cap is told without an 8 MiB round trip. NOT
     // the gate: two uploads in flight both pass it. The gate is the same count, under a lock, in the
@@ -273,27 +259,247 @@ export class FormFilesService {
         });
       });
     } catch (e) {
-      // The blob exists and no row names it: nothing would ever purge it. Taken back now, and if
-      // that fails too the line says which object is stranded.
-      if (e instanceof HttpException && e.getStatus() === HttpStatus.TOO_MANY_REQUESTS) {
-        this.logger.warn(
-          `[FORM_FILES] ${fileId} lost the race for the last pending slot - taken back`
-        );
-      } else {
-        this.logger.error(
-          `[FORM_FILES] row insert failed for ${fileId} - deleting its blob: ${describeHttpError(e)}`
-        );
-      }
-      const outcome = (await this.purgeBlobs([{ mediaId: fileId, ownerId: uploaderId }]))[fileId];
-      if (outcome !== 'deleted' && outcome !== 'absent') {
-        this.logger.error(`[FORM_FILES] blob ${fileId} is STRANDED (purge said ${outcome})`);
-      }
+      await this.takeBlobBack(fileId, uploaderId, e);
       throw e;
     }
     this.logger.log(
       `[FORM_FILES] upload ${fileId} form=${formId.slice(0, 8)} item=${item.id} ${contentType} ${sizeBytes} B stored (${file.buffer.length} B received)`
     );
     return { fileId, fileName, sizeBytes, contentType };
+  }
+
+  /**
+   * The form and the FILE question an upload is for, or the refusal. A draft answers what an absent
+   * form answers: nobody uploads to a form nobody may answer. A member's upload is refused on a public
+   * form (a guest's path is {@link uploadGuest}, and the two are mutually exclusive by the form's own
+   * flag); a guest's on a form that is not public (a 404, as `getPublic`) or is anonymous (a file
+   * still names its sender in the manager's sight, and an anonymous form promised not to).
+   */
+  private async fileQuestionOf(
+    formId: string,
+    itemId: string | undefined,
+    who: 'member' | 'guest'
+  ): Promise<{ form: Form; item: { id: string; type?: string } }> {
+    if (
+      typeof itemId !== 'string' ||
+      itemId.length === 0 ||
+      itemId.length > FORM_ITEM_ID_MAX_LENGTH
+    ) {
+      throw new BadRequestException('This question does not ask for a file.');
+    }
+    const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
+    if (!form || (who === 'guest' && !form.isPublic)) throw new NotFoundException('Form not found');
+    const item = (form.items ?? []).find((i: { id: string }) => i.id === itemId);
+    if (!item || item.type !== FILE_QUESTION_TYPE) {
+      this.logger.debug(`[FORM_FILES] upload refused: no file question ${itemId} on ${formId}`);
+      throw new BadRequestException('This question does not ask for a file.');
+    }
+    if (who === 'member' && form.isPublic) {
+      throw new BadRequestException('A public form cannot receive a file.');
+    }
+    if (who === 'guest' && form.anonymous) {
+      this.logger.debug(`[FORM_FILES] guest upload refused: ${formId} is anonymous`);
+      throw new BadRequestException('An anonymous form cannot receive a file.');
+    }
+    if (form.opensAt && new Date(form.opensAt) > new Date()) {
+      throw new BadRequestException('The form is not open yet.');
+    }
+    if (form.closedAt && new Date(form.closedAt) < new Date()) {
+      throw new BadRequestException('The form is closed.');
+    }
+    return { form, item };
+  }
+
+  /** The type of an upload read from its bytes, or the refusal: empty, over `maxBytes`, not a PDF or image. */
+  private inspectFile(
+    file: { buffer: Buffer; size: number },
+    maxBytes: number,
+    formId: string
+  ): FormFileType {
+    if (!file.buffer || file.size === 0) {
+      throw new BadRequestException('The file is empty.');
+    }
+    if (file.size > maxBytes || file.buffer.length > maxBytes) {
+      throw new PayloadTooLargeException(`A file answer is at most ${maxBytes} bytes.`);
+    }
+    const contentType = detectFormFileType(file.buffer);
+    if (!contentType) {
+      this.logger.debug(`[FORM_FILES] upload refused: not a PDF, JPEG, PNG or WebP (${formId})`);
+      throw new BadRequestException('A file answer must be a PDF, JPEG, PNG or WebP file.');
+    }
+    return contentType;
+  }
+
+  /**
+   * The blob exists and no row names it: nothing would ever purge it. Taken back now, and if that
+   * fails too the line says which object is stranded. A refusal that already said what it is (a
+   * limit) is a WARN here; any other failure is an ERROR.
+   */
+  private async takeBlobBack(fileId: string, ownerId: string, cause: unknown): Promise<void> {
+    if (cause instanceof HttpException && cause.getStatus() < 500) {
+      this.logger.warn(
+        `[FORM_FILES] ${fileId} lost the race for the last pending slot - taken back`
+      );
+    } else if (!(cause instanceof HttpException)) {
+      this.logger.error(
+        `[FORM_FILES] row insert failed for ${fileId} - deleting its blob: ${describeHttpError(cause)}`
+      );
+    }
+    const outcome = (await this.purgeBlobs([{ mediaId: fileId, ownerId }]))[fileId];
+    if (outcome !== 'deleted' && outcome !== 'absent') {
+      this.logger.error(`[FORM_FILES] blob ${fileId} is STRANDED (purge said ${outcome})`);
+    }
+  }
+
+  /**
+   * Stores a GUEST's file for one FILE question of a public form, before the answer is sent
+   * (decision 2026-12-17). The member path's twin: the same type check from the bytes, the same
+   * media-service class, but a 5 MB cap, no account - the row carries a hash of a claim secret
+   * and the visitor key instead of an uploader - and three limits counted from the rows under ONE
+   * advisory lock, so twelve parallel uploads cannot overshoot any of them:
+   *
+   * - {@link GUEST_FILE_PER_ADDRESS} unsent files per address and form (429 `GUEST_FILE_LIMIT`);
+   * - {@link GUEST_FILE_PER_FORM} unsent files and {@link GUEST_FILE_FORM_BYTES} per form
+   *   (429 `GUEST_FILE_FORM_QUOTA`);
+   * - {@link GUEST_FILE_GLOBAL_BYTES} across every form (503 `GUEST_FILE_GLOBAL_QUOTA`, logged at
+   *   ERROR: it means the platform is being filled).
+   *
+   * Answers the claim ONCE: only its SHA-256 is stored, and the submit must quote it.
+   */
+  async uploadGuest(
+    formId: string,
+    itemId: string | undefined,
+    file: { buffer: Buffer; size: number; originalname?: string },
+    visitorAddress: string
+  ): Promise<UploadedGuestFile> {
+    this.logger.debug(`[FORM_FILES] guest upload form=${formId.slice(0, 8)}`);
+    const { item } = await this.fileQuestionOf(formId, itemId, 'guest');
+    const contentType = this.inspectFile(file, GUEST_FILE_MAX_BYTES, formId);
+    const visitorKey = guestVisitorKey(formId, visitorAddress);
+
+    // Read before the bytes travel, so a visitor at a limit is told without a 5 MB round trip. NOT
+    // the gate: parallel uploads all pass it. The gate is the same count under the lock below.
+    await this.assertGuestRoom(this.fileRepo.manager, formId, visitorKey, file.buffer.length);
+
+    const ownerId = guestFileOwnerId(formId);
+    const { mediaId: fileId, sizeBytes } = await this.storeBlob(file.buffer, ownerId);
+    const fileName = cleanFileName(file.originalname, contentType, fileId);
+    const { claim, claimHash } = newFileClaim();
+    try {
+      await this.fileRepo.manager.transaction(async (tx) => {
+        // ONE lock for every guest upload of the platform: the global total is a count over all the
+        // rows, so the writers it bounds are all of them. An upload holds it for one count and one insert.
+        await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended('form_files:guest', 0))`);
+        await this.assertGuestRoom(tx, formId, visitorKey, sizeBytes);
+        await tx.insert(FormFile, {
+          id: fileId,
+          formId,
+          itemId: item.id,
+          uploaderId: null,
+          claimHash,
+          guestVisitorKey: visitorKey,
+          contentType,
+          fileName,
+          sizeBytes,
+          submissionId: null,
+          attachedAt: null,
+          purgedAt: null,
+        });
+      });
+    } catch (e) {
+      await this.takeBlobBack(fileId, ownerId, e);
+      throw e;
+    }
+    this.logger.log(
+      `[FORM_FILES] guest upload ${fileId} form=${formId.slice(0, 8)} item=${item.id} ${contentType} ${sizeBytes} B stored`
+    );
+    return { fileId, claim, fileName, sizeBytes, contentType };
+  }
+
+  /**
+   * Refuses a guest upload of `incomingBytes` that one of the limits would exceed. Two different
+   * things are counted, and mixing them was the first draft's hole:
+   *
+   * - what a visitor holds UNSENT (`GUEST_FILE_PER_ADDRESS`): a flow limit, which a sent answer
+   *   releases - it is what stops one address parking files nobody will answer with;
+   * - what is STORED, sent or not (every guest row not yet purged: the per-form 200 files and 400
+   *   MB, the 2 GB overall, and `GUEST_FILE_PER_ADDRESS_STORED` per address and form): disk in use. A
+   *   file leaves the unsent state at submit but lives `fileRetentionDays` more, so counting only
+   *   unsent rows let one address loop upload, submit, upload and store gigabytes while every
+   *   quota read zero. A row counts until the purge takes its blob (`purgedAt`), never by a clock.
+   *
+   * Order: the visitor's own limits first (a flooder learns its own wall), the form's, then the
+   * platform's. Called twice per upload: once before the bytes travel (cheap, no lock, so a
+   * refused flood never stores a blob) and once under the lock, which is the gate.
+   */
+  private async assertGuestRoom(
+    db: Pick<EntityManager, 'query'>,
+    formId: string,
+    visitorKey: string,
+    incomingBytes: number
+  ): Promise<void> {
+    const [row] = (await db.query(
+      `SELECT count(*) FILTER (WHERE "formId" = $1 AND "guestVisitorKey" = $2
+                                 AND "submissionId" IS NULL)::int AS unsent,
+              count(*) FILTER (WHERE "formId" = $1 AND "guestVisitorKey" = $2)::int AS stored_mine,
+              count(*) FILTER (WHERE "formId" = $1)::int AS form_files,
+              COALESCE(sum("sizeBytes") FILTER (WHERE "formId" = $1), 0)::bigint AS form_bytes,
+              COALESCE(sum("sizeBytes"), 0)::bigint AS global_bytes
+         FROM form_files
+        WHERE "claimHash" IS NOT NULL AND "purgedAt" IS NULL`,
+      [formId, visitorKey]
+    )) as Array<{
+      unsent: number;
+      stored_mine: number;
+      form_files: number;
+      form_bytes: string;
+      global_bytes: string;
+    }>;
+    const formBytes = Number(row.form_bytes);
+    const globalBytes = Number(row.global_bytes);
+    if (row.unsent >= GUEST_FILE_PER_ADDRESS || row.stored_mine >= GUEST_FILE_PER_ADDRESS_STORED) {
+      this.logger.warn(
+        `[FORM_FILES] guest upload refused: a visitor holds ${row.unsent} unsent and ${row.stored_mine} stored files on form=${formId.slice(0, 8)}`
+      );
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          code: GUEST_FILE_LIMIT,
+          message: 'Too many files from this address on this form. Send your answer first.',
+        },
+        HttpStatus.TOO_MANY_REQUESTS
+      );
+    }
+    if (
+      row.form_files >= GUEST_FILE_PER_FORM ||
+      formBytes + incomingBytes > GUEST_FILE_FORM_BYTES
+    ) {
+      this.logger.warn(
+        `[FORM_FILES] guest upload refused: form=${formId.slice(0, 8)} stores ${row.form_files} guest files, ${formBytes} B`
+      );
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          code: GUEST_FILE_FORM_QUOTA,
+          message: 'This form cannot take more files right now. Try again later.',
+        },
+        HttpStatus.TOO_MANY_REQUESTS
+      );
+    }
+    if (globalBytes + incomingBytes > GUEST_FILE_GLOBAL_BYTES) {
+      // Totals only, never an address or a form: it means the platform is being filled.
+      this.logger.error(
+        `[FORM_FILES] guest file quota reached: ${globalBytes} B stored of ${GUEST_FILE_GLOBAL_BYTES} B, incoming ${incomingBytes} B`
+      );
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.SERVICE_UNAVAILABLE,
+          code: GUEST_FILE_GLOBAL_QUOTA,
+          message: 'Files cannot be received right now. Try again later.',
+        },
+        HttpStatus.SERVICE_UNAVAILABLE
+      );
+    }
   }
 
   /**
@@ -385,6 +591,60 @@ export class FormFilesService {
   }
 
   /**
+   * Ties the files a GUEST's answer cites to it, inside the submission's transaction: the member
+   * rule with the claim in place of the uploader. The row must be a guest's (no uploader), of THIS
+   * form and question, unpurged, unsent and inside its window, and its `claimHash` must be the hash
+   * of the claim the answer quotes - a file id without its claim attaches nothing. The visitor key
+   * STAYS while the file is stored: it counts the visitor's stored files (`assertGuestRoom`), and
+   * the purge clears it with the blob.
+   *
+   * @throws BadRequestException when a file is not claimable; the submission rolls back with it.
+   */
+  async attachGuest(
+    manager: EntityManager,
+    submission: { id: string; createdAt: Date },
+    formId: string,
+    files: Array<FileAnswer & { claim: string | undefined }>
+  ): Promise<void> {
+    for (const { itemId, fileId, claim } of files) {
+      // A claim of any other shape is the one answer a wrong claim gets, never a TypeError (a 500).
+      const rows =
+        typeof claim === 'string' && GUEST_FILE_CLAIM_RE.test(claim)
+          ? ((await manager.query(
+              `WITH claimed AS (
+               UPDATE form_files
+                  SET "submissionId" = $1, "attachedAt" = GREATEST(NOW(), $2::timestamptz)
+                WHERE id = $3 AND "formId" = $4 AND "itemId" = $5 AND "uploaderId" IS NULL
+                  AND "claimHash" = $6 AND "purgedAt" IS NULL
+                  AND (("submissionId" IS NULL
+                        AND "createdAt" > NOW() - make_interval(hours => 24 * $7::int))
+                       OR "submissionId" = $1)
+                RETURNING id)
+             SELECT id FROM claimed`,
+              [
+                submission.id,
+                submission.createdAt,
+                fileId,
+                formId,
+                itemId,
+                hashFileClaim(claim),
+                FORM_FILE_UPLOAD_WINDOW_DAYS,
+              ]
+            )) as Array<{ id: string }>)
+          : [];
+      if (rows.length === 0) {
+        // The claim is never logged: it is the secret.
+        this.logger.warn(
+          `[FORM_FILES] guest submit refused: file ${fileId} is not claimable for item=${itemId} of form=${formId.slice(0, 8)} (wrong or missing claim, or expired)`
+        );
+        throw new BadRequestException(
+          'A file in this answer was not uploaded for this question, or has expired. Upload it again.'
+        );
+      }
+    }
+  }
+
+  /**
    * The files these submissions carry, by id: the name the manager's download is saved under, and
    * whether the purge took it. The name travels here rather than in the download's
    * Content-Disposition because a cross-origin client (the native shells) cannot read that header.
@@ -436,7 +696,10 @@ export class FormFilesService {
         this.logger.warn(
           `[FORM_FILES] file ${fileId} of form ${formId.slice(0, 8)} is gone from the media service (${e.status}) - marked purged`
         );
-        await this.fileRepo.update({ id: fileId, purgedAt: IsNull() }, { purgedAt: new Date() });
+        await this.fileRepo.update(
+          { id: fileId, purgedAt: IsNull() },
+          { purgedAt: new Date(), guestVisitorKey: null }
+        );
         throw new GoneException('This file was deleted.');
       }
       throw e;

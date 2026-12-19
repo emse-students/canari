@@ -259,13 +259,13 @@ WebSocket frame / fetchPendingMessages
 a `localStorage` heartbeat only where `navigator.locks` is missing (WebKitGTK):
 - Only the leader opens the WebSocket and runs `discoverMissingGroups`.
 - Followers skip `initializeConnection()` entirely, and hand their sends and commits to the leader
-  ([chat](modules/chat.md#a-follower-tabs-commits-are-run-by-the-leader-2026-11-08)).
+  ([chat](modules/chat-outbox-leader.md)).
 - The lead goes to a tab that can serve it. It transfers when the leader closes. A hidden leader
   hands it to a visible tab that needs it, and a frozen one releases it
-  ([chat](modules/chat.md#the-lead-goes-to-a-tab-that-can-serve-a-hidden-leader-hands-it-over-2026-11-10)).
+  ([chat](modules/chat-outbox-leader.md)).
   A leader whose own session ended (the keypad, a sign-out, an expired session) releases it, and
   rejoins the election at its next login
-  ([chat](modules/chat.md#a-leader-whose-own-session-ended-gives-the-lead-up-2026-11-24)).
+  ([chat](modules/chat-outbox-leader.md)).
 - **Planned for `1.9.0`:** one browser-wide worker holds the MLS state instead of a leader tab
   ([design](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab)).
 

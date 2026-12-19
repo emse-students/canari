@@ -381,3 +381,19 @@ describe('redactLogLine - cost', () => {
     expect(redactLogLine(raw).line).not.toContain('jean');
   });
 });
+
+describe('redactLogLine - the reporting scheme', () => {
+  it('never says that a reporting page or route was opened', () => {
+    const id = '07070707-0707-0707-0707-070707070707';
+    for (const raw of [
+      '[RoutePreload] code preload failed: /vss/follow-up Error',
+      `[NAV] left https://canari.test/vss/${id} for /chat`,
+      '[API] GET /api/public/vss/dispositifs failed',
+    ]) {
+      const { line } = redactLogLine(raw);
+      expect(line).not.toMatch(/vss|0707|follow/);
+      expect(redactLogLine(line)).toEqual({ line, redactions: 0 });
+    }
+    expect(redactLogLine('[X] open /vssx').line).toBe('[X] open /vssx');
+  });
+});

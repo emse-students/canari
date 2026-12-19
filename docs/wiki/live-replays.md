@@ -22,7 +22,7 @@ the feeds and the CanaReels tab**, to **the audience that could see the live**; 
 never becomes one** (lead decision).
 
 What it reverses: L3 and Q10 ("no replay", deletion at the end) and the 20-segment trim of
-2026-10-31 in [lives](services/lives.md#deletion-at-the-end-plus-a-sweep-q10-l3) - for a live that
+2026-10-31 in [lives](services/lives.md#deletion) - for a live that
 keeps a replay only.
 
 ## The owner's decisions of 2026-11-09
@@ -125,7 +125,7 @@ id + index, [seal v1](frontend/modules/live.md#the-segment-seal-format-v1)); eac
 stores it under `live/<liveId>/<random uuid>`; `live_segments` keeps `(liveId, index, name, bytes,
 sha256, createdAt)`. After each confirmed segment `LivesService.trim` deletes what is older than the
 newest 20; at the end `purgeEnded` deletes the prefix, proves it empty by a second listing, then
-deletes the row ([lives](services/lives.md#what-one-broadcaster-may-store)).
+deletes the row ([lives](services/lives.md#ingest-and-the-end-are-the-rows-state)).
 
 ### The three ways to make a reel object, compared
 
@@ -168,7 +168,7 @@ two generations of one phone write byte-equal inits) and any player but ffmpeg -
    seat rule of today), at least one stored segment and `lastSegmentAt - startedAt >=
    LIVE_REPLAY_MIN_MS` (30 s, D4), inserts the replay POST instead of purging: `kind = 'replay'`,
    `"liveId"`, the author and association of the live, `publishedAt = endedAt`, `"expiresAt" = endedAt
-   + 3 days` (the database clock), `"durationMs"` from the first and last kept segment, the live's
+   + 3 days` (the database clock), `"durationMs"` from the kept segments ([card length](#the-cards-length-2026-12-17)), the live's
    title as caption, `studentsOnly = false` (D8). **A UNIQUE partial index on `posts."liveId"`** makes
    the insert idempotent (`ON CONFLICT DO NOTHING`): two replicas, a crash, a retry - one replay. In
    the SAME transaction the live's chat rows and reaction bursts are deleted (**the chat stays
@@ -378,7 +378,7 @@ so with the switch off nothing changes for any live.
 bucket, `canari-live`, on a second Garage node `garage-live` with its own volumes, so two replicas can
 share it; the backup still never reads it, and D2 still holds. The `live_segments` volume remains only
 as the source of a boot-time import until slice 5
-([media-service](services/media-service.md#slice-4-the-live-segments-in-their-own-object-store-built-2026-12-07)).
+([media-service](services/media-state-postgres.md)).
 Read the paragraphs below with "the volume" meaning "the node's volumes".
 
 **The choice: a plain disk volume of media-service, not a second Garage node.** The design first named
@@ -461,16 +461,16 @@ replay (`MIGRATION.md` section 6): the replay posts that come back with the data
 
 ### The readings owed
 
-Sitting [S11](device-verification.md#the-phone-readings-of-2026-11-19-s11-171-alpha3-live-replays-on-dev), 2026-11-19, dev only, `1.7.1-alpha.3`. A reading still owed says what closes it.
+Sitting [S11](device-verification.md), 2026-11-19, dev only, `1.7.1-alpha.3`. A reading still owed says what closes it.
 
 1. **Bytes per hour by platform**: **read.** A 10-minute live: the Mi 9T 0.50 GB/h (a still, dark scene), the iPhone 12 0.87 GB/h, both under the 1.39 and 1.04 GB/h of the forecast above.
-2. **A replay plays end to end** on both phones, across a background pause and a camera flip, and seeks: **FAILED**, the player stalls for good at the first flip or pause (entry (entry deleted 2026-12-12)). A continuous replay plays and seeks (Mi). **Owed again** once the entry ships: a flip-and-pause replay through both boundaries on both phones, and the iPhone on a continuous one. **S13 (2026-11-20, `1.7.1-alpha.5`, desktop Chrome only):** four replays played from 0 to their end, each fired `ended`; seeks landed in their target's segment; a 53.3 s hole of a Mi 9T live was crossed by play alone with the segment after it downloaded once ([S13](device-verification.md#the-readings-of-2026-11-20-s13-171-alpha5-replays-sound-under-15-fps-messages-and-the-iphone)). **S14 (2026-11-20, `1.7.1-alpha.6`):** the Mi 9T played a four-flip live to its end across four crossed holes, and the iPhone played it to its wrap ([S14](device-verification.md#the-readings-of-2026-11-20-s14-171-alpha6-replays-on-both-phones-messages-on-the-mi-9t-the-reactions-at-two-widths)); the last segment was downloaded once on the web and on the Mi (the fix below), the iPhone's count being unreadable from its log. One defect found by S13: [the last segment re-downloaded at every `timeupdate`](#a-segment-is-held-when-the-buffer-holds-its-whole-measured-extent-s13-2026-11-20).
+2. **A replay plays end to end** on both phones, across a background pause and a camera flip, and seeks: **FAILED**, the player stalls for good at the first flip or pause (entry (entry deleted 2026-12-12)). A continuous replay plays and seeks (Mi). **Owed again** once the entry ships: a flip-and-pause replay through both boundaries on both phones, and the iPhone on a continuous one. **S13 (2026-11-20, `1.7.1-alpha.5`, desktop Chrome only):** four replays played from 0 to their end, each fired `ended`; seeks landed in their target's segment; a 53.3 s hole of a Mi 9T live was crossed by play alone with the segment after it downloaded once ([S13](device-verification.md)). **S14 (2026-11-20, `1.7.1-alpha.6`):** the Mi 9T played a four-flip live to its end across four crossed holes, and the iPhone played it to its wrap ([S14](device-verification.md)); the last segment was downloaded once on the web and on the Mi (the fix below), the iPhone's count being unreadable from its log. One defect found by S13: [the last segment re-downloaded at every `timeupdate`](#a-segment-is-held-when-the-buffer-holds-its-whole-measured-extent-s13-2026-11-20).
 3. **A saved replay plays** in the Android Gallery and in Photos, across a gap and as parts: **read.** Three parts on each phone, played in both; the Gallery's indexed length is wrong (filed in the entry above).
 4. **Expiry on dev**: **read.** `expiresAt` set into the past by SQL; the 18:23:00 worker deleted the post (`[REEL_GC] due=2 deleted=2`) and the 18:23:30 sweep deleted its segment objects (`[LIVE_GC] ... deleted (38 segment object(s))`), the volume listing then holding only the live replay.
 5. **A staff deletion** removes the replay and records NO strike (D7); a cut of the live records one: **read.**
 6. **The audience**: an outsider, a blocked account (both ways) and a removed viewer each get `404`: **read**, on the replay route and on the post route.
 7. **The backup**: after WP-R3, the next restic snapshot holds no replay byte (`restic ls latest` names
-   no `live_segments` path, and `live/` is absent from Garage's listing): **owed.** The configuration was read (three paths, `live_segments` outside them); the snapshot of 2026-11-20 after 04:00 is the one to list, by an account that reaches restic. **Production, 2026-11-20 ([reading](device-verification.md#the-production-reading-of-2026-11-20-the-171-stable-deploy)): half read** - the 03:00Z snapshot exists and checks clean, the backup mounts `garage_data`, `garage_meta` and `media_meta` only, Garage's `live/` is empty at the boot (`drained=0 leftAlone=0`); `restic ls latest` itself is refused to a deploy account and is owed to the backup account.
+   no `live_segments` path, and `live/` is absent from Garage's listing): **owed.** The configuration was read (three paths, `live_segments` outside them); the snapshot of 2026-11-20 after 04:00 is the one to list, by an account that reaches restic. **Production, 2026-11-20 ([reading](device-verification.md)): half read** - the 03:00Z snapshot exists and checks clean, the backup mounts `garage_data`, `garage_meta` and `media_meta` only, Garage's `live/` is empty at the boot (`drained=0 leftAlone=0`); `restic ls latest` itself is refused to a deploy account and is owed to the backup account.
 8. **The cap on dev**: `LIVE_REPLAY_TOTAL_MAX_GB` set low, the oldest replay evicted, `[LIVE_REPLAY_CAP]` logged, the panel's line showing it: **owed.** Setting it needs the runner's identity on dev's `.env`.
 9. **The first week in production**: the panel's replay bytes against the scenarios above.
 
@@ -757,6 +757,17 @@ a live with a 100 s pause, no 404 at all). The walk's own stopping position is n
 walk passed is reachable and kept. Pinned by a 100 s hole and a per-segment append count.
 
 **What a real live can leave (S13, 2026-11-20).** A hole longer than 60 s cannot be read from a live: a broadcaster away more than 60 s has the live stopped by the server ("Le live s'est arrete pendant que la camera etait en pause"), and on the web the "Je reviens" scene and a camera-and-microphone-off keep producing slate segments (about 35 KB each, no hole). The reachable range of the defect above is therefore a background pause of 48 to 60 s on a phone: one of 52 s left a hole of 53.3 s that the fixed player crossed with the segment after it requested once.
+
+## The card's length (2026-12-17)
+
+**Symptom:** a replay's card was short by about 6 s (64.6 s on the card against 70.7 s of media on the Mi 9T).
+**Cause:** `durationMs` was the first segment's arrival to the last one's, and a recorder's first three segments
+reach the server in one burst after its start-up, so their media was never counted. **Fix:** `replayDurationMs`
+(`live-replay-duration.ts`) takes the larger of that arrival span and `segments x LIVE_REPLAY_SEGMENT_MS` (2 s, the
+recorder's time slice; the server stores no per-segment duration and the index is gapless). A stalled-and-caught-up
+broadcaster still shows its longer arrival span. Pinned by a unit test and by an integration test (40 segments that
+arrived together read 80 s; the old formula read 35.9 s). **Not done:** the Gallery indexing a SAVED replay at about
+2 s needs a moov duration written or a remux in the native save path, and a phone to read it on.
 
 ## A seek looks its segment up in media time (S12, 2026-11-19)
 

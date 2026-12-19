@@ -10,6 +10,9 @@ import type { ExportLabels } from './export-labels';
  * and a status column reading `free` on every row. Neither is a claim about a header constant -
  * they are claims about the bytes, so these tests parse the workbook that comes out.
  */
+/** Rows compared as text: the order of the sheet is not under test, only its content. */
+const byRow = (a: string[], b: string[]) => a.join('|').localeCompare(b.join('|'));
+
 describe('FormsService.exportSubmissions', () => {
   const LABELS: ExportLabels = {
     date: 'Date',
@@ -122,6 +125,135 @@ describe('FormsService.exportSubmissions', () => {
     const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
     expect(await firstDataRow(service)).toContain('refunded');
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('refunded'));
+  });
+
+  describe('the accounting columns (G-EXPORT)', () => {
+    const ACCOUNTING: ExportLabels = {
+      ...LABELS,
+      method: 'Moyen',
+      reference: 'Reference',
+      statuses: { ...LABELS.statuses, pending_cash: 'Cash attendu', expired: 'Expire' },
+      methods: { online: 'Lydia', cash: 'Sur place' },
+    };
+
+    /** Every data row of the first sheet as [status, method, reference] (columns found by header). */
+    async function accounting(service: FormsService, labels = ACCOUNTING): Promise<string[][]> {
+      const { buffer } = await service.exportSubmissions('f1', labels);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+      const sheet = workbook.worksheets[0];
+      const head = (sheet.getRow(1).values as unknown[]).slice(1).map(String);
+      const at = (name: string) => head.indexOf(name) + 1;
+      const out: string[][] = [];
+      for (let n = 2; n <= sheet.rowCount; n += 1) {
+        const r = sheet.getRow(n);
+        out.push(
+          [at('Statut'), at('Moyen'), at('Reference')].map((i) => String(r.getCell(i).value ?? ''))
+        );
+      }
+      return out.sort(byRow);
+    }
+
+    // The rows have the shape the database REALLY holds: an online payment stores paymentMethod NULL
+    // and names its Lydia request, only cash stores 'cash', a free or fully discounted one stores
+    // neither. A fixture with paymentMethod: 'online' hid the blank column of the first version.
+    const REAL = [
+      submission({
+        id: 's-online',
+        paymentStatus: 'paid',
+        totalPaid: 1500,
+        paymentMethod: null,
+        paymentRequestId: 'req_42',
+        stripeSessionId: 'sess_42',
+        createdAt: new Date(2026, 8, 20, 15, 1),
+      }),
+      submission({
+        id: 's-cash',
+        paymentStatus: 'pending_cash',
+        totalPaid: 800,
+        paymentMethod: 'cash',
+        createdAt: new Date(2026, 8, 20, 15, 2),
+      }),
+      submission({
+        id: 's-discounted',
+        paymentStatus: 'free',
+        totalPaid: 0,
+        paymentMethod: null,
+        createdAt: new Date(2026, 8, 20, 15, 3),
+      }),
+      submission({
+        id: 's-expired',
+        paymentStatus: 'expired',
+        totalPaid: 1500,
+        paymentMethod: null,
+        paymentRequestId: 'req_44',
+        stripeSessionId: 'sess_44',
+        createdAt: new Date(2026, 8, 20, 15, 5),
+      }),
+      submission({
+        id: 's-unpaid',
+        paymentStatus: 'pending',
+        totalPaid: 1500,
+        paymentMethod: null,
+        paymentRequestId: 'req_43',
+        stripeSessionId: 'sess_43',
+        createdAt: new Date(2026, 8, 20, 15, 4),
+      }),
+    ];
+
+    it('writes the method and the Lydia request id after the status', async () => {
+      const service = makeService({ requiresPayment: true, submissions: REAL });
+      expect(await headers(service, ACCOUNTING)).toEqual([
+        'Date',
+        'Prenom',
+        'Nom de famille',
+        'Montant paye',
+        'Statut',
+        'Moyen',
+        'Reference',
+        'Ton association',
+      ]);
+    });
+
+    it('derives the method from the row: Lydia for online (method NULL), cash, nothing for free', async () => {
+      const service = makeService({ requiresPayment: true, submissions: REAL });
+      expect(await accounting(service)).toEqual(
+        [
+          ['Paye', 'Lydia', 'req_42'],
+          ['Cash attendu', '', ''],
+          ['Gratuit', '', ''],
+          ['En attente', '', ''],
+          ['Expire', '', ''],
+        ].sort(byRow)
+      );
+    });
+
+    it('draws neither column on a free form, whatever words came', async () => {
+      const service = makeService({ requiresPayment: false, submissions: [submission()] });
+      expect(await headers(service, ACCOUNTING)).toEqual([
+        'Date',
+        'Prenom',
+        'Nom de famille',
+        'Ton association',
+      ]);
+    });
+
+    it('leaves both columns out for a build that sent no such words, and logs it', async () => {
+      const service = makeService({ requiresPayment: true, submissions: [submission()] });
+      const debug = jest
+        .spyOn((service as any).logger, 'debug')
+        .mockImplementation(() => undefined);
+      expect(await headers(service)).not.toContain('Reference');
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining('[LEGACY]'));
+    });
+
+    it('writes a method it has no word for as its key and says so', async () => {
+      const service = makeService({ requiresPayment: true, submissions: REAL });
+      const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined);
+      const rows = await accounting(service, { ...ACCOUNTING, methods: { cash: 'Sur place' } });
+      expect(rows).toContainEqual(['Paye', 'online', 'req_42']);
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('online'));
+    });
   });
 
   // A text or image block takes no answer: no column, wherever it sits among the questions.

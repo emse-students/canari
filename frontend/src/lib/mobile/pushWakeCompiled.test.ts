@@ -66,8 +66,68 @@ describe('the wake-up push the registration promises', () => {
     expect(main).toContain('foregroundSession.incrementAndGet()');
   });
 
-  it('is declared at version 2 on Android, and NOT on iOS until its notification P1 is closed (owner, 2026-11-02)', () => {
-    expect(PUSH_WAKE_DECLARED).toEqual({ android: 2, ios: 0 });
+  it('is declared at version 2 on both platforms (iOS since WP-W5; the estate switch stays the other lock)', () => {
+    expect(PUSH_WAKE_DECLARED).toEqual({ android: 2, ios: 2 });
+  });
+
+  it('the iOS extension takes an envelope: one id of two, its own answer status, only alert kinds (WP-W5)', () => {
+    const nse = read(NSE);
+    // Exactly one of the two ids, the id parameter of its source, `silent` for a queued row only.
+    expect(nse).toContain('Self.string(userInfo["envelopeId"])');
+    expect(nse).toContain('if !queued.isEmpty, envelope.isEmpty { return .queued(queued) }');
+    expect(nse).toContain('if !envelope.isEmpty, queued.isEmpty { return .envelope(envelope) }');
+    expect(nse).toContain('case .envelope: return "envelopeId"');
+    expect(nse).toContain('if case .queued = ref { urlStr += "&silent=');
+    // Each source refuses the other's answer status.
+    expect(nse).toContain('if case .envelope = ref { expected = "push" }');
+    expect(nse).toContain('guard answer == expected else {');
+    // The kinds an envelope may bring are the alert kinds of sendPushToUser: anything else would fall
+    // into the MLS decrypt ladder at `dispatch`'s default branch.
+    expect(nse).toContain('["social", "form_reminder", "channel"]');
+    expect(nse).toContain('return .failed("push-type-not-allowed")');
+    // The presentation goes on the content BEFORE the handlers run, and the post's earlier
+    // notification is replaced before the new one is handed over.
+    const pushed = nse.slice(nse.indexOf('case .push(let fields, let presentation):'));
+    const apply = pushed.indexOf('applyWakePresentation(presentation, content: content)');
+    expect(apply).toBeGreaterThan(0);
+    expect(apply).toBeLessThan(
+      pushed.indexOf('dispatch(type: type, userInfo: merged, content: content)')
+    );
+    expect(pushed.indexOf('removeSupersededPostDeliveries(fields: fields)')).toBeLessThan(
+      pushed.indexOf('dispatch(type: type, userInfo: merged, content: content)')
+    );
+    // The thread, the sound and the level the full push's `aps` decided are the ones applied.
+    const presentation = nse.slice(nse.indexOf('private func applyWakePresentation('));
+    for (const key of ['title', 'body', 'threadId', 'sound', 'interruptionLevel']) {
+      expect(presentation.slice(0, 2600)).toContain(`presentation["${key}"]`);
+    }
+    // A failed envelope is quiet and claims no queue row; a failed queued row keeps its claim.
+    const failed = nse.slice(nse.indexOf('case .failed(let stage):'));
+    const envelopeFailure = failed.slice(failed.indexOf('case .envelope:'));
+    expect(envelopeFailure.slice(0, 700)).toContain('content.sound = nil');
+    expect(envelopeFailure.slice(0, 700)).toContain('content.interruptionLevel = .passive');
+    expect(failed.slice(0, failed.indexOf('case .envelope:'))).toContain(
+      'noteWakeNoticeAnnouncement(queuedMessageId: queuedMessageId)'
+    );
+    // The first-unlock cause is told apart from a missing file, in letters only.
+    expect(nse).toContain('noteCause("wake-\\(Self.pushContextCause())")');
+    expect(nse).toContain('"push-context-unreadable"');
+  });
+
+  it('the iOS app takes a silent envelope through the same allowlist, one id of two', () => {
+    const app = read(IOS_APP);
+    const helper = app.slice(
+      app.indexOf('static void CanariHandleWakeBackgroundFrame(NSDictionary *data, void (^done)')
+    );
+    expect(helper).toContain('data[@"envelopeId"]');
+    expect(helper).toContain('isEnvelope ? @"envelopeId" : @"messageId"');
+    expect(helper).toContain(
+      'isEnvelope ? @"" : [NSString stringWithFormat:@"&silent=%@", silent]'
+    );
+    expect(helper).toContain('isEnvelope ? @"push" : @"frame"');
+    // The envelope's kinds are listed, and the fetched map still meets CanariHandleBackgroundFrame.
+    expect(helper).toContain('@"channel_read", @"welcome_request_pending", @"social"');
+    expect(helper).toContain('CanariHandleBackgroundFrame(fields, done);');
   });
 
   it('the Android service branches on it before anything else and fetches the wake route', () => {
@@ -186,6 +246,55 @@ describe('the wake-up push the registration promises', () => {
     expect(service).toMatch(/is HeldFrames\.WakeStep\.Dispatch -> \{[\s\S]*?dispatchEnvelope\(/);
   });
 
+  /**
+   * THE WIRING OF THE KEPT ADMISSION, pinned as the service writes it: the JVM tests drive the pure
+   * decisions, these pins say the service asks them. Deleting the claim, its release, the busy-lock or
+   * prepare keep, or the throw's count must fail here.
+   */
+  it('the service claims, releases, keeps and counts a background admission as AdmissionHold decides', () => {
+    const service = read(ANDROID);
+    const router = service.slice(service.indexOf('private fun routePush('));
+    const welcome = router.slice(
+      router.indexOf('if (msgType == "welcome_request_pending")'),
+      router.indexOf('if (data["isWelcome"] == "true")')
+    );
+    // The claim is taken before the run is queued, and released in the run's own finally and on a refused lane.
+    expect(welcome).toContain('!ADMISSIONS_IN_FLIGHT.claim(envelopeId)');
+    expect(welcome).toMatch(
+      /finally \{\s*if \(envelopeId != null\) releaseAdmission\(envelopeId\)/
+    );
+    expect(welcome).toContain(
+      'onRefused = { if (envelopeId != null) releaseAdmission(envelopeId) }'
+    );
+    expect(service).toMatch(/catch \(e: RejectedExecutionException\) \{[\s\S]*?onRefused\(\)/);
+    expect(service).toContain('if (ADMISSIONS_IN_FLIGHT.release(envelopeId))');
+    expect(service).toContain('rearriveHeldWakes(AdmissionHold.EXTRA_PASS_SOURCE)');
+    // A pass notes the copy it skipped, atomically with the check - and an EXTRA pass never notes (the proof
+    // that extra passes terminate, AdmissionHold.EXTRA_PASS_SOURCE).
+    expect(service).toContain(
+      'skipAtArrival(held, HeldFrameWorker.processRun(), ADMISSIONS_IN_FLIGHT, noteSkips)'
+    );
+    expect(service).toContain('noteSkips = source != AdmissionHold.EXTRA_PASS_SOURCE');
+    // Every keep is asked of AdmissionHold at the place the refusal is decided.
+    const admit = service.slice(
+      service.indexOf('private fun admitWelcomeRequest('),
+      service.indexOf('private class AddLockHold')
+    );
+    expect(admit).toContain('AdmissionHold.afterPreLockRefusal(known, ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterLockStep(step, ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterKeyPackageFetch(fetched, ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterStateLockBusy(ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterPrepareRefusal(reason, ctx.userId)');
+    // A throw is counted on the copy, and the run's start line is printed after the claim, once per run.
+    const wrapper = service.slice(
+      service.indexOf('private fun processWelcomeRequestBackground('),
+      service.indexOf('private fun holdAfterThrow(')
+    );
+    expect(wrapper).toContain('processWelcomeRequestBackground: run start group=');
+    expect(wrapper).toMatch(/catch \(e: Throwable\) \{[\s\S]*?holdAfterThrow\(/);
+    expect(service).toContain('AdmissionHold.failures(it)');
+  });
+
   it('an envelope is dispatched at most once by its id, and its failure line is decided at failure time (#4963)', () => {
     const service = read(ANDROID);
     const run = service.slice(
@@ -196,7 +305,14 @@ describe('the wake-up push the registration promises', () => {
     expect(run).not.toContain('markDrawn');
     expect(run).not.toContain('claimDraw');
     // A ledgered push (a post, a form reminder, a salon message) carries its envelope id to the branch.
-    expect(run).toContain('WakeAnswer.ledgered(fields["type"])');
+    expect(run).toContain('WakeAnswer.carriesEnvelopeId(fields["type"])');
+    // A welcome request is handed to the lane, which ENDS its wake: settled when done, kept when it
+    // could not run (a warm process, a server never reached) - never settled by the dispatch.
+    expect(run).toContain('EnvelopeRun.HANDED_TO_LANE');
+    expect(service).toContain('is AdmissionHold.End.Hold -> holdAdmission(');
+    expect(service).toContain(
+      'AdmissionHold.End.Done -> envelopeId?.let { supersedeHeldWake(it) }'
+    );
     // The branch that DRAWS claims it first and records it where the draw ENDS, given back on a failure.
     const router = service.slice(service.indexOf('private fun routePush('));
     // The claim is taken INSIDE the work's own thread or lane task (one that never starts leaves
@@ -255,7 +371,9 @@ describe('the wake-up push the registration promises', () => {
       router.indexOf('if (data["isWelcome"] == "true")')
     );
     expect(welcome).not.toContain('EnvelopeDraw');
-    expect(welcome).not.toContain('ENVELOPE_KEY');
+    // Its envelope id is read for ONE purpose: the run's own end settles or keeps the wake (AdmissionHold).
+    expect(welcome).not.toContain('claimEnvelopeDraw');
+    expect(welcome).toContain('val envelopeId = data[HeldFrames.ENVELOPE_KEY]');
     // Two books, each bounded on its own.
     expect(read(ANDROID_ANSWER.replace('WakeAnswer.kt', 'WakeReplayPasses.kt'))).toContain(
       'ENVELOPES("envelope_draws.json", ENVELOPE_CAP)'
@@ -269,7 +387,7 @@ describe('the wake-up push the registration promises', () => {
       'EnvelopeRun.DRAWN_NOW, EnvelopeRun.HANDLED_NOW -> supersedeHeldWake(ref.id)'
     );
     expect(service).toMatch(
-      /dispatchEnvelope\(WakeAnswer\.refOf\(held\.fields\)\?\.tag \?: "none", held\.frameKey, step\.fields\)/
+      /dispatchEnvelope\(WakeAnswer\.refOf\(held\.fields\)\?\.tag \?: "none", held\.frameKey, step\.fields, [^)]*\)/
     );
     expect(service).toContain('EnvelopeRun.HANDLED_NOW -> HeldFrames.Replay.HANDLED');
     // The failure line comes from the pure decision, asked with the foreground of NOW.

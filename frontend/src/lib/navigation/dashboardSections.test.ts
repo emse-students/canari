@@ -21,6 +21,7 @@ function groups(memberships: Association[], over: Partial<DashboardFacts> = {}) 
     displayName: null,
     mayOpenAdmin: false,
     adminPending: 0,
+    bureauLiveChatPending: 0,
     adminScope: { title: () => 'Admin' },
     isReviewer: false,
     memberships,
@@ -101,6 +102,40 @@ describe('the Administration row badge (owner, 2026-11-18)', () => {
   });
 });
 
+describe('the bureau live reports entry', () => {
+  const entry = (over: Partial<DashboardFacts>) =>
+    groups([], over)
+      .flatMap((g) => g.rows)
+      .find((r) => r.key === 'bureauLiveReports');
+
+  it('is absent for a reader with nothing waiting (a non-holder, or a holder with no report)', () => {
+    expect(entry({ bureauLiveChatPending: 0 })).toBeUndefined();
+  });
+
+  it('is a link to the screen, badged with the pending count, once a report waits', () => {
+    const row = entry({ bureauLiveChatPending: 3 });
+    expect(row?.href).toBe('/live-reports');
+    expect(row?.badge).toBe(3);
+  });
+
+  it('leaves a content moderator' + 's Administration row as it was', () => {
+    const admin = groups([], {
+      mayOpenAdmin: true,
+      adminPending: 2,
+      adminScope: { title: () => 'Admin', description: () => '' } as never,
+    })
+      .flatMap((g) => g.rows)
+      .find((r) => r.key === 'admin');
+    expect(admin?.badge).toBe(2);
+    expect(
+      entry({
+        mayOpenAdmin: true,
+        adminScope: { title: () => 'Admin', description: () => '' } as never,
+      })
+    ).toBeUndefined();
+  });
+});
+
 describe('the Menu grid (owner, 2026-12-09)', () => {
   it('draws two headed tile groups, campus life then services, in the owner order', () => {
     const gs = groups([]);
@@ -127,6 +162,20 @@ describe('the Menu grid (owner, 2026-12-09)', () => {
     const on = groups([], { canaquizAvailable: true }).find((g) => g.key === 'services')!;
     expect(on.rows.map((r) => r.key)).toEqual(['shop', 'forms', 'bookings', 'games', 'canaquiz']);
     expect(on.rows.at(-1)?.href).toBe('/canaquiz');
+  });
+
+  it('shows the Calendrier row in Campus only once the person switched the section on', () => {
+    const campus = (over: Partial<DashboardFacts>) =>
+      groups([], over)
+        .find((g) => g.key === 'campus')!
+        .rows.map((r) => r.key);
+    expect(campus({})).not.toContain('timetable');
+    expect(campus({ timetableEnabled: false })).not.toContain('timetable');
+    expect(campus({ timetableEnabled: true })).toContain('timetable');
+    const row = groups([], { timetableEnabled: true })
+      .find((g) => g.key === 'campus')!
+      .rows.find((r) => r.key === 'timetable')!;
+    expect(row.href).toBe('/timetable');
   });
 
   it('keeps identity, managed, admin, review and account as rows, and Notifications is gone', () => {

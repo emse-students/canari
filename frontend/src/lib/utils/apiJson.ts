@@ -26,6 +26,7 @@
 
 import { isContractRefusalCode } from './refusalContract';
 import { TransportFailureError } from './transportFailure';
+import { redactRequestText } from './requestPath';
 
 /**
  * WHO ANSWERED: our gateway (`gateway`, a JSON body) or something in front of it (`edge`: the host's
@@ -129,9 +130,11 @@ export function isAwaitingAdmissionBody(status: number, body: unknown): boolean 
  * and retries exactly as for any other transport failure.
  */
 export class NotFromApiError extends TransportFailureError {
+  /** What was being asked, for the log (`POST /api/mls/send`), as a log may name it (requestPath.ts). */
+  readonly where: string;
+
   constructor(
-    /** What was being asked, for the log (`POST /api/mls/send`). */
-    readonly where: string,
+    where: string,
     /** The status the impostor answered with - a 2xx, which is the whole point. */
     readonly status: number,
     /** The `Content-Type` it sent, or null when it sent none. */
@@ -141,10 +144,11 @@ export class NotFromApiError extends TransportFailureError {
   ) {
     super(
       cause,
-      `${where} answered ${status} with ${contentType ?? 'no content type'}` +
+      `${redactRequestText(where)} answered ${status} with ${contentType ?? 'no content type'}` +
         `${cause === null ? '' : ` and an unparseable body (${String(cause)})`}` +
         ' - not the API, read as no answer'
     );
+    this.where = redactRequestText(where);
     this.name = 'NotFromApiError';
   }
 }

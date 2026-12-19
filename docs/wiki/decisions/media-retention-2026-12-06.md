@@ -1,6 +1,6 @@
 ## Chat media retention: keep the 90-day idle rule, re-upload before eviction (owner, 2026-12-06)
 
-The decision record behind [the media cache question](../open-questions.md#should-the-media-caches-sole-copies-count-against-its-cap---decided-owner-2026-12-06). The owner wants retention policies motivated by literature and benchmarks, so every claim below carries its source. Facts about the device cache are in [media-service](../services/media-service.md#the-local-copy-follows-the-cap-owner-2026-12-10).
+The decision record behind [the media cache question](../open-questions.md#should-the-media-caches-sole-copies-count-against-its-cap---decided-owner-2026-12-06). The owner wants retention policies motivated by literature and benchmarks, so every claim below carries its source. Facts about the device cache are in [media-service](../services/media-client-download.md).
 
 ### The decision
 

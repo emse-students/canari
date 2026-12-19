@@ -18,6 +18,8 @@ import { isTransportFailure } from '$lib/utils/transportFailure';
 import { onPageDeparture } from '$lib/utils/pageUnload';
 import { getIsTabLeader } from './tabLeader';
 import { adminQueuesChanged } from '$lib/admin/adminQueueCounts.svelte';
+import { liveListChanged } from '$lib/live/liveListSignal';
+import { siblingCallChanged } from '$lib/utils/siblingCallSignal';
 import { isGroupInCreation } from '$lib/utils/chat/groupsInCreation';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
@@ -336,6 +338,10 @@ export async function syncConnectionAfterWsOpen(
   const signOutsAtStart = signOutGeneration();
   // A frame sent while the socket was down is never replayed: the admin badges ask again.
   adminQueuesChanged('socket-open');
+  // The same for the feed's live card: a start sent while the socket was down is never replayed.
+  liveListChanged('socket-open');
+  // And for the "another device is in a call" notice: the resume of a native shell reopens the socket.
+  siblingCallChanged('socket-open');
   const verdicts: AbsentGroupVerdicts = new Map();
 
   // 1. Publish KeyPackages

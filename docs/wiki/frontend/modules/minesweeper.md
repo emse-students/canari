@@ -49,7 +49,7 @@ tap DUG - a second tap on a cell the first tap flagged is a real second action (
 **Controls.** The board is FITTED as large as the padded screen allows (it used to stop at 1x), refits on
 rotation or resize until the player has moved it, and can never be dragged or zoomed out of reach
 (`clampView`). A drag works with a plain mouse press too, a flick glides and stops against an edge, the
-long press is 350 ms (was 450) with a progress ring drawn above the finger, and the phone vibrates on a
+long press is 100 ms since 2026-12-19 (was 350, 450 before) with a progress ring drawn above the finger, and the phone vibrates on a
 long press, a win and a loss. Cell handlers are delegated from the grid (one set, not five per cell).
 
 **Fixed on the way:** a pinch left `justPanned` set, so the NEXT tap was swallowed; and the browser's
@@ -286,7 +286,7 @@ right edge near the bottom: no Back; the Back button still leaves; the Games lis
 
 ### The solved state replaces the bubble and never the board (2026-12-01)
 
-Read on `1.8.5-alpha.3` ([readings](../../device-verification.md#the-readings-of-2026-12-01-185-alpha3-build-100800503-the-minesweeper-lessons-bar-legend-and-board-at-large-text)): the solved panel stacked two rows (title, count, then the call to action: about 110 px at text 130%) in place of the 80 px bar, so the board slot lost 30 px or more at the moment of success and fell to 0-12 px on 7 lessons at `360x640` / 130%. The fix is structural, not a smaller panel. **The bubble is already the lesson's one fixed-height box, so the success takes ITS place** (`solvedSummary` snippet: the lesson's short name, the title "Leçon réussie !" / "Motif maîtrisé !" which takes focus, the "n / total" count, in a `flex items-start` row where the title wraps and the other two never shrink; the last step's text, the "why" of the solve, stays UNDER that row and scrolls inside the bubble, and the bubble is NOT a live region while solved so the focused title is the only announcement). The bar height is one token (`barHeight`, `min-h-20`) shared by the playing bar and the solved panel, pinned by a test; **the panel under the legend keeps only the actions and is exactly as tall as the playing bar (`min-h-20`)**. The board's slot therefore has the same height solved or not, by construction. A short screen (`@media (max-height: 44rem)`) takes `--ms-bubble-h: clamp(5rem, 13dvh, 12rem)` and a `gap-1.5` column gap, written `[@media(max-height:44rem)]:gap-1.5` on the section (a floor of 5 rem, and the text still scrolls inside under its fade): that is what lets the 8-row `chain` board (136 px at its 1 rem floor) fit at `360x640` / 130%, where it was cut by 19 px, so the slot no longer scrolls on any goal. The page never scrolls (unchanged). **The query reads the viewport height, which is not what was captured:** the captures are `360x640` and `393x852` only, so a `360x720` phone at text 130% (720 px is above the 44rem = 704 px line, so it keeps the roomier layout and may still be tight) was NOT captured, and `dvh` follows the browser chrome (the small viewport) where the media query follows the layout viewport; a phone between them is a reading owed.
+Read on `1.8.5-alpha.3` ([readings](../../device-verification.md)): the solved panel stacked two rows (title, count, then the call to action: about 110 px at text 130%) in place of the 80 px bar, so the board slot lost 30 px or more at the moment of success and fell to 0-12 px on 7 lessons at `360x640` / 130%. The fix is structural, not a smaller panel. **The bubble is already the lesson's one fixed-height box, so the success takes ITS place** (`solvedSummary` snippet: the lesson's short name, the title "Leçon réussie !" / "Motif maîtrisé !" which takes focus, the "n / total" count, in a `flex items-start` row where the title wraps and the other two never shrink; the last step's text, the "why" of the solve, stays UNDER that row and scrolls inside the bubble, and the bubble is NOT a live region while solved so the focused title is the only announcement). The bar height is one token (`barHeight`, `min-h-20`) shared by the playing bar and the solved panel, pinned by a test; **the panel under the legend keeps only the actions and is exactly as tall as the playing bar (`min-h-20`)**. The board's slot therefore has the same height solved or not, by construction. A short screen (`@media (max-height: 44rem)`) takes `--ms-bubble-h: clamp(5rem, 13dvh, 12rem)` and a `gap-1.5` column gap, written `[@media(max-height:44rem)]:gap-1.5` on the section (a floor of 5 rem, and the text still scrolls inside under its fade): that is what lets the 8-row `chain` board (136 px at its 1 rem floor) fit at `360x640` / 130%, where it was cut by 19 px, so the slot no longer scrolls on any goal. The page never scrolls (unchanged). **The query reads the viewport height, which is not what was captured:** the captures are `360x640` and `393x852` only, so a `360x720` phone at text 130% (720 px is above the 44rem = 704 px line, so it keeps the roomier layout and may still be tight) was NOT captured, and `dvh` follows the browser chrome (the small viewport) where the media query follows the layout viewport; a phone between them is a reading owed.
 
 **Measured** (static build, Chrome emulating a phone, `cap-solved` probe: 34 lessons x `360x640` and `393x852` x text 100 / 115 / 130%, goal and solved states, 408 captures per build; "cut" = the grid's box leaves the slot's): before, solved at `360x640`: 1, 4 and **15** boards cut at 100 / 115 / 130%, the slot down to 106, 28 and **0** px, and the goal of `chain` cut by 19 px at 130%; at `393x852` none cut. After: **0 boards cut in all 12 cells, the solved slot equal to the goal slot** (174 / 142 / 103 px smallest at `360x640`, 288 / 274 / 240 at `393x852`), page overflow 0 everywhere, `chain` at 130% drawn whole (slot 137 px for a 136 px grid, 16 px cells). The only inner scroll left is 2 px on `gt_two_lt` solved at `393x852` (a count badge overhanging the grid, not a cut row, unchanged by the fix). The title-over-counter overlap reported on `chain` was not reproducible by an element-rectangle probe even before the fix; the new layout has no two elements sharing a row but the flex row above. The bubble's goal text scrolls inside itself 13 px more on a short screen (it already did): a reading of the real screens stays owed.
 
@@ -581,7 +581,7 @@ shows `verifiedAt` through `formatRelative` (`utils/time.ts`), the exact date in
 | Setting | Default | Reads |
 | --- | --- | --- |
 | Double-tap zoom | on | the double-tap branch of `handleGridClick` |
-| Long-press delay | 350 ms, 150-600 in steps of 50 (the floor was 200 until 2026-11-13) | the long-press timer AND the ring's duration |
+| Long-press delay | 100 ms, 100-600 in steps of 50 (the default was 350 and the floor 200, then 150, until 2026-12-19) | the long-press timer AND the ring's duration |
 | Vibrations | on | `buzz()` in front of every `haptic()` call |
 | Animation speed | normal; `off` when the system asks for reduced motion and nothing is stored | zoom transition, overlay fade/scale, win glow (CSS `--ms-anim`) |
 
@@ -849,7 +849,10 @@ in the watch and read whole on the server):
   far from the last, nothing to read). Humans: 112.4 at the least, 167.5 at the 5th percentile, 316.6 at the median;
   the cheated wins 65 to 111. **THE MARGIN IS THIN** - 112 against 100, on 15 players: a slow, even honest player can
   one day fall under it. The refusal line therefore carries `slope=`, `intercept=`, `moves=` and the double-tap count
-  (`double_taps=n/gaps share=`), so a wrong refusal is readable from the log alone.
+  (`double_taps=n/gaps share=`), so a wrong refusal is readable from the log alone. **THE FIT LEAVES OUT PAUSES (2026-12-19):**
+  a gap over `SLOPE_GAP_CEILING_MS` (10 s) is the player away, not a hand paying for distance, and a few of minutes outweigh
+  hundreds of hand-sized gaps in a least-squares fit. An honest win of 365 moves over 2 h 6 min (pace 0.05, no double tap)
+  read slope -8338 and was refused; the pairs over the ceiling no longer enter the sums (`fitted` counts the ones that do).
 
 Both are checked after the rhythm, before the replay. The honest test fixtures (`honestWin`, `readingOrderCheat`, the
 modal's ranked win) now pay 200 ms a cell travelled (`HAND_MS_PER_CELL`), as a hand does.
@@ -1184,7 +1187,7 @@ read it); client specs for the board after n moves forwards and backwards withou
 clock to move count, the viewer's states, the modal stamping a won game (moves from 0, non-decreasing,
 claimed = last `t`) and the Games page button. **Read on dev 2026-11-18 (`1.7.0-alpha.12`):** migration 175
 applied (the replay row stored with the score), and the first viewer as a real global admin at phone width
-([readings](../../device-verification.md#the-phone-and-web-readings-of-2026-11-18-s6-170-alpha12-live-moderations-last-halves-the-reel-card-overlays-the-birthday-morning)).
+([readings](../../device-verification.md)).
 
 **Added 2026-11-18, after that reading (owner's three follow-ups):** specs for the button shown to a non-admin
 too, who may read a replay (a member: any visible player's, their own; not a banned player's; an admin: all),
@@ -1228,6 +1231,16 @@ plain member a 404. The scrubber both ways and the refit on a stage change are `
 
 **Tests.** Client: `pendingSubmits.test.ts`, `spareChallenge.test.ts` (offline start on the spare, one held, older generator dropped), `pendingResend.test.ts` (session, online, foreground), the modal's stats-settings test (a lost answer resent on the next mount, a terminal refusal dropped, the failed start told, a ranked start offline on the spare). Server: `minesweeper.replay.spec.ts` (a late, a superseded and a spare-long-held challenge accepted at the claimed time; an unverifiable one still refused and stored `rejected`; the minimum on the claim; the pace warning; the idempotent answer) and `minesweeper.timings.spec.ts`.
 
+## The medals (owner, 2026-12-19)
+
+The 37 achievements are drawn as MEDALS in the style of the validated sheet of 2026-12-17 ([mock-up decisions](../../decisions/2026-12-17/minesweeper-medals-mockup.md), the owner's go on the sheet 2026-12-19). A medal is a RING (bronze, silver, gold for the four tiered ones; navy with a yellow line for a single level; violet and dotted for a secret; a dashed placeholder for a secret nobody earned), then the ART, which already holds its family disc: `ACHIEVEMENT_ART` (28, client) and `SECRET_ART` (9, server, sent once earned). Every colour is a `--color-ach-*` token (`fam-<family>-a/-b`, `ring-<kind>-0/1/2`, hex-named for the drawings); `medalsCatalogue.test.ts` pins the 37 drawings, their tokens and the rings. `You'll be back` is King George III, an original caricature (id `youllbeback`, unchanged).
+
+**The profile strip of five.** The player chooses up to five medals; with no choice it is the five RAREST they hold (`resolveStrip`, ties broken by catalogue order). Any medal can be HIDDEN from the other members: it is absent from their view of the earned list and of the strip. The choice is stored on the server (`minesweeper_medal_prefs`, migration 236: `strip` NULL = default, `masked`; erased with the account) so that another member's read answers from it. `PUT minesweeper/achievements/choice { strip, masked }` accepts only medals the caller HOLDS (a refusal tells nothing about the others) and answers with the refreshed own view. Both reads (`GET minesweeper/achievements`, `GET minesweeper/users/:id/achievements`) now carry `strip`, `rarity` and, on one's own view only, `masked` and `chosen` (`MinesweeperMedalsService.decorate`).
+
+**Rarity** is the share of players holding a medal (percent, one decimal), shown on the medal's sheet and never on the shelf tile, never as a rank. It is computed OFF the request path: one aggregate over `minesweeper_achievements` (banned players left out; players = those with a ranked score or an achievement), run by `MinesweeperRarityScheduler` (the ONLY caller of the aggregate) once at boot and every ten minutes, held in memory per replica. **Cold start:** a read never computes the figures, so before the first success it answers `rarity` with no figure (the default strip then falls back to the catalogue order) and logs nothing; a failed tick keeps the previous figures and logs ONE error, so a database that is down is never hammered by readers. Another member's `lockedSecrets` is counted from what THEY are shown, so a hidden secret cannot be inferred from it. A medal named twice in a saved choice is refused with a 400, and the answer of the save is in the caller's language like the read.
+
+**The shelf** (`ProfileMinesweeperAchievements`) is a grid of tiles by family. On one's own view the strip sits on top (with a reset to the five rarest once chosen) and the medals still to earn are greyed; another member sees earned medals only, no figure and no "not yet". A medal's sheet (`MinesweeperMedalSheet`) shows the name, the condition, the tiers, the date, the rarity, and on one's own earned medals the two controls (on the strip, hide from the others). No italic reference line (owner, 2026-12-18). Medals are never revoked by this feature: it reads what the judge awarded.
+
 ## Achievements (owner, 2026-12-15)
 
 **Read on the Mi 9T, 2026-12-16 (`1.11.1-alpha.1`, dev): PASS.** One ranked win named its six achievements on the end
@@ -1237,7 +1250,7 @@ ban, the banner in dark.
 
 Decisions: [public and earned only](../../decisions/2026-12-15/minesweeper-achievements-are-public-and-earned-only.md), [verified by the server](../../decisions/2026-12-15/minesweeper-achievements-are-verified-by-the-server.md), [announced on the end screen only](../../decisions/2026-12-15/minesweeper-achievements-are-announced-on-the-end-screen-only.md), [moderation](../../decisions/2026-12-15/minesweeper-achievements-moderation.md), [secret text on the server](../../decisions/2026-12-15/minesweeper-achievements-secret-text-lives-on-the-server.md); of 2026-12-17: [the thresholds tuned, "Super 8", Top Gun caught up](../../decisions/2026-12-17/minesweeper-achievements-tuned.md); of 2026-12-16: [the catalogue of 35](../../decisions/2026-12-16/minesweeper-achievements-catalogue-of-35.md), [who judges what](../../decisions/2026-12-16/minesweeper-achievements-who-judges-what.md), [where the list lives](../../decisions/2026-12-16/minesweeper-achievements-where-the-list-lives.md), [what a loss counts as play time](../../decisions/2026-12-16/minesweeper-achievements-loss-play-time.md), [long wins](../../decisions/2026-12-16/minesweeper-long-wins-are-accepted.md). Charter principle 3: nothing here brings a player back.
 
-**Where the judging lives.** `apps/social-service/src/minesweeper/minesweeper.achievements.ts` (pure: the `CATALOGUE` of 36, the thresholds,
+**Where the judging lives.** `apps/social-service/src/minesweeper/minesweeper.achievements.ts` (pure: the `CATALOGUE` of 37, the thresholds,
 the per-move tally and `derivedAchievements`) and `minesweeper.achievements.service.ts` (storage, `reconcile`, `awardEvents`, `declare`, the read).
 The replay of a ranked win already runs `verifySolve` with an `observe` hook on the board BEFORE each move; the achievement
 tally rides on it and the score row keeps six nullable facts (migrations 217 and 221): `guessCount`, `flagActions`, `wastedMoves`,
@@ -1289,25 +1302,18 @@ was refused).
 span, idempotence, revocation, declarations, events, the secrets' count, ban, the lock), `movePacking.spec.ts`. The SQL needs a real
 PostgreSQL and is not covered by the suite.
 
-**The screens.** `achievements.ts` is the 27 PUBLIC achievements' catalogue (name, condition, tier chips; Paraglide) and the
+**The screens.** `achievements.ts` is the 28 PUBLIC achievements' catalogue (name, condition, tier chips; Paraglide) and the
 list builder: every public one is drawn, earned in colour and the others greyed with their condition, by family in the owner's
 order (Debut, Chrono, Doigte, Podium, Endurance, Defaite, Ultime), then a "Secret" section holding the earned secret ones and a
 generic placeholder per locked one (the server sends a COUNT). The 9 secret ones (id, name, art) live on the server only:
 they arrive as `label` and `art` once earned, and `achievementsSecretText.test.ts` fails if an id, a name or a picture
 reaches the messages, the catalogue or `achievementArt.ts`, or if a colour token of the server art is missing from `app.css`.
-`MinesweeperAchievementBadge` is the ONE art component (a medal gradient from the family's `--color-ach-fam-*` tokens, the
-flat-polygon art by id from `achievementArt.ts` or the server's SVG). `MinesweeperAchievementCard`: image, name, condition,
-tier chips; a tap shows the date; an earned secret one shows image and name only. The full list lives on the MINESWEEPER profile,
+`MinesweeperAchievementBadge` is the ONE medal component (see [The medals](#the-medals-owner-2026-12-19)). `MinesweeperMedalTile` and `MinesweeperMedalSheet` replace the old card: a tile on the shelf, a sheet on a tap; an earned secret one shows image and name only. The full list lives on the MINESWEEPER profile,
 `/games/player/[id]` (`ProfileMinesweeperAchievements`, own route for one's own id, the public one otherwise); the main
-profile only shows the small "N succes" counter (`ProfileMinesweeperAchievementCount`) linking to it. `MinesweeperAchievementBanner`
+profile shows the small "N succes" counter (`ProfileMinesweeperAchievementCount`) and the strip of five (`ProfileMinesweeperMedalStrip`), both linking to it. `MinesweeperAchievementBanner`
 is the ONLY announcement: the end-of-game banner, fed by the submit's `achievements` and by what the phone declared.
 
-**The Stats tab** (`MinesweeperStats`) leads with the personal record and what it gained since the first ranked win
-(`firstMs - bestMs`), then the rank now with the best rank ever, the rank inside the player's promo (a tile shown only with a promo and a win: `promo`, `promoRank`, SQL `/* stats:promorank */`), wins, played with the win rate, losses; the last 20 wins as a
-chart whose record bar is gold; and the strip of earned achievements ("7 sur 36"). It carries no average and no median (owner,
-2026-12-16: they hid the progress; the server stopped computing them). `stats()` returns `firstMs` (oldest verified win) and
-`bestRank` (each personal-best-setting win ranked against the others' bests at that moment; banned players excluded; later
-removals not replayed). All three are SQL (`/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
+**The Stats tab** (`MinesweeperStats`) loads the player's own profile and draws it with the ONE figures component, then the strip of earned achievements ("7 sur 37"): see [the player profile](#the-player-profile-owner-2026-12-17). `GET minesweeper/stats` (the old read of this tab) stays for installed builds ([legacy](../../legacy-compatibility.md)); its `firstMs` and `bestRank` come from `rankedRecord` (SQL `/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
 
 **Declaration ordering and ownership.** A declaration that reaches the server before the first-dig ping set `playedAt` is answered with a typed 409 (`code: challenge_not_started`), which the client keeps owed (`declareSettled` in `api.ts`, by the code, never the message); every other 4xx is a verdict. The owed list is stored per account (`owedDeclaresKey`), so one account's debt is never sent as another's after a re-login. With no signed-in account there is no bucket: `oweDeclare` logs a warning and drops the declaration (an `.anonymous` bucket was never resent, so it would be owed for ever). **A game that never starts settles by its own date:** the owed entry carries `until` (the challenge's `expiresAt`, a fact the phone holds), and the expected `challenge_not_started` refusal is logged at debug, never warned; once `until` has passed the game can no longer start and the debt is settled. No counter: the date is the proof of termination. The settings page posts `legacy_entry` only when the account does not already hold `og`.
 
@@ -1326,3 +1332,30 @@ logs a refusal. A declaration is DURABLE: written to `canari.minesweeper.owed-de
 The judge only ran at a game event, so an old win was credited at the player's NEXT game, and its banner then named the older credits too. Now `settle` runs a catch-up (insert-only `reconcileIn` under the per-player lock) on the owner's own read (`ownAchievements`), and `judgeNewWin` / `declare` run the same catch-up BEFORE the award, with the facts of the new game left out, so the end-of-game banner names only what that game earned. Chosen over a data migration: the judge (Paris days, speed tiers, meta achievements, rank standing) exists only in TypeScript, and a SQL copy would drift. It is idempotent (primary key), costs three reads under a lock, and `earnedAt` of a caught-up credit is the time of the read. Other players' views do not write, so they show it once the owner has opened the game or profile.
 
 Two details of the catch-up. **The judged game stays in the facts as a boundary** (`excluded` on `WinFacts` / `LossFacts`): it ends a run of losses and caps the span of the loss before it, but credits and counts nothing, so the catch-up never over-credits what the full reconcile of the same transaction would revoke. **A credit that comes from a score is dated by that score's `verifiedAt`**, not by the day of the read (history and meta ones have no score and read the day they are credited). **Event achievements (ranks, records) cannot be credited to past wins**: they are the standing of a moment, written when that win was judged, and a standing cannot be rebuilt for a past date, so only the derived ones are caught up.
+
+## The player profile (owner, 2026-12-17)
+
+`/games/player/[id]` (the route, the face and name through `Avatar` / `UserName`, the ranking badge, a link to the Canari profile) and the Stats tab draw
+the SAME figures: `MinesweeperPlayerFigures.svelte` (warm medal hero with the record and its gain, rank tiles, totals tiles, the last 20 wins as bars with the record in
+gold, the ranked-only note). The page adds the achievements by family (`ProfileMinesweeperAchievements`: the player's own list keeps greyed and locked cards, another
+member's shows earned ones only). A name in the ranking opens the page (the name area of the row is the link; the replay and moderator buttons are siblings; an absent account is plain
+text). Decision, the definition of every figure and what others see: [decision](../../decisions/2026-12-17/minesweeper-player-profile.md).
+
+**Server.** `GET minesweeper/users/:userId/profile` (`MinesweeperPlayerService.profile`, pure shaping in `minesweeper.player.ts`): `{ visible: false }` for a banned player, across the
+review cohort, or with no win; otherwise `rankedRecord` (the part of `stats` made of wins: best, ranks, first win, 20 latest wins) plus `totals`. `played`, `lost`, `winRate` exist
+in the JSON only for the player (`shapeProfile`). Totals are ONE aggregate (`/* player:totals */`) over the wins joined to their challenges; the replay-derived ones count only the rows
+whose `flagsPlaced` (migration 231) is set and the answer says how many (`countedWins` of `wins`). `replayFacts` replays a win with the same observers as the submit; `MinesweeperPlayerService.drainBatch`, run by `MinesweeperFactsScheduler` (a tick every 20 s, five replays, ONE global advisory lock, a terminal `factsUnreadable` mark; no request starts it), fills the
+older rows. A replay costs about 380 ms, hence stored rather than computed at read time.
+
+**Tests.** `minesweeper.player.spec.ts` (the facts of a known replay, the shape for self and others), `minesweeper.player.integration.spec.ts` (REAL PostgreSQL: migration 231 twice,
+the totals and their coverage, the drain tick, the global lock, the terminal mark, an old row without facts, no loss NUMBER for another member, ban and unban, no win, a removed score, an unreadable replay),
+`minesweeper.achievements.spec.ts` (another member sees the achievements of defeats; "any%" judged against its award date and still revoked; `flagsPlaced`); client `MinesweeperPlayerFigures.svelte.test.ts`, `MinesweeperStats.svelte.test.ts`,
+`routes/games/player/[id]/page.svelte.test.ts`, `routes/games/page.svelte.test.ts` (the row link).
+
+## Double flag guard (2026-12-19)
+
+`doubleFlag.ts`: `flag()` in the modal ignores a second flag toggle of the same cell within 150 ms (a double click would put the flag on and straight off). The ignored toggle is never pushed to the move list.
+
+## Chord on press (2026-12-19)
+
+`chordOnPress.ts`: a press on a revealed number runs the chord (`dig` -> `chordCell`, the flag chord and the open chord alike) from `pointerdown`, and the click that ends the press is swallowed through `longPress.fired`. Only while the view is at its fit scale: zoomed in, a finger on a number may start a pan, so the chord waits for the release. Side effect: the double-tap zoom no longer works on a revealed number at fit scale (hidden cells still zoom).

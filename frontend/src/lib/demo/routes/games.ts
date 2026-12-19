@@ -4,7 +4,7 @@ import type {
   LeaderboardPage,
   MinesweeperPromos,
   MinesweeperStanding,
-  MinesweeperStats,
+  MinesweeperPlayerProfile,
 } from '$lib/minesweeper/api';
 import { minutesAgo } from '../clock';
 import { DEMO_PEOPLE, DEMO_USER } from '../fixtures/people';
@@ -42,28 +42,52 @@ get<MinesweeperStanding>('/api/minesweeper/me', () => ({
   moveCount: entries[ME].moveCount,
   verifiedAt: entries[ME].verifiedAt,
 }));
-get<MinesweeperStats>('/api/minesweeper/stats', () => ({
-  played: 14,
-  won: 9,
-  lost: 5,
-  winRate: 9 / 14,
-  bestMs: TIMES_MS[ME],
-  rank: ME + 1,
-  firstMs: 96_000,
-  bestRank: ME + 1,
-  promo: 2029,
-  promoRank: ME + 1,
-  recent: [entries[ME]].map(({ scoreId, durationMs, moveCount, verifiedAt }) => ({
-    scoreId,
-    durationMs,
-    moveCount,
-    verifiedAt,
-  })),
-}));
+/** The profile of a demo player: the viewer's own carries the defeats, another member's has none (as the server shapes it). */
+get<MinesweeperPlayerProfile>('/api/minesweeper/users/:id/profile', (_req, { id }) => {
+  const at = Math.max(
+    0,
+    entries.findIndex((e) => e.userId === id)
+  );
+  const self = id === DEMO_USER.id;
+  const wins = 9;
+  return {
+    visible: true,
+    self,
+    won: wins,
+    bestMs: TIMES_MS[at],
+    rank: at + 1,
+    firstMs: TIMES_MS[at] + 55_000,
+    bestRank: at + 1,
+    promo: 2029,
+    promoRank: at + 1,
+    recent: [entries[at]].map(({ scoreId, durationMs, moveCount, verifiedAt }) => ({
+      scoreId,
+      durationMs,
+      moveCount,
+      verifiedAt,
+    })),
+    totals: {
+      countedWins: wins,
+      wins,
+      minesFound: wins * 150,
+      cellsCleared: wins * 426,
+      playTimeMs: wins * 90_000,
+      flagsPlaced: 212,
+      guessesSurvived: 6,
+      winsWithoutFlag: 2,
+      fastestPace: 2.6,
+    },
+    ...(self ? { played: 14, lost: 5, winRate: 9 / 14 } : {}),
+  };
+});
 get<MinesweeperAchievementsView>('/api/minesweeper/achievements', () => ({
   earned: [],
   lockedSecrets: 0,
   total: 0,
+  strip: [],
+  chosen: false,
+  masked: [],
+  rarity: {},
 }));
 
 const quizzes: QuizSummary[] = [

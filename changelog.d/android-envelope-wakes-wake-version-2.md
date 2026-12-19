@@ -1,3 +1,0 @@
-### Added - Android takes the envelope wake (`wakeVersion` 2), so salon, social and welcome-request pushes can go content-free
-
-The Android build now declares `wakeVersion: 2`, fetches `GET /mls/push/wake?envelopeId=` when a wake names an envelope and routes the answer through the same dispatcher a full push takes, the welcome-request admission included, in arrival order; a held envelope is replayed like a held message wake. Nothing changes for a user while the server's `push_mode` stays `full`, and the production switch and the wake counters are untouched ([design](docs/wiki/protocols/content-free-push.md#wp-w4-as-built-2026-12-16)).

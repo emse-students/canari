@@ -2,7 +2,7 @@
  * The minesweeper achievements on the client (owner, 2026-12-16; charter principle 3: nothing here pushes, nags or
  * counts a streak). The SERVER judges and awards them; this file only NAMES what it sends and groups it for display.
  *
- * The 27 public achievements are drawn here (name, condition, art, tier chips). The 9 secret ones are NOT: their id,
+ * The 28 public achievements are drawn here (name, condition, art, tier chips). The 9 secret ones are NOT: their id,
  * name and picture live on the SERVER ONLY and arrive as `label` and `art` once earned, and a locked one is a generic
  * placeholder ([decision](docs/wiki/decisions/2026-12-16/minesweeper-achievements-catalogue-of-35.md)). Nothing in
  * this file or in the Paraglide messages names one (`achievementsSecretText.test.ts` fails otherwise).
@@ -22,12 +22,26 @@ export interface EarnedMinesweeperAchievement {
   art?: string;
 }
 
-/** What a client may learn of a player's achievements: the earned ones, a COUNT of the locked secrets, the total. */
+/**
+ * What a client may learn of a player's achievements: the earned ones, a COUNT of the locked secrets, the total, the
+ * profile strip (at most five ids, never a hidden one in another member's view), the rarity of each medal (percent of
+ * players) and, on one's own view only, the hidden list and whether the strip was chosen.
+ */
 export interface MinesweeperAchievementsView {
   earned: EarnedMinesweeperAchievement[];
   lockedSecrets: number;
   total: number;
+  strip: string[];
+  chosen: boolean;
+  masked: string[];
+  rarity: Record<string, number>;
 }
+
+/** What the ring of a medal says: a tier, a single level (navy) or a secret (violet). */
+export type MedalRing = 'bronze' | 'silver' | 'gold' | 'unique' | 'secret';
+
+/** How many medals the profile strip holds. */
+export const STRIP_SIZE = 5;
 
 /** What a ranked submit or a declaration announces for what was just unlocked. */
 export interface UnlockedAchievement {
@@ -68,7 +82,7 @@ interface AchievementEntry {
   chips?: { kind: ChipKind; values: readonly number[] };
 }
 
-/** The 27 public achievements; the chip values are wording only, the server holds the real limits. */
+/** The 28 public achievements; the chip values are wording only, the server holds the real limits. */
 const CATALOGUE: Record<string, AchievementEntry> = {
   pic_sings: {
     name: () => m.minesweeper_ach_pic_sings_name(),
@@ -109,6 +123,10 @@ const CATALOGUE: Record<string, AchievementEntry> = {
     chips: { kind: 'plain', values: [10, 50, 100] },
   },
   back: { name: () => m.minesweeper_ach_back_name(), desc: () => m.minesweeper_ach_back_desc() },
+  youllbeback: {
+    name: () => m.minesweeper_ach_youllbeback_name(),
+    desc: () => m.minesweeper_ach_youllbeback_desc(),
+  },
   topgun: {
     name: () => m.minesweeper_ach_topgun_name(),
     desc: () => m.minesweeper_ach_topgun_desc(),
@@ -163,6 +181,8 @@ const CATALOGUE: Record<string, AchievementEntry> = {
 /** The public ids in display order (the art table is generated in the owner's order). */
 export const PUBLIC_ACHIEVEMENT_IDS: readonly string[] = Object.keys(ACHIEVEMENT_FAMILY);
 
+const TIER_RINGS: readonly MedalRing[] = ['bronze', 'silver', 'gold'];
+
 /** One tier chip: its text and whether the player holds that tier. */
 interface TierChip {
   tier: number;
@@ -174,8 +194,8 @@ interface TierChip {
 export interface AchievementCard {
   id: string;
   family: AchievementFamily;
-  /** The family key that picks the medal gradient (`--color-ach-fam-<key>-a/-b`). */
-  colour: string;
+  /** The ring of its medal: the tier held for a tiered one (bronze when none), navy for a single level, violet for a secret. */
+  ring: MedalRing;
   earned: boolean;
   /** Highest tier held, 0 for none or for an achievement with no tiers. */
   tier: number;
@@ -238,7 +258,7 @@ export function publicCard(
   return {
     id,
     family: ACHIEVEMENT_FAMILY[id] as AchievementFamily,
-    colour: ACHIEVEMENT_FAMILY[id],
+    ring: entry.chips ? TIER_RINGS[Math.max(1, Math.min(3, tier)) - 1] : 'unique',
     earned: item !== undefined,
     tier,
     name: entry.name(),
@@ -265,7 +285,7 @@ export function secretCard(item: {
   return {
     id: item.id,
     family: 'secret',
-    colour: 'secret',
+    ring: 'secret',
     earned: true,
     tier: item.tier,
     name: item.label,
@@ -324,6 +344,22 @@ export function listAchievements(
     if (card) at('secret').cards.push(card);
   }
   return groups.filter((g) => g.cards.length > 0);
+}
+
+/**
+ * The cards of the profile strip: the view's ids in order, each at its highest tier held. An id this build cannot draw
+ * is skipped (and logged by the card builders).
+ */
+export function stripCards(view: MinesweeperAchievementsView): AchievementCard[] {
+  const held = new Map(highestTiers(view.earned).map((e) => [e.id, e]));
+  const cards: AchievementCard[] = [];
+  for (const id of view.strip) {
+    const item = held.get(id);
+    if (!item) continue;
+    const card = achievementCard(item);
+    if (card) cards.push(card);
+  }
+  return cards;
 }
 
 /** How many DISTINCT achievements are earned (a tiered one counts once, whatever its tier). */

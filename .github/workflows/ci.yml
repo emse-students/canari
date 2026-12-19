@@ -88,7 +88,18 @@ jobs:
   # =================================================================================================
   changes:
     name: Detect changes
-    runs-on: ubuntu-24.04
+    # THE ONE JOB THAT CANNOT READ THE DECISION, because it makes it: it waited 8-24 min for a hosted
+    # runner and every other job waits behind it. So its `runs-on` restates the EVENT half of
+    # ci-runner.sh (a push, a workflow_dispatch, or a pull request whose head repository is this one,
+    # AND the switch exactly `on`) from the event context alone: no API read, deterministic. Anything
+    # else, forks included, is hosted. Both boxes offline or busy: this job WAITS (it cannot know), so
+    # the owner's switch is the answer: set CANARI_SELF_HOSTED to off and rerun. The load rule of
+    # ci-runner.sh still decides every other job. ci-runner.test.mjs asserts the two agree.
+    runs-on: ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.CANARI_SELF_HOSTED == 'on') && fromJSON('["canari-pve"]') || 'ubuntu-24.04' }}
+    # `actions: read` is for ci-box-load.sh (the queues of the boxes and of hosted, read before routing).
+    permissions:
+      contents: read
+      actions: read
     outputs:
       rust-matrix: ${{ steps.matrix.outputs.rust }}
       ts-matrix: ${{ steps.matrix.outputs.ts }}
@@ -118,6 +129,7 @@ jobs:
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
           SWITCH: ${{ vars.CANARI_SELF_HOSTED }}
+          GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/ci-runner.sh >> "$GITHUB_OUTPUT"
 
       - name: Build test matrices
@@ -126,6 +138,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
@@ -133,16 +147,10 @@ jobs:
           # pre-push run calls too (owner, 2026-11-15: what a pull request checks is checked before
           # the push). This step only says which commit the change is measured against, because
           # that is the one input only the event knows, and which file is the CI definition.
-          BASE=""
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            BASE="$PR_BASE_SHA"
-          elif [[ -n "$PUSH_BEFORE_SHA" ]] && \
-               [[ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
-            BASE="$PUSH_BEFORE_SHA"
-          elif git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
-            BASE="$(git rev-parse HEAD~1)"
-          fi
-
+          # WHICH COMMIT, decided in ci-base.sh: a pull request measures against its base; a push
+          # measures against the nearest ancestor whose own `CI passed` was green, so a red or unrun
+          # parent cannot hide behind a path-skipped child (docs/wiki/cicd.md, "A green on main covers
+          # everything since the last green"). It needs the CI definition path, computed below.
           # `GITHUB_WORKFLOW_REF` is written by the runner from the workflow actually executing, so
           # it cannot go stale under a rename (the guard it feeds is explained in ci-scopes.sh).
           if [[ -z "${GITHUB_WORKFLOW_REF:-}" ]]; then
@@ -151,7 +159,15 @@ jobs:
           fi
           SELF="${GITHUB_WORKFLOW_REF%@*}"   # owner/repo/.github/workflows/ci.yml
           SELF="${SELF#*/*/}"                # .github/workflows/ci.yml
+          BASE="$(CI_WORKFLOW="$SELF" bash .github/scripts/ci-base.sh)"
           CI_WORKFLOW="$SELF" bash .github/scripts/ci-scopes.sh "$BASE" HEAD >> "$GITHUB_OUTPUT"
+
+      # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
+      # job installed (node, bun) must not be what the next job runs. Hygiene only - the boundary is the
+      # box's job-completed hook (docs/wiki/cicd.md, "Residual risk of the boxes").
+      - name: Clean the box (tool cache and home)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: bash .github/scripts/box-cleanup.sh
 
   # =================================================================================================
   # RUST MATRIX
@@ -592,6 +608,13 @@ jobs:
             exit 1
           fi
 
+      # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
+      # job installed (node, bun) must not be what the next job runs. Hygiene only - the boundary is the
+      # box's job-completed hook (docs/wiki/cicd.md, "Residual risk of the boxes").
+      - name: Clean the box (tool cache and home)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: bash .github/scripts/box-cleanup.sh
+
   # =================================================================================================
   # SOCIAL-SERVICE AGAINST A REAL POSTGRESQL
   # =================================================================================================
@@ -789,6 +812,13 @@ jobs:
             exit 1
           fi
 
+      # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
+      # job installed (node, bun) must not be what the next job runs. Hygiene only - the boundary is the
+      # box's job-completed hook (docs/wiki/cicd.md, "Residual risk of the boxes").
+      - name: Clean the box (tool cache and home)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: bash .github/scripts/box-cleanup.sh
+
   # =================================================================================================
   # TYPESCRIPT BACKEND MATRIX
   # =================================================================================================
@@ -875,6 +905,13 @@ jobs:
         env:
           SERVICE: ${{ matrix.service }}
         run: bash .github/scripts/checks.sh ts "$SERVICE" test
+
+      # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
+      # job installed (node, bun) must not be what the next job runs. Hygiene only - the boundary is the
+      # box's job-completed hook (docs/wiki/cicd.md, "Residual risk of the boxes").
+      - name: Clean the box (tool cache and home)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: bash .github/scripts/box-cleanup.sh
 
   # =================================================================================================
   # FRONTEND (SVELTE)
@@ -1345,7 +1382,7 @@ jobs:
     name: Test Harness (self-tests)
     needs: [changes]
     if: ${{ needs.changes.outputs.run-harness == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1362,6 +1399,13 @@ jobs:
       # No install step: the harness has no dependencies outside the standard library.
       - name: Run harness self-tests
         run: make test-harness
+
+      # LAST STEP OF EVERY ROUTED JOB: the box keeps its tool cache and home between jobs, so what this
+      # job installed (node, bun) must not be what the next job runs. Hygiene only - the boundary is the
+      # box's job-completed hook (docs/wiki/cicd.md, "Residual risk of the boxes").
+      - name: Clean the box (tool cache and home)
+        if: ${{ always() && runner.environment == 'self-hosted' }}
+        run: bash .github/scripts/box-cleanup.sh
 
   # =================================================================================================
   # CI SCRIPT SELF-TESTS
@@ -1635,9 +1679,12 @@ jobs:
       actions: read
       contents: read
       security-events: write
+    needs: [changes]
     uses: ./.github/workflows/code-analysis.yml
     with:
       scope: code
+      # The secret scan and the lockfile guards (seconds) read the routed runner; CodeQL stays hosted.
+      runner: ${{ needs.changes.outputs.runner }}
 
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # THE DEPENDENCY AUDIT GATES `ci-passed` ON AN ANSWER, NEVER ON A SILENCE (user, 2026-09-29)
@@ -1676,10 +1723,13 @@ jobs:
       actions: read
       contents: read
       security-events: write
+    needs: [changes]
     uses: ./.github/workflows/code-analysis.yml
     with:
       scope: dependencies
       closure: production
+      # The seven npm audits (seconds each) read the routed runner; cargo audit and the image scan stay hosted.
+      runner: ${{ needs.changes.outputs.runner }}
 
   # =================================================================================================
   # MLS CROSS-VERSION COMPATIBILITY - THE DIRECTION A FIXTURE CANNOT SEE

@@ -13,6 +13,7 @@ import { forgetConversationNicknames } from '$lib/utils/users/conversationNickna
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
 import { forgetSeenPosts } from '$lib/posts/seenPosts.svelte';
 import { forgetMailSwipeSetting } from '$lib/mail/mailSwipeSetting.svelte';
+import { forgetMailPreviewLines } from '$lib/mail/mailListDensity.svelte';
 import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { noteMlsStateLoaded, promotedSinceLoad } from '$lib/mls-client/stateAuthority';
@@ -864,6 +865,7 @@ async function eraseAccountRecordsLocally(
   void forgetGroupNameMirror(userIdToReset);
   void forgetSeenPosts(userIdToReset);
   forgetMailSwipeSetting(userIdToReset);
+  forgetMailPreviewLines(userIdToReset);
   clearConversationAnchors();
 
   const deviceNamePrefix = ACCOUNT_KEY.deviceName(userIdToReset, '');
@@ -3063,6 +3065,11 @@ export async function loginImpl(
     // A group call rings in a group this device was just admitted to: its MLS invite predates this
     // device's leaf, so the server says so (ids only) and the ring is raised from that.
     mlsService.onCallRing((ring) => {
+      if ('ended' in ring) {
+        cb.log(`[Call] server ring-end call=${ring.callId} reason=${ring.reason}`);
+        ctx.getCallService()?.endRingFromServer(ring.callId, ring.reason);
+        return;
+      }
       cb.log(
         `[Call] server ring call=${ring.callId} group=${ring.groupId.slice(0, 8)}... - admitted while it rings`
       );

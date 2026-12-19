@@ -19,6 +19,7 @@
  *   bun iosbench.mjs --port 9444 --op list
  *   bun iosbench.mjs --port 9444 --op graine --channel <uuid>
  *   bun iosbench.mjs --port 9444 --op damage --mode flip
+ *   bun iosbench.mjs --port 9444 --op refuse_wake --mode on|off
  *
  * The answer is `{ ok: <value> }` or `{ error }`; this process exits 0 either way, because an error
  * is the instrument's answer and the caller (`phone-ios.mjs nativeStore`) reports it as one.
@@ -89,7 +90,7 @@ async function main() {
   const timeoutMs = Number(opt('timeout') ?? 60_000);
   const say = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
   if (!port || !op) {
-    say({ error: 'usage: bun iosbench.mjs --port <PORTS.I1> --op <op> [--channel <id>] [--mode truncate|flip]' });
+    say({ error: 'usage: bun iosbench.mjs --port <PORTS.I1> --op <op> [--channel <id>] [--mode truncate|flip|on|off]' });
     return;
   }
 

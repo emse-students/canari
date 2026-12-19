@@ -106,6 +106,7 @@ const owedReadings = entries.filter((e) => e.reading);
 if (owedReadings.length > READING_CEILING) {
   no(`${owedReadings.length} readings, the ceiling is ${READING_CEILING}`, ['Take readings (delete the entry) rather than file more; raising READING_CEILING in plan.mjs is a visible, reviewed act.']);
 } else ok(`${owedReadings.length} readings, within the ceiling of ${READING_CEILING}`);
+
 // Mutation checks on synthetic fixtures: each guard must fire when its input is wrong.
 const bare = mkdtempSync(join(tmpdir(), 'backlog-triage-'));
 try {

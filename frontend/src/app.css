@@ -168,95 +168,104 @@
 }
 
 :root {
-  /* ============================ THE MINESWEEPER ACHIEVEMENTS ============================
-     Fixed colours of the badges drawn in Le Pic's style (`MinesweeperAchievementBadge.svelte`, owner, 2026-12-16): the
-     same on every theme. `fam-<family>-a/-b` are the two stops of a family's medal and `-sw` its swatch; `secret-*`
-     colour a locked secret; the hex-named ones are the art's own colours (`--color-pic-*` is reused where it
-     exists). Read as `var(--color-ach-<name>)`, never as a hex. docs/wiki/frontend/modules/minesweeper.md. */
-  --color-ach-fam-debut-a: #ffe27a;
-  --color-ach-fam-debut-b: #ffc21a;
-  --color-ach-fam-debut-sw: #ffc21a;
-  --color-ach-fam-chrono-a: #8fd3ff;
-  --color-ach-fam-chrono-b: #3d9bff;
-  --color-ach-fam-chrono-sw: #3d9bff;
-  --color-ach-fam-doigte-a: #9ef0b8;
-  --color-ach-fam-doigte-b: #2fc174;
-  --color-ach-fam-doigte-sw: #2fc174;
-  --color-ach-fam-podium-a: #d6c2ff;
-  --color-ach-fam-podium-b: #8b5cf6;
-  --color-ach-fam-podium-sw: #8b5cf6;
-  --color-ach-fam-farfelu-a: #ffc2e1;
-  --color-ach-fam-farfelu-b: #ff5fa8;
-  --color-ach-fam-farfelu-sw: #ff5fa8;
-  --color-ach-fam-defaite-a: #ffc7a8;
-  --color-ach-fam-defaite-b: #ff7a45;
-  --color-ach-fam-defaite-sw: #ff7a45;
-  --color-ach-fam-endurance-a: #ffe0a3;
-  --color-ach-fam-endurance-b: #ff9f1c;
-  --color-ach-fam-endurance-sw: #e0890a;
-  --color-ach-fam-ultime-a: #fff3b0;
-  --color-ach-fam-ultime-b: #ff9f1c;
-  --color-ach-fam-ultime-sw: #ff9f1c;
-  --color-ach-1b1a2e: #1b1a2e;
-  --color-ach-d9dbe6: #d9dbe6;
-  --color-ach-c3c6d6: #c3c6d6;
-  --color-ach-9aa0b8: #9aa0b8;
-  --color-ach-e6ecf5: #e6ecf5;
-  --color-ach-ffd23f: #ffd23f;
-  --color-ach-c98a00: #c98a00;
-  --color-ach-b27a4a: #b27a4a;
-  --color-ach-8f5e35: #8f5e35;
-  --color-ach-6b4426: #6b4426;
-  --color-ach-3a2b20: #3a2b20;
-  --color-ach-2b2a3a: #2b2a3a;
-  --color-ach-232232: #232232;
-  --color-ach-5b5a70: #5b5a70;
-  --color-ach-ff5fa8: #ff5fa8;
-  --color-ach-fff3b0: #fff3b0;
-  --color-ach-3d9bff: #3d9bff;
-  --color-ach-1d1c28: #1d1c28;
-  --color-ach-e8e6f0: #e8e6f0;
-  --color-ach-e2408c: #e2408c;
-  --color-ach-23222f: #23222f;
-  --color-ach-2f2e3e: #2f2e3e;
-  --color-ach-7cff9e: #7cff9e;
-  --color-ach-e9ffee: #e9ffee;
-  --color-ach-9aa3ae: #9aa3ae;
-  --color-ach-77808b: #77808b;
-  --color-ach-c9a46a: #c9a46a;
-  --color-ach-ff7a45: #ff7a45;
-  --color-ach-eceaf4: #eceaf4;
-  --color-ach-2fc174: #2fc174;
-  --color-ach-4e2f19: #4e2f19;
-  --color-ach-e6e4f0: #e6e4f0;
-  --color-ach-bfe6ff: #bfe6ff;
-  --color-ach-8b5cf6: #8b5cf6;
-  --color-ach-ffb547: #ffb547;
-  --color-ach-ff3b3b: #ff3b3b;
-  --color-ach-4e5560: #4e5560;
-  --color-ach-c2c9d2: #c2c9d2;
-  --color-ach-8fd3ff: #8fd3ff;
-  --color-ach-e6b000: #e6b000;
-  --color-ach-e8612d: #e8612d;
-  --color-ach-e8d9b8: #e8d9b8;
-  --color-ach-fff7e0: #fff7e0;
-  --color-ach-efe2c0: #efe2c0;
-  --color-ach-ff9f1c: #ff9f1c;
-  --color-ach-a8844c: #a8844c;
-  --color-ach-e6e8ef: #e6e8ef;
-  --color-ach-ff9fc8: #ff9fc8;
+  /* ============================ THE MINESWEEPER MEDALS ============================
+     Fixed colours of the medals (owner, 2026-12-19, the validated sheet of 2026-12-17): the same on every theme.
+     `fam-<family>-a/-b` are the two stops of a family's disc, `ring-<kind>-0/1/2` the three stops of a ring
+     (bronze, silver, gold, unique = the navy ring of a single-level medal, secret = the violet one), `secret-*` the
+     mystery placeholder, and the hex-named ones the drawings' own colours (`--color-pic-*` is Le Pic's). Read as
+     `var(--color-ach-<name>)`, never as a hex. docs/wiki/frontend/modules/minesweeper.md, "The medals". */
+  --color-ach-fam-debut-a: #fff1bd;
+  --color-ach-fam-debut-b: #ffd45a;
+  --color-ach-fam-chrono-a: #d3eaff;
+  --color-ach-fam-chrono-b: #85bcff;
+  --color-ach-fam-doigte-a: #cdf6de;
+  --color-ach-fam-doigte-b: #72d69f;
+  --color-ach-fam-podium-a: #e6dcff;
+  --color-ach-fam-podium-b: #ab90f6;
+  --color-ach-fam-endurance-a: #ffe6c0;
+  --color-ach-fam-endurance-b: #ffb460;
+  --color-ach-fam-farfelu-a: #ffd6ea;
+  --color-ach-fam-farfelu-b: #ff92c6;
+  --color-ach-fam-defaite-a: #ffdccd;
+  --color-ach-fam-defaite-b: #ff9f7c;
+  --color-ach-fam-ultime-a: #fff4bd;
+  --color-ach-fam-ultime-b: #ffcf50;
+  --color-ach-ring-bronze-0: #f6c08c;
+  --color-ach-ring-bronze-1: #c07a3a;
+  --color-ach-ring-bronze-2: #7d4420;
+  --color-ach-ring-silver-0: #ffffff;
+  --color-ach-ring-silver-1: #b4bdcc;
+  --color-ach-ring-silver-2: #6e788c;
+  --color-ach-ring-gold-0: #fff0a0;
+  --color-ach-ring-gold-1: #eab01c;
+  --color-ach-ring-gold-2: #9c6a00;
+  --color-ach-ring-unique-0: #5a679c;
+  --color-ach-ring-unique-1: #262e55;
+  --color-ach-ring-unique-2: #10152e;
+  --color-ach-ring-secret-0: #c3adff;
+  --color-ach-ring-secret-1: #7550e6;
+  --color-ach-ring-secret-2: #3f209f;
+  --color-ach-12162c: #12162c;
+  --color-ach-150a0d: #150a0d;
+  --color-ach-1e2340: #1e2340;
+  --color-ach-1f8a52: #1f8a52;
+  --color-ach-2663cc: #2663cc;
+  --color-ach-2c3358: #2c3358;
+  --color-ach-2d3355: #2d3355;
+  --color-ach-2fb36e: #2fb36e;
+  --color-ach-3d8bff: #3d8bff;
+  --color-ach-4a5168: #4a5168;
+  --color-ach-4a5379: #4a5379;
+  --color-ach-4d5575: #4d5575;
+  --color-ach-56628a: #56628a;
+  --color-ach-5b6280: #5b6280;
+  --color-ach-6a7390: #6a7390;
+  --color-ach-6b4423: #6b4423;
+  --color-ach-6f7ca3: #6f7ca3;
+  --color-ach-7c5cf0: #7c5cf0;
+  --color-ach-7d879a: #7d879a;
+  --color-ach-7dffa6: #7dffa6;
+  --color-ach-8a2f2a: #8a2f2a;
+  --color-ach-8d96b3: #8d96b3;
+  --color-ach-8fd0ff: #8fd0ff;
+  --color-ach-9a6a3f: #9a6a3f;
+  --color-ach-a5453e: #a5453e;
+  --color-ach-a87400: #a87400;
+  --color-ach-b4bccb: #b4bccb;
+  --color-ach-b92f72: #b92f72;
+  --color-ach-b9343a: #b9343a;
+  --color-ach-b98456: #b98456;
+  --color-ach-b9bfd2: #b9bfd2;
+  --color-ach-c63a7b: #c63a7b;
+  --color-ach-d19a14: #d19a14;
+  --color-ach-d96a1f: #d96a1f;
+  --color-ach-dde3ee: #dde3ee;
+  --color-ach-dfe2ee: #dfe2ee;
+  --color-ach-dfe4ee: #dfe4ee;
+  --color-ach-e0a882: #e0a882;
+  --color-ach-e2f1ff: #e2f1ff;
+  --color-ach-e3e1ee: #e3e1ee;
+  --color-ach-e4eaf4: #e4eaf4;
+  --color-ach-e5484d: #e5484d;
+  --color-ach-e6e8f1: #e6e8f1;
+  --color-ach-e7dcc0: #e7dcc0;
+  --color-ach-e9ebf4: #e9ebf4;
+  --color-ach-eef0f6: #eef0f6;
+  --color-ach-f0589b: #f0589b;
+  --color-ach-f1c7a1: #f1c7a1;
+  --color-ach-f4f5fa: #f4f5fa;
+  --color-ach-f6c232: #f6c232;
+  --color-ach-fbfbfe: #fbfbfe;
   --color-ach-ff6fae: #ff6fae;
-  --color-ach-c2367a: #c2367a;
-  --color-ach-7a4e00: #7a4e00;
-  --color-ach-6f44d6: #6f44d6;
-  --color-ach-secret-a: #e4dcfa;
-  --color-ach-secret-b: #b7a6ec;
+  --color-ach-ff8a3d: #ff8a3d;
+  --color-ach-ff9cc6: #ff9cc6;
+  --color-ach-ffb4b4: #ffb4b4;
+  --color-ach-ffe27a: #ffe27a;
+  --color-ach-fffaf0: #fffaf0;
+  --color-ach-ffffff: #ffffff;
   --color-ach-secret-ink: #4b3a8c;
   --color-ach-secret-bg: #f1eef8;
   --color-ach-secret-line: #c9beeb;
-  --color-ach-tier-bronze: #c47a3d;
-  --color-ach-tier-silver: #9aa3ae;
-  --color-ach-tier-gold: #f2b705;
 }
 
 :root {
@@ -282,14 +291,14 @@
   --color-cq-skin-6-shade: #889ff2;
   --color-cq-skin-7: #ffb347;
   --color-cq-skin-7-shade: #f29a2e;
-  --color-cq-hair-0: #2a1d17;
+  --color-cq-hair-0: #33241c;
   --color-cq-hair-1: #5b3a1e;
   --color-cq-hair-2: #e8c15a;
   --color-cq-hair-3: #c2502a;
   --color-cq-hair-4: #ff6fae;
   --color-cq-hair-5: #4f7bff;
   --color-cq-hair-6: #3fcf8e;
-  --color-cq-hair-7: #f2f2f2;
+  --color-cq-hair-7: #d9dde6;
   --color-cq-outfit-0: #ff5a5f;
   --color-cq-outfit-1: #7b5cff;
   --color-cq-outfit-2: #12b5a5;
@@ -311,13 +320,9 @@
   --color-cq-coat: #f7f9fc;
   --color-cq-coat-pocket: #dfe5ee;
   --color-cq-coat-shade: #e6ebf2;
-  --color-cq-coat-tie: #4fb3ff;
-  --color-cq-collar-skin: #ffd0b0;
   --color-cq-cowboy: #b87333;
   --color-cq-cowboy-brim: #a0612c;
   --color-cq-dark-grey: #333;
-  --color-cq-dino-belly: #c8f5d8;
-  --color-cq-dino-shade: #36b87c;
   --color-cq-glasses-iron: #3a3f4c;
   --color-cq-gold: #f6c232;
   --color-cq-gold-shade: #d9a520;
@@ -326,29 +331,23 @@
   --color-cq-helmet: #9aa3b5;
   --color-cq-helmet-shade: #7f899c;
   --color-cq-hero-blue: #2f6bff;
-  --color-cq-hero-blue-shade: #2a5ee0;
-  --color-cq-horn-shade: #dbe1e8;
+  --color-cq-horn: #f0e2b8;
+  --color-cq-horn-shade: #c9b27a;
+  --color-cq-hair-edge: rgb(110 118 135 / 0.55);
   --color-cq-ink: #0b0e18;
-  --color-cq-lit-05: rgb(255 255 255 / 0.05);
   --color-cq-lit-12: rgb(255 255 255 / 0.12);
   --color-cq-mouth: #b5524a;
   --color-cq-mouth-open: #8a2f2a;
   --color-cq-navy: #151a2b;
   --color-cq-navy-lit: #1c2236;
-  --color-cq-orange: #ff8a5b;
   --color-cq-paper: #f4f6f8;
   --color-cq-party-red: #ff5a5f;
   --color-cq-party-red-shade: #e84a4f;
   --color-cq-pink: #ff6fae;
   --color-cq-pupil: #1b1f2e;
-  --color-cq-raincoat: #ffd400;
-  --color-cq-raincoat-seam: #e0b300;
-  --color-cq-raincoat-shade: #f2c500;
   --color-cq-red: #e5484d;
-  --color-cq-red-shade: #c93a3f;
   --color-cq-shade-06: rgb(0 0 0 / 0.06);
   --color-cq-shade-12: rgb(0 0 0 / 0.12);
-  --color-cq-stripe-blue: #2a4bd0;
   --color-cq-stripe-white: #eef2ff;
   --color-cq-teal: #12b5a5;
   --color-cq-top-hat: #1b1b22;
@@ -359,7 +358,6 @@
   --color-cq-white: #ffffff;
   --color-cq-wizard: #6b3fd4;
   --color-cq-wizard-shade: #5a32b8;
-  --color-cq-yellow-soft: #ffe066;
 }
 
 @theme {
@@ -778,7 +776,7 @@
   --scrollbar-thumb: rgba(0, 0, 0, 0.16);
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.32);
   --text-main: #050505;
-  --text-muted: #65686c; /* measured */
+  --text-muted: #63666a; /* measured #65686c, one step darker: 4.5:1 on the input fill #e4e6eb (4.48 before) */
   /* THE MINESWEEPER'S RELIEF (owner, 2026-11-28, "bien style"): the owner's mockups draw every tile RAISED - a face, a
      lighter top edge and a darker bottom edge - and every panel with a hard bottom edge. These are that language as
      tokens, one pair of values per theme (the mockup is the dark one; the light one keeps the same relief on light
@@ -978,8 +976,8 @@
   --cn-surface-card: #1c1c1c;
   /* Same reasoning as the light hairline above - see there. */
   --cn-border: rgba(255, 255, 255, 0.1);
-  /* Same purpose as the light `--cn-border-field`: dark 35% white on #121212 = 3.21:1. */
-  --cn-border-field: rgba(255, 255, 255, 0.35);
+  /* Same purpose as the light `--cn-border-field`: dark 36% white = 3.0:1 on true black, 3.3:1 on #121212 (35% was 2.998 on black). */
+  --cn-border-field: rgba(255, 255, 255, 0.36);
   /* Same reasoning as the light pair above - see there. */
   --scrollbar-thumb: rgba(255, 255, 255, 0.16);
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
@@ -2011,7 +2009,7 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 .price-header-picked,
 .price-header-picked:hover {
   background: var(--text-main);
-  color: var(--cn-surface);
+  color: var(--cn-surface-solid);
 }
 
 .price-header-sub {
@@ -4092,6 +4090,9 @@ input:not(
   --cq-d: #f6c232;
   --cq-ok: #1fbf6b;
   --cq-bad: #ff5a5f;
+  /* The FULL-WINDOW reveal surfaces: white text (also at 85 % opacity) passes AA on both, in both themes. */
+  --cq-win-surface: #0b6e3d;
+  --cq-lose-surface: #b3202a;
   --cq-blue: #3b82f6;
   --cq-pink: #ec4899;
   --cq-confetti-pink: #ff6fae;
@@ -4143,4 +4144,258 @@ input:not(
   --cq-rank-2: #1b1550;
   --cq-podium-1: #3a2a00;
   --cq-podium-2: #3b0f4d;
+}
+
+/* ============================================================================================
+   DECORATED SECTION BACKDROPS (owner, 2026-12-18, `docs/wiki/frontend/section-backdrops.md`).
+
+   ONE layer, absolutely positioned to fill the shell behind the whole app (`SectionBackdrop.svelte`): soft colour blobs (radial
+   gradients) and five small outline patterns per section, a tint per section, discreet. No blur
+   anywhere, no big icon, no animation of the SVG: the only motion is an OPACITY cross-fade between
+   two sections' layers on a desktop-width window.
+
+   EVERY SIGNED-IN PAGE wears one (owner, 2026-12-19), in the tint of its parent section; a page with
+   no parent shares the ONE `neutral` tint. THE PAGES ONE READS (`backdropSection.ts` says which) turn
+   their cards, panels and bars slightly translucent (84 % light, 80 % dark) so the colour shows
+   through; the shell gets `data-backdrop-surfaces="translucent"`. Discussions, Communities, Mail and
+   every page one fills in or administers keep opaque surfaces.
+
+   THE LIGHT TINTS ARE PALE ON PURPOSE, AND THAT IS WHAT LETS THEM BE STRONG: `--text-muted` is only
+   4.97:1 on the light ground, so a mid-tone blob would cost the grey text its 4.5:1 above 4 to 5 %
+   strength (the trial's 5 %). Each light tint is instead the section's hue lightened until its
+   luminance is 0.805: the grey text keeps 4.55:1 on the tint even at FULL strength and under two
+   overlapping blobs, so the strength no longer touches the contrast. `backdropContrast.test.ts`
+   computes every ratio from THESE tokens and fails a token that breaks 4.5:1. The patterns keep the
+   saturated hue and are drawn in the gutters, where no text sits.
+
+   `--cn-surface-solid` and `--cn-surface-card-solid` keep the OPAQUE value: the translucent rule
+   overrides `--cn-surface` itself (so the ~500 `bg-cn-surface` and `bg-(--cn-surface)` sites follow
+   without an edit), and a dialog, menu, listbox or field inside the shell puts the solid back.
+   ============================================================================================ */
+:root {
+  --cn-surface-solid: var(--cn-surface);
+  --cn-surface-card-solid: var(--cn-surface-card);
+  --backdrop-surface-pct: 84%;
+  --backdrop-pattern-pct: 55%;
+  --backdrop-motif-size: 3rem;
+  --backdrop-motif-stroke: 1.5;
+  /* Per section: the blob colour (light, so it stays under the contrast budget), the pattern ink (the
+     saturated hue) and the blob strength (what the budget allows for THAT tint). */
+  --backdrop-feed-tint: #fbe1ea;
+  --backdrop-feed-ink: #e8487f;
+  --backdrop-feed-blob: 100%;
+  --backdrop-agenda-tint: #fce3da;
+  --backdrop-agenda-ink: #ee6a3c;
+  --backdrop-agenda-blob: 100%;
+  --backdrop-chat-tint: #dce9fa;
+  --backdrop-chat-ink: #2f7de1;
+  --backdrop-chat-blob: 100%;
+  --backdrop-communities-tint: #ece4fd;
+  --backdrop-communities-ink: #8a5cf0;
+  --backdrop-communities-blob: 100%;
+  --backdrop-mail-tint: #d1eeea;
+  --backdrop-mail-ink: #12a594;
+  --backdrop-mail-blob: 100%;
+  --backdrop-games-tint: #d6eedc;
+  --backdrop-games-ink: #2fa84f;
+  --backdrop-games-blob: 100%;
+  --backdrop-quiz-tint: #e6e6fb;
+  --backdrop-quiz-ink: #5b5ce6;
+  --backdrop-quiz-blob: 100%;
+  --backdrop-settings-tint: #e5e8ec;
+  --backdrop-settings-ink: #64748b;
+  --backdrop-settings-blob: 100%;
+  --backdrop-shop-tint: #f7e6c4;
+  --backdrop-shop-ink: #e0990d;
+  --backdrop-shop-blob: 70%;
+  --backdrop-neutral-tint: #ece7db;
+  --backdrop-neutral-ink: #8a7b58;
+  --backdrop-neutral-blob: 100%;
+}
+:root[data-theme='dark'] {
+  --backdrop-surface-pct: 80%;
+  --backdrop-pattern-pct: 26%;
+  /* On true black a warm blob turns brown (the trial's finding for the Agenda's coral and the Feed's
+     rose): both are pulled toward magenta, which stays a colour on a dark ground. */
+  --backdrop-feed-tint: #f0529c;
+  --backdrop-feed-ink: #f0529c;
+  --backdrop-feed-blob: 15%;
+  --backdrop-agenda-tint: #ff5f78;
+  --backdrop-agenda-ink: #ff5f78;
+  --backdrop-agenda-blob: 15%;
+  --backdrop-chat-tint: #4d94ff;
+  --backdrop-chat-ink: #4d94ff;
+  --backdrop-chat-blob: 15%;
+  --backdrop-communities-tint: #a584ff;
+  --backdrop-communities-ink: #a584ff;
+  --backdrop-communities-blob: 15%;
+  --backdrop-mail-tint: #2cc4b2;
+  --backdrop-mail-ink: #2cc4b2;
+  --backdrop-mail-blob: 15%;
+  --backdrop-games-tint: #4cc46c;
+  --backdrop-games-ink: #4cc46c;
+  --backdrop-games-blob: 15%;
+  --backdrop-quiz-tint: #8083ff;
+  --backdrop-quiz-ink: #8083ff;
+  --backdrop-quiz-blob: 15%;
+  --backdrop-settings-tint: #94a3b8;
+  --backdrop-settings-ink: #94a3b8;
+  --backdrop-settings-blob: 15%;
+  --backdrop-shop-tint: #f3b52f;
+  --backdrop-shop-ink: #f3b52f;
+  --backdrop-shop-blob: 15%;
+  --backdrop-neutral-tint: #b8a98a;
+  --backdrop-neutral-ink: #b8a98a;
+  --backdrop-neutral-blob: 15%;
+}
+
+.section-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  --bd-blob-color: color-mix(in srgb, var(--bd-tint) var(--bd-blob), transparent);
+  --bd-ink-color: color-mix(in srgb, var(--bd-ink) var(--backdrop-pattern-pct), transparent);
+}
+.section-backdrop[data-section='feed'] {
+  --bd-tint: var(--backdrop-feed-tint);
+  --bd-ink: var(--backdrop-feed-ink);
+  --bd-blob: var(--backdrop-feed-blob);
+}
+.section-backdrop[data-section='agenda'] {
+  --bd-tint: var(--backdrop-agenda-tint);
+  --bd-ink: var(--backdrop-agenda-ink);
+  --bd-blob: var(--backdrop-agenda-blob);
+}
+.section-backdrop[data-section='chat'] {
+  --bd-tint: var(--backdrop-chat-tint);
+  --bd-ink: var(--backdrop-chat-ink);
+  --bd-blob: var(--backdrop-chat-blob);
+}
+.section-backdrop[data-section='communities'] {
+  --bd-tint: var(--backdrop-communities-tint);
+  --bd-ink: var(--backdrop-communities-ink);
+  --bd-blob: var(--backdrop-communities-blob);
+}
+.section-backdrop[data-section='mail'] {
+  --bd-tint: var(--backdrop-mail-tint);
+  --bd-ink: var(--backdrop-mail-ink);
+  --bd-blob: var(--backdrop-mail-blob);
+}
+.section-backdrop[data-section='games'] {
+  --bd-tint: var(--backdrop-games-tint);
+  --bd-ink: var(--backdrop-games-ink);
+  --bd-blob: var(--backdrop-games-blob);
+}
+.section-backdrop[data-section='quiz'] {
+  --bd-tint: var(--backdrop-quiz-tint);
+  --bd-ink: var(--backdrop-quiz-ink);
+  --bd-blob: var(--backdrop-quiz-blob);
+}
+.section-backdrop[data-section='settings'] {
+  --bd-tint: var(--backdrop-settings-tint);
+  --bd-ink: var(--backdrop-settings-ink);
+  --bd-blob: var(--backdrop-settings-blob);
+}
+.section-backdrop[data-section='shop'] {
+  --bd-tint: var(--backdrop-shop-tint);
+  --bd-ink: var(--backdrop-shop-ink);
+  --bd-blob: var(--backdrop-shop-blob);
+}
+.section-backdrop[data-section='neutral'] {
+  --bd-tint: var(--backdrop-neutral-tint);
+  --bd-ink: var(--backdrop-neutral-ink);
+  --bd-blob: var(--backdrop-neutral-blob);
+}
+.section-backdrop-blobs {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(46% 42% at 10% 6%, var(--bd-blob-color), transparent),
+    radial-gradient(38% 46% at 94% 52%, var(--bd-blob-color), transparent),
+    radial-gradient(52% 38% at 38% 104%, var(--bd-blob-color), transparent);
+}
+.section-backdrop-motif {
+  position: absolute;
+  /* Desktop: the gutter x is a share of what is LEFT of the 6 rem rail, so a pattern is never under it. */
+  left: calc(6rem + (100% - 6rem) * var(--dx) / 100);
+  top: calc(var(--dy) * 1%);
+  width: var(--backdrop-motif-size);
+  height: var(--backdrop-motif-size);
+  transform: rotate(calc(var(--dr) * 1deg));
+  fill: none;
+  stroke: var(--bd-ink-color);
+  stroke-width: var(--backdrop-motif-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* A PHONE: blobs along the top and the first three patterns BELOW the title band (`PHONE_MIN_Y`); the cards fill the rest. */
+@media (max-width: 47.99rem) {
+  .section-backdrop-blobs {
+    background:
+      radial-gradient(95% 26% at 14% 0%, var(--bd-blob-color), transparent),
+      radial-gradient(70% 22% at 100% 7%, var(--bd-blob-color), transparent);
+  }
+  .section-backdrop-motif {
+    left: calc(var(--px) * 1%);
+    top: calc(var(--py) * 1%);
+    transform: rotate(calc(var(--pr) * 1deg));
+  }
+  .section-backdrop-motif:nth-of-type(n + 4) {
+    display: none;
+  }
+}
+
+/* THE TRANSLUCENT SURFACES of the reading pages. `--color-cn-*` are re-pointed too: the theme
+   declares them at `:root` as `var(--cn-surface)`, so they would keep the opaque value otherwise. */
+.app-shell[data-backdrop-surfaces='translucent'] {
+  --cn-surface: color-mix(
+    in srgb,
+    var(--cn-surface-solid) var(--backdrop-surface-pct),
+    transparent
+  );
+  --cn-surface-card: color-mix(
+    in srgb,
+    var(--cn-surface-card-solid) var(--backdrop-surface-pct),
+    transparent
+  );
+  --color-cn-surface: var(--cn-surface);
+  --color-cn-card: var(--cn-surface-card);
+}
+/* What floats, takes input or is navigation / sticky chrome stays FULL, whatever the page: scrolled text
+   would otherwise ghost through a bar with no blur to hide it (review, 2026-12-18). */
+.app-shell[data-backdrop-surfaces='translucent']
+  :is(
+    [role='dialog'],
+    [role='alertdialog'],
+    [role='menu'],
+    [role='listbox'],
+    [aria-modal='true'],
+    input,
+    textarea,
+    select,
+    header,
+    nav,
+    .sticky,
+    .fixed,
+    .app-nav-rail
+  ) {
+  --cn-surface: var(--cn-surface-solid);
+  --cn-surface-card: var(--cn-surface-card-solid);
+  --color-cn-surface: var(--cn-surface-solid);
+  --color-cn-card: var(--cn-surface-card-solid);
+}
+/* The page asked for less motion or less transparency: no layer, opaque surfaces (the script reads
+   the same two queries - `backdropPolicy.ts` - this is the guard for the frame before it runs). */
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
+  .section-backdrop {
+    display: none;
+  }
+  .app-shell[data-backdrop-surfaces='translucent'] {
+    --cn-surface: var(--cn-surface-solid);
+    --cn-surface-card: var(--cn-surface-card-solid);
+    --color-cn-surface: var(--cn-surface-solid);
+    --color-cn-card: var(--cn-surface-card-solid);
+  }
 }

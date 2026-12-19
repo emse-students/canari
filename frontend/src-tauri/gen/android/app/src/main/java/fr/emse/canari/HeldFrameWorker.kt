@@ -86,9 +86,16 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          */
         fun hold(context: Context, frame: HeldFrame) {
             synchronized(HeldStore.LOCK) {
-                if (!HeldFrames.admits(MainActivity.isInForeground)) {
+                val admission = HeldFrames.admission(MainActivity.isInForeground, frame)
+                if (admission == HeldFrames.Admission.REFUSED) {
                     Log.d(TAG, "hold: the app is in front, its drain reads the frame -> not held group=${ConversationRef.of(frame.groupId)}")
                     return
+                }
+                if (admission == HeldFrames.Admission.HELD_FOR_EVENT) {
+                    Log.d(TAG, "hold: a kept admission -> held, replayed by the next event (a push, the network, the app leaving the front, a new process); no job")
+                }
+                if (admission == HeldFrames.Admission.HELD_FOR_HANDBACK) {
+                    Log.d(TAG, "hold: an envelope wake failed while the app is in front -> held, replayed when the app leaves the front group=${ConversationRef.of(frame.groupId)}")
                 }
                 val (held, dropped) = HeldFrames.boundWakes(HeldFrames.hold(readStore(context), frame.copy(seq = nextHoldSeq(context))))
                 if (dropped.isNotEmpty()) {
@@ -99,7 +106,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                     Log.e(TAG, "hold: the store could not be written -> the generic line stays until the app opens group=${ConversationRef.of(frame.groupId)}")
                     return
                 }
-                enqueue(context, frame.groupId)
+                if (admission == HeldFrames.Admission.HELD_AND_ENQUEUED) enqueue(context, frame.groupId)
                 Log.iRecorded(TAG, "hold: frame held for a replay group=${ConversationRef.of(frame.groupId)} held=${held.count { it.groupId == frame.groupId }}")
             }
         }
@@ -223,6 +230,9 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          */
         private val PROCESS_RUN: String = java.util.UUID.randomUUID().toString()
 
+        /** [PROCESS_RUN], for a hold that names the run that refused it ([AdmissionHold.COLD_ONLY_RUN_KEY]). */
+        internal fun processRun(): String = PROCESS_RUN
+
         /**
          * Claims the draw of [queuedMessageId] for this process run ([DrawnWakes.claim]). Under the
          * store's lock; a ledger that cannot be read answers [DrawnWakes.Claim.TAKEN] and says so - a
@@ -283,7 +293,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
 
         /** Whether any wake is held - asked on every push before it takes its place, so cheap when none is. */
         internal fun holdsWakes(context: Context): Boolean =
-            storeFile(context).exists() && HeldFrames.wakesHeld(heldNow(context)).isNotEmpty()
+            storeFile(context).exists() && HeldFrames.replayableWakesHeld(heldNow(context)).isNotEmpty()
 
         /**
          * Removes a held wake once its replay settled it - the wake path's [settle], called where the
@@ -317,7 +327,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          * or the wake order's monitor.
          */
         internal fun cancelUnmeteredWhenIdle(context: Context) {
-            if (HeldFrames.wakesHeld(heldNow(context)).isNotEmpty()) return
+            if (HeldFrames.replayableWakesHeld(heldNow(context)).isNotEmpty()) return
             WorkManager.getInstance(context).cancelUniqueWork(UNMETERED_WORK)
             Log.d(TAG, "cancelUnmeteredWhenIdle: no wake held -> the unmetered job is cancelled")
         }
@@ -334,6 +344,12 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             if (!prefs.edit().putLong("n", next).commit()) Log.e(TAG, "nextHoldSeq: the counter could not be written")
             return next
         }
+
+        /**
+         * The order of an admission ask at the moment it ARRIVES ([AdmissionHold.ASK_ORDER_KEY]): the hold
+         * counter, durable and monotone, bumped under the store's lock.
+         */
+        internal fun nextAskOrder(context: Context): Long = synchronized(HeldStore.LOCK) { nextHoldSeq(context) }
 
         /** The hold sequence now: every wake held so far has a `seq` at or below it. Under the store's lock. */
         fun holdSeq(context: Context): Long = synchronized(HeldStore.LOCK) {

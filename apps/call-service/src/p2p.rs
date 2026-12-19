@@ -623,6 +623,15 @@ impl P2pRoom {
             .map(|r| r.seats.is_empty())
             .unwrap_or(true)
     }
+
+    /// Whether the room was opened for a GROUP call: its token's `max_seats` is past the two seats
+    /// of a 1:1 call. Read from the cap the first join fixed, which outlives the seats.
+    pub(crate) fn is_group(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|r| r.cap() > DEFAULT_MAX_SEATS)
+            .unwrap_or(false)
+    }
 }
 
 /// The frames a peer may relay, named for the ledger.

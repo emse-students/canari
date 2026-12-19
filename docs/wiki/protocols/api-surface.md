@@ -96,9 +96,9 @@ deployment change and is deliberately not bundled with a correctness fix.**
 | Method | Path | Auth | Description |
 |---|---|---|---|
 | GET | `/api/ws` | yes (JWT cookie) | WebSocket upgrade |
-| POST | `/api/presence` | yes | Online presence of the asked users (`{ users: [...] }`, at most 1000 per request) the caller shares a conversation or a community with ([audience](../services/chat-gateway.md#who-may-see-whose-presence-wp-presence-2026-10-18), [why a body](../services/chat-gateway.md#the-ids-travel-in-a-body-never-in-the-url-2026-10-28)) |
+| POST | `/api/presence` | yes | Online presence of the asked users (`{ users: [...] }`, at most 1000 per request) the caller shares a conversation or a community with ([audience](../services/chat-gateway-presence.md#who-may-see-whose-presence), [why a body](../services/chat-gateway-presence.md#the-ids-travel-in-a-body-never-in-the-url)) |
 | GET | `/api/presence?users=` | yes | LEGACY, same answer, for clients installed before the POST ([legacy-compatibility](../legacy-compatibility.md#no-date-yet---the-presence-ids-in-a-url)) |
-| GET | `/api/admin/presence` | yes (global admin) | Counts of connected people and devices, by platform and app version - no id ([census](../services/chat-gateway.md#the-anonymous-census-and-its-24-hour-series-2026-11-02)) |
+| GET | `/api/admin/presence` | yes (global admin) | Counts of connected people and devices, by platform and app version - no id ([census](../services/chat-gateway-presence.md#the-anonymous-census)) |
 | GET | `/api/admin/presence/history` | yes (global admin) | The same counts, one sample a minute for the last 24 h |
 | GET | `/api/health` | no | Liveness probe |
 
@@ -146,6 +146,7 @@ WebSocket frames: see `docs/wiki/services/chat-gateway.md`.
 | GET | `/api/mls/groups/:groupId/user-members` | Get user-level members, each with `deviceState` (`active` / `joining` = only `pending` unkicked device rows / `none`; the panel mutes `none` only) (`?withSeatGeneration=1`: `{ seatGeneration, members }`, the generation read first) |
 | GET | `/api/mls/groups/:groupId/exclusions` | Exclusion windows of every current member (current members only) |
 | POST | `/api/mls/group-rosters` | User-level rosters of up to 200 groups in one read |
+| POST | `/api/mls/group-rows` | The `GET /api/mls/groups/:id` rows of up to 100 groups in one read (`{ groups: { id: row or { found: false } } }`) |
 | GET | `/api/mls/groups/:groupId/revoked-leaves` | `{ revoked, held }`: the group's own device keys and the revoked devices among them (and among those recorded as held when revoked); the client intersects it with its tree, no tree sent |
 | POST | `/api/mls/groups/:groupId/revoked-leaves` | Which sent leaf identities belong to a revoked device (key groups included) - asked for the leaves the `GET` does not cover, for a group the `GET` refuses (`413`), and by clients of `1.8.3` or before with the whole tree ([legacy-compatibility](../legacy-compatibility.md)) |
 | GET | `/api/mls/groups/:groupId/members` | Get active device members |
@@ -158,7 +159,7 @@ WebSocket frames: see `docs/wiki/services/chat-gateway.md`.
 | POST | `/api/mls/send` | Send MLS message/commit; answers `receivedAt`, the instant every recipient's copy is dated by, which the sender stores as its own copy's `serverTimestamp` |
 | POST | `/api/mls/commit` | Validate commit epoch + store in commit-log + fan out |
 | GET | `/api/mls/commits/:groupId?sinceEpoch=N` | Rung-1 replay: ordered commits since epoch N |
-| GET | `/api/mls/commits/:groupId/accepted-at?baseEpoch=N` | Members only, and 403 for a commit older than the one that admitted the requester: the commit log `createdAt` of the commit built on epoch N (`acceptedAt`, `null` when the log holds none) - the instant a device notice is dated by ([chat](../frontend/modules/chat.md#a-visible-notice-is-dated-by-its-frame-never-by-when-this-device-learnt-of-it)) |
+| GET | `/api/mls/commits/:groupId/accepted-at?baseEpoch=N` | Members only, and 403 for a commit older than the one that admitted the requester: the commit log `createdAt` of the commit built on epoch N (`acceptedAt`, `null` when the log holds none) - the instant a device notice is dated by ([chat](../frontend/modules/chat-envelope-and-events.md)) |
 | GET | `/api/mls/groups/:groupId/own-removal` | The requester's OWN seat: when it was removed (`removedAt`: the closed stretch's `leftAt`, or this device's `kickedAt`; `null` when nothing removed it) - not membership-gated, the date of a removal notice |
 | GET | `/api/mls/group-info/:groupId` | Latest GroupInfo for external-join (membership-gated) |
 | POST | `/api/mls/group-info/:groupId` | Refresh stored GroupInfo (membership-gated, monotonic) |
@@ -166,11 +167,11 @@ WebSocket frames: see `docs/wiki/services/chat-gateway.md`.
 | POST | `/api/mls/welcome-request` | Broadcast welcome_request signal |
 | POST | `/api/mls/sender-mismatch` | A client reporting that a frame's envelope named another sender than the one MLS verified - logs `[SENDER_MISMATCH]`, stores nothing ([channel-encryption §21](channel-encryption.md#21-graine-v2-an-author-that-is-proven-a-ciphertext-bound-to-its-place---decided-by-the-user-2026-09-28)) |
 | DELETE | `/api/mls/welcome-request/group/:groupId` | Clear pending welcome_request queue |
-| POST | `/api/mls/history/batch` | Get message history batch, at most 50 groups ([why the cap is a contract](../services/chat-delivery.md#messaging)) |
+| POST | `/api/mls/history/batch` | Get message history batch, at most 50 groups ([why the cap is a contract](../services/chat-delivery-api-messaging.md#messaging-routes)) |
 | GET | `/api/mls/history/:groupId` | Incremental Redis Stream history |
-| GET | `/api/mls/messages/:userId/:deviceId` | Fetch queued messages |
+| GET | `/api/mls/messages/:userId/:deviceId` | Fetch queued messages for the device, paged by a KEYSET cursor: `?cursor=start`, then the `X-Pull-Cursor` token of each page; `X-Pull-End: 1` ends the pull. The installed apps' `?after=<date>` still works ([the cursor](../frontend/modules/chat-pull-keyset-cursor.md)) |
 | POST | `/api/mls/messages/ack` | Acknowledge received messages |
-| POST | `/api/mls/notify-reaction` | Fire-and-forget reaction push; a member of the conversation only ([chat-delivery](../services/chat-delivery.md#the-relay-routes-ask-the-group-2026-11-01)) |
+| POST | `/api/mls/notify-reaction` | Fire-and-forget reaction push; a member of the conversation only ([chat-delivery](../services/chat-delivery-api-messaging.md#the-relay-routes-ask-the-group)) |
 
 ### Invitations / device sync
 
@@ -349,7 +350,7 @@ Signal frames (JSON over WebSocket): `Join { room_id, room_token }`, `Joined`, `
 | PATCH | `/api/posts/:postId/pin` | Pin the post in ONE space, body `{ spaceId }`, REQUIRED (a `400` without it, since floor `1.6.6`) (WP-PIN): the platform admin, or `MODERATE` in that space's BDE; typed 409 `space_pin_limit` / `post_not_in_space`, 403 `space_pin_forbidden` (checked FIRST: same answer whether the post exists or not), 404 `post_not_found`, and `space_not_found` to the admin only ([spaces-and-audiences-reform](../spaces-and-audiences-reform.md#11-wp-pin---a-pin-is-a-promotion-per-space-not-a-global-flag-decided-2026-11-03)) |
 | PATCH | `/api/posts/:postId/unpin` | Unpin the post from ONE space, body `{ spaceId }`; same tier and refusals |
 | GET | `/api/posts/space-pins/:spaceId` | The governor's pins of a space: `{ postId, pinnedAt, state }`, `shown` (the 3 readers see first) then `pending` ("en attente") |
-| POST | `/api/posts/users/:userId/follow` | Ask to follow a person: a `pending` request (`{ ok, status }`); 404 `FOLLOW_TARGET_NOT_FOUND` for an id that names no person, 403 `FOLLOW_BLOCKED` across a block, 409 `FOLLOW_PENDING_LIMIT` at 100 unanswered requests, 429 `FOLLOW_DAILY_LIMIT` at 50 new people a day; throttled per caller ([social-service](../services/social-service.md#a-follow-of-a-person-is-a-request-first-wp-f1-migration-114-decided-2026-10-25)) |
+| POST | `/api/posts/users/:userId/follow` | Ask to follow a person: a `pending` request (`{ ok, status }`); 404 `FOLLOW_TARGET_NOT_FOUND` for an id that names no person, 403 `FOLLOW_BLOCKED` across a block, 409 `FOLLOW_PENDING_LIMIT` at 100 unanswered requests, 429 `FOLLOW_DAILY_LIMIT` at 50 new people a day; throttled per caller ([social-service](../services/social-service-posts.md#a-follow-of-a-person-is-a-request-first)) |
 | DELETE | `/api/posts/users/:userId/follow` | Unfollow, or withdraw a request |
 | GET | `/api/posts/users/:userId/follow-status` | `{ following, status }` |
 | GET | `/api/posts/me/follow-requests` | Requests waiting for the caller's answer (`limit` <= 100, `offset`) |
@@ -378,7 +379,7 @@ Signal frames (JSON over WebSocket): `Join { room_id, room_token }`, `Joined`, `
 | GET | `/api/channels/workspaces/:workspaceId/distribution-group` | The community's Graine key-distribution group + its latest GroupInfo, for external join. **Members only** - the GroupInfo IS the capability. `groupInfo: null` means nobody has initialised the MLS group yet; `WORKSPACE_HAS_NO_DISTRIBUTION_GROUP` means there is no group at all |
 | POST | `/api/channels/workspaces/:workspaceId/distribution-group/group-info` | Publish a committed GroupInfo (`{groupInfo, baseEpoch}`). Members only, monotonic - `{stored: false}` is a refused regression, not a failure. Answers `{stored, publisherActive}`: the same call puts the publishing device into the group's delivery roster, and that half can be refused on its own (revoked device, no key package) without the store having failed |
 | POST | `/api/channels/graine/live-sessions` | Of the Graine sessions the device holds (`{sessionIds}`, at most 500 - a longer list is REFUSED, never truncated), which are still named by a stored message OR are the session of a current sealed state record the caller may read: `{live, retentionDays}`. Scoped to the caller's communities. What keeps the seed retention window identical to the messages' one without a second clock; `retentionDays` travels back so the client holds no copy of it |
-| GET | `/api/channels/workspace/:workspaceId/state-records` | The SEALED community state records the caller may read (sealed-names, slice E1a, read-only): the community's and the roles' to a member, a salon's under `channelIsListedFor` (a reader, or a community manager who has not joined). Only `current` rows; ciphertext and clear columns, never a seed or a plaintext. Nothing writes a record until E1b ([design](sealed-names.md#slice-e1---the-design-2026-12-16-revised-after-review-e1a-built-2026-12-16-e1b-waits)) |
+| GET | `/api/channels/workspace/:workspaceId/state-records` | The SEALED community state records the caller may read (sealed-names, slice E1a, read-only): the community's and the roles' to a member, a salon's under `channelIsListedFor` (a reader, or a community manager who has not joined). Only `current` rows; ciphertext and clear columns, never a seed or a plaintext. Nothing writes a record until E1b ([design](sealed-names-slice-e1-design.md)) |
 | GET | `/api/channels/invites/:token` | Preview a community invite |
 | POST | `/api/channels/invites/:token/accept` | Join through an invite. Refuses a community with no members left (`WORKSPACE_HAS_NO_MEMBERS`) |
 | POST | `/api/channels` | Create channel |

@@ -741,6 +741,18 @@ export async function processPendingInvitations(params: {
   // the same answer, counted, and said once at the end (`reportAnsweredAgain`).
   const cannotBeAdded = new Map<string, string>();
   const answeredAgain = new Map<string, number>();
+  // `EXPIRED` IS CARRIED TOO, BUT LATER IN THE ROW, NOT AT ITS TOP. It is about the device, and a
+  // sweep meets one device pending in many groups (344 asks for ONE device from five clients in a
+  // production day). But unlike the three above it does not decide the row: a device whose pool
+  // expired may STILL HAVE ITS LEAF in this group's tree, and that row is to be vouched `active`, not
+  // deleted with its queued Welcome. So it is read only where the key package would have been
+  // fetched - after the admission, refused-device and already-a-leaf branches AND after the Add lock
+  // (a group whose lock another client holds keeps its rows, as on main).
+  // THE WINDOW is the sweep: a device that publishes a package while later groups are processed is
+  // retired from them on the earlier answer. Its rows come back when it next registers (every
+  // `registerDevice` re-creates them) - until then it is not added to those groups, a delay of that
+  // device's next connection, which the sweep's own `expired` answer already implied.
+  const expiredThisSweep = new Set<string>();
 
   for (const [groupId, invitations] of byGroup) {
     // "Ready to invite" = conversation active AND group present in local WASM.
@@ -789,7 +801,7 @@ export async function processPendingInvitations(params: {
     // yet `active` keep a `pending` row, and the first of them to process its Welcome swept the new
     // group and held its lock for that vouch, in the very second the creator's own invitation asked
     // for it: the invitation was refused and the group created holding its creator alone (1.7.0-alpha.10,
-    // `docs/wiki/frontend/modules/chat.md#one-new-discussion-panel`). Vouching, an ask raised for a
+    // `docs/wiki/frontend/modules/chat-new-conversations.md`). Vouching, an ask raised for a
     // member and a refused package's cleanup commit nothing, so they serialise against nothing.
     // The server's ADD_LOCK_TTL_SEC covers the worst-case mobile Add once it is taken (H1).
     let lockHeld = false;
@@ -919,6 +931,24 @@ export async function processPendingInvitations(params: {
           // left stay `pending`, for the next sweep (`takeLockForAnAdd` says so, once).
           if (!(await takeLockForAnAdd())) break;
 
+          // AN EXPIRED DEVICE ALREADY ANSWERED THIS SWEEP (see `expiredThisSweep`): this row needs a
+          // package the device does not have, so the request is saved. It sits AFTER the lock on
+          // purpose: a group whose add lock another client holds keeps its rows pending (the
+          // `break` above), exactly as before - that client may be admitting this very device. And a
+          // tree this device could not read (`alreadyALeaf === null`) is not a "no leaf": the row is
+          // kept, like every unreadable premise here.
+          if (expiredThisSweep.has(deviceKey)) {
+            if (alreadyALeaf === null) {
+              log(
+                `[PENDING] ${inv.deviceId} in ${groupId}: the tree is unreadable and the device's package expired - invitation kept, next sweep retries`
+              );
+              continue;
+            }
+            answeredAgain.set(deviceKey, (answeredAgain.get(deviceKey) ?? 0) + 1);
+            retirePendingInvitation(mlsService, inv, groupId, log);
+            continue;
+          }
+
           // CLAIM ONE DEVICE'S PACKAGE, NEVER THE ACCOUNT'S - and only for an Add that will be
           // built: AFTER the leaf check (a fulfilled invitation spends none) and AFTER the lock (a
           // refused lock spends none). A revoked device already in the tree is then vouched rather
@@ -969,8 +999,18 @@ export async function processPendingInvitations(params: {
                     `-> cleanup; it returns by itself when it next connects`
                 : `[PENDING] Device ${inv.deviceId} cannot be added (${answer.reason}) -> cleanup`
             );
-            // Final for this id (`revoked`, `unregistered`): the rest of the sweep knows it.
-            if (!refusalIsTemporary(answer.reason)) cannotBeAdded.set(deviceKey, answer.reason);
+            // Final for this id (`revoked`, `unregistered`): the rest of the sweep knows it, at the top
+            // of the row. `expired` is carried only to the fetch point of later rows (above).
+            if (refusalIsTemporary(answer.reason)) expiredThisSweep.add(deviceKey);
+            else cannotBeAdded.set(deviceKey, answer.reason);
+            // AN EXPIRED POOL WITH A TREE THAT COULD NOT BE READ KEEPS ITS ROW: the device may hold its
+            // leaf here, and deleting the row would take its queued Welcome with it.
+            if (refusalIsTemporary(answer.reason) && alreadyALeaf === null) {
+              log(
+                `[PENDING] ${inv.deviceId} in ${groupId}: the tree is unreadable - invitation kept, next sweep retries`
+              );
+              continue;
+            }
             mlsService
               .deleteDeviceMembership(inv.userId, inv.deviceId, groupId)
               .catch(
@@ -1197,7 +1237,7 @@ export async function processPendingInvitations(params: {
   }
   for (const [deviceKey, count] of answeredAgain) {
     log(
-      `[PENDING] Device ${deviceKey.split(':')[1]} cannot be added (${cannotBeAdded.get(deviceKey)}): ` +
+      `[PENDING] Device ${deviceKey.split(':')[1]} cannot be added (${cannotBeAdded.get(deviceKey) ?? 'expired'}): ` +
         `${count} more invitation(s) of it retired this sweep from that answer, not asked again`
     );
   }
@@ -1365,15 +1405,21 @@ export async function discoverMissingGroups(params: {
     // in the loop, exactly where the sequential loop would have thrown it - after the purges before
     // it, and before any after it.
     const statusThrew = new Map<string, unknown>();
-    for (const failure of await forEachBounded(
-      [...toAsk],
-      NETWORK_READ_CONCURRENCY,
-      async (groupId) => {
-        statusAnswers.set(groupId, await mlsService.getGroupServerStatus(groupId));
-      },
-      (groupId) => `${groupId.slice(0, 8)}…`
-    )) {
-      statusThrew.set(failure.item, failure.error);
+    // ONE request for all the rows (`POST /api/mls/group-rows`) instead of one distinct address each.
+    await mlsService.primeGroupRows?.([...toAsk]);
+    try {
+      for (const failure of await forEachBounded(
+        [...toAsk],
+        NETWORK_READ_CONCURRENCY,
+        async (groupId) => {
+          statusAnswers.set(groupId, await mlsService.getGroupServerStatus(groupId));
+        },
+        (groupId) => `${groupId.slice(0, 8)}…`
+      )) {
+        statusThrew.set(failure.item, failure.error);
+      }
+    } finally {
+      await mlsService.releasePrimedGroupRows?.([...toAsk]);
     }
 
     for (const [key, convo] of conversations.entries()) {
@@ -2029,7 +2075,7 @@ export async function handleWelcomeRequest(params: {
   // THE ADD LOCK IS TAKEN ONCE AN ADD IS DECIDED, never for the checks that answer without one
   // (the cooldown, a refused device, the anti-livelock limit): those are local reads, and a lock
   // held for them refuses another device's real Add - an invitation included - in that second
-  // (`docs/wiki/frontend/modules/chat.md#nothing-takes-the-add-lock-it-does-not-commit-under-2026-11-17`).
+  // (`docs/wiki/frontend/modules/chat-new-conversations.md`).
   // It is taken BEFORE the requester's package is claimed, so a refused lock spends none.
   let lockHeld = false;
 

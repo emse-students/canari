@@ -36,9 +36,12 @@ function inputPaths(input) {
  * dedicated worker that reaches `stores/auth` still fails `workerScope.test.ts`, as the page runtime
  * must never be linked silently into a worker (the `1.4.1-alpha.2` class of defect).
  *
+ * @param {{ entries?: string[] }} [config] the entries that link the stand-ins; the browser-wide MLS
+ *   worker alone by default. A test that proves the service runs in a worker scope passes its fixture.
  * @returns {import('vite').Plugin}
  */
-export function workerStandIns() {
+export function workerStandIns(config = {}) {
+  const entries = config.entries ?? [STAND_IN_ENTRY];
   const lib = path.join(root, 'src/lib');
   const swaps = new Map(
     WORKER_STAND_INS.map(([page, standIn]) => [
@@ -50,8 +53,10 @@ export function workerStandIns() {
   return {
     name: 'worker-stand-ins',
     enforce: 'pre',
-    options(options) {
-      active = inputPaths(options.input).some((p) => posix(p).endsWith(STAND_IN_ENTRY));
+    options(rollupOptions) {
+      active = inputPaths(rollupOptions.input).some((p) =>
+        entries.some((e) => posix(p).endsWith(e))
+      );
       return null;
     },
     async resolveId(source, importer, options) {

@@ -39,6 +39,31 @@ class HeldFramesTest {
         assertTrue(HeldFrames.admits(foreground = false))
     }
 
+    private val envelopeWakeHeld = HeldFrames.wake(mapOf("type" to "wake", "envelopeId" to "e1", "silent" to "false"), null, "u1")
+
+    /** Step 6 of the WP-W4 reading: an envelope wake whose fetch failed in front was lost. */
+    @Test
+    fun `an envelope wake that failed in front is held without a job`() {
+        assertEquals(HeldFrames.Admission.HELD_FOR_HANDBACK, HeldFrames.admission(foreground = true, frame = envelopeWakeHeld))
+        assertEquals(HeldFrames.Admission.HELD_AND_ENQUEUED, HeldFrames.admission(foreground = false, frame = envelopeWakeHeld))
+    }
+
+    @Test
+    fun `a queued MLS frame and a queued-row wake are still refused in front`() {
+        assertEquals(HeldFrames.Admission.REFUSED, HeldFrames.admission(foreground = true, frame = frame()))
+        val rowWake = HeldFrames.wake(mapOf("type" to "wake", "queuedMessageId" to "q1"), null, "u1")
+        assertEquals(HeldFrames.Admission.REFUSED, HeldFrames.admission(foreground = true, frame = rowWake))
+        assertEquals(HeldFrames.Admission.HELD_AND_ENQUEUED, HeldFrames.admission(foreground = false, frame = frame()))
+    }
+
+    @Test
+    fun `an envelope wake held in front twice is one entry, so the replay draws at most once`() {
+        val once = HeldFrames.hold(emptyList(), envelopeWakeHeld.copy(seq = 1))
+        val twice = HeldFrames.hold(once, envelopeWakeHeld.copy(seq = 2))
+        assertEquals(1, twice.size)
+        assertEquals(1, HeldFrames.wakesHeld(twice).size)
+    }
+
     @Test
     fun `holding the same frame twice keeps one entry and both of its generic lines`() {
         val once = HeldFrames.hold(emptyList(), frame(stamps = setOf(100L)))

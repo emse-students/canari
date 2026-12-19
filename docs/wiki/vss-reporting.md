@@ -1,10 +1,14 @@
 # VSS reporting - the HVSSD scheme hosted in Canari (design, 2026-12-15)
 
-**Status: designed with the owner on 2026-12-15; slice 1 (core and server) built, closed behind
-`VSS_ENABLED`, no screen yet. How it is sealed:
+**Status: designed with the owner on 2026-12-15; slices 1 (core and server), 2 (the
+depositor's pages), 3a and 3b (the referents' space) built; `VSS_ENABLED` is ON in production from 1.12.1,
+with no scheme ([decision](decisions/2026-12-19/vss-switched-on-in-production-without-a-scheme.md)). How it is sealed:
 [vss-dossiers](protocols/vss-dossiers.md) (2026-12-17), which replaced "one MLS group per dossier".** Entry
 [vss-reporting-scheme](backlog.d/vss-reporting-scheme.md); decisions
-[2026-12-15](decisions/2026-12-15/the-vss-reporting-scheme-framing.md).
+[2026-12-15](decisions/2026-12-15/the-vss-reporting-scheme-framing.md); 2026-12-19, the depositor's
+[tracking code is never kept on the phone](decisions/2026-12-19/vss-the-tracking-code-is-never-kept-on-the-phone.md),
+[the signing hint is the short one](decisions/2026-12-19/vss-the-signing-hint-is-the-short-one.md) and
+[the referent's opening confirmation stays as written](decisions/2026-12-19/vss-the-creator-name-stays-as-written.md).
 
 A student association runs a scheme for reporting sexist and sexual violence, harassment and
 discrimination (VSS / HVSSD). Today it is a hosted web form: the form vendor, the account that owns
@@ -83,9 +87,9 @@ Every entry of a dossier is signed by its author's key; the mode decides what th
 | --- | --- | --- |
 | Signing key | derived from the follow-up code, for this dossier alone | the same, endorsed by the account's Canari device key |
 | What the signature proves | the same (unnamed) person wrote every message of the dossier, and the server altered nothing | it is this account - no other user can deposit in their name |
-| Transport | an UNAUTHENTICATED channel, even from the signed-in app (the app's realtime link is bound to the account and would link the two); no IP kept on these routes | the ordinary authenticated path |
+| Transport | an UNAUTHENTICATED channel, even from the signed-in app (the app's realtime link is bound to the account and would link the two); no IP kept on these routes | the same one: the server is not told that the report is signed |
 | Coming back | a secret **follow-up code** | the same code, also kept on the device if they wish |
-| Dossier date stored | its WEEK only (as anonymous forms, [forms](frontend/modules/forms.md#an-anonymous-answer-keeps-only-its-week-2026-11-22)) | the instant |
+| Dossier date stored | its WEEK only (as anonymous forms, [forms](frontend/modules/forms.md#an-anonymous-answer-keeps-only-its-week-2026-11-22)) | the same |
 
 Identified mode warns the depositor that the proof is strong, an export included.
 
@@ -180,10 +184,43 @@ there. Without an account: the depositor comes back with the code.
 - Once open: one entry in the main menu only.
 - The demonstration runs in production, unadvertised: reachable by direct URL only, a
   "demonstration, do not deposit a real testimony" banner, and fictional test accounts as referents.
-- Behind a deploy switch OFF by default on both estates (modelled on `CANAQUIZ_ENABLED`: an
-  env-manifest row and compose, every route 404 when off) named `VSS_ENABLED`; production is a flip of that switch after
-  its readings pass on dev.
+- Behind a deploy switch (modelled on `CANAQUIZ_ENABLED`: an env-manifest row and compose, every route
+  404 when off) named `VSS_ENABLED`, ON on both estates since 1.12.1, with no scheme in production until
+  an administrator creates one ([decision](decisions/2026-12-19/vss-switched-on-in-production-without-a-scheme.md)).
+  The same guard (`VssEnabledGuard`) answers a 404 on any name but `FRONTEND_URL`'s host.
 - MLS and crypto slices get the deep review before they are marked ready.
+
+## The depositor's pages
+
+`/vss` (the schemes; it opens the only one there is), `/vss/<id>` (filing) and `/vss/follow-up` (coming back
+with the code). By address only: no menu entry leads there yet.
+
+- **Nobody is asked who they are there.** `isReportingPath` (`utils/internalPath.ts`) is the one predicate: no
+  session check, no unlock, no navigation around the page. Leaving it starts the usual sign-in.
+- **Filing goes** welcome and emergency contacts, form, readers, code, receipt. The code is drawn and kept
+  BEFORE anything is sent: after, a lost answer would leave a report nobody's code opens. Nothing is
+  written on the device, so leaving asks first.
+- **The referents changing meanwhile is shown, never absorbed**: the server refuses, the page
+  goes back to the list (to the form when its questions changed), and only the depositor sends again.
+  Somebody kept out stays so after leaving; one who became the salaried referent no longer can be, and
+  the page says it. On an open report the list shows everybody the NEXT entry would be sealed to, and an
+  entry about to reach one more is stopped and shown. A referent with no signed name yet is marked.
+- **The server's word is never enough.** A report, a message, an exclusion or a new code counts once it is
+  read back from the log. A lost answer or a 5xx leaves a DOUBT that only an answer about that very entry
+  lifts: meanwhile the same sealed report is sent again, and both codes are kept. The page says so.
+- **Signing with one's Canari identity** goes through the same anonymous route; the signature is inside
+  the seal. It needs an open session in the app, else the choice says how to get one. If the session closes
+  before sending, nothing leaves until the page has said that the report is now anonymous.
+- **What is new is read when the page comes back to the front, or on demand.** No timer: a steady beat
+  would draw somebody sitting at that page.
+- **The referents' texts load nothing.** A picture, HTML or a mention in the signed document is refused
+  (`lib/vss/prose.ts`): one referent alone could otherwise learn the address, or the account, of every visitor.
+- **The form takes** short and long texts, single and multiple choices, lists, scales and text blocks.
+
+## The referents' space
+
+The screens, the door, joining face to face, the handover walk, and how an act is written and settled:
+[vss-referents-space](vss-referents-space.md).
 
 ## Open
 
@@ -195,5 +232,11 @@ there. Without an account: the depositor comes back with the code.
 1. Core and server: the sealing and chain rules, dispositifs, the unauthenticated routes,
    proof-of-work, the switch.
 2. Depositor: the form, the deposit, the follow-up code, the chat.
-3. Referents: the locked space, states, tags, handover, notifications and the reminder.
-4. Life cycle: retention, deferred erase, consented export, emergency resources, acknowledgement.
+3. Referents, in two parts. **3a (built)**: the locked space, the team and its acts, cooptation face to
+   face, reading and answering, the handover walk, the signed document, the administrator's creation.
+   **3b**: the private tags (the notes log), the CHECK of a signed report, the neutral notifications,
+   attachments, no preview in the app switcher, the deleted colleague's notice, and handing back the
+   entries a restored server lost.
+4. Life cycle: the states (received, taken in charge, closed, withdrawn) and the one reminder they
+   decide, retention, deferred erase, consented export. The states moved here from 3 (2026-12-18): the
+   protocol already carried them with the life cycle, and the reminder is read from them.

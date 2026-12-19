@@ -4,7 +4,7 @@
 service sees the request, a JSON body that flattens to more than **1000 arguments**
 (`SecArgumentsLimit`, rule message `too_many_args`). It appeared with the CrowdSec 1.8.2 to 1.8.3
 upgrade of the host. We conform to it and do not touch the host
-([shared-host rules](../durable-rules.md#the-shared-host-and-what-it-does-to-every-operation---estate-migration)).
+([shared-host rules](../durable-rules-shared-host.md)).
 The sibling limit, on the size of a body in bytes, is [host-waf-body-limit](host-waf-body-limit.md).
 
 ## The counting rule (measured with curl against the host)
@@ -55,6 +55,15 @@ poster DTO is its to shape. `CreateSpaceDto` (up to 1930: 200 availability
 lines plus 50 questions) is baselined as a real debt; the fix is moving the hours onto the availability
 `PUT`. The unbounded and untyped bodies are baselined too and burned down by the backlog entry (2026-12-15: five bounded in social-service, `ReorderMembersDto.userIds` 1000, `AddPartnershipCodesDto.codes` 500, `VotePollDto.optionIds` 50, `requiredTags` 50 on the product create and update bodies; a spec per cap in `array-bounds.dto.spec.ts`)
 [waf-body-ceiling-debts](../backlog.d/server-hardening-waf-refusals-and-validators.md#p2---burn-down-the-request-bodies-the-waf-guard-records-as-debts).
+
+**2026-12-17: the post, poll and event bodies are bounded** (eleven `unbounded` lines left the baseline). A post
+body carries at most `POST_ATTACHMENTS_MAX` (10) entries under `media` and under `images` each, `POST_POLLS_MAX`
+(5) polls, `POLL_OPTIONS_MAX` (20) options a poll; the composers send one poll of at most 10 options and
+at most 10 attachments. The `reach` of a post and of a calendar event is the declared `InstitutionReachDto`
+(`spaces/institution-reach.dto.ts`, at most `MAX_REACH_SPACES` = 64 spaces, 129 leaves) instead of a free object;
+its fields are optional there, so an empty list, a missing field or an unknown public is still answered by
+`resolveInstitutionReachWrite` with its typed code; a wrong TYPE (a non-array, a non-string, more than 64 spaces)
+is a generic 400 from the validation pipe, a shape no client sends (`institution-reach.pipe.spec.ts`). Specs: `array-bounds.dto.spec.ts`.
 
 **The partnership codes cap is one number for both sides**: `libs/contracts/partnership-codes.json`. The server
 DTO and the client each keep it as a constant that a spec pins to that file, so a drift fails a test; the client

@@ -1,6 +1,6 @@
 /**
- * THE MEDIA INDEX, HELD IN POSTGRES AND READ THROUGH SECTIONS (docs/wiki/services/media-service.md,
- * "Moving the state to Postgres", slice 1 - owner, 2026-12-05).
+ * THE MEDIA INDEX, HELD IN POSTGRES AND READ THROUGH SECTIONS (docs/wiki/services/media-state-postgres.md,
+ * "Moving the state to Postgres (owner, 2026-12-05)", slice 1 - owner, 2026-12-05).
  *
  * WHAT IT REPLACES. The index (every object's class, owner, clocks and holds, and the erased-owner
  * record) was one JSON file on the `media_meta` volume, held whole in this process's memory and
@@ -92,8 +92,8 @@ export type LedgerKind = 'member-upload' | 'chat-reel' | 'upload-in-flight';
  * One row of the upload ledger: what a process reserved or is running, written in the SAME section
  * as the check that granted it, so two replicas judge one budget as one process would. It belongs to
  * the replica boot that wrote it (`bootId`): a row whose boot's liveness lock nobody holds belongs
- * to a process that no longer runs, and every section deletes it (docs/wiki/services/media-service.md,
- * "Slice 2: the upload ledger").
+ * to a process that no longer runs, and every section deletes it (docs/wiki/services/media-state-postgres.md,
+ * "Moving the state to Postgres (owner, 2026-12-05)").
  */
 export interface LedgerRow {
   /** A UUID minted by the replica that reserves. */

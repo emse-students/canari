@@ -133,6 +133,8 @@ describe('the demo dev server', () => {
 
   it('swaps the WASM modules in the worker passes too, or a checkout without Rust cannot build', () => {
     const config = readFileSync(join(FRONTEND, 'vite.config.js'), 'utf8');
-    expect(config).toMatch(/worker:\s*\{\s*plugins:[^\n]*isDemoBuild\(\)\s*\?\s*\[demoBuild\(\)\]/);
+    expect(config).toMatch(
+      /worker:\s*\{\s*plugins:[\s\S]*?isDemoBuild\(\)\s*\?\s*\[demoBuild\(\)\]/
+    );
   });
 });

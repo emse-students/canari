@@ -1,6 +1,14 @@
 import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
 import { RouteParams } from '../common/route-params';
-import { ChallengeDto, DepositDto, DepositorEntryDto, DepositorReadDto } from './dto/vss.dto';
+import {
+  BlobChunkDto,
+  BlobChunkRefDto,
+  ChallengeDto,
+  DepositDto,
+  DepositorDto,
+  DepositorEntryDto,
+  DepositorReadDto,
+} from './dto/vss.dto';
 import { VssEnabledGuard } from './vss-enabled.guard';
 import { hex32OrNotFound } from './vss-params';
 import { VssService } from './vss.service';
@@ -9,7 +17,7 @@ import { VssService } from './vss.service';
  * The depositor's side: no account, whoever asks. Everybody files through here, a signed-in member
  * included, so the server cannot tell who has an account. nginx gives `/api/public/vss/` a location
  * of its own that drops the cookie, the authorization and the caller's address, and writes no
- * access line (docs/wiki/protocols/vss-dossiers.md, "The anonymous path").
+ * access line (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path").
  *
  * NO CALL HERE MAY READ THE CLIENT'S ADDRESS, and none is throttled by it: the proof of work is what
  * a deposit costs.
@@ -64,5 +72,28 @@ export class VssPublicController {
   @HttpCode(200)
   append(@Body() dto: DepositorEntryDto) {
     return this.vss.depositorAppend(dto);
+  }
+
+  // --- Attachments (`vss-blobs.ts`) ---------------------------------------------------------------
+
+  /** Sends one chunk of a file of one's own report. */
+  @Post('dossier/blobs/put')
+  @HttpCode(204)
+  putBlobChunk(@Body() dto: BlobChunkDto) {
+    return this.vss.putBlobChunk(dto);
+  }
+
+  /** The chunks one's own dossier holds, per file. */
+  @Post('dossier/blobs')
+  @HttpCode(200)
+  heldBlobs(@Body() dto: DepositorDto) {
+    return this.vss.heldBlobs(dto);
+  }
+
+  /** Reads one chunk of a file of one's own report. */
+  @Post('dossier/blobs/get')
+  @HttpCode(200)
+  blobChunk(@Body() dto: BlobChunkRefDto) {
+    return this.vss.depositorBlobChunk(dto);
   }
 }

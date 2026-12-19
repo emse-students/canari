@@ -18,11 +18,11 @@ const earned = (id: string, tier = 0, secret = false): EarnedMinesweeperAchievem
 });
 
 describe('the achievement catalogue', () => {
-  it('draws all 27 public achievements, earned or not, so a locked one shows its condition', () => {
+  it('draws all 28 public achievements, earned or not, so a locked one shows its condition', () => {
     const groups = listAchievements([]);
     const cards = groups.flatMap((g) => g.cards);
-    expect(PUBLIC_ACHIEVEMENT_IDS).toHaveLength(27);
-    expect(cards).toHaveLength(27);
+    expect(PUBLIC_ACHIEVEMENT_IDS).toHaveLength(28);
+    expect(cards).toHaveLength(28);
     expect(cards.every((c) => !c.earned && c.description.length > 0)).toBe(true);
   });
 

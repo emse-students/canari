@@ -62,6 +62,13 @@ describe('isPrivateIpAddress', () => {
       '64:ff9b::127.0.0.1',
       '::ffff:10.0.0.4',
       '::ffff:192.168.1.1',
+      '2002:c0a8:101::1',
+      '2002:808:808::1',
+      '64:ff9b:1::1',
+      'fec0::1',
+      '2001:0:4136:e378:8000:63bf:3fff:fdd2',
+      '100::1',
+      '2001:db8::1',
     ]) {
       expect(isPrivateIpAddress(ip)).toBe(true);
     }

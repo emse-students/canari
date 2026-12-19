@@ -56,6 +56,10 @@ const SIZED_BY_A_NEIGHBOUR: Record<string, { count: number; why: string }> = {
     count: 1,
     why: 'the planning floating "+" (a 56px floating action button, larger than the 44px touch box, floating over the list)',
   },
+  'routes/calendar/+page.svelte': {
+    count: 1,
+    why: 'the phone agenda\'s floating "+" (a 56px floating action button, larger than the 44px touch box, floating over the day list; it is the same shape as the planning one)',
+  },
   'lib/components/reels/ReelEditor.svelte': {
     count: 1,
     why: 'the pill-background toggle of the text style bar, sized to sit in one row with the 36px font chips beside it',
