@@ -4,6 +4,7 @@
 mod app_group;
 #[cfg(any(target_os = "ios", test))]
 mod backup_exclusion;
+mod bound_key;
 mod commands;
 mod concurrency;
 mod happy_eyeballs;

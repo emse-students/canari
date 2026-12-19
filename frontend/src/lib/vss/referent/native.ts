@@ -182,6 +182,7 @@ const NATIVE_CODES: ReadonlySet<string> = new Set([
   'not-the-scanned-chain',
   'not-anchored',
   'keystore-unreadable',
+  'device-unsecured',
 ]);
 
 async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {

@@ -77,3 +77,34 @@ pub struct HasKeyBytesRequest {
 pub struct HasKeyBytesResponse {
     pub present: bool,
 }
+
+/// Request to write a PRESENCE-BOUND key (the referents' VSS key, `bound_key.rs` in the app): a key
+/// the platform releases only behind the user - Android's Keystore refuses to use its wrapping key
+/// before the sheet, iOS's Secure Enclave the item. Android raises the sheet to WRITE it too, so the
+/// request carries its text; iOS ignores it.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoreBoundKeyRequest {
+    pub alias: String,
+    pub key_bytes: String,
+    #[serde(flatten)]
+    pub prompt: BiometricPromptText,
+}
+
+/// Request to read a presence-bound key behind the sheet. Answered by [`GetKeyBytesResponse`], whose
+/// `None` means PROVEN gone and nothing else.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetBoundKeyRequest {
+    pub alias: String,
+    #[serde(flatten)]
+    pub prompt: BiometricPromptText,
+}
+
+/// Request naming a presence-bound entry, to probe or delete it. A probe is answered by
+/// [`HasKeyBytesResponse`], read with no sheet and without decrypting anything.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoundKeyAliasRequest {
+    pub alias: String,
+}

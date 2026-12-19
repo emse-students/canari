@@ -24,6 +24,7 @@ export function spaceFailure(e: unknown): string {
     if (e.code === 'not-the-scanned-chain') return m.vss_ref_not_scanned_chain();
     if (e.code === 'diverged') return m.vss_ref_diverged();
     if (e.code === 'keystore-unreadable') return m.vss_ref_keystore_unreadable();
+    if (e.code === 'device-unsecured') return m.vss_ref_device_unsecured();
     if (e.code === 'stuck') return m.vss_ref_stuck();
   }
   return failureMessage(e);

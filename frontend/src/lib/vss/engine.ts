@@ -17,6 +17,8 @@ import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasm
  * - `key-absent`, `device-mismatch`: the keystore no longer holds the device this phone recorded
  *   (`key-absent` only on the keystore's own word that nothing is there);
  * - `keystore-unreadable`: the keystore could not be read now, and the key may well be there;
+ * - `device-unsecured`: this phone cannot hold a key bound to its owner's presence (no screen lock;
+ *   before Android 11, no fingerprint), so no referent key is minted on it;
  * - `not-the-scanned-chain`: the chain served lacks the head scanned face to face;
  * - `not-anchored`: no head learned outside the server vouches for this chain yet;
  * - `attachment-too-large`, `too-many-files`: a file of a report is over 10 MB, or a sixth one;
@@ -52,6 +54,7 @@ export type VssRefusalCode =
   | 'not-the-scanned-chain'
   | 'not-anchored'
   | 'keystore-unreadable'
+  | 'device-unsecured'
   | 'attachment-too-large'
   | 'too-many-files'
   | 'attachment-lost'

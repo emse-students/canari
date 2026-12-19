@@ -8973,6 +8973,7 @@
   "vss_ref_open_confirm": "Ouvrir « {name} » ({mode}, créé par {creator}) ? Vous en devenez le référent salarié, et ce téléphone sa première clé. Il n'existe aucune clé de secours : si tous les référents partent sans passation, les dossiers deviennent illisibles pour toujours.",
   "vss_ref_stuck": "Un dossier attend encore une écriture que ce téléphone vient de faire. Rien n'a été renvoyé en boucle ; prévenez l'équipe technique.",
   "vss_ref_keystore_unreadable": "Le trousseau sécurisé de ce téléphone ne peut pas être lu pour l'instant (trop d'essais, téléphone verrouillé ou empreinte modifiée). Votre clé n'est pas perdue : réessayez dans un moment.",
+  "vss_ref_device_unsecured": "Ce téléphone ne peut ni garder ni ouvrir la clé de l'espace des référents : elle ne s'ouvre qu'après votre empreinte, votre visage ou le code du téléphone. Activez un verrouillage de l'écran (et, sur Android 10 ou plus ancien, enregistrez une empreinte), puis réessayez.",
   "vss_ref_diverged": "Le serveur sert une histoire de l'équipe différente de celle que ce téléphone garde. Rien n'a été remplacé ; prévenez l'équipe technique.",
   "vss_ref_not_scanned_chain": "Le serveur sert une équipe différente de celle dont le code a été scanné en personne. Rien n'a été gardé ; prévenez l'équipe technique.",
   "vss_ref_not_anchored": "Ce téléphone n'a pas encore rejoint cette équipe en personne, ou il a perdu ce qu'il en gardait. Ouvrez « Rejoindre une équipe » et scannez le code d'un référent en poste.",

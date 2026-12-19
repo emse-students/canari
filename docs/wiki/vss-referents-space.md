@@ -14,6 +14,21 @@ the switcher's snapshot; every page boot releases it.
 
 - **The door**: the biometric sheet at every entry; the space closes when it is left or the app goes to
   the background, and the key is dropped from the native side. The web app says it opens on a phone.
+- **The device key is bound to its owner's presence** (`src-tauri/src/bound_key.rs`, its own path in
+  the keystore plugin, reached from Rust alone): Android wraps it under a Keystore key usable for ONE
+  operation and only through the sheet (`CryptoObject`, so minting it raises the sheet too); iOS keeps
+  ONE Keychain item, `.userPresence` + `WhenPasscodeSetThisDeviceOnly`. No unattended copy exists, so a
+  copy of the app's files or a phone unlocked once since boot opens nothing. The Android key lives in
+  the TEE, NOT StrongBox (not requested: many phones of the fleet have none). A phone with no screen
+  lock (on Android 10 and older, no fingerprint either) can neither hold nor open one, and is told so
+  (`device-unsecured`). A new fingerprint does not invalidate it: the phone's code opens it anyway.
+  What each answer leads to is ONE pure table (`decide` in `commands/vss.rs`): only the keystore's
+  proof that nothing is there mints or shows the lost-key door. Android's `KEY_NOT_WRAPPED` counts as
+  that proof here, unlike on the shared path: a bound entry gets a fresh wrapping key and is then
+  written behind the sheet, so a wrapping key alone is a write that never finished, holding no secret.
+  A space opened before this path (dev test accounts only, the scheme was never enabled) finds nothing
+  on it and shows the lost-key door. Nothing reads the earlier shared-path entry; the first bound
+  unlock and the wipe DELETE it, its unattended copies included.
 - **Opening a scheme**: an administrator creates it from the platform page (name, root, demonstration);
   the root then opens it from their phone, which signs the first entry. The confirmation says that no
   recovery key exists.
@@ -30,8 +45,9 @@ the switcher's snapshot; every page boot releases it.
   sending the same bytes again - written anew only if somebody else took its place. The doubts outlive
   the page, so coming back never re-encrypts a message that may have landed. A log that still owes the
   very act just written stops the walk (`stuck`) rather than writing it for ever.
-- **The keystore's refusals are told apart**: only the keystore's own word that nothing is there offers
-  to start this phone again (which wipes it); a lockout or a locked keychain says to try later. A key
+- **The keystore's refusals are told apart**, by the plugin's typed answers and never by a read
+  without the sheet (none exists): only the keystore's own word that nothing is there offers to start
+  this phone again (which wipes it); a lockout or a locked keychain says to try later. A key
   the keychain kept across a reinstall is adopted, never overwritten. Its chain memory is gone with the
   app data, so it is anchored again like a newcomer's: a colleague's invitation scanned on
   `/vss/referents/join`. **A root alone has nobody to scan, so a scheme's root coopts a second referent
