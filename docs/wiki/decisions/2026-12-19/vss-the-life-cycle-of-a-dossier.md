@@ -67,6 +67,20 @@ consent.
     PDF names no scheme, date or dossier** (file `export.pdf`) and lists attachments as not
     included; the file is saved in clear in the downloads of the referent's phone, which the screen says.
 
+## Three guards added by the second review (2026-12-19)
+
+- **A form is validated where it is published.** The server refuses a `publish-form` whose numbers fail
+  `schemeNumbers` (code `form-numbers`, error log with the fault code only). Otherwise a bad form would
+  make every later erase or withdrawal of the dossiers filed under it refuse, a referent-controlled input
+  vetoing the depositor's safeguards.
+- **The close lower bound runs on every route.** It sits in `keepLife`, which the append and the
+  restore (hand-back) routes both run, so neither is a way round it.
+- **An export record is never sent again blindly.** `retry()` drops an in-doubt `export-record` and
+  reads the log again: re-sending it would record an export with no file behind it. If the first send DID
+  land, the log shows the export and the consent is used up; the depositor then gives a new consent. That
+  is the safe direction (principle 1): at worst an export is asked for twice, never recorded without a
+  file.
+
 ## What this does not protect against (stated, not solved)
 
 - **A stolen follow-up code.** Whoever holds the code can rotate the depositor key, then file an

@@ -351,6 +351,23 @@ describe('exporting a dossier: the record first, the file after', () => {
     expect(draw).not.toHaveBeenCalled();
   });
 
+  it('never sends an in-doubt export record again: it is dropped and the log read again', async () => {
+    const open = await opened(['report'], standing(1));
+    servesDossier(['report'], standing(1));
+    native.writeDossierAct.mockResolvedValueOnce('record');
+    api.appendDossierEntry.mockRejectedValueOnce(new ApiRefusalError(502, null, 'lost'));
+    await expect(open.exportAfterRecord('le PDF', draw)).rejects.toBeInstanceOf(InDoubt);
+    expect(open.pending?.act.kind).toBe('export-record');
+    const sent = api.appendDossierEntry.mock.calls.length;
+    // The first send did land: the log shows the export, and the consent is used up.
+    servesDossier(['report', 'record'], standing(2, [{ seq: 1, kind: 'export' }]));
+    await open.retry();
+    expect(api.appendDossierEntry.mock.calls.length).toBe(sent);
+    expect(open.pending).toBeNull();
+    expect(open.view?.case.consentOpen).toBe(false);
+    expect(draw).not.toHaveBeenCalled();
+  });
+
   it('makes no file when the record did not stand in the log it was kept in', async () => {
     const open = await opened(['report'], standing(1));
     servesDossier(['report'], standing(1));

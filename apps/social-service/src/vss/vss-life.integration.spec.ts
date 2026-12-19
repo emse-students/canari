@@ -119,6 +119,7 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     let document: string | undefined;
     const week = weekOf(new Date());
     const refusals: unknown[] = [];
+    const badForms: unknown[] = [];
     const checks: { words: string[]; row: Awaited<ReturnType<typeof columns>> }[] = [];
     for (const [kind, ...words] of story) {
       if (kind === 'chain') {
@@ -148,6 +149,30 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
           )
         );
         takeLogged('warn', '[VSS] refused: retention');
+        // The hand-back route runs the same judge: it is no way round the lower bound.
+        refusals.push(
+          await vss.restoreDossier(words[0], dossier, [base64(words[1])]).then(
+            () => null,
+            (e: unknown) => e
+          )
+        );
+        takeLogged('warn', '[VSS] refused: retention');
+      } else if (kind === 'bad-form') {
+        // A form whose numbers cannot be read is refused where it is published, so it can never veto
+        // a depositor's erase or withdrawal later.
+        badForms.push(
+          await vss
+            .appendChain(words[0], ID, {
+              entry: base64(words[1]),
+              document: words.slice(2).join(' '),
+            })
+            .then(
+              () => null,
+              (e: unknown) => e
+            )
+        );
+        takeLogged('error', '[VSS] a form was refused at publication: out-of-range');
+        takeLogged('warn', '[VSS] refused: form-numbers');
       } else if (kind === 'depositor') {
         await vss.depositorAppend({
           locator: words[0],
@@ -158,7 +183,10 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
         checks.push({ words, row: await columns() });
       }
     }
-    expect(refusals).toEqual([expect.objectContaining({ response: { code: 'retention' } })]);
+    // The same refusal on the append route and on the restore route.
+    const retention = expect.objectContaining({ response: { code: 'retention' } });
+    expect(refusals).toEqual([retention, retention]);
+    expect(badForms).toEqual([expect.objectContaining({ response: { code: 'form-numbers' } })]);
     expect(checks).toHaveLength(11);
     for (const { words, row } of checks) {
       const [state, years, erase, destroy] = words;

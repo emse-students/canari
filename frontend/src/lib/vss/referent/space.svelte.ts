@@ -561,8 +561,19 @@ export class OpenDossier {
     await draw();
   }
 
-  /** Sends again the entry whose answer was lost (decided again if its place was taken). */
-  retry(): Promise<void> {
+  /**
+   * Sends again the entry whose answer was lost (decided again if its place was taken). An export
+   * record is NEVER sent again blindly: it would be a record with no file behind it. It is dropped and
+   * the log read again; if the first send did land, the log shows the export and the consent is used up
+   * (the safe direction: the depositor must consent anew).
+   */
+  async retry(): Promise<void> {
+    if (this.pending?.act.kind === 'export-record') {
+      Log.d('VSS', 'an in-doubt export record is dropped, not sent again');
+      this.pending = null;
+      await this.sync();
+      return;
+    }
     return this.#write(null);
   }
 

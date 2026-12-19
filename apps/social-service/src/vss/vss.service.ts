@@ -183,6 +183,16 @@ export class VssService {
         }
         if (action.kind === 'publish-form' && content !== null) {
           if (sha256(Buffer.from(content, 'utf8')) !== action.hash) throw this.refused('document');
+          // A form whose numbers cannot be read would make every later erase or withdrawal of the
+          // dossiers filed under it refuse: referent-controlled input must never veto the depositor's
+          // safeguards, so such a form is refused where it is published.
+          try {
+            schemeNumbers(content);
+          } catch (e) {
+            if (!(e instanceof SchemeNumbersError)) throw e;
+            this.logger.error(`[VSS] a form was refused at publication: ${e.fault}`);
+            throw this.refused('form-numbers');
+          }
           await m.query(
             'INSERT INTO vss_documents ("dispositifId", "hash", "content") VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
             [id, bytes(action.hash), content]
@@ -701,11 +711,6 @@ export class VssService {
     if (room.need === 'idle') throw this.refused('idle');
     if (!dossierTakes(room)) throw this.refused('full');
     const week = weekOf(new Date());
-    if (action.kind === 'close') {
-      // A closure may keep a dossier LONGER than the form it was filed under promised, never shorter.
-      const filed = await this.filedNumbers(m, row, dossier);
-      if (action.years < filed.retentionYears) throw this.refused('retention');
-    }
     await this.keep(m, dossier, entry, week);
     if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
     if (isLife(action)) await this.keepLife(m, row, action, dossier, week);
@@ -779,10 +784,15 @@ export class VssService {
       [row.id]
     );
     const filed =
-      ['erase-request', 'withdraw'].includes(action.kind) ||
+      ['erase-request', 'withdraw', 'close'].includes(action.kind) ||
       (dossier.erasePending && !was?.eraseDueWeek)
         ? await this.filedNumbers(m, row, dossier)
         : null;
+    // A closure may keep a dossier LONGER than the form it was filed under promised, never shorter.
+    // Judged here, which both the append and the restore route run, so no route skips it.
+    if (action.kind === 'close' && filed && action.years < filed.retentionYears) {
+      throw this.refused('retention');
+    }
     let closedWeek: string | null = null;
     let years: number | null = null;
     let destroy: string | null = null;

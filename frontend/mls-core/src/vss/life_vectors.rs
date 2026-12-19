@@ -259,5 +259,17 @@ fn write_story() {
     step(&mut c, "ana", e, "withdrawn - - -");
     let e = c.dossier.write_erase_request(&w.chain, &me.keys).unwrap();
     step(&mut c, "depositor", e, "withdrawn - set -");
+    // A form the server must refuse at publication: its numbers cannot be read (zero years).
+    let bad = r#"{"questions":[],"retentionYears":0,"eraseDelayDays":1}"#;
+    w.act(
+        &ana,
+        ChainAction::PublishForm {
+            hash: sha256(bad.as_bytes()),
+        },
+    );
+    lines.push(format!(
+        "bad-form ana {} {bad}",
+        hex(w.entries.last().unwrap())
+    ));
     std::fs::write(STORY, lines.join("\n") + "\n").unwrap();
 }
