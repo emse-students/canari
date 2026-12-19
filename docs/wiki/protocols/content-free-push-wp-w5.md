@@ -67,9 +67,20 @@ so it is left to APNs. `quiet` (a passive update) is read by the existing `apply
 `POST /mls/push/register` means "the app is open": the server sweeps every envelope of the device on it.
 A silent push can launch the iOS process, and with it the page; a registration from that launch would
 sweep envelopes the extension has not fetched (answered `gone`, drawn "already received"). So the iOS
-registration is HELD until `document.visibilityState` is `visible` and goes out on the
-`visibilitychange` that makes it so (`registrationForeground.ts`, called at the top of each attempt in
+registration is HELD until the app is on screen by the NATIVE state (`isAppOnScreen`, the fact the mail watch
+uses; `document.visibilityState` read `visible` on a background launch in 1.11.3-alpha.1, so it is not
+used) and goes out on the on-screen edge that makes it so (`registrationForeground.ts`, called at the top of each attempt in
 `startPushService`; a session that ended while it waited sends nothing). No timer: the event is the proof.
+UNKNOWN HOLDS: the gate reads `readAppScreenState()` (`appForeground.ts`), a tri-state that is
+`'unknown'` while `window.__canariForeground` is absent, and only an exact `true` lets the registration out;
+the quiet default-true of `isAppInForeground` (right for web and desktop) would let a page that runs before
+the shell's first publish register from a background launch. The wait ends by the shell's own event: the
+shell publishes the flag and `canari:foreground` at the end of every page load, and `canari_ios.mm`
+attaches the load observer (`CanariEnsureLoadObserver`) from `CanariRegisterCallPageHandlers`, which runs at
+every moment the WebView may have appeared (scene connection, page load, activation) and not behind the
+window check a background launch fails; a page already loaded when the observer attaches is published at
+once. Tauri/wry exposes no hook on the WebView configuration, so a document-start user script was not
+available: the first value arrives at the end of the load, and the gate holds until then. No timer.
 Android and the desktop never wait. Whether a background launch even reaches the page (a session needs the
 PIN or biometric gate, which a background launch cannot pass) is read on the iPhone, not assumed
 ([the sitting](../backlog.d/reading-owed-ios-envelope-wakes-iphone-sitting.md), step 7). The risk the gate

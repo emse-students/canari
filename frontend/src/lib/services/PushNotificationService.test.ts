@@ -32,12 +32,22 @@ vi.mock('$lib/stores/toast.svelte', () => ({ showToast: vi.fn() }));
 
 import { endPushRegistration, startPushService } from './PushNotificationService';
 
+/** What the iOS shell publishes (`CanariPublishForeground`): the flag, then the event. */
+function shellPublishes(foreground: boolean): void {
+  (window as unknown as Record<string, unknown>).__canariForeground = foreground;
+  window.dispatchEvent(
+    new CustomEvent('canari:foreground', { detail: { foreground, opening: null } })
+  );
+}
+
 describe('startPushService - rotation de token FCM', () => {
   beforeEach(() => {
     sessionStorage.clear();
     vi.clearAllMocks();
     // The service asks the OS, not the user agent, so this is what decides the platform now.
     osPlatformStub.mockReturnValue('android');
+    // No iOS shell here: the flag is absent unless a test publishes it.
+    delete (window as unknown as Record<string, unknown>).__canariForeground;
 
     globalThis.fetch = vi
       .fn()
@@ -89,6 +99,7 @@ describe('startPushService - rotation de token FCM', () => {
 
   it('iOS enregistre le token FCM avec platform: ios (FCM relaie vers APNs)', async () => {
     osPlatformStub.mockReturnValue('ios');
+    shellPublishes(true);
 
     tauriInvokeStub.mockImplementation((cmd: string) => {
       if (cmd === 'complete_owed_push_token_deletion') return Promise.resolve(true);
@@ -106,28 +117,23 @@ describe('startPushService - rotation de token FCM', () => {
     expect(body.wakeVersion).toBe(2);
   });
 
-  it('a background launch of the iOS app does not register: it waits for the page to be visible (WP-W5)', async () => {
+  it('a background launch of the iOS app does not register: it waits for the native on-screen state (WP-W5)', async () => {
     osPlatformStub.mockReturnValue('ios');
     tauriInvokeStub.mockImplementation((cmd: string) => {
       if (cmd === 'complete_owed_push_token_deletion') return Promise.resolve(true);
       if (cmd === 'get_fcm_token') return Promise.resolve('tok-bg');
       return Promise.resolve(undefined);
     });
-    let state: DocumentVisibilityState = 'hidden';
-    const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state);
-    try {
-      const started = startPushService('https://api', JWT_AUTH, 'dev-bg');
-      // Let every awaited step before the registration run: nothing may be sent while hidden.
-      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(globalThis.fetch).not.toHaveBeenCalled();
+    // The shell says off screen while the page itself says `visible`, as WKWebView does.
+    shellPublishes(false);
+    const started = startPushService('https://api', JWT_AUTH, 'dev-bg');
+    // Let every awaited step before the registration run: nothing may be sent while off screen.
+    for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(globalThis.fetch).not.toHaveBeenCalled();
 
-      state = 'visible';
-      document.dispatchEvent(new Event('visibilitychange'));
-      await started;
-      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
-    } finally {
-      spy.mockRestore();
-    }
+    shellPublishes(true);
+    await started;
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
   });
 
   it('a sign-out while the iOS registration is held sends nothing and warns of nothing (WP-W5)', async () => {
@@ -138,18 +144,16 @@ describe('startPushService - rotation de token FCM', () => {
       return Promise.resolve(undefined);
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => 'hidden');
     try {
+      shellPublishes(false);
       const started = startPushService('https://api', JWT_AUTH, 'dev-so');
       for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
       await endPushRegistration('chosen');
-      spy.mockImplementation(() => 'visible');
-      document.dispatchEvent(new Event('visibilitychange'));
+      shellPublishes(true);
       await started;
       expect(globalThis.fetch).not.toHaveBeenCalled();
       expect(warn).not.toHaveBeenCalled();
     } finally {
-      spy.mockRestore();
       warn.mockRestore();
     }
   });
@@ -161,6 +165,7 @@ describe('startPushService - rotation de token FCM', () => {
   });
 
   it('an iPad whose WebView calls itself Macintosh still registers as ios', async () => {
+    shellPublishes(true);
     // The regression this file could not have caught before: the platform used to come from the user
     // agent, and an iPad WKWebView says "Macintosh" - so an iPad fell through to `null` and the whole
     // service returned as desktop, with no token and no report. `detectRuntimeDeviceOs` answers with

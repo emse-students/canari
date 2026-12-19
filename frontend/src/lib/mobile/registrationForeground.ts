@@ -9,50 +9,78 @@
  * envelopes the notification extension has not fetched yet (answered `gone`, drawn "already
  * received"), a notice lost for good.
  *
- * So on iOS the registration waits until the page is visible: it is held, not dropped, and goes out
- * on the `visibilitychange` that makes the page visible. No timer, no retry: the event IS the proof.
+ * So on iOS the registration waits until the app is on screen: it is held, not dropped, and goes out
+ * on the screen edge that brings it to the front. No timer, no retry: the event IS the proof.
+ *
+ * THE FACT IS THE NATIVE ONE (`readAppScreenState` / `onAppForegroundChange`, `appForeground.ts`), never
+ * `document.visibilityState`: WKWebView reports `visible` on a background launch (read on the iPhone,
+ * 1.11.3-alpha.1: visibilityState visible while the shell said on screen false), so a gate on the
+ * document never held. The mail watch decides from the same fact.
+ *
+ * UNKNOWN HOLDS. Until the shell has published `window.__canariForeground` the state is `'unknown'`
+ * (the shell's first publish is at the end of the page load, and a page can run before it); the other
+ * readers default that to "on screen", which would let a background launch register. Here only an
+ * exact `true` lets the registration out, and the shell's first publish (`canari_ios.mm`,
+ * `CanariEnsureLoadObserver`) guarantees the event that ends the wait - never a timer.
  * Android and the desktop have no such launch, so nothing waits there.
  */
 
-/** The slice of `Document` the gate reads, so a test drives it without a DOM. */
-export interface VisibilitySource {
-  readonly visibilityState: DocumentVisibilityState;
-  addEventListener(type: 'visibilitychange', listener: () => void): void;
-  removeEventListener(type: 'visibilitychange', listener: () => void): void;
+import {
+  onAppForegroundChange,
+  readAppScreenState,
+  type AppScreenState,
+} from '$lib/utils/appForeground';
+
+/** The slice of the native on-screen fact the gate reads, so a test drives it without a WebView. */
+export interface OnScreenSource {
+  /** The native state: `true`, `false`, or `'unknown'` while the shell has not spoken. */
+  state(): AppScreenState;
+  /** Subscribes to every state the shell publishes; returns the unsubscribe. */
+  onChange(listener: () => void): () => void;
 }
 
-/** Whether a registration on [platform] must wait for the page to be visible first. */
+/** The production source: the shell's own flag and event (`appForeground.ts`). */
+const nativeOnScreen: OnScreenSource = {
+  state: readAppScreenState,
+  onChange: (listener) => onAppForegroundChange(() => listener()),
+};
+
+/** Whether a registration on [platform] must wait: on iOS, unless the app is exactly on screen. */
 export function registrationWaitsForForeground(
   platform: 'android' | 'ios',
-  doc: Pick<VisibilitySource, 'visibilityState'>
+  source: Pick<OnScreenSource, 'state'> = nativeOnScreen
 ): boolean {
-  return platform === 'ios' && doc.visibilityState !== 'visible';
+  return platform === 'ios' && source.state() !== true;
 }
 
 /**
- * Resolves at once where a registration may go out, and on the first `visibilitychange` that leaves
- * the page visible on iOS, where the process may have been launched in the background. Logged on
- * both branches that decide: the held one (with the state it read) and the release.
+ * Resolves at once where a registration may go out, and on the first shell publish that leaves the
+ * state exactly `true` on iOS, where the process may have been launched in the background. Logged
+ * on both branches that decide: the held one (with `false` or `unknown` as its own reason) and the
+ * release.
  *
  * @param platform - The push platform of this build.
- * @param doc - The document (injected by tests).
+ * @param source - The on-screen fact (injected by tests).
  */
 export function whenRegistrationMayGoOut(
   platform: 'android' | 'ios',
-  doc: VisibilitySource = document
+  source: OnScreenSource = nativeOnScreen
 ): Promise<void> {
-  if (!registrationWaitsForForeground(platform, doc)) return Promise.resolve();
+  if (!registrationWaitsForForeground(platform, source)) return Promise.resolve();
+  const why =
+    source.state() === 'unknown'
+      ? 'the shell has not published the app state yet (unknown)'
+      : 'the app is not on screen (native state)';
   console.info(
-    `[Push] iOS registration held - the page is not visible (visibilityState=${doc.visibilityState}); ` +
+    `[Push] iOS registration held - ${why}; ` +
       'a background launch must not register, it goes out when the app comes to the front'
   );
   return new Promise<void>((resolve) => {
-    const onChange = (): void => {
-      if (doc.visibilityState !== 'visible') return;
-      doc.removeEventListener('visibilitychange', onChange);
-      console.info('[Push] the page is visible - the held iOS registration goes out');
+    const off = source.onChange(() => {
+      if (source.state() !== true) return;
+      off();
+      console.info('[Push] the app is on screen - the held iOS registration goes out');
       resolve();
-    };
-    doc.addEventListener('visibilitychange', onChange);
+    });
   });
 }

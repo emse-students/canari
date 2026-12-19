@@ -309,12 +309,12 @@ client declares version 2 yet, so nothing writes an envelope until WP-W4 ships a
   send now says `mode=full`), **the fetch `[PUSH_WAKE] served|served again times=<n>|gone|foreign
   envelope=<8>`**, so step 1's "sent minus served" ratio covers envelopes by the same `GROUP BY`,
   and section 8.1's send reading is the `mode=` split of `[SOCIAL_PUSH] sent`.
-- **Closed by WP-W5 | **BUILT 2026-12-19; production is already on `wake`, so the stable carrying it turns iOS on (gate 9 = the reading entry); not yet read([as built](content-free-push-wp-w5.md#a-background-launch-does-not-register)): a background launch of the iOS app must not register.** The sweep
+- **Closed by WP-W5 ([as built](content-free-push-wp-w5.md#a-background-launch-does-not-register)): a background launch of the iOS app must not register.** The sweep
   is right because a registration means "the app is open". On Android a push never starts the
   WebView (the FCM service runs without `MainActivity`), so `registerPushToken` runs only when the
   app opens. On iOS a silent push can launch the app process in the background; if that launch runs
   the web layer's `registerPushToken`, it would sweep envelopes the extension has not fetched yet
-  (answered `gone`, drawn "already received"). WP-W5 | **BUILT 2026-12-19; production is already on `wake`, so the stable carrying it turns iOS on (gate 9 = the reading entry); not yet readholds the iOS registration until the page is visible; whether a launch ever got there is read on the iPhone 12,
+  (answered `gone`, drawn "already received"). WP-W5 holds the iOS registration until the shell says the app is on screen (native state; an unpublished state holds too); whether a launch ever got there is read on the iPhone 12,
   in the reading entry, not assumed.
 
 ### 3.3 What the server stores that it did not store before

@@ -47,6 +47,23 @@ export function isAppInForeground(): boolean {
   return typeof value === 'boolean' ? value : true;
 }
 
+/** What the native shell has said about the screen: yes, no, or nothing yet. */
+export type AppScreenState = boolean | 'unknown';
+
+/**
+ * The native on-screen state WITHOUT the quiet default of {@link isAppInForeground}: `'unknown'`
+ * while the shell has not written `window.__canariForeground` (a page that runs before the shell's
+ * first publish), else the flag, narrowed by a hidden page. For the one consumer that must not
+ * assume - the iOS push registration gate (`registrationForeground.ts`): assuming "on screen" there
+ * is what let a background launch register. Every other consumer keeps the default-true reads.
+ */
+export function readAppScreenState(): AppScreenState {
+  if (typeof window === 'undefined') return 'unknown';
+  const value = (window as unknown as Record<string, unknown>)[FLAG];
+  if (typeof value !== 'boolean') return 'unknown';
+  return value && (typeof document === 'undefined' || document.visibilityState !== 'hidden');
+}
+
 /**
  * Calls `onChange` whenever the app moves between foreground and background.
  *

@@ -1,27 +1,29 @@
 // @vitest-environment happy-dom
 // A background launch of the iOS app must not register: the registration sweeps the server's
 // envelopes, and an extension that has not fetched them yet would lose them (content-free push WP-W5).
+import { APP_FOREGROUND_EVENT } from '$lib/utils/appForeground';
 import {
   registrationWaitsForForeground,
   whenRegistrationMayGoOut,
-  type VisibilitySource,
+  type OnScreenSource,
 } from './registrationForeground';
+import type { AppScreenState } from '$lib/utils/appForeground';
 
-/** A document double whose visibility the test flips, firing `visibilitychange` like the page does. */
-function fakeDocument(initial: DocumentVisibilityState) {
+/** A source the test flips, firing its edge like the shell's events do. */
+function fakeSource(initial: AppScreenState) {
   let state = initial;
   const listeners = new Set<() => void>();
-  const doc: VisibilitySource = {
-    get visibilityState() {
-      return state;
+  const source: OnScreenSource = {
+    state: () => state,
+    onChange: (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
     },
-    addEventListener: (_type, listener) => void listeners.add(listener),
-    removeEventListener: (_type, listener) => void listeners.delete(listener),
   };
   return {
-    doc,
+    source,
     listeners,
-    set(next: DocumentVisibilityState) {
+    set(next: AppScreenState) {
       state = next;
       for (const listener of listeners) listener();
     },
@@ -29,10 +31,34 @@ function fakeDocument(initial: DocumentVisibilityState) {
 }
 
 describe('registrationWaitsForForeground', () => {
-  it('holds iOS while the page is not visible, and only iOS', () => {
-    expect(registrationWaitsForForeground('ios', { visibilityState: 'hidden' })).toBe(true);
-    expect(registrationWaitsForForeground('ios', { visibilityState: 'visible' })).toBe(false);
-    expect(registrationWaitsForForeground('android', { visibilityState: 'hidden' })).toBe(false);
+  it('holds iOS unless the app is exactly on screen, and only iOS', () => {
+    expect(registrationWaitsForForeground('ios', fakeSource(false).source)).toBe(true);
+    expect(registrationWaitsForForeground('ios', fakeSource('unknown').source)).toBe(true);
+    expect(registrationWaitsForForeground('ios', fakeSource(true).source)).toBe(false);
+    expect(registrationWaitsForForeground('android', fakeSource(false).source)).toBe(false);
+    expect(registrationWaitsForForeground('android', fakeSource('unknown').source)).toBe(false);
+  });
+
+  describe('against the real window flag', () => {
+    afterEach(() => {
+      delete (window as unknown as Record<string, unknown>).__canariForeground;
+    });
+
+    it('holds a background launch whose page says visible but the shell says off screen', () => {
+      // The 1.11.3-alpha.1 defect: WKWebView reports visible, the shell says on screen false.
+      expect(document.visibilityState).toBe('visible');
+      (window as unknown as Record<string, unknown>).__canariForeground = false;
+      expect(registrationWaitsForForeground('ios')).toBe(true);
+    });
+
+    it('holds while the shell has not published the flag at all (undefined)', () => {
+      expect(registrationWaitsForForeground('ios')).toBe(true);
+    });
+
+    it('lets it out once the shell publishes true', () => {
+      (window as unknown as Record<string, unknown>).__canariForeground = true;
+      expect(registrationWaitsForForeground('ios')).toBe(false);
+    });
   });
 });
 
@@ -42,35 +68,66 @@ describe('whenRegistrationMayGoOut', () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+    delete (window as unknown as Record<string, unknown>).__canariForeground;
   });
 
-  it('releases an iOS registration only once the page becomes visible, and stops listening', async () => {
-    const page = fakeDocument('hidden');
+  it('releases an iOS registration only once the app is on screen, and stops listening', async () => {
+    const app = fakeSource(false);
     let released = false;
-    const gate = whenRegistrationMayGoOut('ios', page.doc).then(() => {
+    const gate = whenRegistrationMayGoOut('ios', app.source).then(() => {
       released = true;
     });
     await Promise.resolve();
     expect(released).toBe(false);
-    expect(page.listeners.size).toBe(1);
+    expect(app.listeners.size).toBe(1);
 
-    // A change that leaves the page hidden releases nothing.
-    page.set('hidden');
+    // An edge that leaves the app off screen releases nothing.
+    app.set(false);
     await Promise.resolve();
     expect(released).toBe(false);
 
-    page.set('visible');
+    app.set(true);
     await gate;
     expect(released).toBe(true);
-    expect(page.listeners.size).toBe(0);
+    expect(app.listeners.size).toBe(0);
   });
 
-  it('never waits on Android, or on an iOS page already visible', async () => {
-    const hidden = fakeDocument('hidden');
-    await whenRegistrationMayGoOut('android', hidden.doc);
-    expect(hidden.listeners.size).toBe(0);
-    const visible = fakeDocument('visible');
-    await whenRegistrationMayGoOut('ios', visible.doc);
-    expect(visible.listeners.size).toBe(0);
+  it('holds on unknown, says so, and releases on the first publish of true', async () => {
+    const app = fakeSource('unknown');
+    let released = false;
+    const gate = whenRegistrationMayGoOut('ios', app.source).then(() => {
+      released = true;
+    });
+    await Promise.resolve();
+    expect(released).toBe(false);
+    expect(vi.mocked(console.info).mock.calls[0]?.[0]).toContain('unknown');
+    app.set(true);
+    await gate;
+    expect(released).toBe(true);
+  });
+
+  it('releases on the real shell event after the flag was absent', async () => {
+    let released = false;
+    const gate = whenRegistrationMayGoOut('ios').then(() => {
+      released = true;
+    });
+    await Promise.resolve();
+    expect(released).toBe(false);
+    // What CanariPublishForeground does: write the flag, then dispatch the event.
+    (window as unknown as Record<string, unknown>).__canariForeground = true;
+    window.dispatchEvent(
+      new CustomEvent(APP_FOREGROUND_EVENT, { detail: { foreground: true, opening: null } })
+    );
+    await gate;
+    expect(released).toBe(true);
+  });
+
+  it('never waits on Android, or on an iOS app already on screen', async () => {
+    const off = fakeSource(false);
+    await whenRegistrationMayGoOut('android', off.source);
+    expect(off.listeners.size).toBe(0);
+    const on = fakeSource(true);
+    await whenRegistrationMayGoOut('ios', on.source);
+    expect(on.listeners.size).toBe(0);
   });
 });
