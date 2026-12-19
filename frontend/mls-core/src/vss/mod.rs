@@ -22,6 +22,10 @@ pub mod referent;
 pub mod work;
 
 #[cfg(test)]
+mod life_tests;
+#[cfg(test)]
+mod life_vectors;
+#[cfg(test)]
 mod notes_tests;
 #[cfg(test)]
 mod notes_vectors;

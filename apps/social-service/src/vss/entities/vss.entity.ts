@@ -10,7 +10,7 @@ import {
 } from 'typeorm';
 
 /*
- * The tables of migrations 222 and 234, which say what each is for and why a dossier carries no time finer
+ * The tables of migrations 222, 233, 234 and 236, which say what each is for and why a dossier carries no time finer
  * than a week. The service reads and writes them in SQL; these classes hold the schema.
  */
 
@@ -95,6 +95,26 @@ export class VssDossierRow {
 
   @Column({ type: 'date' })
   week: string;
+
+  /** received | taken | closed | withdrawn, from the log (migration 236). */
+  @Column({ type: 'varchar', length: 12, default: 'received' })
+  state: string;
+
+  @Column({ type: 'date', nullable: true })
+  closedWeek: string | null;
+
+  @Column({ type: 'int', nullable: true })
+  retentionYears: number | null;
+
+  @Column({ type: 'date', nullable: true })
+  destroyWeek: string | null;
+
+  @Column({ type: 'date', nullable: true })
+  eraseDueWeek: string | null;
+
+  /** Whether the one reminder of a dossier left received was sent. */
+  @Column({ type: 'boolean', default: false })
+  reminded: boolean;
 }
 
 /** An entry of a dossier's log. */

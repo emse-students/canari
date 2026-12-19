@@ -59,7 +59,47 @@ export type DossierAction =
       history: History;
     }
   | { kind: 'seal-fault'; generation: number }
-  | { kind: 'open-notes'; seals: Hex[] };
+  | { kind: 'open-notes'; seals: Hex[] }
+  | { kind: 'take-charge' }
+  | { kind: 'close'; years: number }
+  | { kind: 'reopen' }
+  | { kind: 'extend-retention'; years: number }
+  | { kind: 'withdraw' }
+  | { kind: 'erase-request' }
+  | { kind: 'erase-cancel' }
+  | { kind: 'consent'; granted: boolean }
+  | { kind: 'export-record' };
+
+/** The longest retention a closure or an extension may name (`MAX_RETENTION_YEARS` in dossier.rs). */
+export const MAX_RETENTION_YEARS = 30;
+
+/** The kinds of the life cycle (types 8 to 16): what the store acts on, in `vss-life.ts`. */
+export const LIFE_KINDS = [
+  'take-charge',
+  'close',
+  'reopen',
+  'extend-retention',
+  'withdraw',
+  'erase-request',
+  'erase-cancel',
+  'consent',
+  'export-record',
+] as const;
+export type LifeKind = (typeof LIFE_KINDS)[number];
+export const isLife = (
+  action: DossierAction
+): action is Extract<DossierAction, { kind: LifeKind }> =>
+  (LIFE_KINDS as readonly string[]).includes(action.kind);
+
+/** Where a dossier stands, read from its log: what the referents and the depositor are shown. */
+export type CaseState = 'received' | 'taken' | 'closed' | 'withdrawn';
+
+/** A retention in whole years, between 1 and the bound: another number does not parse. */
+function readYears(r: Reader): number {
+  const years = r.u32();
+  if (years < 1 || years > MAX_RETENTION_YEARS) throw new VssRefusal('malformed');
+  return years;
+}
 
 /** The readers a new key is sealed to; the seals themselves are the apps' business. */
 function readNewKey(r: Reader): Hex[] {
@@ -93,7 +133,9 @@ function readKept(r: Reader): Hex[] {
 /** Reads an action of a `log` log: a notes log has no exclusion and no depositor, and its type 1 opens it. */
 function readAction(log: LogKind, type: number, r: Reader): DossierAction {
   if (log === 'notes' && type === 1) return { kind: 'open-notes', seals: readNewKey(r) };
-  if (log === 'notes' && (type === 4 || type === 6)) throw new VssRefusal('malformed');
+  if (log === 'notes' && (type === 4 || type === 6 || (type >= 8 && type <= 16))) {
+    throw new VssRefusal('malformed');
+  }
   switch (type) {
     case 1: {
       const hpke = r.hex(32);
@@ -123,6 +165,27 @@ function readAction(log: LogKind, type: number, r: Reader): DossierAction {
       };
     case 7:
       return { kind: 'seal-fault', generation: r.u32() };
+    case 8:
+      return { kind: 'take-charge' };
+    case 9:
+      return { kind: 'close', years: readYears(r) };
+    case 10:
+      return { kind: 'reopen' };
+    case 11:
+      return { kind: 'extend-retention', years: readYears(r) };
+    case 12:
+      return { kind: 'withdraw' };
+    case 13:
+      return { kind: 'erase-request' };
+    case 14:
+      return { kind: 'erase-cancel' };
+    case 15: {
+      const granted = r.u8();
+      if (granted > 1) throw new VssRefusal('malformed');
+      return { kind: 'consent', granted: granted === 1 };
+    }
+    case 16:
+      return { kind: 'export-record' };
     default:
       throw new VssRefusal('update-required');
   }
@@ -176,6 +239,16 @@ export class VssDossier {
   private readonly own = new Shares();
   private readonly repairs = new Shares();
   private bytes = 0;
+  /** The life cycle, read from the log alone (`apply_life` in dossier.rs). */
+  caseState: CaseState = 'received';
+  /** The referent who took charge, or closed; null when received or withdrawn. */
+  caseBy: string | null = null;
+  /** The retention a closed dossier carries, in years. */
+  retentionYears: number | null = null;
+  /** Whether an erase was asked for and not taken back. */
+  erasePending = false;
+  /** Whether the depositor's consent to an export stands. */
+  consentOpen = false;
   depositor: Hex | null = null;
   access: VssAccess | null = null;
 
@@ -277,7 +350,9 @@ export class VssDossier {
       // A notes entry is judged under the exclusions of the main log head it quotes.
       const excluded = mainHead ? this.mainLog().excludedAt(mainHead.length) : this.excluded;
       const empty = ciphertext.length === 0 && nonce.equals(ZERO_NONCE);
-      const hasText = ['open', 'open-notes', 'message'].includes(action.kind);
+      const hasText = ['open', 'open-notes', 'message', 'consent', 'export-record'].includes(
+        action.kind
+      );
       if (hasText === empty) throw voided('Payload');
       const byDepositor = !notes && (this.depositor === null || author === this.depositor);
       const writer = byDepositor ? author : (chain.accountAt(author, at) ?? '');
@@ -318,6 +393,20 @@ export class VssDossier {
     switch (action.kind) {
       case 'message':
       case 'open-notes':
+        return 'ordinary';
+      // The depositor's own safeguards go through while the log has room at all: a pressured erase must
+      // always be cancellable. Everything else of the life cycle waits its turn, so two referents
+      // handing a dossier to one another for ever cannot fill it.
+      case 'withdraw':
+      case 'erase-request':
+      case 'erase-cancel':
+        return 'owed';
+      case 'take-charge':
+      case 'close':
+      case 'reopen':
+      case 'extend-retention':
+      case 'consent':
+      case 'export-record':
         return 'ordinary';
       case 'seal-fault':
         return this.faults.has(`${action.generation}:${author}`) ? 'idle' : 'repair';
@@ -455,8 +544,97 @@ export class VssDossier {
         if (action.generation > current) throw voided('Generation');
         this.faults.add(`${action.generation}:${author}`);
         return;
+      default:
+        if (action.kind === 'consent' || action.kind === 'export-record') {
+          // A text sealed while somebody no longer owed can still read it must not stand.
+          const owed = this.owedAt(chain, at, depositor, excluded);
+          if (this.readers.some((reader) => !owed.includes(reader))) throw voided('Readers');
+        }
+        this.applyLife(chain, at, author, isDepositor, action);
+        return;
     }
     this.generations.push(new Set(action.seals));
+  }
+
+  /** The life cycle: who may do what from which state (`apply_life` in dossier.rs). */
+  private applyLife(
+    chain: VssChain,
+    at: number,
+    author: Hex,
+    isDepositor: boolean,
+    action: Extract<DossierAction, { kind: LifeKind }>
+  ): void {
+    const account = isDepositor ? null : chain.accountAt(author, at);
+    const byReferent = (): string => {
+      if (account === null) throw voided('Authority');
+      return account;
+    };
+    const byDepositor = (): void => {
+      if (!isDepositor) throw voided('Authority');
+    };
+    const open = this.caseState === 'received' || this.caseState === 'taken';
+    switch (action.kind) {
+      case 'take-charge': {
+        const who = byReferent();
+        if (!(
+          this.caseState === 'received' ||
+          (this.caseState === 'taken' && this.caseBy !== who)
+        )) {
+          throw voided('Subject');
+        }
+        this.caseState = 'taken';
+        this.caseBy = who;
+        return;
+      }
+      case 'close': {
+        const who = byReferent();
+        if (!open) throw voided('Subject');
+        this.caseState = 'closed';
+        this.caseBy = who;
+        this.retentionYears = action.years;
+        return;
+      }
+      case 'reopen': {
+        const who = byReferent();
+        if (this.caseState !== 'closed') throw voided('Subject');
+        this.caseState = 'taken';
+        this.caseBy = who;
+        this.retentionYears = null;
+        return;
+      }
+      case 'extend-retention':
+        byReferent();
+        if (this.caseState !== 'closed' || action.years <= (this.retentionYears ?? 0)) {
+          throw voided('Subject');
+        }
+        this.retentionYears = action.years;
+        return;
+      case 'withdraw':
+        byDepositor();
+        if (!open) throw voided('Subject');
+        this.caseState = 'withdrawn';
+        this.caseBy = null;
+        return;
+      case 'erase-request':
+        byDepositor();
+        if (this.erasePending) throw voided('Subject');
+        this.erasePending = true;
+        return;
+      case 'erase-cancel':
+        byDepositor();
+        if (!this.erasePending) throw voided('Subject');
+        this.erasePending = false;
+        return;
+      case 'consent':
+        byDepositor();
+        if (this.consentOpen === action.granted) throw voided('Subject');
+        this.consentOpen = action.granted;
+        return;
+      case 'export-record':
+        byReferent();
+        if (!this.consentOpen) throw voided('Subject');
+        this.consentOpen = false;
+    }
   }
 
   private handOver(reader: Hex, history: History): void {

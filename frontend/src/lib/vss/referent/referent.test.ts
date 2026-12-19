@@ -83,7 +83,15 @@ function dossier(over: Partial<DossierView> = {}): DossierView {
     untoldFaults: [],
     arrivals: [],
     forked: false,
-    texts: [{ seq: 0, account: null, text: JSON.stringify({ v: 1, answers: {} }) }],
+    texts: [{ seq: 0, account: null, text: JSON.stringify({ v: 1, answers: {} }), kind: 'report' }],
+    case: {
+      state: 'received',
+      by: null,
+      years: null,
+      erasePending: false,
+      consentOpen: false,
+      life: [],
+    },
     ...over,
   };
 }
@@ -180,6 +188,71 @@ describe('the upkeep a log owes from this phone', () => {
 
     await expect(open.upkeep()).rejects.toEqual(new VssError('stuck'));
     expect(api.appendDossierEntry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the life of a dossier', () => {
+  it('hands a take-charge to the native side, and sends what it signed', async () => {
+    const open = await opened();
+    native.writeDossierAct.mockResolvedValueOnce('signed');
+    servesDossier(['report', 'signed'], dossier({ length: 2 }));
+    await open.lifeAct({ kind: 'take-charge' });
+    expect(native.writeDossierAct.mock.calls.at(-1)?.[2]).toEqual({ kind: 'take-charge' });
+    expect(api.appendDossierEntry.mock.calls.at(-1)?.[1]).toBe('signed');
+  });
+
+  it('closes with the years the form states, and records an export with its sealed scope', async () => {
+    const open = await opened();
+    native.writeDossierAct.mockResolvedValueOnce('closed').mockResolvedValueOnce('exported');
+    servesDossier(['report', 'closed'], dossier({ length: 2 }));
+    servesDossier(['report', 'closed', 'exported'], dossier({ length: 3 }));
+    await open.lifeAct({ kind: 'close', years: 7 });
+    await open.recordExport('le PDF');
+    const acts = native.writeDossierAct.mock.calls.map((c) => c[2]);
+    expect(acts[0]).toEqual({ kind: 'close', years: 7 });
+    expect(acts[1]).toMatchObject({ kind: 'export-record' });
+    // The scope is sealed like a message: it is no plain text.
+    expect((acts[1] as { text: string }).text).not.toBe('le PDF');
+  });
+
+  it('draws the state, the weeks and the life lines, and keeps consents out of the talk', async () => {
+    const open = new OpenDossier(new Team(SCHEME), crypto.randomUUID().replaceAll('-', ''));
+    const weeks = { closedWeek: '2026-12-14', destroyWeek: '2031-12-22', eraseDueWeek: null };
+    api.readDossier.mockResolvedValueOnce({ dispositif: SCHEME, entries: ['report'], life: weeks });
+    native.syncDossier.mockResolvedValueOnce({
+      view: dossier({
+        texts: [
+          { seq: 0, account: null, text: JSON.stringify({ v: 1, answers: {} }), kind: 'report' },
+          { seq: 2, account: null, text: 'sealed-consent', kind: 'consent' },
+        ],
+        case: {
+          state: 'closed',
+          by: 'root',
+          years: 5,
+          erasePending: false,
+          consentOpen: true,
+          life: [{ seq: 2, account: null, kind: 'consent', years: null }],
+        },
+      }),
+      giveBack: [],
+    });
+    await open.sync();
+    expect(open.weeks).toEqual(weeks);
+    expect(open.view?.case.state).toBe('closed');
+    expect(open.talk.filter((line) => line.kind === 'message')).toEqual([]);
+    expect(open.talk.filter((line) => line.kind === 'life').map((line) => line.event)).toEqual([
+      'consent',
+    ]);
+  });
+
+  it('writes nothing while an earlier entry is in doubt', async () => {
+    const open = await opened();
+    api.appendDossierEntry.mockRejectedValueOnce(new ApiRefusalError(502, null, 'lost'));
+    native.writeDossierAct.mockResolvedValueOnce('lost');
+    await expect(open.lifeAct({ kind: 'reopen' })).rejects.toBeInstanceOf(InDoubt);
+    const before = native.writeDossierAct.mock.calls.length;
+    await expect(open.lifeAct({ kind: 'take-charge' })).rejects.toBeInstanceOf(InDoubt);
+    expect(native.writeDossierAct.mock.calls.length).toBe(before);
   });
 });
 
@@ -375,6 +448,7 @@ describe("the report's identity", () => {
     seq,
     account,
     text: sealed,
+    kind: seq === 0 ? ('report' as const) : ('message' as const),
   });
   const listed = (...keys: number[]) =>
     mls.fetchDeviceSignatureKeys.mockResolvedValueOnce({

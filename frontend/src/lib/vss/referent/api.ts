@@ -3,6 +3,7 @@
  * is decided by the signed chain and each dossier's own log, which this phone judges again
  * (`native.ts`). The chain itself is read on the public route, as every depositor reads it.
  */
+import type { LifeWeeks } from '../lifecycle';
 import { apiFetch, type ApiFetchOptions } from '$lib/utils/apiFetch';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { socialUrl } from '$lib/utils/apiUrl';
@@ -25,6 +26,8 @@ export interface DossierRow {
   length: number;
   /** The ISO week of its last entry: no finer time is kept. */
   week: string;
+  /** Where the server's columns say it stands: it only draws a badge, the phone judges the log. */
+  state?: 'received' | 'taken' | 'closed' | 'withdrawn';
 }
 
 /** What an administrator gives to create a scheme. */
@@ -92,13 +95,14 @@ async function readPages<P extends { entries: string[]; length: number }>(
 /** A whole dossier log, page after page. */
 export async function readDossier(
   dossier: string
-): Promise<{ dispositif: string; entries: string[] }> {
+): Promise<{ dispositif: string; entries: string[]; life: LifeWeeks | null }> {
   const { last, entries } = await readPages<{
     dispositif: string;
     entries: string[];
     length: number;
+    life?: LifeWeeks;
   }>(`dossiers/${encodeURIComponent(dossier)}/entries`);
-  return { dispositif: last.dispositif, entries };
+  return { dispositif: last.dispositif, entries, life: last.life ?? null };
 }
 
 /**

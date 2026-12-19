@@ -1,0 +1,32 @@
+# VSS dossiers: the life cycle entries (slice 4, 2026-12-19)
+
+Part of [vss-dossiers](vss-dossiers.md), split to stay under the page budget: the entry table there lists
+a single row; this page holds the nine entries and the rules around them. The product side is in
+[vss-reporting](../vss-reporting.md#life-of-a-dossier), the choices in
+[the decision](../decisions/2026-12-19/vss-the-life-cycle-of-a-dossier.md).
+
+| Entry | By | Effect |
+| --- | --- | --- |
+| `take-charge` | a referent | state `taken` by the writer; from received, or from taken by another referent |
+| `close` | a referent | state `closed`, carries the retention in years (1 to 30); from received or taken |
+| `reopen` | a referent | closed back to `taken`, by the one who reopens |
+| `extend-retention` | a referent | closed only, and only to a number of years strictly greater |
+| `withdraw` | depositor | state `withdrawn`; from received or taken only; erases nothing |
+| `erase-request` | depositor | marks the dossier for erase after the scheme's delay; once |
+| `erase-cancel` | depositor | takes a pending erase back; needs one pending |
+| `consent` | depositor | opens (or, with `granted` false, closes) ONE export; its text says what it covers |
+| `export-record` | a referent | records that an export was made; needs an open consent, and closes it |
+
+- **The life cycle entries** are types 8 to 16 under the SAME label `canari-vss-dossier-v1`: an older build
+  reads them as an unknown type and answers `update-required`, never as garbage. Like every other
+  rule here they are judged by the core AND by the server in the same transaction, kept equal by the
+  shared fixtures (`vss-life-vectors.txt` and `vss-life-story.txt`, written by the Rust tests and read
+  by both suites). An entry that breaks a state rule is VOID, never fatal (`Subject` for a wrong state,
+  `Authority` for a wrong writer, `Payload` for years out of 1 to 30). Messages are never refused by a
+  state. `consent` and `export-record` carry a sealed text like a message, so the referents' phones
+  and the depositor's read what a consent covers, and a build that cannot read them says so rather than
+  guess. The notes log refuses types 8 to 16.
+- **What the server keeps** is derived from the replayed log, never trusted from a client: `state`,
+  `closedWeek`, `retentionYears`, `destroyWeek`, `eraseDueWeek` and `reminded`, in weeks only. The
+  scheme's erase delay is read from the SIGNED document at the chain head. The dates served beside a
+  log only DRAW a date on the phone: a server that lied about one could misdraw it, never make a phone act.

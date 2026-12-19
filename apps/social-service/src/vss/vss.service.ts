@@ -16,7 +16,8 @@ import { RedisService } from '../common/redis';
 import { VssActivityService, activityRecipients } from './vss-activity';
 import { VssChain } from './vss-chain';
 import { type Hex, VssRefusal, sha256 } from './vss-codec';
-import { VssDossier, dossierIdOf } from './vss-dossier';
+import { type DossierAction, type LifeKind, VssDossier, dossierIdOf, isLife } from './vss-dossier';
+import { destroyWeek, eraseDueWeek, schemeNumbers } from './vss-life';
 import { chainTakes, dossierTakes, notesTakes, takesPhone } from './vss-room';
 import { BLOB_BYTES_CAP, BLOB_CHUNK_STORED_BYTES, chunkProblem, chunkVerdict } from './vss-blobs';
 import { bitsFor, isPaid, isPriceOf, mintChallenge } from './vss-work';
@@ -325,6 +326,7 @@ export class VssService {
         dispositif: row.dispositifId,
         id: row.id.toString('hex'),
         ...(await this.page(m, row.id, dto.from)),
+        life: await this.lifeWeeks(m, row.id),
       };
     });
   }
@@ -362,19 +364,20 @@ export class VssService {
       const m = this.db.manager;
       await this.dispositif(m, id);
       const chain = VssChain.stored(hexOf(id), await this.chainEntries(m, id));
-      const rows: { id: Buffer; length: string; week: string }[] = await m.query(
-        `SELECT d."id", count(*) AS "length", max(e."week")::text AS "week"
+      const rows: { id: Buffer; length: string; week: string; state: string }[] = await m.query(
+        `SELECT d."id", d."state", count(*) AS "length", max(e."week")::text AS "week"
            FROM vss_dossiers d JOIN vss_dossier_entries e ON e."dossierId" = d."id"
           WHERE d."dispositifId" = $1
             AND EXISTS (SELECT 1 FROM vss_dossier_readers r
                          WHERE r."dossierId" = d."id" AND r."device" = ANY($2))
-          GROUP BY d."id" ORDER BY "week" DESC, d."id"`,
+          GROUP BY d."id", d."state" ORDER BY "week" DESC, d."id"`,
         [id, chain.devicesOf(account).map(bytes)]
       );
       return rows.map((r) => ({
         id: r.id.toString('hex'),
         length: Number(r.length),
         week: r.week,
+        state: r.state,
       }));
     });
   }
@@ -387,6 +390,7 @@ export class VssService {
       return {
         dispositif: row.dispositifId,
         ...(await this.page(m, row.id, from)),
+        life: await this.lifeWeeks(m, row.id),
       };
     });
   }
@@ -463,6 +467,7 @@ export class VssService {
           if (!dossierTakes(room)) throw this.refused('full');
           await this.keep(m, dossier, entry, week);
           if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
+          if (isLife(action)) await this.keepLife(m, row, action, dossier, chain, week);
           seen.add(entry.toString('base64'));
           added += 1;
         }
@@ -698,6 +703,7 @@ export class VssService {
     const week = weekOf(new Date());
     await this.keep(m, dossier, entry, week);
     if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
+    if (isLife(action)) await this.keepLife(m, row, action, dossier, chain, week);
     // Only a message is news to the other referents: an admission, a key, an exclusion or a new
     // code is the scheme's own housekeeping (owner, 2026-12-19). `told` is read after the commit.
     if (action.kind === 'message') told.push(...this.toldOf(chain, dossier, writer));
@@ -721,6 +727,72 @@ export class VssService {
    */
   private tellReferents(accounts: string[]): void {
     if (accounts.length > 0) void this.activity.tell(accounts);
+  }
+
+  /**
+   * What the server acts on, kept in the SAME transaction as the entry that decided it, from the state the
+   * log leaves: the week a closure was kept in, the week the retention runs out, the week an erase falls
+   * due. The apps judge the log themselves; these columns exist only for `vss-life.service.ts`, which
+   * deletes a dossier from them. A cancel and a reopen clear what they take back.
+   */
+  private async keepLife(
+    m: EntityManager,
+    row: DossierRow,
+    action: Extract<DossierAction, { kind: LifeKind }>,
+    dossier: VssDossier,
+    chain: VssChain,
+    week: string
+  ): Promise<void> {
+    this.logger.debug(`[VSS] life entry kept: ${action.kind}`);
+    const [was]: { closedWeek: string | null; eraseDueWeek: string | null }[] = await m.query(
+      `SELECT "closedWeek"::text AS "closedWeek", "eraseDueWeek"::text AS "eraseDueWeek"
+         FROM vss_dossiers WHERE "id" = $1`,
+      [row.id]
+    );
+    const closed = dossier.caseState === 'closed' && dossier.retentionYears !== null;
+    const closedWeek = closed ? (action.kind === 'close' ? week : (was?.closedWeek ?? week)) : null;
+    const years = closed ? dossier.retentionYears : null;
+    let erase: string | null = null;
+    if (dossier.erasePending) {
+      if (action.kind === 'erase-request' || !was?.eraseDueWeek) {
+        const content = chain.form
+          ? await this.documentText(m, row.dispositifId, chain.form)
+          : null;
+        erase = eraseDueWeek(week, schemeNumbers(content).eraseDelayDays);
+      } else {
+        erase = was.eraseDueWeek;
+      }
+    }
+    await m.query(
+      `UPDATE vss_dossiers SET "state" = $2, "closedWeek" = $3, "retentionYears" = $4,
+              "destroyWeek" = $5, "eraseDueWeek" = $6 WHERE "id" = $1`,
+      [
+        row.id,
+        dossier.caseState,
+        closedWeek,
+        years,
+        closedWeek && years ? destroyWeek(closedWeek, years) : null,
+        erase,
+      ]
+    );
+  }
+
+  /** The weeks the server holds for a dossier, as the screens show them (never a time of day). */
+  private async lifeWeeks(m: EntityManager, id: Buffer) {
+    const [row]: {
+      closedWeek: string | null;
+      destroyWeek: string | null;
+      eraseDueWeek: string | null;
+    }[] = await m.query(
+      `SELECT "closedWeek"::text AS "closedWeek", "destroyWeek"::text AS "destroyWeek",
+                "eraseDueWeek"::text AS "eraseDueWeek" FROM vss_dossiers WHERE "id" = $1`,
+      [id]
+    );
+    return {
+      closedWeek: row?.closedWeek ?? null,
+      destroyWeek: row?.destroyWeek ?? null,
+      eraseDueWeek: row?.eraseDueWeek ?? null,
+    };
   }
 
   /** A rotated code: the locator and token the depositor comes back with from now on. */

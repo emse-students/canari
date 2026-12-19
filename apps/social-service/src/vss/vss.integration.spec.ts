@@ -135,6 +135,9 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     const blobs = readFileSync(join(__dirname, '../migrations/233_vss_dossier_blobs.sql'), 'utf8');
     await db.query(blobs);
     await db.query(blobs);
+    const life = readFileSync(join(__dirname, '../migrations/236_vss_dossier_life.sql'), 'utf8');
+    await db.query(life);
+    await db.query(life);
     vss = new VssService(
       db,
       {
@@ -181,7 +184,13 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     expect(await refusal(vss.referentRead('bob', 'f'.repeat(64)))).toEqual([404, undefined]);
     expect(await refusal(vss.referentAppend('bob', quiet.id, 'AAAA'))).toEqual([404, undefined]);
     const read = await vss.referentRead('ana', quiet.id);
-    expect(read).toEqual({ dispositif: ID, entries: [base64(quiet.entry)], length: 1 });
+    expect(read).toEqual({
+      dispositif: ID,
+      entries: [base64(quiet.entry)],
+      length: 1,
+      // The weeks the server keeps are served beside the log: a dossier never closed has none.
+      life: { closedWeek: null, destroyWeek: null, eraseDueWeek: null },
+    });
   });
 
   it('names the account a report names to its readers alone, by the same refusal as the dossier', async () => {

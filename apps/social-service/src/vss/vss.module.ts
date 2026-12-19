@@ -12,6 +12,7 @@ import {
 } from './entities/vss.entity';
 import { PushService } from '../push/push.service';
 import { VssActivityService } from './vss-activity';
+import { VssLifeScheduler, VssLifeService } from './vss-life.service';
 import { VssPublicController } from './vss-public.controller';
 import { VssController } from './vss.controller';
 import { VssService } from './vss.service';
@@ -31,6 +32,6 @@ import { VssService } from './vss.service';
     ]),
   ],
   controllers: [VssController, VssPublicController],
-  providers: [VssService, VssActivityService, PushService],
+  providers: [VssService, VssActivityService, VssLifeService, VssLifeScheduler, PushService],
 })
 export class VssModule {}

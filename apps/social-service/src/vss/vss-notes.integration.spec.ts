@@ -74,7 +74,11 @@ maybe('the referents notes against PostgreSQL (migration 234)', () => {
       extra: { options: `-c search_path=${schema},public` },
     });
     await db.initialize();
-    for (const file of ['222_vss_dossiers.sql', '234_vss_dossier_notes.sql']) {
+    for (const file of [
+      '222_vss_dossiers.sql',
+      '234_vss_dossier_notes.sql',
+      '236_vss_dossier_life.sql',
+    ]) {
       const migration = readFileSync(join(__dirname, '../migrations', file), 'utf8');
       await db.query(migration);
       await db.query(migration); // idempotent: a second run is a no-op

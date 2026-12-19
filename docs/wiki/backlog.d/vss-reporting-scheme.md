@@ -3,7 +3,7 @@
 target: 1.12.2
 
 _2026-12-17: retargeted from `1.11.0` (shipped 2026-12-16); the sealing redesigned, [vss-dossiers](../protocols/vss-dossiers.md).
-2026-12-19: retargeted from `1.12.1`, which carries the production switch-on; what is left is slice 4 and what the first real scheme owes._
+2026-12-19: retargeted from `1.12.1`, which carries the production switch-on; slice 4 is built (draft pull request, deep review owed), what is left is what the first real scheme owes._
 
 Designed with the owner on 2026-12-15 ([design](../vss-reporting.md),
 [decisions](../decisions/2026-12-15/the-vss-reporting-scheme-framing.md)). It replaces
@@ -16,8 +16,9 @@ server - dispositifs, the chain, the unauthenticated channel, proof-of-work; (2,
 the depositor's form, deposit and chat; (3a, BUILT) the referents' space, the team, cooptation face to
 face, the handover walk, the signed document; (3b, BUILT) files in a report, the identity checked, the
 referents' notes, the neutral push, the referent key's own keystore path
-([its reading](../vss-referents-space.md#bench-reading-2026-12-19)); (4, next) the states and their
-reminder, retention, deferred erase, consented export.
+([its reading](../vss-referents-space.md#bench-reading-2026-12-19)); (4, BUILT, 2026-12-19) the states and their
+reminder, retention (5 years after closure), deferred erase (14 days), consented export, each number
+changeable per scheme ([decision](../decisions/2026-12-19/vss-the-life-cycle-of-a-dossier.md)).
 
 **Switched on in production with `1.12.1`, with no scheme** (owner, 2026-12-19,
 [decision](../decisions/2026-12-19/vss-switched-on-in-production-without-a-scheme.md)): nothing shows
@@ -55,8 +56,11 @@ deposit before a scheme exists):
 - **The host's reverse proxy writes no line for `/api/public/vss/` and `/vss`**: an exemption in the
   host's virtual hosts, asked of the school's IT department in writing BEFORE (the host is theirs,
   [durable-rules](../durable-rules.md)). The owner sends the request.
-- **Slice 4**: retention after closure, the deferred erase, the reminder, the consented export.
-- **The numbers the referents owe**: retention (5 years proposed), erase delay (14 days proposed), the
-  answer delay in the acknowledgement, the form's questions, the emergency resources.
-- **The privacy policy's retention line** for dossiers, once those numbers are fixed (it says today
-  they are not).
+- **Slice 4 owes its review and its readings**: the deep review of the core and the migration, the
+  migration (236, additive) applied on dev first, then a dev reading with two accounts: file a report,
+  take charge, close, reopen, extend, withdraw, ask for the erase and cancel it, consent then export on
+  a referent phone (the PDF saved, the file deleted), and the sweep run once by hand on dev with a due
+  dossier. The wasm and the Tauri build carry the new core; an older app answers `update-required`.
+- **The numbers the referents still owe**: the answer delay in the acknowledgement, the form's
+  questions, the emergency resources. (Retention 5 years and erase delay 14 days are decided and
+  changeable per scheme; the privacy policy states them.)

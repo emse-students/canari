@@ -438,6 +438,9 @@
           <Check size={24} />
         </div>
         <ProfileBioMarkdown source={form.document.acknowledgement} />
+        <p class="text-text-muted mt-3 text-sm" data-testid="vss-ack-erase-delay">
+          {m.vss_life_ack_erase_delay({ days: form.document.eraseDelayDays })}
+        </p>
         <div class="border-cn-border mt-5 border-t pt-5">
           <p class="text-text-main mb-3 text-sm font-bold">{m.vss_filed_code()}</p>
           <FollowUpCode code={codeText} />

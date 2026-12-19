@@ -1,0 +1,347 @@
+/**
+ * THE LIFE OF A DOSSIER AGAINST A REAL POSTGRESQL - migration 236, the columns the server acts on, the
+ * sweep that deletes by them and the one reminder.
+ *
+ * The first half receives the bytes real apps would send (`vss-life-story.txt`, written by Rust: only
+ * entries that stand) and reads, after each, what the server keeps. The second half seeds rows in the
+ * states the sweep must and must not delete, and PROVOKES it: a dossier outside the allowlist is
+ * never deleted, one cancelled between the read and the delete survives, a failing dossier does not
+ * stop the others, and the reminder fires once.
+ *
+ * GATED ON `SOCIAL_IT_DATABASE_URL`, like the other integration files:
+ *
+ *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- vss-life.integration
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Client } from 'pg';
+import { DataSource } from 'typeorm';
+import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { sha256 } from './vss-codec';
+import { VssLifeService } from './vss-life.service';
+import { destroyWeek, eraseDueWeek } from './vss-life';
+import { isWork } from './vss-work';
+import { VssService, weekOf } from './vss.service';
+
+const URL = process.env.SOCIAL_IT_DATABASE_URL;
+const maybe = URL ? describe : describe.skip;
+
+const FIXTURES = join(__dirname, '../../../../frontend/mls-core/tests/fixtures');
+const story = readFileSync(join(FIXTURES, 'vss-life-story.txt'), 'utf8')
+  .trim()
+  .split(/\r?\n/)
+  .map((line) => line.split(' '));
+const ID = '07070707-0707-0707-0707-070707070707';
+const base64 = (hex: string) => Buffer.from(hex, 'hex').toString('base64');
+const MIGRATIONS = [
+  '222_vss_dossiers.sql',
+  '233_vss_dossier_blobs.sql',
+  '234_vss_dossier_notes.sql',
+  '236_vss_dossier_life.sql',
+];
+
+/** A Monday `weeks` weeks from the current one. */
+function weeksFrom(weeks: number): string {
+  const day = new Date(`${weekOf(new Date())}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + 7 * weeks);
+  return day.toISOString().slice(0, 10);
+}
+const noon = (week: string) => new Date(`${week}T12:00:00Z`);
+
+maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
+  const schema = `vss_life_it_${Math.random().toString(36).slice(2, 10)}`;
+  const savedSecret = process.env.JWT_SECRET;
+  let admin: Client;
+  let db: DataSource;
+  let vss: VssService;
+  let filed = 0;
+  /** Every call the neutral push was asked for. */
+  const told: string[][] = [];
+  const activity = {
+    tell: async (accounts: string[]) => {
+      told.push(accounts);
+    },
+  };
+  let life: VssLifeService;
+  let dossier = '';
+
+  const columns = async (id = dossier) => {
+    const [row] = await db.query(
+      `SELECT "state", "retentionYears", "closedWeek"::text AS "closedWeek", "destroyWeek"::text AS "destroyWeek",
+              "eraseDueWeek"::text AS "eraseDueWeek", "reminded" FROM vss_dossiers WHERE "id" = $1`,
+      [Buffer.from(id, 'hex')]
+    );
+    return row;
+  };
+  const exists = async (id: string) =>
+    (await db.query('SELECT 1 FROM vss_dossiers WHERE "id" = $1', [Buffer.from(id, 'hex')]))
+      .length > 0;
+
+  beforeAll(async () => {
+    process.env.JWT_SECRET = 'a-test-secret';
+    admin = new Client({ connectionString: URL });
+    await admin.connect();
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    db = new DataSource({
+      type: 'postgres',
+      url: URL,
+      synchronize: false,
+      extra: { options: `-c search_path=${schema},public` },
+    });
+    await db.initialize();
+    for (const file of MIGRATIONS) {
+      const sql = readFileSync(join(__dirname, '../migrations', file), 'utf8');
+      await db.query(sql);
+      await db.query(sql); // idempotent: a second run is a no-op
+    }
+    vss = new VssService(
+      db,
+      {
+        evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
+        get: async () => String(filed),
+      } as never,
+      activity as never
+    );
+    life = new VssLifeService(db, activity as never);
+  });
+
+  afterAll(async () => {
+    if (savedSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = savedSecret;
+    await db?.destroy();
+    await admin?.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+    await admin?.end();
+  });
+
+  it('keeps, after each entry of a whole life, the weeks the server acts on', async () => {
+    const { id } = await vss.create('admin', { name: 'Test', root: 'root', demonstration: true });
+    await db.query('UPDATE vss_dispositifs SET "id" = $1 WHERE "id" = $2', [ID, id]);
+    let document: string | undefined;
+    const week = weekOf(new Date());
+    const checks: { words: string[]; row: Awaited<ReturnType<typeof columns>> }[] = [];
+    for (const [kind, ...words] of story) {
+      if (kind === 'chain') {
+        await vss.appendChain(words[0], ID, { entry: base64(words[1]), document });
+        document = undefined;
+      } else if (kind === 'document') {
+        document = words.join(' ');
+      } else if (kind === 'open') {
+        const openHash = sha256(Buffer.from(words[1], 'hex'));
+        const { challenge, bits } = await vss.challenge(ID, openHash);
+        let nonce = 0n;
+        while (!isWork(Buffer.from(challenge, 'base64'), nonce, bits)) nonce++;
+        await vss.deposit(ID, {
+          entry: base64(words[1]),
+          challenge,
+          nonce: nonce.toString(16).padStart(16, '0'),
+        });
+        dossier = words[0];
+      } else if (kind === 'referent') {
+        await vss.referentAppend(words[0], dossier, base64(words[1]));
+      } else if (kind === 'depositor') {
+        await vss.depositorAppend({
+          locator: words[0],
+          token: words[1],
+          entry: base64(words[2]),
+        });
+      } else if (kind === 'expect') {
+        checks.push({ words, row: await columns() });
+      }
+    }
+    expect(checks).toHaveLength(11);
+    for (const { words, row } of checks) {
+      const [state, years, erase, destroy] = words;
+      const closed = state === 'closed';
+      expect(row.state).toBe(state);
+      expect(row.retentionYears === null ? '-' : String(row.retentionYears)).toBe(years);
+      expect(row.closedWeek).toBe(closed ? week : null);
+      // The destruction week follows the years of the closure or of the last extension.
+      expect(row.destroyWeek === null ? '-' : 'set').toBe(destroy);
+      expect(row.destroyWeek).toBe(closed ? destroyWeek(week, Number(years)) : null);
+      // The delay is the one the scheme's SIGNED document published (21 days), never a default.
+      expect(row.eraseDueWeek).toBe(erase === 'set' ? eraseDueWeek(week, 21) : null);
+      expect(row.reminded).toBe(false);
+    }
+  });
+
+  it('serves the weeks with the log, and the state in the list', async () => {
+    const { life: weeks } = await vss.referentRead('root', dossier);
+    expect(weeks).toEqual({
+      closedWeek: null,
+      destroyWeek: null,
+      eraseDueWeek: eraseDueWeek(weekOf(new Date()), 21),
+    });
+    expect(await vss.listDossiers('root', ID)).toMatchObject([{ id: dossier, state: 'withdrawn' }]);
+  });
+
+  it('keeps a dossier whose erase is not due yet, then erases it with everything it owns', async () => {
+    const due = (await columns()).eraseDueWeek as string;
+    expect(await life.sweepOnce(noon(weeksFrom(0)))).toEqual({ erased: 0, reminded: 0 });
+    expect(await exists(dossier)).toBe(true);
+    const before = weeksFrom(0) < due ? due : weeksFrom(0);
+    const day = new Date(noon(before).getTime() - 7 * 86_400_000);
+    expect(await life.sweepOnce(day)).toMatchObject({ erased: 0 });
+    expect(await exists(dossier)).toBe(true);
+    expect(await life.sweepOnce(noon(due))).toMatchObject({ erased: 1 });
+    expect(await exists(dossier)).toBe(false);
+    const rows = await db.query(
+      `SELECT (SELECT count(*) FROM vss_dossier_entries) AS e, (SELECT count(*) FROM vss_dossier_readers) AS r`
+    );
+    expect([Number(rows[0].e), Number(rows[0].r)]).toEqual([0, 0]);
+    // The same run again finds nothing: idempotent from state.
+    expect(await life.sweepOnce(noon(due))).toEqual({ erased: 0, reminded: 0 });
+  });
+
+  /** A dossier row in a given state, with an entry and a reader so the cascade has something to take. */
+  async function seed(n: number, columnsOf: Record<string, string | number | boolean | null>) {
+    const id = Buffer.alloc(32, n);
+    const fields = {
+      id,
+      dispositifId: ID,
+      locator: Buffer.alloc(16, n),
+      tokenHash: Buffer.alloc(32, n),
+      week: weeksFrom(-10),
+      ...columnsOf,
+    };
+    const names = Object.keys(fields);
+    await db.query(
+      `INSERT INTO vss_dossiers (${names.map((c) => `"${c}"`).join(', ')})
+       VALUES (${names.map((_, i) => `$${i + 1}`).join(', ')})`,
+      Object.values(fields)
+    );
+    await db.query(
+      'INSERT INTO vss_dossier_entries ("dossierId", "seq", "entry", "week") VALUES ($1, 0, $2, $3)',
+      [id, Buffer.from('x'), weeksFrom(-10)]
+    );
+    return id.toString('hex');
+  }
+
+  it('deletes only what its allowlist permits: a dossier in any other state is never touched', async () => {
+    const past = weeksFrom(-1);
+    const future = weeksFrom(40);
+    const closedPast = await seed(1, {
+      state: 'closed',
+      closedWeek: weeksFrom(-300),
+      retentionYears: 5,
+      destroyWeek: past,
+    });
+    const closedFuture = await seed(2, {
+      state: 'closed',
+      closedWeek: past,
+      retentionYears: 5,
+      destroyWeek: future,
+    });
+    const taken = await seed(3, { state: 'taken' });
+    // Inconsistent rows no honest write leaves, provoked: a destruction date on a dossier that is not closed.
+    const withdrawnWithDate = await seed(4, { state: 'withdrawn', destroyWeek: past });
+    const receivedWithDate = await seed(5, { state: 'received', destroyWeek: past });
+    const takenWithDate = await seed(6, { state: 'taken', destroyWeek: past });
+    const erasePast = await seed(7, { state: 'taken', eraseDueWeek: past });
+    const eraseFuture = await seed(8, { state: 'taken', eraseDueWeek: future });
+    const erasedWhileClosedAndKept = await seed(9, {
+      state: 'closed',
+      destroyWeek: future,
+      eraseDueWeek: past,
+    });
+    const result = await life.sweepOnce();
+    expect(result.erased).toBe(3);
+    const gone = [closedPast, erasePast, erasedWhileClosedAndKept];
+    for (const id of [closedPast, erasePast, erasedWhileClosedAndKept])
+      expect(await exists(id)).toBe(false);
+    for (const id of [
+      closedFuture,
+      taken,
+      withdrawnWithDate,
+      receivedWithDate,
+      takenWithDate,
+      eraseFuture,
+    ]) {
+      expect(await exists(id)).toBe(true);
+    }
+    expect(gone).toHaveLength(3);
+    // The entries of the dossiers that were erased went with them; the others keep theirs.
+    const [{ n }] = await db.query('SELECT count(*)::int AS n FROM vss_dossier_entries');
+    expect(n).toBe(6);
+  });
+
+  it('does not erase a dossier whose erase was cancelled between the read and the delete', async () => {
+    const id = await seed(20, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
+    const original = db.query.bind(db);
+    let cancelled = false;
+    // The cancel lands after the sweep read the row and before it deletes: the delete must match nothing.
+    jest.spyOn(db, 'query').mockImplementation(async (...args: Parameters<typeof db.query>) => {
+      const [sql] = args;
+      const rows = await original(...args);
+      if (!cancelled && sql.includes('FROM vss_dossiers') && sql.includes('LIMIT')) {
+        cancelled = true;
+        await original('UPDATE vss_dossiers SET "eraseDueWeek" = NULL WHERE "id" = $1', [
+          Buffer.from(id, 'hex'),
+        ]);
+      }
+      return rows;
+    });
+    try {
+      expect(await life.sweepOnce()).toMatchObject({ erased: 0 });
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect(cancelled).toBe(true);
+    expect(await exists(id)).toBe(true);
+    expect((await columns(id)).eraseDueWeek).toBeNull();
+  });
+
+  it('goes on to the other dossiers when one fails, logging the failure by its name alone', async () => {
+    const bad = await seed(30, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
+    const good = await seed(31, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
+    const original = db.query.bind(db);
+    jest.spyOn(db, 'query').mockImplementation(async (...args: Parameters<typeof db.query>) => {
+      const [sql, params] = args;
+      const first = params?.[0];
+      if (
+        sql.includes('DELETE FROM vss_dossiers') &&
+        Buffer.isBuffer(first) &&
+        first.equals(Buffer.from(bad, 'hex'))
+      ) {
+        throw Object.assign(new Error('a failure that carries a dossier'), { code: '57014' });
+      }
+      return original(...args);
+    });
+    try {
+      expect(await life.sweepOnce()).toMatchObject({ erased: 1 });
+    } finally {
+      jest.restoreAllMocks();
+    }
+    takeLogged('error', '[VSS] a dossier could not be erased: Error 57014');
+    expect(await exists(bad)).toBe(true);
+    expect(await exists(good)).toBe(false);
+  });
+
+  it('sends the one reminder for a dossier left received, to the root, and never again', async () => {
+    await db.query('DELETE FROM vss_dossiers');
+    // The scheme's chain: its root is "root".
+    const genesis = story.find(([kind]) => kind === 'chain') ?? [];
+    await db.query('DELETE FROM vss_chain_entries');
+    await db.query(
+      'INSERT INTO vss_chain_entries ("dispositifId", "seq", "entry") VALUES ($1, 0, $2)',
+      [ID, Buffer.from(genesis[2], 'hex')]
+    );
+    const old = await seed(40, { state: 'received', week: weeksFrom(-3) });
+    const young = await seed(41, { state: 'received', week: weeksFrom(-1) });
+    const takenOld = await seed(42, { state: 'taken', week: weeksFrom(-9) });
+    const closedOld = await seed(43, {
+      state: 'closed',
+      week: weeksFrom(-9),
+      destroyWeek: weeksFrom(300),
+    });
+    told.length = 0;
+    expect(await life.sweepOnce()).toEqual({ erased: 0, reminded: 1 });
+    expect(told).toEqual([['root']]);
+    expect((await columns(old)).reminded).toBe(true);
+    for (const id of [young, takenOld, closedOld]) expect((await columns(id)).reminded).toBe(false);
+    expect(await life.sweepOnce()).toEqual({ erased: 0, reminded: 0 });
+    expect(told).toHaveLength(1);
+    // Two weeks to the day: the week it was filed in, plus two, is the first that reminds.
+    expect(await life.sweepOnce(noon(weeksFrom(1)))).toEqual({ erased: 0, reminded: 1 });
+    expect((await columns(young)).reminded).toBe(true);
+  });
+});

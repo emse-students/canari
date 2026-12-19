@@ -28,6 +28,7 @@ import {
 } from '../content';
 import { readSignedDocument, type SchemeDocument } from '../document';
 import { dispositifHex, VssError } from '../engine';
+import { lifeLines, onlyMessages, type LifeWeeks } from '../lifecycle';
 import { talkOf, type TalkLine } from '../ownDossier.svelte';
 import { recordFirstSight } from './identity';
 import {
@@ -423,6 +424,8 @@ export class OpenDossier {
   view = $state.raw<DossierView | null>(null);
   report = $state.raw<Report | null>(null);
   talk = $state.raw<TalkLine[]>([]);
+  /** The weeks the server keeps, only to draw a date. */
+  weeks = $state.raw<LifeWeeks | null>(null);
   lost = $state(false);
   /** An entry whose answer was lost: nothing else is written until it is settled. */
   get pending(): Pending<DossierAct> | null {
@@ -464,17 +467,19 @@ export class OpenDossier {
       }
     }
     this.#served = served.entries;
+    this.weeks = served.life ?? null;
     this.lost = synced.giveBack.length > 0;
     this.#draw(synced.view);
   }
 
   #draw(view: DossierView): void {
     this.view = view;
-    const [report, ...messages] = view.texts;
+    const [report, ...rest] = view.texts;
     this.report = report?.text ? decodeReport(report.text) : null;
     this.talk = [
-      ...talkOf(messages),
+      ...talkOf(onlyMessages(rest)),
       ...view.arrivals.map((arrival): TalkLine => ({ kind: 'arrival', ...arrival })),
+      ...lifeLines(view.case, rest),
     ].sort((a, b) => a.seq - b.seq);
   }
 
@@ -506,6 +511,29 @@ export class OpenDossier {
     if (this.pending !== null) throw new InDoubt(this.pending, null);
     await this.upkeep();
     await this.#write({ kind: 'message', text: encodeMessage(text) });
+  }
+
+  /**
+   * A life cycle act of a referent: take charge, close (with the retention in years), reopen, extend the
+   * retention. The core refuses what the state does not allow, and so does the server.
+   *
+   * @throws InDoubt while an earlier entry is in doubt: it is settled first ({@link OpenDossier.retry}).
+   */
+  async lifeAct(
+    act: Extract<DossierAct, { kind: 'take-charge' | 'close' | 'reopen' | 'extend-retention' }>
+  ): Promise<void> {
+    if (this.pending !== null) throw new InDoubt(this.pending, null);
+    Log.d('VSS', `life cycle act: ${act.kind}`);
+    await this.upkeep();
+    await this.#write(act);
+  }
+
+  /** Records that one export of the dossier was made; `covers` says what it contains. */
+  async recordExport(covers: string): Promise<void> {
+    if (this.pending !== null) throw new InDoubt(this.pending, null);
+    Log.d('VSS', 'recording an export');
+    await this.upkeep();
+    await this.#write({ kind: 'export-record', text: encodeMessage(covers) });
   }
 
   /** Sends again the entry whose answer was lost (decided again if its place was taken). */
