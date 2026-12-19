@@ -13,6 +13,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { DataSource, type EntityManager } from 'typeorm';
 import { isUniqueViolation } from '../common/pg-errors';
 import { RedisService } from '../common/redis';
+import { VssActivityService, activityRecipients } from './vss-activity';
 import { VssChain } from './vss-chain';
 import { type Hex, VssRefusal, sha256 } from './vss-codec';
 import { VssDossier, dossierIdOf } from './vss-dossier';
@@ -83,7 +84,8 @@ export class VssService {
 
   constructor(
     private readonly db: DataSource,
-    private readonly redis: RedisService
+    private readonly redis: RedisService,
+    private readonly activity: VssActivityService
   ) {}
 
   // --- Dispositifs and their chain --------------------------------------------------------------
@@ -262,6 +264,7 @@ export class VssService {
       const hour = this.hourKey(id);
       this.checkFlood(id, challenge, await this.filedThisHour(id));
       let counted = false;
+      let told: string[] = [];
       try {
         await this.db.transaction(async (m) => {
           await this.dispositif(m, id, 'FOR SHARE');
@@ -281,6 +284,7 @@ export class VssService {
             [bytes(dossierId), id, bytes(access.locator), bytes(access.tokenHash), week]
           );
           await this.keep(m, dossier, entry, week);
+          told = this.toldOf(chain, dossier, null);
         });
       } catch (e) {
         if (counted) await this.uncount(hour);
@@ -289,6 +293,7 @@ export class VssService {
         if (await this.isFiled(dossierId, entry)) return;
         throw isUniqueViolation(e) ? this.refused('taken') : e;
       }
+      this.tellReferents(told);
     });
   }
 
@@ -310,14 +315,24 @@ export class VssService {
    * so an app whose answer was lost tries the new one before it believes the 404.
    */
   async depositorAppend(dto: DepositorEntryDto) {
-    return this.guarded('depositorAppend', () =>
-      this.db.transaction(async (m) => {
+    return this.guarded('depositorAppend', async () => {
+      const told: string[] = [];
+      const kept = await this.db.transaction(async (m) => {
         const { dispositifId } = await this.byCode(m, dto);
         await this.dispositif(m, dispositifId, 'FOR SHARE');
         const row = await this.byCode(m, dto, 'FOR UPDATE');
-        return this.append(m, row, dto.entry, (author, _chain, depositor) => author === depositor);
-      })
-    );
+        return this.append(
+          m,
+          row,
+          dto.entry,
+          (author, _chain, depositor) => author === depositor,
+          null,
+          told
+        );
+      });
+      this.tellReferents(told);
+      return kept;
+    });
   }
 
   // --- The referents' side ----------------------------------------------------------------------
@@ -359,17 +374,22 @@ export class VssService {
 
   /** A referent writes: a message, an admission, a new key. */
   async referentAppend(account: string, dossierId: Hex, entry: string) {
-    return this.guarded('referentAppend', () =>
-      this.db.transaction(async (m) => {
+    return this.guarded('referentAppend', async () => {
+      const told: string[] = [];
+      const kept = await this.db.transaction(async (m) => {
         const row = await this.forReferent(m, account, dossierId, true);
         return this.append(
           m,
           row,
           entry,
-          (author, chain) => chain.accountAt(author, chain.length) === account
+          (author, chain) => chain.accountAt(author, chain.length) === account,
+          account,
+          told
         );
-      })
-    );
+      });
+      this.tellReferents(told);
+      return kept;
+    });
   }
 
   /**
@@ -517,7 +537,9 @@ export class VssService {
     m: EntityManager,
     row: DossierRow,
     entry64: string,
-    isTheirs: (author: Hex, chain: VssChain, depositor: Hex | null) => boolean
+    isTheirs: (author: Hex, chain: VssChain, depositor: Hex | null) => boolean,
+    writer: string | null,
+    told: string[]
   ) {
     const dispositif = hexOf(row.dispositifId);
     const entry = Buffer.from(entry64, 'base64');
@@ -534,7 +556,29 @@ export class VssService {
     const week = weekOf(new Date());
     await this.keep(m, dossier, entry, week);
     if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
+    // Only a message is news to the other referents: an admission, a key, an exclusion or a new
+    // code is the scheme's own housekeeping (owner, 2026-12-19). `told` is read after the commit.
+    if (action.kind === 'message') told.push(...this.toldOf(chain, dossier, writer));
     return { length: dossier.length };
+  }
+
+  /** The accounts to tell of a kept entry (`activityRecipients`), at the chain as this write saw it. */
+  private toldOf(chain: VssChain, dossier: VssDossier, writer: string | null): string[] {
+    return activityRecipients({
+      readers: dossier.readers,
+      depositor: dossier.depositor,
+      accountOf: (device) => chain.accountAt(device, chain.length),
+      writer,
+    });
+  }
+
+  /**
+   * Tells the referents, AFTER the write committed and WITHOUT waiting: the depositor's request must
+   * not take longer for having referents. `VssActivityService.tell` never throws, so a push can
+   * neither fail the write nor go unobserved.
+   */
+  private tellReferents(accounts: string[]): void {
+    if (accounts.length > 0) void this.activity.tell(accounts);
   }
 
   /** A rotated code: the locator and token the depositor comes back with from now on. */

@@ -931,6 +931,9 @@ static void CanariComposeServerNotification(NSDictionary *data, NSString **title
     @"social_admin_report" : @"admin_report",
     @"social_admin_alumni_duplicate" : @"admin_alumni_duplicate",
     @"social_community_nickname_report" : @"community_nickname_report",
+    // The neutral "new activity" (owner, 2026-12-19): fixed title and body, no actor, no fragment -
+    // nothing on a lock screen says what the activity is.
+    @"social_quiet_activity" : @"quiet_activity",
   };
   NSString *fixedStem = fixedSocial[key];
   if (fixedStem) {

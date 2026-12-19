@@ -7,6 +7,7 @@ import {
   BELL_ROW_GATE,
   NOTIFICATION_TYPE_CATEGORY,
   OPT_IN_CATEGORIES,
+  REFERENT_ACTIVITY_CATEGORY,
   inAppCategoryOffSql,
   pushCategoryOffSql,
   suggestionsOn,
@@ -43,6 +44,14 @@ describe('notification categories, as social-service reads them', () => {
     expect([...OPT_IN_CATEGORIES]).toEqual(
       [...(block ?? '').matchAll(/'([a-z_]+)'/g)].map((m) => m[1])
     );
+  });
+
+  it('has the referents neutral push as an opt-in category chat-delivery knows and files (2026-12-19)', () => {
+    expect(OPT_IN_CATEGORIES).toContain(REFERENT_ACTIVITY_CATEGORY);
+    expect(CHAT_CATEGORIES.has(REFERENT_ACTIVITY_CATEGORY)).toBe(true);
+    expect(CHAT_CATEGORY_OF_KEY.get('social_quiet_activity')).toBe(REFERENT_ACTIVITY_CATEGORY);
+    // Push only: no bell type is filed under it.
+    expect(Object.values(NOTIFICATION_TYPE_CATEGORY)).not.toContain(REFERENT_ACTIVITY_CATEGORY);
   });
 
   it('places every bell type, and files each under a category chat-delivery knows', () => {
@@ -85,7 +94,7 @@ describe('notification categories, as social-service reads them', () => {
     expect(inApp).toContain('"disabledCategories" ?');
     expect(inApp).not.toContain('"enabledCategories"');
     const push = pushCategoryOffSql('u', `'suggestions'`);
-    expect(push).toContain(`IN ('suggestions', 'booking_managers')`);
+    expect(push).toContain(`IN ('suggestions', 'booking_managers', 'referent_activity')`);
     expect(push).toContain('"enabledCategories" ?');
     expect(push).toContain('"disabledCategories" ?');
   });

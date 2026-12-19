@@ -9,6 +9,8 @@ import {
   VssDossierReaderRow,
   VssDossierRow,
 } from './entities/vss.entity';
+import { PushService } from '../push/push.service';
+import { VssActivityService } from './vss-activity';
 import { VssPublicController } from './vss-public.controller';
 import { VssController } from './vss.controller';
 import { VssService } from './vss.service';
@@ -27,6 +29,6 @@ import { VssService } from './vss.service';
     ]),
   ],
   controllers: [VssController, VssPublicController],
-  providers: [VssService],
+  providers: [VssService, VssActivityService, PushService],
 })
 export class VssModule {}

@@ -58,3 +58,30 @@ the switcher's snapshot; every page boot releases it.
   builder offering the report's question types only) and the acknowledgement. It is judged as every
   depositor's app will judge it before it is signed.
 - **A removed referent** is told so, and wipes this phone's key and memory in one gesture.
+
+## Notifications
+
+A referent may be told, by a push, that something happened in a dossier they read (owner, 2026-12-19;
+charter principle 3, a notification is something the reader asks for). It is **opt-in**, **neutral**
+and **push only**:
+
+- **One switch, off by default**: category `referent_activity` (an opt-in category like
+  `booking_managers`, floor `1.12.0`), switched on the referents' home page (`/vss/referents`) and
+  NOWHERE in the general notification settings, which name nothing of the scheme
+  (`SWITCHED_ELSEWHERE_CATEGORIES`). The category id lives server side and in the store; it is in no
+  payload. No bell row is ever written.
+- **The words**: title "Nouvelle activité" / "New activity", body "Ouvrez l'app pour la voir." / "Open the app to see it." (a title "Canari" would be a translated literal the native strings guard refuses), no actor, no fragment,
+  composed by the device from the content key `social_quiet_activity`. The deep link is the typed
+  target `activity` (`fr.emse.canari://activity`), resolved by the app to `/vss/referents`. No
+  payload field carries "vss", "report" or "referent" (`push-content.spec.ts` asserts it), because a
+  lock screen, FCM and APNs all read it.
+- **When**: after the transaction commits, for an entry whose kind is `open` (a new deposit) or
+  `message` (a depositor's or a referent's). Never for a restore (`restoreChain`, `restoreDossier`),
+  an admission, an exclusion, a rekey or a new code, and not for a duplicate already stored.
+- **Who**: the accounts of the dossier's reader devices (depositor excluded) at the chain's present
+  length, once each, minus the referent who wrote, filtered by `recipientsOptedIn`
+  (`vss-activity.ts`, `activityRecipients`).
+- **Failure**: the push is fired after the commit and never awaited by the request, so a push can
+  neither fail a write nor make a depositor's request slower for having referents. A failure is
+  logged by its name alone; nothing is logged when it works (a log line has a time, a dossier has
+  only a week).
