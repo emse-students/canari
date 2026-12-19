@@ -2000,7 +2000,7 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
 .price-header-picked,
 .price-header-picked:hover {
   background: var(--text-main);
-  color: var(--cn-surface);
+  color: var(--cn-surface-solid);
 }
 
 .price-header-sub {
@@ -4135,4 +4135,245 @@ input:not(
   --cq-rank-2: #1b1550;
   --cq-podium-1: #3a2a00;
   --cq-podium-2: #3b0f4d;
+}
+
+/* ============================================================================================
+   DECORATED SECTION BACKDROPS (owner, 2026-12-18, `docs/wiki/frontend/section-backdrops.md`).
+
+   ONE layer, absolutely positioned to fill the shell behind the whole app (`SectionBackdrop.svelte`): soft colour blobs (radial
+   gradients) and five small outline patterns per section, a tint per section, discreet. No blur
+   anywhere, no big icon, no animation of the SVG: the only motion is an OPACITY cross-fade between
+   two sections' layers on a desktop-width window.
+
+   THE READING PAGES (feed, agenda, games, CanaQuiz, settings, shop) ALSO turn their cards, panels
+   and bars slightly translucent (84 % light, 80 % dark) so the colour shows through; the shell gets
+   `data-backdrop-surfaces="translucent"`. Discussions, Communities and Mail keep opaque surfaces.
+
+   THE LIGHT TINTS ARE PALE ON PURPOSE, AND THAT IS WHAT LETS THEM BE STRONG: `--text-muted` is only
+   4.97:1 on the light ground, so a mid-tone blob would cost the grey text its 4.5:1 above 4 to 5 %
+   strength (the trial's 5 %). Each light tint is instead the section's hue lightened until its
+   luminance is 0.805: the grey text keeps 4.55:1 on the tint even at FULL strength and under two
+   overlapping blobs, so the strength no longer touches the contrast. `backdropContrast.test.ts`
+   computes every ratio from THESE tokens and fails a token that breaks 4.5:1. The patterns keep the
+   saturated hue and are drawn in the gutters, where no text sits.
+
+   `--cn-surface-solid` and `--cn-surface-card-solid` keep the OPAQUE value: the translucent rule
+   overrides `--cn-surface` itself (so the ~500 `bg-cn-surface` and `bg-(--cn-surface)` sites follow
+   without an edit), and a dialog, menu, listbox or field inside the shell puts the solid back.
+   ============================================================================================ */
+:root {
+  --cn-surface-solid: var(--cn-surface);
+  --cn-surface-card-solid: var(--cn-surface-card);
+  --backdrop-surface-pct: 84%;
+  --backdrop-pattern-pct: 55%;
+  --backdrop-motif-size: 3rem;
+  --backdrop-motif-stroke: 1.5;
+  /* Per section: the blob colour (light, so it stays under the contrast budget), the pattern ink (the
+     saturated hue) and the blob strength (what the budget allows for THAT tint). */
+  --backdrop-feed-tint: #fbe1ea;
+  --backdrop-feed-ink: #e8487f;
+  --backdrop-feed-blob: 100%;
+  --backdrop-agenda-tint: #fce3da;
+  --backdrop-agenda-ink: #ee6a3c;
+  --backdrop-agenda-blob: 100%;
+  --backdrop-chat-tint: #dce9fa;
+  --backdrop-chat-ink: #2f7de1;
+  --backdrop-chat-blob: 100%;
+  --backdrop-communities-tint: #ece4fd;
+  --backdrop-communities-ink: #8a5cf0;
+  --backdrop-communities-blob: 100%;
+  --backdrop-mail-tint: #d1eeea;
+  --backdrop-mail-ink: #12a594;
+  --backdrop-mail-blob: 100%;
+  --backdrop-games-tint: #d6eedc;
+  --backdrop-games-ink: #2fa84f;
+  --backdrop-games-blob: 100%;
+  --backdrop-quiz-tint: #e6e6fb;
+  --backdrop-quiz-ink: #5b5ce6;
+  --backdrop-quiz-blob: 100%;
+  --backdrop-settings-tint: #e5e8ec;
+  --backdrop-settings-ink: #64748b;
+  --backdrop-settings-blob: 100%;
+  --backdrop-shop-tint: #f7e6c4;
+  --backdrop-shop-ink: #e0990d;
+  --backdrop-shop-blob: 70%;
+}
+:root[data-theme='dark'] {
+  --backdrop-surface-pct: 80%;
+  --backdrop-pattern-pct: 26%;
+  /* On true black a warm blob turns brown (the trial's finding for the Agenda's coral and the Feed's
+     rose): both are pulled toward magenta, which stays a colour on a dark ground. */
+  --backdrop-feed-tint: #f0529c;
+  --backdrop-feed-ink: #f0529c;
+  --backdrop-feed-blob: 15%;
+  --backdrop-agenda-tint: #ff5f78;
+  --backdrop-agenda-ink: #ff5f78;
+  --backdrop-agenda-blob: 15%;
+  --backdrop-chat-tint: #4d94ff;
+  --backdrop-chat-ink: #4d94ff;
+  --backdrop-chat-blob: 15%;
+  --backdrop-communities-tint: #a584ff;
+  --backdrop-communities-ink: #a584ff;
+  --backdrop-communities-blob: 15%;
+  --backdrop-mail-tint: #2cc4b2;
+  --backdrop-mail-ink: #2cc4b2;
+  --backdrop-mail-blob: 15%;
+  --backdrop-games-tint: #4cc46c;
+  --backdrop-games-ink: #4cc46c;
+  --backdrop-games-blob: 15%;
+  --backdrop-quiz-tint: #8083ff;
+  --backdrop-quiz-ink: #8083ff;
+  --backdrop-quiz-blob: 15%;
+  --backdrop-settings-tint: #94a3b8;
+  --backdrop-settings-ink: #94a3b8;
+  --backdrop-settings-blob: 15%;
+  --backdrop-shop-tint: #f3b52f;
+  --backdrop-shop-ink: #f3b52f;
+  --backdrop-shop-blob: 15%;
+}
+
+.section-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  --bd-blob-color: color-mix(in srgb, var(--bd-tint) var(--bd-blob), transparent);
+  --bd-ink-color: color-mix(in srgb, var(--bd-ink) var(--backdrop-pattern-pct), transparent);
+}
+.section-backdrop[data-section='feed'] {
+  --bd-tint: var(--backdrop-feed-tint);
+  --bd-ink: var(--backdrop-feed-ink);
+  --bd-blob: var(--backdrop-feed-blob);
+}
+.section-backdrop[data-section='agenda'] {
+  --bd-tint: var(--backdrop-agenda-tint);
+  --bd-ink: var(--backdrop-agenda-ink);
+  --bd-blob: var(--backdrop-agenda-blob);
+}
+.section-backdrop[data-section='chat'] {
+  --bd-tint: var(--backdrop-chat-tint);
+  --bd-ink: var(--backdrop-chat-ink);
+  --bd-blob: var(--backdrop-chat-blob);
+}
+.section-backdrop[data-section='communities'] {
+  --bd-tint: var(--backdrop-communities-tint);
+  --bd-ink: var(--backdrop-communities-ink);
+  --bd-blob: var(--backdrop-communities-blob);
+}
+.section-backdrop[data-section='mail'] {
+  --bd-tint: var(--backdrop-mail-tint);
+  --bd-ink: var(--backdrop-mail-ink);
+  --bd-blob: var(--backdrop-mail-blob);
+}
+.section-backdrop[data-section='games'] {
+  --bd-tint: var(--backdrop-games-tint);
+  --bd-ink: var(--backdrop-games-ink);
+  --bd-blob: var(--backdrop-games-blob);
+}
+.section-backdrop[data-section='quiz'] {
+  --bd-tint: var(--backdrop-quiz-tint);
+  --bd-ink: var(--backdrop-quiz-ink);
+  --bd-blob: var(--backdrop-quiz-blob);
+}
+.section-backdrop[data-section='settings'] {
+  --bd-tint: var(--backdrop-settings-tint);
+  --bd-ink: var(--backdrop-settings-ink);
+  --bd-blob: var(--backdrop-settings-blob);
+}
+.section-backdrop[data-section='shop'] {
+  --bd-tint: var(--backdrop-shop-tint);
+  --bd-ink: var(--backdrop-shop-ink);
+  --bd-blob: var(--backdrop-shop-blob);
+}
+.section-backdrop-blobs {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(46% 42% at 10% 6%, var(--bd-blob-color), transparent),
+    radial-gradient(38% 46% at 94% 52%, var(--bd-blob-color), transparent),
+    radial-gradient(52% 38% at 38% 104%, var(--bd-blob-color), transparent);
+}
+.section-backdrop-motif {
+  position: absolute;
+  /* Desktop: the gutter x is a share of what is LEFT of the 6 rem rail, so a pattern is never under it. */
+  left: calc(6rem + (100% - 6rem) * var(--dx) / 100);
+  top: calc(var(--dy) * 1%);
+  width: var(--backdrop-motif-size);
+  height: var(--backdrop-motif-size);
+  transform: rotate(calc(var(--dr) * 1deg));
+  fill: none;
+  stroke: var(--bd-ink-color);
+  stroke-width: var(--backdrop-motif-stroke);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* A PHONE: blobs along the top and the first three patterns behind the title; the cards fill the rest. */
+@media (max-width: 47.99rem) {
+  .section-backdrop-blobs {
+    background:
+      radial-gradient(95% 26% at 14% 0%, var(--bd-blob-color), transparent),
+      radial-gradient(70% 22% at 100% 7%, var(--bd-blob-color), transparent);
+  }
+  .section-backdrop-motif {
+    left: calc(var(--px) * 1%);
+    top: calc(var(--py) * 1%);
+    transform: rotate(calc(var(--pr) * 1deg));
+  }
+  .section-backdrop-motif:nth-of-type(n + 4) {
+    display: none;
+  }
+}
+
+/* THE TRANSLUCENT SURFACES of the reading pages. `--color-cn-*` are re-pointed too: the theme
+   declares them at `:root` as `var(--cn-surface)`, so they would keep the opaque value otherwise. */
+.app-shell[data-backdrop-surfaces='translucent'] {
+  --cn-surface: color-mix(
+    in srgb,
+    var(--cn-surface-solid) var(--backdrop-surface-pct),
+    transparent
+  );
+  --cn-surface-card: color-mix(
+    in srgb,
+    var(--cn-surface-card-solid) var(--backdrop-surface-pct),
+    transparent
+  );
+  --color-cn-surface: var(--cn-surface);
+  --color-cn-card: var(--cn-surface-card);
+}
+/* What floats, takes input or is navigation / sticky chrome stays FULL, whatever the page: scrolled text
+   would otherwise ghost through a bar with no blur to hide it (review, 2026-12-18). */
+.app-shell[data-backdrop-surfaces='translucent']
+  :is(
+    [role='dialog'],
+    [role='alertdialog'],
+    [role='menu'],
+    [role='listbox'],
+    [aria-modal='true'],
+    input,
+    textarea,
+    select,
+    header,
+    nav,
+    .sticky,
+    .fixed,
+    .app-nav-rail
+  ) {
+  --cn-surface: var(--cn-surface-solid);
+  --cn-surface-card: var(--cn-surface-card-solid);
+  --color-cn-surface: var(--cn-surface-solid);
+  --color-cn-card: var(--cn-surface-card-solid);
+}
+/* The page asked for less motion or less transparency: no layer, opaque surfaces (the script reads
+   the same two queries - `backdropPolicy.ts` - this is the guard for the frame before it runs). */
+@media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
+  .section-backdrop {
+    display: none;
+  }
+  .app-shell[data-backdrop-surfaces='translucent'] {
+    --cn-surface: var(--cn-surface-solid);
+    --cn-surface-card: var(--cn-surface-card-solid);
+    --color-cn-surface: var(--cn-surface-solid);
+    --color-cn-card: var(--cn-surface-card-solid);
+  }
 }

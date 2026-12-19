@@ -248,7 +248,7 @@
                       type="button"
                       disabled={cancelling}
                       onclick={() => void cancel(booking)}
-                      class="bg-red-err text-cn-surface rounded-lg px-3 py-2 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-40"
+                      class="bg-red-err rounded-lg px-3 py-2 text-xs font-semibold text-(--cn-surface-solid) transition-opacity hover:opacity-90 disabled:opacity-40"
                     >
                       {m.bookings_cancel_action()}
                     </button>

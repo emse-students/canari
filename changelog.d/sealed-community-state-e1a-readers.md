@@ -1,3 +1,0 @@
-### Added - sealed community state, step E1a: the app learns to hold a sealed record (nothing is written yet)
-
-Groundwork, invisible to members: the app and the social service can now place, keep, serve and open a sealed community state record (a community's name and slug, its role labels, a salon's name) as a one-message Graine session, under every rule that held a seed back (history rule, salon roster, retention, push mirror); the server gains the table (migration 220) and a read-only endpoint. Every record, a private salon's included, rides the community key group: the seal hides names from the server, not from members. Nothing writes a record until the next step. See [sealed-names](docs/wiki/protocols/sealed-names-slice-e1-design.md).

@@ -326,7 +326,7 @@
         {#each reductions as r (`${r.cell[0]}-${r.cell[1]}`)}
           <span
             data-reduced={r.value}
-            class="bg-cn-dark text-cn-surface absolute rounded-full px-1.5 text-xs font-bold"
+            class="bg-cn-dark absolute rounded-full px-1.5 text-xs font-bold text-(--cn-surface-solid)"
             style="left: calc({r
               .cell[0]} * (var(--ms-cell) + 1px) + var(--ms-cell) - 1.1rem); top: calc({r
               .cell[1]} * (var(--ms-cell) + 1px) - 0.55rem);"
