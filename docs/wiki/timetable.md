@@ -32,6 +32,15 @@ and shows no association event. Decisions: [calendrier-ics](decisions/2026-12-18
   with the account) for instant and offline display; every opening re-reads. There is no refresh button.
 - **Views**: desktop Semaine (default), Mois, Liste; phone Jour (default, 7-day strip, swipe) and Liste.
   "Mes liens" shows or hides each link, remembered on the account.
+- **A lesson on a desktop**: hovering shows a card beside it (`TimetableHoverCard`, portalled to the body
+  because a backdrop ancestor would offset a `fixed` card); a CLICK pins it (interactive, focused, with the
+  description) until a press elsewhere, Escape or a click on another lesson. A phone opens a bottom sheet.
+  No side panel. The "your link, we keep nothing" sentence is not on any lesson; `timetable_privacy` on the
+  settings page says it. [Decision](decisions/2026-12-19/calendrier-pinned-card-and-subject-colours.md).
+- **Blocks**: the title wraps over the lines the height allows, then time/room, then teacher
+  (`blockLayout.ts`). Tinted by subject (`subjectColor.ts`, eight `--color-subject-N` tokens; the link's
+  colour is the left edge); an override record plugs in for the later per-subject editing.
+- **Header**: links and settings are icon buttons in the title row (`PageHeader inlineActions`).
 - **Details** (room, description, teacher) are shown only when the ICS provides them: room from LOCATION,
   teacher only from ORGANIZER CN or ATTENDEE ROLE=CHAIR, never invented.
 

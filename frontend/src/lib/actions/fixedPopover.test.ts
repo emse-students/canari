@@ -469,6 +469,60 @@ describe('every panel bound to this action', () => {
 });
 
 /**
+ * THE SAME RULE FOR A CARD THAT DOES NOT GO THROUGH THE ACTION: any element that is `fixed` and placed
+ * with `style:left` / `style:top` (or an inline `left:` / `top:`) in a component that reads
+ * `getBoundingClientRect` is placed in VIEWPORT coordinates, and must carry `use:portal` itself.
+ *
+ * Measured 2026-12-19: the Calendrier's hover card was exactly that and landed far right and down of
+ * the pointer, by the offset of the section backdrop above it - `bindFixedPopover` was not involved,
+ * so the guard above never saw it. The match is on the ELEMENT's own tag (a `use:portal` elsewhere in
+ * the file does not excuse it), and it needs both the rectangle read and the `fixed` placement, so a
+ * `fixed` header or a rectangle read for a gesture is not an offender.
+ */
+const FIXED_PLACED_TAG =
+  /<[a-zA-Z][^<]*?(?<![\w:-])fixed(?![\w-])[^<]*?(?:style:(?:left|top|right|bottom)\b|style="[^"]*\b(?:left|top)\s*:)[^<]*/gs;
+
+/** The files (path, text) that place a `fixed` element from a measured rectangle without portalling it. */
+function unportalledFixedCards(files: { path: string; text: string }[]): string[] {
+  return files
+    .filter(({ text }) => text.includes('getBoundingClientRect'))
+    .filter(({ text }) =>
+      [...text.matchAll(FIXED_PLACED_TAG)].some(([tag]) => !/use:portal|portalWhile/.test(tag))
+    )
+    .map(({ path }) => path);
+}
+
+describe('every fixed card placed from a measured rectangle', () => {
+  it('is portalled out of the tree, whether or not it uses bindFixedPopover', () => {
+    const offenders = unportalledFixedCards(
+      sourceFiles({ under: 'src/lib', extensions: ['svelte'], tests: 'include' })
+    ).map((path) => relativeTo(path, 'src/lib'));
+
+    expect(
+      offenders,
+      'These place a `fixed` element in viewport coordinates from getBoundingClientRect but leave it ' +
+        'in the tree, where a `backdrop-filter` or `will-change: transform` ancestor offsets it. ' +
+        'Add `use:portal` on that element: ' +
+        offenders.join(', ')
+    ).toEqual([]);
+  });
+
+  it('catches the hover card as it was, and lets a portalled or unmeasured one pass', () => {
+    const rect = 'const r = a.getBoundingClientRect();';
+    const bad = `${rect}\n<div class="fixed z-50 w-72" style:left="{x}px" style:top="{y}px"></div>`;
+    const portalled = `${rect}\n<div use:portal class="fixed z-50" style:left="{x}px"></div>`;
+    const portalOnAnotherElement = `${rect}\n<div use:portal></div>\n<div class="fixed" style:top="{y}px"></div>`;
+    const header = `${rect}\n<header class="fixed inset-x-0 top-0"></header>`;
+    const unmeasured = '<div class="fixed" style:left="{x}px"></div>';
+    const files = [bad, portalled, portalOnAnotherElement, header, unmeasured].map((text, i) => ({
+      path: `f${i}.svelte`,
+      text,
+    }));
+    expect(unportalledFixedCards(files)).toEqual(['f0.svelte', 'f2.svelte']);
+  });
+});
+
+/**
  * A ZERO-SIZED ANCHOR IS THE ONE INPUT THAT LOOKS VALID AND IS NOT.
  *
  * Every other bad anchor announces itself - `null` returns early, an off-screen one is clamped back

@@ -34,6 +34,12 @@
     subtitle?: string;
     /** Controls on the title's own line, at the far end (a "publish" button, a filter). */
     actions?: Snippet;
+    /**
+     * Keep the actions on the title's row on a phone too, instead of stacking them under it. ONLY for
+     * a header whose actions are a couple of ICON buttons (the Calendrier's links and settings): the
+     * stacking below exists for wide labelled buttons squeezing a long title.
+     */
+    inlineActions?: boolean;
     /** Anything that belongs to the header but below the title row (pills, a search field). */
     children?: Snippet;
   }
@@ -46,6 +52,7 @@
     crumbs,
     headingLevel = 1,
     actions,
+    inlineActions = false,
     children,
   }: Props = $props();
 
@@ -97,7 +104,11 @@
     `break-words` stays as the floor: a single unbreakable word - an association's name on a detail
     page - must wrap rather than escape its box, whatever the width turns out to be.
   -->
-  <div class="flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between">
+  <div
+    class="flex gap-3 {inlineActions
+      ? 'flex-row items-start justify-between'
+      : 'flex-col items-stretch sm:flex-row sm:items-start sm:justify-between'}"
+  >
     <div class="flex min-w-0 items-start gap-1">
       {#if back}
         <BackArrow href={back.href} label={back.label} />
@@ -115,7 +126,12 @@
       </div>
     </div>
     {#if actions}
-      <div class="flex flex-wrap items-center gap-2 sm:shrink-0 sm:flex-nowrap">
+      <div
+        class="flex items-center gap-2 {inlineActions
+          ? 'shrink-0'
+          : 'flex-wrap sm:shrink-0 sm:flex-nowrap'}"
+        data-header-actions
+      >
         {@render actions()}
       </div>
     {/if}

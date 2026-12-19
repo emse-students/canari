@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * "MES LIENS": show or hide each link, remembered on the account (so on every device). Hiding is a
+   * "MES LIENS", an icon beside the settings gear in the page's title row: show or hide each link, remembered on the account (so on every device). Hiding is a
    * display choice: the link is still read, its lessons are only not drawn.
    */
   import { Layers } from '@lucide/svelte';
@@ -27,16 +27,16 @@
 </script>
 
 <Button
-  variant="secondary"
-  size="compact"
+  variant="ghost"
+  icon
   bind:el={anchor}
+  aria-label={m.timetable_my_links()}
   aria-haspopup="true"
   aria-expanded={open}
   onclick={() => (open = !open)}
   data-my-links
 >
-  <Layers size={16} />
-  {m.timetable_my_links()}
+  <Layers size={18} />
 </Button>
 
 <FloatingSurface

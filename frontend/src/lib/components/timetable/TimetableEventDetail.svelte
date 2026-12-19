@@ -5,11 +5,12 @@
    */
   import { MapPin, Clock, UserRound, AlignLeft } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
+  import { subjectColor } from '$lib/timetable/subjectColor';
   import { formatDayLong, formatTime, type CalEvent } from '$lib/timetable/timetableLogic';
 
   interface Props {
     event: CalEvent;
-    /** The hover card omits the description and the source note. */
+    /** The hover card omits the description (the pinned card and the phone sheet show it). */
     compact?: boolean;
   }
 
@@ -22,7 +23,11 @@
   );
 </script>
 
-<div class="tt-block rounded-2xl p-3" style="--ev:{event.color}" data-timetable-detail>
+<div
+  class="tt-block rounded-2xl p-3"
+  style="--ev:{event.color};--subject:{subjectColor(event.title)}"
+  data-timetable-detail
+>
   <p class="text-text-muted text-xs font-semibold">{event.linkName}</p>
   <h3 class="text-text-main mt-0.5 text-base font-bold">{event.title}</h3>
   <ul class="text-text-main mt-2 space-y-1.5 text-sm">
@@ -53,7 +58,4 @@
       </li>
     {/if}
   </ul>
-  {#if !compact}
-    <p class="text-text-muted mt-3 text-xs">{m.timetable_source_note()}</p>
-  {/if}
 </div>
