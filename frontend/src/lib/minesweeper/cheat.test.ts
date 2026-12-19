@@ -17,6 +17,7 @@ import {
   TRAVEL_SLOPE_FLOOR_MS,
   travelSlope,
   SLOPE_GAP_CEILING_MS,
+  SLOPE_MIN_FITTED,
   gamePaceFault,
   leapFault,
   paceFault,
@@ -173,6 +174,7 @@ describe('double taps and the slope of time on distance (owner, 2026-12-11)', ()
   });
 
   it('reads no slope when pauses leave fewer read gaps than SLOPE_MIN_FITTED (2026-12-19)', () => {
+    expect(SLOPE_MIN_FITTED).toBe(50);
     // 101 moves, every gap after the 40th over the ceiling: 40 read points are too few for a line.
     const mostlyPaused = sloped(300, 99).map((m, i) => ({
       ...m,
