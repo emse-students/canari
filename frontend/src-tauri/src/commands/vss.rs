@@ -729,6 +729,9 @@ pub(crate) async fn vss_referent_forget(
     account: String,
 ) -> Result<(), String> {
     log::debug!("[VSS] vss_referent_forget");
+    if !may_hold_keys() {
+        return Err("phone-only".to_string());
+    }
     blocking(move || {
         // Never beside an unlock: its write, landing after this delete, would outlive the wipe.
         let _one = UNLOCKING

@@ -558,15 +558,22 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /// Why this phone cannot hold a presence-bound key, or null when it can. Read from the FACTS, never
-    /// learned from a refused key generation: a secure lock screen, and an authenticator the key can
-    /// open to - a strong biometric or the device credential from Android 11, a strong biometric alone
-    /// before it (a per-use key takes no device credential there).
+    /// Why this phone cannot hold or open a presence-bound key, or null when it can. Read from the
+    /// FACTS, never learned from a refused key generation: a secure lock screen, and an authenticator
+    /// the key can open to - a strong biometric or the device credential from Android 11, a strong
+    /// biometric alone before it (a per-use key takes no device credential there). ONLY the PERMANENT
+    /// causes count: a sensor busy or not ready (`BIOMETRIC_ERROR_HW_UNAVAILABLE`, a status unknown) is
+    /// no reason to tell the user to set a lock screen - the sheet then answers, and that is "try again".
     private fun boundKeyUnavailable(): String? {
         val keyguard = activity.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (!keyguard.isDeviceSecure) return "no secure lock screen"
         val answer = BiometricManager.from(activity).canAuthenticate(boundAuthenticators())
-        return if (answer == BiometricManager.BIOMETRIC_SUCCESS) null else "no authenticator (code $answer)"
+        return when (answer) {
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED,
+            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE,
+            BiometricManager.BIOMETRIC_ERROR_UNSUPPORTED -> "no authenticator (code $answer)"
+            else -> null
+        }
     }
 
     /// The authenticators a presence-bound key opens to on this Android version (see above).
