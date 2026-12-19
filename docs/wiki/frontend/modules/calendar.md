@@ -789,9 +789,12 @@ a reload: the BDE rebuilt the month from nothing every time, and only officers c
 | `calendar_month_publications` | one row per project: `pdf`, `png` (media references), two fingerprints, `publishedAt` | the frozen files, attached to every space the project covers |
 
 **Migration 218** copies every 190 row 1:1 (one project, one link), non-destructively. The legacy
-`calendar_month_projects."spaceId"` stays, nullable and unused, so the migration holds no DROP
-COLUMN and needs no owner approval; the backlog entry `calendar-month-spaceid-column-drop` removes
-it once 218 has shipped. The rollback is the commented `DOWN` block of the file: it copies a shared
+`calendar_month_projects."spaceId"` stayed, nullable and unused, so 218 holds no DROP COLUMN.
+**Migration 235** drops it (a HELD migration: it needs its approval line in
+`infrastructure/migration-approvals.txt`) once 218 had shipped in stable 1.11.1 and 1.11.2; its own
+commented `DOWN` block restores the nullable column, refilled with the lowest linked space, and the
+218 rollback then applies as written. Nothing reads or writes the column: the service's project
+insert names only `month, settings, photo`, and every read goes through the link table. The rollback is the commented `DOWN` block of the file: it copies a shared
 project once per space (publication included), so the 190 shape comes back with no data lost.
 `calendar-month-project-spaces.integration.spec.ts` applies 190 then 218 on a real database and
 proves both ways. **There is no trigger**: a project whose every space was deleted (the link rows
