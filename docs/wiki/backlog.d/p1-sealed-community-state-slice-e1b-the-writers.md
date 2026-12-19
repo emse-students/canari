@@ -1,6 +1,6 @@
 ## P1 - sealed community state, slice E1b: the writers, behind the floor carrying E1a
 
-target: 1.12.0
+target: 1.12.1
 
 _2026-12-16: split from [E1a](p1-sealed-community-state-slice-e.md) after the design review (readers ship first). Retargeted `1.12.0`: it waits until BOTH stores serve E1a and `minClientVersion` carries it, so no build that would refuse a record is ever handed one._
 

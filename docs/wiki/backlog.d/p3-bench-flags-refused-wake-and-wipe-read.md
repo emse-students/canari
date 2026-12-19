@@ -1,6 +1,6 @@
 ## P3 - bench-build flags: a refused iOS wake, and a strict read of the wipe
 
-target: 1.12.0
+target: 1.12.1
 
 Two gaps left by the #4974 readings ([readings](../device-readings-1-11-2-alpha-1.md)):
 

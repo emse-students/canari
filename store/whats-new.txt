@@ -1,4 +1,4 @@
-version: 1.11.3
+version: 1.12.0
 Nouveau :
 - Le Calendrier : ton emploi du temps de l'école, depuis ton lien ICS (à activer)
 - Des fonds décorés sur toutes les pages

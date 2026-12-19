@@ -1,6 +1,6 @@
 ## P1 - The referent key gets its own keystore path, before the reporting scheme opens
 
-target: 1.12.0
+target: 1.12.1
 
 The referents' device secret (`vss_referent_<account>`, [vss-referents-space](../vss-referents-space.md))
 is stored today through the keystore path the messaging keys share. Before `VSS_ENABLED` is turned on

@@ -1,6 +1,6 @@
 ## P1 - Push payloads: the internal pushes and the Android envelope wakes
 
-target: 1.11.3
+target: 1.12.0
 
 ### P1 - content-free push, step 2: the internal pushes (`sendPushToUser`: salons, social, forms, the call ring)
 

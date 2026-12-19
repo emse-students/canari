@@ -1,6 +1,6 @@
 ## P2 - MLS state ownership: shared worker, native checkpoint, resume, pin recovery and sealing
 
-target: 1.12.0
+target: 1.12.1
 
 Each section is one open subject of this area. Readings that carry the `Reading owed - ` title stay
 separate entries.

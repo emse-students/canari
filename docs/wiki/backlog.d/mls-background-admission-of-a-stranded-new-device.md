@@ -1,6 +1,6 @@
 ## P2 - A new device stranded in many groups is admitted only a few at a time in the background
 
-target: 1.12.0
+target: 1.12.1
 
 Found by step 2 of the [WP-W4 reading](../device-readings-wp-w4-2026-12-19.md) (Mi 9T, dev, 2026-12-19). A device signed in as new was waiting in 42 groups; the Mi's background admissions (`processWelcomeRequestBackground`, driven by envelope wakes) accepted 6 of 42 in the best run. The rest ended in:
 

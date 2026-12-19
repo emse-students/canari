@@ -54,10 +54,18 @@ export function registrationWaitsForForeground(
 }
 
 /**
+ * The wait already held for a source: `startPushService` is started from more than one place (the
+ * layout once the session is up, the session restore), so two registrations can be held at once.
+ * They share ONE wait - one listener, one held line, one release line - instead of each adding its
+ * own (read on the iPhone, 1.11.3-alpha.2: the release line printed twice in the same millisecond).
+ */
+const heldWaits = new WeakMap<OnScreenSource, Promise<void>>();
+
+/**
  * Resolves at once where a registration may go out, and on the first shell publish that leaves the
  * state exactly `true` on iOS, where the process may have been launched in the background. Logged
  * on both branches that decide: the held one (with `false` or `unknown` as its own reason) and the
- * release.
+ * release. Concurrent callers on one source share the same held wait, so each is logged once.
  *
  * @param platform - The push platform of this build.
  * @param source - The on-screen fact (injected by tests).
@@ -67,6 +75,8 @@ export function whenRegistrationMayGoOut(
   source: OnScreenSource = nativeOnScreen
 ): Promise<void> {
   if (!registrationWaitsForForeground(platform, source)) return Promise.resolve();
+  const sharing = heldWaits.get(source);
+  if (sharing) return sharing;
   const why =
     source.state() === 'unknown'
       ? 'the shell has not published the app state yet (unknown)'
@@ -75,12 +85,15 @@ export function whenRegistrationMayGoOut(
     `[Push] iOS registration held - ${why}; ` +
       'a background launch must not register, it goes out when the app comes to the front'
   );
-  return new Promise<void>((resolve) => {
+  const wait = new Promise<void>((resolve) => {
     const off = source.onChange(() => {
       if (source.state() !== true) return;
       off();
+      heldWaits.delete(source);
       console.info('[Push] the app is on screen - the held iOS registration goes out');
       resolve();
     });
   });
+  heldWaits.set(source, wait);
+  return wait;
 }

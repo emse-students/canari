@@ -1,6 +1,6 @@
 ## P2 - Documentation overhaul: condense the remaining wiki areas to the standard
 
-target: 1.11.3
+target: 1.12.0
 
 Owner decision, 2026-12-16 ([record](../decisions/2026-12-16/documentation-keeps-how-it-works-not-the-history.md)):
 the wiki keeps how things work today, the rules in force and their reason; history is deleted.
