@@ -49,8 +49,12 @@ the switcher's snapshot; every page boot releases it.
   published, or no answer: marked unchecked, nothing recorded, tried again at the next opening.
 - **The files of a report** are listed by the names the sealed report gives and opened on the phone
   ([vss-attachments](protocols/vss-attachments.md)).
+- **The team's notes**, under the talk on a dossier's page and marked as never seen by the depositor:
+  a second log sealed to the dossier's referents alone ([vss-notes](protocols/vss-notes.md)). The first
+  note opens it; opening the page and the scheme's walk do what it owes (a new key after an exclusion
+  above all) right after the dossier's own upkeep.
 - **A server restored from a backup**: a read that finds entries this phone holds and the server lacks
-  hands them back once (`restoreTeamEntries`, `restoreDossierEntries`), then reads again; only a loss
+  hands them back once (`restoreTeamEntries`, `restoreDossierEntries`, `restoreNoteEntries`), then reads again; only a loss
   that persists is told on the screen.
 - **A colleague whose account was deleted** is named on the team page: new dossiers stay sealed to them
   until a referent removes them.

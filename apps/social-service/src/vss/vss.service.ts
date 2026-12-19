@@ -17,7 +17,7 @@ import { VssActivityService, activityRecipients } from './vss-activity';
 import { VssChain } from './vss-chain';
 import { type Hex, VssRefusal, sha256 } from './vss-codec';
 import { VssDossier, dossierIdOf } from './vss-dossier';
-import { chainTakes, dossierTakes, takesPhone } from './vss-room';
+import { chainTakes, dossierTakes, notesTakes, takesPhone } from './vss-room';
 import { BLOB_BYTES_CAP, BLOB_CHUNK_STORED_BYTES, chunkProblem, chunkVerdict } from './vss-blobs';
 import { bitsFor, isPaid, isPriceOf, mintChallenge } from './vss-work';
 import type {
@@ -35,6 +35,9 @@ import type {
 const DEPOSITS_PER_HOUR = 500;
 /** What one read answers; the caller asks again from where it stopped. */
 const PAGE_BYTES = 1024 * 1024;
+
+/** The tables a dossier's two logs are kept in: a closed set, the only names a query interpolates. */
+type LogTable = 'vss_dossier_entries' | 'vss_dossier_notes';
 /** The longest name a chain can sign. */
 const NAME_MAX_BYTES = 200;
 
@@ -530,6 +533,87 @@ export class VssService {
     return { data: row.data.toString('base64') };
   }
 
+  // --- The referents' notes --------------------------------------------------------------------
+  // A second log per dossier (docs/wiki/protocols/vss-notes.md), read and written by the referents who
+  // read the dossier, never on the depositor's routes.
+
+  /** A referent reads a dossier's notes. */
+  async notesRead(account: string, dossierId: Hex, from = 0) {
+    return this.guarded('notesRead', async () => {
+      const m = this.db.manager;
+      const row = await this.forReferent(m, account, dossierId);
+      return this.page(m, row.id, from, 'vss_dossier_notes');
+    });
+  }
+
+  /** A referent writes in a dossier's notes: a note, a new key, a newcomer's keys. */
+  async notesAppend(account: string, dossierId: Hex, entry64: string) {
+    return this.guarded('notesAppend', () =>
+      this.db.transaction(async (m) => {
+        const row = await this.forReferent(m, account, dossierId, true);
+        const entry = Buffer.from(entry64, 'base64');
+        const { chain, main, held, notes } = await this.notesOf(m, row);
+        if (held.some((e) => e.equals(entry))) return { length: held.length };
+        const { author, room } = notes.push(chain, entry);
+        if (chain.accountAt(author, chain.length) !== account)
+          throw this.refused('not-your-device');
+        // Written under the referents and the exclusions of NOW, so nothing is sealed to somebody gone.
+        if (notes.quotedLength !== chain.length || notes.quotedMainLength !== main.length) {
+          throw new VssRefusal('broken-chain');
+        }
+        if (room.need === 'idle') throw this.refused('idle');
+        if (!notesTakes(room)) throw this.refused('full');
+        await this.keepNote(m, row.id, notes.length - 1, entry);
+        return { length: notes.length };
+      })
+    );
+  }
+
+  /**
+   * Hands back the notes a restored server lost, from a referent who reads the dossier. Judged as when
+   * first kept, save the heads they quote, which are those of their own time.
+   */
+  async restoreNotes(account: string, dossierId: Hex, entries64: string[]) {
+    return this.guarded('restoreNotes', () =>
+      this.db.transaction(async (m) => {
+        const row = await this.forReferent(m, account, dossierId, true);
+        const { chain, held, notes } = await this.notesOf(m, row);
+        let added = 0;
+        for (const entry64 of entries64) {
+          const entry = Buffer.from(entry64, 'base64');
+          if (held.some((e) => e.equals(entry))) continue;
+          notes.push(chain, entry);
+          await this.keepNote(m, row.id, notes.length - 1, entry);
+          held.push(entry);
+          added += 1;
+        }
+        if (added > 0) {
+          this.logger.warn(`[VSS] notes of ${row.dispositifId}: ${added} lost entries handed back`);
+        }
+        return { length: notes.length };
+      })
+    );
+  }
+
+  /** A dossier's chain, main log and notes, replayed. The caller holds the locks it needs. */
+  private async notesOf(m: EntityManager, row: DossierRow) {
+    const dispositif = hexOf(row.dispositifId);
+    const id = row.id.toString('hex');
+    const chain = VssChain.stored(dispositif, await this.chainEntries(m, row.dispositifId));
+    const mainEntries = await this.dossierEntries(m, row.id);
+    const main = VssDossier.stored(dispositif, id, chain, mainEntries);
+    const held = await this.dossierEntries(m, row.id, 'vss_dossier_notes');
+    const notes = VssDossier.storedNotes(main, chain, held);
+    return { chain, main, held, notes };
+  }
+
+  private async keepNote(m: EntityManager, id: Buffer, seq: number, entry: Buffer): Promise<void> {
+    await m.query(
+      'INSERT INTO vss_dossier_notes ("dossierId", "seq", "entry") VALUES ($1, $2, $3)',
+      [id, seq, entry]
+    );
+  }
+
   // --- Shared -----------------------------------------------------------------------------------
 
   /** Judges one entry against its log and keeps it. The caller holds both locks. */
@@ -633,25 +717,34 @@ export class VssService {
     return row?.content ?? null;
   }
 
-  private async dossierEntries(m: EntityManager, id: Buffer): Promise<Buffer[]> {
+  private async dossierEntries(
+    m: EntityManager,
+    id: Buffer,
+    log: LogTable = 'vss_dossier_entries'
+  ): Promise<Buffer[]> {
     const rows: { entry: Buffer }[] = await m.query(
-      'SELECT "entry" FROM vss_dossier_entries WHERE "dossierId" = $1 ORDER BY "seq"',
+      `SELECT "entry" FROM ${log} WHERE "dossierId" = $1 ORDER BY "seq"`,
       [id]
     );
     return rows.map((r) => r.entry);
   }
 
   /** Entries from `from` on, up to {@link PAGE_BYTES}, at least one; and how long the log is. */
-  private async page(m: EntityManager, id: Buffer, from = 0) {
+  private async page(
+    m: EntityManager,
+    id: Buffer,
+    from = 0,
+    log: LogTable = 'vss_dossier_entries'
+  ) {
     const rows: { entry: Buffer }[] = await m.query(
       `SELECT "entry" FROM (
          SELECT "seq", "entry", sum(octet_length("entry")) OVER (ORDER BY "seq") - octet_length("entry") AS "before"
-           FROM vss_dossier_entries WHERE "dossierId" = $1 AND "seq" >= $2
+           FROM ${log} WHERE "dossierId" = $1 AND "seq" >= $2
        ) e WHERE "before" < $3 ORDER BY "seq"`,
       [id, from, PAGE_BYTES]
     );
     const [{ length }] = await m.query(
-      'SELECT count(*)::int AS "length" FROM vss_dossier_entries WHERE "dossierId" = $1',
+      `SELECT count(*)::int AS "length" FROM ${log} WHERE "dossierId" = $1`,
       [id]
     );
     return { entries: base64(rows.map((r) => r.entry)), length: length as number };

@@ -16,8 +16,9 @@ use zeroize::Zeroizing;
 use super::VssError;
 use super::chain::{Act, Chain, ChainAction, DeviceCard, DispositifId, StrongAction};
 use super::codec::{Bytes32, Reader, put_lp};
-use super::dossier::{Author, Dossier};
+use super::dossier::{Author, Dossier, Sealed};
 use super::keys::VssKeys;
+use super::notes::Notes;
 use super::{Verdict, VoidReason};
 
 /// The salt of the derivation from a referent device's stored secret.
@@ -244,14 +245,15 @@ pub fn chain_view(chain: &Chain, me: &Bytes32) -> Value {
 }
 
 /// One dossier as this referent's device reads it: the texts it opens, and the work it owes.
-pub fn dossier_view(chain: &Chain, dossier: &Dossier, keys: &VssKeys) -> Value {
-    let me = keys.id();
-    let account_of = |id: &Bytes32| chain.account_at(id, chain.length()).map(str::to_string);
-    let texts: Vec<Value> = dossier
-        .texts()
+/// The texts of a log as a screen shows them: who wrote each, and its words when they open here.
+fn texts_view(
+    texts: &[Sealed],
+    read: impl Fn(&Sealed) -> Result<Zeroizing<Vec<u8>>, VssError>,
+) -> Vec<Value> {
+    texts
         .iter()
         .map(|sealed| {
-            let opened = dossier.read_text(sealed, keys).ok();
+            let opened = read(sealed).ok();
             let text = opened.and_then(|bytes| String::from_utf8(bytes.to_vec()).ok());
             let account = match &sealed.author {
                 Author::Depositor => None,
@@ -259,17 +261,29 @@ pub fn dossier_view(chain: &Chain, dossier: &Dossier, keys: &VssKeys) -> Value {
             };
             json!({ "seq": sealed.seq, "account": account, "text": text })
         })
-        .collect();
+        .collect()
+}
+
+/// `{ device, account }` of each device, its account read at the chain's head.
+fn devices_view(chain: &Chain, ids: &[Bytes32]) -> Vec<Value> {
+    ids.iter()
+        .map(|id| {
+            let account = chain.account_at(id, chain.length());
+            json!({ "device": hex(id), "account": account })
+        })
+        .collect()
+}
+
+pub fn dossier_view(chain: &Chain, dossier: &Dossier, keys: &VssKeys) -> Value {
+    let me = keys.id();
+    let account_of = |id: &Bytes32| chain.account_at(id, chain.length()).map(str::to_string);
+    let texts = texts_view(dossier.texts(), |sealed| dossier.read_text(sealed, keys));
     let owed: Vec<Value> = chain
         .owed(chain.length(), dossier.excluded())
         .iter()
         .map(|r| json!({ "device": hex(&r.id), "account": account_of(&r.id) }))
         .collect();
-    let admissions: Vec<Value> = dossier
-        .owed_admissions(chain, &me)
-        .iter()
-        .map(|id| json!({ "device": hex(id), "account": account_of(id) }))
-        .collect();
+    let admissions = devices_view(chain, &dossier.owed_admissions(chain, &me));
     json!({
         "id": hex(dossier.id()),
         "length": dossier.length(),
@@ -451,42 +465,76 @@ pub fn identity_key<'k>(
     Ok(found.map(Vec::as_slice))
 }
 
-/// Writes in a dossier what a screen asks: `{ kind: "message", text }`, `{ kind: "admit", device }`,
-/// `{ kind: "rekey" }`, `{ kind: "seal-fault", generation }`.
+/// What a screen asks to write in a dossier's log or its notes: `{ kind: "message", text }`,
+/// `{ kind: "admit", device }`, `{ kind: "rekey" }`, `{ kind: "seal-fault", generation }`.
+enum LogWrite<'a> {
+    Message(&'a str),
+    Admit(Bytes32),
+    Rekey,
+    SealFault(u32),
+}
+
+fn read_log_write(request: &Value) -> Result<LogWrite<'_>, VssError> {
+    let field = |name: &str| request.get(name).ok_or(VssError::Malformed);
+    let kind = field("kind")?.as_str().ok_or(VssError::Malformed)?;
+    Ok(match kind {
+        "message" => LogWrite::Message(field("text")?.as_str().ok_or(VssError::Malformed)?),
+        "admit" => LogWrite::Admit(unhex(
+            field("device")?.as_str().ok_or(VssError::Malformed)?,
+        )?),
+        "rekey" => LogWrite::Rekey,
+        "seal-fault" => LogWrite::SealFault(
+            field("generation")?
+                .as_u64()
+                .and_then(|g| u32::try_from(g).ok())
+                .ok_or(VssError::Malformed)?,
+        ),
+        _ => return Err(VssError::Malformed),
+    })
+}
+
+/// Writes in a dossier what a screen asks ([`LogWrite`]).
 pub fn dossier_write(
     chain: &Chain,
     dossier: &Dossier,
     keys: &VssKeys,
     request: &Value,
 ) -> Result<Vec<u8>, VssError> {
-    let kind = request
-        .get("kind")
-        .and_then(Value::as_str)
-        .ok_or(VssError::Malformed)?;
-    match kind {
-        "message" => {
-            let text = request
-                .get("text")
-                .and_then(Value::as_str)
-                .ok_or(VssError::Malformed)?;
-            dossier.write_message(chain, keys, text.as_bytes())
-        }
-        "admit" => {
-            let device = request
-                .get("device")
-                .and_then(Value::as_str)
-                .ok_or(VssError::Malformed)?;
-            dossier.write_admit(chain, keys, &unhex(device)?)
-        }
-        "rekey" => dossier.write_rekey(chain, keys),
-        "seal-fault" => {
-            let generation = request
-                .get("generation")
-                .and_then(Value::as_u64)
-                .and_then(|g| u32::try_from(g).ok())
-                .ok_or(VssError::Malformed)?;
-            dossier.write_seal_fault(chain, keys, generation)
-        }
-        _ => Err(VssError::Malformed),
+    match read_log_write(request)? {
+        LogWrite::Message(text) => dossier.write_message(chain, keys, text.as_bytes()),
+        LogWrite::Admit(device) => dossier.write_admit(chain, keys, &device),
+        LogWrite::Rekey => dossier.write_rekey(chain, keys),
+        LogWrite::SealFault(generation) => dossier.write_seal_fault(chain, keys, generation),
+    }
+}
+
+/// What the notes screen shows: the notes, and what this phone owes them (a new key after somebody
+/// left or was excluded, the past to a newcomer, a faulty seal told).
+pub fn notes_view(chain: &Chain, main: &Dossier, notes: &Notes, keys: &VssKeys) -> Value {
+    json!({
+        "length": notes.length(),
+        "open": notes.is_open(),
+        "holdsKey": notes.holds_key(keys),
+        "needsRekey": notes.needs_rekey(chain, main),
+        "admissions": devices_view(chain, &notes.owed_admissions(chain, main, &keys.id())),
+        "untoldFaults": notes.untold_faults(keys),
+        "forked": !notes.forks().is_empty(),
+        "texts": texts_view(notes.texts(), |sealed| notes.read_text(sealed, keys)),
+    })
+}
+
+/// Writes in a dossier's notes what a screen asks ([`LogWrite`]): the first note opens them.
+pub fn notes_write(
+    chain: &Chain,
+    main: &Dossier,
+    notes: &Notes,
+    keys: &VssKeys,
+    request: &Value,
+) -> Result<Vec<u8>, VssError> {
+    match read_log_write(request)? {
+        LogWrite::Message(text) => notes.write_note(chain, main, keys, text.as_bytes()),
+        LogWrite::Admit(device) => notes.write_admit(chain, main, keys, &device),
+        LogWrite::Rekey => notes.write_rekey(chain, main, keys),
+        LogWrite::SealFault(generation) => notes.write_seal_fault(chain, main, keys, generation),
     }
 }

@@ -288,3 +288,37 @@ fn an_identity_is_checked_against_the_published_keys_of_the_report_it_names() {
         assert_eq!(found, None, "{account} {device_id}");
     }
 }
+
+#[test]
+fn the_notes_screen_writes_reads_and_asks_for_a_new_key_after_an_exclusion() {
+    use super::notes::Notes;
+    use super::referent::{notes_view, notes_write};
+    let root = keys();
+    let mut world = World::new(&root);
+    let ana = world.add(&root, "ana");
+    let mut case = Case::open(&world, &[]);
+    let mut notes = Notes::empty(&world.chain, &case.dossier);
+    let seen = notes_view(&world.chain, &case.dossier, &notes, &root);
+    assert_eq!(seen["open"], false);
+    assert_eq!(seen["holdsKey"], false);
+
+    let note = json!({ "kind": "message", "text": "tag" });
+    let entry = notes_write(&world.chain, &case.dossier, &notes, &ana, &note).unwrap();
+    notes.push(&world.chain, &case.dossier, &entry).unwrap();
+    let seen = notes_view(&world.chain, &case.dossier, &notes, &root);
+    assert_eq!(seen["texts"][0]["text"], "tag");
+    assert_eq!(seen["texts"][0]["account"], "ana");
+
+    case.exclude(&world, "ana");
+    let seen = notes_view(&world.chain, &case.dossier, &notes, &root);
+    assert_eq!(seen["needsRekey"], true);
+    let refused = notes_write(&world.chain, &case.dossier, &notes, &root, &note);
+    assert_eq!(refused, Err(VssError::RekeyFirst));
+    let rekey = json!({ "kind": "rekey" });
+    let entry = notes_write(&world.chain, &case.dossier, &notes, &root, &rekey).unwrap();
+    notes.push(&world.chain, &case.dossier, &entry).unwrap();
+    assert_eq!(
+        notes_view(&world.chain, &case.dossier, &notes, &ana)["holdsKey"],
+        false
+    );
+}

@@ -6,6 +6,7 @@ import {
   VssDispositifRow,
   VssDocumentRow,
   VssDossierEntryRow,
+  VssDossierNoteRow,
   VssDossierReaderRow,
   VssDossierRow,
 } from './entities/vss.entity';
@@ -24,6 +25,7 @@ import { VssService } from './vss.service';
       VssDocumentRow,
       VssDossierRow,
       VssDossierEntryRow,
+      VssDossierNoteRow,
       VssDossierReaderRow,
       VssDossierBlobRow,
     ]),
