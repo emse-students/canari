@@ -314,7 +314,7 @@ client declares version 2 yet, so nothing writes an envelope until WP-W4 ships a
   WebView (the FCM service runs without `MainActivity`), so `registerPushToken` runs only when the
   app opens. On iOS a silent push can launch the app process in the background; if that launch runs
   the web layer's `registerPushToken`, it would sweep envelopes the extension has not fetched yet
-  (answered `gone`, drawn "already received"). WP-W5 | **BUILT 2026-12-19; production is already on `wake`, so the stable carrying it turns iOS on (gate 9 = the reading entry); not yet readholds the iOS registration until the page is visible; whether a launch ever got there is read on the iPhone 12,
+  (answered `gone`, drawn "already received"). WP-W5 | **BUILT 2026-12-19; production is already on `wake`, so the stable carrying it turns iOS on (gate 9 = the reading entry); not yet readholds the iOS registration until the app is on screen (native state); whether a launch ever got there is read on the iPhone 12,
   in the reading entry, not assumed.
 
 ### 3.3 What the server stores that it did not store before
