@@ -7,7 +7,7 @@
 # production into dev every Monday: every member's name, profile, posts, memberships and calendar,
 # onto a second, publicly resolvable estate that exists to run unreleased code. It was deleted with
 # no flag to bring it back. Dev now holds the data set `tools/dev-seed/seed.ts` generates - people
-# whose last name is literally `Fictif`, associations named as fictional, addresses on the RFC 2606
+# whose last name is, or ends with, `Fictif`, associations named as fictional, addresses on the RFC 2606
 # `.invalid` TLD - committed as `infrastructure/dev/seed.sql` so the box needs no toolchain to load it.
 #
 # WHAT IT KEEPS, AND WHY THAT IS NOT A PROD READ. The SCHEMA and the migration LEDGER stay: no
@@ -246,7 +246,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 DEV_ROWS=$(dev_count "SELECT count(*) FROM users;")
-DEV_UNMARKED=$(dev_count "SELECT count(*) FROM users WHERE \"lastName\" IS DISTINCT FROM '${SEED_MARKER}';")
+DEV_UNMARKED=$(dev_count "SELECT count(*) FROM users WHERE \"lastName\" IS NULL OR \"lastName\" NOT LIKE '%${SEED_MARKER}';")
 DEV_TOKENS=$(dev_count "SELECT count(*) FROM push_token;")
 # The copy's own question about media, reused rather than re-typed: it is the one list of every
 # column that can name an object, kept beside the strips that clear them for the local copy.

@@ -207,7 +207,7 @@ exec)
   case "$args" in
   *to_regclass*) echo t ;;
   *DBSIZE*) echo 0 ;;
-  *'"lastName" IS DISTINCT FROM'*) echo 0 ;;
+  *'"lastName" IS NULL OR'*) echo 0 ;;
   *'count(*) FROM users;'*) echo "$STUB_USERS" ;;
   *'count(*) FROM push_token'*) echo 0 ;;
   *string_agg*) echo "" ;;

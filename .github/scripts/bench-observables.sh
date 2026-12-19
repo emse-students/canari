@@ -24,6 +24,7 @@ MARKERS=(
   'bench_native_store'
   '[CanariNSE] filed interruptionLevel='
   '[CanariPush] filed interruptionLevel='
+  '[CanariNSE] [BENCH] wake fetch refused by the bench flag'
 )
 
 dir="${1:-}"

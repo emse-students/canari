@@ -27,7 +27,10 @@ make_app() {
   printf '\x00\x02noise\x00' > "$work/$name/canari.app/PlugIns/canari_NSE.appex/canari_NSE"
   for marker in "$@"; do
     case "$marker" in
-      nse) printf '\x00[CanariNSE] filed interruptionLevel=\x00' >> "$work/$name/canari.app/PlugIns/canari_NSE.appex/canari_NSE" ;;
+      nse)
+        printf '\x00[CanariNSE] filed interruptionLevel=\x00' >> "$work/$name/canari.app/PlugIns/canari_NSE.appex/canari_NSE"
+        printf '\x00[CanariNSE] [BENCH] wake fetch refused by the bench flag\x00' >> "$work/$name/canari.app/PlugIns/canari_NSE.appex/canari_NSE"
+        ;;
       *) printf '\x00%s\x00' "$marker" >> "$work/$name/canari.app/canari" ;;
     esac
   done
