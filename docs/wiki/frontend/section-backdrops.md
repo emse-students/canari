@@ -1,15 +1,15 @@
 # Decorated section backdrops (owner, 2026-12-17/18)
 
 One layer (absolutely positioned to fill the shell, first in it) behind the whole app: soft colour blobs and five small outline patterns, tinted per
-section, with the cards of the six reading pages slightly translucent over it. The owner's decisions
-are in [the decision page](../decisions/2026-12-18/section-backdrops.md); this page
+section, with the cards of the pages one reads slightly translucent over it. The owner's decisions
+are in [2026-12-18](../decisions/2026-12-18/section-backdrops.md) and [2026-12-19, every page](../decisions/2026-12-19/backdrops-on-every-page.md); this page
 is the mechanism and the measurements.
 
 ## Where things are
 
 | What | File |
 | --- | --- |
-| Pathname to section, and which sections are "reading" | `frontend/src/lib/backdrop/backdropSection.ts` |
+| Pathname to tint, and whether the page is "reading" (the ONE route table, and the plain list) | `frontend/src/lib/backdrop/backdropSection.ts` |
 | Setting AND reduce-motion / reduce-transparency to "drawn or not", the 200 ms fade | `backdropPolicy.ts`, wired by `backdropStore.svelte.ts` |
 | The five patterns of each section, their places | `backdropMotifs.ts` |
 | The layer (nodes only) | `components/layout/SectionBackdrop.svelte`, first child of `.app-shell` in `routes/+layout.svelte` |
@@ -17,21 +17,39 @@ is the mechanism and the measurements.
 | The switch | Settings > Preferences "Fonds decores", `settings.sectionBackdropsEnabled`, key `canari_section_backdrops_enabled`, ON when unset |
 
 Nine sections: Feed `/posts`, Agenda `/calendar`, Discussions `/chat`, Communities `/communities`,
-Mail `/mail`, Games `/games`, CanaQuiz `/canaquiz`, Settings `/settings`, Shop `/shop`. Any other
-page (login, legal, camera, the menu) has no backdrop.
+Mail `/mail`, Games `/games`, CanaQuiz `/canaquiz`, Settings `/settings`, Shop `/shop`, **plus one `neutral` tint** for the pages with no parent section.
+**Every signed-in page has a backdrop** (2026-12-19): `BACKDROP_ROUTES` in `backdropSection.ts` maps each route prefix to a tint and to "reading" or not, `PLAIN_PREFIXES`
+lists the bare ones (login, auth, legal, camera, `/f`, `/q`, `/vss`, `/dev`, the SSR shell, `.well-known`), and a test fails on a route directory in neither.
+
+| Route | Tint | Cards |
+| --- | --- | --- |
+| `/posts`, `/post`, `/lives` | Feed | translucent |
+| `/live-reports` | Feed | opaque |
+| `/calendar`, `/events`, `/timetable` | Agenda | translucent |
+| `/chat`, `/g` (group invite) | Discussions | opaque |
+| `/communities`, `/c` (invite) | Communities | opaque |
+| `/associations`, `/institutions` | Communities | translucent |
+| `/mail` | Mail | opaque |
+| `/games`, `/canaquiz`, `/settings`, `/shop`, `/account` | their own | translucent |
+| `/notifications`, `/dashboard`, `/profile`, `/search`, `/help`, `/directory`, `/documents`, `/lists` | neutral | translucent |
+| `/forms`, `/bookings`, `/admin` | neutral | opaque |
+| `/profile/me/...` (own editors), and any path with a `new`, `edit`, `create`, `launch`, `manage`, `export` or `members` segment | its tint | opaque |
+| `/login`, `/auth`, `/legal`, `/camera`, `/f`, `/q`, `/vss`, `/dev`, `/app-shell`, `/`, `.well-known` | none | - |
+
+The neutral patterns are a bell, a person, a magnifier, a compass and a book.
 
 ## How it is drawn
 
 - **Blobs**: three radial gradients (two on a phone, along the top) on one `div`, painted once.
   **Patterns**: five inline outline `svg`s per section, positioned by custom properties; on a
   desktop width they sit in a gutter measured from the right of the 6 rem rail, on a phone only the
-  first three are drawn, at the top. No animation, no filter, no `backdrop-filter`, no image
+  first three are drawn, below the title band. No animation, no filter, no `backdrop-filter`, no image
   download (about 1.5 KB of path data per section, in the bundle).
 - **The layer is positioned at `z-index: 0`, first in the shell, and the shell is NOT an isolated
   stacking context**: `isolation` would have turned the shell into one z-level and put every shell
   banner under any portalled sheet. The content column is `z-10`, the rail and banners have their
   own rungs, so the layer is under all of them.
-- **Patterns keep out of the header band (alpha 3 reading, 2026-12-18)**: no desktop slot is above `DESKTOP_MIN_Y` (30 % of the layer), because a pattern behind a page title or subtitle on bare ground reads as drawn over it (`backdropTokens.test.ts`). A banner tinted with a translucent colour (the Agenda's moderation banner) shows the pattern through it, so such a banner mixes its tint into `--cn-surface-solid` instead.
+- **Patterns keep out of the header band (alpha 3 reading, 2026-12-18)**: no desktop slot is above `DESKTOP_MIN_Y` (30 % of the layer), because a pattern behind a page title or subtitle on bare ground reads as drawn over it (`backdropTokens.test.ts`). **The phone slots obey the same rule since 2026-12-19** (`PHONE_MIN_Y`, 25 %): at 4 to 17 % an Agenda pin sat behind "Agenda des associations" on the Mi 9T (1.11.2-alpha.4 reading). A banner tinted with a translucent colour (the Agenda's moderation banner) shows the pattern through it, so such a banner mixes its tint into `--cn-surface-solid` instead.
 - **Navigation and sticky chrome stay opaque** (review, 2026-12-18): `header`, `nav`, `.sticky`, `.fixed` and `.app-nav-rail` take the solid surface back, as do dialogs, menus, listboxes and fields, because with no blur scrolled text would ghost through a bar. The Minesweeper replay page and every place that paints TEXT with the surface colour use `--cn-surface-solid` too.
 - **Translucency** is one rule on `.app-shell[data-backdrop-surfaces='translucent']`: it overrides
   `--cn-surface` and `--cn-surface-card` (so the ~500 `bg-cn-surface` and `bg-(--cn-surface)` sites
@@ -58,7 +76,7 @@ even at full strength under two overlapping blobs; the strength is then free (10
 Compared with the trial that is a colour shift of about 16 to 36 RGB units at the blob's peak instead
 of 7 to 15. The patterns keep the saturated hue (55 % light, 26 % dark).
 
-Worst ratio over the nine sections, per case (model: two blob peaks overlapping, a pattern stroke on
+Worst ratio over the ten tints, per case (model: two blob peaks overlapping, a pattern stroke on
 top, the card over that; the dark blobs are 15 %; tokens read by selector from `app.css`):
 
 | Case | Light | Dark |
