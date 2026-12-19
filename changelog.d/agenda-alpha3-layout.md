@@ -1,3 +1,0 @@
-### Fixed - the Agenda's phone header stays on one line, "+ ajouter" no longer covers an event, backdrop patterns keep off the text
-
-The month title and its arrows sit on one line on a phone (the space filter goes below), the "+ ajouter" pill moves to the day-number row, the moderation banner is opaque over the backdrop, desktop patterns stay below the page header, and the phone month is a little shorter so the day list starts above the tab bar ([backdrops](docs/wiki/frontend/section-backdrops.md)). The dev-only console CSP error is Cloudflare's bot-detection script, not ours ([edge](docs/wiki/infrastructure/cloudflare-edge.md#settings-that-are-deliberate)).
