@@ -5,7 +5,9 @@ Second half of [vss-dossiers](vss-dossiers.md), split to stay under the page bud
 ## The anonymous path
 
 - Routes under `/api/public/vss/`, on `canari.emse.fr` only, the page included: the legacy names pass through a third-party
-  edge that would read the access token. No cookie, token, account header or app identifier; a separate
+  edge that would read the access token. `VssEnabledGuard` answers a 404 on any host but `FRONTEND_URL`'s, and
+  the legacy name sends every page navigation to the canonical one. The shared host's reverse proxy still writes
+  its access line for these routes ([backlog](../backlog.d/vss-reporting-scheme.md)). No cookie, token, account header or app identifier; a separate
   HTTP client on phones, so no connection is shared with the signed-in traffic. No access log and no
   client address forwarded by our nginx.
 - **The pages leave no trace either.** nginx answers `/vss` with the prerendered shell, asking frontend-ssr

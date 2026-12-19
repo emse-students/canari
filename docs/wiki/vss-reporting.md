@@ -1,7 +1,8 @@
 # VSS reporting - the HVSSD scheme hosted in Canari (design, 2026-12-15)
 
 **Status: designed with the owner on 2026-12-15; slices 1 (core and server), 2 (the
-depositor's pages) and 3a (the referents' space) built, closed behind `VSS_ENABLED`. How it is sealed:
+depositor's pages), 3a and 3b (the referents' space) built; `VSS_ENABLED` is ON in production from 1.12.1,
+with no scheme ([decision](decisions/2026-12-19/vss-switched-on-in-production-without-a-scheme.md)). How it is sealed:
 [vss-dossiers](protocols/vss-dossiers.md) (2026-12-17), which replaced "one MLS group per dossier".** Entry
 [vss-reporting-scheme](backlog.d/vss-reporting-scheme.md); decisions
 [2026-12-15](decisions/2026-12-15/the-vss-reporting-scheme-framing.md); 2026-12-19, the depositor's
@@ -183,9 +184,10 @@ there. Without an account: the depositor comes back with the code.
 - Once open: one entry in the main menu only.
 - The demonstration runs in production, unadvertised: reachable by direct URL only, a
   "demonstration, do not deposit a real testimony" banner, and fictional test accounts as referents.
-- Behind a deploy switch OFF by default on both estates (modelled on `CANAQUIZ_ENABLED`: an
-  env-manifest row and compose, every route 404 when off) named `VSS_ENABLED`; production is a flip of that switch after
-  its readings pass on dev.
+- Behind a deploy switch (modelled on `CANAQUIZ_ENABLED`: an env-manifest row and compose, every route
+  404 when off) named `VSS_ENABLED`, ON on both estates since 1.12.1, with no scheme in production until
+  an administrator creates one ([decision](decisions/2026-12-19/vss-switched-on-in-production-without-a-scheme.md)).
+  The same guard (`VssEnabledGuard`) answers a 404 on any name but `FRONTEND_URL`'s host.
 - MLS and crypto slices get the deep review before they are marked ready.
 
 ## The depositor's pages
