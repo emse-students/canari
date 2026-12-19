@@ -110,6 +110,7 @@ export function viewAsReasonsFor(
   anonymous: boolean | null | undefined,
   reasons: string[]
 ): string[] {
-  if (anonymous !== true) return reasons;
+  // `posts.anonymous` is NOT NULL; anything but a plain false is still treated as unknown (fail closed).
+  if (anonymous === false) return reasons;
   return reasons.length > 0 ? ['anonymous'] : [];
 }

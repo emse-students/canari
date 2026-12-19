@@ -484,6 +484,34 @@ for (const [opening, what] of QUIET_LOCATIONS) {
   }
 }
 
+// THE view-as LOCATION IS A COPY OF /api/posts, AND A COPY CAN DRIFT OPEN: dropping its
+// `proxy_set_header X-Global-Admin` line would forward the client's own header, trusted by the
+// service. Its body must equal the /api/posts body once its `error_log` line is removed.
+{
+  const bodyOf = (opening) => {
+    const at = lines.indexOf(opening);
+    if (at === -1) {
+      fail(`no \`${opening}\` was found - the copy check below would see nothing`);
+      return [];
+    }
+    const end = lines.findIndex((l, j) => j > at && l === '}');
+    return lines.slice(at + 1, end);
+  };
+  const copy = bodyOf('location ~* ^/api/posts/admin/view-as(?:/|$) {').filter(
+    (l) => !l.startsWith('error_log ')
+  );
+  const original = bodyOf('location /api/posts {');
+  if (original.length === 0 || JSON.stringify(copy) !== JSON.stringify(original)) {
+    fail(
+      'the view-as location differs from /api/posts beyond its error_log line: a dropped ' +
+        'X-Global-Admin or auth line would fail open'
+    );
+  }
+  if (!copy.includes('proxy_set_header X-Global-Admin $global_admin;')) {
+    fail('the view-as location does not overwrite X-Global-Admin');
+  }
+}
+
 // THE REPORTING SCHEME (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"): no line anywhere,
 // access or error, says that somebody opened it, filed through it or reads it.
 for (const opening of [
