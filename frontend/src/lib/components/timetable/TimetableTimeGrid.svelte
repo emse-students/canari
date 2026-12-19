@@ -67,7 +67,13 @@
   }
 
   /** What a block shows for its height: the title over the lines it has, then the time and teacher. */
-  const typeScale = readTypeScale();
+  let typeScale = $state(readTypeScale());
+  // `--type-scale` is published on the root's inline style (Dynamic Type, the text-size setting): follow it.
+  $effect(() => {
+    const observer = new MutationObserver(() => (typeScale = readTypeScale()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+    return () => observer.disconnect();
+  });
   function layoutOf(p: PlacedEvent) {
     return blockLayout(blockHeight(p), Boolean(p.event.teacher), typeScale);
   }
@@ -210,7 +216,11 @@
     background: color-mix(in srgb, var(--subject, var(--ev)) 18%, var(--color-cn-surface));
     border-left: 0.25rem solid var(--ev);
   }
+  /* HOVER IS AN OUTLINE, NOT A DARKER TINT: at 28 % the muted text on a light subject colour fell to
+     about 4.0:1; the tint stays at 18 % (>= 4.5:1 on every slot, both themes) and the edge says "this
+     one". */
   :global(.tt-block:hover) {
-    background: color-mix(in srgb, var(--subject, var(--ev)) 28%, var(--color-cn-surface));
+    box-shadow: inset 0 0 0 0.125rem
+      color-mix(in srgb, var(--subject, var(--ev)) 70%, var(--color-text-main));
   }
 </style>

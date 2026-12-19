@@ -43,7 +43,7 @@ function normalise(text: string): string {
  * A title that is only a kind keeps itself as its key, so nothing maps to the empty string.
  */
 export function subjectKey(title: string): string {
-  const head = title.split(/\s[-–—]\s/u)[0] ?? title;
+  const head = title.split(/\s\p{Pd}\s/u)[0] ?? title;
   let key = normalise(head);
   for (let stripped = true; stripped;) {
     stripped = false;

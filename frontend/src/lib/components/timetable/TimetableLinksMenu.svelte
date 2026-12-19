@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
-   * "MES LIENS", an icon beside the settings gear in the page's title row: show or hide each link, remembered on the account (so on every device). Hiding is a
-   * display choice: the link is still read, its lessons are only not drawn.
+   * "MES LIENS", an icon beside the settings gear in the page's title row: show or hide each link,
+   * remembered on the account (so on every device). Hiding is a display choice: the link is still
+   * read, its lessons are only not drawn.
    */
   import { Layers } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';

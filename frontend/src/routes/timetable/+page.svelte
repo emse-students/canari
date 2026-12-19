@@ -192,7 +192,12 @@
     const el = pinnedEl;
     pinned = null;
     pinnedEl = null;
-    if (refocus && el?.isConnected) el.focus();
+    if (refocus && el?.isConnected) {
+      el.focus();
+      // Focus alone is a hover (the lesson's onfocus): the tooltip must not replace the closed card.
+      hovered = null;
+      hoverEl = null;
+    }
   }
 
   function hover(event: CalEvent | null, el: HTMLElement | null): void {
@@ -222,6 +227,14 @@
   });
   $effect(() => {
     if (desktop) selected = null;
+  });
+  // A pinned lesson that left the grid (its link hidden in "Mes liens", a fresh read without it) has
+  // no lesson to sit beside any more.
+  $effect(() => {
+    const shown = events;
+    untrack(() => {
+      if (pinned && !shown.some((e) => e.key === pinned!.key)) unpin('lesson left the grid');
+    });
   });
 
   const readTime = $derived(

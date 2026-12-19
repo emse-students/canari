@@ -317,6 +317,46 @@ describe('a click on a lesson', () => {
     expect(document.activeElement).toBe(first);
   });
 
+  it('desktop: after Escape no tooltip replaces the closed card, though the lesson has the focus', async () => {
+    viewport(true);
+    twoLessons();
+    const root = await render();
+    lessons(root)[0].click();
+    await settle();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await settle();
+    expect(document.activeElement).toBe(lessons(root)[0]);
+    expect(document.querySelector('[data-timetable-hover-card]')).toBeNull();
+  });
+
+  it('desktop: the focus follows the card when the pin moves to another lesson', async () => {
+    viewport(true);
+    twoLessons();
+    const root = await render();
+    const [first, second] = lessons(root);
+    first.click();
+    await settle();
+    second.click();
+    await settle();
+    expect(document.activeElement).toBe(card());
+    expect(card()!.getAttribute('aria-label')).toBe('Physique');
+  });
+
+  it('desktop: the card goes when its lesson leaves the grid (link hidden in "Mes liens")', async () => {
+    viewport(true);
+    twoLessons();
+    api.updateTimetableLink.mockResolvedValue({ enabled: true, links: [link('a', true)] });
+    const root = await render();
+    lessons(root)[0].click();
+    await settle();
+    expect(card()).not.toBeNull();
+    root.querySelector<HTMLElement>('[data-my-links]')!.click();
+    await settle();
+    document.querySelector<HTMLInputElement>('[data-link-toggle="a"]')!.click();
+    await settle();
+    expect(card()).toBeNull();
+  });
+
   it('desktop: a click on another lesson moves the pin, and hovering does not steal it', async () => {
     viewport(true);
     twoLessons();

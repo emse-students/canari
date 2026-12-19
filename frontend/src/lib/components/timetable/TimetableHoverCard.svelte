@@ -28,8 +28,10 @@
 
   let card = $state<HTMLElement | null>(null);
 
-  // A pinned card is where the keyboard goes next: Escape (handled by the page) hands it back.
+  // A pinned card is where the keyboard goes next: Escape (handled by the page) hands it back. It
+  // re-runs when the pin MOVES to another lesson (the event changes), so focus follows the card.
   $effect(() => {
+    void event;
     if (pinned && card) {
       Log.d('timetable', 'pinned card focused');
       card.focus({ preventScroll: true });
@@ -40,7 +42,16 @@
   const CARD_WIDTH = 288;
   const GAP = 8;
 
+  /**
+   * Bumped by a scroll (any scroller) or a resize while a card shows: the placement reads the lesson's
+   * rectangle, which no state change announces. FOLLOWING (rather than closing) is the one rule, so a
+   * pinned card scrolled with its page never floats away from its lesson, and a hover card the pointer
+   * has not yet left does the same.
+   */
+  let layoutTick = $state(0);
+
   const place = $derived.by(() => {
+    void layoutTick;
     if (!event || !anchor) return null;
     const r = anchor.getBoundingClientRect();
     const fitsRight = r.right + GAP + CARD_WIDTH <= window.innerWidth;
@@ -49,6 +60,9 @@
     return { left, top };
   });
 </script>
+
+<!-- Capture: a scroll does not bubble, and the grid is not the only scroller above a lesson. -->
+<svelte:window onscrollcapture={() => layoutTick++} onresize={() => layoutTick++} />
 
 {#if event && place}
   <!-- A pinned card is a focus target of its own (a non-modal dialog the page hands back on Escape). -->

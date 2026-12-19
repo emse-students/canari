@@ -192,6 +192,23 @@ describe('a lesson block', () => {
     expect(root.querySelector('[data-block-teacher]')!.textContent).toContain('Anne Dupont');
   });
 
+  it('follows a change of the reader type scale', async () => {
+    document.documentElement.style.setProperty('--type-scale', '1');
+    const root = render(TimetableTimeGrid, {
+      days: week,
+      events: [lesson(long, 8, 10, { room: 'F-204', teacher: 'Anne Dupont' })],
+      now: NOW,
+      onOpen: () => {},
+    });
+    const lines = () => root.querySelector<HTMLElement>('[data-block-title]')!.dataset.titleLines;
+    expect(lines()).toBe('4');
+    document.documentElement.style.setProperty('--type-scale', '1.5');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
+    document.documentElement.style.removeProperty('--type-scale');
+    expect(lines()).toBe('2');
+  });
+
   it('a short block keeps one title line and drops the rest', () => {
     const root = render(TimetableTimeGrid, {
       days: week,
@@ -292,6 +309,18 @@ describe('the hover card', () => {
     expect(hoverCard.className).not.toContain('pointer-events-none');
     expect(document.activeElement).toBe(hoverCard);
     expect(hoverCard.textContent).toContain('Chapitre 4');
+  });
+
+  it('follows the lesson when the page scrolls, and when it moves to another lesson', async () => {
+    const glass = mountInGlass({ event: full });
+    const hoverCard = () => document.querySelector<HTMLElement>('[data-timetable-hover-card]')!;
+    const anchor = glass.querySelector('button')!;
+    expect(hoverCard().style.top).toBe('50px');
+    anchor.getBoundingClientRect = () =>
+      ({ left: 100, right: 200, top: 20, bottom: 50 }) as DOMRect;
+    window.dispatchEvent(new Event('scroll'));
+    await tick();
+    expect(hoverCard().style.top).toBe('20px');
   });
 
   it('never carries the "ton lien" sentence', () => {
