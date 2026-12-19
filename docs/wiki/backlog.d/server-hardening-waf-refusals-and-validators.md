@@ -1,6 +1,6 @@
 ## P2 - Server hardening: WAF body leaves, typed refusals, id validators and standing readers
 
-target: 1.11.2
+target: 1.11.3
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 

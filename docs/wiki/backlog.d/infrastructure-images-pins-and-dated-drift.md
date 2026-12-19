@@ -1,6 +1,6 @@
 ## Infrastructure: image pins, root images, advisories and dated shims
 
-target: 1.11.2
+target: 1.11.3
 
 ### The server images keep themselves up to date: pinned digests, Dependabot, a server-only release and a weekly scan
 

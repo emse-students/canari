@@ -131,6 +131,8 @@ describe('a guest file question', () => {
     expect(document.body.textContent).toContain(m.form_guest_file_wait_upload());
     finish({ fileId: 'file-2', claim: 'd'.repeat(32), fileName: 'cv.pdf', sizeBytes: 1 });
     await settle();
+    // Derived from the live upload set: once nothing is in flight the sentence is gone, no resend needed.
+    expect(document.body.textContent).not.toContain(m.form_guest_file_wait_upload());
   });
 
   it('words a form quota refusal in the guest language, not as a generic failure', async () => {
