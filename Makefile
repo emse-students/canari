@@ -395,6 +395,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/cargo-lock-refresh.test.sh
 	@bash .github/scripts/tests/vendored-upstream-report.test.sh
 	@bash .github/scripts/tests/arm-auto-merge-app.test.sh
+	@bun .github/scripts/tests/app-token-environment.test.mjs
 	@bash .github/scripts/tests/github-alerts-report.test.sh
 	@bash .github/scripts/tests/sibling-arming-bypass.test.sh
 	@bash .github/scripts/tests/bump-version.test.sh

@@ -50,25 +50,41 @@ open any pull request). A maintainer author is exempt only when the head's marke
 request down the contributor path (label AND another maintainer's approval, or the maintainer taking it out of
 draft and back, which vouches again).
 
-**Why a check run made by the App survives what a label, a comment or a status does not**: a check run cannot be
-deleted or edited by a user, and only check runs whose `app.slug` is the App's (read from the minted token,
-`app-slug`, not written in the file) are read. A first version trusted a commit status created by the Actions
-bot and was closed (review of #5041): a write-role user's own branch workflow holds the same `GITHUB_TOKEN` and
-can post as that bot, but cannot produce the App's slug without its private key. The App has `checks: write`
-(measured with `GET /apps/<slug>`) and no `statuses` permission, which is why the marker is a check run. The
-token is minted from a secret in a run of the BASE branch's workflow file, asks for `checks: write` only, and is
-used for the marker alone. The absence of a proof is the safe state, so deleting something proves nothing for the
-attacker. Chain breaks fail closed: two pushes in the seconds one run takes can leave the middle
-head unmarked (GitHub keeps only the newest pending run), after which the pull request is not exempt until a
+**Why a check run made by the App**: a check run cannot be deleted or edited by a user, and only check runs
+whose `app.slug` is the App's (read from the minted token, `app-slug`, not written in the file) are read. The App
+has `checks: write` (measured with `GET /apps/<slug>`) and no `statuses` permission, which is why the marker is
+a check run. The token asks for `checks: write` only and is used for the marker alone. The absence of a proof is
+the safe state. Chain breaks fail closed: two pushes in the seconds one run takes can leave the middle head
+unmarked (GitHub keeps only the newest pending run), after which the pull request is not exempt until a
 maintainer vouches again. A pull request that existed before this rule has no marker and needs one vouch.
 
-**Limit closed**: the hole "a write-role user's own workflow posts the marker as the Actions bot" is shut by
-trusting the App alone. What stays stated: a maintainer's `ready_for_review` vouches for the head as it stands
-(including pushes made during draft, whose runs are skipped); two pushes within the seconds one run takes can
-leave the middle head unmarked (GitHub keeps only the newest pending run), after which the pull request is not
-exempt until a maintainer vouches again; an existing pull request has no marker and needs one vouch after this
+**What stays stated**: a maintainer's `ready_for_review` vouches for the head as it stands (including pushes made
+during draft, whose runs are skipped); an existing pull request has no marker and needs one vouch after this
 merges. A verified signature on every commit of an exempt pull request is NOT required: it would force every
 maintainer and agent to sign, and is the owner's policy call.
+
+**Availability coupling**: the marker is written and read with an App token, so a failed mint of that token
+(the App uninstalled, its key expired) blocks `Maintainer approval` on EVERY pull request, Dependabot's included.
+Fail closed is kept on purpose: an unreadable lineage never becomes an exemption.
+
+**The App key lives in one environment (hardening)**: the two secrets `AUTOMERGE_APP_CLIENT_ID` and
+`AUTOMERGE_APP_PRIVATE_KEY` are held by the `automerge-app` environment, whose deployment policy admits only
+`main`, the `release/*` branches and the `v*` tags. Every job that mints the token (`arm`; `bump`, `land`,
+`notes`; `arming-bypass`, `cargo-lock-refresh`) declares `environment: automerge-app`, and
+`app-token-environment.test.mjs` fails when a job that uses `create-github-app-token` does not. Triggers: the
+`pull_request_target` and `schedule` events run on `main`, a `release` event on its tag, a `workflow_dispatch`
+on the branch chosen (so only from `main` or a release branch). A job with an environment records a
+deployment per run; that is the accepted cost of the policy being enforced by GitHub itself.
+
+Owner steps (a repository setting, done by hand, in this order):
+
+1. Settings, Environments: create `automerge-app`.
+2. Deployment branches and tags: "Selected branches and tags"; add branch `main`, branch `release/*`, tag `v*`.
+3. Add the two secrets above to that environment (same values).
+4. Delete the two repository-level copies.
+5. Check: a manual run of `scheduled.yml` from any other branch is refused at the environment.
+
+Until step 3 is done the jobs above find no secret: do steps 1 to 4 BEFORE merging this pull request.
 
 **The same flaw in the contributor path, fixed in the same way**: the rule "an approver who pushed to the branch
 does not count" read the commits' logins too, so a maintainer could push under another name and approve their

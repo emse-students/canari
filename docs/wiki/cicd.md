@@ -4122,13 +4122,13 @@ A colleague with write access whose AI-written visual change was merged before a
 for it. A pull request by an admin or maintain-role author, and Dependabot's, are automatic: no label, no
 approval (the author's own role is the approval, and `Maintainer approval` is posted green). **The
 exemption follows who PUSHED, never what the commits claim** (commit logins come from forgeable e-mails):
-the `approval` step records, per head, a `Branch lineage` CHECK RUN made with the App's token (`v1;m=<1|0>;p=<pushers>`; the Actions bot's own token is never trusted for it) from the
+the `approval` step records, per head, a `Branch lineage` CHECK RUN made with the App's token (`v1;m=<1|0>;p=<pushers>`; only the App's own check runs are read) from the
 `synchronize` event's sender; `m` stays 1 only while every push was a maintainer's, and a maintainer's
 `opened` / `reopened` / `ready_for_review` vouches for the head. A maintainer author is exempt only on a head
 whose marker, made by the App, says `m=1`; otherwise the PR is disarmed and takes the contributor path.
 The same markers feed the "an approver who pushed does not count" rule. More than 250 commits, or a role or a
 status that cannot be read, fail closed (`::error::`). The step judges this once and hands `exempt`,
-`lineage_lost` and its head to the arming step. Reasoning and limits:
+`lineage_lost` and its head to the arming step. The App key lives only in the `automerge-app` environment (main, `release/*`, tags `v*`); every job that mints the token declares it, asserted by `app-token-environment.test.mjs`. Reasoning and limits:
 [decisions](decisions/2026-12-19/admins-arm-their-own-pull-requests.md).
 **No account name is written in the workflow** (owner, 2026-12-19, "Je n'aime pas le fait de hardcoder des trucs").
 

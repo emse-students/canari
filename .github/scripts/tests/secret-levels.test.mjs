@@ -41,7 +41,7 @@ const bad = (m) => {
   failures += 1;
 };
 
-const LEVELS = new Set(['repo', 'production', 'development', 'production, development']);
+const LEVELS = new Set(['repo', 'production', 'development', 'production, development', 'automerge-app']);
 
 /** The table of section 3: `| \`NAME\` | level | read by |`, between its two markers. */
 function readTable() {
@@ -100,6 +100,7 @@ function readJobs() {
     const envs = new Set();
     if (/\bproduction\b/.test(j.envText)) envs.add('production');
     if (/\bdevelopment\b/.test(j.envText)) envs.add('development');
+    if (/\bautomerge-app\b/.test(j.envText)) envs.add('automerge-app');
     j.envs = envs;
   }
   return jobs;

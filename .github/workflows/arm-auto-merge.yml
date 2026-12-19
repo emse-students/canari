@@ -151,6 +151,8 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     # canari-only:begin
+    # The App key lives only in this environment, restricted to main, tags and release branches.
+    environment: automerge-app
     # The `approval` step posts a commit status with the workflow's own token (the App is not asked
     # for a permission it may not have); everything else below uses the App token.
     permissions:
@@ -176,13 +178,12 @@ jobs:
       # NO CHECKOUT, as everywhere in this file: the step reads the API and runs nothing of the pull
       # request. (A maintainer merges a fork's pull request by hand.) No review event runs this file:
       # nothing re-judges the verdict when an approval is withdrawn except a label event or a push.
-      # THE LINEAGE MARKER IS WRITTEN AND READ WITH THE APP'S TOKEN, NEVER THE JOB'S (review of #5041). The
-      # job's `GITHUB_TOKEN` is the Actions bot, which a write-role user can also be: a workflow of their own
-      # branch holds the same token and could post the same marker. A check run created with the App's
-      # installation token carries the App's own `app.slug`, which only a holder of the App's private key
-      # can produce. The App has `checks: write` (measured with `GET /apps/<slug>`); it has NO `statuses`
-      # permission, which is why the marker is a check run and not a commit status. Same `if:` as the
-      # approval step, and the token asks for `checks: write` only.
+      # THE LINEAGE MARKER IS WRITTEN AND READ WITH THE APP'S TOKEN, NEVER THE JOB'S. A check run
+      # created with the App's installation token carries the App's own `app.slug`, and only check runs
+      # of that slug are read. The App has `checks: write` (measured with `GET /apps/<slug>`); it has
+      # NO `statuses` permission, which is why the marker is a check run and not a commit status. The
+      # App's key lives only in the `automerge-app` environment, restricted to main, tags and release
+      # branches. Same `if:` as the approval step, and the token asks for `checks: write` only.
       - name: Mint the identity that records who pushed
         id: lineage-token
         if: (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
@@ -258,8 +259,8 @@ jobs:
           # stands (their gesture, as when they open any pull request). A check run can be neither
           # deleted nor edited by a user, so a write-role user cannot clear a m=0: the absence of proof is
           # the fail-safe state and only a maintainer's vouch restores it. Check runs from any app but this
-          # App (the Actions bot included) are not read, and the App's token is never in a pull request's
-          # reach: it is minted from a secret, in a run of the BASE branch's workflow file.
+          # App (the Actions bot included) are not read. The App's key lives only in the `automerge-app`
+          # environment, restricted to main, tags and release branches.
           is_hex40() { [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]]; }
           role_is_maintainer() { # <login>: an unreadable role is NOT a maintainer
             local r
@@ -275,7 +276,7 @@ jobs:
               echo "::error::#$PR: the App's token is missing - no lineage marker can be read or written (fail closed)."
               return 0
             fi
-            if ! d="$(GH_TOKEN="$LINEAGE_TOKEN" gh api "repos/$REPO/commits/$1/check-runs?check_name=Branch%20lineage&per_page=100" --jq '[.check_runs[] | select(.name == "Branch lineage" and .app.slug == $ENV.LINEAGE_APP)] | sort_by(.id) | last | .output.summary // empty')"; then
+            if ! d="$(GH_TOKEN="$LINEAGE_TOKEN" gh api --paginate "repos/$REPO/commits/$1/check-runs?check_name=Branch%20lineage&per_page=100" --jq '.check_runs[] | select(.name == "Branch lineage" and .app.slug == $ENV.LINEAGE_APP) | "\(.id) \(.output.summary // "")"' | sort -n | tail -n 1 | cut -d' ' -f2-)"; then
               echo "::error::#$PR: the lineage marker of ${1:0:7} could not be read - treated as absent (fail closed)."
               return 0
             fi

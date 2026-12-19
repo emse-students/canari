@@ -49,6 +49,7 @@ cat >"$work/bin/gh" <<'SH'
 echo "$*" >>"$FAKE_GH_LOG"
 [ "${FAKE_API_FAIL:-}" = 1 ] && [ "$1" = api ] && { echo "HTTP 500" >&2; exit 1; }
 jqexpr=''
+[ "${2:-}" = --paginate ] && set -- "$1" "${@:3}"
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" = --jq ] && jqexpr="${args[$((i + 1))]}"; done
 serve() { if [ -n "$jqexpr" ]; then jq -r "$jqexpr" "$1"; else cat "$1"; fi; }
@@ -346,7 +347,7 @@ CASE_SETUP='vouched "$MAINT"' CASE_FORK=true flips "fork-not-exempt" 's/if \[ "\
 CASE_SETUP='vouched "$MAINT"' flips "exempt-author" 's/elif role_is_maintainer "\$AUTHOR"; then/elif false; then/' pending "$MAINT" "$MAINT=admin"
 CASE_SETUP='marker "$HEAD" "v1;m=0;p=someone"' flips "lineage-flag" 's/\[ "\$M_FLAG" = 1 \]; then$/true; then/' success someone "someone=admin"
 CASE_SETUP='marker "$HEAD" "v1;m=1;p=someone" github-actions' flips "app-made-marker" 's/ and \.app\.slug == \$ENV\.LINEAGE_APP//' success someone "someone=admin"
-CASE_SETUP='marker "$HEAD" "v1;m=1;p=someone"' flips "app-token-read" 's/GH_TOKEN="\$LINEAGE_TOKEN" gh api "repos\/\$REPO\/commits/gh api "repos\/$REPO\/commits/' pending someone "someone=admin"
+CASE_SETUP='marker "$HEAD" "v1;m=1;p=someone"' flips "app-token-read" 's/GH_TOKEN="\$LINEAGE_TOKEN" gh api --paginate "repos\/\$REPO\/commits/gh api --paginate "repos\/$REPO\/commits/' pending someone "someone=admin"
 CASE_ACTION=opened CASE_SENDER=someone flips "app-token-write" 's/GH_TOKEN="\$LINEAGE_TOKEN" gh api "repos\/\$REPO\/check-runs"/gh api "repos\/$REPO\/check-runs"/' pending someone "someone=admin"
 CASE_ACTION=synchronize CASE_SENDER=zed CASE_BEFORE="$OLD" CASE_SETUP='marker "$OLD" "v1;m=1;p=someone"; marker "$HEAD" "v1;m=1;p=someone"' flips "sender-is-maintainer" 's/if \[ "\$M_FLAG" = 1 \] && \[ "\$sender_m" = 1 \]; then m=1; fi/if [ "$M_FLAG" = 1 ]; then m=1; fi/' success someone "someone=admin zed=write"
 CASE_ACTION=ready_for_review CASE_SENDER=zed flips "vouch-needs-a-maintainer" 's/^( *)m=\$sender_m$/\1m=1/' success someone "someone=admin zed=write"
