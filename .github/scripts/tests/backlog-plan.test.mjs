@@ -26,7 +26,7 @@
  * Usage: bun .github/scripts/tests/backlog-plan.test.mjs [repo root]
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { collect, owedAgainst, PAGE, READING_CEILING, READING_TITLE, render, TIERS } from '../../../tools/backlog-plan/plan.mjs';
@@ -106,6 +106,18 @@ const owedReadings = entries.filter((e) => e.reading);
 if (owedReadings.length > READING_CEILING) {
   no(`${owedReadings.length} readings, the ceiling is ${READING_CEILING}`, ['Take readings (delete the entry) rather than file more; raising READING_CEILING in plan.mjs is a visible, reviewed act.']);
 } else ok(`${owedReadings.length} readings, within the ceiling of ${READING_CEILING}`);
+
+// WP-W5 (2026-12-19): production already runs push_mode = wake and the server tests no platform, so the
+// first stable carrying PUSH_WAKE_DECLARED.ios >= 2 turns the wake on for every iPhone. Gate 9 keys on
+// the reading entry's target: while that entry stands and iOS declares 2, it is a reading on the earliest tier.
+console.log('\nthe iOS wake reading cannot slip past the stable that carries ios: 2');
+const iosDeclared = /ios:\s*([0-2])/.exec(readFileSync(join(ROOT, 'frontend', 'src', 'lib', 'features.ts'), 'utf8'));
+const iosEntry = entries.find((e) => e.file === 'reading-owed-ios-envelope-wakes-iphone-sitting.md');
+if (!iosDeclared) no('features.ts declares no iOS wake version', []);
+else if (Number(iosDeclared[1]) >= 2 && iosEntry) {
+  if (iosEntry.reading && iosEntry.target === TIERS[0]) ok(`ios: 2 is declared and its reading targets the earliest tier, ${TIERS[0]}`);
+  else no('ios: 2 is declared but its reading entry is not a reading on the earliest tier', [`reading=${iosEntry.reading} target=${iosEntry.target}`]);
+} else ok('the iOS wake reading is taken, or iOS declares less than 2');
 // Mutation checks on synthetic fixtures: each guard must fire when its input is wrong.
 const bare = mkdtempSync(join(tmpdir(), 'backlog-triage-'));
 try {

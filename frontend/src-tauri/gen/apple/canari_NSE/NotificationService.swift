@@ -1153,9 +1153,14 @@ class NotificationService: UNNotificationServiceExtension {
 
   /// What one wake fetch became - the twin of Android's `WakeAnswer.Outcome`.
   private enum WakeFetch {
-    /// The data map the full push would have carried.
+    /// The data map the full push would have carried (a `queuedMessageId` wake).
     case frame([String: String])
-    /// The queued row was drained or acknowledged since the push left.
+    /// An ENVELOPE wake's answer (WP-W5): the data map the full `sendPushToUser` push carried beside
+    /// `aps`, and the `presentation` the full push's `aps` decided (title, body, thread, sound,
+    /// interruption level); the second map is empty when the answer carried none.
+    case push([String: String], [String: String])
+    /// The queued row was drained or acknowledged since the push left, or the envelope was swept by
+    /// the app opening (its registration), or is not this device's.
     case gone
     /// No frame; the stage that failed, as a LETTER-ONLY token (`wakeStatusToken` for an HTTP
     /// status): it becomes the run's cause `wake-<stage>`, and `[NSE_OUTCOME]` keeps only causes
@@ -1186,29 +1191,34 @@ class NotificationService: UNNotificationServiceExtension {
   /// A FAILED FETCH IS NEVER LEFT AS THE GENERIC TEXT: the body says the message could not be loaded,
   /// the line is an ERROR, and the run's outcome is `fallback` with its own cause. A `gone` answer
   /// says the app already has the message, and is filed passive.
+  ///
+  /// A wake names exactly ONE of a queued MLS row (`queuedMessageId`, answered `frame`) and an
+  /// envelope (`envelopeId`, answered `push`; WP-W5, `wakeVersion` 2) - see `WakeRef`.
   private func handleWake(userInfo: [AnyHashable: Any], content: UNMutableNotificationContent) {
-    let queuedMessageId = Self.string(userInfo["queuedMessageId"]) ?? ""
     let silent = Self.string(userInfo["silent"]) == "true"
     trace?.mark("wake-fetch")
     guard let ctx = loadPushContext() else {
       NseLog.log.error(
         "[CanariNSE] [PUSH_WAKE] ERROR push_context \(Self.pushContextRefusal(), privacy: .public) - the message cannot be fetched"
       )
-      noteCause("wake-no-push-context")
+      // WHY it could not be read, as letters: before the first unlock after a reboot the file exists
+      // and data protection refuses it - expected for that window, and told apart from a real loss.
+      noteCause("wake-\(Self.pushContextCause())")
       trace?.outcome = "fallback"
       applyWakeUnavailable(content: content, locale: nil)
       finish()
       return
     }
-    guard !queuedMessageId.isEmpty else {
-      NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR a wake push without queuedMessageId (server defect)")
+    guard let ref = Self.wakeRef(userInfo: userInfo) else {
+      NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR a wake push naming neither or both of queuedMessageId and envelopeId (server defect)")
       noteCause("wake-no-id")
       trace?.outcome = "fallback"
       applyWakeUnavailable(content: content, locale: ctx.locale)
       finish()
       return
     }
-    switch fetchWakeFrame(queuedMessageId: queuedMessageId, silent: silent, ctx: ctx) {
+    NseLog.log.notice("[CanariNSE] [PUSH_WAKE] fetching source=\(ref.label, privacy: .public) id=\(ref.id.prefix(8), privacy: .public) silent=\(silent, privacy: .public)")
+    switch fetchWake(ref: ref, silent: silent, ctx: ctx) {
     case .frame(let fields):
       let type = fields["type"] ?? "message"
       NseLog.log.notice("[CanariNSE] [PUSH_WAKE] fetched type=\(type, privacy: .public) - dispatched as the full push")
@@ -1217,6 +1227,18 @@ class NotificationService: UNNotificationServiceExtension {
       var merged = userInfo
       for (key, value) in fields { merged[key] = value }
       content.userInfo = merged
+      dispatch(type: type, userInfo: merged, content: content)
+    case .push(let fields, let presentation):
+      let type = fields["type"] ?? ""
+      NseLog.log.notice("[CanariNSE] [PUSH_WAKE] fetched envelope type=\(type, privacy: .public) presentation=\(!presentation.isEmpty, privacy: .public) - dispatched as the full push")
+      trace?.rekind(type)
+      var merged = userInfo
+      for (key, value) in fields { merged[key] = value }
+      content.userInfo = merged
+      // What the full push's `aps` decided OUTSIDE the data map goes on the content first, so the
+      // handlers below start from the state a full push would have given them.
+      applyWakePresentation(presentation, content: content)
+      removeSupersededPostDeliveries(fields: fields)
       dispatch(type: type, userInfo: merged, content: content)
     case .gone:
       NseLog.log.notice("[CanariNSE] [PUSH_WAKE] gone - drained or acknowledged since the push, filed passive")
@@ -1229,17 +1251,158 @@ class NotificationService: UNNotificationServiceExtension {
       NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR fetch failed stage=\(stage, privacy: .public) - drawn as not loaded")
       noteCause("wake-\(stage)")
       trace?.outcome = "fallback"
-      // THE ROW IS RECORDED AS ALERTED ONLY WHEN THE NOTICE REALLY ALERTS: a silent (passive) wake, or
-      // one carrying no sound, rang nobody - claiming its row would make the page show the real
-      // message quietly, and a mention would never ring.
-      if !silent, content.sound != nil {
-        noteWakeNoticeAnnouncement(queuedMessageId: queuedMessageId)
-      } else {
-        NseLog.log.notice("[CanariNSE] [ANNOUNCED] the wake notice is silent - its row is not claimed, the page alerts for the message")
+      switch ref {
+      case .queued(let queuedMessageId):
+        // THE ROW IS RECORDED AS ALERTED ONLY WHEN THE NOTICE REALLY ALERTS: a silent (passive) wake, or
+        // one carrying no sound, rang nobody - claiming its row would make the page show the real
+        // message quietly, and a mention would never ring.
+        if !silent, content.sound != nil {
+          noteWakeNoticeAnnouncement(queuedMessageId: queuedMessageId)
+        } else {
+          NseLog.log.notice("[CanariNSE] [ANNOUNCED] the wake notice is silent - its row is not claimed, the page alerts for the message")
+        }
+      case .envelope:
+        // AN ENVELOPE WAKE NAMES NO KIND AND NO LEVEL, so nothing says whether the conversation is
+        // muted or mentions-only: the line is QUIET (no sound, passive), as Android's is, and no row
+        // is claimed (an envelope is no queue row). The envelope stays on the server, unserved,
+        // until the app opens and registers; the app's own lists are authoritative then.
+        content.sound = nil
+        content.interruptionLevel = .passive
+        NseLog.log.notice("[CanariNSE] [PUSH_WAKE] the not-loaded notice of an envelope is filed quiet (no level on the wake)")
       }
       applyWakeUnavailable(content: content, locale: ctx.locale)
       finish()
     }
+  }
+
+  /// What a wake names: exactly one of a queued MLS row or an envelope. Android twin: `WakeAnswer.Ref`.
+  private enum WakeRef {
+    case queued(String)
+    case envelope(String)
+
+    /// The id, whichever source it names.
+    var id: String {
+      switch self {
+      case .queued(let id), .envelope(let id): return id
+      }
+    }
+
+    /// The source, as a log word.
+    var label: String {
+      switch self {
+      case .queued: return "queued"
+      case .envelope: return "envelope"
+      }
+    }
+
+    /// The query parameter the route reads this id from; naming both is a `400` server side.
+    var idParam: String {
+      switch self {
+      case .queued: return "messageId"
+      case .envelope: return "envelopeId"
+      }
+    }
+  }
+
+  /// The wake's identity, or nil when it names none or both (a server defect the caller accuses). An
+  /// empty value is absent.
+  private static func wakeRef(userInfo: [AnyHashable: Any]) -> WakeRef? {
+    let queued = Self.string(userInfo["queuedMessageId"]) ?? ""
+    let envelope = Self.string(userInfo["envelopeId"]) ?? ""
+    if !queued.isEmpty, envelope.isEmpty { return .queued(queued) }
+    if !envelope.isEmpty, queued.isEmpty { return .envelope(envelope) }
+    return nil
+  }
+
+  /// The kinds an ENVELOPE may bring to this extension: the ALERT kinds of `sendPushToUser`. Any
+  /// other type would fall through `dispatch` into the MLS decrypt ladder, so it is refused at the
+  /// fetch. A silent envelope (a salon read) never reaches the extension - it goes to the app
+  /// (`canari_push.mm`, which has its own allowlist). Android twin: `WakeAnswer.ENVELOPE_TYPES`.
+  private static let envelopeAlertTypes: Set<String> = ["social", "form_reminder", "channel"]
+
+  /// Puts on the content what the full push's `aps` decided and the data map does not carry (the
+  /// answer's `presentation`): the alert's title and body, the thread that stacks it, its sound and
+  /// its interruption level. A wake's own alert names nothing (`Canari`, no thread, the message
+  /// trill for every kind), so without this every social and reaction banner would be filed under no
+  /// thread and ring the wrong sound. An empty presentation changes nothing (and is said).
+  private func applyWakePresentation(
+    _ presentation: [String: String], content: UNMutableNotificationContent
+  ) {
+    guard !presentation.isEmpty else {
+      NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an envelope answer without presentation - the wake's own alert is kept")
+      noteCause("wake-no-presentation")
+      return
+    }
+    if let title = Self.nonEmpty(presentation["title"]) { content.title = title }
+    if let body = Self.nonEmpty(presentation["body"]) { content.body = body }
+    if let thread = Self.nonEmpty(presentation["threadId"]) { content.threadIdentifier = thread }
+    if let sound = Self.nonEmpty(presentation["sound"]) {
+      content.sound = UNNotificationSound(named: UNNotificationSoundName(sound))
+    } else {
+      content.sound = nil
+    }
+    switch presentation["interruptionLevel"] ?? "" {
+    case "":
+      content.interruptionLevel = .active
+    case "passive":
+      content.interruptionLevel = .passive
+    default:
+      // The value is echoed as one of FIXED words (the level is the server's string, never logged raw).
+      switch presentation["interruptionLevel"] ?? "" {
+      case "active":
+        NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an interruption level this build does not apply (active) - the wake's own level is kept")
+      case "timeSensitive":
+        NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an interruption level this build does not apply (timeSensitive) - the wake's own level is kept")
+      case "critical":
+        NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an interruption level this build does not apply (critical) - the wake's own level is kept")
+      default:
+        NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an interruption level this build does not know (other) - the wake's own level is kept")
+      }
+    }
+    NseLog.log.notice("[CanariNSE] [PUSH_WAKE] presentation applied sound=\(content.sound != nil, privacy: .public) quiet=\(presentation["interruptionLevel"] == "passive", privacy: .public)")
+  }
+
+  /// ONE LIVE NOTIFICATION PER POST, on a wake (owner, 2026-11-14): the full push replaces the
+  /// post's delivered notification through `apns-collapse-id`, an HTTP header a wake cannot carry
+  /// (it would name the post to Apple). So the extension does it: the delivered notifications that
+  /// carry the same `collapseId` go before this one is handed over. A reaction to a chat message
+  /// keeps its header on the wake (opaque), so it is left to APNs.
+  private func removeSupersededPostDeliveries(fields: [String: String]) {
+    guard let collapseId = Self.nonEmpty(fields["collapseId"]), fields["reaction"] != "true" else {
+      return
+    }
+    let center = UNUserNotificationCenter.current()
+    let sem = DispatchSemaphore(value: 0)
+    // The callback runs on another queue and may run AFTER the wait gave up: the list is only ever
+    // touched under this lock, and a late callback finds `closed` set and writes nothing.
+    let lock = NSLock()
+    var superseded: [String] = []
+    var closed = false
+    center.getDeliveredNotifications { delivered in
+      lock.lock()
+      if !closed {
+        for n in delivered where (n.request.content.userInfo["collapseId"] as? String) == collapseId {
+          superseded.append(n.request.identifier)
+        }
+      }
+      lock.unlock()
+      sem.signal()
+    }
+    let answered = sem.wait(timeout: .now() + 2.0) == .success
+    lock.lock()
+    closed = true
+    let ids = superseded
+    lock.unlock()
+    guard answered else {
+      NseLog.log.warning("[CanariNSE] [PUSH_WAKE] WARN delivered list not read in time - the post's earlier notification may stay (a duplicate banner, never a loss)")
+      return
+    }
+    guard !ids.isEmpty else {
+      NseLog.log.notice("[CanariNSE] [PUSH_WAKE] no earlier notification of this post to replace")
+      return
+    }
+    center.removeDeliveredNotifications(withIdentifiers: ids)
+    NseLog.log.notice("[CanariNSE] [PUSH_WAKE] \(ids.count, privacy: .public) earlier notification(s) of this post replaced")
   }
 
   /// The "not loaded" notice announces a message nobody here can name: the wake knows only the queue
@@ -1262,15 +1425,18 @@ class NotificationService: UNNotificationServiceExtension {
     content.body = Self.localized("notif.wake.unavailable", locale: locale)
   }
 
-  /// `GET /api/mls/push/wake` for one queued row, with the device's own ids and PushSecret - the
-  /// auth `fetch-proto` uses. One request, bounded by `syncRequest`'s own timeout; no retry.
-  private func fetchWakeFrame(queuedMessageId: String, silent: Bool, ctx: PushContext) -> WakeFetch {
+  /// `GET /api/mls/push/wake` for one queued row OR one envelope, with the device's own ids and
+  /// PushSecret - the auth `fetch-proto` uses. One request, bounded by `syncRequest`'s own timeout; no
+  /// retry. Each source refuses the other's answer status (a queued row answers `frame`, an envelope
+  /// `push`), as Android's `WakeAnswer` does; `silent` is asked only of a queued row, because an
+  /// envelope's silence is stored with it.
+  private func fetchWake(ref: WakeRef, silent: Bool, ctx: PushContext) -> WakeFetch {
     guard let secret = loadPushSecret() else { return .failed("no-push-secret") }
-    let q = Self.encode(queuedMessageId)
+    let id = Self.encode(ref.id)
     let u = Self.encode(ctx.userId)
     let d = Self.encode(ctx.deviceId)
-    let urlStr =
-      "\(ctx.baseUrl)/api/mls/push/wake?messageId=\(q)&userId=\(u)&deviceId=\(d)&silent=\(silent ? "true" : "false")"
+    var urlStr = "\(ctx.baseUrl)/api/mls/push/wake?\(ref.idParam)=\(id)&userId=\(u)&deviceId=\(d)"
+    if case .queued = ref { urlStr += "&silent=\(silent ? "true" : "false")" }
     // Never a cached answer: the same URL is asked again for the same row, and a stale `frame`
     // would draw a message already read (the server also says `Cache-Control: no-store`).
     guard
@@ -1287,22 +1453,40 @@ class NotificationService: UNNotificationServiceExtension {
     guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       return .failed("unreadable-body")
     }
-    switch (json["status"] as? String) ?? "" {
-    case "gone":
-      return .gone
-    case "frame":
-      guard let raw = json["fields"] as? [String: Any] else { return .failed("frame-without-fields") }
-      var fields: [String: String] = [:]
-      for (key, value) in raw {
-        if let text = value as? String { fields[key] = text }
-      }
-      guard let type = fields["type"], !type.isEmpty else { return .failed("frame-without-type") }
-      // A frame that is itself a wake would loop the dispatcher back into a fetch.
-      guard type != "wake" else { return .failed("frame-is-a-wake") }
-      return .frame(fields)
-    default:
-      return .failed("unknown-status")
+    let answer = (json["status"] as? String) ?? ""
+    if answer == "gone" { return .gone }
+    var expected = "frame"
+    if case .envelope = ref { expected = "push" }
+    guard answer == expected else {
+      NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an answer status that is not this source's for a \(ref.label, privacy: .public) wake - refused")
+      return .failed(answer == "frame" || answer == "push" ? "wrong-answer" : "unknown-status")
     }
+    guard let raw = json["fields"] as? [String: Any] else {
+      return .failed(expected == "push" ? "push-without-fields" : "frame-without-fields")
+    }
+    var fields: [String: String] = [:]
+    for (key, value) in raw {
+      if let text = value as? String { fields[key] = text }
+    }
+    guard let type = fields["type"], !type.isEmpty else {
+      return .failed(expected == "push" ? "push-without-type" : "frame-without-type")
+    }
+    // A frame that is itself a wake would loop the dispatcher back into a fetch.
+    guard type != "wake" else { return .failed("frame-is-a-wake") }
+    if expected == "frame" { return .frame(fields) }
+    // An envelope is dispatched only to a kind this extension draws; anything else would fall into
+    // the MLS decrypt ladder.
+    guard Self.envelopeAlertTypes.contains(type) else {
+      NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an envelope of type=\(type, privacy: .public) is not an alert kind of this extension - refused")
+      return .failed("push-type-not-allowed")
+    }
+    var presentation: [String: String] = [:]
+    if let rawPresentation = json["presentation"] as? [String: Any] {
+      for (key, value) in rawPresentation {
+        if let text = value as? String { presentation[key] = text }
+      }
+    }
+    return .push(fields, presentation)
   }
 
   // MARK: - MLS (direct message / group) --------------------------------------
@@ -3518,7 +3702,9 @@ class NotificationService: UNNotificationServiceExtension {
       }
       sem.signal()
     }
-    _ = sem.wait(timeout: .now() + 2.0)
+    if sem.wait(timeout: .now() + 2.0) == .timedOut {
+      NseLog.log.warning("[CanariNSE] WARN applyBadgeCount: delivered list not read in time - the badge counts the incoming conversation only")
+    }
     pageTwinIds = twins
     if !incomingThreadId.isEmpty {
       keys.insert(incomingThreadId)
@@ -3638,13 +3824,32 @@ class NotificationService: UNNotificationServiceExtension {
     guard let dir = appGroupDir() else { return "unreadable (no App Group container)" }
     let url = dir.appendingPathComponent(pushContextFile)
     guard FileManager.default.fileExists(atPath: url.path) else { return "absent" }
-    guard let data = try? Data(contentsOf: url),
-      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    let data: Data
+    do {
+      data = try Data(contentsOf: url)
+    } catch {
+      // The file EXISTS and cannot be opened: before the first unlock after a reboot that is data
+      // protection (the expected window); the error's domain and code say which refusal it was.
+      let refusal = error as NSError
+      return "unreadable (the file exists but cannot be opened: \(refusal.domain) \(refusal.code); before the first unlock after a reboot this is data protection)"
+    }
+    guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     else { return "unreadable (not a JSON object)" }
     let missing = ["userId", "deviceId", "baseUrl"].filter { (json[$0] as? String ?? "").isEmpty }
     if missing.isEmpty { return "usable" }
     let shape = missing == ["baseUrl"] ? " (the shape a sign-out leaves - no sign-in rewrote it)" : ""
     return "invalid: \(missing.joined(separator: ",")) missing\(shape)"
+  }
+
+  /// The same question as `pushContextRefusal`, answered as a LETTER-ONLY cause (`[NSE_OUTCOME]`
+  /// keeps only tokens without a digit): `push-context-unreadable` when the file exists and cannot be
+  /// opened (data protection before the first unlock, the expected window of a wake), else
+  /// `no-push-context` (absent, a stripped sign-out shape, or malformed). Read only on a failure path.
+  private static func pushContextCause() -> String {
+    guard let dir = appGroupDir() else { return "no-push-context" }
+    let url = dir.appendingPathComponent(pushContextFile)
+    guard FileManager.default.fileExists(atPath: url.path) else { return "no-push-context" }
+    return (try? Data(contentsOf: url)) == nil ? "push-context-unreadable" : "no-push-context"
   }
 
   /// WP-SEC-1: retrieves the MLS device key from the background-accessible Keychain item

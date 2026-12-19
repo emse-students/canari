@@ -30,7 +30,7 @@ vi.mock('$lib/stores/user', () => ({ currentUserId: vi.fn(() => 'user-1') }));
 vi.mock('$lib/utils/openExternal', () => ({ isTauriRuntime: vi.fn(() => true) }));
 vi.mock('$lib/stores/toast.svelte', () => ({ showToast: vi.fn() }));
 
-import { startPushService } from './PushNotificationService';
+import { endPushRegistration, startPushService } from './PushNotificationService';
 
 describe('startPushService - rotation de token FCM', () => {
   beforeEach(() => {
@@ -100,10 +100,58 @@ describe('startPushService - rotation de token FCM', () => {
     expect(globalThis.fetch).toHaveBeenCalledTimes(1);
     const body = JSON.parse((vi.mocked(globalThis.fetch).mock.calls[0][1] as any).body);
     expect(body.platform).toBe('ios');
-    // The owner's order of 2026-11-02: no wake-up push on iOS until its notification P1 is closed,
-    // so an iPhone says `false` and keeps the full push whatever `push_mode` holds.
-    expect(body.wake).toBe(false);
-    expect(body.wakeVersion).toBe(0);
+    // WP-W5: an iPhone declares the envelope wake too (version 2, `wake: true` beside it for a
+    // server that predates versions); the estate's `push_mode` stays the other lock.
+    expect(body.wake).toBe(true);
+    expect(body.wakeVersion).toBe(2);
+  });
+
+  it('a background launch of the iOS app does not register: it waits for the page to be visible (WP-W5)', async () => {
+    osPlatformStub.mockReturnValue('ios');
+    tauriInvokeStub.mockImplementation((cmd: string) => {
+      if (cmd === 'complete_owed_push_token_deletion') return Promise.resolve(true);
+      if (cmd === 'get_fcm_token') return Promise.resolve('tok-bg');
+      return Promise.resolve(undefined);
+    });
+    let state: DocumentVisibilityState = 'hidden';
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state);
+    try {
+      const started = startPushService('https://api', JWT_AUTH, 'dev-bg');
+      // Let every awaited step before the registration run: nothing may be sent while hidden.
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+
+      state = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+      await started;
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a sign-out while the iOS registration is held sends nothing and warns of nothing (WP-W5)', async () => {
+    osPlatformStub.mockReturnValue('ios');
+    tauriInvokeStub.mockImplementation((cmd: string) => {
+      if (cmd === 'complete_owed_push_token_deletion') return Promise.resolve(true);
+      if (cmd === 'get_fcm_token') return Promise.resolve('tok-so');
+      return Promise.resolve(undefined);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => 'hidden');
+    try {
+      const started = startPushService('https://api', JWT_AUTH, 'dev-so');
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+      await endPushRegistration('chosen');
+      spy.mockImplementation(() => 'visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await started;
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      warn.mockRestore();
+    }
   });
 
   it('desktop (ni Android ni iOS) est un noop : aucune registration', async () => {

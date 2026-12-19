@@ -117,16 +117,16 @@ SELECT "day", kind, platform,
  GROUP BY "day", kind, platform ORDER BY "day" DESC, kind, platform;
 ```
 
-Unfetched wakes (`woken` minus answered), by version band and state, Android visible wakes:
+Unfetched wakes (`woken` minus answered), by platform, version band and state, visible wakes. **Read each platform on its own** (iOS declares version 2 since WP-W5): an iPhone with notifications denied still registers version 2 and is woken but never fetches, so an iOS row's unfetched share is never summed into the Android gate:
 
 ```sql
-SELECT app_version, notification_state,
+SELECT platform, app_version, notification_state,
        SUM(count) FILTER (WHERE outcome = 'woken') AS woken,
        SUM(count) FILTER (WHERE outcome IN ('served', 'gone')) AS answered
   FROM push_wake_daily
- WHERE platform = 'android' AND code = 'message/visible'
+ WHERE platform IN ('android', 'ios') AND code = 'message/visible'
    AND day >= (now() AT TIME ZONE 'UTC')::date - 6
- GROUP BY 1, 2 ORDER BY woken DESC;
+ GROUP BY 1, 2, 3 ORDER BY platform, woken DESC;
 ```
 
 Reading it: `woken - received(wake_device)` bounds a push the provider never delivered together with a
