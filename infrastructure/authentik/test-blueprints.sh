@@ -52,10 +52,12 @@ echo "cas-stub: generating the throwaway certificate for cas.emse.fr"
   -addext "subjectAltName=DNS:cas.emse.fr" -keyout key.pem -out cert.pem >/dev/null 2>&1) ||
   { echo "::error::openssl could not make the CAS stand-in's certificate"; exit 1; }
 chmod 644 "$work/cas-stub/key.pem"
+stub_image="$(sed -n 's/^    image: \(nginx:[^ ]*\)$/\1/p' "$here/compose.yml" | sed -n 1p)"
+[ -n "$stub_image" ] || { echo "::error::no nginx image in compose.yml for the CAS stand-in"; exit 1; }
 cat >"$work/compose.cas-stub.yml" <<YML
 services:
   cas-stub:
-    image: $(sed -n 's/^    image: \(nginx:[^ ]*\)$/\1/p' "$here/compose.yml" | head -1)
+    image: $stub_image
     command: ["nginx", "-c", "/etc/stub/nginx.conf", "-g", "daemon off;"]
     volumes:
       - ./cas-stub:/etc/stub:ro
