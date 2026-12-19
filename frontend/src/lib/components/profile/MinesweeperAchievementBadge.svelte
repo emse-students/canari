@@ -1,59 +1,117 @@
 <script lang="ts">
-  import { Lock } from '@lucide/svelte';
-  import { publicArt } from '$lib/minesweeper/achievements';
+  import { publicArt, type MedalRing } from '$lib/minesweeper/achievements';
 
   interface Props {
-    /** The achievement id; ignored when `art` is given (an earned secret one) or `locked` is set without art. */
+    /** The achievement id; ignored when `art` is given (an earned secret one). */
     id?: string;
-    /** The family key picking the medal gradient: `debut`, `chrono`, ... or `secret`. */
-    colour?: string;
+    /** The ring: a tier of a tiered medal, `unique` for a single-level one (navy), `secret` (violet). */
+    ring?: MedalRing;
     /** The server's SVG of an earned secret achievement. Public art is read from the client table by `id`. */
     art?: string | null;
-    /** True for a locked achievement: the picture is greyed. A locked SECRET one has no art and draws the lock. */
+    /** True for a medal still to earn, on its owner's own shelf: greyed. */
     locked?: boolean;
+    /** True for the placeholder of a secret nobody has earned: a dashed disc and a question mark, no art. */
+    mystery?: boolean;
     /** Side of the medal, in px. */
     size?: number;
   }
 
-  let { id = '', colour = 'debut', art = null, locked = false, size = 56 }: Props = $props();
+  let {
+    id = '',
+    ring = 'unique',
+    art = null,
+    locked = false,
+    mystery = false,
+    size = 56,
+  }: Props = $props();
 
-  const markup = $derived(art ?? publicArt(id));
-  const a = $derived(
-    colour === 'secret' ? 'var(--color-ach-secret-a)' : `var(--color-ach-fam-${colour}-a)`
-  );
-  const b = $derived(
-    colour === 'secret' ? 'var(--color-ach-secret-b)' : `var(--color-ach-fam-${colour}-b)`
-  );
+  const markup = $derived(mystery ? null : (art ?? publicArt(id)));
 </script>
 
 <!--
-  ONE BADGE FOR EVERY ACHIEVEMENT (owner, 2026-12-16): a medal whose gradient is the family's tokens, holding the
-  flat-polygon art - the client table for a public id, the server's own SVG for an earned secret one (its markup is
-  fixed art from the server, never user input), the generic lock for a locked secret. Every colour is an app.css token.
+  ONE MEDAL FOR EVERY ACHIEVEMENT (owner, 2026-12-19, the validated sheet of 2026-12-17): a ring that says what kind of
+  medal it is (bronze, silver, gold for the tiers, navy with a yellow line for a single level, violet and dotted for a
+  secret), then the art, which already holds its family disc: the client table for a public id, the server's own SVG
+  for an earned secret one (fixed art from the server, never user input). The gradients carry the id of their kind, so
+  two medals of one kind on a page define the same gradient twice and agree. Every colour is an app.css token.
 -->
-<span
-  class="ach-badge inline-flex shrink-0 items-center justify-center overflow-hidden rounded-2xl"
+<svg
+  class="ach-badge shrink-0"
   class:ach-locked={locked}
-  style="width: {size}px; height: {size}px; background: linear-gradient(160deg, {a}, {b});"
+  viewBox="0 0 64 64"
+  width={size}
+  height={size}
   data-testid="minesweeper-achievement-badge"
+  data-ring={mystery ? 'mystery' : ring}
   aria-hidden="true"
 >
-  {#if markup}
-    <!-- eslint-disable-next-line svelte/no-at-html-tags -- fixed art: the client table or the server's own SVG, never user input -->
-    {@html markup}
+  {#if mystery}
+    <circle
+      cx="32"
+      cy="32"
+      r="30"
+      stroke-width="2.6"
+      stroke-dasharray="3.4 4"
+      style="fill:var(--color-ach-secret-bg);stroke:var(--color-ach-secret-line)"
+    />
+    <path
+      d="M24 26.5Q24 19 32 19Q40 19 40 26Q40 31 34.5 33.5Q32.5 34.6 32.5 38"
+      stroke-width="4.4"
+      fill="none"
+      stroke-linecap="round"
+      style="stroke:var(--color-ach-secret-ink)"
+    />
+    <circle cx="32.5" cy="46" r="2.9" style="fill:var(--color-ach-secret-ink)" />
   {:else}
-    <Lock size={Math.round(size * 0.45)} strokeWidth={2.25} class="text-(--color-ach-secret-ink)" />
+    <defs>
+      <linearGradient id="ach-ring-{ring}" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" style="stop-color:var(--color-ach-ring-{ring}-0)" />
+        <stop offset=".55" style="stop-color:var(--color-ach-ring-{ring}-1)" />
+        <stop offset="1" style="stop-color:var(--color-ach-ring-{ring}-2)" />
+      </linearGradient>
+      <linearGradient id="ach-groove-{ring}" x1="1" y1="1" x2="0" y2="0">
+        <stop offset="0" stop-opacity=".9" style="stop-color:var(--color-ach-ring-{ring}-0)" />
+        <stop offset="1" style="stop-color:var(--color-ach-ring-{ring}-2)" />
+      </linearGradient>
+    </defs>
+    <circle cx="32" cy="32" r="31" style="fill:url(#ach-ring-{ring})" />
+    <circle cx="32" cy="32" r="25.4" style="fill:url(#ach-groove-{ring})" />
+    {#if ring === 'unique'}
+      <circle
+        cx="32"
+        cy="32"
+        r="28.2"
+        fill="none"
+        stroke-width="1.3"
+        opacity=".9"
+        style="stroke:var(--color-ach-f6c232)"
+      />
+    {:else if ring === 'secret'}
+      <circle
+        cx="32"
+        cy="32"
+        r="28.7"
+        fill="none"
+        stroke-width="1"
+        stroke-dasharray="1.2 3.2"
+        stroke-linecap="round"
+        opacity=".85"
+        style="stroke:var(--color-ach-ffffff)"
+      />
+    {/if}
+    {#if markup}
+      <!-- eslint-disable-next-line svelte/no-at-html-tags -- fixed art: the client table or the server's own SVG, never user input -->
+      {@html markup}
+    {/if}
   {/if}
-</span>
+</svg>
 
 <style>
-  .ach-badge :global(svg) {
+  .ach-badge {
     display: block;
-    width: 82%;
-    height: 82%;
   }
   .ach-locked {
     filter: grayscale(1);
-    opacity: 0.5;
+    opacity: 0.6;
   }
 </style>

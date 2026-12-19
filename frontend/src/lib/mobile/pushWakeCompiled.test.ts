@@ -246,6 +246,55 @@ describe('the wake-up push the registration promises', () => {
     expect(service).toMatch(/is HeldFrames\.WakeStep\.Dispatch -> \{[\s\S]*?dispatchEnvelope\(/);
   });
 
+  /**
+   * THE WIRING OF THE KEPT ADMISSION, pinned as the service writes it: the JVM tests drive the pure
+   * decisions, these pins say the service asks them. Deleting the claim, its release, the busy-lock or
+   * prepare keep, or the throw's count must fail here.
+   */
+  it('the service claims, releases, keeps and counts a background admission as AdmissionHold decides', () => {
+    const service = read(ANDROID);
+    const router = service.slice(service.indexOf('private fun routePush('));
+    const welcome = router.slice(
+      router.indexOf('if (msgType == "welcome_request_pending")'),
+      router.indexOf('if (data["isWelcome"] == "true")')
+    );
+    // The claim is taken before the run is queued, and released in the run's own finally and on a refused lane.
+    expect(welcome).toContain('!ADMISSIONS_IN_FLIGHT.claim(envelopeId)');
+    expect(welcome).toMatch(
+      /finally \{\s*if \(envelopeId != null\) releaseAdmission\(envelopeId\)/
+    );
+    expect(welcome).toContain(
+      'onRefused = { if (envelopeId != null) releaseAdmission(envelopeId) }'
+    );
+    expect(service).toMatch(/catch \(e: RejectedExecutionException\) \{[\s\S]*?onRefused\(\)/);
+    expect(service).toContain('if (ADMISSIONS_IN_FLIGHT.release(envelopeId))');
+    expect(service).toContain('rearriveHeldWakes(AdmissionHold.EXTRA_PASS_SOURCE)');
+    // A pass notes the copy it skipped, atomically with the check - and an EXTRA pass never notes (the proof
+    // that extra passes terminate, AdmissionHold.EXTRA_PASS_SOURCE).
+    expect(service).toContain(
+      'skipAtArrival(held, HeldFrameWorker.processRun(), ADMISSIONS_IN_FLIGHT, noteSkips)'
+    );
+    expect(service).toContain('noteSkips = source != AdmissionHold.EXTRA_PASS_SOURCE');
+    // Every keep is asked of AdmissionHold at the place the refusal is decided.
+    const admit = service.slice(
+      service.indexOf('private fun admitWelcomeRequest('),
+      service.indexOf('private class AddLockHold')
+    );
+    expect(admit).toContain('AdmissionHold.afterPreLockRefusal(known, ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterLockStep(step, ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterKeyPackageFetch(fetched, ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterStateLockBusy(ctx.userId)');
+    expect(admit).toContain('AdmissionHold.afterPrepareRefusal(reason, ctx.userId)');
+    // A throw is counted on the copy, and the run's start line is printed after the claim, once per run.
+    const wrapper = service.slice(
+      service.indexOf('private fun processWelcomeRequestBackground('),
+      service.indexOf('private fun holdAfterThrow(')
+    );
+    expect(wrapper).toContain('processWelcomeRequestBackground: run start group=');
+    expect(wrapper).toMatch(/catch \(e: Throwable\) \{[\s\S]*?holdAfterThrow\(/);
+    expect(service).toContain('AdmissionHold.failures(it)');
+  });
+
   it('an envelope is dispatched at most once by its id, and its failure line is decided at failure time (#4963)', () => {
     const service = read(ANDROID);
     const run = service.slice(
@@ -256,7 +305,14 @@ describe('the wake-up push the registration promises', () => {
     expect(run).not.toContain('markDrawn');
     expect(run).not.toContain('claimDraw');
     // A ledgered push (a post, a form reminder, a salon message) carries its envelope id to the branch.
-    expect(run).toContain('WakeAnswer.ledgered(fields["type"])');
+    expect(run).toContain('WakeAnswer.carriesEnvelopeId(fields["type"])');
+    // A welcome request is handed to the lane, which ENDS its wake: settled when done, kept when it
+    // could not run (a warm process, a server never reached) - never settled by the dispatch.
+    expect(run).toContain('EnvelopeRun.HANDED_TO_LANE');
+    expect(service).toContain('is AdmissionHold.End.Hold -> holdAdmission(');
+    expect(service).toContain(
+      'AdmissionHold.End.Done -> envelopeId?.let { supersedeHeldWake(it) }'
+    );
     // The branch that DRAWS claims it first and records it where the draw ENDS, given back on a failure.
     const router = service.slice(service.indexOf('private fun routePush('));
     // The claim is taken INSIDE the work's own thread or lane task (one that never starts leaves
@@ -315,7 +371,9 @@ describe('the wake-up push the registration promises', () => {
       router.indexOf('if (data["isWelcome"] == "true")')
     );
     expect(welcome).not.toContain('EnvelopeDraw');
-    expect(welcome).not.toContain('ENVELOPE_KEY');
+    // Its envelope id is read for ONE purpose: the run's own end settles or keeps the wake (AdmissionHold).
+    expect(welcome).not.toContain('claimEnvelopeDraw');
+    expect(welcome).toContain('val envelopeId = data[HeldFrames.ENVELOPE_KEY]');
     // Two books, each bounded on its own.
     expect(read(ANDROID_ANSWER.replace('WakeAnswer.kt', 'WakeReplayPasses.kt'))).toContain(
       'ENVELOPES("envelope_draws.json", ENVELOPE_CAP)'
@@ -329,7 +387,7 @@ describe('the wake-up push the registration promises', () => {
       'EnvelopeRun.DRAWN_NOW, EnvelopeRun.HANDLED_NOW -> supersedeHeldWake(ref.id)'
     );
     expect(service).toMatch(
-      /dispatchEnvelope\(WakeAnswer\.refOf\(held\.fields\)\?\.tag \?: "none", held\.frameKey, step\.fields\)/
+      /dispatchEnvelope\(WakeAnswer\.refOf\(held\.fields\)\?\.tag \?: "none", held\.frameKey, step\.fields, [^)]*\)/
     );
     expect(service).toContain('EnvelopeRun.HANDLED_NOW -> HeldFrames.Replay.HANDLED');
     // The failure line comes from the pure decision, asked with the foreground of NOW.

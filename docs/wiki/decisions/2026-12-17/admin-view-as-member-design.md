@@ -1,6 +1,6 @@
 # "Voir en tant que": the design, and the one thing it needs from the owner (2026-12-17)
 
-**Status: DESIGN ONLY, not built.** The entry asked for a test tool with no trace (owner, 2026-11-19: *"Aucune
+**Status: BUILT 2026-12-19, and the journal below is REFUSED by the owner: the tool leaves no trace ([decision](../2026-12-19/admin-view-as-no-trace.md)). What follows is the original design.** The entry asked for a test tool with no trace (owner, 2026-11-19: *"Aucune
 trace, c'est juste un outil de tests"*). The lead's brief of 2026-12-17 asks the opposite on one point: the tool
 must be **journaled** (charter principle 1, *vos messages sont a vous*). Reversing a recorded owner decision is
 not a reversible choice a worker may take, so nothing is built until the owner confirms the journal (parked in

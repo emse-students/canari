@@ -1,5 +1,5 @@
 /**
- * THE LIFE OF A DOSSIER AGAINST A REAL POSTGRESQL - migration 236, the columns the server acts on, the
+ * THE LIFE OF A DOSSIER AGAINST A REAL POSTGRESQL - migration 237, the columns the server acts on, the
  * sweep that deletes by them and the one reminder.
  *
  * The first half receives the bytes real apps would send (`vss-life-story.txt`, written by Rust: only
@@ -37,7 +37,7 @@ const MIGRATIONS = [
   '222_vss_dossiers.sql',
   '233_vss_dossier_blobs.sql',
   '234_vss_dossier_notes.sql',
-  '236_vss_dossier_life.sql',
+  '237_vss_dossier_life.sql',
 ];
 
 /** A Monday `weeks` weeks from the current one. */
@@ -48,7 +48,7 @@ function weeksFrom(weeks: number): string {
 }
 const noon = (week: string) => new Date(`${week}T12:00:00Z`);
 
-maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
+maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
   const schema = `vss_life_it_${Math.random().toString(36).slice(2, 10)}`;
   const savedSecret = process.env.JWT_SECRET;
   let admin: Client;

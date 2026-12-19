@@ -207,7 +207,7 @@ exec)
   case "$args" in
   *to_regclass*) echo t ;;
   *DBSIZE*) echo 0 ;;
-  *'"lastName" IS DISTINCT FROM'*) echo 0 ;;
+  *unmarked_users*) echo "${STUB_UNMARKED:-0}" ;;
   *'count(*) FROM users;'*) echo "$STUB_USERS" ;;
   *'count(*) FROM push_token'*) echo 0 ;;
   *string_agg*) echo "" ;;
@@ -230,7 +230,7 @@ stub_ledger="$(find apps/*/src/migrations -name '*.sql' | sort)"
 
 run_stubbed() {
   STUB_LEDGER="$stub_ledger" STUB_LOG="$TMP/$1.log" STUB_STREAM="$TMP/$1.stream" STUB_PROJECT="$2" STUB_USERS="$seed_users" \
-    PATH="$TMP/bin:$PATH" bash "$SCRIPT" "${@:3}" </dev/null >"$TMP/$1.out" 2>&1
+    STUB_UNMARKED="${STUB_UNMARKED:-0}" PATH="$TMP/bin:$PATH" bash "$SCRIPT" "${@:3}" </dev/null >"$TMP/$1.out" 2>&1
 }
 
 if run_stubbed dry canari-dev --dry-run; then
@@ -260,6 +260,34 @@ else
   else
     fail "the refusal of a foreign label is not the label check, or came after an exec"
   fi
+fi
+
+# The allowlist of a seeded last name: the script's OWN template line, exercised on its own.
+template=$(sed -n "s/^MARKED_LASTNAME_ERE_TEMPLATE='\(.*\)'$/\1/p" "$SCRIPT")
+marker=$(sed -n 's/^-- seed-marker: //p' "$SEED" | sed -n 1p)
+if [ -z "$template" ] || [ -z "$marker" ]; then
+  fail "the script states no MARKED_LASTNAME_ERE_TEMPLATE, or the seed no marker"
+else
+  # shellcheck disable=SC2059
+  ere=$(printf "$template" "$marker")
+  bad=""
+  for name in "$marker" "Zola $marker"; do [[ "$name" =~ $ere ]] || bad="$bad [accepted-refused:$name]"; done
+  for name in "X Y $marker" "${marker}s" "$marker x" " $marker" "x$marker" "Zola-$marker" "" "Zola  $marker"; do
+    [[ "$name" =~ $ere ]] && bad="$bad [refused-accepted:$name]"
+  done
+  if [ -z "$bad" ]; then
+    ok "a last name is the marker or ONE word then the marker, and nothing weaker passes"
+  else
+    fail "the seeded last name allowlist is wrong:$bad"
+  fi
+fi
+
+if STUB_UNMARKED=2 run_stubbed unmarked canari-dev; then
+  fail "a reset that left two unmarked user rows still exited 0"
+elif grep -q "2 user row(s) do not carry" "$TMP/unmarked.out"; then
+  ok "user rows outside the allowlist fail the verification, by count"
+else
+  fail "the unmarked rows were not reported: $(tail -3 "$TMP/unmarked.out")"
 fi
 
 if run_stubbed real canari-dev; then

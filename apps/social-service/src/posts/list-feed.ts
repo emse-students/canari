@@ -74,3 +74,43 @@ export interface ListPostsParams {
 export function listKind(params: Pick<ListPostsParams, 'feed' | 'kind'>): PostKind | undefined {
   return params.feed === 'reels' ? 'reel' : params.kind;
 }
+
+/**
+ * The feeds an admin may read AS a member ("Voir en tant que"): the chronological ones. Never
+ * `foryou`, and never the ranked CanaReels list: a ranked first page WRITES its snapshot, and the
+ * tool writes nothing (owner, 2026-12-17: no trace).
+ */
+export const VIEW_AS_FEEDS = ['all', 'followed', 'custom', 'associations', 'reels'] as const;
+
+/** One of {@link VIEW_AS_FEEDS}. */
+export type ViewAsFeed = (typeof VIEW_AS_FEEDS)[number];
+
+/**
+ * Which doors of the visibility predicate a feed leaves OUT, in the one place the feed arms and the
+ * "why is it visible" reasons both read (`postVisibilityDoors`): "Tout" and the promo browse are
+ * feeds of spaces (no follower door, decision 5), "Associations" leaves the member-repost door to
+ * Suivis (WP-F6), Suivis and the CanaReels viewer ask the whole predicate.
+ */
+export function feedVisibilityOpts(feed: ListPostsFeed): {
+  followers?: false;
+  memberReposts?: false;
+} {
+  if (feed === 'all' || feed === 'custom') return { followers: false };
+  if (feed === 'associations') return { memberReposts: false };
+  return {};
+}
+
+/**
+ * The door names a "Voir en tant que" row may show. On an ANONYMOUS post every personal door (the
+ * author's own, a shared space, a follow, a repost, a carrier) tells the admin who the hidden writer
+ * is or whom the member follows, so the writer's identity would leak through the reasons: the doors
+ * collapse to the one neutral name `anonymous`, kept only when some door does open the post.
+ */
+export function viewAsReasonsFor(
+  anonymous: boolean | null | undefined,
+  reasons: string[]
+): string[] {
+  // `posts.anonymous` is NOT NULL; anything but a plain false is still treated as unknown (fail closed).
+  if (anonymous === false) return reasons;
+  return reasons.length > 0 ? ['anonymous'] : [];
+}

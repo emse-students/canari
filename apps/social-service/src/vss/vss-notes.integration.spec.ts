@@ -77,7 +77,7 @@ maybe('the referents notes against PostgreSQL (migration 234)', () => {
     for (const file of [
       '222_vss_dossiers.sql',
       '234_vss_dossier_notes.sql',
-      '236_vss_dossier_life.sql',
+      '237_vss_dossier_life.sql',
     ]) {
       const migration = readFileSync(join(__dirname, '../migrations', file), 'utf8');
       await db.query(migration);

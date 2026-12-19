@@ -24,7 +24,7 @@ export interface SweepResult {
 /**
  * THE MACHINE THAT ACTS ON THE LIFE OF A DOSSIER (docs/wiki/vss-reporting.md, "Life of a dossier"):
  * it destroys a dossier whose erase fell due or whose retention ran out, and sends the ONE reminder for
- * one left unread. Both are decided from the durable columns of migration 236, written in the same
+ * one left unread. Both are decided from the durable columns of migration 237, written in the same
  * transaction as the entry that decided them, and compared by WEEK against the current week: no clock
  * guess, so a run after a crash or a skipped day is the same run, and a repeated run finds nothing.
  *

@@ -118,7 +118,7 @@ export function schemeNumbers(content: string | null): SchemeNumbers {
   };
 }
 
-/** What the server acts on, kept on a dossier's row (migration 236). Dates are Mondays, as text. */
+/** What the server acts on, kept on a dossier's row (migration 237). Dates are Mondays, as text. */
 export interface LifeRow {
   state: CaseState;
   closedWeek: string | null;

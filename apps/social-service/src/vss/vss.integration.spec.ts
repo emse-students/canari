@@ -135,7 +135,7 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     const blobs = readFileSync(join(__dirname, '../migrations/233_vss_dossier_blobs.sql'), 'utf8');
     await db.query(blobs);
     await db.query(blobs);
-    const life = readFileSync(join(__dirname, '../migrations/236_vss_dossier_life.sql'), 'utf8');
+    const life = readFileSync(join(__dirname, '../migrations/237_vss_dossier_life.sql'), 'utf8');
     await db.query(life);
     await db.query(life);
     vss = new VssService(

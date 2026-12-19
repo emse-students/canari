@@ -1,4 +1,4 @@
--- Migration 236 : the life of a VSS dossier, slice 4 (docs/wiki/vss-reporting.md, "Life of a dossier").
+-- Migration 237 : the life of a VSS dossier, slice 4 (docs/wiki/vss-reporting.md, "Life of a dossier").
 --
 -- `vss_dossiers` gains only what the server must ACT on, derived from the signed log by the service in
 -- the same transaction as each entry (the server reads no ciphertext):

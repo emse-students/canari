@@ -96,7 +96,7 @@ export class VssDossierRow {
   @Column({ type: 'date' })
   week: string;
 
-  /** received | taken | closed | withdrawn, from the log (migration 236). */
+  /** received | taken | closed | withdrawn, from the log (migration 237). */
   @Column({ type: 'varchar', length: 12, default: 'received' })
   state: string;
 
