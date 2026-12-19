@@ -86,9 +86,13 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
          */
         fun hold(context: Context, frame: HeldFrame) {
             synchronized(HeldStore.LOCK) {
-                if (!HeldFrames.admits(MainActivity.isInForeground)) {
+                val admission = HeldFrames.admission(MainActivity.isInForeground, frame)
+                if (admission == HeldFrames.Admission.REFUSED) {
                     Log.d(TAG, "hold: the app is in front, its drain reads the frame -> not held group=${ConversationRef.of(frame.groupId)}")
                     return
+                }
+                if (admission == HeldFrames.Admission.HELD_FOR_HANDBACK) {
+                    Log.d(TAG, "hold: an envelope wake failed while the app is in front -> held, replayed when the app leaves the front group=${ConversationRef.of(frame.groupId)}")
                 }
                 val (held, dropped) = HeldFrames.boundWakes(HeldFrames.hold(readStore(context), frame.copy(seq = nextHoldSeq(context))))
                 if (dropped.isNotEmpty()) {
@@ -99,7 +103,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                     Log.e(TAG, "hold: the store could not be written -> the generic line stays until the app opens group=${ConversationRef.of(frame.groupId)}")
                     return
                 }
-                enqueue(context, frame.groupId)
+                if (admission == HeldFrames.Admission.HELD_AND_ENQUEUED) enqueue(context, frame.groupId)
                 Log.iRecorded(TAG, "hold: frame held for a replay group=${ConversationRef.of(frame.groupId)} held=${held.count { it.groupId == frame.groupId }}")
             }
         }
