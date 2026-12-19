@@ -10,7 +10,17 @@
  * list the hub, the loader and the trail all read.
  */
 import type { Component } from 'svelte';
-import { Ban, Bell, HardDrive, Info, RefreshCw, Settings, Shield, Trash2 } from '@lucide/svelte';
+import {
+  Ban,
+  Bell,
+  CalendarRange,
+  HardDrive,
+  Info,
+  RefreshCw,
+  Settings,
+  Shield,
+  Trash2,
+} from '@lucide/svelte';
 import { m } from '$lib/paraglide/messages';
 import type { Crumb, HubRow } from '$lib/components/navigation/breadcrumb';
 
@@ -18,6 +28,7 @@ import type { Crumb, HubRow } from '$lib/components/navigation/breadcrumb';
 export const SETTINGS_SECTIONS = [
   'preferences',
   'notifications',
+  'timetable',
   'security',
   'backup',
   'blocked',
@@ -38,6 +49,7 @@ interface SettingsEntry {
 const ENTRIES: Record<SettingsSection, SettingsEntry> = {
   preferences: { label: () => m.profile_preferences_title(), icon: Settings },
   notifications: { label: () => m.settings_notifications_heading(), icon: Bell },
+  timetable: { label: () => m.timetable_settings_heading(), icon: CalendarRange },
   security: { label: () => m.profile_security_heading(), icon: Shield },
   backup: { label: () => m.profile_backup_heading(), icon: RefreshCw },
   blocked: { label: () => m.settings_blocked_heading(), icon: Ban },
@@ -101,6 +113,7 @@ const SEARCH_TERMS: Record<SettingsSection, (() => string)[]> = {
     m.guide_replay_label,
   ],
   notifications: [m.settings_bells_heading],
+  timetable: [m.timetable_enable_label, m.timetable_help_heading],
   security: [
     m.profile_pin_heading,
     m.profile_biometric_heading,

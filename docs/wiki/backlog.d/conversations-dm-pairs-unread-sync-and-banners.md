@@ -1,6 +1,6 @@
 ## P2 - Conversations: DM pairs and banners
 
-target: 1.11.2
+target: 1.11.3
 
 ### P2 - a crossed 1:1 pair: what the 1.6.11 fix left (owner's decision of 2026-11-12)
 

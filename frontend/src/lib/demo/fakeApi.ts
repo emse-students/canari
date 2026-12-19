@@ -12,3 +12,4 @@ import './routes/spaces';
 import './routes/associations';
 import './routes/forms';
 import './routes/games';
+import './routes/timetable';

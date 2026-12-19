@@ -1,0 +1,104 @@
+# Calendrier - the user's own timetable, read from ICS links
+
+The "Calendrier" section (`/timetable`, social-service `/api/timetable`) shows the signed-in user's own
+timetable, read from ICS links they paste. It is separate from the associations' Agenda (`/calendar`)
+and shows no association event. Decisions: [calendrier-ics](decisions/2026-12-18/calendrier-ics.md).
+
+## Shape
+
+- **Activation** is per user, like Mail: `timetable_settings.enabled`. The navigation entry (place
+  `timetable`, gate `timetable`) and the dashboard row appear only once it is on. A read for an account
+  whose section is off answers 403 `TIMETABLE_OFF` and fetches nothing.
+- **Links**: up to 8 per user (`timetable_links`), each with a name and a colour. `webcal://` is rewritten
+  to https; the same link added twice is stored once. The URL is sealed with the secret box
+  (`common/secret-box.ts`, AES-256-GCM, purpose `timetable-link`, context `timetable:<userId>:<linkId>`)
+  under its OWN secret `TIMETABLE_KEY_ENCRYPTION_SECRET`, and follows the account. Account erasure deletes both tables.
+- **The server is a fetch relay, it does not parse.** `GET /api/timetable/feeds` fetches each link on
+  demand (SSRF guard, size cap, content-type and `BEGIN:VCALENDAR` checks) and answers
+  `{ links: [{ linkId, status, ics }] }` with the RAW file. It keeps nothing: no cache, no table of
+  events, no parse. A link that does not open yields a per-link status and the others still answer.
+  A HIDDEN link is not read at all (the client would drop it, and the read costs the school's host).
+  The answer is bounded in total: `MAX_RELAY_BYTES` = 2 MiB of file text across the links (a year of
+  lessons is a few hundred KB, so eight ordinary links fit), taken in link order, the rest answered
+  `too_large`; a body holding a C0 control byte other than TAB, LF, CR is refused (`not_ics`), because
+  each costs six bytes once in JSON. With that, a character costs at most two bytes in the answer.
+- **The device parses** (`frontend/src/lib/timetable/icsParser.ts`) and expands the recurrences for the
+  window it shows ([decision](decisions/2026-12-18/calendrier-ics.md), item 5), so a hostile file can slow
+  only the device of the person who added it. It runs in a dedicated Web Worker
+  (`icsParser.worker.ts`, one per opening, ended as soon as it answers; `icsParseClient.ts`) so even a
+  parse that spends its whole budget never holds the interface; the work budget (below) is the proof
+  of termination, `workerScope.test.ts` the proof that the worker loads. There is no main-thread path.
+- **Device snapshot**: the last parsed read is kept in localStorage (`ACCOUNT_KEY.timetableSnapshot`, wiped
+  with the account) for instant and offline display; every opening re-reads. There is no refresh button.
+- **Views**: desktop Semaine (default), Mois, Liste; phone Jour (default, 7-day strip, swipe) and Liste.
+  "Mes liens" shows or hides each link, remembered on the account.
+- **Details** (room, description, teacher) are shown only when the ICS provides them: room from LOCATION,
+  teacher only from ORGANIZER CN or ATTENDEE ROLE=CHAIR, never invented.
+
+## Security (P1, SSRF, and a stranger's file)
+
+Server (`ics-url.ts`, `ics-fetch.ts`, `host-limiter.ts`, `common/ssrf-guard.ts`):
+
+- https only (after the webcal rewrite), no credentials, port 443 only, at most 2048 characters.
+- Private, loopback, link-local, metadata, 6to4 (`2002::/16`), Teredo, site-local, local-use NAT64,
+  discard and documentation ranges are refused AFTER DNS resolution, and the connection is pinned to the
+  checked address (`ssrfSafeLookup`), so a rebinding answer cannot swap it. `ssrf-guard.ts` mirrors
+  chat-delivery's `url-guard.ts`: keep the address tables in sync (both specs carry the same table).
+- One deadline (8 s) bounds the whole read INCLUDING each hop's pre-flight DNS (raced against it; the
+  resolver also has its own 3 s ceiling, since a pending `getaddrinfo` cannot be cancelled). 1 MiB cap,
+  3 redirects at most (each re-checked), content-type allowlist, VCALENDAR prefix.
+- **One answer for "resolves to a private address" and "does not resolve"** (422 `TIMETABLE_URL_REFUSED`):
+  a different one would tell a user which internal names exist.
+- Abuse limits: per-user throttles (reads 12/min, tests and adds 10/min, writes 60/min) and a per-host
+  limiter (`host-limiter.ts`), keyed on the host lower-cased without its trailing dot (so every link of
+  one portal counts together, whatever its token): 4 reads in flight and 120 a minute against one host
+  for everyone, of which ONE account has at most 2 in flight and 16 a minute (a share: it takes eight
+  accounts to reach the host's minute, never one). A read that finds the host busy WAITS, in arrival
+  order, bounded by its own 8 s deadline (so no timer lives in the limiter), and is refused only when a
+  minute budget is spent or 256 reads already wait. At most 16 relays run at once whatever the hosts
+  (16 MiB transient memory). The host table (2000) never refuses a new host: the oldest idle entry is
+  forgotten. Two reads of the same link at once share ONE request to the host (`inflight` in
+  `ics-fetch.ts`). The limiter is taken BEFORE the pre-flight DNS. `links/test` needs the section on.
+- **Redirects are not an oracle**: past the first hop, "refused" (private address, bad target) and "did
+  not resolve" are both told as `unreachable`; the log keeps them apart.
+- Logs carry `https://host/...` only (`maskIcsUrl`); the token part of a link never reaches a log line.
+
+Device (`icsParser.ts`), all bounds numbers in the file and proven by counting, never by a clock:
+
+- **Work budget** `MAX_WORK` per file; a unit is a real inner iteration (one per candidate date, per
+  list entry examined, per weekday position computed; `INSTANT_COST` = 10 per wall-clock conversion):
+  the expansion stops and the result says `truncated`. The tests count `Date.UTC` and `Intl`
+  `formatToParts` calls from outside to prove the budget bounds the real work.
+- A series is **fast-forwarded** to the window, minus the length of one occurrence; a COUNT series too
+  where the occurrences skipped are a sum (DAILY, and WEEKLY with weekdays only), otherwise it is walked
+  from its start within the budget. A period that selects nothing still stops the rule at the window end.
+- BY* lists are deduplicated and range-checked (400 copies of `MO` are one `MO`; a list with no valid entry,
+  such as `BYMONTHDAY=32`, makes the rule unreadable and is counted `unsupported`); INTERVAL is capped
+  at `MAX_INTERVAL`.
+- Lists (BYDAY, BYMONTHDAY, EXDATE, RDATE...) are read at `MAX_LIST` entries; a content line over
+  `MAX_LINE` is dropped; `MAX_PROPS_PER_EVENT`; RDATE counts against the 4000-occurrence cap.
+- The calendar zone is read line by line (no regex over the whole text); the zone cache holds only names
+  of `Intl.supportedValuesOf('timeZone')` plus the Windows map, hits only.
+- Supported: unfolding, TZID, all-day, DTEND/DURATION, RRULE (DAILY/WEEKLY/MONTHLY/YEARLY, INTERVAL, COUNT,
+  UNTIL, BYDAY with ordinals, BYMONTHDAY, BYMONTH, BYSETPOS), EXDATE, RDATE, RECURRENCE-ID overrides,
+  CANCELLED. Unsupported rules are counted, not guessed.
+
+## The secret
+
+`TIMETABLE_KEY_ENCRYPTION_SECRET` (dev: `DEV_TIMETABLE_KEY_ENCRYPTION_SECRET`; social-service; 64 hex
+characters from `openssl rand -hex 32`; each estate its OWN value; owner, 2026-12-18). Wired like
+`LYDIA_KEY_ENCRYPTION_SECRET`: `env-manifest.tsv` (required on both estates), `render-env.sh` (the
+render refuses a deploy without it or under 32 characters), the serve workflows, the compose files,
+`.env.example`, and regenerated (never kept) by `env-from-prod.sh`. Rotated, every stored link becomes
+unreadable and each person re-enters theirs. Unset, the section answers 503 on a write.
+
+## Tests
+
+Server: `ssrf-guard.spec.ts`, `ics-url.spec.ts`, `ics-fetch.spec.ts`, `host-limiter.spec.ts`,
+`timetable.service.spec.ts` (including the no-cache guarantee, the off switch, the oracle, the relay
+budget and the JSON size), `timetable.controller.spec.ts`. Frontend: `icsParser.test.ts` (every reviewer
+scenario, asserting `work` and the counted primitives), `icsParseJob.test.ts` (the worker's job and
+client), `api.test.ts`, `timetableLogic.test.ts`, `timetableStore.svelte.test.ts`,
+`TimetableViews.svelte.test.ts`, `routes/timetable/page.svelte.test.ts`,
+`SettingsTimetableSection.svelte.test.ts`, the navigation tests. The demo build serves a fictional ICS
+file (`lib/demo/routes/timetable.ts`).

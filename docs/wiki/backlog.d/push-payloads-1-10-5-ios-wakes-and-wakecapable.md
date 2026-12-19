@@ -1,6 +1,6 @@
 ## P1 - Push payloads: the iOS envelope wakes and dropping wakeCapable
 
-target: 1.11.2
+target: 1.11.3
 
 ### P1 - push payloads, WP-W3c: the held migration dropping `wakeCapable`
 

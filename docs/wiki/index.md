@@ -49,7 +49,7 @@ reason, no history (the changelog and git keep that).
 - Money: [cotisations](cotisations.md), [Lydia API](lydia-api.md), [Lydia flow](lydia-contract-flux.md), [public paid forms](public-paid-forms-chantier.md), [Stripe archive](stripe-archive.md), [Cercle link](cercle-link.md)
 - Mail: [mail client](mail-client.md), [transport](mail-client-transport.md), [thread](mail-thread.md), [reactions](mail-reactions.md)
 - Reporting: [VSS reporting](vss-reporting.md) (the HVSSD scheme hosted in Canari, closed behind `VSS_ENABLED`), [the referents' space](vss-referents-space.md)
-- Other: [bookings](bookings-chantier.md), [birthdays](birthdays.md), [campus map](carte-vie-asso.md), [engagement](engagement.md), [offline](offline.md), [offline comment writes and saved copies](offline-comment-writes-and-saved-copies.md), [notice seen](notice-seen.md), [search contract](search-contract.md), [MiConnect console](miconnect-console.md), [usage dashboard](usage-dashboard.md), [app log submission](app-log-submission.md)
+- Other: [Calendrier](timetable.md), [bookings](bookings-chantier.md), [birthdays](birthdays.md), [campus map](carte-vie-asso.md), [engagement](engagement.md), [offline](offline.md), [offline comment writes and saved copies](offline-comment-writes-and-saved-copies.md), [notice seen](notice-seen.md), [search contract](search-contract.md), [MiConnect console](miconnect-console.md), [usage dashboard](usage-dashboard.md), [app log submission](app-log-submission.md)
 
 ## Infrastructure and operations
 

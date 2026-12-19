@@ -123,6 +123,7 @@
     type MissingAnswer,
   } from '$lib/forms/fillAnswers';
   import { commentKey, otherKey } from '$lib/forms/answerText';
+  import { errorShownWhileUploading, setUploadBusy } from '$lib/forms/uploadWait';
   import { useFormWindow } from '$lib/forms/useFormWindow.svelte';
   import { gridRequiredSwitchOn } from '$lib/forms/gridRequiredGate';
   import {
@@ -806,6 +807,16 @@
 
   /** The FILE questions whose file is still travelling: the answer is not sent while any is. */
   const uploadingFiles = new SvelteSet<string>();
+  /** A send was refused for a file in flight; the sentence is derived (`shownError`), so it clears itself. */
+  let uploadWaitRefused = $state(false);
+  const shownError = $derived(
+    errorShownWhileUploading(
+      uploadWaitRefused,
+      uploadingFiles.size,
+      m.form_file_wait_upload(),
+      error
+    )
+  );
 
   /** Starts watching a pending answer: a new checkout, so a new reader (its generation). */
   function watchCheckout(submissionId: string, checkoutUrl: string | null): void {
@@ -1033,9 +1044,12 @@
    * while the member believes the file is attached. True when it refused (and said so).
    */
   function refusedWhileUploading(): boolean {
-    if (uploadingFiles.size === 0) return false;
+    if (uploadingFiles.size === 0) {
+      uploadWaitRefused = false;
+      return false;
+    }
     Log.d('FormView', `submit refused: ${uploadingFiles.size} file(s) still uploading`);
-    error = m.form_file_wait_upload();
+    uploadWaitRefused = true;
     return true;
   }
 
@@ -2315,7 +2329,7 @@
             optionFull={(opt) => optionFull(opt, item.id)}
             error={questionError(item)}
             onUploadingChange={(busy) =>
-              busy ? uploadingFiles.add(item.id) : uploadingFiles.delete(item.id)}
+              setUploadBusy(uploadingFiles, item.id, busy, () => (uploadWaitRefused = false))}
           />
         {/if}
         <!-- A question that set the price stays as answered: no top-up, no partial refund - said
@@ -2373,11 +2387,11 @@
     {/if}
 
     <!-- ── Error ── -->
-    {#if error}
+    {#if shownError}
       <div
         class="border-red-err/30 bg-red-err/10 text-red-err mt-4 rounded-2xl border px-4 py-3 text-sm font-medium dark:bg-red-950/20"
       >
-        {error}
+        {shownError}
       </div>
     {/if}
   {/if}

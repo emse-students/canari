@@ -18,6 +18,7 @@
     resolveActivePlaceId,
   } from '$lib/navigation/places';
   import { mailTabVisible, watchMailTab } from '$lib/mail/mailClient.svelte';
+  import { timetableTabVisible, watchTimetableTab } from '$lib/timetable/timetableStore.svelte';
   import { PLACE_ICONS } from '$lib/navigation/placeIcons';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { placeBadge, placeBadgeLabel } from '$lib/navigation/placeBadge.svelte';
@@ -75,7 +76,10 @@
 
   // The Mail place is drawn while its gate is open (D10, D12), like the bottom bar's tab.
   watchMailTab();
-  const sidebarPlaces = $derived(desktopNavPlaces({ mail: mailTabVisible() }));
+  watchTimetableTab();
+  const sidebarPlaces = $derived(
+    desktopNavPlaces({ mail: mailTabVisible(), timetable: timetableTabVisible() })
+  );
 
   // OVERFLOW (owner, 2026-12-09): the entries that do not fit the rail's height go into a "Plus"
   // menu, in the same order. The entries are the places and, when signed in, Settings as the LAST

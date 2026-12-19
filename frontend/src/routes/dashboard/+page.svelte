@@ -10,6 +10,7 @@
   import { adminScopeLabels, ensureMayOpenAdmin } from '$lib/admin/access';
   import { adminQueueCounts, loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
   import { isCanaquizAvailable } from '$lib/canaquiz/api';
+  import { timetableTabVisible, watchTimetableTab } from '$lib/timetable/timetableStore.svelte';
   import { fetchBureauLiveChatReports } from '$lib/moderation/api';
   import { dashboardHubGroups } from '$lib/navigation/dashboardSections';
   import { Log } from '$lib/utils/Log';
@@ -28,6 +29,8 @@
   let bureauLiveChatPending = $state(0);
   let probesSettled = $state(false);
   const signOut = createGuardedSignOut('dashboard');
+  // The Calendrier row follows the account's switch; the phone's bar draws no entry for it.
+  watchTimetableTab();
 
   onMount(() => {
     Log.d('dashboard', 'mount: probing memberships, admin tier and reviewer access');
@@ -81,6 +84,7 @@
         adminScope: adminScopeLabels(isGlobalAdmin()),
         isReviewer,
         canaquizAvailable,
+        timetableEnabled: timetableTabVisible(),
         memberships,
         probesSettled,
         signingOut: signOut.busy,

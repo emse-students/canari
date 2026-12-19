@@ -1,6 +1,6 @@
 ## P3 - Held migrations: baselines, dead objects, notepad columns, tier keys and the unread role column
 
-target: 1.11.2
+target: 1.11.3
 
 ### P3 - delete the migration files each baseline replaces, once production and dev are proven past them
 

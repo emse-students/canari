@@ -1,4 +1,5 @@
 import { swallowed } from '$lib/utils/swallowed';
+import { isAppOnScreen } from '$lib/utils/appForeground';
 import { communityHasUnread } from '$lib/utils/unreadTotal';
 import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
@@ -297,6 +298,15 @@ export function useChannelWorkspaces() {
   let isLoadingWorkspaces = $state(false);
   /** A join landed while a listing was in flight; that listing's answer predates it. */
   let joinedCommunityReloadOwed = false;
+  /**
+   * A listing an event asked for while the app was OFF SCREEN, held for the return: the session it was
+   * asked in and what asked. A backgrounded Android WebView keeps running JS while the OS parks its
+   * network after a few seconds, so a listing started then cannot answer - its reads sit on the wire
+   * for the whole 20 s head deadline and end as warnings (Mi 9T, 2026-12-18: six on
+   * `distribution-group` and `members`). Nobody is looking at the sidebar anyway, and the return to the
+   * screen lists once (`listOnReturn`).
+   */
+  let listingOwedOnReturn: { session: number; why: string } | null = null;
   /**
    * A reconnect or a foreground landed while a listing was in flight, and was not that listing's own
    * traffic (see {@link retryFailedListing}). If that listing then gives up, it gave up on the link
@@ -2004,6 +2014,13 @@ export function useChannelWorkspaces() {
   /** One listing, owed again if one was in flight (its answer predates the event named by `why`). */
   async function listOnceOwedIfBusy(ctx: ChannelWorkspaceContext, why: string): Promise<void> {
     const session = currentSalonSession();
+    if (!isAppOnScreen()) {
+      listingOwedOnReturn = { session, why };
+      ctx.log(
+        `[WORKSPACE-LOAD] ${why} while the app is off screen - the listing waits for the return`
+      );
+      return;
+    }
     const ran = await loadChannelWorkspacesFromBackend(ctx);
     if (ran) return;
     // A listing that outlived its session also answers false; the event it carried left with it.
@@ -2012,6 +2029,35 @@ export function useChannelWorkspaces() {
       return;
     }
     joinedCommunityReloadOwed = true;
+  }
+
+  /**
+   * THE ONE OWNER OF THE RETURN TO THE SCREEN: exactly one listing per return, whatever asked.
+   *
+   * Three things can want a listing at the edge - a listing an event asked for while the app was off
+   * screen (the held slot, which already carries every gap and join heard off screen) and a listing
+   * that gave up (`retryFailedListing`'s foreground trigger). They used to run side by side and could
+   * list twice; they are one question here and answer with one listing. A gap return heard AFTER the
+   * listing started is NOT folded: it is the stream coming up after the listing's server read began, so
+   * a join published between the two is in nobody's answer - `listOnceOwedIfBusy` owes it one more. A slot owed to a session that signed
+   * out meanwhile is dropped, said once.
+   */
+  async function listOnReturn(ctx: ChannelWorkspaceContext): Promise<void> {
+    const owed = listingOwedOnReturn;
+    listingOwedOnReturn = null;
+    if (owed && !isCurrentSalonSession(owed.session)) {
+      ctx.log(
+        `[WORKSPACE-LOAD] ${owed.why}'s listing not owed on the return: its session signed out`
+      );
+    } else if (owed) {
+      ctx.log(`[WORKSPACE-LOAD] back on screen - listing owed by ${owed.why}`);
+      const session = currentSalonSession();
+      const ran = await loadChannelWorkspacesFromBackend(ctx, 'foreground');
+      // One was already in flight and its answer predates the event that asked: owed once more.
+      if (!ran && isCurrentSalonSession(session)) joinedCommunityReloadOwed = true;
+      return;
+    }
+    retryFailedListing(ctx, 'foreground');
   }
 
   /** Creates a new workspace with the given name, loads its default channels, then auto-selects the first channel. */
@@ -3231,6 +3277,8 @@ export function useChannelWorkspaces() {
     isCommunityUnknownToEvent,
     hydrateJoinedCommunity,
     resyncAfterLiveStreamGap,
+    /** The return to the screen: ONE listing for the held slot and a give-up together. */
+    listOnReturn,
     /** Records the community of a channel the user was just added to in-session (no relaunch needed). */
     registerJoinedChannel,
     /** Enters a private salon an admin can see but has not joined, then re-reads the community. */
