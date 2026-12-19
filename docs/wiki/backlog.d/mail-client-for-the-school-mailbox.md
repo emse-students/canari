@@ -125,5 +125,13 @@ its companion object, to be extracted first); (c) the iOS and desktop `attachmen
 documents for iOS only. None can be compiled or seen without a phone, and (a) puts a list of which school addresses belong to
 members on the device at rest, which wants the owner's yes first.
 
+**Alternative built server-side (2026-12-19, the door only).** chat-delivery's `POST /mls/push/mail-sender` and core's
+`POST /users/internal/mail-sender` answer a member id for ONE address, with the screen's own decision
+([mail-client](../mail-client.md#the-face-on-a-new-mail-notice-the-server-door-2026-12-19-built-not-yet-called)).
+It trades the sealed on-device map (and its at-rest list of members) for a request from the watcher at each new
+school mail. Owed: the owner's choice between the two, then the native consumer (Android `MailWatchBridge.kt` and
+the FCM avatar fetch, iOS), the register's C33 sentence and the privacy policy changed with it. If the map
+is chosen instead, delete the door.
+
 Held back from D13's pull request on purpose: `MailWatchBridge.kt` and its tests were being changed by
 another pull request that day.

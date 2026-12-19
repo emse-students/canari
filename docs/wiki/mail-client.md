@@ -589,3 +589,35 @@ opens (or saves, for a type with no viewer), a download icon saves, the cross re
 **Uploads are sliced and show real progress** ([transport](mail-client-transport.md#an-upload-is-sent-slice-by-slice-owner-2026-12-16)):
 the chip of a file being sent shows the percentage of the bytes that really left and a cross that stops it between two slices.
 Tests: `MailCompose.svelte.test.ts` ("attachments: opened, saved and sent slice by slice"), `MailThread.svelte.test.ts`.
+
+## The face on a new-mail notice: the server door (2026-12-19, built, not yet called)
+
+A background notice (the native watcher, no page, no session) cannot draw a face from answers a page
+holds. The 2026-12-17 analysis of [the backlog entry](backlog.d/mail-client-for-the-school-mailbox.md)
+preferred a device-side address-to-member map (no request from the watcher); this section is the OTHER
+option, built server-side so the owner can choose between them.
+
+**The door.** `POST /api/mls/push/mail-sender` `{ userId, deviceId, address }` (chat-delivery,
+`PushSecretGuard` + `PushSecretThrottlerGuard`: the device proves itself by its push secret, like
+`channel-read`) forwards to core's `POST /users/internal/mail-sender` with `INTERNAL_SECRET` and the
+PROVEN account, and answers `{ userId }` (a member id or `null`) or `{ userId: null, unknown: true }`.
+The core side is `mailSendersAnswer`, the SAME private function the screen's `POST /users/mail-senders`
+calls: `mail_mode`, the digest key, the caller's mail class (403 without one), the daily cap (429), a
+block either way and the review cohort's boundary. A notification therefore never shows a face the
+screen would not.
+
+**What it reveals, to whom.** To the asking device, for its own account only (the account is the one the
+push secret proves, never a body claim): whether ONE school address is a member that account may see.
+The answer for a stranger, a blocked person, a person across the cohort boundary and a shared digest is
+the same `null`, so nobody learns a block. A device with no mail class gets a 403, so it is no new oracle
+over the directory the caller can already read; the daily cap (2,000 distinct senders) is shared with the
+screen. To the server: that a school address wrote to this member's mailbox, at the moment of the new
+mail rather than of a screen drawing it - the charter-1 trade of D13, extended to the background. The
+address travels in the BODY, never a URL; no line holds the address, the digest or the member id (the
+chat-delivery line carries 8 characters of the id at most), and the answer is `no-store`. A nginx route
+for it is not needed beyond the `mls/push` prefix the other push routes use.
+
+**Not built: the consumer.** No native code calls the door yet (`MailWatchBridge.kt`, the iOS path),
+and the register's C33 says "a new-mail notification asks nothing": that sentence stays true until a
+device calls it, and the privacy policy ("Messagerie de l'Ecole") changes WITH the consumer. The owner's
+choice (device-side map, or this door) is owed first; see the backlog entry.
