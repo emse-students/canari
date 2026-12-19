@@ -16,6 +16,8 @@ import {
   gapStatsOf,
   TRAVEL_SLOPE_FLOOR_MS,
   travelSlope,
+  SLOPE_GAP_CEILING_MS,
+  SLOPE_MIN_FITTED,
   gamePaceFault,
   leapFault,
   paceFault,
@@ -152,6 +154,33 @@ describe('double taps and the slope of time on distance (owner, 2026-12-11)', ()
     expect(line.intercept).toBeCloseTo(200, 6);
     expect(gapStatsFault(gapStatsOf(sloped(300, 100)))).toBeNull();
     expect(gapStatsFault(gapStatsOf(sloped(300, 99)))).toBe('travel_slope');
+  });
+
+  it('leaves a pause out of the slope: an honest win idle for hours is no cheat (2026-12-19)', () => {
+    expect(SLOPE_GAP_CEILING_MS).toBe(10_000);
+    // An honest 110 ms a cell line, with a 20 minute pause before every tenth move: unread, the slope stays 110.
+    const paused = sloped(300, 110).map((m, i) => ({
+      ...m,
+      t: m.t + Math.floor(i / 10) * 1_200_000,
+    }));
+    expect(travelSlope(gapStatsOf(paused))!.slope).toBeCloseTo(110, 6);
+    expect(gapStatsFault(gapStatsOf(paused))).toBeNull();
+    // A pause does not hide a cheat: the gaps that are read are still too flat.
+    const cheat = sloped(300, 99).map((m, i) => ({
+      ...m,
+      t: m.t + Math.floor(i / 10) * 1_200_000,
+    }));
+    expect(gapStatsFault(gapStatsOf(cheat))).toBe('travel_slope');
+  });
+
+  it('reads no slope when pauses leave fewer read gaps than SLOPE_MIN_FITTED (2026-12-19)', () => {
+    expect(SLOPE_MIN_FITTED).toBe(50);
+    // 101 moves, every gap after the 40th over the ceiling: 40 read points are too few for a line.
+    const mostlyPaused = sloped(300, 99).map((m, i) => ({
+      ...m,
+      t: m.t + Math.max(0, i - 40) * 20_000,
+    }));
+    expect(travelSlope(gapStatsOf(mostlyPaused))).toBeNull();
   });
 
   it('says nothing of a game under 100 moves, nor of one whose moves are all as far apart', () => {

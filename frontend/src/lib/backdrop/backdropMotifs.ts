@@ -3,7 +3,7 @@
  * grid (stroke widths and colours come from CSS tokens, never from here).
  *
  * `desktop` places a motif in a side gutter in percent of the layer (denser toward the edges, none
- * behind the central column); `phone` is the place of the first three at the top of a narrow screen,
+ * behind the central column); `phone` is the place of the first three on a narrow screen, below the title band,
  * the other two being hidden there. Positions are fixed, never random: one page paints the same
  * every time.
  */
@@ -86,12 +86,23 @@ export const MOTIF_PATHS = {
     'M12 7v10',
     'M9.5 9.5h4a1.5 1.5 0 0 1 0 3h-3a1.5 1.5 0 0 0 0 3h4',
   ],
+  bell: ['M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15z', 'M10 21h4'],
+  user: ['M12 4a4 4 0 1 0 .01 0z', 'M4 21a8 8 0 0 1 16 0'],
+  search: ['M10.5 4a6.5 6.5 0 1 0 .01 0z', 'M15.5 15.5L21 21'],
+  compass: ['M12 3a9 9 0 1 0 .01 0z', 'M15.5 8.5l-2 5-5 2 2-5z'],
+  book: ['M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4z', 'M20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z'],
 } as const;
 
 type MotifName = keyof typeof MOTIF_PATHS;
 
 /** Highest the desktop motifs may sit, in percent of the layer: under the header band. */
 export const DESKTOP_MIN_Y = 30;
+
+/**
+ * Highest the PHONE motifs may sit, in percent of the layer: under the title band of a phone page (the title, its subtitle and a row
+ * of filter pills take up to a quarter of the screen). Mi 9T reading of 1.11.2-alpha.4: an Agenda pin sat behind the page heading.
+ */
+export const PHONE_MIN_Y = 25;
 
 /** One placed motif. Percentages of the layer; `rotate` in degrees. */
 export interface MotifSlot {
@@ -103,14 +114,14 @@ export interface MotifSlot {
 /**
  * The five places, shared by every section so the layers weigh the same. Phone places 4 and 5 are unused.
  *
- * NO DESKTOP PLACE IS ABOVE `DESKTOP_MIN_Y` PERCENT: the page title, its subtitle and the toolbar are
+ * NO DESKTOP PLACE IS ABOVE `DESKTOP_MIN_Y` PERCENT, NO PHONE PLACE ABOVE `PHONE_MIN_Y`: the page title, its subtitle and the toolbar are
  * bare-ground text, and a pattern behind them reads as drawn over them (alpha 3 reading: the Agenda's
  * subtitle). Patterns live beside the body, where the cards are.
  */
 const SLOTS = [
-  { desktop: { x: 3, y: 40, rotate: -12 }, phone: { x: 80, y: 4, rotate: 10 } },
-  { desktop: { x: 93, y: 32, rotate: 10 }, phone: { x: 52, y: 11, rotate: -8 } },
-  { desktop: { x: 5, y: 63, rotate: 8 }, phone: { x: 90, y: 17, rotate: 14 } },
+  { desktop: { x: 3, y: 40, rotate: -12 }, phone: { x: 80, y: 58, rotate: 10 } },
+  { desktop: { x: 93, y: 32, rotate: 10 }, phone: { x: 2, y: 66, rotate: -8 } },
+  { desktop: { x: 5, y: 63, rotate: 8 }, phone: { x: 78, y: 85, rotate: 14 } },
   { desktop: { x: 94, y: 56, rotate: -8 }, phone: { x: 0, y: 0, rotate: 0 } },
   { desktop: { x: 89, y: 88, rotate: 14 }, phone: { x: 0, y: 0, rotate: 0 } },
 ] as const;
@@ -125,6 +136,7 @@ const SECTION_MOTIFS: Record<BackdropSection, readonly MotifName[]> = {
   quiz: ['question', 'lightbulb', 'trophy', 'star', 'sparkle'],
   settings: ['gear', 'sliders', 'clock', 'sparkle', 'flag'],
   shop: ['bag', 'tag', 'coin', 'star', 'heart'],
+  neutral: ['bell', 'user', 'search', 'compass', 'book'],
 };
 
 /** The five placed motifs of a section. */

@@ -19,7 +19,7 @@
   import { readyOnFirstNavigation } from '$lib/navigation/routerReady';
   import { themeStore } from '$lib/stores/themeStore.svelte';
   import SectionBackdrop from '$lib/components/layout/SectionBackdrop.svelte';
-  import { backdropSectionOf, hasReadingSurfaces } from '$lib/backdrop/backdropSection';
+  import { backdropOf, hasReadingSurfaces } from '$lib/backdrop/backdropSection';
   import { attachBackdropQueries, backdropState } from '$lib/backdrop/backdropStore.svelte';
   import ChatBackgroundService from '$lib/components/layout/ChatBackgroundService.svelte';
   import OwedWritesService from '$lib/components/layout/OwedWritesService.svelte';
@@ -167,12 +167,13 @@
   /** The session question is open: no page is mounted (it would fetch with no token), `BootGate` speaks. */
   const bootBlocked = $derived(bootSessionBlocks(pathname));
 
-  // The decorated backdrop (owner, 2026-12-18): a section per page, drawn only while the setting and the
-  // platform's reduce-motion / reduce-transparency options allow it. The reading pages' cards go
-  // translucent over it; Discussions, Communities and Mail stay opaque.
+  // The decorated backdrop (owner, 2026-12-18 and 2026-12-19): a tint on every signed-in page, drawn only
+  // while the setting and the platform's reduce-motion / reduce-transparency options allow it. The cards
+  // of the pages one reads go translucent over it; the pages one fills in or administers stay opaque.
   attachBackdropQueries();
-  const backdropSection = $derived(backdropState.active ? backdropSectionOf(pathname) : null);
-  const backdropSurfaces = $derived(hasReadingSurfaces(backdropSection) ? 'translucent' : null);
+  const backdropPage = $derived(backdropState.active ? backdropOf(pathname) : null);
+  const backdropSection = $derived(backdropPage?.section ?? null);
+  const backdropSurfaces = $derived(hasReadingSurfaces(backdropPage) ? 'translucent' : null);
   // Logged on a CHANGE only (an effect re-runs when what it reads changes), never per evaluation.
   $effect(() => {
     Log.d(

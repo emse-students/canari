@@ -4145,9 +4145,11 @@ input:not(
    anywhere, no big icon, no animation of the SVG: the only motion is an OPACITY cross-fade between
    two sections' layers on a desktop-width window.
 
-   THE READING PAGES (feed, agenda, games, CanaQuiz, settings, shop) ALSO turn their cards, panels
-   and bars slightly translucent (84 % light, 80 % dark) so the colour shows through; the shell gets
-   `data-backdrop-surfaces="translucent"`. Discussions, Communities and Mail keep opaque surfaces.
+   EVERY SIGNED-IN PAGE wears one (owner, 2026-12-19), in the tint of its parent section; a page with
+   no parent shares the ONE `neutral` tint. THE PAGES ONE READS (`backdropSection.ts` says which) turn
+   their cards, panels and bars slightly translucent (84 % light, 80 % dark) so the colour shows
+   through; the shell gets `data-backdrop-surfaces="translucent"`. Discussions, Communities, Mail and
+   every page one fills in or administers keep opaque surfaces.
 
    THE LIGHT TINTS ARE PALE ON PURPOSE, AND THAT IS WHAT LETS THEM BE STRONG: `--text-muted` is only
    4.97:1 on the light ground, so a mid-tone blob would cost the grey text its 4.5:1 above 4 to 5 %
@@ -4197,6 +4199,9 @@ input:not(
   --backdrop-shop-tint: #f7e6c4;
   --backdrop-shop-ink: #e0990d;
   --backdrop-shop-blob: 70%;
+  --backdrop-neutral-tint: #ece7db;
+  --backdrop-neutral-ink: #8a7b58;
+  --backdrop-neutral-blob: 100%;
 }
 :root[data-theme='dark'] {
   --backdrop-surface-pct: 80%;
@@ -4230,6 +4235,9 @@ input:not(
   --backdrop-shop-tint: #f3b52f;
   --backdrop-shop-ink: #f3b52f;
   --backdrop-shop-blob: 15%;
+  --backdrop-neutral-tint: #b8a98a;
+  --backdrop-neutral-ink: #b8a98a;
+  --backdrop-neutral-blob: 15%;
 }
 
 .section-backdrop {
@@ -4286,6 +4294,11 @@ input:not(
   --bd-ink: var(--backdrop-shop-ink);
   --bd-blob: var(--backdrop-shop-blob);
 }
+.section-backdrop[data-section='neutral'] {
+  --bd-tint: var(--backdrop-neutral-tint);
+  --bd-ink: var(--backdrop-neutral-ink);
+  --bd-blob: var(--backdrop-neutral-blob);
+}
 .section-backdrop-blobs {
   position: absolute;
   inset: 0;
@@ -4308,7 +4321,7 @@ input:not(
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* A PHONE: blobs along the top and the first three patterns behind the title; the cards fill the rest. */
+/* A PHONE: blobs along the top and the first three patterns BELOW the title band (`PHONE_MIN_Y`); the cards fill the rest. */
 @media (max-width: 47.99rem) {
   .section-backdrop-blobs {
     background:

@@ -3366,7 +3366,7 @@ overwrite the pending record INCLUDING its resolver, so the first promise never 
 
 **A content-free wake-up push (`type: wake`, 2026-11-02) is fetched, then dispatched as the full
 push.** With `platform_config.push_mode = wake` and a registration that declared `wake: true`
-(`PUSH_WAKE_DECLARED[platform]` - Android only until the iOS notification P1 closes), an MLS push
+(`PUSH_WAKE_DECLARED[platform]`: Android 2 since WP-W4, iOS 2 since WP-W5 ([as built](../protocols/content-free-push-wp-w5.md))), an MLS push
 carries only `type`, `queuedMessageId`, `silent` and, for a mentions-only conversation,
 `notifLevel`. Each native receiver fetches `GET /api/mls/push/wake` with the PushSecret and runs the
 answer through its ONE existing path: Android `onWakePush` fetches OFF the MLS lane and

@@ -66,6 +66,34 @@ object HeldFrames {
      */
     fun admits(foreground: Boolean): Boolean = !foreground
 
+    /** What a push's hold does with its frame now ([admission]). */
+    enum class Admission {
+        /** The app is in front and its drain reads this queued MLS row: nothing is held. */
+        REFUSED,
+
+        /** Held, and its replay job enqueued: the app is in the background. */
+        HELD_AND_ENQUEUED,
+
+        /**
+         * Held, NO job enqueued: an envelope wake whose fetch failed while the app is in front. An
+         * envelope is not a queued MLS row, so the in-front drain never reads it and refusing it lost
+         * the push (2026-12-19, Mi 9T, airplane mode). The replay waits for the app to leave the front
+         * ([HeldFrameWorker.handBack]) or for the session's proof ([sessionProven]); no job runs in front.
+         */
+        HELD_FOR_HANDBACK,
+    }
+
+    /**
+     * The hold's decision, asked under the store's lock. Only a QUEUED MLS frame is refused in front;
+     * an envelope wake ([isEnvelopeWake]) is held, without a job, so a network failure in front is
+     * never a loss.
+     */
+    fun admission(foreground: Boolean, frame: HeldFrame): Admission = when {
+        !foreground -> Admission.HELD_AND_ENQUEUED
+        isWake(frame) && isEnvelopeWake(frame) -> Admission.HELD_FOR_HANDBACK
+        else -> Admission.REFUSED
+    }
+
     /**
      * Holds [frame] in [held], idempotently: the same frame pushed twice is one entry whose generic
      * lines are both remembered, so the replay replaces both.

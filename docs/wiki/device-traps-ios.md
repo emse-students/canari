@@ -119,8 +119,8 @@ iOS-specific claim in the wiki is a claim about source until it is run on hardwa
 
 ## App behaviour worth knowing while reading
 
-- iOS is not wake-declared (`PUSH_WAKE_DECLARED.ios = false` in `frontend/src/lib/features.ts`): under
-  `push_mode = wake` the iPhone keeps the full push with content.
+- iOS declares wake version 2 since WP-W5 (`PUSH_WAKE_DECLARED.ios = 2` in `frontend/src/lib/features.ts`): under
+  `push_mode = wake` the iPhone is woken and the extension fetches the content ([as built](protocols/content-free-push-wp-w5.md)); under `full` it keeps the full push.
 - Firebase's App Delegate Proxy samples `sharedApplication.delegate` once at `[FIRApp configure]` (from `main()`,
   before the app exists); wry installs its delegate inside `ffi::start_app()`, so the proxy finds nil and never
   retries: `FIRMessaging.APNSToken` needs an explicit hook ([mobile](frontend/mobile.md)).

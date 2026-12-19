@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BACKDROP_SECTIONS } from './backdropSection';
-import { DESKTOP_MIN_Y, motifsOf } from './backdropMotifs';
+import { DESKTOP_MIN_Y, PHONE_MIN_Y, motifsOf } from './backdropMotifs';
 
 const css = readFileSync(join(__dirname, '../../app.css'), 'utf8');
 const rules = css.slice(css.indexOf('DECORATED SECTION BACKDROPS'));
@@ -37,12 +37,12 @@ describe('the per-section tints', () => {
     }
   });
 
-  it('has nine distinct tints in each theme', () => {
+  it('has ten distinct tints in each theme', () => {
     for (const block of [light, dark]) {
       const tints = BACKDROP_SECTIONS.map(
         (s) => block.match(new RegExp(`--backdrop-${s}-tint: (#[0-9a-f]{6});`))![1]
       );
-      expect(new Set(tints).size).toBe(9);
+      expect(new Set(tints).size).toBe(BACKDROP_SECTIONS.length);
     }
   });
 
@@ -109,4 +109,17 @@ describe('the desktop motifs keep out of the header band', () => {
       }
     }
   );
+});
+
+describe('the phone motifs keep out of the title band', () => {
+  it.each(BACKDROP_SECTIONS)('%s draws none behind the page heading', (section) => {
+    // The first three motifs are the only ones drawn on a phone (the rest are hidden by `app.css`).
+    for (const motif of motifsOf(section).slice(0, 3)) {
+      expect(motif.phone.y).toBeGreaterThanOrEqual(PHONE_MIN_Y);
+    }
+  });
+
+  it('hides the fourth and fifth motif on a phone', () => {
+    expect(rules).toContain('.section-backdrop-motif:nth-of-type(n + 4) {\n    display: none;');
+  });
 });
