@@ -5,6 +5,7 @@ import fr.emse.canari.push.AdmissionHold
 import fr.emse.canari.push.AdmissionHold.End
 import fr.emse.canari.push.AdmissionHold.Why
 import fr.emse.canari.push.BackgroundWelcomeAnswer.LockStep
+import fr.emse.canari.push.HeldFrame
 import fr.emse.canari.push.HeldFrames
 import fr.emse.canari.push.HeldFrames.Replay
 import fr.emse.canari.push.ServerFetch
@@ -21,21 +22,41 @@ import org.junit.Test
  */
 class AdmissionHoldTest {
 
-    private fun held(why: Why, envelope: String = "e1", group: String = "g1", run: String = "run-A") =
-        HeldFrames.wake(
-            AdmissionHold.heldFields(envelope, AdmissionHold.admissionKey(group, "u2", "d2"), why, run),
-            lineId = null,
-            userId = "u1",
-        )
+    private fun held(
+        why: Why,
+        envelope: String = "e1",
+        group: String = "g1",
+        run: String = "run-A",
+        order: Long = 1,
+        failures: Int = 0,
+    ) = HeldFrames.wake(
+        AdmissionHold.heldFields(envelope, AdmissionHold.admissionKey(group, "u2", "d2"), why, run, order, failures),
+        lineId = null,
+        userId = "u1",
+    )
 
     // ---- what keeps a request, and what ends it ----
 
     @Test
-    fun `only the warm-process refusal keeps the request, every other pre-lock token ends it`() {
-        assertEquals(End.Hold(Why.WARM_PROCESS, "u1"), AdmissionHold.afterPreLockRefusal("warm-process", "u1"))
-        listOf("newcomer", "newcomer-known", "foreground-active", "stale-epoch-known", "anything-new").forEach {
+    fun `only a state the app owns keeps the request, every other pre-lock token ends it`() {
+        listOf("warm-process", "foreground-active").forEach {
+            assertEquals(it, End.Hold(Why.WARM_PROCESS, "u1"), AdmissionHold.afterPreLockRefusal(it, "u1"))
+        }
+        listOf("newcomer", "newcomer-known", "stale-epoch-known", "anything-new").forEach {
             assertEquals(it, End.Done, AdmissionHold.afterPreLockRefusal(it, "u1"))
         }
+    }
+
+    /** The app can open between the pre-lock read and the prepare: the same race, said again, is kept too. */
+    @Test
+    fun `a prepare refused as warm or in front keeps the request, the busy state lock keeps it, the rest ends it`() {
+        listOf("warm-process", "foreground-active").forEach {
+            assertEquals(it, End.Hold(Why.WARM_PROCESS, "u1"), AdmissionHold.afterPrepareRefusal(it, "u1"))
+        }
+        listOf("stale-epoch-known", "already-member", "newcomer", "commit-pending", "state-absent", "identity-mismatch").forEach {
+            assertEquals(it, End.Done, AdmissionHold.afterPrepareRefusal(it, "u1"))
+        }
+        assertEquals(End.Hold(Why.STATE_BUSY, "u1"), AdmissionHold.afterStateLockBusy("u1"))
     }
 
     @Test
@@ -127,6 +148,80 @@ class AdmissionHoldTest {
             assertFalse(it.name, HeldFrames.stopsRun(it))
             assertEquals(it.name, HeldFrames.Level.DEBUG, HeldFrames.level(it))
             assertEquals(it.name, HeldFrames.RunEnd.DONE, HeldFrames.runEnd(listOf(it)))
+        }
+    }
+
+    // ---- the herd guard: one run per held copy, however many passes ----
+
+    /** A pass, as the service runs it for one held copy: skipped, or queued (the claim taken at the hand-off). */
+    private fun pass(copy: HeldFrame, run: String, inFlight: AdmissionHold.InFlight, queued: MutableList<String>) {
+        if (AdmissionHold.skipAtArrival(copy, run, inFlight) != null) return
+        if (inFlight.claim(copy.frameKey)) queued.add(copy.frameKey)
+    }
+
+    /**
+     * EVERY PUSH STARTS A PASS and finds the same copies still held. 42 copies and a burst of 5 pushes
+     * queued 210 runs before the claim ([AdmissionHold.InFlight]); now each copy is queued ONCE until its
+     * run ends, and again afterwards.
+     */
+    @Test
+    fun `two passes on the same held copy queue one run, and the copy is queued again once its run ended`() {
+        val inFlight = AdmissionHold.InFlight()
+        val queued = mutableListOf<String>()
+        val copies = (1..42).map { held(Why.UNREACHABLE, envelope = "e$it", group = "g$it") }
+        repeat(5) { copies.forEach { pass(it, "run-A", inFlight, queued) } }
+        assertEquals("one run per copy, however many passes", 42, queued.size)
+        assertEquals(42, queued.toSet().size)
+        // The lane's `finally` releases the claim: the next pass queues the copy again.
+        inFlight.release("e1")
+        pass(copies[0], "run-A", inFlight, queued)
+        assertEquals(43, queued.size)
+        // And the replay verdict a skipped pass reports keeps the copy without stopping the pass.
+        assertEquals(Replay.IN_FLIGHT, AdmissionHold.skipAtArrival(copies[1], "run-A", inFlight))
+    }
+
+    @Test
+    fun `a claim is taken by one caller only`() {
+        val inFlight = AdmissionHold.InFlight()
+        assertTrue(inFlight.claim("e1"))
+        assertFalse(inFlight.claim("e1"))
+        assertTrue(inFlight.isClaimed("e1"))
+        inFlight.release("e1")
+        assertFalse(inFlight.isClaimed("e1"))
+        assertTrue(inFlight.claim("e1"))
+    }
+
+    // ---- the newer ask wins, in the order it ARRIVED ----
+
+    /** An older run that ends Hold last must not replace the newer copy (its envelope may have expired). */
+    @Test
+    fun `an older ask held last does not replace the newer copy`() {
+        var store = HeldFrames.hold(emptyList(), held(Why.UNREACHABLE, envelope = "new", order = 9))
+        store = HeldFrames.hold(store, held(Why.UNREACHABLE, envelope = "old", order = 3))
+        assertEquals(listOf("new"), store.map { it.frameKey })
+        // The same older ask already held beside it is taken out, not kept as a second copy.
+        val both = listOf(held(Why.UNREACHABLE, envelope = "old", order = 3), held(Why.UNREACHABLE, envelope = "new", order = 9))
+        assertEquals(listOf("new"), HeldFrames.hold(both, held(Why.UNREACHABLE, envelope = "old", order = 3)).map { it.frameKey })
+        // And a newer ask replaces an older one, as before.
+        assertEquals(listOf("newer"), HeldFrames.hold(store, held(Why.UNREACHABLE, envelope = "newer", order = 12)).map { it.frameKey })
+    }
+
+    // ---- a run that throws every time is bounded by durable state ----
+
+    @Test
+    fun `failures only grow when a copy is held again, and the bound stops its replays`() {
+        var store = HeldFrames.hold(emptyList(), held(Why.FAILED, failures = 1, order = 5))
+        store = HeldFrames.hold(store, held(Why.UNREACHABLE, failures = 0, order = 4))
+        val copy = store.single()
+        assertEquals("a later hold never forgets the failures", 1, AdmissionHold.failures(copy))
+        assertEquals("nor lowers the ask's order", 5L, AdmissionHold.askOrder(copy))
+        val third = held(Why.FAILED, failures = AdmissionHold.MAX_FAILURES)
+        assertTrue(AdmissionHold.exhausted(third))
+        assertFalse(AdmissionHold.exhausted(held(Why.FAILED, failures = AdmissionHold.MAX_FAILURES - 1)))
+        assertEquals(Replay.EXHAUSTED, AdmissionHold.skipAtArrival(third, "run-A", AdmissionHold.InFlight()))
+        listOf(Replay.IN_FLIGHT, Replay.EXHAUSTED).forEach {
+            assertTrue(it.name, HeldFrames.keeps(it))
+            assertFalse(it.name, HeldFrames.stopsRun(it))
         }
     }
 }

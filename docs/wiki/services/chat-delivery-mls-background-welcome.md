@@ -79,6 +79,22 @@ tested by `AdmissionHoldTest`) classifies them where they are decided:
 - A warm hold carries the process run that refused it (`_coldOnlyRun`): that run does not even fetch it
   again (`Replay.COLD_ONLY`, kept, never stops a pass), a new process does and admits it cold. Opening the app
   leaves it held, and its replay then finds the request already answered (`already-member` and the like).
+- **Also kept:** the app opening between the pre-lock read and the prepare (the prepare answers `warm-process` or
+  `foreground-active`), the MLS state lock not acquired, and a run that THREW. A throw is counted on the copy
+  (`_failures`, durable) and bounded: after `MAX_FAILURES` (3) the copy stays held but is no longer replayed
+  (`Replay.EXHAUSTED`, said once at ERROR), the app's open admits it. No clock anywhere.
+- **One run per held copy (the herd guard).** Every push starts a pass that finds the same copies still held;
+  a copy a run holds on the lane is claimed per process run (`AdmissionHold.InFlight`, taken where the request is
+  handed to the lane, released in the run's `finally`) and skipped by the pass (`Replay.IN_FLIGHT`): 42 copies
+  and a burst of pushes queue 42 runs, not 42 per push (the shape Android killed the process for,
+  `runSerializedWithWakeLock`). A claim dies with its process run, like a draw's.
+- **The newer ask wins by arrival order, not by the order the runs end in** (`_askOrder`, the durable hold
+  counter stamped where the envelope is dispatched and carried through a replay): an older run ending last cannot
+  replace the newer copy, whose envelope may be the only one the server still holds.
+- **"Never lost" covers replays.** A request whose run is killed before it holds (the process dies mid-run) or
+  that came without an envelope (a full push) has no copy; it is re-asked by the newcomer's own cadence
+  (`requestReAdd`) and by the pending list the app reads at its open. What this entry closes is the phone
+  DECIDING to drop a request it could have kept.
 - **The lane owns the end.** The dispatch of a welcome request settles nothing (`EnvelopeRun.HANDED_TO_LANE`,
   `Replay.ON_LANE`): the run settles the held copy when it is done and keeps it when it could not run, so a
   lane that dies mid-run leaves the request held. The envelope id rides with the map for this type only

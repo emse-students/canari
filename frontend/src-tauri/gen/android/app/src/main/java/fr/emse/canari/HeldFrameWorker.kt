@@ -345,6 +345,12 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
             return next
         }
 
+        /**
+         * The order of an admission ask at the moment it ARRIVES ([AdmissionHold.ASK_ORDER_KEY]): the hold
+         * counter, durable and monotone, bumped under the store's lock.
+         */
+        internal fun nextAskOrder(context: Context): Long = synchronized(HeldStore.LOCK) { nextHoldSeq(context) }
+
         /** The hold sequence now: every wake held so far has a `seq` at or below it. Under the store's lock. */
         fun holdSeq(context: Context): Long = synchronized(HeldStore.LOCK) {
             context.getSharedPreferences(SEQ_PREFS, Context.MODE_PRIVATE).getLong("n", 0L)

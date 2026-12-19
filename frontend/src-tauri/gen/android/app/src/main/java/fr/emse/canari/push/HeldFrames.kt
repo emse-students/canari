@@ -111,16 +111,22 @@ object HeldFrames {
         // envelope, and the older copies would only fill the store ([AdmissionHold.ADMISSION_KEY]).
         val admission = frame.fields[AdmissionHold.ADMISSION_KEY]
         if (admission != null && isWake(frame)) {
-            val rest = held.filterNot {
+            val others = held.filter {
                 isWake(it) && it.fields[AdmissionHold.ADMISSION_KEY] == admission && it.frameKey != frame.frameKey
             }
-            if (rest.size != held.size) return hold(rest, frame)
+            // THE NEWER ASK WINS, by the order it arrived in ([AdmissionHold.ASK_ORDER_KEY]) and not by
+            // the order its run ended in: an older run ending last must not replace the newer copy (an
+            // older envelope may have expired, and its replay would settle the request as gone).
+            if (others.any { AdmissionHold.askOrder(it) > AdmissionHold.askOrder(frame) }) {
+                return held.filterNot { it.groupId == frame.groupId && it.frameKey == frame.frameKey }
+            }
+            if (others.isNotEmpty()) return hold(held.filterNot { it in others }, frame)
         }
         val existing = held.firstOrNull { it.groupId == frame.groupId && it.frameKey == frame.frameKey }
             ?: return held + frame
         val merged = existing.copy(
             placeholderStamps = existing.placeholderStamps + frame.placeholderStamps,
-            fields = frame.fields,
+            fields = AdmissionHold.mergedFields(existing.fields, frame.fields),
             // The newest arrival of the same envelope is the one a proof must not have seen.
             seq = maxOf(existing.seq, frame.seq),
         )
@@ -385,6 +391,13 @@ object HeldFrames {
          */
         ON_LANE,
         /**
+         * A held admission a run of THIS process already holds on the lane ([AdmissionHold.InFlight]):
+         * not queued a second time. Kept; says nothing of the wakes after it.
+         */
+        IN_FLIGHT,
+        /** A held admission whose runs threw [AdmissionHold.MAX_FAILURES] times: kept, no longer replayed. */
+        EXHAUSTED,
+        /**
          * A held admission a WARM process refused ([AdmissionHold.Why.WARM_PROCESS]) and this same
          * process run meets again: not fetched, kept for a process that is not warm. Says nothing of the
          * wakes after it.
@@ -437,7 +450,8 @@ object HeldFrames {
     /** Whether the frame stays in the store after [replay]: only for what says nothing about the frame. */
     fun keeps(replay: Replay): Boolean =
         replay == Replay.STILL_UNREACHABLE || replay == Replay.STATE_BUSY || replay == Replay.FOREGROUND ||
-            replay == Replay.UNTRIED || replay == Replay.DRAWING || replay == Replay.ON_LANE || replay == Replay.COLD_ONLY
+            replay == Replay.UNTRIED || replay == Replay.DRAWING || replay == Replay.ON_LANE || replay == Replay.COLD_ONLY ||
+            replay == Replay.IN_FLIGHT || replay == Replay.EXHAUSTED
 
     /**
      * Whether a run stops at [replay] rather than go on to its conversation's next frame. Every kept
@@ -446,7 +460,8 @@ object HeldFrames {
      * full network timeout and tells nothing new. A wake another copy is drawing says nothing of the next.
      */
     fun stopsRun(replay: Replay): Boolean =
-        keeps(replay) && replay != Replay.DRAWING && replay != Replay.ON_LANE && replay != Replay.COLD_ONLY
+        keeps(replay) && replay != Replay.DRAWING && replay != Replay.ON_LANE && replay != Replay.COLD_ONLY &&
+            replay != Replay.IN_FLIGHT && replay != Replay.EXHAUSTED
 
     /** How a job's run ends. */
     enum class RunEnd { DONE, RETRY }
@@ -468,7 +483,7 @@ object HeldFrames {
      * kept from the user, and the export must show it reached them.
      */
     fun level(replay: Replay): Level = when (replay) {
-        Replay.GONE, Replay.FOREGROUND, Replay.EMPTY, Replay.UNSHOWN, Replay.CONSUMED, Replay.UNTRIED, Replay.DRAWING, Replay.ON_LANE, Replay.COLD_ONLY -> Level.DEBUG
+        Replay.GONE, Replay.FOREGROUND, Replay.EMPTY, Replay.UNSHOWN, Replay.CONSUMED, Replay.UNTRIED, Replay.DRAWING, Replay.ON_LANE, Replay.COLD_ONLY, Replay.IN_FLIGHT, Replay.EXHAUSTED -> Level.DEBUG
         Replay.UPGRADED, Replay.REPLAYED, Replay.DRAINED, Replay.HANDLED, Replay.STILL_UNREACHABLE, Replay.STATE_BUSY -> Level.INFO
         Replay.NOT_READABLE -> Level.WARN
         Replay.FAILED -> Level.ERROR

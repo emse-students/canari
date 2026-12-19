@@ -30,7 +30,19 @@ package fr.emse.canari.push
 object AdmissionHold {
 
     /** Why a request is kept rather than settled. */
-    enum class Why { WARM_PROCESS, UNREACHABLE }
+    enum class Why {
+        /** A foreground manager lives in this process (or the app opened since the pre-lock read). */
+        WARM_PROCESS,
+
+        /** The server was never reached (add lock, key package). */
+        UNREACHABLE,
+
+        /** The MLS state lock was not acquired: a fact about this phone, not the request. */
+        STATE_BUSY,
+
+        /** The run THREW: counted per copy ([FAILURES_KEY]) and bounded by [MAX_FAILURES]. */
+        FAILED,
+    }
 
     /** What one admission run came to: settled (nothing is owed any more), or kept for a replay. */
     sealed interface End {
@@ -47,12 +59,38 @@ object AdmissionHold {
     /** The key of a warm hold: the process run that refused it, which must not replay it. */
     const val COLD_ONLY_RUN_KEY = "_coldOnlyRun"
 
-    /** The refusal token of the pre-lock read that names a warm process (`mobile/background.rs`). */
-    const val WARM_PROCESS_TOKEN = "warm-process"
+    /** The key of a held copy's arrival order: durable and monotone, so "newer ask" is a comparison, never a clock. */
+    const val ASK_ORDER_KEY = "_askOrder"
 
-    /** After the pre-lock read refused with [token]: only a warm process is kept. */
+    /** The key of a held copy's count of runs that THREW. */
+    const val FAILURES_KEY = "_failures"
+
+    /**
+     * How many throws a copy is replayed after. A run that throws every time would otherwise re-run on
+     * every push until the next open; past this the copy stays held (the app's open admits it) and is
+     * not replayed, said once at ERROR where the bound is reached. A count in durable state, never a clock.
+     */
+    const val MAX_FAILURES = 3
+
+    /**
+     * The tokens (pre-lock read AND prepare) that say the state is the app's right now: a live
+     * manager in the process, or the app in front. The same request answered later by a process that is
+     * not warm is the whole of what they ask.
+     */
+    private val APP_OWNS_STATE_TOKENS = setOf("warm-process", "foreground-active")
+
+    /** After the pre-lock read refused with [token]: only a state the app owns is kept. */
     fun afterPreLockRefusal(token: String, userId: String): End =
-        if (token == WARM_PROCESS_TOKEN) End.Hold(Why.WARM_PROCESS, userId) else End.Done
+        if (token in APP_OWNS_STATE_TOKENS) End.Hold(Why.WARM_PROCESS, userId) else End.Done
+
+    /**
+     * After the PREPARE refused with [token], past the pre-lock read: the app may have opened in
+     * between (the same race, a few milliseconds later), so the same two tokens keep the request.
+     */
+    fun afterPrepareRefusal(token: String, userId: String): End = afterPreLockRefusal(token, userId)
+
+    /** After the state lock was not acquired: kept, nothing is known about the request. */
+    fun afterStateLockBusy(userId: String): End = End.Hold(Why.STATE_BUSY, userId)
 
     /**
      * After the add-lock step: only a server that was NEVER REACHED keeps the request. A lock held by
@@ -76,14 +114,80 @@ object AdmissionHold {
      * The data map of the wake a kept request is held as: the envelope it arrived in, fetched again at
      * the replay. Silent (an admission draws nothing). [run] stamps a warm hold, null for another.
      */
-    fun heldFields(envelopeId: String, admissionKey: String, why: Why, run: String): Map<String, String> {
+    fun heldFields(
+        envelopeId: String,
+        admissionKey: String,
+        why: Why,
+        run: String,
+        askOrder: Long,
+        failures: Int = 0,
+    ): Map<String, String> {
         val base = mapOf(
             "type" to WakeAnswer.WAKE_TYPE,
             "envelopeId" to envelopeId,
             "silent" to "true",
             ADMISSION_KEY to admissionKey,
+            ASK_ORDER_KEY to askOrder.toString(),
+            FAILURES_KEY to failures.toString(),
         )
         return if (why == Why.WARM_PROCESS) base + (COLD_ONLY_RUN_KEY to run) else base
+    }
+
+    /** When the ask a copy stands for arrived (0 for a copy that names none). */
+    fun askOrder(frame: HeldFrame): Long = frame.fields[ASK_ORDER_KEY]?.toLongOrNull() ?: 0L
+
+    /** How many runs of this copy threw. */
+    fun failures(frame: HeldFrame): Int = frame.fields[FAILURES_KEY]?.toIntOrNull() ?: 0
+
+    /** Whether this copy threw [MAX_FAILURES] times: no longer replayed, left to the app's open. */
+    fun exhausted(frame: HeldFrame): Boolean = failures(frame) >= MAX_FAILURES
+
+    /**
+     * The fields of a copy that is held AGAIN under the same envelope: the new ones, with the counters
+     * that only grow kept - a hold after a failure must not forget the failures, nor an older ask's
+     * order replace a newer one.
+     */
+    fun mergedFields(existing: Map<String, String>, incoming: Map<String, String>): Map<String, String> {
+        if (!incoming.containsKey(ADMISSION_KEY)) return incoming
+        val order = maxOf(existing[ASK_ORDER_KEY]?.toLongOrNull() ?: 0L, incoming[ASK_ORDER_KEY]?.toLongOrNull() ?: 0L)
+        val failures = maxOf(existing[FAILURES_KEY]?.toIntOrNull() ?: 0, incoming[FAILURES_KEY]?.toIntOrNull() ?: 0)
+        return incoming + (ASK_ORDER_KEY to order.toString()) + (FAILURES_KEY to failures.toString())
+    }
+
+    /**
+     * The admissions the lane holds RIGHT NOW in this process run, by envelope id: claimed where the
+     * request is handed to the lane, released in the lane's `finally`. THE HERD GUARD: every push starts
+     * a pass that finds the held copies still held, and without a claim each pass would queue another run
+     * of each (n pushes by k copies of decrypts, lock calls and fetches - the shape Android killed the
+     * process for, `runSerializedWithWakeLock`). Like a draw's claim ([DrawnWakes]) it is per process
+     * run: a run that dies takes its claims with it, and the next one re-takes the copy.
+     */
+    class InFlight {
+        private val claimed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        /** True when this caller took the claim; false when a run already holds it. */
+        fun claim(key: String): Boolean = claimed.add(key)
+
+        /** Ends the claim ([claim] returned true). */
+        fun release(key: String) {
+            claimed.remove(key)
+        }
+
+        /** Whether a run holds [key] now. */
+        fun isClaimed(key: String): Boolean = claimed.contains(key)
+    }
+
+    /**
+     * What a pass does with a held copy BEFORE fetching it, or null to fetch: an exhausted copy is not
+     * replayed; a copy a run holds on the lane is not queued a second time; a warm hold is not
+     * refetched by the run that refused it.
+     */
+    fun skipAtArrival(frame: HeldFrame, currentRun: String, inFlight: InFlight): HeldFrames.Replay? = when {
+        !isAdmission(frame) -> null
+        exhausted(frame) -> HeldFrames.Replay.EXHAUSTED
+        inFlight.isClaimed(frame.frameKey) -> HeldFrames.Replay.IN_FLIGHT
+        waitsForColdProcess(frame, currentRun) -> HeldFrames.Replay.COLD_ONLY
+        else -> null
     }
 
     /** Whether [frame] is a kept admission: replayed by an event, with no replay job of its own. */
