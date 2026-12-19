@@ -24,3 +24,7 @@ referent as its root.
 - What stays owed before the first real scheme is in
   [the backlog entry](../../backlog.d/vss-reporting-scheme.md).
 - Applied by: `infrastructure/deploy/env-manifest.tsv` (`VSS_ENABLED`, `literal:true` on both estates).
+
+**Read on dev, `1.12.1-alpha.1` (2026-12-19):** `/api/public/vss/dispositifs` answers `200` on
+dev.canari-emse.fr, and `404` on dev's loopback with `Host: canari-emse.fr` or `Host: canari.emse.fr`.
+The production half is one request after the stable deploys ([the scheme's entry](../../backlog.d/vss-reporting-scheme.md)).

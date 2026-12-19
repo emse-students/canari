@@ -46,8 +46,8 @@ referent. The owner's answers of 2026-12-19 are recorded:
 **After `1.12.1` deploys on production**: one anonymous `GET https://canari.emse.fr/api/public/vss/dispositifs`
 answers `200` (an empty list), which proves the host's proxy passes `Host` through as the guard expects
 (its virtual hosts set `proxy_set_header Host $host`, read 2026-12-19). It cannot be a `Reading owed`
-entry: gate 9 would refuse the very stable that makes it readable. The dev half is
-[its own reading](vss-host-guard-reading-on-dev.md).
+entry: gate 9 would refuse the very stable that makes it readable. The dev half was read on `1.12.1-alpha.1` (2026-12-19): `200` on dev.canari-emse.fr, `404` on dev's loopback
+with `Host: canari-emse.fr` and with `Host: canari.emse.fr`.
 
 **Owed before the first REAL scheme opens** (none blocks the switch-on with no scheme, since nobody can
 deposit before a scheme exists):
