@@ -7,8 +7,7 @@ import kitConfig from './kit.config.js';
 import tailwindcss from '@tailwindcss/vite';
 import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { workerStandIns } from './workerStandIns.js';
-import { transcriptionRuntime } from './transcriptionRuntime.js';
-import { compiledIn } from './scripts/check-transcription-chunks.mjs';
+import { transcriptionRuntime, transcriptionSwitchDefine } from './transcriptionRuntime.js';
 import { demoBuild, isDemoBuild } from './demo/vitePlugin.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -177,13 +176,8 @@ export default defineConfig(async () => ({
     chunkSizeWarningLimit: 1060,
   },
   define: {
-    // `VOICE_TRANSCRIPTION_COMPILED` (src/lib/features.ts) as a literal the bundler folds: a constant
-    // imported across modules is NOT folded (measured in CI, 2026-12-19: the switched-off feature's lazy
-    // block and worker were still emitted), a define is. `scripts/check-transcription-chunks.mjs`
-    // asserts the output.
-    __VOICE_TRANSCRIPTION_COMPILED__: JSON.stringify(
-      compiledIn(readFileSync(path.resolve(__dirname, 'src/lib/features.ts'), 'utf8'))
-    ),
+    // The transcription switch as a literal the bundler folds (see transcriptionSwitchDefine).
+    ...transcriptionSwitchDefine(__dirname),
     'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
     // The build name `/_app/version.json` serves (kit.config.js `version.name`), compiled into every
     // bundle - the browser-wide MLS worker's included, which cannot read `$app/env`. It makes each

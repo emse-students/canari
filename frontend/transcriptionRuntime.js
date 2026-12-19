@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { compiledIn } from './scripts/check-transcription-chunks.mjs';
 
 /** The import `@huggingface/transformers` makes that this plugin redirects. */
 export const ORT_WEBGPU_SPECIFIER = 'onnxruntime-web/webgpu';
@@ -40,4 +42,18 @@ export function transcriptionRuntime(fromFile = import.meta.url) {
       return fromTransformers ? entry : null;
     },
   };
+}
+
+/**
+ * The `define` entry that hands `VOICE_TRANSCRIPTION_COMPILED` (`src/lib/features.ts`, the one place
+ * it is written) to the bundler AND to the test runner as a literal. An imported constant is not
+ * folded across modules, a define is: with the switch off the lazy transcript block and its worker
+ * are not emitted (`scripts/check-transcription-chunks.mjs` asserts the output).
+ *
+ * @param {string} frontendDir the `frontend/` directory
+ * @returns {Record<string, string>}
+ */
+export function transcriptionSwitchDefine(frontendDir) {
+  const features = readFileSync(path.join(frontendDir, 'src/lib/features.ts'), 'utf8');
+  return { __VOICE_TRANSCRIPTION_COMPILED__: JSON.stringify(compiledIn(features)) };
 }
