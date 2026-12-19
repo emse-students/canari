@@ -7,7 +7,7 @@
  */
 import { settings } from '$lib/stores/settingsStore.svelte';
 import { Log } from '$lib/utils/Log';
-import { backdropFadeMs, backdropsActive } from './backdropPolicy';
+import { backdropFadeMs, backdropMotifsDrawn, backdropsActive } from './backdropPolicy';
 
 const MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const TRANSPARENCY_QUERY = '(prefers-reduced-transparency: reduce)';
@@ -45,6 +45,10 @@ export const backdropState = {
       reducedMotion,
       reducedTransparency,
     });
+  },
+  /** Whether the decorative drawings are rendered (desktop width only; a phone keeps the tint). */
+  get motifs(): boolean {
+    return backdropMotifsDrawn({ desktop });
   },
   /** The cross-fade duration to use now. */
   get fadeMs(): number {

@@ -66,6 +66,10 @@ The neutral patterns are a bell, a person, a magnifier, a compass and a book.
   is written ([backlog](../backlog.d/section-backdrops-bench-reading.md)).
 - **Cross-fade**: `transition:fade|global` on the keyed layer, duration `backdropFadeMs`: 200 ms
   from 48 rem of width, 0 on a phone and under reduced motion. Opacity only.
+- **A phone draws the tint and NO pattern** (owner, 2026-12-19, [decision](../decisions/2026-12-19/backdrop-tint-only-on-phone.md)): the patterns blinked when changing screens.
+  `backdropMotifsDrawn` (`backdropPolicy.ts`, wired as `backdropState.motifs`) is true from 48 rem only, so the pattern nodes are not rendered on a phone or a native app. Where the fade is 0
+  (phone, reduced motion) the layer is ONE persistent `div` whose `data-section` changes, never a `{#key}` re-creation; the keyed fade survives on desktop. Tested in
+  `SectionBackdrop.svelte.test.ts`.
 
 ## Contrast (computed, `backdropContrast.test.ts`)
 
