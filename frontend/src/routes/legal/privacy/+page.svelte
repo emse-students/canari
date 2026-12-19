@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="10/12/2026"
+  updated="19/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -784,6 +784,32 @@
         </dd>
       </div>
       <div>
+        <dt>Signalement de violences sexistes et sexuelles</dt>
+        <dd>
+          Canari peut héberger un dispositif de signalement des violences sexistes et sexuelles, du
+          harcèlement et des discriminations, dont les référents sont nommés dans l'application.
+          Aucun n'est ouvert pour l'instant. Un signalement et la conversation qui le suit sont
+          chiffrés sur votre appareil pour les seuls référents que vous gardez : Canari ne peut pas
+          les lire. Vous pouvez signaler sans compte, ou depuis votre compte sans dire qui vous êtes
+          : votre appareil passe alors par un canal qui n'envoie ni compte, ni cookie, ni
+          identifiant, et les services de Canari ne gardent ni votre adresse IP ni l'heure précise.
+          Si vous signez votre témoignage, les référents savent qu'il vient de vous. Le serveur
+          garde le témoignage, la conversation et les pièces jointes sous forme chiffrée (les
+          fichiers complétés jusqu'à une taille type), la semaine de chaque message et sa classe de
+          taille, les appareils de référents qui peuvent le lire (et donc les référents que vous
+          avez écartés), un identifiant de dossier et l'empreinte de votre code de suivi. Ce code
+          n'est gardé ni par Canari ni sur votre téléphone : vous seul le détenez, et un code perdu
+          ne peut pas être redonné. La liste signée de l'équipe désigne chaque référent par
+          l'identifiant de son compte ; leurs notes sur un dossier sont chiffrées comme lui, et,
+          s'ils l'activent, une notification sans contenu leur signale une nouvelle activité. La
+          machine de l'École qui héberge Canari note encore, comme pour toute requête, l'adresse IP,
+          l'heure et l'adresse de la page dans son journal (section 6) : nous demandons à l'École de
+          ne plus le faire pour ces pages avant l'ouverture d'un dispositif réel. Le réseau d'où
+          vous écrivez peut aussi garder votre adresse. La version web est servie par notre serveur
+          ; l'application installée est plus sûre, et la page le dit.
+        </dd>
+      </div>
+      <div>
         <dt>Cotisations des anciennes bases (personnes sans compte)</dt>
         <dd>
           Pour permettre aux cotisants du BDE et du Cercle d'avant Canari de retrouver leur
@@ -1377,6 +1403,13 @@
               Conservés pour la comptabilité des associations ; détachés de votre compte à sa
               suppression (un remboursement est conservé aussi longtemps que le paiement qu'il
               rembourse). Lydia conserve ses propres données selon sa politique.
+            </td>
+          </tr>
+          <tr>
+            <td>Dossiers de signalement (violences sexistes et sexuelles)</td>
+            <td>
+              Fixée avec les référents avant l'ouverture d'un dispositif réel ; aucun dossier
+              n'existe pour l'instant
             </td>
           </tr>
           <tr>
