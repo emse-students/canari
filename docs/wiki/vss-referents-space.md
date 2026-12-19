@@ -32,10 +32,10 @@ the switcher's snapshot; every page boot releases it.
   very act just written stops the walk (`stuck`) rather than writing it for ever.
 - **The keystore's refusals are told apart**: only the keystore's own word that nothing is there offers
   to start this phone again (which wipes it); a lockout or a locked keychain says to try later. A key
-  the keychain kept across a reinstall is adopted, never overwritten. Its chain memory is gone with the app
-  data, so it is anchored again like a newcomer's: a colleague's invitation scanned on
-  `/vss/referents/join`. **A root alone has nobody to scan, so a scheme's root coopts a second
-  referent before it takes real dossiers** - the same reason there is no recovery key.
+  the keychain kept across a reinstall is adopted, never overwritten. Its chain memory is gone with the
+  app data, so it is anchored again like a newcomer's: a colleague's invitation scanned on
+  `/vss/referents/join`. **A root alone has nobody to scan, so a scheme's root coopts a second referent
+  before it takes real dossiers** - the same reason there is no recovery key.
 - **Names come from the referents**: the document's names are typed by the referent who signs them,
   the profile name the server gives shown beside the field and never put in it; elsewhere a name not
   yet signed is shown as the server's.
@@ -44,26 +44,26 @@ the switcher's snapshot; every page boot releases it.
   second signature, and the journal of every act.
 - **A dossier**: the report under the form it was filed with, then the talk. A signed report shows the
   account it claims and the check (`referent/identity.ts`). EVERY phone checks for itself: it asks the
-  server for the keys the signing device publishes and checks the signature natively. A recorded
-  verdict is never believed over that check: one that disagrees is told, naming who recorded it. The
-  lookups leave no trace at rest: nginx serves `/api/mls/devices/<user>/<device>/signature-keys` with
-  no access line (on the DECODED path, `.+`), chat-delivery counts keys and names nobody, and the
-  signer's NAME comes from `/api/vss/dossiers/<id>/names/<account>` (`signerNameOf`), never from
-  `/api/users`, whose access line would name them. The phone's own log says neither: their request
-  lines are debug, which the log ring never keeps, and name no id even there (`requestPath.ts`, the
-  401 renewal included). The server cannot check `<account>` against the sealed claim, so a reader
-  of a dossier can ask any account's name there, as `/api/users` already allows, unlogged. An ANONYMOUS report makes the phone ask both about
-  its own account instead, so the number of requests does not sort the dossiers; a server watching
-  live still sees who asks, and asking about oneself IS the decoy (no colleague can stand in: the
-  chain names referents by their scheme keys, not by the MLS devices the key route takes).
+  server for the keys the signing device publishes and checks the signature natively. A recorded verdict
+  is never believed over that check: one that disagrees is told, naming who recorded it. The lookups
+  leave no trace at rest: nginx serves `/api/mls/devices/<user>/<device>/signature-keys` with no access
+  line (on the DECODED path, `.+`), chat-delivery counts keys and names nobody, and the signer's NAME
+  comes from `/api/vss/dossiers/<id>/names/<account>` (`signerNameOf`), never from `/api/users`, whose
+  access line would name them. The phone's own log says neither: their request lines are debug, which
+  the log ring never keeps, and name no id even there (`requestPath.ts`, the 401 renewal included). The
+  server cannot check `<account>` against the sealed claim, so a reader of a dossier can ask any
+  account's name there, as `/api/users` already allows, unlogged. An ANONYMOUS report makes the phone
+  ask both about its own account instead, so the number of requests does not sort the dossiers; a server
+  watching live still sees who asks, and asking about oneself IS the decoy (no colleague can stand in:
+  the chain names referents by their scheme keys, not by the MLS devices the key route takes).
 - **One verdict per dossier, in the notes**: the first phone to see a dossier (on its page, or in the
-  scheme's walk, opened or not) records what it saw of the identity as a note: the key that verified
-  the signature, none signed, none published (`unlisted`, inconclusive: never shown as a verdict), or
-  "names nobody" for an anonymous report. No answer from the server writes nothing. Every dossier gets exactly one, in
-  the log the depositor never reads and no push follows, so the server can tell neither a signed
-  report nor a verdict from words. It serves once the device is published no more: then the page
-  shows that verdict, NAMED, re-checked against the key it recorded. No key published and no verdict,
-  or no answer: marked unchecked.
+  scheme's walk, opened or not) records what it saw of the identity as a note: the key that verified the
+  signature, none signed, none published (`unlisted`, inconclusive: never shown as a verdict), or "names
+  nobody" for an anonymous report. No answer from the server writes nothing. Every dossier gets exactly
+  one, in the log the depositor never reads and no push follows, so the server can tell neither a signed
+  report nor a verdict from words. It serves once the device is published no more: then the page shows
+  that verdict, NAMED, re-checked against the key it recorded. No key published and no verdict, or no
+  answer: marked unchecked.
 - **The files of a report** are listed by the names the sealed report gives and opened on the phone
   ([vss-attachments](protocols/vss-attachments.md)). "Open" SAVES the decrypted file, in the clear, in
   the device's downloads, outside the key store: the page says so above the files.
@@ -72,8 +72,8 @@ the switcher's snapshot; every page boot releases it.
   note opens it; opening the page and the scheme's walk do what it owes (a new key after an exclusion
   above all) right after the dossier's own upkeep.
 - **A server restored from a backup**: a read that finds entries this phone holds and the server lacks
-  hands them back once (`restoreTeamEntries`, `restoreDossierEntries`, `restoreNoteEntries`), then reads again; only a loss
-  that persists is told on the screen.
+  hands them back once (`restoreTeamEntries`, `restoreDossierEntries`, `restoreNoteEntries`), then reads
+  again; only a loss that persists is told on the screen.
 - **A colleague whose account was deleted** is named on the team page: new dossiers stay sealed to them
   until a referent removes them.
 - **The document**: the referents' names, the welcome, the emergency contacts, the form (the Canari
@@ -92,11 +92,12 @@ and **push only**:
   NOWHERE in the general notification settings, which name nothing of the scheme
   (`SWITCHED_ELSEWHERE_CATEGORIES`). The category id lives server side and in the store; it is in no
   payload. No bell row is ever written.
-- **The words**: title "Nouvelle activité" / "New activity", body "Ouvrez l'app pour la voir." / "Open the app to see it." (a title "Canari" would be a translated literal the native strings guard refuses), no actor, no fragment,
-  composed by the device from the content key `social_quiet_activity`. The deep link is the typed
-  target `activity` (`fr.emse.canari://activity`), resolved by the app to `/vss/referents`. No
-  payload field carries "vss", "report" or "referent" (`push-content.spec.ts` asserts it), because a
-  lock screen, FCM and APNs all read it.
+- **The words**: title "Nouvelle activité" / "New activity", body "Ouvrez l'app pour la voir." / "Open
+  the app to see it." (a title "Canari" would be a translated literal the native strings guard refuses),
+  no actor, no fragment, composed by the device from the content key `social_quiet_activity`. The deep
+  link is the typed target `activity` (`fr.emse.canari://activity`), resolved by the app to
+  `/vss/referents`. No payload field carries "vss", "report" or "referent" (`push-content.spec.ts`
+  asserts it), because a lock screen, FCM and APNs all read it.
 - **When**: after the transaction commits, for an entry whose kind is `open` (a new deposit) or
   `message` (a depositor's or a referent's). Never for a restore (`restoreChain`, `restoreDossier`),
   an admission, an exclusion, a rekey or a new code, and not for a duplicate already stored.

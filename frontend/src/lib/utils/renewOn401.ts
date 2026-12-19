@@ -32,7 +32,7 @@
  *   BOUNDED by the request it serves, never left to hold the caller past its own deadline.
  */
 
-import { loggedRequestPath } from './requestPath';
+import { isQuietRequestPath, loggedRequestPath, redactRequestText } from './requestPath';
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
 
 /**
@@ -90,6 +90,15 @@ export interface RenewOn401Options<R> {
   refusedTokens?: RefusedRenewedToken;
 }
 
+/**
+ * Where a renewal's ordinary progress is said: debug for the reporting scheme's routes, so that not
+ * even a redacted line in the log ring dates a referent's reading (requestPath.ts); log otherwise.
+ * Its refusals stay warnings: a defect is said wherever it happens.
+ */
+function progress(where: string): (line: string) => void {
+  return isQuietRequestPath(where.slice(where.indexOf(' ') + 1)) ? console.debug : console.log;
+}
+
 /** An answer with a status: a `Response`, or a reader's result that already consumed one. */
 type Answered = { status: number };
 
@@ -136,7 +145,9 @@ function boundedBy<T>(p: Promise<T>, signal: AbortSignal | null | undefined): Pr
 async function tokenAfter401<R>(refused: string, opts: RenewOn401Options<R>): Promise<string> {
   const now = await opts.tokenNow();
   if (now !== refused) {
-    console.log(`[AUTH] ${opts.where}: the token was renewed meanwhile - sent again with it`);
+    progress(opts.where)(
+      `[AUTH] ${opts.where}: the token was renewed meanwhile - sent again with it`
+    );
     return now;
   }
   return opts.renew();
@@ -172,7 +183,7 @@ export async function resendAfter401<R extends Answered>(
   }
   // An EXPECTED line, not an accusation: an access token expiring between its read and its use is
   // ordinary. What would accuse - a renewal that fails, a renewed token refused - warns below.
-  console.log(
+  progress(opts.where)(
     `[AUTH] 401 on ${opts.where} - renewing the token and sending the same request once more`
   );
   await discard(first, opts.where);
@@ -207,7 +218,7 @@ export async function resendAfter401<R extends Answered>(
     );
     throw refusal;
   }
-  console.log(`[AUTH] ${retry.status} on ${opts.where} after the token renewal`);
+  progress(opts.where)(`[AUTH] ${retry.status} on ${opts.where} after the token renewal`);
   return retry;
 }
 
@@ -221,7 +232,9 @@ export async function sendRenewingOn401<R extends Answered>(
   opts: RenewOn401Options<R>
 ): Promise<R> {
   const first = await send(token);
-  return first.status === 401 ? resendAfter401(first, send, token, opts) : first;
+  if (first.status !== 401) return first;
+  // Every line below names `where`: redacted here whatever the caller passed (requestPath.ts).
+  return resendAfter401(first, send, token, { ...opts, where: redactRequestText(opts.where) });
 }
 
 /** The bearer token a request's headers carry, or `null` when it carries none. */

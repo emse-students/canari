@@ -29,6 +29,7 @@ import { assertJsonLeafBudget } from '$lib/utils/jsonLeafBudget';
 import { markIfSuspended, noteAnswerAfterEdge, suspensionStamp } from '$lib/utils/suspensionEpoch';
 import { NotFromApiError, responseOrigin } from '$lib/utils/apiJson';
 import { speaksJsonOnly } from '$lib/utils/jsonRoutes';
+import { loggedRequestPath } from '$lib/utils/requestPath';
 import {
   bodyByteLength,
   classOfMethod,
@@ -98,17 +99,17 @@ export async function trackRequestOutcome(
       tracked.answered(bytes < LATENCY_BODY_CEILING_BYTES, stackOfAnswer(res));
     } else if (speaksJsonOnly(url) && isForeignSuccess(res.status)) {
       // A FOREIGN SUCCESS ON A JSON-ONLY ROUTE IS NO ANSWER: the server is not there, a portal is.
-      const path = url.split('?')[0];
+      const path = loggedRequestPath(url);
       const type = res.headers.get('content-type');
       console.debug(
         `[CONNECTIVITY] ${method} ${path} answered ${res.status} with ${type ?? 'no content type'} on a JSON-only route - the server is behind something else`
       );
       tracked.failed(new NotFromApiError(`${method} ${path}`, res.status, type));
     } else {
-      // The PATH only: a query can carry what no log may (a sender's address hash, a search), and
-      // this line reaches the uploaded log (review of #4323).
+      // The PATH only, as a log may name it (requestPath.ts): a query can carry what no log may (a
+      // sender's address hash, a search), and this line reaches the uploaded log (review of #4323).
       tracked.unproven(
-        `${method} ${url.split('?')[0]} answered ${res.status} with ${res.headers.get('content-type') ?? 'no content type'}`
+        `${method} ${loggedRequestPath(url)} answered ${res.status} with ${res.headers.get('content-type') ?? 'no content type'}`
       );
     }
     return res;
