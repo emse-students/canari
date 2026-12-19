@@ -50,7 +50,7 @@ export function voiceTranscriptionAvailable(
 const MIN_DEVICE_MEMORY_GB = 4;
 
 /** What the browser reports, or `null` when it does not say (Firefox, Safari: nothing to refuse on). */
-export function deviceMemoryGb(): number | null {
+function deviceMemoryGb(): number | null {
   const value = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   return typeof value === 'number' ? value : null;
 }
