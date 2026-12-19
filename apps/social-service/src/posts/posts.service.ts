@@ -90,7 +90,15 @@ import {
   followedFeedSql,
   forYouFollowedSql,
 } from './republished-feed-sql';
-import { listKind, type ListPostsParams } from './list-feed';
+import {
+  feedVisibilityOpts,
+  listKind,
+  type ListPostsFeed,
+  type ListPostsParams,
+  VIEW_AS_FEEDS,
+  type ViewAsFeed,
+  viewAsReasonsFor,
+} from './list-feed';
 import { engagedAccountsSql } from './engagement-sql';
 import {
   FOR_YOU_WINDOW_DAYS,
@@ -163,6 +171,7 @@ interface RankedArm {
 import {
   authorDoorHoldsSql,
   commentsWithheldFromViewerSql,
+  postVisibilityReasonsSql,
   postVisibleToViewerSql,
   readInFeedAudience,
   reviewCohortAuthorFilterSql,
@@ -2257,6 +2266,115 @@ export class PostsService {
   }
 
   /**
+   * "VOIR EN TANT QUE" (owner, 2026-12-17, docs/wiki/decisions/2026-12-17/admin-view-as-member-design.md):
+   * one page of a chronological feed exactly as member `asUserId` is served it, for a platform admin
+   * checking audiences. THE ONE IMPLEMENTATION: the rows come from `listPostRows` and the decoration
+   * from `decorateListRows`, the very functions `listPosts` runs, with the member as the reader and
+   * `isAdmin: false` - an admin member is shown the audience rules, which is what a permission check
+   * is for (the moderation door that opens everything is not what they are checking).
+   *
+   * READ-ONLY BY CONSTRUCTION: no list cache is read or written (the page is not the admin's own, and
+   * not the member's either), no ranked feed is reachable (`ViewAsFeed`; a ranked page writes its
+   * snapshot), nothing is marked read or counted, nobody is notified, and NO LINE NAMES THE PERSON
+   * (owner: "Aucune trace"). Every row carries `viewAsReasons`, the names of the doors that open it
+   * to the member, read from the same fragments as the predicate (`postVisibilityReasonsSql`).
+   */
+  async listPostsAsMember(params: {
+    asUserId: string;
+    feed: ViewAsFeed;
+    limit: number;
+    offset: number;
+    promo?: number;
+    formation?: string;
+    withReplays?: boolean;
+  }): Promise<any[]> {
+    if (!(VIEW_AS_FEEDS as readonly string[]).includes(params.feed)) {
+      // A ranked feed WRITES its snapshot: refused here whatever the caller's validation did.
+      this.logger.warn(`[VIEW_AS] refused feed ${String(params.feed)}: not a read-only feed`);
+      throw new BadRequestException('This feed cannot be read as a member');
+    }
+    this.logger.debug(`[VIEW_AS] list ${params.feed}: read-only, no cache, no snapshot`);
+    const listParams: ListPostsParams = {
+      limit: params.limit,
+      offset: params.offset,
+      feed: params.feed,
+      viewerUserId: params.asUserId,
+      isAdmin: false,
+      promo: params.promo,
+      formation: params.formation,
+      withReplays: params.withReplays === true,
+    };
+    const rows = await this.listPostRows(listParams);
+    const reasons = await this.visibilityReasonsFor(
+      rows.map((r: any) => r.id),
+      params.asUserId,
+      params.feed
+    );
+    const decorated = await this.decorateListRows(rows, params.asUserId, false);
+    const page = await this.withAuthorFollowFacts(
+      await this.withReplayRowFacts(decorated),
+      params.asUserId
+    );
+    return (page as any[]).map((p) => ({
+      ...p,
+      viewAsReasons: viewAsReasonsFor(p.anonymous, reasons.get(p.id) ?? []),
+    }));
+  }
+
+  /**
+   * WHY ONE POST IS, OR IS NOT, IN MEMBER `asUserId`'s AUDIENCE: `visible` from the real predicate
+   * (`postVisibleToViewerSql`), `reasons` the doors that open it, `publicGate` whether the post's
+   * "for students" and institution-public gates admit the member. Content-free: no body, no author.
+   * Null when the post or the member does not exist. Read-only, and logs no identity.
+   */
+  async explainPostAsMember(
+    asUserId: string,
+    postId: string
+  ): Promise<{ visible: boolean; reasons: string[]; publicGate: boolean } | null> {
+    this.logger.debug('[VIEW_AS] explain one post: read-only');
+    const { reasons, gate } = postVisibilityReasonsSql('vp', 'vu', { readGrants: true });
+    const rows: {
+      visible: boolean;
+      reasons: string[];
+      publicGate: boolean;
+      anonymous: boolean | null;
+    }[] = await this.postRepo.manager.query(
+      `SELECT ${postVisibleToViewerSql('vp', '$2')} AS visible,
+           ${reasons} AS reasons, ${gate} AS "publicGate", vp.anonymous AS anonymous
+         FROM posts vp JOIN users vu ON vu.id = $2
+         WHERE vp.id = $1::uuid`,
+      [postId, asUserId]
+    );
+    if (!rows[0]) {
+      this.logger.debug('[VIEW_AS] explain: post or member not found');
+      return null;
+    }
+    // An anonymous post's doors would name its writer: see `viewAsReasonsFor`.
+    const { anonymous, ...answer } = rows[0];
+    return { ...answer, reasons: viewAsReasonsFor(anonymous, answer.reasons) };
+  }
+
+  /** The door names that open each post of `ids` to the member, read with the feed's own options. */
+  private async visibilityReasonsFor(
+    ids: string[],
+    asUserId: string,
+    feed: ListPostsFeed
+  ): Promise<Map<string, string[]>> {
+    if (ids.length === 0) return new Map();
+    const { reasons } = postVisibilityReasonsSql('vp', 'vu', {
+      ...feedVisibilityOpts(feed),
+      readGrants: true,
+    });
+    const rows: { id: string; reasons: string[] }[] = await this.postRepo.manager.query(
+      `SELECT vp.id, ${reasons} AS reasons
+       FROM posts vp JOIN users vu ON vu.id = $2
+       WHERE vp.id = ANY($1::uuid[])`,
+      [ids, asUserId]
+    );
+    return new Map(rows.map((r) => [r.id, r.reasons]));
+  }
+
+  /**
    * WHERE THE READER STANDS WITH EACH SERVED AUTHOR, ON THE ROW (`authorFollow`: `accepted`,
    * `pending` or `none`), so the feed's "Suivre" chips draw with the page instead of one round trip
    * after it (the client asked `me/follow-statuses` once the rows had named their authors: the
@@ -2500,12 +2618,12 @@ export class PostsService {
     // user 2026-10-25): what an accepted follower reads across spaces (WP-F5) appears in Suivis,
     // never in these two - the predicate without its follower disjunct.
     const spaceVisibleAt = (index: number) =>
-      `AND ${postVisibleToViewerSql('posts', `$${index}`, { followers: false })} ${this.replayNotRemovedSql(withReplays, `$${index}`)}`;
+      `AND ${postVisibleToViewerSql('posts', `$${index}`, feedVisibilityOpts('all'))} ${this.replayNotRemovedSql(withReplays, `$${index}`)}`;
     // "Associations" lists what associations publish and republish; a MEMBER repost is a person's
     // reach, and appears in Suivis only (WP-F6) - an entity post a reader sees only because someone
     // they follow reposted it is not in this feed.
     const associationsVisibleAt = (index: number) =>
-      `AND ${postVisibleToViewerSql('posts', `$${index}`, { memberReposts: false })} ${this.replayNotRemovedSql(withReplays, `$${index}`)}`;
+      `AND ${postVisibleToViewerSql('posts', `$${index}`, feedVisibilityOpts('associations'))} ${this.replayNotRemovedSql(withReplays, `$${index}`)}`;
 
     if (feed === 'foryou' || (feed === 'reels' && params.ranked === true)) {
       // THE RANKED LISTS (`for-you-feed.ts`): every filter of the arms above, bound per query.

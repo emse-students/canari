@@ -9323,5 +9323,40 @@
         "daysPlural=other": "PDF, JPEG, PNG ou WebP, 8 Mo au plus. Lisible par les gestionnaires du formulaire, et supprimé {days} jours après votre réponse."
       }
     }
-  ]
+  ],
+  "admin_viewas_title": "Voir en tant que",
+  "admin_viewas_subtitle": "Lecture seule, sans aucune trace : les fils tels que cette personne les voit.",
+  "admin_viewas_banner": "Tu lis les fils comme cette personne les voit. Rien n'est enregistré, rien n'est modifié, et les messages ne sont jamais montrés.",
+  "admin_viewas_feeds_label": "Fils",
+  "admin_viewas_feed_all": "Tout",
+  "admin_viewas_feed_followed": "Suivis",
+  "admin_viewas_feed_custom": "Personnalisé",
+  "admin_viewas_feed_associations": "Associations",
+  "admin_viewas_feed_reels": "CanaReels",
+  "admin_viewas_load_error": "Impossible de charger ce fil. Réessaie dans un instant.",
+  "admin_viewas_empty": "Rien dans ce fil pour cette personne.",
+  "admin_viewas_media_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} média",
+        "countPlural=other": "{count} médias"
+      }
+    }
+  ],
+  "admin_viewas_reasons_label": "Visible parce que :",
+  "admin_viewas_reasons_none": "aucune porte ne l'ouvre",
+  "admin_viewas_more": "Voir la suite",
+  "admin_viewas_open": "Voir en tant que cette personne",
+  "admin_viewas_reason_cohort": "cohorte en relecture",
+  "admin_viewas_reason_author": "auteur du post",
+  "admin_viewas_reason_shared_space": "espace partagé avec l'auteur",
+  "admin_viewas_reason_personal_republication": "republication acceptée par l'auteur",
+  "admin_viewas_reason_follower": "abonnée ou abonné de l'auteur",
+  "admin_viewas_reason_repost": "repartagé par une personne suivie",
+  "admin_viewas_reason_association": "audience de l'association",
+  "admin_viewas_reason_staff_campus": "personnel du campus",
+  "admin_viewas_reason_republication": "republié par une association",
+  "admin_viewas_reason_anonymous": "post anonyme : la porte qui l'ouvre n'est pas montrée"
 }
