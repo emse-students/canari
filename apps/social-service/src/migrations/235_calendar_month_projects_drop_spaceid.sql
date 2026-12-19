@@ -31,4 +31,8 @@
 
 SET lock_timeout = '5s';
 
+BEGIN;
+
 ALTER TABLE calendar_month_projects DROP COLUMN IF EXISTS "spaceId";
+
+COMMIT;

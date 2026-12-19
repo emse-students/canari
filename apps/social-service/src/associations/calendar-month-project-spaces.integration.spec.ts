@@ -247,8 +247,41 @@ maybe('migration 218 against PostgreSQL (a month belongs to several spaces)', ()
             AND EXISTS (SELECT 1 FROM calendar_month_project_spaces l WHERE l."projectId" = p.id)`
       )
     ).toEqual([{ n: 0 }]);
-    // Dropping again after the rollback leaves the column gone.
+    // Dropping again after the rollback leaves the column gone, and the rollback restores it again.
     await client.query(M235);
     expect(await legacyColumn()).toHaveLength(0);
+    await client.query(rollbackSql(M235));
+    expect(await legacyColumn()).toHaveLength(1);
+  });
+
+  it('chains the rollbacks: 235 DOWN then 218 DOWN rebuilds the shape of 190', async () => {
+    await client.query(rollbackSql(M235));
+    await client.query(rollbackSql(M218));
+    expect(await rows(`SELECT to_regclass('calendar_month_project_spaces')::text AS t`)).toEqual([
+      { t: null },
+    ]);
+    expect(
+      await rows(`SELECT count(*)::int AS n FROM calendar_month_projects WHERE "spaceId" IS NULL`)
+    ).toEqual([{ n: 0 }]);
+    expect(
+      await rows(
+        `SELECT is_nullable FROM information_schema.columns
+          WHERE table_schema = $1 AND table_name = 'calendar_month_projects' AND column_name = 'spaceId'`,
+        [schema]
+      )
+    ).toEqual([{ is_nullable: 'NO' }]);
+    // The unique key (spaceId, month) and the cascade foreign key are back.
+    await expect(
+      client.query(
+        `INSERT INTO calendar_month_projects ("spaceId", month, settings) VALUES ($1, '2027-03', $2::jsonb)`,
+        [SPACES[2], SETTINGS]
+      )
+    ).rejects.toMatchObject({ code: '23505' });
+    await expect(
+      client.query(
+        `INSERT INTO calendar_month_projects ("spaceId", month, settings) VALUES ($1, '2027-04', $2::jsonb)`,
+        [id(99), SETTINGS]
+      )
+    ).rejects.toMatchObject({ code: '23503' });
   });
 });

@@ -794,7 +794,7 @@ a reload: the BDE rebuilt the month from nothing every time, and only officers c
 `infrastructure/migration-approvals.txt`) once 218 had shipped in stable 1.11.1 and 1.11.2; its own
 commented `DOWN` block restores the nullable column, refilled with the lowest linked space, and the
 218 rollback then applies as written. Nothing reads or writes the column: the service's project
-insert names only `month, settings, photo`, and every read goes through the link table. The rollback is the commented `DOWN` block of the file: it copies a shared
+insert names only `month, settings, photo`, and every read goes through the link table. The column is gone only once a stable ships 235 (a held migration, so its approval line comes first); the lead measures it on dev through a pre-release before that stable. The rollback is the commented `DOWN` block of the file: it copies a shared
 project once per space (publication included), so the 190 shape comes back with no data lost.
 `calendar-month-project-spaces.integration.spec.ts` applies 190 then 218 on a real database and
 proves both ways. **There is no trigger**: a project whose every space was deleted (the link rows
