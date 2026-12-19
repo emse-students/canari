@@ -122,6 +122,25 @@ describe('whenRegistrationMayGoOut', () => {
     expect(released).toBe(true);
   });
 
+  it('shares one wait between concurrent registrations: one held line, one release line', async () => {
+    const app = fakeSource(false);
+    let released = 0;
+    const first = whenRegistrationMayGoOut('ios', app.source).then(() => released++);
+    const second = whenRegistrationMayGoOut('ios', app.source).then(() => released++);
+    await Promise.resolve();
+    expect(app.listeners.size).toBe(1);
+    app.set(true);
+    await Promise.all([first, second]);
+    expect(released).toBe(2);
+    const lines = vi.mocked(console.info).mock.calls.map((c) => String(c[0]));
+    expect(lines.filter((l) => l.includes('registration held'))).toHaveLength(1);
+    expect(lines.filter((l) => l.includes('the held iOS registration goes out'))).toHaveLength(1);
+    // A later hold starts a fresh wait: the share does not outlive its release.
+    app.set(false);
+    void whenRegistrationMayGoOut('ios', app.source);
+    expect(app.listeners.size).toBe(1);
+  });
+
   it('never waits on Android, or on an iOS app already on screen', async () => {
     const off = fakeSource(false);
     await whenRegistrationMayGoOut('android', off.source);

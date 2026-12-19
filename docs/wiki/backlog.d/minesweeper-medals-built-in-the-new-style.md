@@ -1,6 +1,6 @@
 ## P2 - Build the Minesweeper medals: the strip of five, the shelf, the sheet and the 37 drawings
 
-target: 1.12.0
+target: 1.12.1
 
 The owner's decisions on the medals mock-up are in [the decision page](../decisions/2026-12-17/minesweeper-medals-mockup.md); this
 entry is the BUILD, nothing of it exists yet. Today the profile shows the achievements block as one replaceable component

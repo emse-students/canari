@@ -1,6 +1,6 @@
 ## A "Transcrire" action on voice notes, transcribed on the device only (owner, 2026-12-16)
 
-target: 1.12.0
+target: 1.12.1
 
 **Decided by the owner on 2026-12-16:** a voice note, received or sent, gets a "Transcrire" action.
 The transcription runs ON THE DEVICE and nowhere else

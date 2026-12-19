@@ -1,0 +1,3 @@
+### Changed - the next stable is 1.12.0, and the iPhone's held registration says so once
+
+The owner renamed the next stable `1.11.3` to `1.12.0`: every plan tier shifts by one, the in-app news is `whats-new-1-12-0`, the manifests are at `1.12.0-alpha.1` ([decisions](docs/wiki/decisions/2026-12-19/the-next-stable-is-1-12-0.md)). The held iOS registration's release line printed twice on each open because two starts each held a wait; they share one now. The iPhone envelope-wake reading and the background-listing reading are closed ([WP-W5](docs/wiki/protocols/content-free-push-wp-w5.md#bench-reading-2026-12-19)).

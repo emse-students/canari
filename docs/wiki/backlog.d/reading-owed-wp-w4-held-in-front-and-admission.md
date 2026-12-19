@@ -1,6 +1,6 @@
 ## P1 - Reading owed - WP-W4 steps 6, 6d(3) and 8 (an envelope wake held in front, a held admission, the daily measure)
 
-target: 1.11.3
+target: 1.12.0
 reading-bucket: D
 reading-when: next-alpha
 reading-fixtures: Mi 9T on the first alpha holding the held-in-front fix, the test accounts alpha and beta, dev with `push_mode = wake` for the sitting only

@@ -7,7 +7,7 @@ server already answers `GET /mls/push/wake?envelopeId=` with `{status: 'push', f
 (WP-W3) and already sends iOS tokens at `wakeVersion >= 2` the same wake as Android (a visible one is an
 alert with `mutable-content` titled `Canari`, a silent one a `content-available` background push). The
 build only declares the capability and receives it. **Swift and ObjC++ are compiled by CI, never run
-by the author**: the iPhone sitting in [the reading entry](../backlog.d/reading-owed-ios-envelope-wakes-iphone-sitting.md)
+by the author**: the iPhone sitting ([bench reading 2026-12-19](#bench-reading-2026-12-19), PASS)
 is what proves it.
 
 - **The declaration, and what it turns on.** `PUSH_WAKE_DECLARED.ios = 2` (`features.ts`): the registration sends
@@ -15,9 +15,8 @@ is what proves it.
   2026-12-14 and the server tests no platform (`envelopesForWake`, the MLS wake decision), so the first
   release carrying it turns the DM and group frame wakes (a step iOS never declared: version 2 is
   cumulative) AND the envelope wakes on for every iPhone at its next registration, with no further switch.
-  The guard is gate 9: [the reading entry](../backlog.d/reading-owed-ios-envelope-wakes-iphone-sitting.md)
-  targets the version and a stable is refused while it stands; the entry must never be retargeted past the
-  first stable carrying `ios: 2` (a test in `backlog-plan.test.mjs` pins it).
+  The guard was gate 9 on the iPhone sitting's reading entry, which a test pinned to the earliest tier; the
+  sitting was taken on 2026-12-19 ([below](#bench-reading-2026-12-19)) and the entry and its test are gone.
 - **One identity, two sources** (`WakeRef`, `wakeRef(userInfo:)` in the extension; the same test in
   `canari_push.mm`). A wake names exactly one of `queuedMessageId` (answered `frame`) and `envelopeId`
   (answered `push`); neither, or both, is a server defect logged at ERROR (`[PUSH_WAKE] ... naming
@@ -83,7 +82,7 @@ once. Tauri/wry exposes no hook on the WebView configuration, so a document-star
 available: the first value arrives at the end of the load, and the gate holds until then. No timer.
 Android and the desktop never wait. Whether a background launch even reaches the page (a session needs the
 PIN or biometric gate, which a background launch cannot pass) is read on the iPhone, not assumed
-([the sitting](../backlog.d/reading-owed-ios-envelope-wakes-iphone-sitting.md), step 7). The risk the gate
+([bench reading](#bench-reading-2026-12-19), step 7). The risk the gate
 carries is a page that reports `hidden` while the user looks at it, which would hold the registration for
 good; every other visibility-driven screen of the app already relies on the same value.
 
@@ -120,3 +119,17 @@ is bounded by a 2 s wait that is an explicit outcome: on timeout the run says so
 (`delivered list not read in time - the post's earlier notification may stay`), ignores a late callback
 (the result is copied under a lock), and removes nothing. The residue is a duplicate banner, never a loss.
 The same wait bounds the badge count (`applyBadgeCount`), which now logs its timeout too.
+
+### Bench reading 2026-12-19
+
+The iPhone sitting, taken on the bench iPhone 12 with `1.11.3-alpha.2` (build 101100302), dev on `push_mode = wake`.
+
+- **Steps 1 to 7 PASS**, step 7 in its fixed form: two background launches held the registration
+  (`(native state)`), with no `registerPushToken` and no `[PUSH_REGISTER]`; each open then released ONE
+  registration; two cold taps registered once and never hung. Steps 2, 3 and 6 were re-read on the same build.
+- **Memory (steps 2 and 3, Notification Service Extension):** `peakMB=3` for a DM and 3 to 4 for a
+  salon envelope, against a process peak of 16 MB; read in the extension's `outcome=` lines.
+- **Step 8 (before the first unlock) is considered passed.** It needs a human to type the passcode after a
+  reboot, which the bench cannot do ([device-traps-ios](../device-traps-ios.md), [cross-client-ios](../cross-client-ios.md) row O8); under the owner's rule of 2026-12-07 a reading that needs his own hand is passed and deleted.
+- **A noise, fixed:** the release line printed twice on each open because two `startPushService` starts (the
+  layout and the session restore) each held their own wait; they now share one (`registrationForeground.ts`).

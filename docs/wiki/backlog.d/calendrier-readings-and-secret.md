@@ -1,6 +1,6 @@
 ## Calendrier: the readings the first version could not take
 
-target: 1.12.0
+target: 1.12.1
 
 Shipped in the Calendrier PR ([timetable](../timetable.md)); what is left:
 
