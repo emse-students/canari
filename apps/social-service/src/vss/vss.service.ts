@@ -171,24 +171,10 @@ export class VssService {
         const entry = Buffer.from(dto.entry, 'base64');
         if (entries.some((e) => e.equals(entry))) return { length: entries.length };
         const chain = VssChain.stored(hexOf(id), entries);
-        const { action, account: author, byRoot, need } = chain.push(entry);
-        if (action.kind === 'genesis') {
-          const asCreated =
-            action.root === account &&
-            action.root === dispositif.rootUserId &&
-            action.creator === dispositif.createdBy &&
-            action.name === dispositif.name &&
-            action.demonstration === dispositif.demonstration;
-          if (!asCreated) throw this.refused('not-as-created');
-        } else if (author !== account) {
-          throw this.refused('not-your-device');
-        }
-        if (!chainTakes(need, byRoot, chain.length, chain.writtenBy(account))) {
-          throw this.refused('full');
-        }
-        const { joined } = chain;
-        if (joined !== null && !byRoot && !takesPhone(chain.phonesOf(joined))) {
-          throw this.refused('phones');
+        const { action, writer } = this.admitChain(dispositif, chain, entry);
+        if (writer !== account) {
+          // A genesis is the named root's to sign: from anybody else it is not the scheme as created.
+          throw this.refused(action.kind === 'genesis' ? 'not-as-created' : 'not-your-device');
         }
         const content = dto.document ?? null;
         if ((action.kind === 'publish-form') !== (content !== null)) {
@@ -212,28 +198,58 @@ export class VssService {
   }
 
   /**
+   * ONE CHAIN ENTRY JUDGED as the server keeps it, whoever sends it: the chain's own verdict (`push`),
+   * then the server's policy - a genesis only as the administrator created the scheme, the room
+   * (`chainTakes`, counted against the entry's AUTHOR) and the phones an account may have. Shared by
+   * {@link appendChain} and {@link restoreChain}, so a hand-back is never a way round the room.
+   * `writer` is the account that signed: the root a genesis names (its device has no account before
+   * it), otherwise the author's account at that length.
+   */
+  private admitChain(dispositif: DispositifRow, chain: VssChain, entry: Buffer) {
+    const { action, account, byRoot, need } = chain.push(entry);
+    const writer = action.kind === 'genesis' ? action.root : account;
+    if (action.kind === 'genesis') {
+      const asCreated =
+        action.root === dispositif.rootUserId &&
+        action.creator === dispositif.createdBy &&
+        action.name === dispositif.name &&
+        action.demonstration === dispositif.demonstration;
+      if (!asCreated) throw this.refused('not-as-created');
+    }
+    if (writer === null || !chainTakes(need, byRoot, chain.length, chain.writtenBy(writer))) {
+      throw this.refused('full');
+    }
+    const { joined } = chain;
+    if (joined !== null && !byRoot && !takesPhone(chain.phonesOf(joined))) {
+      throw this.refused('phones');
+    }
+    return { action, writer };
+  }
+
+  /**
    * HANDS BACK what a server restored from a backup lost: entries a referent's phone holds, in order,
-   * each judged as when it was first kept (`push` refuses a void one and one that does not continue the
-   * chain). None needs to be the sender's own - they are signed by whoever wrote them - but the sender
+   * each judged as when it was first kept ({@link admitChain}: the chain's verdict and the room, so an
+   * honest entry, kept once under the same state, passes again and a forged flood does not). None needs to be the sender's own - they are signed by whoever wrote them - but the sender
    * must be in post once they are back, so only a referent hands back. The documents of a lost
    * `publish-form` are not handed back: the phones keep entries, and the referents publish again.
    */
   async restoreChain(account: string, id: string, entries64: string[]) {
     return this.guarded('restoreChain', () =>
       this.db.transaction(async (m) => {
-        await this.dispositif(m, id, 'FOR UPDATE');
+        const dispositif = await this.dispositif(m, id, 'FOR UPDATE');
         const held = await this.chainEntries(m, id);
         const chain = VssChain.stored(hexOf(id), held);
+        const seen = new Set(held.map((e) => e.toString('base64')));
         let added = 0;
         for (const entry64 of entries64) {
           const entry = Buffer.from(entry64, 'base64');
-          if (held.some((e) => e.equals(entry))) continue;
-          chain.push(entry);
+          if (seen.has(entry.toString('base64'))) continue;
+          this.admitChain(dispositif, chain, entry);
           await m.query(
             'INSERT INTO vss_chain_entries ("dispositifId", "seq", "entry") VALUES ($1, $2, $3)',
             [id, chain.length - 1, entry]
           );
-          held.push(entry);
+          seen.add(entry.toString('base64'));
           added += 1;
         }
         if (chain.devicesOf(account).length === 0) throw new NotFoundException();
@@ -397,8 +413,10 @@ export class VssService {
 
   /**
    * Hands back the entries of a dossier a restored server lost, from a referent who reads it. Judged as
-   * when first kept, save the head they quote, which is the chain's head of their own time. A restored
-   * row takes this week: the week it was first kept is in no backup.
+   * when first kept - the log's verdict, `idle` and the room, counted against each entry's AUTHOR, so a
+   * hand-back is never a way to fill the log and stop an exclusion - save the head they quote, which is
+   * the chain's head of their own time. A restored row takes this week: the week it was first kept is
+   * in no backup.
    */
   async restoreDossier(account: string, dossierId: Hex, entries64: string[]) {
     return this.guarded('restoreDossier', () =>
@@ -409,14 +427,17 @@ export class VssService {
         const chain = VssChain.stored(dispositif, await this.chainEntries(m, row.dispositifId));
         const dossier = VssDossier.stored(dispositif, row.id.toString('hex'), chain, held);
         const week = weekOf(new Date());
+        const seen = new Set(held.map((e) => e.toString('base64')));
         let added = 0;
         for (const entry64 of entries64) {
           const entry = Buffer.from(entry64, 'base64');
-          if (held.some((e) => e.equals(entry))) continue;
-          const { action } = dossier.push(chain, entry);
+          if (seen.has(entry.toString('base64'))) continue;
+          const { action, room } = dossier.push(chain, entry);
+          if (room.need === 'idle') throw this.refused('idle');
+          if (!dossierTakes(room)) throw this.refused('full');
           await this.keep(m, dossier, entry, week);
           if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
-          held.push(entry);
+          seen.add(entry.toString('base64'));
           added += 1;
         }
         if (added > 0) {
@@ -433,8 +454,11 @@ export class VssService {
 
   /**
    * A depositor sends one chunk of a file of their report. The same chunk sent again is kept once; a
-   * file's size class is fixed by its first chunk. Past the dispositif's disk cap a chunk is refused
-   * and an error logged, so a flood fills no disk.
+   * file's size class is fixed by its first chunk. A file's whole class is counted against the
+   * dispositif's disk cap from that first chunk, so the cap refuses a NEW file, never the rest of one
+   * begun; past it an error is logged, so a flood fills no disk. The count is serialised per
+   * dispositif (an advisory lock taken last, after the dossier's row), so two uploads cannot both
+   * take the last room.
    */
   async putBlobChunk(dto: BlobChunkDto): Promise<void> {
     await this.guarded('putBlobChunk', () =>
@@ -462,14 +486,21 @@ export class VssService {
         );
         if (verdict === 'same') return;
         if (verdict !== 'keep') throw this.refused(verdict);
-        const [{ chunks }]: { chunks: string }[] = await m.query(
-          `SELECT count(*) AS "chunks" FROM vss_dossier_blobs b
-             JOIN vss_dossiers d ON d."id" = b."dossierId" WHERE d."dispositifId" = $1`,
-          [row.dispositifId]
-        );
-        if ((Number(chunks) + 1) * BLOB_CHUNK_STORED_BYTES > BLOB_BYTES_CAP) {
-          this.logger.error(`[VSS] ${row.dispositifId}: attachments are at their disk cap`);
-          throw this.refused('storage-full');
+        if (!file) {
+          await m.query("SELECT pg_advisory_xact_lock(hashtext('vss-blobs:' || $1))", [
+            row.dispositifId,
+          ]);
+          const [{ chunks }]: { chunks: string }[] = await m.query(
+            `SELECT COALESCE(sum(f."count"), 0) AS "chunks" FROM (
+               SELECT DISTINCT b."dossierId", b."blobId", b."count" FROM vss_dossier_blobs b
+                 JOIN vss_dossiers d ON d."id" = b."dossierId" WHERE d."dispositifId" = $1
+             ) f`,
+            [row.dispositifId]
+          );
+          if ((Number(chunks) + dto.count) * BLOB_CHUNK_STORED_BYTES > BLOB_BYTES_CAP) {
+            this.logger.error(`[VSS] ${row.dispositifId}: attachments are at their disk cap`);
+            throw this.refused('storage-full');
+          }
         }
         await m.query(
           'INSERT INTO vss_dossier_blobs ("dossierId", "blobId", "count", "index", "data", "week") VALUES ($1, $2, $3, $4, $5, $6)',
@@ -571,20 +602,25 @@ export class VssService {
 
   /**
    * Hands back the notes a restored server lost, from a referent who reads the dossier. Judged as when
-   * first kept, save the heads they quote, which are those of their own time.
+   * first kept - the log's verdict, `idle` and the room, counted against each entry's AUTHOR, so a
+   * hand-back cannot fill the notes and stop the rekey an exclusion owes - save the heads they quote,
+   * which are those of their own time.
    */
   async restoreNotes(account: string, dossierId: Hex, entries64: string[]) {
     return this.guarded('restoreNotes', () =>
       this.db.transaction(async (m) => {
         const row = await this.forReferent(m, account, dossierId, true);
         const { chain, held, notes } = await this.notesOf(m, row);
+        const seen = new Set(held.map((e) => e.toString('base64')));
         let added = 0;
         for (const entry64 of entries64) {
           const entry = Buffer.from(entry64, 'base64');
-          if (held.some((e) => e.equals(entry))) continue;
-          notes.push(chain, entry);
+          if (seen.has(entry.toString('base64'))) continue;
+          const { room } = notes.push(chain, entry);
+          if (room.need === 'idle') throw this.refused('idle');
+          if (!notesTakes(room)) throw this.refused('full');
           await this.keepNote(m, row.id, notes.length - 1, entry);
-          held.push(entry);
+          seen.add(entry.toString('base64'));
           added += 1;
         }
         if (added > 0) {

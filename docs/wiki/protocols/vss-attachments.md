@@ -7,14 +7,19 @@ they travel on are [the anonymous path](vss-dossiers-anonymous-path.md). The own
 ## What the server holds
 
 - A file question is a type of the signed form (`REPORT_QUESTION_TYPES`). A picked file stays on the
-  phone, in memory, until the report is filed (`stageAttachment`); a picture is re-encoded first
-  (`compressImage`), which drops its metadata: place, device, time.
+  phone, in memory, until the report is filed (`stageAttachment`). EVERY file goes through
+  `compressImage`, which knows a picture by its bytes, not by the type the picker gives it (often
+  none): a picture is re-encoded, which drops its metadata (place, device, time), and one this device
+  cannot re-encode is refused (`attachment-not-cleanable`), never sent as picked. The name keeps only
+  its extension (`fichier.pdf`): a picked name often dates or places its file. A document's own
+  metadata (a PDF's author) is not touched, and the form says so.
 - At sealing, each file gets a key drawn for it (AES-256-GCM) and 16 random bytes as its id. It is
   padded (a 4-byte length, the bytes, zeros) to a class of 1, 2, 4, 8, 16 or 24 chunks of 512 KiB and
   each chunk is encrypted alone: nonce = the chunk's index, associated data =
   `"canari-vss-blob-v1" || id || index || count`, so no chunk can be moved, swapped with another
-  file's or dropped unseen. The id, key, chunk count, name, type and size go INSIDE the sealed report,
-  in place of the file question's answer: the server never sees a name, a type or a key.
+  file's or dropped unseen. The id, key, chunk count, name, type, size and the SHA-256 of the bytes
+  sealed go INSIDE the sealed report, in place of the file question's answer: the server never sees a
+  name, a type or a key.
 - After the report is filed, the depositor's app sends the chunks with the follow-up code
   (`POST /api/public/vss/dossier/blobs/put`, the code in the body as for every depositor route), and
   asks first what the server holds, so a send cut short resumes. Each request stays under the 1 MiB
@@ -32,8 +37,14 @@ they travel on are [the anonymous path](vss-dossiers-anonymous-path.md). The own
   at a held index are refused (`taken`);
 - at most five files per dossier (`too-many-files`);
 - **a dispositif's attachments stop at 4 GiB on disk** (`BLOB_BYTES_CAP`, a constant changed by a
-  commit): past it a chunk is refused (`storage-full`) and an error logged, the hourly wall's answer
-  to a flood. The report itself is already filed: the screen says so and points to the talk.
+  commit). A file's WHOLE class counts from its first chunk, so the cap refuses a new file
+  (`storage-full`, an error logged), never the rest of one begun; the count is serialised per
+  dispositif (an advisory lock), so two uploads cannot both take the last room. The report itself is
+  already filed: the screen says so and points to the talk.
+- **What a flood can do**: the cap is shared, and an anonymous sender who pays the reports' proof of
+  work can fill it, as the hourly wall can be filled for an hour. Then new files are refused until
+  the referents delete the dossiers that filled it; the reports themselves still go through. The
+  error line is what tells it.
 
 Readers fetch a chunk at a time: the depositor with the code (`dossier/blobs/get`), a referent who
 reads the dossier on the signed-in route (`GET /api/vss/dossiers/<id>/blobs/<blob>/<index>`); the list
@@ -44,9 +55,14 @@ of what is held (`dossier/blobs`, `GET .../blobs`) says which files arrived whol
 - A report with files is filed, then its files are sent while the page shows the share sent; a failure
   keeps the sealed chunks in memory and offers to resume, and leaving the page is asked twice while a
   file is unsent. A file never sent is shown to its readers as "not fully received yet".
+- **A send cut short for good** (the app killed, the page left) **is finished from the follow-up
+  page**: the report names each file with its key, so the depositor picks the same file again, its
+  cleaned bytes are checked against the report's SHA-256 (`attachment-not-same` otherwise, so a wrong
+  pick never mixes two files), and only the chunks the server lacks are sealed under that key and sent
+  (`resumeAttachment`). Nothing of a file is kept on the phone meanwhile.
 - **A file is saved under a neutral name** (`piece-jointe-<n>.<ext>`): the shared save path writes the
   name it saves under in the app's exportable log, and a file's name can name a person. The page shows
-  the real name, from the sealed report.
+  the neutral name the report gives.
 - A chunk that does not open under its key, or a length that is not the size the report gives, is
   refused (`attachment-broken`) and logged as a defect.
 

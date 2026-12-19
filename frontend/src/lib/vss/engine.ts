@@ -21,7 +21,9 @@ import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasm
  * - `not-anchored`: no head learned outside the server vouches for this chain yet;
  * - `attachment-too-large`, `too-many-files`: a file of a report is over 10 MB, or a sixth one;
  * - `attachment-lost`: a staged file is no longer on this phone (the page was left);
- * - `attachment-broken`: a file does not open under the key its report gives.
+ * - `attachment-broken`: a file does not open under the key its report gives;
+ * - `attachment-not-cleanable`: a picture this device cannot re-encode, so not cleaned of its metadata;
+ * - `attachment-not-same`: the file picked to finish a send is not the one the report names.
  */
 export type VssRefusalCode =
   | 'malformed'
@@ -53,7 +55,9 @@ export type VssRefusalCode =
   | 'attachment-too-large'
   | 'too-many-files'
   | 'attachment-lost'
-  | 'attachment-broken';
+  | 'attachment-broken'
+  | 'attachment-not-cleanable'
+  | 'attachment-not-same';
 
 /** A refusal decided on this device, carried as a code. */
 export class VssError extends Error {

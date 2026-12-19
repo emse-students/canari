@@ -661,7 +661,7 @@ class MainActivity : TauriActivity() {
             runOnUiThread {
                 if (hold) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                Log.i("MainActivity", "privacy screen ${if (hold) "held" else "released"}")
+                // No line: one saying the space was opened would date its opening (privacyScreen.ts).
             }
         }
     }

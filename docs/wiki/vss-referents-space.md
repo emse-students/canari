@@ -43,10 +43,16 @@ the switcher's snapshot; every page boot releases it.
   removals (with whom the removed person coopted), succession, leaving, the proposals waiting for a
   second signature, and the journal of every act.
 - **A dossier**: the report under the form it was filed with, then the talk. A signed report shows the
-  account it claims and the check (`referent/identity.ts`): the first phone to open it asks the server
-  for the keys the signing device published, checks the signature natively and records the verdict in
-  the log; every later phone re-checks against the recorded key, so a forged record is told. No key
-  published, or no answer: marked unchecked, nothing recorded, tried again at the next opening.
+  account it claims and the check (`referent/identity.ts`). EVERY phone checks for itself: it asks the
+  server for the keys the signing device publishes and checks the signature natively. A recorded
+  verdict is never believed over that check: one that disagrees is told, naming who recorded it.
+- **One verdict per dossier, in the notes**: the first phone to see a dossier (on its page, or in the
+  scheme's walk, opened or not) records what it saw of the identity as a note: the key that verified
+  the signature, none, or "names nobody" for an anonymous report. Every dossier gets exactly one, in
+  the log the depositor never reads and no push follows, so the server can tell neither a signed
+  report nor a verdict from words. It serves once the device is published no more: then the page
+  shows that verdict, NAMED, re-checked against the key it recorded. No key published and no verdict,
+  or no answer: marked unchecked.
 - **The files of a report** are listed by the names the sealed report gives and opened on the phone
   ([vss-attachments](protocols/vss-attachments.md)).
 - **The team's notes**, under the talk on a dossier's page and marked as never seen by the depositor:
@@ -89,3 +95,7 @@ and **push only**:
   neither fail a write nor make a depositor's request slower for having referents. A failure is
   logged by its name alone; nothing is logged when it works (a log line has a time, a dossier has
   only a week).
+- **Untraced on the way out**: the push carries `untraced`, which chat-delivery reads and drops
+  (`utils/untraced-push.ts`): no line when it works, no envelope wake (an envelope row has a time), no
+  device stamped `lastPushSentAt`, a failure logged by its code alone. It is counted in the day's
+  tally with every other push of its kind. Google and Apple still see a push reach a phone.

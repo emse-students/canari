@@ -26,10 +26,9 @@ Slice 3b, owed before the demonstration opens unless marked. **The owner, 2026-1
 waits for the whole of 3b**, and the referent key's own keystore path ([its entry](vss-referent-key-store.md))
 is owed before real dossiers, not before the demonstration.
 
-- **Neutral notifications** to a dossier's referents, opt-in, worded "Nouvelle activité" whatever moved, so a
-  locked screen says nothing of the scheme (owner, 2026-12-19).
-- **Keeping the code on the phone**, in its secure store, if the depositor asks; today it is written down.
-- **The creator's name** on the welcome page: the chain holds an account, the signed names could hold it.
+- **Waiting for the owner (asked 2026-12-19)**: keeping the code on the phone, in its secure store, if the
+  depositor asks (today it is written down; a code on the phone is what a coercer looks for), and the
+  creator's name on the welcome page (the chain holds an account, the signed names could hold it).
 
 Found while reviewing slice 1, for the slices that can act on them:
 

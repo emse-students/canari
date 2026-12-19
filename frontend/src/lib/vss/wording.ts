@@ -27,6 +27,8 @@ export function failureMessage(e: unknown): string {
     if (e.code === 'too-many-files') return m.vss_error_too_many_files();
     if (e.code === 'attachment-lost') return m.vss_error_attachment_lost();
     if (e.code === 'attachment-broken') return m.vss_attachment_broken();
+    if (e.code === 'attachment-not-cleanable') return m.vss_error_attachment_not_cleanable();
+    if (e.code === 'attachment-not-same') return m.vss_error_attachment_not_same();
     return UNTRUSTED.has(e.code) ? m.vss_error_untrusted() : m.vss_error_generic();
   }
   if (e instanceof ApiRefusalError) {

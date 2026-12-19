@@ -3,7 +3,7 @@ import { DataSource } from 'typeorm';
 import { REFERENT_ACTIVITY_CATEGORY, recipientsOptedIn } from '../push/notification-category';
 import { quietActivityContent } from '../push/push-content';
 import { ACTIVITY_TARGET } from '../push/push-target';
-import { PushService } from '../push/push.service';
+import { PushService, UNTRACED_DATA_KEY } from '../push/push.service';
 import type { Hex } from './vss-codec';
 
 /** What decides who is told of an entry kept in a dossier. */
@@ -65,7 +65,11 @@ export class VssActivityService {
     // One push per account, each in its own try: a failed one does not silence the others.
     for (const account of told) {
       try {
-        await this.push.notifyContent(account, quietActivityContent(), { target: ACTIVITY_TARGET });
+        // UNTRACED: chat-delivery dates nothing of it (its time is the writer's, maybe anonymous).
+        await this.push.notifyContent(account, quietActivityContent(), {
+          target: ACTIVITY_TARGET,
+          [UNTRACED_DATA_KEY]: 'true',
+        });
       } catch (e) {
         this.logger.warn(`[VSS] activity: a push failed: ${(e as Error).name}`);
       }

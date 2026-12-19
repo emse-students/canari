@@ -17,18 +17,21 @@
   } from '$lib/vss/attachments';
   import type { SchemeDocument } from '$lib/vss/document';
   import { VssError } from '$lib/vss/engine';
+  import { failureMessage } from '$lib/vss/wording';
 
   /**
    * A report as it was filed, under the questions of its day: the answered ones, in order. A file is
-   * listed by the name its report gives and opened from `source`, decrypted on this device.
+   * listed by the name its report gives and opened from `source`, decrypted on this device. With
+   * `resume` (the depositor's page), a file not whole on the server can be picked again to finish it.
    */
   interface Props {
     document: SchemeDocument;
     answers: Selections;
     source?: ChunkSource;
+    resume?: (file: AttachmentRef, picked: File) => Promise<void>;
   }
 
-  let { document, answers, source }: Props = $props();
+  let { document, answers, source, resume }: Props = $props();
 
   const lines = $derived(
     questionItemsOf(document.questions)
@@ -54,8 +57,10 @@
   let whole = $state<Set<string> | null>(null);
   let opening = $state<string | null>(null);
   let problems = $state<Record<string, string>>({});
+  /** The files this page finished sending. */
+  let finished = $state<string[]>([]);
 
-  onMount(() => {
+  function list(): void {
     if (!source || !lines.some((line) => line.file)) return;
     source
       .held()
@@ -63,7 +68,28 @@
         whole = new Set(held.filter((f) => f.held.length === f.count).map((f) => f.blob));
       })
       .catch((e: unknown) => Log.d('VSS', 'the files of the report were not listed', e));
-  });
+  }
+
+  onMount(list);
+
+  /** Sends what the server lacks of `file`, from the same file picked again. */
+  async function finish(file: AttachmentRef, input: HTMLInputElement): Promise<void> {
+    const picked = input.files?.[0];
+    input.value = '';
+    if (!resume || !picked) return;
+    opening = file.id;
+    problems = { ...problems, [file.id]: '' };
+    try {
+      await resume(file, picked);
+      finished = [...finished, file.id];
+      list();
+    } catch (e) {
+      Log.d('VSS', 'a file of the report was not finished', e);
+      problems = { ...problems, [file.id]: failureMessage(e) };
+    } finally {
+      opening = null;
+    }
+  }
 
   async function open(file: AttachmentRef, position: number): Promise<void> {
     if (!source) return;
@@ -106,6 +132,24 @@
         </dd>
         {#if whole !== null && !whole.has(file.id)}
           <dd class="text-text-muted mt-1 text-xs">{m.vss_attachment_missing()}</dd>
+          {#if resume}
+            <dd class="mt-1">
+              <label
+                class="text-cn-dark cursor-pointer text-sm font-semibold underline"
+                aria-disabled={opening !== null}
+              >
+                {m.vss_attachment_resume()}
+                <input
+                  type="file"
+                  class="sr-only"
+                  disabled={opening !== null}
+                  onchange={(e) => void finish(file, e.currentTarget)}
+                />
+              </label>
+            </dd>
+          {/if}
+        {:else if finished.includes(file.id)}
+          <dd class="text-text-muted mt-1 text-xs" role="status">{m.vss_attachment_resumed()}</dd>
         {/if}
         {#if problems[file.id]}
           <dd class="text-red-err mt-1 text-xs" role="alert">{problems[file.id]}</dd>

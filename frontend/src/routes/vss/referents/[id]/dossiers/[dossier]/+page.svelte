@@ -77,7 +77,7 @@
       }
       const claimed = dossier.report?.identity;
       claimedName = claimed ? await resolveUserDisplayName(claimed.account) : null;
-      identity = await judgeIdentity(dossier).catch((e: unknown) => {
+      identity = await judgeIdentity(dossier, notes).catch((e: unknown) => {
         Log.d('VSS', 'the identity was not checked', e);
         return { kind: 'unchecked' } as const;
       });
@@ -157,21 +157,34 @@
         <h2 class="text-text-main font-bold">{m.vss_ref_report()}</h2>
         {#if dossier.report?.identity}
           {@const name = claimedName ?? dossier.report.identity.account}
-          {#if identity.kind === 'checked' && identity.holds}
+          {#if identity.kind === 'verified' && identity.holds}
             <p class="bg-cn-bg text-text-main rounded-xl p-3 text-sm" role="note">
-              {m.vss_ref_identity_checked({ name, by: nameOf(identity.by) })}
+              {m.vss_ref_identity_checked({ name })}
             </p>
-          {:else if identity.kind === 'checked'}
+          {:else if identity.kind === 'verified'}
+            <p class="text-red-err rounded-xl bg-red-500/10 p-3 text-sm" role="alert">
+              {m.vss_ref_identity_refused({ name })}
+            </p>
+          {:else if identity.kind === 'recorded' && identity.holds === true}
+            <p class="bg-cn-bg text-text-main rounded-xl p-3 text-sm" role="note">
+              {m.vss_ref_identity_recorded({ name, by: nameOf(identity.by) })}
+            </p>
+          {:else if identity.kind === 'recorded' && identity.holds === false}
             <p class="text-red-err rounded-xl bg-red-500/10 p-3 text-sm" role="alert">
               {m.vss_ref_identity_check_broken({ name, by: nameOf(identity.by) })}
             </p>
-          {:else if identity.kind === 'refused'}
+          {:else if identity.kind === 'recorded'}
             <p class="text-red-err rounded-xl bg-red-500/10 p-3 text-sm" role="alert">
-              {m.vss_ref_identity_refused({ name, by: nameOf(identity.by) })}
+              {m.vss_ref_identity_recorded_refused({ name, by: nameOf(identity.by) })}
             </p>
           {:else}
             <p class="bg-amber-warn/15 text-amber-warn-text rounded-xl p-3 text-sm" role="note">
               {m.vss_ref_identity_claimed({ name })}
+            </p>
+          {/if}
+          {#if identity.kind === 'verified' && identity.disputedBy !== null}
+            <p class="text-red-err rounded-xl bg-red-500/10 p-3 text-sm" role="alert">
+              {m.vss_ref_identity_disputed({ by: nameOf(identity.disputedBy) })}
             </p>
           {/if}
         {:else}

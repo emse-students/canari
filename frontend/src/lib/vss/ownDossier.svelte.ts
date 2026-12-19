@@ -6,11 +6,12 @@ import {
   accessOf,
   appendEntry,
   heldBlobs,
+  putBlobChunk,
   readBlobChunk,
   readDocument,
   readLog,
 } from './anonymousApi';
-import type { ChunkSource } from './attachments';
+import { resumeAttachment, type AttachmentRef, type ChunkSource } from './attachments';
 import { decodeMessage, decodeReport, encodeMessage, type ReportIdentity } from './content';
 import { isStale, mayHaveLanded } from './deposit';
 import { readSignedDocument, type SchemeDocument } from './document';
@@ -96,13 +97,22 @@ export class OwnDossier {
     return this.#read(this.#code);
   }
 
-  /** Reads the log under `code`, which must be its depositor's, and changes nothing here if it fails. */
   /** Where the report's files are read: with the code held now, which a new code replaces. */
   readonly files: ChunkSource = {
     held: () => heldBlobs(accessOf(this.#code)),
     chunk: (blob, index) => readBlobChunk(accessOf(this.#code), blob, index),
   };
 
+  /** Finishes sending a file of the report from the same file picked again ({@link resumeAttachment}). */
+  resume(ref: AttachmentRef, picked: File): Promise<void> {
+    return resumeAttachment(ref, picked, {
+      held: this.files.held,
+      put: (blob, count, index, data) =>
+        putBlobChunk(accessOf(this.#code), { blob, count, index, data }),
+    });
+  }
+
+  /** Reads the log under `code`, which must be its depositor's, and changes nothing here if it fails. */
   async #read(code: VssCode): Promise<void> {
     const log = await readLog(accessOf(code), this.#entries.length);
     // After the log: the list is then at least as long as the one its last entry quotes.

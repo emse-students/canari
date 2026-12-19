@@ -470,6 +470,12 @@ describe('what is sealed', () => {
       kind: 'check',
       check: { account: 'a', device: 'd', key: null },
     });
+    // The sight of a report that names nobody: a verdict too, so every dossier gets one.
+    expect(decodeMessage('{"v":1,"check":{"anonymous":true}}')).toEqual({
+      kind: 'check',
+      check: { anonymous: true },
+    });
+    expect(decodeMessage('{"v":1,"check":{"anonymous":false}}')).toBeNull();
     expect(decodeReport('{"v":1,"answers":[]}')).toBeNull();
   });
 });

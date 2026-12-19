@@ -15,7 +15,11 @@ and hands it the main log at each call, since the notes are judged on it.
   owed readers, and the first note's text. Its author must be in post and among the seals; the seals
   must be exactly the owed readers. A second `open-notes` is void (`Subject`).
 - **Owed** is the chain's referents at the quoted chain head, minus the exclusions the MAIN log held at
-  the quoted MAIN head. Never the depositor: the notes have no depositor reader at all.
+  the quoted MAIN head. Never the depositor: the notes have no depositor reader at all (a depositor
+  who is also a referent of the scheme reads them through their referent phones, as they read the
+  main log through them).
+- The first phone to see a dossier writes in them its one identity verdict, every dossier alike
+  ([vss-referents-space](../vss-referents-space.md#the-screens)).
 - **Every notes entry quotes the main log's head** (length and hash) after the chain head. A head past
   what this phone holds is `chain-behind` (read the dossier again, then the notes); another history is a
   fork and the entry void (`Head`); a head older than one already quoted is void (`Head`): no note is

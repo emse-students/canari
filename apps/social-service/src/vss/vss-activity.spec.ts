@@ -62,8 +62,10 @@ describe('VssActivityService', () => {
     await service.tell(['ana', 'bob']);
     expect(query.mock.calls[0][1]).toEqual([['ana', 'bob'], 'referent_activity']);
     expect(notifyContent).toHaveBeenCalledTimes(1);
+    // Untraced: chat-delivery dates nothing of it (an anonymous writer's time).
     expect(notifyContent).toHaveBeenCalledWith('bob', quietActivityContent(), {
       target: ACTIVITY_TARGET,
+      untraced: 'true',
     });
   });
 

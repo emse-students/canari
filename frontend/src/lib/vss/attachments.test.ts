@@ -5,6 +5,7 @@ import {
   chunksFor,
   isAttachmentRef,
   openAttachment,
+  resumeAttachment,
   savedName,
   sealStagedAnswers,
   sendAttachments,
@@ -13,6 +14,15 @@ import {
   type SealedAttachment,
 } from './attachments';
 import { VssError } from './engine';
+import { compressImage } from '$lib/media';
+import { ImageNotCleanableError } from '$lib/utils/imageFormat';
+
+// The real cleaner, watched: every file goes through it, and it alone knows a picture by its bytes
+// (media.compressImage.test.ts). This engine has no canvas, so a picture is stood in for.
+vi.mock('$lib/media', async (actual) => {
+  const media = await actual<typeof import('$lib/media')>();
+  return { ...media, compressImage: vi.fn(media.compressImage) };
+});
 
 const pdf = (bytes: number, name = 'plainte.pdf') =>
   new File([new Uint8Array(bytes).fill(7)], name, { type: 'application/pdf' });
@@ -62,7 +72,8 @@ describe("a report's files", () => {
     const { answers, files } = await sealStagedAnswers({ q: staged.fileId, other: 'texte' });
     expect(answers.other).toBe('texte');
     expect(isAttachmentRef(answers.q)).toBe(true);
-    expect(answers.q).toMatchObject({ name: 'plainte.pdf', size: CHUNK_BYTES + 10, chunks: 2 });
+    // The picked name, which often dates or places a file, does not travel: only its extension.
+    expect(answers.q).toMatchObject({ name: 'fichier.pdf', size: CHUNK_BYTES + 10, chunks: 2 });
     expect(files[0].chunks.every((c) => c.length === CHUNK_BYTES + 16)).toBe(true);
 
     const { source, put } = server();
@@ -85,6 +96,41 @@ describe("a report's files", () => {
     // The first chunk is not sent again.
     expect(put.mock.calls.map((call) => call[2])).toEqual([0, 1, 1, 2, 3]);
     expect(shares.at(-1)).toBe(1);
+  });
+
+  it('are finished from the follow-up page, from the same file picked again and no other', async () => {
+    const file = await sealOne(3 * CHUNK_BYTES);
+    const { source, put } = server();
+    put
+      .mockImplementationOnce(put.getMockImplementation()!)
+      .mockRejectedValueOnce(new Error('the app was killed'));
+    await expect(sendAttachments([file], { held: source.held, put })).rejects.toThrow('killed');
+
+    // The chunks sealed on the filing page are gone with it: the report's key seals the rest.
+    const other = new File([new Uint8Array(3 * CHUNK_BYTES).fill(8)], 'plainte.pdf');
+    await expect(resumeAttachment(file.ref, other, { held: source.held, put })).rejects.toEqual(
+      new VssError('attachment-not-same')
+    );
+    await resumeAttachment(file.ref, pdf(3 * CHUNK_BYTES), { held: source.held, put });
+    expect(put.mock.calls.map((call) => call[2])).toEqual([0, 1, 1, 2, 3]);
+    const blob = await openAttachment(file.ref, source);
+    expect(new Uint8Array(await blob.arrayBuffer()).every((b) => b === 7)).toBe(true);
+  });
+
+  it('go through the cleaner whatever the picker labelled them, and a picture it refuses is told', async () => {
+    const unlabelled = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], 'IMG_1', { type: '' });
+    vi.mocked(compressImage).mockRejectedValueOnce(
+      new ImageNotCleanableError('jpeg', 'undecodable')
+    );
+    await expect(stageAttachment(unlabelled)).rejects.toEqual(
+      new VssError('attachment-not-cleanable')
+    );
+    expect(compressImage).toHaveBeenLastCalledWith(
+      unlabelled,
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number)
+    );
   });
 
   it('refuse a chunk moved, changed or from another file', async () => {
@@ -121,6 +167,7 @@ describe("a report's files", () => {
       name: 'Plainte X.PDF',
       type: '',
       size: 1,
+      sha256: '00'.repeat(32),
     };
     expect(savedName(ref, 2)).toBe('piece-jointe-2.pdf');
     expect(savedName({ ...ref, name: 'sans-extension' }, 1)).toBe('piece-jointe-1');

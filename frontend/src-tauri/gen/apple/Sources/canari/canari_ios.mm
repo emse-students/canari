@@ -1477,20 +1477,25 @@ static UIView *g_canariPrivacyCover = nil;
     NSLog(@"[CanariIOS] privacy screen ignored, the page posted no {hold}");
     return;
   }
+  // No line when it works: one saying the space was opened would date its opening (privacyScreen.ts).
   g_canariPrivacyScreen = [body[@"hold"] boolValue];
-  NSLog(@"[CanariIOS] privacy screen %@", g_canariPrivacyScreen ? @"held" : @"released");
 }
 @end
 
+/// Registers the handler on the WebView of NOW: a WebView made again (its content process gone) gets
+/// it too, since the one it was registered on is remembered weakly and compared.
 static void CanariObservePrivacyScreen(void) {
-  static CanariPrivacyScreenHandler *handler = nil;
+  static __weak WKWebView *registeredOn = nil;
   WKWebView *webView = CanariFindWebView();
-  if (webView == nil || handler != nil) {
+  if (webView == nil || webView == registeredOn) {
     return;
   }
-  handler = [CanariPrivacyScreenHandler new];
-  [webView.configuration.userContentController addScriptMessageHandler:handler
-                                                                  name:@"canariPrivacyScreen"];
+  registeredOn = webView;
+  // A WebView made again may share its controller with the old one, which then holds the name
+  // already: adding it twice raises, so the old registration goes first (a no-op when there is none).
+  WKUserContentController *controller = webView.configuration.userContentController;
+  [controller removeScriptMessageHandlerForName:@"canariPrivacyScreen"];
+  [controller addScriptMessageHandler:[CanariPrivacyScreenHandler new] name:@"canariPrivacyScreen"];
   NSLog(@"[CanariIOS] listening for the privacy screen");
 }
 
@@ -1507,14 +1512,12 @@ static void CanariCoverForSwitcher(void) {
   cover.backgroundColor = UIColor.systemBackgroundColor;
   [window addSubview:cover];
   g_canariPrivacyCover = cover;
-  NSLog(@"[CanariIOS] privacy cover laid for the switcher");
 }
 
 static void CanariUncoverAfterSwitcher(void) {
   if (g_canariPrivacyCover == nil) return;
   [g_canariPrivacyCover removeFromSuperview];
   g_canariPrivacyCover = nil;
-  NSLog(@"[CanariIOS] privacy cover taken off");
 }
 
 /// `canariDeviceLock`: whether the phone is UNLOCKED and the app ACTIVE right now - the fact the

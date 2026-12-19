@@ -29,6 +29,7 @@ import {
 import { readSignedDocument, type SchemeDocument } from '../document';
 import { dispositifHex, VssError } from '../engine';
 import { talkOf, type TalkLine } from '../ownDossier.svelte';
+import { recordFirstSight } from './identity';
 import {
   appendDossierEntry,
   appendTeamEntry,
@@ -394,8 +395,6 @@ export class OpenDossier {
   view = $state.raw<DossierView | null>(null);
   report = $state.raw<Report | null>(null);
   talk = $state.raw<TalkLine[]>([]);
-  /** The referents' checks of the report's identity, in log order, each with who recorded it. */
-  checks = $state.raw<{ seq: number; account: string; check: IdentityCheck }[]>([]);
   lost = $state(false);
   /** An entry whose answer was lost: nothing else is written until it is settled. */
   get pending(): Pending<DossierAct> | null {
@@ -445,12 +444,6 @@ export class OpenDossier {
     this.view = view;
     const [report, ...messages] = view.texts;
     this.report = report?.text ? decodeReport(report.text) : null;
-    this.checks = messages.flatMap((message) => {
-      const said = message.text === null ? null : decodeMessage(message.text);
-      return said?.kind === 'check' && message.account !== null
-        ? [{ seq: message.seq, account: message.account, check: said.check }]
-        : [];
-    });
     this.talk = [
       ...talkOf(messages),
       ...view.arrivals.map((arrival): TalkLine => ({ kind: 'arrival', ...arrival })),
@@ -487,17 +480,6 @@ export class OpenDossier {
     await this.#write({ kind: 'message', text: encodeMessage(text) });
   }
 
-  /**
-   * Records this phone's check of the report's identity, so the verdict outlives the key the server
-   * serves today. Nothing is recorded while an entry is in doubt: the next opening checks again.
-   */
-  async recordCheck(check: IdentityCheck): Promise<boolean> {
-    if (this.pending !== null) return false;
-    await this.upkeep();
-    await this.#write({ kind: 'message', text: encodeCheck(check) });
-    return true;
-  }
-
   /** Sends again the entry whose answer was lost (decided again if its place was taken). */
   retry(): Promise<void> {
     return this.#write(null);
@@ -520,6 +502,8 @@ export class OpenDossier {
 export class DossierNotes {
   view = $state.raw<NotesView | null>(null);
   notes = $state.raw<TalkLine[]>([]);
+  /** What the referents' phones saw of the report's identity, in log order, each with who wrote it. */
+  checks = $state.raw<{ seq: number; account: string; check: IdentityCheck }[]>([]);
   lost = $state(false);
   /** A note whose answer was lost: nothing else is written until it is settled. */
   get pending(): Pending<DossierAct> | null {
@@ -560,6 +544,12 @@ export class DossierNotes {
     this.lost = synced.giveBack.length > 0;
     this.view = synced.view;
     this.notes = talkOf(synced.view.texts);
+    this.checks = synced.view.texts.flatMap((note) => {
+      const said = note.text === null ? null : decodeMessage(note.text);
+      return said?.kind === 'check' && note.account !== null
+        ? [{ seq: note.seq, account: note.account, check: said.check }]
+        : [];
+    });
   }
 
   #write(act: DossierAct | null): Promise<void> {
@@ -592,6 +582,18 @@ export class DossierNotes {
     if (this.pending !== null) throw new InDoubt(this.pending, null);
     await this.upkeep();
     await this.#write({ kind: 'message', text: encodeMessage(text) });
+  }
+
+  /**
+   * Writes what this phone saw of the report's identity (`identity.ts`); the first note opens the notes
+   * like any other. Nothing is written while a note is in doubt, nor once a verdict is there: the
+   * first one is what a later phone compares with.
+   */
+  async recordCheck(check: IdentityCheck): Promise<boolean> {
+    if (this.pending !== null || this.checks.length > 0) return false;
+    await this.upkeep();
+    await this.#write({ kind: 'message', text: encodeCheck(check) });
+    return true;
   }
 
   /** Sends again the note whose answer was lost (decided again if its place was taken). */
@@ -637,6 +639,8 @@ export class Desk {
         const notes = new DossierNotes(dossier);
         await notes.sync();
         written += await notes.upkeep();
+        // Every dossier gets its one identity verdict early, opened or not (identity.ts).
+        await recordFirstSight(dossier, notes);
       } catch (e) {
         owing += 1;
         // A log owing what was just written into it is a defect, never an outage: it accuses.

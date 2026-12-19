@@ -25,15 +25,15 @@ export interface Report {
 }
 
 /**
- * A referent's check of the report's identity signature, kept in the log: the published key that
- * verified it, or null when the device had keys and none did. It travels as a message, so the server
- * cannot tell an identified report from an anonymous one by what its referents write.
+ * What the first referent phone to see a report saw of its identity, kept in the referents' NOTES
+ * (docs/wiki/vss-referents-space.md, "The screens"): the published key that verified the signature,
+ * or null when the device had keys and none did - or, for a report that names nobody, that it names
+ * nobody. EVERY dossier gets one, as a note like any other: the server can tell neither an
+ * identified report from an anonymous one, nor a verdict from words.
  */
-export interface IdentityCheck {
-  account: string;
-  device: string;
-  key: string | null;
-}
+export type IdentityCheck =
+  | { account: string; device: string; key: string | null }
+  | { anonymous: true };
 
 export const encodeReport = (report: Report): string => JSON.stringify({ v: VERSION, ...report });
 export const encodeMessage = (text: string): string => JSON.stringify({ v: VERSION, text });
@@ -67,12 +67,13 @@ export type Said = { kind: 'text'; text: string } | { kind: 'check'; check: Iden
 export function decodeMessage(sealed: string): Said | null {
   const fields = fieldsOf(sealed);
   if (typeof fields?.text === 'string') return { kind: 'text', text: fields.text };
-  const check = fields?.check as Partial<IdentityCheck> | undefined;
+  const check = fields?.check as Record<string, unknown> | undefined;
+  if (typeof check !== 'object' || check === null) return null;
+  if (check.anonymous === true) return { kind: 'check', check: { anonymous: true } };
+  const { account, device, key } = check;
   const isCheck =
-    typeof check === 'object' &&
-    check !== null &&
-    typeof check.account === 'string' &&
-    typeof check.device === 'string' &&
-    (typeof check.key === 'string' || check.key === null);
-  return isCheck ? { kind: 'check', check: check as IdentityCheck } : null;
+    typeof account === 'string' &&
+    typeof device === 'string' &&
+    (typeof key === 'string' || key === null);
+  return isCheck ? { kind: 'check', check: { account, device, key } } : null;
 }

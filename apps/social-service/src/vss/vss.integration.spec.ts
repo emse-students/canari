@@ -198,6 +198,11 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
       400,
       'idle',
     ]);
+    // Nor handed back as "lost": a restore is judged by the same room, never a way round it.
+    expect(await refusal(vss.restoreDossier(account, dossier, [base64(entry)]))).toEqual([
+      400,
+      'idle',
+    ]);
   });
 
   it('gives a form by its hash, and nothing under another', async () => {

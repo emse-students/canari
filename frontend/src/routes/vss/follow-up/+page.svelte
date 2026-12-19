@@ -165,6 +165,7 @@
             document={dossier.document}
             answers={dossier.report.answers}
             source={dossier.files}
+            resume={(file, picked) => dossier.resume(file, picked)}
           />
         {:else}
           <p class="text-text-muted text-sm">{m.vss_error_update()}</p>
