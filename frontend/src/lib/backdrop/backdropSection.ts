@@ -1,17 +1,15 @@
 /**
  * WHICH DECORATED BACKDROP A PAGE WEARS, AND WHETHER ITS SURFACES LET IT SHOW THROUGH.
  *
- * One layer, absolutely positioned to fill the shell, sits behind the whole app (`SectionBackdrop.svelte`); this module only answers two
- * questions from the pathname, so the layout holds no route table of its own:
- *
- * - `backdropSectionOf`: which of the nine sections the page belongs to, or null (no backdrop).
- * - `hasReadingSurfaces`: whether that section is a READING page, whose cards, panels and bars turn
- *   slightly translucent. Discussions, Communities and Mail are two big panels edge to edge, where a
- *   translucent surface shows almost nothing and costs frames on a long thread: they stay opaque
- *   (owner, 2026-12-18, `docs/wiki/decisions/2026-12-18/section-backdrops.md`).
+ * One layer, absolutely positioned to fill the shell, sits behind the whole app (`SectionBackdrop.svelte`); this module only answers
+ * from the pathname, so the layout holds no route table of its own. ONE table (`BACKDROP_ROUTES`) says, per route prefix, the TINT
+ * (a section, or `neutral` for a page with no parent section) and whether the page is READ (its cards, panels and bars turn slightly
+ * translucent) or WORKED ON (opaque). `PLAIN_PREFIXES` lists what stays bare. Owner decisions of 2026-12-18 and 2026-12-19
+ * (`docs/wiki/decisions/2026-12-19/backdrops-on-every-page.md`): every signed-in page has a backdrop, in the tint of the section it
+ * belongs to; surfaces are translucent where one reads and opaque where one fills in or administers (and on Discussions,
+ * Communities and Mail, two big panels edge to edge where translucency shows nothing and costs frames on a long thread).
  */
-
-/** The nine sections, in the order the tint tokens of `app.css` list them. */
+/** The tints, in the order the tokens of `app.css` list them: nine sections and the one neutral tint of the parentless pages. */
 export const BACKDROP_SECTIONS = [
   'feed',
   'agenda',
@@ -22,42 +20,101 @@ export const BACKDROP_SECTIONS = [
   'quiz',
   'settings',
   'shop',
+  'neutral',
 ] as const;
 
 export type BackdropSection = (typeof BACKDROP_SECTIONS)[number];
 
-/** The route prefix of each section. A prefix matches itself and everything under `/prefix/`. */
-const SECTION_PREFIXES: readonly (readonly [string, BackdropSection])[] = [
-  ['/posts', 'feed'],
-  ['/calendar', 'agenda'],
-  ['/chat', 'chat'],
-  ['/communities', 'communities'],
-  ['/mail', 'mail'],
-  ['/games', 'games'],
-  ['/canaquiz', 'quiz'],
-  ['/settings', 'settings'],
-  ['/shop', 'shop'],
+/** What a page wears: a tint, and whether its surfaces are translucent over it. */
+export interface BackdropPage {
+  section: BackdropSection;
+  /** A page one READS (translucent surfaces), not one that is filled in or administered (opaque). */
+  reading: boolean;
+}
+
+/**
+ * The route prefix of each tint and its default surfaces. A prefix matches itself and everything under `/prefix/`.
+ * The tint is the page's parent section: an event is the Agenda's, a live and a post are the Feed's, an association is
+ * Communities'; a page with no parent (notifications, profile, search, the directory, admin...) is `neutral`.
+ */
+const BACKDROP_ROUTES: readonly (readonly [
+  prefix: string,
+  section: BackdropSection,
+  reading: boolean,
+])[] = [
+  ['/posts', 'feed', true],
+  ['/post', 'feed', true],
+  ['/lives', 'feed', true],
+  ['/live-reports', 'feed', false],
+  ['/calendar', 'agenda', true],
+  ['/events', 'agenda', true],
+  ['/chat', 'chat', false],
+  ['/g', 'chat', false],
+  ['/communities', 'communities', false],
+  ['/c', 'communities', false],
+  ['/associations', 'communities', true],
+  ['/institutions', 'communities', true],
+  ['/mail', 'mail', false],
+  ['/games', 'games', true],
+  ['/canaquiz', 'quiz', true],
+  ['/settings', 'settings', true],
+  ['/shop', 'shop', true],
+  ['/account', 'shop', true],
+  ['/notifications', 'neutral', true],
+  ['/dashboard', 'neutral', true],
+  ['/profile', 'neutral', true],
+  ['/search', 'neutral', true],
+  ['/help', 'neutral', true],
+  ['/directory', 'neutral', true],
+  ['/documents', 'neutral', true],
+  ['/lists', 'neutral', true],
+  ['/forms', 'neutral', false],
+  ['/bookings', 'neutral', false],
+  ['/admin', 'neutral', false],
 ];
 
-/** The sections whose surfaces are translucent over the backdrop. */
-export const READING_SECTIONS: ReadonlySet<BackdropSection> = new Set<BackdropSection>([
-  'feed',
-  'agenda',
-  'games',
-  'quiz',
-  'settings',
-  'shop',
-]);
+/**
+ * The pages that stay bare: sign-in, legal, the camera, the public guest pages (a form, the CanaQuiz phone page), the VSS reporting
+ * space (sober by principle), the SSR shell, the dev previews, and `/` (a redirect). Listed, not implied, so a new route is a
+ * decision: `backdropSection.test.ts` fails on a route directory in neither list.
+ */
+export const PLAIN_PREFIXES: readonly string[] = [
+  '/login',
+  '/auth',
+  '/legal',
+  '/camera',
+  '/f',
+  '/q',
+  '/vss',
+  '/dev',
+  '/app-shell',
+  '/robots.txt',
+  '/sitemap.xml',
+  '/.well-known',
+];
 
-/** The section a pathname belongs to, or null for a page with no backdrop (login, legal, camera...). */
-export function backdropSectionOf(pathname: string): BackdropSection | null {
-  for (const [prefix, section] of SECTION_PREFIXES) {
-    if (pathname === prefix || pathname.startsWith(`${prefix}/`)) return section;
+/**
+ * A path segment that marks a page one FILLS IN or administers (create, edit, launch, manage): opaque even under a prefix whose
+ * pages are read. One rule for every prefix, so no page carries its own exception.
+ */
+const WORK_SEGMENTS: ReadonlySet<string> = new Set(['new', 'edit', 'create', 'launch', 'manage']);
+
+function underPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+/** The backdrop a pathname wears, or null for a page with none (login, legal, camera, a guest page...). */
+export function backdropOf(pathname: string): BackdropPage | null {
+  for (const [prefix, section, reading] of BACKDROP_ROUTES) {
+    if (!underPrefix(pathname, prefix)) continue;
+    const working = pathname.split('/').some((segment) => WORK_SEGMENTS.has(segment));
+    return { section, reading: reading && !working };
   }
+  // Pure and evaluated on every navigation: it logs nothing, the layout logs the TRANSITION (`+layout.svelte`).
   return null;
 }
 
-/** Whether a section's cards, panels and bars are translucent over its backdrop. */
-export function hasReadingSurfaces(section: BackdropSection | null): boolean {
-  return section !== null && READING_SECTIONS.has(section);
+/** Whether a page's cards, panels and bars are translucent over its backdrop. */
+export function hasReadingSurfaces(page: BackdropPage | null): boolean {
+  return page?.reading ?? false;
 }
