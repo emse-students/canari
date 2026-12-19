@@ -1347,7 +1347,17 @@ class NotificationService: UNNotificationServiceExtension {
     case "passive":
       content.interruptionLevel = .passive
     default:
-      NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an interruption level this build does not know - the wake's own level is kept")
+      // The value is echoed as one of FIXED words (the level is the server's string, never logged raw).
+      switch presentation["interruptionLevel"] ?? "" {
+      case "active":
+        NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an interruption level this build does not apply (active) - the wake's own level is kept")
+      case "timeSensitive":
+        NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an interruption level this build does not apply (timeSensitive) - the wake's own level is kept")
+      case "critical":
+        NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an interruption level this build does not apply (critical) - the wake's own level is kept")
+      default:
+        NseLog.log.error("[CanariNSE] [PUSH_WAKE] ERROR an interruption level this build does not know (other) - the wake's own level is kept")
+      }
     }
     NseLog.log.notice("[CanariNSE] [PUSH_WAKE] presentation applied sound=\(content.sound != nil, privacy: .public) quiet=\(presentation["interruptionLevel"] == "passive", privacy: .public)")
   }
@@ -1363,20 +1373,36 @@ class NotificationService: UNNotificationServiceExtension {
     }
     let center = UNUserNotificationCenter.current()
     let sem = DispatchSemaphore(value: 0)
+    // The callback runs on another queue and may run AFTER the wait gave up: the list is only ever
+    // touched under this lock, and a late callback finds `closed` set and writes nothing.
+    let lock = NSLock()
     var superseded: [String] = []
+    var closed = false
     center.getDeliveredNotifications { delivered in
-      for n in delivered where (n.request.content.userInfo["collapseId"] as? String) == collapseId {
-        superseded.append(n.request.identifier)
+      lock.lock()
+      if !closed {
+        for n in delivered where (n.request.content.userInfo["collapseId"] as? String) == collapseId {
+          superseded.append(n.request.identifier)
+        }
       }
+      lock.unlock()
       sem.signal()
     }
-    _ = sem.wait(timeout: .now() + 2.0)
-    guard !superseded.isEmpty else {
+    let answered = sem.wait(timeout: .now() + 2.0) == .success
+    lock.lock()
+    closed = true
+    let ids = superseded
+    lock.unlock()
+    guard answered else {
+      NseLog.log.warning("[CanariNSE] [PUSH_WAKE] WARN delivered list not read in time - the post's earlier notification may stay (a duplicate banner, never a loss)")
+      return
+    }
+    guard !ids.isEmpty else {
       NseLog.log.notice("[CanariNSE] [PUSH_WAKE] no earlier notification of this post to replace")
       return
     }
-    center.removeDeliveredNotifications(withIdentifiers: superseded)
-    NseLog.log.notice("[CanariNSE] [PUSH_WAKE] \(superseded.count, privacy: .public) earlier notification(s) of this post replaced")
+    center.removeDeliveredNotifications(withIdentifiers: ids)
+    NseLog.log.notice("[CanariNSE] [PUSH_WAKE] \(ids.count, privacy: .public) earlier notification(s) of this post replaced")
   }
 
   /// The "not loaded" notice announces a message nobody here can name: the wake knows only the queue
@@ -3676,7 +3702,9 @@ class NotificationService: UNNotificationServiceExtension {
       }
       sem.signal()
     }
-    _ = sem.wait(timeout: .now() + 2.0)
+    if sem.wait(timeout: .now() + 2.0) == .timedOut {
+      NseLog.log.warning("[CanariNSE] WARN applyBadgeCount: delivered list not read in time - the badge counts the incoming conversation only")
+    }
     pageTwinIds = twins
     if !incomingThreadId.isEmpty {
       keys.insert(incomingThreadId)

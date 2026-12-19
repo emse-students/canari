@@ -30,7 +30,7 @@ vi.mock('$lib/stores/user', () => ({ currentUserId: vi.fn(() => 'user-1') }));
 vi.mock('$lib/utils/openExternal', () => ({ isTauriRuntime: vi.fn(() => true) }));
 vi.mock('$lib/stores/toast.svelte', () => ({ showToast: vi.fn() }));
 
-import { startPushService } from './PushNotificationService';
+import { endPushRegistration, startPushService } from './PushNotificationService';
 
 describe('startPushService - rotation de token FCM', () => {
   beforeEach(() => {
@@ -127,6 +127,30 @@ describe('startPushService - rotation de token FCM', () => {
       expect(globalThis.fetch).toHaveBeenCalledTimes(1);
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it('a sign-out while the iOS registration is held sends nothing and warns of nothing (WP-W5)', async () => {
+    osPlatformStub.mockReturnValue('ios');
+    tauriInvokeStub.mockImplementation((cmd: string) => {
+      if (cmd === 'complete_owed_push_token_deletion') return Promise.resolve(true);
+      if (cmd === 'get_fcm_token') return Promise.resolve('tok-so');
+      return Promise.resolve(undefined);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => 'hidden');
+    try {
+      const started = startPushService('https://api', JWT_AUTH, 'dev-so');
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+      await endPushRegistration('chosen');
+      spy.mockImplementation(() => 'visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await started;
+      expect(globalThis.fetch).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      warn.mockRestore();
     }
   });
 

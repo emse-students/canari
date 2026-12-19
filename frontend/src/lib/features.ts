@@ -123,10 +123,13 @@ export const LIVE_ENABLED = true;
  *   envelope and routes its type, the welcome request included.
  * - `ios: 2` - the extension's `handleWake` takes both ids (WP-W5, 2026-12-19): it fetches the
  *   envelope, applies its `presentation` and draws the alert kinds; `canari_push.mm` takes a silent
- *   one. **Declaring is inert until the estate's `push_mode` leaves `full`** (the second lock), and
- *   that flip stays behind the iPhone 12 reading of the backlog entry (the owner's order of
- *   2026-11-02 and the gate of 2026-11-14): this build declares the capability, it does not choose
- *   the mode. A background launch of the iOS app does not register (`registrationForeground.ts`).
+ *   one. **NOT INERT: production's `push_mode` is already `wake` (since 2026-12-14) and the server
+ *   tests no platform, so the first release carrying this value turns the DM, group and envelope
+ *   wakes on for every iPhone at its next registration, with no further switch.** The guard is
+ *   gate 9: the iPhone sitting is a `Reading owed - ` entry targeting the version, and a stable
+ *   is refused while it stands (`backlog-plan.test.mjs` keeps it on the earliest tier while this
+ *   value is 2 or more). A background launch of the iOS app does not register
+ *   (`registrationForeground.ts`).
  *
  * A compile-time fact, honest only because the web bundle ships INSIDE the store binary
  * (`frontendDist`): the TypeScript that registers is always the build whose native code receives.

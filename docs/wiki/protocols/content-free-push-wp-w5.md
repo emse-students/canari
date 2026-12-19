@@ -10,10 +10,14 @@ build only declares the capability and receives it. **Swift and ObjC++ are compi
 by the author**: the iPhone sitting in [the reading entry](../backlog.d/reading-owed-ios-envelope-wakes-iphone-sitting.md)
 is what proves it.
 
-- **The declaration.** `PUSH_WAKE_DECLARED.ios = 2` (`features.ts`): the registration sends
-  `wakeVersion: 2` and `wake: true`. Declaring is inert until the estate's `push_mode` leaves `full`
-  (the other lock), and iOS now also takes the step-1 MLS frame wake it had never declared (version 2 is
-  cumulative), so the sitting reads DMs first, then the envelopes.
+- **The declaration, and what it turns on.** `PUSH_WAKE_DECLARED.ios = 2` (`features.ts`): the registration sends
+  `wakeVersion: 2` and `wake: true`. **This is NOT inert**: production's `push_mode` has been `wake` since
+  2026-12-14 and the server tests no platform (`envelopesForWake`, the MLS wake decision), so the first
+  release carrying it turns the DM and group frame wakes (a step iOS never declared: version 2 is
+  cumulative) AND the envelope wakes on for every iPhone at its next registration, with no further switch.
+  The guard is gate 9: [the reading entry](../backlog.d/reading-owed-ios-envelope-wakes-iphone-sitting.md)
+  targets the version and a stable is refused while it stands; the entry must never be retargeted past the
+  first stable carrying `ios: 2` (a test in `backlog-plan.test.mjs` pins it).
 - **One identity, two sources** (`WakeRef`, `wakeRef(userInfo:)` in the extension; the same test in
   `canari_push.mm`). A wake names exactly one of `queuedMessageId` (answered `frame`) and `envelopeId`
   (answered `push`); neither, or both, is a server defect logged at ERROR (`[PUSH_WAKE] ... naming
@@ -88,10 +92,20 @@ letters-only `wake-push-context-unreadable` (a missing, stripped or malformed fi
 | Identity of the draw | the notification tag = `envelopeId`, plus a draw ledger | none: APNs delivers a push once and the extension cannot set the request identifier; the post's replace-in-place is the `collapseId` removal above |
 | The admission | `welcome_request_pending` admitted in the background | never sent to iOS, not acted on |
 | The account | bound at arrival, checked at dispatch | read once from `push_context.json` at the fetch (a foreign id answers `gone`); a sign-out in the seconds between the fetch and the draw leaves one notification for content the account already received, as a full push in flight would |
-| The device report | counts nothing for an envelope | the extension and the app write no device report for a wake of either kind, so `push_wake_daily` is unchanged |
+| The device report | counts nothing for an envelope | the extension and the app write no device report for a wake of either kind; the server still counts iOS wakes, so `push_wake_daily` gains `ios` rows (read per platform, [G6](../backlog.d/push-payloads-content-free-push.md)): an iPhone with notifications denied is woken and never fetches |
 | What proves the session | a registration the server answered, in the same foreground session | the registration itself, held until visible |
 
 ### What this does NOT do
 
-It flips no switch and does not write the held migration WP-W3c (the drop of `wakeCapable`), which is a
+It flips no switch (production already runs `wake`; the stable carrying it is what turns iOS on, see above) and does not write the held migration WP-W3c (the drop of `wakeCapable`), which is a
 separate step once both platforms have shipped version 2. WP-W7 (retiring the full path) follows both.
+
+### Residual: replace-in-place is not atomic
+
+`apns-collapse-id` replaces atomically at Apple. `removeSupersededPostDeliveries` reads the delivered list
+and removes, inside the extension, so two extension runs for one post that overlap in time can both read
+before either removes and leave TWO notifications. The list read has no clock-free completion signal, so it
+is bounded by a 2 s wait that is an explicit outcome: on timeout the run says so at WARN
+(`delivered list not read in time - the post's earlier notification may stay`), ignores a late callback
+(the result is copied under a lock), and removes nothing. The residue is a duplicate banner, never a loss.
+The same wait bounds the badge count (`applyBadgeCount`), which now logs its timeout too.

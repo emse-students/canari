@@ -173,7 +173,7 @@ something to fetch:
   `presentation: {threadId, sound, interruptionLevel}`; the extension (and `canari_push.mm`) apply
   them to the content it delivers. The `apns-push-type`/priority need no carriage: the wake already
   chose them from `silent`. The step-1 MLS answer gets the same three fields (`buildApnsRequest`
-  decides them for a frame too), so WP-W5 applies one rule to both kinds of wake.
+  decides them for a frame too), so WP-W5 | **BUILT 2026-12-19; production is already on `wake`, so the stable carrying it turns iOS on (gate 9 = the reading entry); not yet readapplies one rule to both kinds of wake.
   **A post's `apns-collapse-id` cannot ride a wake** (2026-11-14): it is an HTTP header naming the
   post, and the NSE cannot change a delivered request's identifier. **A reaction's does** (#3792,
   2026-11-17): `reactionCollapseId` is a hash of the reacted-to MESSAGE's id and the reactor - an
@@ -196,7 +196,7 @@ something to fetch:
   candidate reactors and instants; bounded because only messages from those old clients take that
   id, and what is confirmed is a reaction to a message whose existence and recipients Apple already
   saw, never its content. A content-free post activity would lose replace-in-place on iOS without a
-  carrier, and **WP-W5 built one**: the extension removes the post's earlier delivered notification
+  carrier, and **WP-W5 | **BUILT 2026-12-19; production is already on `wake`, so the stable carrying it turns iOS on (gate 9 = the reading entry); not yet readbuilt one**: the extension removes the post's earlier delivered notification
   carrying the same `collapseId` ([as built](content-free-push-wp-w5.md#one-live-notification-per-post)),
   since the collapse header itself cannot ride a wake
   ([one per post](../engagement.md#the-owners-decision-of-2026-11-14---what-concerns-you-directly-is-never-dropped-one-live-notification-per-post)).
@@ -309,12 +309,12 @@ client declares version 2 yet, so nothing writes an envelope until WP-W4 ships a
   send now says `mode=full`), **the fetch `[PUSH_WAKE] served|served again times=<n>|gone|foreign
   envelope=<8>`**, so step 1's "sent minus served" ratio covers envelopes by the same `GROUP BY`,
   and section 8.1's send reading is the `mode=` split of `[SOCIAL_PUSH] sent`.
-- **Closed by WP-W5 ([as built](content-free-push-wp-w5.md#a-background-launch-does-not-register)): a background launch of the iOS app must not register.** The sweep
+- **Closed by WP-W5 | **BUILT 2026-12-19; production is already on `wake`, so the stable carrying it turns iOS on (gate 9 = the reading entry); not yet read([as built](content-free-push-wp-w5.md#a-background-launch-does-not-register)): a background launch of the iOS app must not register.** The sweep
   is right because a registration means "the app is open". On Android a push never starts the
   WebView (the FCM service runs without `MainActivity`), so `registerPushToken` runs only when the
   app opens. On iOS a silent push can launch the app process in the background; if that launch runs
   the web layer's `registerPushToken`, it would sweep envelopes the extension has not fetched yet
-  (answered `gone`, drawn "already received"). WP-W5 holds the iOS registration until the page is visible; whether a launch ever got there is read on the iPhone 12,
+  (answered `gone`, drawn "already received"). WP-W5 | **BUILT 2026-12-19; production is already on `wake`, so the stable carrying it turns iOS on (gate 9 = the reading entry); not yet readholds the iOS registration until the page is visible; whether a launch ever got there is read on the iPhone 12,
   in the reading entry, not assumed.
 
 ### 3.3 What the server stores that it did not store before
@@ -523,7 +523,7 @@ The envelope wakes (wakeVersion 2) are described on [their own page](content-fre
   would otherwise be woken. Removed with `wakeCapable`. A registration body says `wakeVersion`
   (an integer, capped at 2 - versions are cumulative, so a newer binary is woken for what this server
   can send) or the step-1 `wake: true` (= 1); an unreadable `wakeVersion` is stored 0 and accused.
-  Android sends `wakeVersion: 2` and `wake: true` together since WP-W4 (2026-12-16) and iOS since WP-W5 (2026-12-19), so a server that
+  Android sends `wakeVersion: 2` and `wake: true` together since WP-W4 (2026-12-16) and iOS since WP-W5 | **BUILT 2026-12-19; production is already on `wake`, so the stable carrying it turns iOS on (gate 9 = the reading entry); not yet read(2026-12-19), so a server that
   predates versions reads it as 1.
 - **Order, as the owner set it on 2026-11-02**: Android first, on dev, then production; iOS declares
   only once its extension readings are taken. The iOS constant stays `false` until then.
@@ -597,7 +597,7 @@ both platforms and deletes the full builders, `push_mode` and the legacy-sentenc
 | WP-W3b | **BUILT 2026-11-21, switch OFF** (section 2, "as built"): `sendFcmWelcomeRequestPending` stores its map in an envelope and sends a silent wake to `wakeVersion >= 2` Android tokens (no client declares 2 yet); never sent to an iPhone, nor to the requester's own device (decided under delegation, principle 1) | **Passed**: jest (`messaging.push-envelope.spec.ts`: a version-2 Android token receives `type=wake`, `envelopeId`, `silent=true` and nothing naming the group or the requester; an iOS token of any version receives nothing in either mode; the requester's own device nothing; a version-1 token, or the switch at `full`, the full push exactly; a mixed version-1 + version-2 account each its own; the switch read ONCE per send and an unreadable one accused once; one account stored at a time; `evicted` and `registration-gone` not woken, each with only `storeEnvelopes`'s one line. `push-payload.spec.ts`: the fetched map is the four fields, plus the empty `title` / `body` of every Android answer). **Owed**: WP-W4's three obligations (section 2) before any version-2 token exists with the switch on; on the Mi 9T, a new device's admission still wakes a closed member's phone - read with WP-W4's sitting |
 | WP-W3c | The held migration that DROPS `push_token.wakeCapable` | no reader of `wakeCapable` left in any shipped server; the approval line merged by the owner or the lead under the delegation, before the release carrying it |
 | WP-W4 | **BUILT 2026-12-16, not yet read on a phone** ([as built](#wp-w4-as-built-2026-12-16)). Android: envelope wakes (`envelopeId` -> fetch -> `dispatchPush`), the notification tag = `envelopeId` so a repeat answer redraws and never adds, the account bound at arrival and checked at dispatch, `PUSH_WAKE_DECLARED.android = 2` | `:app:compileArmDebugKotlin`; JVM tests (`WakeAnswerTest` for `push`, a repeated answer for one `envelopeId` drawing one notification, `WakeOrderTest` for an envelope ticket between a Welcome and its salon, a switch between arrival and dispatch); vitest `pushWakeCompiled.test.ts` extended; then on the Mi 9T: a salon text, a comment, a chat reaction, each with content; the blind-banner `not-inlined` reason reads zero on wake |
-| WP-W5 | **BUILT 2026-12-19, switch untouched, not yet read on an iPhone** ([as built](content-free-push-wp-w5.md)). iOS: envelope wakes in the extension and in `canari_push.mm`, applying the answer's `presentation` (thread, sound, interruption level), the notification identifier = `envelopeId`, the account check, the first-unlock cause evidence, `PUSH_WAKE_DECLARED.ios = 2` | the compile-only iOS job ([p2](../cicd.md#a-pull-request-compiles-the-ios-app-unsigned-compile-ios-app-2026-11-04)) green; iPhone 12: reading 2 of the backlog entry for DMs, then salons and social, `[NSE_OUTCOME] kind=wake outcome=decrypted`, `peakMB` read for the largest salon; two reactions to one post and two salon messages stack under ONE thread each with their own sounds (the grouping a full push gives today) |
+| WP-W5 | **BUILT 2026-12-19; production is already on `wake`, so the stable carrying it turns iOS on (gate 9 = the reading entry); not yet read| **BUILT 2026-12-19, switch untouched, not yet read on an iPhone** ([as built](content-free-push-wp-w5.md)). iOS: envelope wakes in the extension and in `canari_push.mm`, applying the answer's `presentation` (thread, sound, interruption level), the first-unlock cause evidence, `PUSH_WAKE_DECLARED.ios = 2`; as built there is no identifier = `envelopeId` (the extension cannot set it: the post replaces in place by `collapseId` removal) and the run's trace kind is the fetched type | the compile-only iOS job ([p2](../cicd.md#a-pull-request-compiles-the-ios-app-unsigned-compile-ios-app-2026-11-04)) green; iPhone 12: reading 2 of the backlog entry for DMs, then salons and social, `[NSE_OUTCOME] kind=channel outcome=decrypted` (the kind is the fetched type), `peakMB` read for the largest salon; two reactions to one post and two salon messages stack under ONE thread each with their own sounds (the grouping a full push gives today) |
 | WP-W6 | **BUILT 2026-11-17** (section 6): `call_ring_end` drops `groupId` (N2: the ring itself is unchanged) | jest: the ring-end payload's keys are exactly `type`, `callId`, `reason`; the Android and iOS ring-end handlers find the ring by `callId` alone (a test that would fail if either still read `groupId`); one ring hung up by the caller, read on both phones locked |
 | WP-W7 | Retire the `full` path (N3): raise `minClientVersion` to the first stable declaring version 2 on both platforms; the register and the privacy policy say "a wake-up and an opaque id" for every push but a ring | the two readings of section 8.1 under their thresholds, written into the `legacy-compatibility.md` row; then the full builders, `push_mode` and the legacy-sentence shim deleted in one pull request |
 

@@ -57,7 +57,8 @@ export type PushRegistrationFailure =
   | 'rejected'
   | 'secret-not-stored'
   | 'refused'
-  | 'unauthorized';
+  | 'unauthorized'
+  | 'superseded';
 
 /**
  * The failures another attempt cannot change, so the retry ladder stops on them at once. `refused`
@@ -66,7 +67,11 @@ export type PushRegistrationFailure =
  * answer: sending the same request again would only repeat it. `rejected` (a 5xx, a transport
  * failure, a renewal nobody answered) and the two device-side failures stay retried.
  */
-const FINAL_FAILURES: ReadonlySet<PushRegistrationFailure> = new Set(['refused', 'unauthorized']);
+const FINAL_FAILURES: ReadonlySet<PushRegistrationFailure> = new Set([
+  'refused',
+  'unauthorized',
+  'superseded',
+]);
 
 /**
  * Where the registration reads its bearer: the session's CURRENT token for every attempt, and its
@@ -620,7 +625,7 @@ export async function startPushService(
     await whenRegistrationMayGoOut(platform);
     if (superseded()) {
       console.info('[Push] the session ended while the registration was held - nothing sent');
-      return { ok: false, reason: 'unauthorized' };
+      return { ok: false, reason: 'superseded' };
     }
     // The native foreground session this attempt begins in, asked BEFORE anything is sent.
     const wakeSession = beginWakeSession();
@@ -845,6 +850,10 @@ export async function startPushService(
 
     let outcome = await registerOnce();
     if (outcome.ok) return;
+    if (outcome.reason === 'superseded') {
+      console.info('[Push] the session ended while the registration was held - ladder stopped');
+      return;
+    }
 
     // Fallback: token generation can be delayed on some Android devices.
     for (let i = 0; i < BACKGROUND_RETRY_ATTEMPTS; i++) {
@@ -859,6 +868,10 @@ export async function startPushService(
       }
       outcome = await registerOnce();
       if (outcome.ok) return;
+      if (outcome.reason === 'superseded') {
+        console.info('[Push] the session ended while the registration was held - ladder stopped');
+        return;
+      }
     }
 
     console.warn(`[Push] startPushService ended without a registration (${outcome.reason})`);
