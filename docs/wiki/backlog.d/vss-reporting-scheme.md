@@ -22,13 +22,17 @@ readings pass on dev. Owed before it opens to anybody: the
 privacy policy's paragraph, the public face of register row C42. Still open: the
 numbers the referents owe (retention, erase delay, form questions, emergency resources).
 
-Slice 3b, owed before the demonstration opens unless marked:
+Slice 3b, owed before the demonstration opens unless marked. **The owner, 2026-12-19: the demonstration
+waits for the whole of 3b**, and the referent key's own keystore path ([its entry](vss-referent-key-store.md))
+is owed before real dossiers, not before the demonstration.
 
-- **Attachments**, which the owner wants in the demonstration: their own anonymous, padded blob routes.
+- **Attachments**, which the owner wants in the demonstration: their own anonymous, padded blob routes;
+  at most 5 files of 10 MB each per report (owner, 2026-12-19).
 - **The identity signature is made and not yet CHECKED**: the dossier page shows the account it claims,
   marked unchecked; the check runs against the account's published device keys and is recorded in the log.
 - **The referents' private tags**: the notes log, specified and not built.
-- **Neutral notifications** to a dossier's referents ("New dossier", "New message").
+- **Neutral notifications** to a dossier's referents, opt-in, worded "Nouvelle activité" whatever moved, so a
+  locked screen says nothing of the scheme (owner, 2026-12-19).
 - **No preview in the app switcher** while the space is open.
 - **Handing back to a restored server** the entries it lost: the phones already detect it and keep
   theirs; the referents' routes take only an account's own entries, so a route that takes any signed
