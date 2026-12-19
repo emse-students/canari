@@ -14,6 +14,110 @@ folded under its version by the stable release that ships it.
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-19
+
+### Fixed - the guest form's "file still uploading" message clears itself, and a backgrounded app no longer lists the communities into a parked network
+
+On a public form the "un fichier est encore en cours d'envoi" line now disappears as soon as no upload is in flight. A community listing asked by a live event while the app is off screen is held and run once at the return, instead of timing out for 20 s with a warning ([offline-and-weak-network](docs/wiki/frontend/offline-and-weak-network.md)).
+
+### Fixed - an Android push whose fetch failed while the app was in front is no longer lost
+
+With the network cut and the app open, a content-free wake for a comment or a salon text was refused by the hold and never replayed. It is now held and replayed when the app leaves the front
+(at most one banner, dropped if the app already shows it) ([reading](docs/wiki/device-readings-wp-w4-2026-12-19.md)).
+
+### Changed - the decorated backdrops now reach every signed-in page, and stay clear of the title on a phone
+
+Notifications, dashboard, profile, search, events, lives, associations, forms, bookings, admin and the other pages wear the tint of their parent section, or one new neutral tint
+with its own five patterns; the cards are slightly translucent where one reads, opaque where one fills in or administers. On a phone, the patterns no longer sit behind the page
+heading ([decision](docs/wiki/decisions/2026-12-19/backdrops-on-every-page.md)).
+
+### Added - Calendrier: your own timetable, read from your ICS links
+
+A new section, off until you switch it on in the settings, shows your timetable from one or more ICS links
+(the EMSE portal first): week, month and list on desktop, day and list on the phone. The links are stored
+encrypted and Canari keeps no course on its server
+([timetable](docs/wiki/timetable.md), [decision](docs/wiki/decisions/2026-12-18/calendrier-ics.md)).
+
+### Changed - Calendrier: the relay and the parse can no longer be made to cost much
+
+Several accounts on the school portal now queue for it instead of being refused, one account cannot use up
+its share, the answer of a whole account is capped, and the file is read in a worker so a hostile calendar
+never freezes the screen ([timetable](docs/wiki/timetable.md)).
+
+### Fixed - the MiConnect blueprint jobs no longer depend on the school's CAS being reachable
+
+Applying the CAS source made authentik fetch the school's discovery document live, so a timeout from the school's server turned the gate red. The jobs now resolve that name to a local stand-in serving fixed documents, with the blueprint unchanged ([cicd](docs/wiki/cicd.md#the-blueprint-jobs-never-reach-the-schools-cas-2026-12-19)).
+
+### Changed - the iPhone takes the content-free wake (DMs, groups, envelopes) once a stable carries it
+
+The iOS app and its notification extension now fetch an envelope wake (`envelopeId`), draw it as the full push (thread, sound, one notification per post) and declare `wakeVersion` 2; a background launch no longer registers. Production already runs the wake switch, so the stable carrying this turns the wake on for every iPhone at its next registration, guarded by the iPhone reading owed against that version ([as built](docs/wiki/protocols/content-free-push-wp-w5.md)).
+
+### Fixed - an iPhone launched in the background by a push no longer registers
+
+The registration gate read `document.visibilityState`, which WKWebView reports as `visible` on a background launch, so the launch registered and swept the server's envelopes. It now holds until the shell says the app is on screen (an unpublished state holds too), the same fact the mail watch uses ([as built](docs/wiki/protocols/content-free-push-wp-w5.md#a-background-launch-does-not-register)).
+
+### Added - a real Minesweeper player profile, with new totals, reachable from the ranking
+
+`/games/player/[id]` shows the face, the name, the ranking badge, the record with its gain, the ranks, new totals over the ranked
+wins (mines found, cells cleared, flags set, play time, gambles won, wins without a flag, fastest pace) and the achievements;
+the Stats tab draws the same screen, and a name in the ranking opens it. Another member never sees the games lost, the games played or the
+rate ([decision](docs/wiki/decisions/2026-12-17/minesweeper-player-profile.md)).
+
+A new achievement, "You'll be back": pass a rival who had passed you (caught up silently from history; [decision](docs/wiki/decisions/2026-12-17/minesweeper-player-profile.md)).
+
+The achievements now take the current state: the older wins' replays are read once by a background queue and every player is
+brought up to date (Super 8 included), the rank events "I'll be back", "Il ne peut en rester qu'un" and "Je suis le roi du monde"
+are caught up from history and from the standing now, and a training finished before its medal existed is declared when the games
+page opens. The achievements of defeats are shown to others, never the numbers ([decision](docs/wiki/decisions/2026-12-17/minesweeper-player-profile.md)).
+
+### Fixed - an honest Minesweeper win left idle for hours is no longer refused as `impossible_travel_slope`
+
+The time-on-distance slope now leaves out gaps over 10 s: a pause dragged the least-squares line negative (a 2 h 6 min win of 365 moves
+read -8338 ms a cell). See [the rule](docs/wiki/frontend/modules/minesweeper.md#cheat-evidence-pace-odds-and-a-trap-owner-2026-12-02).
+
+### Changed - the next stable is 1.12.0, and the iPhone's held registration says so once
+
+The owner renamed the next stable `1.11.3` to `1.12.0`: every plan tier shifts by one, the in-app news is `whats-new-1-12-0`, the manifests are at `1.12.0-alpha.1` ([decisions](docs/wiki/decisions/2026-12-19/the-next-stable-is-1-12-0.md)). The held iOS registration's release line printed twice on each open because two starts each held a wait; they share one now. The iPhone envelope-wake reading and the background-listing reading are closed ([WP-W5](docs/wiki/protocols/content-free-push-wp-w5.md#bench-reading-2026-12-19)).
+
+### Added - a neutral, opt-in "New activity" push for the referents of the reporting scheme
+
+A referent who turns it on, on the referents' home page, is told "Nouvelle activité" when a dossier
+they read gets a new report or a message. The notification names nothing of its subject, on a lock
+screen or in the push payload, and its switch is in no general settings
+([vss-referents-space](docs/wiki/vss-referents-space.md#notifications)).
+
+### Changed - the referents' presence-bound key is read on both bench phones
+
+The new keystore path for the VSS referents' key was read on the Mi 9T and the bench iPhone on `1.12.0-alpha.1`, and its backlog entry is closed ([the reading](docs/wiki/vss-referents-space.md#bench-reading-2026-12-19)).
+
+### Security - the referents' key opens only behind its owner
+
+The key of the VSS referents' space now has its own path in the phone's keystore, released only after the fingerprint, the face or the phone's code, with no copy readable without them ([vss-referents-space](docs/wiki/vss-referents-space.md)).
+
+### Added - VSS: the referents' notes
+
+A dossier's referents keep notes the depositor never sees: a second log sealed to them alone, given a
+new key as soon as somebody is excluded ([vss-notes](docs/wiki/protocols/vss-notes.md)).
+
+### Added - the referents' space of the reporting scheme, still closed behind `VSS_ENABLED`
+
+Referents open a scheme, add colleagues face to face, read and answer dossiers and publish the signed
+form from the phone app, whose keys never leave the native side
+([vss-reporting](docs/wiki/vss-reporting.md#the-referents-space)).
+
+### Added - VSS slice 3b: files in a report, the identity checked, no app-switcher preview, a restored server repaired
+
+A report carries up to five files of 10 MB, encrypted on the phone
+([vss-attachments](docs/wiki/protocols/vss-attachments.md)). A signed report's identity is checked by every referent phone, one verdict per dossier kept in the
+referents' notes; the referents' space hides from the app switcher; a deleted colleague still in post is
+named; entries a restored server lost are handed back by the phones that hold them. Referents' messages
+are sealed in the versioned format both sides read (they showed as unreadable)
+([vss-referents-space](docs/wiki/vss-referents-space.md)).
+
+### Added - the in-app news and store notes of 1.12.0
+
+The Calendrier, decorated backdrops on every page and the Minesweeper player page; the store notes also say the content-free notifications reach iPhones, the held notification during a network cut and the paused Minesweeper game ([guided-help](docs/wiki/frontend/guided-help.md#whats-new-in-1120)).
+
 ## [1.11.2] - 2026-12-19
 
 ### Changed - the usage and status pages of the admin observatory show account totals and say "not measured"
