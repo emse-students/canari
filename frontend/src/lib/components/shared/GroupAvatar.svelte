@@ -103,6 +103,7 @@
 {#if imageSrc && !loadFailed && (near || loadedImages.has(imageSrc))}
   <img
     src={imageSrc}
+    crossorigin="anonymous"
     alt={name || m.group_avatar_fallback_alt()}
     loading="lazy"
     decoding="async"

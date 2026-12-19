@@ -11,7 +11,7 @@ This replaces the 2026-12-01 rule "a month belongs to ONE space".
 **Schema:** a link table `calendar_month_project_spaces` (migration 218) with
 `UNIQUE (spaceId, month)`: a space has at most one project per month, enforced by the database.
 Existing rows are migrated 1:1; the legacy `spaceId` column stays, unused, until a held migration
-drops it (backlog entry `calendar-month-spaceid-column-drop`).
+drops it (migration 235, held).
 
 **Merge rule (owner answer 1, 2026-12-16):** a save sets the ticked spaces. Projects of the month
 already covering a ticked space are merged into the most recently updated one, the others and their

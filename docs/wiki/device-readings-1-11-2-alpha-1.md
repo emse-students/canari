@@ -38,6 +38,6 @@ missing test or fixture, filed as its own `1.12.0` entry in [backlog.d](backlog.
 ## Defects found
 
 - On iOS the header pill of a NAMED group that has a picture draws no picture, only the name (twice on alpha.1; not a
-  regression of #4974): [entry](backlog.d/p2-ios-named-group-pill-draws-no-picture.md).
+  regression of #4974): [entry](backlog.d/reading-owed-ios-named-group-pill-picture.md).
 - The iOS share sheet still offers a "Canari Test Alpha" tile after Alpha signs out (already in the baseline):
-  [entry](backlog.d/p3-ios-share-sheet-stale-alpha-tile.md).
+  [entry](backlog.d/reading-owed-ios-share-sheet-stale-alpha-tile.md).
