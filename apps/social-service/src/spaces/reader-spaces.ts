@@ -717,13 +717,57 @@ export function postVisibleToUserSql(
   user: string,
   opts: { adminSeesCohort?: boolean } & ReadOpts & FollowerOpts = {}
 ): string {
+  const d = postVisibilityDoors(post, user, opts);
+  const cohortClause = d.cohort ? `${d.cohort}\n    OR ` : '';
+  const followerClause = d.follower ? `\n      OR ${d.follower}` : '';
+  const repostClause = d.repost ? `\n      OR ${d.repost}` : '';
+  const personalCarrierClause = d.carrier ? `\n      OR ${d.carrier}` : '';
+  return `(${cohortClause}${d.author}
+    OR (${d.publicGate} AND (
+    (${post}."associationId" IS NULL AND (
+      ${d.sharesSpace}${personalCarrierClause}${followerClause}${repostClause}))
+    OR (${post}."associationId" IS NOT NULL AND (
+      ${d.association}
+      OR ${d.staffCampus}
+      OR ${d.entityRepublication}${repostClause})))))`;
+}
+
+/** The doors of {@link postVisibilityDoors}, as the options turn them on. */
+type VisibilityOpts = { adminSeesCohort?: boolean } & ReadOpts & FollowerOpts;
+
+/**
+ * THE NAMED DOORS OF {@link postVisibleToUserSql}, one fragment each, `null` where the options turn
+ * the door off. ONE composition: the predicate above is built from exactly these, and
+ * {@link postVisibilityReasonsSql} reads the same fragments, so "why does this person see this post"
+ * is never a second statement of the rule (admin "Voir en tant que",
+ * docs/wiki/decisions/2026-12-17/admin-view-as-member-design.md).
+ *
+ * - `cohort`, `author`: outside the public gate; the author's door is the writer's.
+ * - `publicGate`: the AND-ed gate every other door sits behind (the switch plus an institution's public).
+ * - personal posts: `sharesSpace`, `carrier` (an accepted personal republication), `follower`, `repost`.
+ * - entity posts: `association` (the post's own association, rules or grant), `staffCampus`,
+ *   `entityRepublication` (a carrier the author accepted), and `repost` again.
+ */
+export function postVisibilityDoors(
+  post: string,
+  user: string,
+  opts: VisibilityOpts = {}
+): {
+  cohort: string | null;
+  author: string;
+  publicGate: string;
+  sharesSpace: string;
+  carrier: string | null;
+  follower: string | null;
+  repost: string | null;
+  association: string;
+  staffCampus: string;
+  entityRepublication: string;
+} {
   // "For students" in either form - the switch, or an institution's public - closes the grant door,
   // as the lead decided for the switch (S1 of #3010).
   const notStudentsOnly = `(NOT COALESCE(${post}."studentsOnly", false)
       AND ${institutionReachNotForStudentsSql(post)})`;
-  const cohortClause = opts.adminSeesCohort
-    ? `(${isAdminSql(user)} AND ${inReviewCohortSql(`${post}."authorId"`)})\n    OR `
-    : '';
   const grantOpts: ReadOpts = { readGrants: opts.readGrants, grantGuard: notStudentsOnly };
   // The post's OWN association reaches only the spaces the post ticked (an institution's reach,
   // 2026-11-10); a republisher reaches its own readers (G4), so its door takes no filter.
@@ -731,33 +775,65 @@ export function postVisibleToUserSql(
     ...grantOpts,
     spaceFilter: (space) => institutionReachHoldsSpaceSql(post, space),
   };
-  const followerClause =
-    opts.followers === false
-      ? ''
-      : `
-      OR (NOT COALESCE(${post}.anonymous, false)
-        AND ${acceptedFollowerOfAuthorSql(`${post}."authorId"`, user)})`;
-  // WP-F6: a member repost reaches the reposter's accepted followers - a follow-based door, so it
-  // is left out exactly where the author's own followers are (`followers: false`, decision 5).
-  const repostClause =
-    opts.followers === false || opts.memberReposts === false
-      ? ''
-      : `
-      OR ${memberRepostReachesUserSql(post, user)}`;
-  // D38b: a carrier the author accepted - left out only to ask who may repost it (no second hop).
-  const personalCarrierClause =
-    opts.personalRepublications === false
-      ? ''
-      : `
-      OR ${republicationReachesUserSql(post, user)}`;
-  return `(${cohortClause}${authorDoorHoldsSql(post, `${user}.id`)}
-    OR (${postPublicAdmitsUserSql(post, user)} AND (
-    (${post}."associationId" IS NULL AND (
-      ${sharesSpaceWithAuthorSql(`${post}."authorId"`, user)}${personalCarrierClause}${followerClause}${repostClause}))
-    OR (${post}."associationId" IS NOT NULL AND (
-      ${associationVisibleToUserSql(`${post}."associationId"`, user, ownEntityOpts)}
-      OR ${institutionReachStaffCampusDoorSql(post, user)}
-      OR ${republicationReachesUserSql(post, user, grantOpts)}${repostClause})))))`;
+  return {
+    cohort: opts.adminSeesCohort
+      ? `(${isAdminSql(user)} AND ${inReviewCohortSql(`${post}."authorId"`)})`
+      : null,
+    author: authorDoorHoldsSql(post, `${user}.id`),
+    publicGate: postPublicAdmitsUserSql(post, user),
+    sharesSpace: sharesSpaceWithAuthorSql(`${post}."authorId"`, user),
+    // D38b: a carrier the author accepted - left out only to ask who may repost it (no second hop).
+    carrier: opts.personalRepublications === false ? null : republicationReachesUserSql(post, user),
+    follower:
+      opts.followers === false
+        ? null
+        : `(NOT COALESCE(${post}.anonymous, false)
+        AND ${acceptedFollowerOfAuthorSql(`${post}."authorId"`, user)})`,
+    // WP-F6: a member repost reaches the reposter's accepted followers - a follow-based door, so it
+    // is left out exactly where the author's own followers are (`followers: false`, decision 5).
+    repost:
+      opts.followers === false || opts.memberReposts === false
+        ? null
+        : memberRepostReachesUserSql(post, user),
+    association: associationVisibleToUserSql(`${post}."associationId"`, user, ownEntityOpts),
+    staffCampus: institutionReachStaffCampusDoorSql(post, user),
+    entityRepublication: republicationReachesUserSql(post, user, grantOpts),
+  };
+}
+
+/**
+ * The names of the doors that open post row `post` to user row `user`, as a `text[]` expression
+ * (empty when none does, i.e. the post is not visible to them). Built from {@link postVisibilityDoors},
+ * the very fragments the predicate ORs, each AND-ed with the public gate and the post's kind where
+ * the predicate does. `gate` is the public gate alone: false means no door but the author's and the
+ * cohort's can open the post. A SELECT expression: nothing is written.
+ */
+export function postVisibilityReasonsSql(
+  post: string,
+  user: string,
+  opts: VisibilityOpts = {}
+): { reasons: string; gate: string } {
+  const d = postVisibilityDoors(post, user, opts);
+  const personal = `${post}."associationId" IS NULL`;
+  const entity = `${post}."associationId" IS NOT NULL`;
+  const behind = (kind: string, door: string | null) =>
+    door === null ? null : `${d.publicGate} AND ${kind} AND ${door}`;
+  const doors: [string, string | null][] = [
+    ['cohort', d.cohort],
+    ['author', d.author],
+    ['shared_space', behind(personal, d.sharesSpace)],
+    ['personal_republication', behind(personal, d.carrier)],
+    ['follower', behind(personal, d.follower)],
+    ['repost_personal', behind(personal, d.repost)],
+    ['association', behind(entity, d.association)],
+    ['staff_campus', behind(entity, d.staffCampus)],
+    ['republication', behind(entity, d.entityRepublication)],
+    ['repost_entity', behind(entity, d.repost)],
+  ];
+  const cases = doors
+    .filter((x): x is [string, string] => x[1] !== null)
+    .map(([name, sql]) => `CASE WHEN ${sql} THEN '${name}' END`);
+  return { reasons: `ARRAY_REMOVE(ARRAY[${cases.join(',\n    ')}], NULL)`, gate: d.publicGate };
 }
 
 /**

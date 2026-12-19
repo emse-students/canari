@@ -132,84 +132,84 @@ class CanariNotificationActionReceiver : BroadcastReceiver() {
         // RECORDED BEFORE IT IS QUEUED, CLEARED AFTER THE DECISION: a process killed in between leaves
         // the banner spinning with its actions gone, and the next process ends that from this record
         // ([InFlightReplyStore.sweepAtStart]).
-        InFlightReplyStore.record(
-            context,
-            InFlightReplies.Entry(
-                messageId, groupId, text, sentAt, notifiedAt, notifiedServerAt,
-                accountId = pushCtx.userId, ownerProcess = InFlightReplyStore.PROCESS_ID,
-            ),
-        )
         try {
-            val queued = CanariFirebaseMessagingService.enqueueOutboxMirror(
+            InFlightReplyStore.around(
                 context,
-                CanariFirebaseMessagingService.OutboxMirrorEntry(
-                    messageId, groupId, protoB64, sentAt, silent = false, durable = true
+                InFlightReplies.Entry(
+                    messageId, groupId, text, sentAt, notifiedAt, notifiedServerAt,
+                    accountId = pushCtx.userId, ownerProcess = InFlightReplyStore.PROCESS_ID,
+                ),
+            ) {
+                val queued = CanariFirebaseMessagingService.enqueueOutboxMirror(
+                    context,
+                    CanariFirebaseMessagingService.OutboxMirrorEntry(
+                        messageId, groupId, protoB64, sentAt, silent = false, durable = true
+                    )
                 )
-            )
-            if (!queued) {
-                // Nothing on disk holds it, so nothing will retry it: the banner says so.
-                Log.e(TAG, "handleReply: reply id=${messageId.take(8)} NOT queued (the journal append failed) - LOST, the banner says not sent group=${ConversationRef.of(groupId)}")
-                CanariFirebaseMessagingService.repostReplyPending(
-                    context, groupId, messageId, text, notifiedAt, notifiedServerAt,
-                    ReplyLine.NOT_SENT_RETYPE,
-                )
-                return
-            }
-            Log.d(TAG, "handleReply: queued id=${messageId.take(8)} group=${ConversationRef.of(groupId)}")
-
-            // Whether THIS reply went out - by this drain, or by another one meanwhile - not whether
-            // the whole outbox drained: a reply delivered beside an older entry still queued is
-            // delivered, and must not be re-posted as pending. With the server's receive time its
-            // POST answered: the cache row is dated by it (chat.md, server order).
-            //
-            // A DRAIN THAT THROWS (the mirror's file I/O) still ends in the decision below, with no
-            // result: the RemoteInput spinner must end in a re-post or a cancel whatever happened.
-            var ownReceivedAt: Long? = null
-            val remaining: Int? = try {
-                CanariFirebaseMessagingService.drainOutboxBackground(context, service, pushCtx) { sent ->
-                    if (sent.id == messageId) ownReceivedAt = sent.receivedAt
+                if (!queued) {
+                    // Nothing on disk holds it, so nothing will retry it: the banner says so.
+                    Log.e(TAG, "handleReply: reply id=${messageId.take(8)} NOT queued (the journal append failed) - LOST, the banner says not sent group=${ConversationRef.of(groupId)}")
+                    CanariFirebaseMessagingService.repostReplyPending(
+                        context, groupId, messageId, text, notifiedAt, notifiedServerAt,
+                        ReplyLine.NOT_SENT_RETYPE,
+                    )
+                    return
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "handleReply: drain failed id=${messageId.take(8)} - deciding without it: ${throwableSite(e)}")
-                null
+                Log.d(TAG, "handleReply: queued id=${messageId.take(8)} group=${ConversationRef.of(groupId)}")
+
+                // Whether THIS reply went out - by this drain, or by another one meanwhile - not whether
+                // the whole outbox drained: a reply delivered beside an older entry still queued is
+                // delivered, and must not be re-posted as pending. With the server's receive time its
+                // POST answered: the cache row is dated by it (chat.md, server order).
+                //
+                // A DRAIN THAT THROWS (the mirror's file I/O) still ends in the decision below, with no
+                // result: the RemoteInput spinner must end in a re-post or a cancel whatever happened.
+                var ownReceivedAt: Long? = null
+                val remaining: Int? = try {
+                    CanariFirebaseMessagingService.drainOutboxBackground(context, service, pushCtx) { sent ->
+                        if (sent.id == messageId) ownReceivedAt = sent.receivedAt
+                    }
+                } catch (e: Exception) {
+                    Log.e(TAG, "handleReply: drain failed id=${messageId.take(8)} - deciding without it: ${throwableSite(e)}")
+                    null
+                }
+                if (remaining == null || remaining > 0) OutboxRetryWorker.enqueueIfHealthy(context)
+                val receivedAt = ownReceivedAt ?: CanariFirebaseMessagingService.replyDeliveredAt(messageId)
+                if (receivedAt != null) {
+                    replyAnswered(context, groupId, pushCtx, messageId, text, sentAt, receivedAt, notifiedAt, notifiedServerAt)
+                    return
+                }
+                // Not delivered: NO cache entry, or the app would show as sent a message that never
+                // left. The entry stays in outbox_pending.ndjson - where `adoptOrphanedMirrorEntries`
+                // (outboxMirror.ts) picks it up at the next login or return to the front and turns it
+                // into a real TypeScript outbox entry plus a local message; the page's own mirror write
+                // keeps it meanwhile (`outbox_mirror.rs`). Nothing is lost. But leaving it THERE was not enough, and the
+                // two things missing here were the whole of what the user saw:
+                //  - the notification must be RE-POSTED. Android consumed the RemoteInput the moment
+                //    this action fired and draws an indeterminate spinner it never resolves, so
+                //    "the notification stays up as the retry affordance" was false - it stayed up with
+                //    the actions gone and a spinner running, for good.
+                //  - a deferred retry must be ENQUEUED (above). Nothing scheduled one here, so a reply
+                //    that failed waited for the next LOGIN.
+                // A drain may still deliver it before the re-post: the re-post asks under the record's
+                // lock and hands back the receive time - the first-try success then runs here.
+                // WORDED ON WHAT IS KNOWN, and at WARN in every case - each is a reply not seen
+                // delivered. Still in the mirror: its send failed. Absent: adopted by the app's outbox,
+                // which sends or settles it, and nothing native will clear that pending line
+                // ([backlog](docs/wiki/backlog.d/android-native-and-the-tauri-shell.md)).
+                // Unreadable: unknown.
+                when (CanariFirebaseMessagingService.mirrorPresence(context, messageId)) {
+                    MirrorPresence.QUEUED ->
+                        Log.w(TAG, "handleReply: reply id=${messageId.take(8)} not seen delivered by this drain, still queued (remaining=$remaining) - re-posted as pending, retry scheduled")
+                    MirrorPresence.ABSENT ->
+                        Log.w(TAG, "handleReply: reply id=${messageId.take(8)} not seen delivered and absent from the mirror - adopted by the app, which sends or settles it - re-posted as pending")
+                    MirrorPresence.UNREADABLE ->
+                        Log.w(TAG, "handleReply: reply id=${messageId.take(8)} not seen delivered and the outbox mirror could not be read - whether it is queued is unknown - re-posted as pending")
+                }
+                CanariFirebaseMessagingService.repostReplyPending(context, groupId, messageId, text, notifiedAt, notifiedServerAt)
+                    ?.let { late -> replyAnswered(context, groupId, pushCtx, messageId, text, sentAt, late, notifiedAt, notifiedServerAt) }
             }
-            if (remaining == null || remaining > 0) OutboxRetryWorker.enqueueIfHealthy(context)
-            val receivedAt = ownReceivedAt ?: CanariFirebaseMessagingService.replyDeliveredAt(messageId)
-            if (receivedAt != null) {
-                replyAnswered(context, groupId, pushCtx, messageId, text, sentAt, receivedAt, notifiedAt, notifiedServerAt)
-                return
-            }
-            // Not delivered: NO cache entry, or the app would show as sent a message that never
-            // left. The entry stays in outbox_pending.ndjson - where `adoptOrphanedMirrorEntries`
-            // (outboxMirror.ts) picks it up at the next login or return to the front and turns it
-            // into a real TypeScript outbox entry plus a local message; the page's own mirror write
-            // keeps it meanwhile (`outbox_mirror.rs`). Nothing is lost. But leaving it THERE was not enough, and the
-            // two things missing here were the whole of what the user saw:
-            //  - the notification must be RE-POSTED. Android consumed the RemoteInput the moment
-            //    this action fired and draws an indeterminate spinner it never resolves, so
-            //    "the notification stays up as the retry affordance" was false - it stayed up with
-            //    the actions gone and a spinner running, for good.
-            //  - a deferred retry must be ENQUEUED (above). Nothing scheduled one here, so a reply
-            //    that failed waited for the next LOGIN.
-            // A drain may still deliver it before the re-post: the re-post asks under the record's
-            // lock and hands back the receive time - the first-try success then runs here.
-            // WORDED ON WHAT IS KNOWN, and at WARN in every case - each is a reply not seen
-            // delivered. Still in the mirror: its send failed. Absent: adopted by the app's outbox,
-            // which sends or settles it, and nothing native will clear that pending line
-            // ([backlog](docs/wiki/backlog.d/android-native-and-the-tauri-shell.md)).
-            // Unreadable: unknown.
-            when (CanariFirebaseMessagingService.mirrorPresence(context, messageId)) {
-                MirrorPresence.QUEUED ->
-                    Log.w(TAG, "handleReply: reply id=${messageId.take(8)} not seen delivered by this drain, still queued (remaining=$remaining) - re-posted as pending, retry scheduled")
-                MirrorPresence.ABSENT ->
-                    Log.w(TAG, "handleReply: reply id=${messageId.take(8)} not seen delivered and absent from the mirror - adopted by the app, which sends or settles it - re-posted as pending")
-                MirrorPresence.UNREADABLE ->
-                    Log.w(TAG, "handleReply: reply id=${messageId.take(8)} not seen delivered and the outbox mirror could not be read - whether it is queued is unknown - re-posted as pending")
-            }
-            CanariFirebaseMessagingService.repostReplyPending(context, groupId, messageId, text, notifiedAt, notifiedServerAt)
-                ?.let { late -> replyAnswered(context, groupId, pushCtx, messageId, text, sentAt, late, notifiedAt, notifiedServerAt) }
         } finally {
-            InFlightReplyStore.clear(context, messageId)
             CanariFirebaseMessagingService.settleReplyDelivery(messageId)
         }
     }

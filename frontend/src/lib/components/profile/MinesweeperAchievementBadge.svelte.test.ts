@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** THE ONE BADGE COMPONENT (owner, 2026-12-16): art by id or from the server, the family gradient from tokens, a lock for a locked secret. */
+/** THE ONE MEDAL COMPONENT (owner, 2026-12-19): a ring that says what kind of medal it is, the art inside it, tokens only. */
 import { describe, it, expect, afterEach } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import MinesweeperAchievementBadge from './MinesweeperAchievementBadge.svelte';
@@ -15,25 +15,42 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 const badge = () =>
-  document.querySelector<HTMLElement>('[data-testid="minesweeper-achievement-badge"]')!;
+  document.querySelector<SVGElement>('[data-testid="minesweeper-achievement-badge"]')!;
 
-describe('the achievement badge', () => {
-  it('draws the client art of a public id on its family gradient, from tokens only', () => {
-    render({ id: 'film', colour: 'debut' });
-    expect(badge().querySelector('svg')).not.toBeNull();
-    expect(badge().style.background).toContain('--color-ach-fam-debut-a');
-    expect(badge().style.background).not.toMatch(/#[0-9a-f]{3,6}/i);
+describe('the achievement medal', () => {
+  it('draws the client art of a public id inside a ring, from tokens only', () => {
+    render({ id: 'film', ring: 'unique' });
+    expect(badge().getAttribute('data-ring')).toBe('unique');
+    expect(badge().querySelectorAll('svg').length).toBe(1);
+    expect(badge().innerHTML).toContain('--color-ach-ring-unique-0');
+    expect(badge().innerHTML).not.toMatch(/#[0-9a-f]{3,6}/i);
   });
+
+  it.each(['bronze', 'silver', 'gold', 'unique', 'secret'] as const)(
+    'gives a %s ring its own gradient',
+    (ring) => {
+      render({ id: 'kachow', ring });
+      expect(badge().getAttribute('data-ring')).toBe(ring);
+      expect(badge().innerHTML).toContain(`url(#ach-ring-${ring})`);
+      expect(badge().innerHTML).toContain(`--color-ach-ring-${ring}-2`);
+    }
+  );
 
   it('draws the server art of an earned secret one', () => {
-    render({ colour: 'secret', art: '<svg data-x="1"></svg>' });
+    render({ ring: 'secret', art: '<svg data-x="1"></svg>' });
     expect(badge().querySelector('svg[data-x="1"]')).not.toBeNull();
-    expect(badge().style.background).toContain('--color-ach-secret-a');
+    expect(badge().getAttribute('data-ring')).toBe('secret');
   });
 
-  it('greys a locked one, and draws the lock when there is no art at all', () => {
-    render({ colour: 'secret', locked: true });
+  it('greys a medal still to earn', () => {
+    render({ id: 'film', locked: true });
     expect(badge().classList.contains('ach-locked')).toBe(true);
-    expect(badge().querySelector('svg')).not.toBeNull();
+  });
+
+  it('draws a dashed placeholder with no art for a secret nobody has earned', () => {
+    render({ mystery: true, id: 'film' });
+    expect(badge().getAttribute('data-ring')).toBe('mystery');
+    expect(badge().querySelectorAll('svg').length).toBe(0);
+    expect(badge().innerHTML).toContain('stroke-dasharray');
   });
 });

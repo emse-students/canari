@@ -213,6 +213,14 @@ object BackgroundWelcomeAnswer {
         if (token in EXPECTED_PREPARE_REFUSALS) Level.DEBUG else Level.WARN
 
     /**
+     * The synthetic prepare refusal the service answers when mls.bin cannot be loaded under the lock. Said
+     * at WARN, NOT ERROR: a freshly signed-in device writes its push context at sign-in and its first
+     * mls.bin at the first checkpoint (a kill before it is possible, mls-desync-prevention), so a
+     * signed-in device can ask nothing of a state that does not exist yet.
+     */
+    const val STATE_ABSENT = "state-absent"
+
+    /**
      * The refusals of the PRE-LOCK read (`welcome_request_refused_before_the_lock`, `background.rs`)
      * that are the ordinary course of a push: a new person (`newcomer`, or `newcomer-known` from the
      * ledger) and the state being someone else's right now. An exact set, never a prefix: a token

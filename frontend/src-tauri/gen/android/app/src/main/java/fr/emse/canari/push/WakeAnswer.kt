@@ -69,11 +69,12 @@ object WakeAnswer {
      * What one envelope type does once dispatched: [ledgered] (a push that DRAWS and whose second
      * copy would be a second banner, see [ledgered]) and [silent] (handled with nothing drawn).
      */
-    data class Route(val ledgered: Boolean, val silent: Boolean)
+    data class Route(val ledgered: Boolean, val silent: Boolean, val holdable: Boolean = false)
 
     /**
      * THE ONE TABLE of envelope types: [ENVELOPE_TYPES], [ledgered] and [dispatchVerdict] all read
-     * it, so they cannot disagree. `routePush`'s branches are the one side that cannot read it (a
+     * it, so they cannot disagree. [Route.holdable]: the lane work of this type may end KEPT ([AdmissionHold]),
+     * so its envelope id travels with it and ITS end settles or holds the wake, never the dispatch. `routePush`'s branches are the one side that cannot read it (a
      * chain of `msgType ==` tests); `pushWakeCompiled.test.ts` asserts that chain names exactly these keys.
      */
     val ROUTES: Map<String, Route> = mapOf(
@@ -81,7 +82,7 @@ object WakeAnswer {
         "form_reminder" to Route(ledgered = true, silent = false),
         "channel" to Route(ledgered = true, silent = false),
         "channel_read" to Route(ledgered = false, silent = true),
-        "welcome_request_pending" to Route(ledgered = false, silent = true),
+        "welcome_request_pending" to Route(ledgered = false, silent = true, holdable = true),
     )
 
     /**
@@ -122,6 +123,12 @@ object WakeAnswer {
      * turn into a newcomer nobody admits. Nor a salon read, a pure cancellation.
      */
     fun ledgered(type: String?): Boolean = ROUTES[type]?.ledgered == true
+
+    /**
+     * Whether the router is handed the envelope's id with the map of [type]: a type that claims its
+     * draw by id ([ledgered]) and a [Route.holdable] one, whose own end settles or holds the wake.
+     */
+    fun carriesEnvelopeId(type: String?): Boolean = ledgered(type) || ROUTES[type]?.holdable == true
 
     /** What dispatching a fetched envelope's map will do, asked before it is dispatched. */
     enum class Dispatch {

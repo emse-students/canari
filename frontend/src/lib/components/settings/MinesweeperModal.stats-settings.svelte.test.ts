@@ -129,6 +129,8 @@ describe('long-press delay', () => {
       );
 
   it.each([
+    [100, 50, false],
+    [100, 100, true],
     [150, 100, false],
     [150, 200, true],
     [200, 250, true],

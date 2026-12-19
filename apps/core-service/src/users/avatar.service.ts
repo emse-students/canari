@@ -362,6 +362,21 @@ export class AvatarService {
   }
 
   /**
+   * The answer owed to a member who chose "Aucune photo", or `null` when they did not (and when no
+   * choice store is wired). FAILS CLOSED: an unreadable choice is `unavailable`, not an answer about the
+   * avatar, because a 502 is retried at once where a photo would silently override a member's "no photo".
+   */
+  private async chosenNoneOutcome(userId: string): Promise<AvatarOutcome | null> {
+    if (!this.choices) return null;
+    try {
+      return (await this.choices.noneAmong([userId])).has(userId) ? { kind: 'absent' } : null;
+    } catch (error) {
+      this.logger.warn(`Avatar choice unreadable for ${userId.slice(0, 8)}: ${String(error)}`);
+      return { kind: 'unavailable' };
+    }
+  }
+
+  /**
    * Fetch one user's avatar from MiGallery.
    *
    * NEVER THROWS FOR AN UPSTREAM CONDITION. An avatar is an optional decoration: whatever happens
@@ -377,8 +392,15 @@ export class AvatarService {
       throw new HttpException('Invalid user ID', HttpStatus.BAD_REQUEST);
     }
 
+    // A DEV ACCOUNT'S EXPLICIT FACE YIELDS TO THE MEMBER'S "AUCUNE PHOTO" (bench fixture, 2026-12-19):
+    // choosing none in the app clears it and choosing the gallery's own photo back restores it, so the
+    // "no photo" paths can be read on dev without MiGallery. Presence already worked this way.
     const dev = this.devAvatars.get(userId);
-    if (dev) return { kind: 'image', body: dev.body, contentType: dev.contentType, etag: dev.etag };
+    if (dev) {
+      const refused = this.choices ? await this.chosenNoneOutcome(userId) : null;
+      if (refused) return refused;
+      return { kind: 'image', body: dev.body, contentType: dev.contentType, etag: dev.etag };
+    }
 
     // NOT `unavailable`: see the type's docblock. This cannot change while the process lives, so
     // answering "try again" to every render is a storm with no exit.
@@ -386,17 +408,11 @@ export class AvatarService {
 
     // "AUCUNE PHOTO" COMES BEFORE ANY CACHE AND ANY ASK: the member's word, one primary-key read. A
     // member who chose nothing has no row and is served as ever (the gallery's own choice or pick).
+    // Guarded here so a build with no choice store adds no await to this path (the outage specs
+    // count microtasks).
     if (this.choices) {
-      let none = false;
-      try {
-        none = (await this.choices.noneAmong([userId])).has(userId);
-      } catch (error) {
-        // Not an answer about the avatar: a 502 is retried at once, where the gallery's photo would
-        // silently override a member's "no photo".
-        this.logger.warn(`Avatar choice unreadable for ${userId.slice(0, 8)}: ${String(error)}`);
-        return { kind: 'unavailable' };
-      }
-      if (none) return { kind: 'absent' };
+      const refused = await this.chosenNoneOutcome(userId);
+      if (refused) return refused;
     }
 
     const cached = this.cache.lookup(userId);

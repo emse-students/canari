@@ -19,7 +19,8 @@
  *     through the product, which is the only path that creates them correctly.
  *   - NOT seeded: media. A row naming an object the dev bucket does not hold renders as a 404.
  *
- * HOW A ROW IS FAKE, CHECKABLY. Every person's last name is `SEED_MARKER`; every association name
+ * HOW A ROW IS FAKE, CHECKABLY. Every person's last name IS or ENDS WITH `SEED_MARKER` (a few carry a
+ * family name before it, so a sort by family name is discriminating); every association name
  * carries `Fictif`/`Fictive`; every address is on `example.invalid`, the TLD RFC 2606 reserves so
  * that it can never resolve (`example.org` would - IANA serves it). User ids are 64 hex characters
  * because mentions match that shape (`MENTION_USER_ID_PATTERN`), and they are sha256 of a public
@@ -89,10 +90,20 @@ export function ahead(days: number, hour: number): { expr: string } {
  */
 const MIN_CLIENT_VERSION = '1.2.7';
 
+/**
+ * A person's last name: the marker alone, or a family name then the marker. Alice, Bruno and Chloe
+ * carry families (Zola, Moreau, Aubert) that sort in the REVERSE order of their given names, so the
+ * nickname sort by family name (#4993) can be read as discriminating: with every family name equal
+ * it only ever fell back on the given name.
+ */
+function personLastName(p: { family?: string }): string {
+  return p.family ? `${p.family} ${SEED_MARKER}` : SEED_MARKER;
+}
+
 const PEOPLE = [
-  { key: 'alice', first: 'Alice', formation: 'ICM', promo: 2024, campus: 'saint-etienne' },
-  { key: 'bruno', first: 'Bruno', formation: 'ICM', promo: 2023, campus: 'saint-etienne' },
-  { key: 'chloe', first: 'Chloé', formation: 'ICM', promo: 2025, campus: 'saint-etienne' },
+  { key: 'alice', first: 'Alice', family: 'Zola', formation: 'ICM', promo: 2024, campus: 'saint-etienne' },
+  { key: 'bruno', first: 'Bruno', family: 'Moreau', formation: 'ICM', promo: 2023, campus: 'saint-etienne' },
+  { key: 'chloe', first: 'Chloé', family: 'Aubert', formation: 'ICM', promo: 2025, campus: 'saint-etienne' },
   { key: 'david', first: 'David', formation: 'ISMIN', promo: 2024, campus: 'gardanne' },
   { key: 'emma', first: 'Emma', formation: 'ISMIN', promo: 2025, campus: 'gardanne' },
   { key: 'farid', first: 'Farid', formation: 'FISA', promo: 2024, campus: 'saint-etienne' },
@@ -454,9 +465,9 @@ export function buildSeed(repoRoot: string = REPO_ROOT): SeedRows {
 
   const users = PEOPLE.map((p) => ({
     id: userId(p.key),
-    displayName: `${p.first} ${SEED_MARKER}`,
+    displayName: `${p.first} ${personLastName(p)}`,
     firstName: p.first,
-    lastName: SEED_MARKER,
+    lastName: personLastName(p),
     promo: p.promo,
     formation: p.formation,
     campus: p.campus,

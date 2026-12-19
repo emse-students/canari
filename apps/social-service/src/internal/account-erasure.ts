@@ -143,6 +143,14 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'minesweeper_achievements.userId': { action: 'delete' },
   'minesweeper_challenges.userId': { action: 'delete' },
   'minesweeper_bans.userId': { action: 'delete' },
+  'minesweeper_medal_prefs.userId': { action: 'delete' },
+  // The same row's two lists (migration 236): achievement ids only, deleted with the row by the statement above.
+  'minesweeper_medal_prefs.strip': NO_ACCOUNT(
+    'the achievement ids of the profile strip, deleted with the row of its player'
+  ),
+  'minesweeper_medal_prefs.masked': NO_ACCOUNT(
+    'the achievement ids hidden from other members, deleted with the row of its player'
+  ),
   // A won game's timed move log (migration 175): a list of digs and flags and when, naming nobody. It
   // hangs off the score by a foreign key with ON DELETE CASCADE, so the score's deletion above removes it.
   'minesweeper_replays.moves': NO_ACCOUNT(
@@ -872,6 +880,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     sql: `DELETE FROM minesweeper_challenges WHERE "userId" = $1`,
   },
   { label: 'minesweeper_bans', sql: `DELETE FROM minesweeper_bans WHERE "userId" = $1` },
+  {
+    label: 'minesweeper_medal_prefs',
+    sql: `DELETE FROM minesweeper_medal_prefs WHERE "userId" = $1`,
+  },
   {
     label: 'distribution_departures',
     sql: `DELETE FROM distribution_departures WHERE "userId" = $1`,

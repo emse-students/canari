@@ -8787,6 +8787,19 @@
   "minesweeper_ach_family_defaite": "Glorious defeats",
   "minesweeper_ach_family_ultime": "The last ones",
   "minesweeper_ach_family_secret": "Secrets",
+  "minesweeper_medal_strip_title": "My medals",
+  "minesweeper_medal_strip_label": "Featured medals",
+  "minesweeper_medal_shelf_label": "The medal shelf",
+  "minesweeper_medal_close": "Close the sheet",
+  "minesweeper_medal_rarity": "Held by {share}% of players",
+  "minesweeper_medal_rarity_rare": "Held by less than 0.1% of players",
+  "minesweeper_medal_strip_add": "Put on my profile",
+  "minesweeper_medal_strip_remove": "Remove from my profile",
+  "minesweeper_medal_strip_full": "Your five places are taken: remove one first.",
+  "minesweeper_medal_strip_reset": "Back to my rarest",
+  "minesweeper_medal_mask": "Hide from other members",
+  "minesweeper_medal_mask_hint": "Others see it neither on your profile nor in your list.",
+  "minesweeper_medal_save_failed": "Could not save your choice.",
   "minesweeper_ach_pic_sings_name": "The Singing Pic",
   "minesweeper_ach_pic_sings_desc": "Finish the whole Pic training.",
   "minesweeper_ach_first_step_name": "One small step for man",
@@ -9347,5 +9360,40 @@
         "daysPlural=other": "PDF, JPEG, PNG or WebP, 8 MB at most. Readable by the form's managers, and deleted {days} days after your answer."
       }
     }
-  ]
+  ],
+  "admin_viewas_title": "View as",
+  "admin_viewas_subtitle": "Read-only, no trace: the feeds as this person sees them.",
+  "admin_viewas_banner": "You are reading the feeds as this person sees them. Nothing is recorded, nothing is changed, and messages are never shown.",
+  "admin_viewas_feeds_label": "Feeds",
+  "admin_viewas_feed_all": "All",
+  "admin_viewas_feed_followed": "Following",
+  "admin_viewas_feed_custom": "Custom",
+  "admin_viewas_feed_associations": "Associations",
+  "admin_viewas_feed_reels": "CanaReels",
+  "admin_viewas_load_error": "This feed could not be loaded. Try again in a moment.",
+  "admin_viewas_empty": "Nothing in this feed for this person.",
+  "admin_viewas_media_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} medium",
+        "countPlural=other": "{count} media"
+      }
+    }
+  ],
+  "admin_viewas_reasons_label": "Visible because:",
+  "admin_viewas_reasons_none": "no door opens it",
+  "admin_viewas_more": "Load more",
+  "admin_viewas_open": "View as this person",
+  "admin_viewas_reason_cohort": "cohort under review",
+  "admin_viewas_reason_author": "the post's author",
+  "admin_viewas_reason_shared_space": "space shared with the author",
+  "admin_viewas_reason_personal_republication": "republication accepted by the author",
+  "admin_viewas_reason_follower": "follows the author",
+  "admin_viewas_reason_repost": "reposted by someone they follow",
+  "admin_viewas_reason_association": "the association's audience",
+  "admin_viewas_reason_staff_campus": "campus staff",
+  "admin_viewas_reason_republication": "republished by an association",
+  "admin_viewas_reason_anonymous": "anonymous post: the door that opens it is not shown"
 }

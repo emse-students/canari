@@ -1,6 +1,6 @@
-## P2 - A new device stranded in many groups is admitted only a few at a time in the background
+## P2 - A new device stranded in many groups: the background admits only a few at a time (stale base and burst pace left)
 
-target: 1.12.1
+target: 1.12.2
 
 Found by step 2 of the [WP-W4 reading](../device-readings-wp-w4-2026-12-19.md) (Mi 9T, dev, 2026-12-19). A device signed in as new was waiting in 42 groups; the Mi's background admissions (`processWelcomeRequestBackground`, driven by envelope wakes) accepted 6 of 42 in the best run. The rest ended in:
 
@@ -9,4 +9,12 @@ Found by step 2 of the [WP-W4 reading](../device-readings-wp-w4-2026-12-19.md) (
 
 Processing also stalled while the app was killed, until the app was opened. Nothing is lost (the foreground finishes the admission), but a new device is silent for a long time in most of its groups.
 
-What to decide: whether a background admission should refresh its group state before building (the stale base), whether an unreachable lock is retried on the next event instead of left to the foreground, and how a burst of 42 is paced. The mechanisms already tracked are [MLS joins, Welcomes and the add lock](mls-joins-welcomes-and-the-add-lock.md), [key packages and device admission](mls-key-package-pool-and-device-admission.md) and [state ownership and resume](mls-state-ownership-native-checkpoint-and-resume.md): read them first, this entry only adds the measured background figures. The raw logs of the sitting are local only (not committed).
+**Done (2026-12-19, owner's decision)** - slice A and the kept warm hold: an unreachable add lock or key-package fetch, and a warm-process refusal, no longer end the wake; the request is held and replayed by an event, so the admission completes at the next open at the latest ([built](../services/chat-delivery-mls-background-welcome.md#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19), [decision](../decisions/2026-12-19/a-warm-phone-keeps-an-admission-for-the-next-open.md)). Staging on a warm process's live manager is REFUSED by the owner and is not to be reopened.
+
+**Left, retargeted to `1.12.2` (C, D):**
+
+- **C - the stale base.** An `epoch_mismatch` from a state the group left. The wiki rule is "the background never catches a stale group up"; whether a cold background run may catch up (an ephemeral catch-up before the prepare, written under the compare-and-swap) is the open design question. It may shrink once the unreachable lock is held and replayed.
+- **D - the pace of a burst of 42.** Each wake loads and decrypts `mls.bin` on its own. The principled form is one serialised drain pass per wake from the server's pending list, one load, a fixed order, stopped by the wake lock's budget and the rest handed to the held replay. Needs an Opus design.
+- **Reading owed (the lead's, Mi 9T)** on the build carrying this: with the API blocked during a burst of `welcome_request_pending` wakes, `kept for a replay` lines and no loss; at the network's return the held requests replay (`replay HANDLED`) and the device is admitted in the groups a cold process can reach; on a warm phone the lines read `WARM_PROCESS ... kept` and no pass refetches them (`COLD_ONLY`).
+
+The mechanisms already tracked are [MLS joins, Welcomes and the add lock](mls-joins-welcomes-and-the-add-lock.md), [key packages and device admission](mls-key-package-pool-and-device-admission.md) and [state ownership and resume](mls-state-ownership-native-checkpoint-and-resume.md). The raw logs of the sitting are local only (not committed).

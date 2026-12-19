@@ -287,17 +287,27 @@ for (const name of ['sh', 'adb', 'killAdbServer', 'fcmSocket']) {
   check('a store build: the reader says the app could not be asked, never an empty device', blind.error === 'Command bench_native_store not found' && !('residue' in blind));
   check('the port reaches iosbench, and the op', calls.at(-1) === '--port 9444 --op list', calls.at(-1));
 
+  // The wake-refusal flag: one op, `mode` on or off, and the flag file is the rig's, never residue.
+  answers.refuse_wake = { ok: { refusing: true } };
+  const raised = ios.refuseWake(true);
+  check('refuseWake(on) asks op refuse_wake with mode on', calls.at(-1) === '--port 9444 --op refuse_wake --mode on' && raised.refusing === true, calls.at(-1));
+  answers.refuse_wake = { ok: { refusing: false } };
+  ios.refuseWake(false);
+  check('refuseWake(off) asks mode off', calls.at(-1) === '--port 9444 --op refuse_wake --mode off', calls.at(-1));
+  answers.refuse_wake = { error: 'Command bench_native_store not found' };
+  check('refuseWake on a store build is an error, never "not refusing"', ios.refuseWake(true).error === 'Command bench_native_store not found');
+
   answers.list = {
     ok: {
       app: ['mls.bin', 'logs', 'logs/Canari.log', 'canari_0123456789abcdef0123.db', 'WebKit'],
-      group: ['.com.apple.mobile_container_manager.metadata.plist', 'Library', 'Library/Caches', 'mls.bin', 'graine_seeds.json', 'graine_seeds.lock', 'push_secret.txt'],
+      group: ['.com.apple.mobile_container_manager.metadata.plist', 'Library', 'Library/Caches', 'mls.bin', 'graine_seeds.json', 'graine_seeds.lock', 'push_secret.txt', 'bench_refuse_wake'],
       groupError: null,
     },
   };
   const r = ios.nativeResidue();
   check('nativeResidue: both containers, the App Group by OWNERSHIP', r.residue === 5, JSON.stringify(r));
   check('nativeResidue: App Group paths are marked, identifiers shortened', r.paths.includes('group:push_secret.txt') && r.paths.includes('canari_01234567.db'), JSON.stringify(r.paths));
-  check('nativeResidue: the system skeleton and an empty lock are not account state', !r.paths.some((p) => /Library|metadata|\.lock/.test(p)));
+  check('nativeResidue: the system skeleton, an empty lock and the rig own wake flag are not account state', !r.paths.some((p) => /Library|metadata|\.lock|bench_refuse_wake/.test(p)));
   check('nativeResidue: what a running app rewrites stays a separate list', JSON.stringify(r.rewritten) === JSON.stringify(['logs/Canari.log']));
   answers.list = { ok: { app: [], group: null, groupError: 'the App Group container is unavailable' } };
   check('nativeResidue: an unreadable App Group VOIDS the readout - half a device is not a clean one', /App Group could not be read/.test(ios.nativeResidue().error ?? ''));

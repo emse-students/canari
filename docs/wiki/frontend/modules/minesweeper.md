@@ -49,7 +49,7 @@ tap DUG - a second tap on a cell the first tap flagged is a real second action (
 **Controls.** The board is FITTED as large as the padded screen allows (it used to stop at 1x), refits on
 rotation or resize until the player has moved it, and can never be dragged or zoomed out of reach
 (`clampView`). A drag works with a plain mouse press too, a flick glides and stops against an edge, the
-long press is 350 ms (was 450) with a progress ring drawn above the finger, and the phone vibrates on a
+long press is 100 ms since 2026-12-19 (was 350, 450 before) with a progress ring drawn above the finger, and the phone vibrates on a
 long press, a win and a loss. Cell handlers are delegated from the grid (one set, not five per cell).
 
 **Fixed on the way:** a pinch left `justPanned` set, so the NEXT tap was swallowed; and the browser's
@@ -581,7 +581,7 @@ shows `verifiedAt` through `formatRelative` (`utils/time.ts`), the exact date in
 | Setting | Default | Reads |
 | --- | --- | --- |
 | Double-tap zoom | on | the double-tap branch of `handleGridClick` |
-| Long-press delay | 350 ms, 150-600 in steps of 50 (the floor was 200 until 2026-11-13) | the long-press timer AND the ring's duration |
+| Long-press delay | 100 ms, 100-600 in steps of 50 (the default was 350 and the floor 200, then 150, until 2026-12-19) | the long-press timer AND the ring's duration |
 | Vibrations | on | `buzz()` in front of every `haptic()` call |
 | Animation speed | normal; `off` when the system asks for reduced motion and nothing is stored | zoom transition, overlay fade/scale, win glow (CSS `--ms-anim`) |
 
@@ -1231,6 +1231,16 @@ plain member a 404. The scrubber both ways and the refit on a stage change are `
 
 **Tests.** Client: `pendingSubmits.test.ts`, `spareChallenge.test.ts` (offline start on the spare, one held, older generator dropped), `pendingResend.test.ts` (session, online, foreground), the modal's stats-settings test (a lost answer resent on the next mount, a terminal refusal dropped, the failed start told, a ranked start offline on the spare). Server: `minesweeper.replay.spec.ts` (a late, a superseded and a spare-long-held challenge accepted at the claimed time; an unverifiable one still refused and stored `rejected`; the minimum on the claim; the pace warning; the idempotent answer) and `minesweeper.timings.spec.ts`.
 
+## The medals (owner, 2026-12-19)
+
+The 37 achievements are drawn as MEDALS in the style of the validated sheet of 2026-12-17 ([mock-up decisions](../../decisions/2026-12-17/minesweeper-medals-mockup.md), the owner's go on the sheet 2026-12-19). A medal is a RING (bronze, silver, gold for the four tiered ones; navy with a yellow line for a single level; violet and dotted for a secret; a dashed placeholder for a secret nobody earned), then the ART, which already holds its family disc: `ACHIEVEMENT_ART` (28, client) and `SECRET_ART` (9, server, sent once earned). Every colour is a `--color-ach-*` token (`fam-<family>-a/-b`, `ring-<kind>-0/1/2`, hex-named for the drawings); `medalsCatalogue.test.ts` pins the 37 drawings, their tokens and the rings. `You'll be back` is King George III, an original caricature (id `youllbeback`, unchanged).
+
+**The profile strip of five.** The player chooses up to five medals; with no choice it is the five RAREST they hold (`resolveStrip`, ties broken by catalogue order). Any medal can be HIDDEN from the other members: it is absent from their view of the earned list and of the strip. The choice is stored on the server (`minesweeper_medal_prefs`, migration 236: `strip` NULL = default, `masked`; erased with the account) so that another member's read answers from it. `PUT minesweeper/achievements/choice { strip, masked }` accepts only medals the caller HOLDS (a refusal tells nothing about the others) and answers with the refreshed own view. Both reads (`GET minesweeper/achievements`, `GET minesweeper/users/:id/achievements`) now carry `strip`, `rarity` and, on one's own view only, `masked` and `chosen` (`MinesweeperMedalsService.decorate`).
+
+**Rarity** is the share of players holding a medal (percent, one decimal), shown on the medal's sheet and never on the shelf tile, never as a rank. It is computed OFF the request path: one aggregate over `minesweeper_achievements` (banned players left out; players = those with a ranked score or an achievement), run by `MinesweeperRarityScheduler` (the ONLY caller of the aggregate) once at boot and every ten minutes, held in memory per replica. **Cold start:** a read never computes the figures, so before the first success it answers `rarity` with no figure (the default strip then falls back to the catalogue order) and logs nothing; a failed tick keeps the previous figures and logs ONE error, so a database that is down is never hammered by readers. Another member's `lockedSecrets` is counted from what THEY are shown, so a hidden secret cannot be inferred from it. A medal named twice in a saved choice is refused with a 400, and the answer of the save is in the caller's language like the read.
+
+**The shelf** (`ProfileMinesweeperAchievements`) is a grid of tiles by family. On one's own view the strip sits on top (with a reset to the five rarest once chosen) and the medals still to earn are greyed; another member sees earned medals only, no figure and no "not yet". A medal's sheet (`MinesweeperMedalSheet`) shows the name, the condition, the tiers, the date, the rarity, and on one's own earned medals the two controls (on the strip, hide from the others). No italic reference line (owner, 2026-12-18). Medals are never revoked by this feature: it reads what the judge awarded.
+
 ## Achievements (owner, 2026-12-15)
 
 **Read on the Mi 9T, 2026-12-16 (`1.11.1-alpha.1`, dev): PASS.** One ranked win named its six achievements on the end
@@ -1292,17 +1302,15 @@ was refused).
 span, idempotence, revocation, declarations, events, the secrets' count, ban, the lock), `movePacking.spec.ts`. The SQL needs a real
 PostgreSQL and is not covered by the suite.
 
-**The screens.** `achievements.ts` is the 27 PUBLIC achievements' catalogue (name, condition, tier chips; Paraglide) and the
+**The screens.** `achievements.ts` is the 28 PUBLIC achievements' catalogue (name, condition, tier chips; Paraglide) and the
 list builder: every public one is drawn, earned in colour and the others greyed with their condition, by family in the owner's
 order (Debut, Chrono, Doigte, Podium, Endurance, Defaite, Ultime), then a "Secret" section holding the earned secret ones and a
 generic placeholder per locked one (the server sends a COUNT). The 9 secret ones (id, name, art) live on the server only:
 they arrive as `label` and `art` once earned, and `achievementsSecretText.test.ts` fails if an id, a name or a picture
 reaches the messages, the catalogue or `achievementArt.ts`, or if a colour token of the server art is missing from `app.css`.
-`MinesweeperAchievementBadge` is the ONE art component (a medal gradient from the family's `--color-ach-fam-*` tokens, the
-flat-polygon art by id from `achievementArt.ts` or the server's SVG). `MinesweeperAchievementCard`: image, name, condition,
-tier chips; a tap shows the date; an earned secret one shows image and name only. The full list lives on the MINESWEEPER profile,
+`MinesweeperAchievementBadge` is the ONE medal component (see [The medals](#the-medals-owner-2026-12-19)). `MinesweeperMedalTile` and `MinesweeperMedalSheet` replace the old card: a tile on the shelf, a sheet on a tap; an earned secret one shows image and name only. The full list lives on the MINESWEEPER profile,
 `/games/player/[id]` (`ProfileMinesweeperAchievements`, own route for one's own id, the public one otherwise); the main
-profile only shows the small "N succes" counter (`ProfileMinesweeperAchievementCount`) linking to it. `MinesweeperAchievementBanner`
+profile shows the small "N succes" counter (`ProfileMinesweeperAchievementCount`) and the strip of five (`ProfileMinesweeperMedalStrip`), both linking to it. `MinesweeperAchievementBanner`
 is the ONLY announcement: the end-of-game banner, fed by the submit's `achievements` and by what the phone declared.
 
 **The Stats tab** (`MinesweeperStats`) loads the player's own profile and draws it with the ONE figures component, then the strip of earned achievements ("7 sur 37"): see [the player profile](#the-player-profile-owner-2026-12-17). `GET minesweeper/stats` (the old read of this tab) stays for installed builds ([legacy](../../legacy-compatibility.md)); its `firstMs` and `bestRank` come from `rankedRecord` (SQL `/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
@@ -1343,3 +1351,11 @@ older rows. A replay costs about 380 ms, hence stored rather than computed at re
 the totals and their coverage, the drain tick, the global lock, the terminal mark, an old row without facts, no loss NUMBER for another member, ban and unban, no win, a removed score, an unreadable replay),
 `minesweeper.achievements.spec.ts` (another member sees the achievements of defeats; "any%" judged against its award date and still revoked; `flagsPlaced`); client `MinesweeperPlayerFigures.svelte.test.ts`, `MinesweeperStats.svelte.test.ts`,
 `routes/games/player/[id]/page.svelte.test.ts`, `routes/games/page.svelte.test.ts` (the row link).
+
+## Double flag guard (2026-12-19)
+
+`doubleFlag.ts`: `flag()` in the modal ignores a second flag toggle of the same cell within 150 ms (a double click would put the flag on and straight off). The ignored toggle is never pushed to the move list.
+
+## Chord on press (2026-12-19)
+
+`chordOnPress.ts`: a press on a revealed number runs the chord (`dig` -> `chordCell`, the flag chord and the open chord alike) from `pointerdown`, and the click that ends the press is swallowed through `longPress.fired`. Only while the view is at its fit scale: zoomed in, a finger on a number may start a pan, so the chord waits for the release. Side effect: the double-tap zoom no longer works on a revealed number at fit scale (hidden cells still zoom).

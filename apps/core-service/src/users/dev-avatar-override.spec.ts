@@ -75,16 +75,19 @@ describe('the dev avatar override', () => {
   });
 
   describe('on the dev estate', () => {
-    const dev = (env: Record<string, string> = {}) =>
-      new AvatarService({
-        get: (k: string, d?: string) =>
-          ({
-            DEV_AVATAR_OVERRIDE_DIR: '/d',
-            FRONTEND_URL: DEV,
-            DEV_AVATAR_OVERRIDE_EXTRA: '',
-            ...env,
-          })[k] ?? d,
-      } as unknown as ConfigService);
+    const dev = (env: Record<string, string> = {}, choices?: unknown) =>
+      new AvatarService(
+        {
+          get: (k: string, d?: string) =>
+            ({
+              DEV_AVATAR_OVERRIDE_DIR: '/d',
+              FRONTEND_URL: DEV,
+              DEV_AVATAR_OVERRIDE_EXTRA: '',
+              ...env,
+            })[k] ?? d,
+        } as unknown as ConfigService,
+        choices as never
+      );
 
     beforeEach(() => jest.restoreAllMocks());
 
@@ -96,6 +99,33 @@ describe('the dev avatar override', () => {
       const out = await dev({ MIGALLERY_AVATAR_API_KEY: '' }).fetchUserAvatar('user-a');
       expect(out).toMatchObject({ kind: 'image', contentType: 'image/png' });
       expect(get).not.toHaveBeenCalled();
+    });
+
+    it('serves a listed id nothing once the member chose "Aucune photo", and its image again after', async () => {
+      jest
+        .spyOn(require('node:fs'), 'readFileSync')
+        .mockImplementation(((p: string) => read(p)) as never);
+      let none = new Set<string>();
+      const choices = { noneAmong: jest.fn(async () => none) };
+      const svc = dev({ MIGALLERY_AVATAR_API_KEY: '' }, choices);
+      expect((await svc.fetchUserAvatar('user-a')).kind).toBe('image');
+      none = new Set(['user-a']);
+      expect(await svc.fetchUserAvatar('user-a')).toEqual({ kind: 'absent' });
+      none = new Set();
+      expect((await svc.fetchUserAvatar('user-a')).kind).toBe('image');
+    });
+
+    it('an unreadable choice is unavailable for a listed id, never its image', async () => {
+      jest
+        .spyOn(require('node:fs'), 'readFileSync')
+        .mockImplementation(((p: string) => read(p)) as never);
+      const choices = {
+        noneAmong: jest.fn(async () => {
+          throw new Error('db down');
+        }),
+      };
+      const out = await dev({ MIGALLERY_AVATAR_API_KEY: '' }, choices).fetchUserAvatar('user-a');
+      expect(out).toEqual({ kind: 'unavailable' });
     });
 
     it('merges its own ids into the upstream presence set, and passes null through', async () => {

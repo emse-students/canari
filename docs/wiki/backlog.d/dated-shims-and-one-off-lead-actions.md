@@ -1,6 +1,6 @@
 ## P3 - Dated shims and one-off lead actions
 
-target: 1.12.0
+target: 1.12.1
 
 ### P3 - reset dev to the seed after the `1.9.0` stable, then re-enrol the bench devices
 

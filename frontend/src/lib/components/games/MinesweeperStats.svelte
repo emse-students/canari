@@ -100,12 +100,7 @@
       <ul class="flex flex-wrap gap-2">
         {#each earnedCards as card (card.id)}
           <li title={card.name} aria-label={card.name}>
-            <MinesweeperAchievementBadge
-              id={card.id}
-              colour={card.colour}
-              art={card.art}
-              size={40}
-            />
+            <MinesweeperAchievementBadge id={card.id} ring={card.ring} art={card.art} size={40} />
           </li>
         {/each}
       </ul>

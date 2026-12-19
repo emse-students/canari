@@ -51,7 +51,7 @@ import { fileURLToPath } from 'node:url';
  * new one is INSERTED where its version falls (1.8.1 between 1.8.0 and 1.9.0), its opening logged in
  * roadmap.md.
  */
-export const TIERS = ['1.12.0', '1.12.1', '1.12.2', '1.12.3'];
+export const TIERS = ['1.12.1', '1.12.2', '1.12.3', '1.12.4'];
 
 /** The title prefix that makes an entry a reading - owed a measurement and nothing else. */
 export const READING_PREFIX = 'Reading owed - ';
@@ -75,9 +75,11 @@ export const READING_WHEN = ['now', 'next-alpha'];
 /**
  * The most readings the backlog may hold. A RATCHET: a new reading raises it in the same pull
  * request, in plain sight of the reviewer, instead of the count growing in silence (it went from 86
- * to 134 across three triages, 2026-12-06 to 2026-12-10). Lower it whenever readings are taken.
+ * to 134 across three triages, 2026-12-06 to 2026-12-10). Lower it whenever readings are taken. Two
+ * pull requests raising it in parallel each see their own count only: the second to merge leaves main
+ * red, and the fix is one more raise (2026-12-19, #5057 and #5061).
  */
-export const READING_CEILING = 3;
+export const READING_CEILING = 5;
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const GROUPS = [

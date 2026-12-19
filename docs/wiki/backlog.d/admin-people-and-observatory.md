@@ -10,7 +10,7 @@ Decided 2026-11-19 ([decisions](../decisions/owner-decisions-of-2026-11-19.md)):
 
 ### Admin tool - "Voir en tant que": a platform admin sees the feeds as one chosen member sees them
 
-**Designed 2026-12-17, not built, waiting on the owner**: [the design](../decisions/2026-12-17/admin-view-as-member-design.md) (feeds and posts only, read-only, never messages, the one feed implementation behind the global-admin guard from an explicit `asUserId`) and the one question it raises, in [open-questions](../open-questions.md): the lead requires a journal row, the 2026-11-19 decision said "aucune trace". Closed when read on the web by an admin against two test accounts on different campuses and formations.
+**Built 2026-12-19** (owner: read-only, NO trace; [the decision](../decisions/2026-12-19/admin-view-as-no-trace.md), which refuses the journal the 2026-12-17 [design](../decisions/2026-12-17/admin-view-as-member-design.md) proposed): `/admin/people/<id>/view-as` shows the five chronological feeds with the doors that open each post, server side `AdminViewAsController` (global admin, GET only, one feed implementation, no cache, no snapshot). Left: the web reading, its own entry ([reading owed](reading-owed-view-as-member-on-the-web.md)), and the institutions' own feeds if wanted.
 
 ### P2 - The admin observatory: what is left
 
