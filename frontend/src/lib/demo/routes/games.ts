@@ -84,6 +84,10 @@ get<MinesweeperAchievementsView>('/api/minesweeper/achievements', () => ({
   earned: [],
   lockedSecrets: 0,
   total: 0,
+  strip: [],
+  chosen: false,
+  masked: [],
+  rarity: {},
 }));
 
 const quizzes: QuizSummary[] = [

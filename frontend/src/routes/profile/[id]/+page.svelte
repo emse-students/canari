@@ -55,6 +55,7 @@
   import ProfileView from '$lib/components/profile/ProfileView.svelte';
   import ProfileMinesweeperBadge from '$lib/components/profile/ProfileMinesweeperBadge.svelte';
   import ProfileMinesweeperAchievementCount from '$lib/components/profile/ProfileMinesweeperAchievementCount.svelte';
+  import ProfileMinesweeperMedalStrip from '$lib/components/profile/ProfileMinesweeperMedalStrip.svelte';
   import type { UserMembershipRow, UserRoleHistoryRow, SkyEntourage } from '$lib/profile/api';
   import { readProfileWithExtras } from '$lib/profile/profileExtras';
   import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
@@ -408,6 +409,7 @@
           <ProfileSummaryLine userId={p.id} profile={p} />
           <ProfileMinesweeperBadge userId={p.id} />
           <ProfileMinesweeperAchievementCount userId={p.id} />
+          <ProfileMinesweeperMedalStrip userId={p.id} />
         {/snippet}
         {#snippet actions()}
           <!-- ONE accent button: "Suivre" until the reader follows, then "Message". -->

@@ -1,9 +1,8 @@
 # Minesweeper medals: the owner's decisions on the mock-up of 2026-12-17
 
 Owner, 2026-12-17 evening, on the medals mock-up (artifact `7CnEfBjaGxnUmxJHUR93mW`, source in the owner's scratch
-`badges-proposal`, not kept in the repository). The mock-up reorganises how the achievements are shown; **nothing is
-built by this decision** - the build is the backlog entry [the medals](../../backlog.d/minesweeper-medals-built-in-the-new-style.md)
-(`target: 1.12.0`). Charter: principle 3 (nothing here brings anyone back: a medal is shown, never chased), principle 6
+`badges-proposal`, not kept in the repository). The mock-up reorganises how the achievements are shown; **this decision builds nothing by itself**: the build
+is built in 1.12.1, see [the medals](../../frontend/modules/minesweeper.md#the-medals-owner-2026-12-19) (the 37 drawings were approved by the owner on 2026-12-19). Charter: principle 3 (nothing here brings anyone back: a medal is shown, never chased), principle 6
 (kindness: the person chooses what the others see).
 
 ## What is decided
@@ -22,8 +21,6 @@ built by this decision** - the build is the backlog entry [the medals](../../bac
    citation. The shipped app never had that line or its field or messages (checked: no string, no catalogue field), so there is
    nothing to delete in code; the build must not add it.
 
-## What stays open (the backlog entry carries it)
+## What was open, and is built
 
-The 37 drawings are redone in the new style, one by one, King George III in Hamilton for "You'll be back" (a powdered wig is the
-placeholder in the catalogue meanwhile); the strip's storage (a per-player choice and mask list, server side so that others read
-it); the sheet. None of it changes what the server judges.
+The 37 drawings (King George III for "You'll be back"), the strip's server-side storage and the sheet: all in [the medals](../../frontend/modules/minesweeper.md#the-medals-owner-2026-12-19). None of it changes what the server judges.

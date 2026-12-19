@@ -8,6 +8,7 @@ import {
   Logger,
   Param,
   Post,
+  Put,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -23,6 +24,8 @@ import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
 import { unpackMoves } from './movePacking';
 import { DECLARE_EVENTS } from './minesweeper.achievements';
 import { describeUnlocked, localeOf } from './minesweeper.achievements.texts';
+import { SaveMedalChoiceDto } from './dto/save-medal-choice.dto';
+import { MinesweeperMedalsService } from './minesweeper.medals.service';
 import { MinesweeperPlayerService } from './minesweeper.player.service';
 import { MinesweeperService } from './minesweeper.service';
 import { RouteParams } from '../common/route-params';
@@ -39,7 +42,8 @@ export class MinesweeperController {
 
   constructor(
     private readonly minesweeperService: MinesweeperService,
-    private readonly playerService: MinesweeperPlayerService
+    private readonly playerService: MinesweeperPlayerService,
+    private readonly medals: MinesweeperMedalsService
   ) {}
 
   /** Issues a seeded challenge; server clock starts here. */
@@ -153,11 +157,34 @@ export class MinesweeperController {
 
   /** The caller's earned achievements and the COUNT of locked secrets (never their names). */
   @Get('achievements')
-  ownAchievements(
+  async ownAchievements(
     @Headers('x-user-id') userId: string,
     @Headers('accept-language') acceptLanguage?: string
   ) {
-    return this.minesweeperService.ownAchievements(userId, localeOf(acceptLanguage));
+    const view = await this.minesweeperService.ownAchievements(userId, localeOf(acceptLanguage));
+    return this.medals.decorate(view, userId, true);
+  }
+
+  /**
+   * The player's choice of medals: the five of the profile strip (null = the five rarest they hold) and the ones hidden
+   * from the other members. Only medals they hold can be named. Bounded per user.
+   */
+  @Put('achievements/choice')
+  @UseGuards(UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  async saveMedalChoice(
+    @Headers('x-user-id') userId: string,
+    @Body() dto: SaveMedalChoiceDto,
+    @Headers('accept-language') acceptLanguage?: string
+  ) {
+    const view = await this.minesweeperService.ownAchievements(userId, localeOf(acceptLanguage));
+    await this.medals.save(
+      userId,
+      view.earned.map((e) => e.id),
+      dto.strip ?? null,
+      dto.masked
+    );
+    return this.medals.decorate(view, userId, true);
   }
 
   /**
@@ -166,16 +193,17 @@ export class MinesweeperController {
    * hides is decided by the service (a banned player, the other side of the review cohort), not by a gate here.
    */
   @Get('users/:userId/achievements')
-  userAchievements(
+  async userAchievements(
     @Headers('x-user-id') viewerId: string,
     @Param('userId') targetUserId: string,
     @Headers('accept-language') acceptLanguage?: string
   ) {
-    return this.minesweeperService.userAchievements(
+    const view = await this.minesweeperService.userAchievements(
       targetUserId,
       viewerId,
       localeOf(acceptLanguage)
     );
+    return this.medals.decorate(view, targetUserId, viewerId === targetUserId);
   }
 
   /**

@@ -72,6 +72,9 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+/** The medals' fields of a view (the real api fills them in for an older server). */
+const medals = { strip: [], chosen: false, masked: [], rarity: {} };
+
 describe('the minesweeper profile page', () => {
   it("shows another player's header, figures and earned achievements, with no defeat anywhere", async () => {
     state.id = 'u-2';
@@ -80,6 +83,7 @@ describe('the minesweeper profile page', () => {
       earned: [{ id: 'first_step', tier: 0, earnedAt: '2026-12-01T10:00:00Z', secret: false }],
       lockedSecrets: 3,
       total: 36,
+      ...medals,
     });
     await open();
     expect(api.profile).toHaveBeenCalledWith('u-2');
@@ -105,7 +109,7 @@ describe('the minesweeper profile page', () => {
   it('reads the own achievements endpoint on one own id and shows the defeats the player alone sees', async () => {
     state.id = 'u-1';
     api.profile.mockResolvedValue(profile(true));
-    api.own.mockResolvedValue({ earned: [], lockedSecrets: 2, total: 36 });
+    api.own.mockResolvedValue({ earned: [], lockedSecrets: 2, total: 36, ...medals });
     await open();
     expect(api.own).toHaveBeenCalled();
     expect(api.other).not.toHaveBeenCalled();
