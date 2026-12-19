@@ -30,6 +30,8 @@ const { apiFetch } = await import('./apiFetch');
 const { describeRequest } = await import('./renewOn401');
 const { NotFromApiError } = await import('./apiJson');
 const { loggedRequestPath, redactRequestText } = await import('./requestPath');
+const { assertJsonLeafBudget } = await import('./jsonLeafBudget');
+const { MlsDeliveryApi } = await import('$lib/mls-client/mlsDeliveryApi');
 
 const DOSSIER = 'c0ffee11'.repeat(8);
 const ACCOUNT = 'acct7f3a9b21';
@@ -166,8 +168,46 @@ describe.each(Object.entries(ROUTES))('the %s route names nobody', (_name, path)
       new NotFromApiError(`GET ${url}`, 200, 'text/html').message,
       new NotFromApiError(`GET ${url}`, 200, 'text/html').where,
       redactRequestText(`TypeError: Failed to fetch ${url}?x=1 (offline)`),
+      // Punctuation touching the url is a sentence's, not the url's.
+      redactRequestText(`TypeError: Failed to fetch (${url})`),
+      redactRequestText(`GET ${path}: boom`),
+      redactRequestText(`it failed at ${url}.`),
+      redactRequestText(`"${path}", then [${url}];`),
     ];
     for (const text of texts) for (const secret of SECRETS) expect(text).not.toContain(secret);
+    expect(redactRequestText(`(${path}): boom`)).toMatch(/^\(\/api\/[^)]*\): boom$/);
+  });
+
+  it('in a body refused for its JSON leaves', () => {
+    const body = JSON.stringify({ entries: Array.from({ length: 1_000 }, (_, i) => i) });
+    let thrown: unknown = null;
+    try {
+      assertJsonLeafBudget('POST', url, body);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    const texts = [...said, (thrown as Error).message, (thrown as { endpoint: string }).endpoint];
+    for (const text of texts) for (const secret of SECRETS) expect(text).not.toContain(secret);
+  });
+});
+
+describe('the MLS key lookup, through its own code', () => {
+  it('names nobody in the detail of a failure that quoted its url', async () => {
+    const api = new MlsDeliveryApi({
+      historyUrl: ORIGIN,
+      getToken: async () => 'token',
+      fetchImpl: vi.fn(async (input: RequestInfo | URL) => {
+        throw new TypeError(`Failed to fetch (${String(input)})`);
+      }) as unknown as typeof fetch,
+    });
+    const answer = await api.fetchDeviceSignatureKeys(ACCOUNT, DEVICE);
+    expect(answer.kind).toBe('unanswered');
+    const detail = (answer as { detail: string }).detail;
+    expect(detail).toContain('signature-keys');
+    for (const text of [detail, ...said]) {
+      for (const secret of SECRETS) expect(text).not.toContain(secret);
+    }
   });
 });
 
@@ -184,8 +224,10 @@ describe('a spelling nginx still routes there', () => {
     }
   });
 
-  it('and every other path is left exactly as written', () => {
+  it('and every other path is named as it always was', () => {
     expect(loggedRequestPath(`${ORIGIN}/api/users/u1?full=1`)).toBe('/api/users/u1');
+    expect(loggedRequestPath('/api/users//u1#x')).toBe('/api/users//u1#x');
+    expect(loggedRequestPath('ws://h/api/users/u1')).toBe('ws://h/api/users/u1');
     expect(redactRequestText('GET /api/users/u1 had no response')).toBe(
       'GET /api/users/u1 had no response'
     );

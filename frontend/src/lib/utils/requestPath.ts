@@ -29,9 +29,17 @@ const VSS_WORDS = new Set([
 
 const KEY_LOOKUP = /^\/api\/mls\/devices\/.+\/signature-keys\/?$/;
 
-/** The path of `url`, without origin, query or fragment, exactly as it was written. */
+/**
+ * The path of `url` as every log line has always named it: an http(s) origin and the query dropped,
+ * nothing else touched - so a path off the two routes comes out byte for byte as before.
+ */
 function bareOf(url: string): string {
-  return url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '').split(/[?#]/)[0];
+  return url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+}
+
+/** The path as matched: also no other scheme's origin and no fragment, which nothing routes on. */
+function matchedOf(url: string): string {
+  return routedOf(url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, '').split(/[?#]/)[0]);
 }
 
 /** The path as nginx routes it: an encoded slash decoded, duplicate slashes merged. */
@@ -41,16 +49,18 @@ function routedOf(path: string): string {
 
 /** True for a path whose request lines say nothing below debug: the two routes above. */
 export function isQuietRequestPath(path: string): boolean {
-  const routed = routedOf(bareOf(path));
+  const routed = matchedOf(path);
   return routed.startsWith('/api/vss/') || KEY_LOOKUP.test(routed);
 }
 
-/** The path of `url` as a log line names it: see the module comment. Any other path is unchanged. */
+/**
+ * The path of `url` as a log line names it: see the module comment. Any other path is named as it
+ * always was (`bareOf`).
+ */
 export function loggedRequestPath(url: string): string {
-  const bare = bareOf(url);
-  const routed = routedOf(bare);
+  const routed = matchedOf(url);
   if (KEY_LOOKUP.test(routed)) return '/api/mls/devices/:user/:device/signature-keys';
-  if (!routed.startsWith('/api/vss/')) return bare;
+  if (!routed.startsWith('/api/vss/')) return bareOf(url);
   return routed
     .split('/')
     .map((segment) => (segment === '' || VSS_WORDS.has(segment) ? segment : ':id'))
@@ -63,7 +73,10 @@ export function loggedRequestPath(url: string): string {
  * `where` handed in by a caller).
  */
 export function redactRequestText(text: string): string {
-  return text.replace(/(?:[a-z][a-z0-9+.-]*:\/\/[^\s/"'`]*)?\/[^\s"'`]*/gi, (found) =>
-    isQuietRequestPath(found) ? loggedRequestPath(found) : found
-  );
+  return text.replace(/(?:[a-z][a-z0-9+.-]*:\/\/[^\s/"'`]*)?\/[^\s"'`]*/gi, (found) => {
+    // The punctuation a sentence puts after a url (`(... )`, `...: boom`, `... .`) is not part of
+    // it: matched without it, put back after.
+    const [, token, tail] = /^(.*?)([)\],.:;!'"]*)$/.exec(found) as RegExpExecArray;
+    return isQuietRequestPath(token) ? loggedRequestPath(token) + tail : found;
+  });
 }
