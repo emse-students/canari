@@ -1,4 +1,5 @@
 import { apiFetch } from '$lib/utils/apiFetch';
+import { createBatchGate } from '$lib/utils/batchGate';
 import type { Campus, CursusEntry, Post } from '$lib/profile/miconnectProfile';
 import { forgetReaderCaches, SharedCache } from '$lib/utils/sharedCache';
 import { setCurrentUserId, setGlobalAdmin, setFeedAudience } from '$lib/stores/userState.svelte';
@@ -331,11 +332,17 @@ const PROFILE_BATCH_MAX = 100;
  */
 const profileIdsAnswered = new Set<string>();
 
-/** Callers waiting on the batch being assembled for the next microtask, keyed by id. */
-let pendingProfileBatch: Map<
-  string,
-  { resolve: (p: UserProfile) => void; reject: (e: unknown) => void }[]
-> | null = null;
+type ProfileWaiter = { resolve: (p: UserProfile) => void; reject: (e: unknown) => void };
+
+/**
+ * The one gate every profile read goes through: ids asked in one turn travel together, ids asked
+ * while a round is out leave together when it lands ({@link createBatchGate}).
+ */
+const profileGate = createBatchGate<ProfileWaiter>({
+  name: 'users/batch',
+  flush: (batch) => flushProfileBatch(batch),
+  onFlushFailure: (waiter, e) => waiter.reject(e),
+});
 
 /**
  * Issues one request per chunk of `ids` and settles every waiting caller from its answer.
@@ -345,9 +352,7 @@ let pendingProfileBatch: Map<
  * with no `deleted` field is an older server's, where absence is the plain 404. A transport failure rejects every
  * id in the chunk with what actually went wrong, which is not an answer and is not cached.
  */
-async function flushProfileBatch(
-  batch: Map<string, { resolve: (p: UserProfile) => void; reject: (e: unknown) => void }[]>
-): Promise<void> {
+async function flushProfileBatch(batch: Map<string, ProfileWaiter[]>): Promise<void> {
   const ids = [...batch.keys()];
   const chunks: string[][] = [];
   for (let i = 0; i < ids.length; i += PROFILE_BATCH_MAX) {
@@ -422,17 +427,7 @@ async function flushProfileBatch(
  */
 function enqueueProfileFetch(userId: string): Promise<UserProfile> {
   return new Promise<UserProfile>((resolve, reject) => {
-    if (!pendingProfileBatch) {
-      const batch = new Map<string, { resolve: typeof resolve; reject: typeof reject }[]>();
-      pendingProfileBatch = batch;
-      queueMicrotask(() => {
-        pendingProfileBatch = null;
-        void flushProfileBatch(batch);
-      });
-    }
-    const waiters = pendingProfileBatch.get(userId);
-    if (waiters) waiters.push({ resolve, reject });
-    else pendingProfileBatch.set(userId, [{ resolve, reject }]);
+    profileGate.enqueue(userId, { resolve, reject });
   });
 }
 

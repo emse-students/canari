@@ -1096,3 +1096,38 @@ row. What the count does not say, and is owed: the seconds saved on a real large
 `replay breakdown` line (`queue` should be near 0 for the `nothing` walks) on the next web log of one. **Next
 lever if `queue` stays high for walks WITH a row:** the group-scoped barrier (`waitForGroupQueueIdle`), left
 alone here because the replay's dedupe against the queue is MLS-deep and wants the deep review.
+
+## A boot asks for ids in many turns: one round in flight per kind (2026-12-20)
+
+Owner web log `1.12.0`, one cold load of a tab: 78 API requests in 15 s, among them `users/batch` x13,
+`avatar-presence` x9, `follow-statuses` x4, `me/birthday` x3, `admin-queues` x2, `unread-counts` x2; the
+app's own `[CONNECTIVITY]` line said "24 request(s) in flight" and a 250 ms server answer came back at
+1-3.5 s. The server was idle: the cost was the client.
+
+**Cause.** `users/batch` and `avatar-presence` coalesced what was asked in ONE turn of the event loop
+(a microtask window). A boot asks in many turns (a tile mounts as its history lands), so every turn
+opened a request while the previous was unanswered.
+
+**Fix.** `utils/batchGate.ts`: the first id of an idle gate leaves on the next microtask (no latency
+added); ids asked while a round is out leave together in ONE request the moment it lands - an exact
+event, the pattern `follows/followState.svelte.ts` already used for `follow-statuses`. No clock. Both
+reads go through it (`stores/user.ts` profiles, `utils/avatarPresence.ts`). Counted in
+`utils/batchGate.test.ts`: 9 turns of tiles = 2 `avatar-presence` requests (were 9), 13 turns of
+profile asks = 2 `users/batch` requests (were 13); each caller still gets its own answer. A round is
+bounded by `apiFetch`'s response-head deadline; a response BODY that stalls would hold the gate until a
+reader change (presence) - the transport's to bound, same as the follow gate.
+
+**`me/birthday` x3** was a real duplicate: `OwnBirthdayFact.load` had no in-flight guard and the guide
+overlay's effect re-ran while the session settled. It now joins the read on the wire.
+
+**Not a defect, left as is:** `admin-queues` x2 (a call made while one is on the wire is answered by a
+second request on purpose: the first may predate the change the caller just made) and `unread-counts` x2
+(joins only when no salon mark was delivered since; same reason). `follow-statuses` x4 is the follow
+gate's rounds, already one at a time.
+
+**Measured, not fixed.** The ~2.5 s stall after `[RESTORE] 207 conversation row(s) seeded`: it needs a
+profile of a real 200-conversation account, which a worker has not; the candidates are the 207 row sets
+and tile mounts, `notifyConversationRowsSeeded` and the boot drain (MLS WASM runs in the page), and the
+11.4 MB MLS state load. `[LONGTASK] main thread busy N ms, from T ms after the page began` (every stall of
+250 ms or more, `utils/longTaskWatch.ts`) now pins it against the `[RESTORE]` lines in the next log.
+Chromium only (no Long Tasks API in WebKit).

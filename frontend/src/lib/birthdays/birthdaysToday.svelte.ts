@@ -124,6 +124,12 @@ export class OwnBirthdayFact {
   #hasBirthday = $state<boolean | null>(null);
   /** The server (or a save in the settings) answered for the account in this process. */
   #answered = false;
+  /**
+   * The ask on the wire for {@link #account}, joined by every `load` of the same account meanwhile
+   * (owner web log 1.12.0: `me/birthday` x3 in one boot, the guide overlay's effect re-running as
+   * the session settled). It lives exactly as long as the request: no clock.
+   */
+  #inFlight: Promise<void> | null = null;
 
   /** `true`/`false` for the loaded account, `null` while unknown. Reactive. */
   get hasBirthday(): boolean | null {
@@ -139,12 +145,27 @@ export class OwnBirthdayFact {
     if (this.#account !== account) {
       this.#account = account;
       this.#answered = false;
+      this.#inFlight = null;
       this.#hasBirthday = readOwnBirthdayCopy(account);
       Log.d(
         'birthdays',
         `own birthday: device copy ${String(this.#hasBirthday)}, asking the server`
       );
     }
+    if (this.#inFlight) {
+      Log.d('birthdays', 'own birthday: joined the read already on the wire');
+      return this.#inFlight;
+    }
+    const ask = this.#ask(account);
+    this.#inFlight = ask;
+    void ask.then(() => {
+      if (this.#inFlight === ask) this.#inFlight = null;
+    });
+    return ask;
+  }
+
+  /** The one read; never rejects (a failure keeps the device copy and is logged). */
+  async #ask(account: string): Promise<void> {
     try {
       const { birthday } = await fetchMyBirthday();
       if (this.#account !== account) return;

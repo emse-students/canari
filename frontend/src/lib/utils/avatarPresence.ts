@@ -2,6 +2,7 @@ import { apiFetch } from '$lib/utils/apiFetch';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 import { registerPerReaderCache } from '$lib/utils/sharedCache';
+import { createBatchGate } from '$lib/utils/batchGate';
 
 /**
  * Whether a user has a profile photo, asked for a whole list at once - so a face without one is
@@ -58,13 +59,24 @@ registerPerReaderCache(() => {
   versions.clear();
   asking.clear();
   readerGeneration++;
+  presenceGate.reset();
 });
 
 /** Mirrors `MAX_PROFILE_BATCH` in `apps/core-service/src/users/users.controller.ts`. */
 const PRESENCE_BATCH_MAX = 100;
 
 type Waiter = (hasPhoto: boolean | null) => void;
-let pendingBatch: Map<string, Waiter[]> | null = null;
+
+/**
+ * The one gate every presence read goes through: ids asked in one turn travel together, ids asked
+ * while a round is out leave together when it lands (owner web log 1.12.0: nine requests in one
+ * boot; {@link createBatchGate}). A round never throws: every waiter gets `null` ("nobody could say").
+ */
+const presenceGate = createBatchGate<Waiter>({
+  name: 'avatar-presence',
+  flush: (batch) => flushPresenceBatch(batch),
+  onFlushFailure: (waiter) => waiter(null),
+});
 
 /**
  * What this session ALREADY knows of `userId`'s photo, with no request: `true`, `false`, or
@@ -131,21 +143,9 @@ export function avatarPhotoPresence(userId: string): Promise<boolean | null> {
   return answer;
 }
 
-/** Registers `userId` in the batch that leaves on the next microtask. */
+/** Registers `userId` in the batch that leaves next. */
 function enqueuePresence(userId: string): Promise<boolean | null> {
-  return new Promise<boolean | null>((resolve) => {
-    if (!pendingBatch) {
-      const batch = new Map<string, Waiter[]>();
-      pendingBatch = batch;
-      queueMicrotask(() => {
-        pendingBatch = null;
-        void flushPresenceBatch(batch);
-      });
-    }
-    const waiters = pendingBatch.get(userId);
-    if (waiters) waiters.push(resolve);
-    else pendingBatch.set(userId, [resolve]);
-  });
+  return new Promise<boolean | null>((resolve) => presenceGate.enqueue(userId, resolve));
 }
 
 /** One request per chunk of the batch; every waiter is settled, whatever happened. */
