@@ -49,7 +49,10 @@ the switcher's snapshot; every page boot releases it.
   lookups leave no trace at rest: nginx serves `/api/mls/devices/<user>/<device>/signature-keys` with
   no access line (on the DECODED path, `.+`), chat-delivery counts keys and names nobody, and the
   signer's NAME comes from `/api/vss/dossiers/<id>/names/<account>` (`signerNameOf`), never from
-  `/api/users`, whose access line would name them. An ANONYMOUS report makes the phone ask both about
+  `/api/users`, whose access line would name them. The phone's own log says neither: their request
+  lines are debug, which the log ring never keeps, and name no id even there (`requestPath.ts`, the
+  401 renewal included). The server cannot check `<account>` against the sealed claim, so a reader
+  of a dossier can ask any account's name there, as `/api/users` already allows, unlogged. An ANONYMOUS report makes the phone ask both about
   its own account instead, so the number of requests does not sort the dossiers; a server watching
   live still sees who asks, and asking about oneself IS the decoy (no colleague can stand in: the
   chain names referents by their scheme keys, not by the MLS devices the key route takes).

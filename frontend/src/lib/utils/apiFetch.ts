@@ -10,6 +10,7 @@
  * - Never flattens a refusal into a sentence: what `refresh()` threw is what callers catch.
  */
 
+import { isQuietRequestPath, loggedRequestPath } from './requestPath';
 import { getToken, refresh, SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
@@ -136,7 +137,7 @@ export async function apiFetch(url: string, options: ApiFetchOptions = {}): Prom
   }
   const { deadlineMs, onAuthorization, ...init } = options;
   const method = (init.method ?? 'GET').toUpperCase();
-  const logUrl = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+  const logUrl = loggedRequestPath(url);
   const t0 = Date.now();
 
   let token: string;
@@ -178,9 +179,11 @@ export async function apiFetch(url: string, options: ApiFetchOptions = {}): Prom
     ...init.headers,
   };
 
-  // Polling routes are demoted to debug to avoid drowning the console.
+  // Polling routes are demoted to debug to avoid drowning the console; the reporting scheme's, so that
+  // no line in the log ring dates a referent's reading (`requestPath.ts`). Debug never enters it.
   const POLL_ROUTES = ['/api/presence', '/api/moderation/me/mute-status'];
-  const log = POLL_ROUTES.some((r) => logUrl.startsWith(r)) ? console.debug : console.log;
+  const quiet = POLL_ROUTES.some((r) => logUrl.startsWith(r)) || isQuietRequestPath(logUrl);
+  const log = quiet ? console.debug : console.log;
 
   log(`[API] → ${method} ${logUrl}`);
   // A 401 renews the token and sends the same request once more, a 401 on the renewed token is a

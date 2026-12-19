@@ -1858,9 +1858,8 @@ export class MlsDeliveryApi {
         firstSeen.push({ key: fromBase64(e.signatureKey), firstSeenAt: at });
       }
       if (dropped > 0) {
-        console.error(
-          `[MLS] ${dropped} malformed key age(s) for ${deviceId.slice(0, 12)}... dropped`
-        );
+        // No device: this serves a VSS referent's check of a report's signer too (requestPath.ts).
+        console.error(`[MLS] ${dropped} malformed key age(s) dropped`);
       }
       return { kind: 'keys', keys, firstSeen };
     } catch (e) {

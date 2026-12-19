@@ -32,6 +32,7 @@
  *   BOUNDED by the request it serves, never left to hold the caller past its own deadline.
  */
 
+import { loggedRequestPath } from './requestPath';
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
 
 /**
@@ -240,8 +241,7 @@ function withBearer(init: RequestInit, token: string): RequestInit {
 export function describeRequest(input: RequestInfo | URL, init: RequestInit | undefined): string {
   const url =
     typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-  const path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
-  return `${(init?.method ?? 'GET').toUpperCase()} ${path}`;
+  return `${(init?.method ?? 'GET').toUpperCase()} ${loggedRequestPath(url)}`;
 }
 
 /**

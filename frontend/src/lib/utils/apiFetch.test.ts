@@ -402,3 +402,31 @@ describe('apiFetch refuses a relative url', () => {
     error.mockRestore();
   });
 });
+
+/**
+ * A REFERENT'S READING LEAVES NO LINE IN THE LOG RING (docs/wiki/vss-referents-space.md, "The
+ * screens"): the ring keeps `console.log` and above, and a VSS request line, even redacted, would date
+ * a reading. Debug never enters it, and even there the ids are gone.
+ */
+describe("apiFetch on the reporting scheme's routes", () => {
+  it('says their request lines at debug only, without a dossier or an account', async () => {
+    setToken(freshAccessToken());
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const dossier = 'ab'.repeat(32);
+
+    await apiFetch(`https://example.test/api/vss/dossiers/${dossier}/names/user-42`);
+
+    const said = (spy: typeof log) => spy.mock.calls.map(([m]) => String(m));
+    expect(said(log).filter((m) => m.includes('[API]'))).toEqual([]);
+    const lines = said(debug).filter((m) => m.includes('[API]'));
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      expect(line).toContain('/api/vss/dossiers/:id/names/:id');
+      expect(line).not.toContain('user-42');
+      expect(line).not.toContain(dossier.slice(0, 8));
+    }
+    log.mockRestore();
+    debug.mockRestore();
+  });
+});
