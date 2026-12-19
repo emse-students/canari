@@ -1504,6 +1504,7 @@ static void CanariObserveDeviceLock(void) {
 /// every activation. Each handler keeps its own `static handler != nil` guard, so a second call
 /// registers nothing twice. The first point that found the WebView is logged once.
 static void CanariMailRefreshPageAppeared(void);
+static void CanariEnsureLoadObserver(WKWebView *webView, NSString *where);
 
 static void CanariRegisterCallPageHandlers(NSString *where) {
   static BOOL registered = NO;
@@ -1513,6 +1514,11 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
     }
     return;
   }
+  // THE FIRST FOREGROUND FACT MUST REACH THE PAGE WHATEVER THE LAUNCH (a launch in the background has
+  // no window yet, which is where the observer used to be attached): the push registration gate
+  // holds while `window.__canariForeground` is absent (`registrationForeground.ts`), so a page that
+  // never got it would hold for ever. Event-driven: this runs at the moments the WebView appears.
+  CanariEnsureLoadObserver(CanariFindWebView(), where);
   // The same moments the WebView may have just come to exist: a background refresh waiting for a
   // page (a cold launch by the system) runs now.
   CanariMailRefreshPageAppeared();
@@ -1545,6 +1551,25 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
 }
 @end
 
+/// Attaches the load observer ONCE, to the WebView as soon as it exists - NOT behind the window check
+/// of `CanariPublishSafeAreaInsets`, which a launch in the background does not pass. And when the
+/// page has already finished loading by then, KVO will not fire again, so the page-load publishes
+/// run now: the first foreground fact reaches the page whichever came first, the WebView or the
+/// observer, with no delay involved.
+static void CanariEnsureLoadObserver(WKWebView *webView, NSString *where) {
+  static CanariLoadObserver *observer = nil;
+  if (webView == nil || observer != nil) return;
+  observer = [CanariLoadObserver new];
+  [webView addObserver:observer forKeyPath:@"loading" options:0 context:NULL];
+  NSLog(@"[CanariIOS] load observer attached at %@ (page loading=%d)", where, webView.isLoading ? 1 : 0);
+  if (!webView.isLoading) {
+    CanariPublishSafeAreaInsets();
+    CanariPublishDynamicType();
+    CanariPublishForeground(nil);
+    CanariPublishActive();
+  }
+}
+
 /// Publishes the safe area to the page as `--safe-area-inset-bottom`, `-top`, `-left` and `-right` -
 /// the iOS peer of what Android's window insets give the same consumers (`app.html` names the bottom
 /// variable "the one place this is decided").
@@ -1570,7 +1595,6 @@ static void CanariPublishSafeAreaInsets(void) {
   static CGFloat publishedTop = -1;
   static CGFloat publishedLeft = -1;
   static CGFloat publishedRight = -1;
-  static CanariLoadObserver *loadObserver = nil;
   WKWebView *webView = CanariFindWebView();
   if (webView == nil) {
     return;
@@ -1582,10 +1606,7 @@ static void CanariPublishSafeAreaInsets(void) {
   if (window == nil) {
     return;
   }
-  if (loadObserver == nil) {
-    loadObserver = [CanariLoadObserver new];
-    [webView addObserver:loadObserver forKeyPath:@"loading" options:0 context:NULL];
-  }
+  CanariEnsureLoadObserver(webView, @"safe area publish");
   CGRect inWindow = [webView.superview convertRect:webView.frame toView:nil];
   CGFloat unreached = MAX(0.0, CGRectGetHeight(window.bounds) - CGRectGetMaxY(inWindow));
   CGFloat inset = MAX(0.0, window.safeAreaInsets.bottom - unreached);
