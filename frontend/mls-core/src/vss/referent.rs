@@ -6,6 +6,7 @@
 //! WebView receives views and hands back entries to send. The design is
 //! `docs/wiki/protocols/vss-dossiers.md`; the screens, `docs/wiki/vss-reporting.md`.
 
+use crate::graine_signature::verify_graine_signature;
 use openmls_rust_crypto::RustCrypto;
 use openmls_traits::crypto::OpenMlsCrypto;
 use openmls_traits::types::HashType;
@@ -419,6 +420,35 @@ pub fn chain_action(chain: &Chain, request: &Value) -> Result<ChainAction, VssEr
         },
         _ => return Err(VssError::Malformed),
     })
+}
+
+/// Which of `keys`, the Ed25519 keys the server says `device` of `account` published, signed the
+/// report's claim to be theirs; None when none did. The server could publish a false key, which is
+/// what a device key is worth everywhere in Canari; the key that verified is recorded in the log, so
+/// a later check does not depend on the server still serving it.
+pub fn identity_key<'k>(
+    dossier: &Dossier,
+    account: &str,
+    device: &str,
+    signature: &[u8],
+    keys: &'k [Vec<u8>],
+) -> Result<Option<&'k [u8]>, VssError> {
+    let claim = dossier
+        .identity_claim(account, device)
+        .ok_or(VssError::Malformed)?;
+    let found = keys
+        .iter()
+        .find(|key| verify_graine_signature(key, &claim, signature).is_ok());
+    log::debug!(
+        "[VSS] identity claim checked against {} keys: {}",
+        keys.len(),
+        if found.is_some() {
+            "signed"
+        } else {
+            "not signed"
+        }
+    );
+    Ok(found.map(Vec::as_slice))
 }
 
 /// Writes in a dossier what a screen asks: `{ kind: "message", text }`, `{ kind: "admit", device }`,

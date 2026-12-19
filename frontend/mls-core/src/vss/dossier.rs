@@ -357,6 +357,9 @@ pub struct Dossier {
     /// The highest chain length quoted by an entry that stands.
     quoted: u32,
     depositor: Option<ReaderKey>,
+    /// The key that filed the report, which the dossier's id hashes: a new code changes `depositor`,
+    /// never this, and an identity signature names this one.
+    filer: Option<Bytes32>,
     access: Option<Access>,
     form: Bytes32,
     excluded: Exclusions,
@@ -404,6 +407,7 @@ impl Dossier {
             verdicts: Vec::new(),
             quoted: 0,
             depositor: None,
+            filer: None,
             access: None,
             form: [0; 32],
             excluded: Exclusions::default(),
@@ -552,6 +556,7 @@ impl Dossier {
                 return Err(VoidReason::Readers);
             }
             self.depositor = Some(depositor);
+            self.filer = Some(frame.author);
             self.access = Some(access);
             self.form = form;
             self.excluded = excluded;
@@ -821,6 +826,13 @@ impl Dossier {
     /// The depositor's key now. A returning depositor refuses a log where it is not theirs.
     pub fn depositor(&self) -> Option<&Bytes32> {
         self.depositor.as_ref().map(|d| &d.id)
+    }
+
+    /// What the filer's Canari device signed if the report says whose it is (identified mode), or
+    /// None before the report is in the log.
+    pub fn identity_claim(&self, account: &str, device: &str) -> Option<Vec<u8>> {
+        let filer = self.filer.as_ref()?;
+        Some(identity_bytes(&self.dispositif, filer, account, device))
     }
 
     pub fn access(&self) -> Option<&Access> {

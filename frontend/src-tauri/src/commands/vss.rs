@@ -555,6 +555,39 @@ pub(crate) async fn vss_referent_dossier(
     .await
 }
 
+/// Which of `keys` (base64, the keys the server lists for `device` of `account`) signed the report's
+/// claim to be theirs, as base64; null when none did. Judged on the log held.
+#[tauri::command]
+pub(crate) async fn vss_referent_identity(
+    app: tauri::AppHandle,
+    dispositif: String,
+    dossier: String,
+    account: String,
+    device: String,
+    signature: String,
+    keys: Vec<String>,
+) -> Result<Option<String>, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_identity");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let id = referent::unhex::<32>(&dossier).map_err(code)?;
+        let signature = STANDARD
+            .decode(&signature)
+            .map_err(|_| code(VssError::Malformed))?;
+        let keys = decode_entries(&keys)?;
+        with_session(|s| {
+            let memory = memory_of(&app, &s.account)?;
+            let chain = held_chain(&memory, dispositif)?;
+            let replayed =
+                Dossier::replay(&chain, id, &held(&memory.dossier(&id))?).map_err(code)?;
+            referent::identity_key(&replayed, &account, &device, &signature, &keys)
+                .map(|found| found.map(|key| STANDARD.encode(key)))
+                .map_err(code)
+        })
+    })
+    .await
+}
+
 /// Writes in a dossier, judged on the logs held: the entry to send, or why it would be void.
 #[tauri::command]
 pub(crate) async fn vss_referent_dossier_write(

@@ -18,10 +18,17 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { readScheme } from '../anonymousApi';
-import { decodeMessage, decodeReport, type Report } from '../content';
+import {
+  decodeMessage,
+  decodeReport,
+  encodeCheck,
+  encodeMessage,
+  type IdentityCheck,
+  type Report,
+} from '../content';
 import { readSignedDocument, type SchemeDocument } from '../document';
 import { dispositifHex, VssError } from '../engine';
-import type { TalkLine } from '../ownDossier.svelte';
+import { talkOf, type TalkLine } from '../ownDossier.svelte';
 import {
   appendDossierEntry,
   appendTeamEntry,
@@ -342,6 +349,8 @@ export class OpenDossier {
   view = $state.raw<DossierView | null>(null);
   report = $state.raw<Report | null>(null);
   talk = $state.raw<TalkLine[]>([]);
+  /** The referents' checks of the report's identity, in log order, each with who recorded it. */
+  checks = $state.raw<{ seq: number; account: string; check: IdentityCheck }[]>([]);
   lost = $state(false);
   /** An entry whose answer was lost: nothing else is written until it is settled. */
   get pending(): Pending<DossierAct> | null {
@@ -391,13 +400,14 @@ export class OpenDossier {
     this.view = view;
     const [report, ...messages] = view.texts;
     this.report = report?.text ? decodeReport(report.text) : null;
+    this.checks = messages.flatMap((message) => {
+      const said = message.text === null ? null : decodeMessage(message.text);
+      return said?.kind === 'check' && message.account !== null
+        ? [{ seq: message.seq, account: message.account, check: said.check }]
+        : [];
+    });
     this.talk = [
-      ...messages.map((message): TalkLine => ({
-        kind: 'message',
-        seq: message.seq,
-        account: message.account,
-        text: message.text === null ? null : decodeMessage(message.text),
-      })),
+      ...talkOf(messages),
       ...view.arrivals.map((arrival): TalkLine => ({ kind: 'arrival', ...arrival })),
     ].sort((a, b) => a.seq - b.seq);
   }
@@ -429,7 +439,18 @@ export class OpenDossier {
   async send(text: string): Promise<void> {
     if (this.pending !== null) throw new InDoubt(this.pending, null);
     await this.upkeep();
-    await this.#write({ kind: 'message', text });
+    await this.#write({ kind: 'message', text: encodeMessage(text) });
+  }
+
+  /**
+   * Records this phone's check of the report's identity, so the verdict outlives the key the server
+   * serves today. Nothing is recorded while an entry is in doubt: the next opening checks again.
+   */
+  async recordCheck(check: IdentityCheck): Promise<boolean> {
+    if (this.pending !== null) return false;
+    await this.upkeep();
+    await this.#write({ kind: 'message', text: encodeCheck(check) });
+    return true;
   }
 
   /** Sends again the entry whose answer was lost (decided again if its place was taken). */

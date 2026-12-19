@@ -21,6 +21,21 @@ export type TalkLine =
     }
   | { kind: 'arrival'; seq: number; account: string };
 
+/**
+ * The talk lines of the messages of a log. A referent's check of the identity is no line: the
+ * referents' page shows it beside the report.
+ */
+export function talkOf(
+  messages: { seq: number; account: string | null; text: string | null }[]
+): TalkLine[] {
+  return messages.flatMap((message): TalkLine[] => {
+    const said = message.text === null ? null : decodeMessage(message.text);
+    if (said?.kind === 'check') return [];
+    const text = said?.kind === 'text' ? said.text : null;
+    return [{ kind: 'message', seq: message.seq, account: message.account, text }];
+  });
+}
+
 /** The server moved on since the entry was written: read again, and decide again. */
 const isRace = isStale;
 
@@ -107,12 +122,7 @@ export class OwnDossier {
     this.report = report.text === null ? null : decodeReport(report.text);
     const arrivals = dossier.arrivals() as { seq: number; account: string }[];
     this.talk = [
-      ...messages.map((message): TalkLine => ({
-        kind: 'message',
-        seq: message.seq,
-        account: message.account,
-        text: message.text === null ? null : decodeMessage(message.text),
-      })),
+      ...talkOf(messages),
       ...arrivals.map((arrival): TalkLine => ({ kind: 'arrival', ...arrival })),
     ].sort((a, b) => a.seq - b.seq);
     this.excluded = dossier.excluded();

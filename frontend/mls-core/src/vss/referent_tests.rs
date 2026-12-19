@@ -9,11 +9,13 @@ use super::Verdict;
 use super::VssError;
 use super::chain::{Chain, ChainAction};
 use super::dossier::Dossier;
+use super::dossier::identity_bytes;
 use super::referent::{
-    card_bytes, chain_action, chain_view, device_keys, dossier_view, dossier_write, pack,
-    read_card, reconcile, unpack,
+    card_bytes, chain_action, chain_view, device_keys, dossier_view, dossier_write, identity_key,
+    pack, read_card, reconcile, unpack,
 };
 use super::tests::{Case, DISPOSITIF, PHONE, World, keys};
+use crate::graine_signature::{new_session_keypair, sign_with_session_key};
 
 #[test]
 fn a_stored_secret_gives_the_same_device_every_time() {
@@ -256,4 +258,33 @@ fn an_unsigned_entry_names_nobody_in_the_journal() {
     assert_eq!(last["account"], serde_json::Value::Null);
     assert_eq!(last["action"], serde_json::Value::Null);
     assert_eq!(last["void"], "signature");
+}
+
+#[test]
+fn an_identity_is_checked_against_the_published_keys_of_the_report_it_names() {
+    let root = keys();
+    let world = World::new(&root);
+    let case = Case::open(&world, &[]);
+    let device = new_session_keypair().unwrap();
+    let stranger = new_session_keypair().unwrap();
+    let claim = identity_bytes(&DISPOSITIF, &case.me.keys.id(), "ana", "phone");
+    assert_eq!(
+        case.dossier.identity_claim("ana", "phone"),
+        Some(claim.clone())
+    );
+    let signature = sign_with_session_key(&device.secret, &claim).unwrap();
+
+    let published = vec![stranger.public.clone(), device.public.clone()];
+    let found = identity_key(&case.dossier, "ana", "phone", &signature, &published).unwrap();
+    assert_eq!(found, Some(device.public.as_slice()));
+    // Another account, another device, another key: nothing verifies.
+    for (account, device_id, keys) in [
+        ("bob", "phone", published.clone()),
+        ("ana", "tablet", published.clone()),
+        ("ana", "phone", vec![stranger.public.clone()]),
+        ("ana", "phone", vec![]),
+    ] {
+        let found = identity_key(&case.dossier, account, device_id, &signature, &keys).unwrap();
+        assert_eq!(found, None, "{account} {device_id}");
+    }
 }

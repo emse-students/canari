@@ -9027,7 +9027,10 @@
   "vss_ref_dossier": "Dossier",
   "vss_ref_report": "Testimony",
   "vss_ref_anonymous": "Filed anonymously.",
-  "vss_ref_identity_claimed": "Signed with {name}'s account. Checking this signature comes with a later version: do not take it as proven yet.",
+  "vss_ref_identity_claimed": "Signed with {name}'s account. The signature could not be checked yet: do not take it as proven.",
+  "vss_ref_identity_checked": "Signed with {name}'s account, checked by {by}: the signature matches a device of that account.",
+  "vss_ref_identity_check_broken": "Signed with {name}'s account. {by} recorded this signature as checked, but it does not match the recorded key: do not take it as proven.",
+  "vss_ref_identity_refused": "Signed with {name}'s account, but the signature matches no device of that account (found by {by}): do not take it as proven.",
   "vss_ref_excluded": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

@@ -231,5 +231,16 @@ export const syncDossier = (dispositif: string, dossier: string, entries: string
 export const writeDossierAct = (dispositif: string, dossier: string, action: DossierAct) =>
   call<string>('vss_referent_dossier_write', { dispositif, dossier, action });
 
+/**
+ * Which of `keys` (base64, published for `device` of `account`) signed the report's claim to be theirs,
+ * judged on the log held; null when none did.
+ */
+export const identityKey = (
+  dispositif: string,
+  dossier: string,
+  claim: { account: string; device: string; signature: string },
+  keys: string[]
+) => call<string | null>('vss_referent_identity', { dispositif, dossier, ...claim, keys });
+
 /** Wipes this phone's VSS data for `account`: the key, then what it remembers. */
 export const forget = (account: string) => call<void>('vss_referent_forget', { account });

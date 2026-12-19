@@ -9027,7 +9027,10 @@
   "vss_ref_dossier": "Dossier",
   "vss_ref_report": "Témoignage",
   "vss_ref_anonymous": "Déposé anonymement.",
-  "vss_ref_identity_claimed": "Signé avec le compte de {name}. La vérification de cette signature arrive avec une prochaine version : ne la tenez pas encore pour prouvée.",
+  "vss_ref_identity_claimed": "Signé avec le compte de {name}. La signature n'a pas encore pu être vérifiée : ne la tenez pas encore pour prouvée.",
+  "vss_ref_identity_checked": "Signé avec le compte de {name}, vérifié par {by} : la signature correspond à un appareil de ce compte.",
+  "vss_ref_identity_check_broken": "Signé avec le compte de {name}. {by} a noté cette signature comme vérifiée, mais elle ne correspond pas à la clé notée : ne la tenez pas pour prouvée.",
+  "vss_ref_identity_refused": "Signé avec le compte de {name}, mais la signature ne correspond à aucun appareil de ce compte (constaté par {by}) : ne la tenez pas pour prouvée.",
   "vss_ref_excluded": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

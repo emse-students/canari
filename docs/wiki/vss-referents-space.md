@@ -8,7 +8,9 @@ what a referent phone keeps: [vss-referent-devices](protocols/vss-referent-devic
 
 `/vss/referents` (the schemes this account serves), `/vss/referents/<id>` (its dossiers),
 `.../dossiers/<dossier>`, `.../team`, `.../document`, `/vss/referents/join`. Signed in, phone app only;
-`isReportingPath` leaves it out.
+`isReportingPath` leaves it out. **No preview in the app switcher** while the space is mounted
+(`setPrivacyScreen`): `FLAG_SECURE` on Android, an opaque cover laid over the window on iOS before
+the switcher's snapshot; every page boot releases it.
 
 - **The door**: the biometric sheet at every entry; the space closes when it is left or the app goes to
   the background, and the key is dropped from the native side. The web app says it opens on a phone.
@@ -41,7 +43,15 @@ what a referent phone keeps: [vss-referent-devices](protocols/vss-referent-devic
   removals (with whom the removed person coopted), succession, leaving, the proposals waiting for a
   second signature, and the journal of every act.
 - **A dossier**: the report under the form it was filed with, then the talk. A signed report shows the
-  account it claims, marked NOT YET CHECKED (slice 3b).
+  account it claims and the check (`referent/identity.ts`): the first phone to open it asks the server
+  for the keys the signing device published, checks the signature natively and records the verdict in
+  the log; every later phone re-checks against the recorded key, so a forged record is told. No key
+  published, or no answer: marked unchecked, nothing recorded, tried again at the next opening.
+- **A server restored from a backup**: a read that finds entries this phone holds and the server lacks
+  hands them back once (`restoreTeamEntries`, `restoreDossierEntries`), then reads again; only a loss
+  that persists is told on the screen.
+- **A colleague whose account was deleted** is named on the team page: new dossiers stay sealed to them
+  until a referent removes them.
 - **The document**: the referents' names, the welcome, the emergency contacts, the form (the Canari
   builder offering the report's question types only) and the acknowledgement. It is judged as every
   depositor's app will judge it before it is signed.

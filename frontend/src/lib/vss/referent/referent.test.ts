@@ -7,6 +7,7 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import type { DossierView, TeamView } from './native';
 
 const native = vi.hoisted(() => ({
+  identityKey: vi.fn(),
   syncDossier: vi.fn(),
   writeDossierAct: vi.fn(),
   syncTeam: vi.fn(),
@@ -29,12 +30,19 @@ const anonymous = vi.hoisted(() => ({ readScheme: vi.fn() }));
 vi.mock('./native', () => native);
 vi.mock('./api', () => api);
 vi.mock('../anonymousApi', () => anonymous);
+const mls = vi.hoisted(() => ({ fetchDeviceSignatureKeys: vi.fn() }));
+vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
+  globalSession: { ensureMls: () => mls },
+}));
 
 const { InDoubt, OpenDossier, Team } = await import('./space.svelte');
+const { judgeIdentity } = await import('./identity');
 const { cardText, invitationText, readCardText, readInvitation } = await import('./qr');
 const { dispositifHex, dispositifUuid, VssError } = await import('../engine');
 
 const SCHEME = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0';
+/** What a referent's "bonjour" is sealed as: the versioned text both sides read. */
+const SAID = JSON.stringify({ v: 1, text: 'bonjour' });
 
 function team(length = 3): TeamView {
   return {
@@ -217,8 +225,8 @@ describe('writing against somebody else', () => {
     servesDossier(['report', 'theirs', 'again'], dossier({ length: 3 }));
     await open.retry();
     expect(native.writeDossierAct.mock.calls.map((c) => c[2])).toEqual([
-      { kind: 'message', text: 'bonjour' },
-      { kind: 'message', text: 'bonjour' },
+      { kind: 'message', text: SAID },
+      { kind: 'message', text: SAID },
     ]);
     expect(open.pending).toBeNull();
   });
@@ -263,7 +271,7 @@ describe('an entry this phone cannot settle', () => {
 
     servesDossier(['report', 'theirs'], dossier({ length: 2 }));
     await expect(open.retry()).rejects.toEqual(new VssError('locked'));
-    expect(open.pending?.act).toEqual({ kind: 'message', text: 'bonjour' });
+    expect(open.pending?.act).toEqual({ kind: 'message', text: SAID });
   });
 });
 
@@ -316,5 +324,83 @@ describe('the team', () => {
     await forgetful.sync();
     expect(forgetful.lost).toBe(true);
     expect(api.restoreTeamEntries).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("the report's identity", () => {
+  const claim = { account: 'ana', device: 'phone', signature: 'c2ln' };
+  const identified = JSON.stringify({ v: 1, answers: {}, identity: claim });
+  const check = (key: string | null) =>
+    JSON.stringify({ v: 1, check: { account: 'ana', device: 'phone', key } });
+  const text = (seq: number, account: string | null, sealed: string) => ({
+    seq,
+    account,
+    text: sealed,
+  });
+
+  beforeEach(() => vi.resetAllMocks());
+
+  it('is checked against the published keys and the verdict recorded, then read from the log', async () => {
+    servesDossier(['e0'], dossier({ texts: [text(0, null, identified)] }));
+    const open = new OpenDossier(new Team(SCHEME), 'ef'.repeat(32));
+    await open.sync();
+    expect(open.talk).toEqual([]);
+
+    mls.fetchDeviceSignatureKeys.mockResolvedValueOnce({
+      kind: 'keys',
+      keys: [new Uint8Array([1])],
+    });
+    native.identityKey.mockResolvedValueOnce('AQ==').mockResolvedValueOnce('AQ==');
+    native.writeDossierAct.mockResolvedValueOnce('e1');
+    api.appendDossierEntry.mockResolvedValueOnce({ length: 2 });
+    const recorded = dossier({
+      length: 2,
+      texts: [text(0, null, identified), text(1, 'root', check('AQ=='))],
+    });
+    servesDossier(['e0', 'e1'], recorded);
+    servesDossier(['e0', 'e1'], recorded);
+    anonymous.readScheme.mockResolvedValue({ chain: [] });
+    native.syncTeam.mockResolvedValue({ view: team(), giveBack: [] });
+
+    const verdict = await judgeIdentity(open);
+    expect(native.writeDossierAct.mock.calls[0][2]).toEqual({
+      kind: 'message',
+      text: check('AQ=='),
+    });
+    expect(verdict).toEqual({ kind: 'checked', by: 'root', holds: true });
+    // A check is no line of the talk, on either side.
+    expect(open.talk).toEqual([]);
+  });
+
+  it('tells a recorded check that does not hold, and a refusal, without writing', async () => {
+    servesDossier(
+      ['e0', 'e1'],
+      dossier({ texts: [text(0, null, identified), text(1, 'bob', check('AQ=='))] })
+    );
+    const forged = new OpenDossier(new Team(SCHEME), 'ef'.repeat(32));
+    await forged.sync();
+    native.identityKey.mockResolvedValueOnce(null);
+    expect(await judgeIdentity(forged)).toEqual({ kind: 'checked', by: 'bob', holds: false });
+
+    servesDossier(
+      ['e0', 'e1'],
+      dossier({ texts: [text(0, null, identified), text(1, 'bob', check(null))] })
+    );
+    const refused = new OpenDossier(new Team(SCHEME), 'ef'.repeat(32));
+    await refused.sync();
+    expect(await judgeIdentity(refused)).toEqual({ kind: 'refused', by: 'bob' });
+    expect(native.writeDossierAct).not.toHaveBeenCalled();
+  });
+
+  it('records nothing when the device published no key, or nobody answered', async () => {
+    servesDossier(['e0'], dossier({ texts: [text(0, null, identified)] }));
+    const open = new OpenDossier(new Team(SCHEME), 'ef'.repeat(32));
+    await open.sync();
+    mls.fetchDeviceSignatureKeys
+      .mockResolvedValueOnce({ kind: 'keys', keys: [] })
+      .mockResolvedValueOnce({ kind: 'unanswered', detail: 'offline' });
+    expect(await judgeIdentity(open)).toEqual({ kind: 'unchecked' });
+    expect(await judgeIdentity(open)).toEqual({ kind: 'unchecked' });
+    expect(native.writeDossierAct).not.toHaveBeenCalled();
   });
 });

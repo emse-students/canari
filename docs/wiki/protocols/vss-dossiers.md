@@ -4,8 +4,7 @@
 [vss-reporting](../vss-reporting.md). This page is the only copy of HOW a dossier is sealed, who can
 open it, and what the server still learns. v3 answers three deep reviews, the last one of the code.
 
-**Specified here and NOT built yet**: the referents' notes log, the CHECK of the identity signature and the verdict
-recorded on it, the attachment routes, any real pin, showing each side the last entry the other had seen, and handing back to a restored server the entries it lost (the referents' routes take only an account's own entries).
+**Specified here and NOT built yet**: the referents' notes log, the attachment routes, any real pin, and showing each side the last entry the other had seen.
 
 **The adversaries**: a server under somebody else's control, which reads and rewrites every row,
 answers what it likes and sees every request; a malicious or departed referent; a thief with a
@@ -130,7 +129,8 @@ chain on the server's word alone, and the journal names a referent only for an e
 [vss-referent-devices](vss-referent-devices.md).
 
 **Memory.** A client keeps the signed chain, not only its head: it refuses a shorter or diverging one,
-and hands the missing entries back to a server restored from a backup. Dossier logs are kept the same
+and hands the missing entries back to a server restored from a backup (`.../restore`: a reader's
+phone hands back any entry that continues the log, judged as when first kept, once per read). Dossier logs are kept the same
 way, by the referents' apps and by the depositor's if they keep the dossier on their phone. A depositor who
 keeps nothing still holds the chain while the page is open, and refuses one that does not go on from it.
 
@@ -211,7 +211,10 @@ which never counts as its owner's own.
 `lp("canari-vss-identity-v1") || dispositif || dossier || lp(account) || lp(device) || depositor's public key`. It holds against
 every other user, not against a server that publishes a false device key, which is what BasicCredential
 is worth everywhere in Canari. The device key may leave the server years before a
-dispute, so the first referent's app to check it records the key and the verdict in the log.
+dispute, so the first referent's app to check it records the key and the verdict in the log, as a
+`message` sealed as `{ v, check: { account, device, key } }` (`key` null: keys published, none signed):
+an entry of its own type would tell the server which reports are identified. Each later reader checks the
+signature against the recorded key itself (`identity_key`).
 
 **Referents' notes** (their private tags) are a SECOND log per dossier, same format under the label
 `canari-vss-notes-v1`, opened by the first referent who writes one, with its own key sealed to the owed

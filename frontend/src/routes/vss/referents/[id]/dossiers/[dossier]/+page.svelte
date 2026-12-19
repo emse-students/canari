@@ -12,7 +12,9 @@
   import { Log } from '$lib/utils/Log';
   import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import { readDocument } from '$lib/vss/anonymousApi';
+  import { encodeMessage } from '$lib/vss/content';
   import { readSignedDocument, type SchemeDocument } from '$lib/vss/document';
+  import { judgeIdentity, type IdentityVerdict } from '$lib/vss/referent/identity';
   import { OpenDossier, referentSession, Team } from '$lib/vss/referent/space.svelte';
   import { referentName } from '$lib/vss/wording';
   import { spaceFailure } from '$lib/vss/referent/wording';
@@ -33,6 +35,7 @@
   let sending = $state(false);
   let text = $state('');
   let claimedName = $state<string | null>(null);
+  let identity = $state<IdentityVerdict>({ kind: 'unchecked' });
 
   guardUnsavedChanges(() => text.trim().length > 0, m.vss_ref_message_leave);
 
@@ -51,8 +54,12 @@
             ? team.document
             : await readSignedDocument(await readDocument(id, view.form), view.form);
       }
-      const identity = dossier.report?.identity;
-      claimedName = identity ? await resolveUserDisplayName(identity.account) : null;
+      const claimed = dossier.report?.identity;
+      claimedName = claimed ? await resolveUserDisplayName(claimed.account) : null;
+      identity = await judgeIdentity(dossier).catch((e: unknown) => {
+        Log.d('VSS', 'the identity was not checked', e);
+        return { kind: 'unchecked' } as const;
+      });
     } catch (e) {
       Log.d('VSS', 'the dossier was not read', e);
       failure = spaceFailure(e);
@@ -69,7 +76,7 @@
       const held = dossier.pending;
       if (held) {
         await dossier.retry();
-        if (held.act.kind === 'message' && held.act.text === wanted) return true;
+        if (held.act.kind === 'message' && held.act.text === encodeMessage(wanted)) return true;
       }
       await dossier.send(wanted);
       return true;
@@ -107,9 +114,24 @@
       <section class="border-cn-border bg-cn-surface space-y-3 rounded-2xl border p-5">
         <h2 class="text-text-main font-bold">{m.vss_ref_report()}</h2>
         {#if dossier.report?.identity}
-          <p class="bg-amber-warn/15 text-amber-warn-text rounded-xl p-3 text-sm" role="note">
-            {m.vss_ref_identity_claimed({ name: claimedName ?? dossier.report.identity.account })}
-          </p>
+          {@const name = claimedName ?? dossier.report.identity.account}
+          {#if identity.kind === 'checked' && identity.holds}
+            <p class="bg-cn-bg text-text-main rounded-xl p-3 text-sm" role="note">
+              {m.vss_ref_identity_checked({ name, by: nameOf(identity.by) })}
+            </p>
+          {:else if identity.kind === 'checked'}
+            <p class="text-red-err rounded-xl bg-red-500/10 p-3 text-sm" role="alert">
+              {m.vss_ref_identity_check_broken({ name, by: nameOf(identity.by) })}
+            </p>
+          {:else if identity.kind === 'refused'}
+            <p class="text-red-err rounded-xl bg-red-500/10 p-3 text-sm" role="alert">
+              {m.vss_ref_identity_refused({ name, by: nameOf(identity.by) })}
+            </p>
+          {:else}
+            <p class="bg-amber-warn/15 text-amber-warn-text rounded-xl p-3 text-sm" role="note">
+              {m.vss_ref_identity_claimed({ name })}
+            </p>
+          {/if}
         {:else}
           <p class="text-text-muted text-sm">{m.vss_ref_anonymous()}</p>
         {/if}

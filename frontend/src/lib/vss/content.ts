@@ -24,8 +24,20 @@ export interface Report {
   identity?: ReportIdentity;
 }
 
+/**
+ * A referent's check of the report's identity signature, kept in the log: the published key that
+ * verified it, or null when the device had keys and none did. It travels as a message, so the server
+ * cannot tell an identified report from an anonymous one by what its referents write.
+ */
+export interface IdentityCheck {
+  account: string;
+  device: string;
+  key: string | null;
+}
+
 export const encodeReport = (report: Report): string => JSON.stringify({ v: VERSION, ...report });
 export const encodeMessage = (text: string): string => JSON.stringify({ v: VERSION, text });
+export const encodeCheck = (check: IdentityCheck): string => JSON.stringify({ v: VERSION, check });
 
 function fieldsOf(sealed: string): Record<string, unknown> | null {
   try {
@@ -48,8 +60,19 @@ export function decodeReport(sealed: string): Report | null {
   };
 }
 
-/** A message's text, or null when this build cannot read it. */
-export function decodeMessage(sealed: string): string | null {
-  const text = fieldsOf(sealed)?.text;
-  return typeof text === 'string' ? text : null;
+/** What a message entry holds: words for the talk, or a referent's check of the identity. */
+export type Said = { kind: 'text'; text: string } | { kind: 'check'; check: IdentityCheck };
+
+/** A message as it was sealed, or null when this build cannot read it. */
+export function decodeMessage(sealed: string): Said | null {
+  const fields = fieldsOf(sealed);
+  if (typeof fields?.text === 'string') return { kind: 'text', text: fields.text };
+  const check = fields?.check as Partial<IdentityCheck> | undefined;
+  const isCheck =
+    typeof check === 'object' &&
+    check !== null &&
+    typeof check.account === 'string' &&
+    typeof check.device === 'string' &&
+    (typeof check.key === 'string' || check.key === null);
+  return isCheck ? { kind: 'check', check: check as IdentityCheck } : null;
 }

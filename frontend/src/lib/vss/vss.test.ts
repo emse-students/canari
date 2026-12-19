@@ -466,6 +466,11 @@ describe('what is sealed', () => {
   it('is unreadable, never empty, from a later version', () => {
     expect(decodeMessage('{"v":2,"text":"x"}')).toBeNull();
     expect(decodeMessage('not json')).toBeNull();
+    expect(decodeMessage('{"v":1,"check":{"account":"a","device":"d"}}')).toBeNull();
+    expect(decodeMessage('{"v":1,"check":{"account":"a","device":"d","key":null}}')).toEqual({
+      kind: 'check',
+      check: { account: 'a', device: 'd', key: null },
+    });
     expect(decodeReport('{"v":1,"answers":[]}')).toBeNull();
   });
 });
