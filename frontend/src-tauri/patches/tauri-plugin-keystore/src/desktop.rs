@@ -22,10 +22,7 @@ impl<R: Runtime> Keystore<R> {
     }
 
     /// Retrieve a raw key from the OS keyring. Returns `None` if not found.
-    pub fn get_key_bytes(
-        &self,
-        payload: GetKeyBytesRequest,
-    ) -> crate::Result<GetKeyBytesResponse> {
+    pub fn get_key_bytes(&self, payload: GetKeyBytesRequest) -> crate::Result<GetKeyBytesResponse> {
         let entry = keyring::Entry::new("fr.emse.canari", &format!("mls_key_{}", payload.alias))?;
         match entry.get_password() {
             Ok(key_bytes) => Ok(GetKeyBytesResponse {
@@ -55,6 +52,45 @@ impl<R: Runtime> Keystore<R> {
         Ok(())
     }
 
+    /// A presence-bound key, on a DEBUG desktop build only (`vss.rs` mints none in a release): the OS
+    /// keyring under its own namespace. The keyring raises no sheet, so this binds nothing - it is the
+    /// one shape the bridge compiles to on every target, and no release ever writes through it.
+    pub fn store_bound_key(&self, payload: StoreBoundKeyRequest) -> crate::Result<()> {
+        bound_entry(&payload.alias)?.set_password(&payload.key_bytes)?;
+        Ok(())
+    }
+
+    /// Reads the debug desktop's bound entry. `None` only for no entry.
+    pub fn get_bound_key(&self, payload: GetBoundKeyRequest) -> crate::Result<GetKeyBytesResponse> {
+        match bound_entry(&payload.alias)?.get_password() {
+            Ok(key_bytes) => Ok(GetKeyBytesResponse {
+                key_bytes: Some(key_bytes),
+            }),
+            Err(keyring::Error::NoEntry) => Ok(GetKeyBytesResponse { key_bytes: None }),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Whether the debug desktop's bound entry is there.
+    pub fn probe_bound_key(
+        &self,
+        payload: BoundKeyAliasRequest,
+    ) -> crate::Result<HasKeyBytesResponse> {
+        match bound_entry(&payload.alias)?.get_password() {
+            Ok(_) => Ok(HasKeyBytesResponse { present: true }),
+            Err(keyring::Error::NoEntry) => Ok(HasKeyBytesResponse { present: false }),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Deletes the debug desktop's bound entry. Nothing there is no error.
+    pub fn delete_bound_key(&self, payload: BoundKeyAliasRequest) -> crate::Result<()> {
+        match bound_entry(&payload.alias)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Report whether a raw key exists for an alias. A missing entry is `present: false`,
     /// never an error - the caller uses this to decide whether to offer biometric unlock.
     pub fn has_key_bytes(&self, payload: HasKeyBytesRequest) -> crate::Result<HasKeyBytesResponse> {
@@ -65,4 +101,12 @@ impl<R: Runtime> Keystore<R> {
             Err(e) => Err(e.into()),
         }
     }
+}
+
+/// The keyring entry of a presence-bound key, apart from the shared path's `mls_key_` entries.
+fn bound_entry(alias: &str) -> crate::Result<keyring::Entry> {
+    Ok(keyring::Entry::new(
+        "fr.emse.canari",
+        &format!("bound_key_{alias}"),
+    )?)
 }

@@ -8973,6 +8973,7 @@
   "vss_ref_open_confirm": "Open \"{name}\" ({mode}, created by {creator})? You become its salaried referent, and this phone its first key. There is no backup key: if every referent leaves without a handover, the dossiers become unreadable forever.",
   "vss_ref_stuck": "A dossier still asks for an entry this phone just wrote. Nothing was resent in a loop; tell the technical team.",
   "vss_ref_keystore_unreadable": "This phone's secure keychain cannot be read right now (too many attempts, phone locked or fingerprint changed). Your key is not lost: try again in a moment.",
+  "vss_ref_device_unsecured": "This phone cannot keep the referents' space key: it opens only behind your fingerprint, your face or the phone's code. Turn on a screen lock (and, on Android 10 or older, enrol a fingerprint), then try again.",
   "vss_ref_diverged": "The server serves a different history of the team from the one this phone holds. Nothing was replaced; tell the technical team.",
   "vss_ref_not_scanned_chain": "The server serves a different team from the one whose code was scanned in person. Nothing was kept; tell the technical team.",
   "vss_ref_not_anchored": "This phone has not joined this team in person yet, or it lost what it kept of it. Open \"Join a team\" and scan the code of a referent in post.",

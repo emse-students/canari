@@ -29,6 +29,17 @@ private let kKeychainService = "fr.emse.canari"
 /// that cannot happen.
 private let kBiometricReason = "Confirme ton identité pour déverrouiller Canari."
 
+/// The Keychain account prefix of a PRESENCE-BOUND entry (the referents' VSS key), apart from every
+/// item of the shared path (`mls_key_`, `mls_bg_key_`), so no write of that path can touch one.
+private let kBoundAccountPrefix = "bound_key_"
+
+/// The rejection code for "this device cannot hold a presence-bound item": no device passcode. Read by
+/// `bound_key::store_outcome`, never by a message. Kept in step with `KeystorePlugin.kt`.
+private let kBoundKeyUnavailable = "BOUND_KEY_UNAVAILABLE"
+
+/// The rejection code for "the user dismissed the sheet", as the shared path answers it.
+private let kPromptDismissed = "PROMPT_DISMISSED"
+
 class KeystorePlugin: Plugin {
   /// Request to store a raw 32-byte key in the Keychain.
   class StoreKeyBytesRequest: Decodable {
@@ -60,6 +71,25 @@ class KeystorePlugin: Plugin {
 
   /// Request asking whether a raw key exists for an alias.
   class HasKeyBytesRequest: Decodable {
+    let alias: String
+  }
+
+  /// Request to write a presence-bound key. iOS raises no sheet to WRITE one; the text fields of the
+  /// Android wire shape are decoded and ignored.
+  class StoreBoundKeyRequest: Decodable {
+    let alias: String
+    let keyBytes: String  // base64-encoded
+  }
+
+  /// Request to read a presence-bound key, with the text of the sheet it raises.
+  class GetBoundKeyRequest: Decodable {
+    let alias: String
+    let cancelTitle: String?
+    let reason: String?
+  }
+
+  /// Request naming a presence-bound entry, to probe or delete it.
+  class BoundKeyAliasRequest: Decodable {
     let alias: String
   }
 
@@ -331,6 +361,134 @@ class KeystorePlugin: Plugin {
     // For an existence check that is a positive answer, not a failure.
     let present = status == errSecSuccess || status == errSecInteractionNotAllowed
     invoke.resolve(["present": present])
+  }
+
+  // --- PRESENCE-BOUND ENTRIES (the referents' VSS key) ------------------------------------------
+  //
+  // Reached only from Rust (`bound_key.rs`), never from JS: not in the plugin's command ACL. ONE item,
+  // `.userPresence` and `WhenPasscodeSetThisDeviceOnly`: the Secure Enclave releases it only behind
+  // Face ID, Touch ID or the passcode, it never leaves this device, it is deleted with the passcode,
+  // and there is NO background copy - nothing of it opens without the user, by construction.
+
+  private func boundQuery(_ alias: String) -> [String: Any] {
+    return [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: kKeychainService,
+      kSecAttrAccount as String: "\(kBoundAccountPrefix)\(alias)",
+    ]
+  }
+
+  /// Whether the presence-bound item is there, WITHOUT a sheet and without decrypting it:
+  /// `errSecInteractionNotAllowed` is the item answering that it needs the user, so it IS there.
+  private func boundItemStatus(_ alias: String) -> OSStatus {
+    var query = boundQuery(alias)
+    query[kSecReturnAttributes as String] = true
+    query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUISkip
+    let status = SecItemCopyMatching(query as CFDictionary, nil)
+    return status == errSecInteractionNotAllowed ? errSecSuccess : status
+  }
+
+  /// Writes a 32-byte key as the ONE presence-bound item, replacing any. No sheet: an access-
+  /// controlled item is written freely and read only behind one. A device with no passcode cannot
+  /// hold it, which is [kBoundKeyUnavailable], read from the fact rather than from a refused add.
+  @objc public func storeBoundKey(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(StoreBoundKeyRequest.self)
+    guard let keyData = Data(base64Encoded: args.keyBytes) else {
+      throw NSError(
+        domain: "KeyStoreError", code: -1,
+        userInfo: [NSLocalizedDescriptionKey: "Invalid base64 key bytes"])
+    }
+    guard devicePasscodeIsSet() else {
+      KeystoreLog.log.notice("[KeystorePlugin] storeBoundKey: no device passcode - no bound item")
+      invoke.reject("unavailable: no device passcode", code: kBoundKeyUnavailable)
+      return
+    }
+    var error: Unmanaged<CFError>?
+    guard
+      let access = SecAccessControlCreateWithFlags(
+        nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, &error)
+    else {
+      throw error!.takeRetainedValue() as Error
+    }
+    SecItemDelete(boundQuery(args.alias) as CFDictionary)
+    var add = boundQuery(args.alias)
+    add[kSecValueData as String] = keyData
+    add[kSecAttrAccessControl as String] = access
+    let status = SecItemAdd(add as CFDictionary, nil)
+    guard status == errSecSuccess else {
+      KeystoreLog.log.error(
+        "[KeystorePlugin] storeBoundKey: keychain add failed (status=\(status, privacy: .public))")
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status), userInfo: nil)
+    }
+    invoke.resolve()
+  }
+
+  /// Reads the presence-bound key behind the sheet. `{"keyBytes": null}` ONLY when the item is
+  /// absent (`errSecItemNotFound`, before or behind the sheet); a dismissed sheet is
+  /// [kPromptDismissed]; every other status THROWS with its OSStatus - a lockout or a locked device
+  /// says nothing of whether the key is there, and the caller must not read it as gone.
+  @objc public func getBoundKey(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(GetBoundKeyRequest.self)
+    let present = boundItemStatus(args.alias)
+    if present == errSecItemNotFound {
+      invoke.resolve(["keyBytes": NSNull()])
+      return
+    }
+    guard present == errSecSuccess else {
+      KeystoreLog.log.error(
+        "[KeystorePlugin] getBoundKey: probe failed (status=\(present, privacy: .public))")
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(present), userInfo: nil)
+    }
+    let context = LAContext()
+    context.localizedReason = args.reason ?? kBiometricReason
+    context.interactionNotAllowed = false
+    if let cancelTitle = args.cancelTitle {
+      context.localizedCancelTitle = cancelTitle
+    }
+    var query = boundQuery(args.alias)
+    query[kSecReturnData as String] = true
+    query[kSecUseAuthenticationContext as String] = context
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    if status == errSecUserCanceled {
+      invoke.reject("Authentication dismissed (OSStatus \(status))", code: kPromptDismissed)
+      return
+    }
+    if status == errSecItemNotFound {
+      invoke.resolve(["keyBytes": NSNull()])
+      return
+    }
+    guard status == errSecSuccess, let data = item as? Data else {
+      KeystoreLog.log.error(
+        "[KeystorePlugin] getBoundKey: read failed (status=\(status, privacy: .public))")
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status), userInfo: nil)
+    }
+    invoke.resolve(["keyBytes": data.base64EncodedString()])
+  }
+
+  /// Whether the presence-bound item is there, with no sheet: `{"present": Bool}`, or a throw with
+  /// the OSStatus when the Keychain could not say.
+  @objc public func probeBoundKey(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(BoundKeyAliasRequest.self)
+    let status = boundItemStatus(args.alias)
+    switch status {
+    case errSecSuccess: invoke.resolve(["present": true])
+    case errSecItemNotFound: invoke.resolve(["present": false])
+    default:
+      KeystoreLog.log.error(
+        "[KeystorePlugin] probeBoundKey: failed (status=\(status, privacy: .public))")
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status), userInfo: nil)
+    }
+  }
+
+  /// Deletes the presence-bound item. Nothing there is no error.
+  @objc public func deleteBoundKey(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(BoundKeyAliasRequest.self)
+    let status = SecItemDelete(boundQuery(args.alias) as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw NSError(domain: NSOSStatusErrorDomain, code: Int(status), userInfo: nil)
+    }
+    invoke.resolve()
   }
 }
 

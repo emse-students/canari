@@ -63,7 +63,8 @@ can be replayed as another, nor into MLS
 - **Referent device**: an Ed25519 pair (its public key IS the device's id) and an X25519 pair, minted
   for VSS alone. The phone stores ONE random 32-byte secret in its keystore (`vss_referent_<account>`)
   and derives both: HKDF-SHA-256 with the salt `canari-vss-referent-v1`, `info` `sign-seed` then
-  `hpke-ikm` (`referent::device_keys`). Frozen like the rest: another derivation is another device. The secrets are sealed under a random key held by the phone's secure hardware, never
+  `hpke-ikm` (`referent::device_keys`). Frozen like the rest: another derivation is another device. The secret is sealed under a random key held by the phone's secure hardware, which
+  releases it only behind the user (no unattended copy, [vss-referents-space](../vss-referents-space.md#the-screens)), never
   one derived from a short code. **Referent keys exist only in the phone apps, and the referents'
   space refuses to open in a browser**: the web app's JavaScript is served by the very server this
   design distrusts, and one trapped page would export the keys to every dossier.

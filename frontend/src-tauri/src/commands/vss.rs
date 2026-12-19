@@ -1,7 +1,9 @@
 //! The referents' VSS space, native side: the device's keys and the logs it remembers.
 //!
 //! **THE KEYS NEVER REACH THE WEBVIEW.** A referent device is ONE random 32-byte secret in the phone's
-//! keystore (`vss_referent_<account>`), read behind the biometric sheet at EVERY entry into the space
+//! keystore (`vss_referent_<account>`), on the PRESENCE-BOUND path (`bound_key.rs`): the platform
+//! releases it only behind the user, and no unattended copy exists. It is read behind the sheet at
+//! EVERY entry into the space
 //! ([`vss_referent_unlock`]) and held in this process until the space is left ([`vss_referent_lock`]).
 //! The WebView sends the entries the server served and receives views (`mls_core::vss::referent`); it
 //! asks for an act and receives the signed entry to send. The rules are `mls_core::vss`; the design is
@@ -26,7 +28,6 @@ use std::sync::Mutex;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use mls_core::keystore::{DeviceKeyRead, DeviceKeyStore};
 use mls_core::vss::chain::{Chain, DispositifId};
 use mls_core::vss::codec::{is_canonical_account, Bytes32};
 use mls_core::vss::dossier::Dossier;
@@ -36,8 +37,7 @@ use mls_core::vss::referent::{self, Reconciled};
 use mls_core::vss::VssError;
 use serde_json::{json, Value};
 
-use crate::commands::at_rest_key::EntryReadError;
-use crate::keystore_bridge::PluginDeviceKeyStore;
+use crate::bound_key::{BoundKeyStore, BoundProbe, BoundRead, BoundWriteError};
 
 /// The unlocked device, while the space is open. `None` once it is left.
 struct Session {
@@ -135,33 +135,6 @@ async fn blocking<T: Send + 'static>(
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|e| e.to_string())?
-}
-
-/// What the keystore says of this phone's referent key, read behind the biometric sheet.
-enum KeyRead {
-    Found(Secret32),
-    Dismissed,
-    /// PROVEN gone: the keystore answered that it holds no such key. Only this offers a wipe.
-    Gone,
-    /// The keystore could not be read (a lockout, a locked keychain, a revoked enrolment): the key
-    /// may well be there, and nothing may be destroyed on this answer.
-    Unreadable,
-}
-
-/// Reads the key with the sheet; a refusal is then told apart by an unattended probe, the only read
-/// that answers "absent" for absent alone (`keystore_bridge::unattended_read_outcome`).
-fn read_key(store: &PluginDeviceKeyStore<tauri::Wry>, alias: &str) -> KeyRead {
-    match store.read_device_key(alias) {
-        DeviceKeyRead::Found(secret) => KeyRead::Found(Secret32::new(secret)),
-        DeviceKeyRead::PromptDismissed => KeyRead::Dismissed,
-        DeviceKeyRead::Absent => match store.read_unattended(alias) {
-            Ok(None) | Err(EntryReadError::NotWrapped) => KeyRead::Gone,
-            Ok(Some(_)) | Err(EntryReadError::Failed(_)) => {
-                log::warn!("[VSS] the referent key is held and could not be read with the sheet");
-                KeyRead::Unreadable
-            }
-        },
-    }
 }
 
 fn read_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
@@ -266,39 +239,45 @@ pub(crate) async fn vss_referent_unlock(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let memory = memory_of(&app, &account)?;
-        let store = PluginDeviceKeyStore::new(app.clone()).with_prompt(prompt.unwrap_or_default());
+        let store = BoundKeyStore::new(app.clone(), prompt.unwrap_or_default());
         let name = alias(&account);
         let recorded = read_file(&memory.device())?.and_then(|b| String::from_utf8(b).ok());
         let (keys, created) = match recorded {
             // No device recorded here. The keystore may still hold one (an iOS keychain outlives a
             // reinstall): it is ADOPTED, never overwritten - a colleague's handover may be sealed to it.
-            None => match store.read_unattended(&name) {
-                Ok(Some(_)) => match read_key(&store, &name) {
-                    KeyRead::Found(secret) => {
-                        let keys = referent::device_keys(&secret).map_err(code)?;
+            None => match store.probe(&name) {
+                BoundProbe::Present => match store.read(&name) {
+                    BoundRead::Found(secret) => {
+                        let keys = referent::device_keys(&Secret32::new(secret)).map_err(code)?;
                         write_file(&memory.device(), hex(&keys.id()).as_bytes())?;
                         log::info!("[VSS] the referent device left in the keystore was adopted");
                         (keys, false)
                     }
-                    KeyRead::Dismissed => return Err("dismissed".to_string()),
-                    KeyRead::Gone | KeyRead::Unreadable => {
+                    BoundRead::Dismissed => return Err("dismissed".to_string()),
+                    BoundRead::Gone | BoundRead::Unreadable => {
                         return Err("keystore-unreadable".to_string())
                     }
                 },
-                Ok(None) | Err(EntryReadError::NotWrapped) => {
+                BoundProbe::Absent => {
                     let secret = Secret32::new(random::<32>().map_err(code)?);
-                    store
-                        .store_guarded(&secret, &name)
-                        .map_err(|e| format!("keystore: {e}"))?;
+                    match store.store(&secret, &name) {
+                        Ok(()) => {}
+                        Err(BoundWriteError::Unavailable) => {
+                            return Err("device-unsecured".to_string())
+                        }
+                        Err(BoundWriteError::Dismissed) => return Err("dismissed".to_string()),
+                        Err(BoundWriteError::Failed(e)) => return Err(format!("keystore: {e}")),
+                    }
                     let keys = referent::device_keys(&secret).map_err(code)?;
                     write_file(&memory.device(), hex(&keys.id()).as_bytes())?;
                     log::info!("[VSS] a referent device was minted on this phone");
                     (keys, true)
                 }
-                Err(EntryReadError::Failed(_)) => return Err("keystore-unreadable".to_string()),
+                BoundProbe::Unreadable => return Err("keystore-unreadable".to_string()),
             },
-            Some(device) => match read_key(&store, &name) {
-                KeyRead::Found(secret) => {
+            Some(device) => match store.read(&name) {
+                BoundRead::Found(secret) => {
+                    let secret = Secret32::new(secret);
                     let keys = referent::device_keys(&secret).map_err(code)?;
                     if hex(&keys.id()) != device {
                         log::error!(
@@ -308,12 +287,12 @@ pub(crate) async fn vss_referent_unlock(
                     }
                     (keys, false)
                 }
-                KeyRead::Dismissed => return Err("dismissed".to_string()),
-                KeyRead::Gone => {
+                BoundRead::Dismissed => return Err("dismissed".to_string()),
+                BoundRead::Gone => {
                     log::error!("[VSS] the recorded referent device has no key in the keystore");
                     return Err("key-absent".to_string());
                 }
-                KeyRead::Unreadable => return Err("keystore-unreadable".to_string()),
+                BoundRead::Unreadable => return Err("keystore-unreadable".to_string()),
             },
         };
         let device = hex(&keys.id());
@@ -706,11 +685,11 @@ pub(crate) async fn vss_referent_forget(
                 guard.take();
             }
         }
-        if read_file(&memory.device())?.is_some() {
-            PluginDeviceKeyStore::new(app.clone())
-                .delete_guarded(&alias(&account))
-                .map_err(|e| format!("keystore: {e}"))?;
-        }
+        // Whether or not a device is recorded: a key minted by a write cut before its record is
+        // this account's too. Deleting nothing is no error.
+        BoundKeyStore::new(app.clone(), Default::default())
+            .delete(&alias(&account))
+            .map_err(|e| format!("keystore: {e}"))?;
         match std::fs::remove_dir_all(&memory.dir) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
