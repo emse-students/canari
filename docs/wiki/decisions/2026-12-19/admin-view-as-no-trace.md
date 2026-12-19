@@ -34,14 +34,23 @@ open it to them ("visible because: space shared with the author"). Server side, 
    the subject is `asUserId`). The frontend logs the feed and the offset, never the id
    (`page.svelte.test.ts`).
 3. **No access-log line names the member**: the id travels in the query, so the edge access log drops the
-   whole query of `/api/posts/admin/view-as` (`$route_redacted_request_uri`,
-   `access-log-redaction.test.mjs`).
+   whole query of `/api/posts/admin/view-as` (case-insensitive, as the service routes), and the page path
+   `/admin/people/<id>/view-as` (a reload or a deep link) is logged with `redacted` for the id
+   (`$route_redacted_request_uri`, `access-log-redaction.test.mjs`, with negative cases).
+   The nginx ERROR log, which prints the raw request line on an upstream failure, is covered for the API
+   route by its own `location` at `error_log ... crit`, asserted by the same test.
 4. **No cache, no ranking snapshot, no mark**: redis is replaced by a proxy that fails the test on any
    use; every SQL statement of the read path is a `SELECT`.
 5. **Not a log-in**: no token, cookie or session is minted for the member, and the member is never
    notified.
 
-What is NOT removed: the database and proxy keep their ordinary operational telemetry (connection
+**Anonymous posts**: the row is served with the member as reader and the admin flag off, so the writer
+is withheld as for the member, and the "doors" shown on it collapse to one neutral `anonymous` (an
+"author" or "follower" door would name the writer); pinned by specs on the list and the explain route.
+
+What is NOT removed, stated plainly: the nginx error log of the PAGE path `/admin/people/<id>/view-as`
+(a failure of the page's own upstream prints the raw request line with the id; it needs an
+nginx-level fault); the database and proxy keep their ordinary operational telemetry (connection
 counts, a request's existence and timing), which names no member.
 
 ## Authorization and read-only

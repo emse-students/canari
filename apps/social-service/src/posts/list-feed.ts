@@ -99,3 +99,17 @@ export function feedVisibilityOpts(feed: ListPostsFeed): {
   if (feed === 'associations') return { memberReposts: false };
   return {};
 }
+
+/**
+ * The door names a "Voir en tant que" row may show. On an ANONYMOUS post every personal door (the
+ * author's own, a shared space, a follow, a repost, a carrier) tells the admin who the hidden writer
+ * is or whom the member follows, so the writer's identity would leak through the reasons: the doors
+ * collapse to the one neutral name `anonymous`, kept only when some door does open the post.
+ */
+export function viewAsReasonsFor(
+  anonymous: boolean | null | undefined,
+  reasons: string[]
+): string[] {
+  if (anonymous !== true) return reasons;
+  return reasons.length > 0 ? ['anonymous'] : [];
+}

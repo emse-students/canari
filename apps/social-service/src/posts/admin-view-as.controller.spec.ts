@@ -235,3 +235,98 @@ describe('PostsService.listPostsAsMember', () => {
     expect(priv.listPostRows).not.toHaveBeenCalled();
   });
 });
+
+describe('view-as never unmasks an anonymous post (principle 1: the writer stays hidden)', () => {
+  function build(query: jest.Mock): any {
+    const manager = { query };
+    const service = new PostsService(
+      { manager } as unknown as Repository<Post>,
+      {} as RedisService,
+      {} as FollowsService,
+      {} as AssociationsService,
+      {} as PostNotificationsService,
+      {} as PostMediaRetentionService
+    );
+    return service;
+  }
+
+  it('the served row loses its writer for the member as reader, admin flag off', () => {
+    const service = build(jest.fn());
+    const row = {
+      id: 'p1',
+      anonymous: true,
+      associationId: null,
+      authorId: 'writer-1',
+      authorDisplayName: 'Writer',
+      authorFirstName: 'W',
+      authorLastName: 'R',
+    };
+    const served = (
+      service as unknown as Record<string, (r: unknown, v: unknown) => any>
+    ).shapeListRow(row, {
+      viewerId: 'member-1',
+      isGlobalAdmin: false,
+      moderatedIds: new Set<string>(),
+      managedAssociationIds: new Set<string>(),
+      pinSpaces: new Map(),
+      participableIds: null,
+      republishAsIds: new Set<string>(),
+      grantFreeIds: new Set<string>(),
+      firstHandIds: new Set<string>(),
+      personalRepublishAsIds: new Set<string>(),
+      requestablePersonalIds: new Set<string>(),
+      personalRequests: new Map(),
+      pinnedIds: new Set<string>(),
+      commentsWithheldIds: new Set<string>(),
+      memberReposts: {
+        repostable: new Set<string>(),
+        mine: new Set<string>(),
+        reposters: new Map(),
+        consent: new Map(),
+        reposterCount: new Map(),
+      },
+      muted: false,
+    });
+    expect(served.authorId).toBeUndefined();
+    expect(served.authorDisplayName).toBeUndefined();
+    expect(served.authorFirstName).toBeUndefined();
+    expect(served.authorLastName).toBeUndefined();
+  });
+
+  it('the doors of an anonymous row collapse: "author" and "follower" never name the writer (list)', async () => {
+    const query = jest.fn(() =>
+      Promise.resolve([
+        { id: 'p1', reasons: ['author', 'follower'] },
+        { id: 'p2', reasons: ['follower'] },
+      ])
+    );
+    const service = build(query);
+    service.listPostRows = jest.fn(() => Promise.resolve([{ id: 'p1' }, { id: 'p2' }]));
+    service.decorateListRows = jest.fn(() =>
+      Promise.resolve([
+        { id: 'p1', anonymous: true },
+        { id: 'p2', anonymous: false },
+      ])
+    );
+    service.withReplayRowFacts = jest.fn((r: unknown) => Promise.resolve(r));
+    service.withAuthorFollowFacts = jest.fn((r: unknown) => Promise.resolve(r));
+    const page = await service.listPostsAsMember({
+      asUserId: 'm1',
+      feed: 'followed',
+      limit: 5,
+      offset: 0,
+    });
+    expect(page).toEqual([
+      { id: 'p1', anonymous: true, viewAsReasons: ['anonymous'] },
+      { id: 'p2', anonymous: false, viewAsReasons: ['follower'] },
+    ]);
+  });
+
+  it('explain answers the same neutral door for an anonymous post, and nothing about its writer', async () => {
+    const query = jest.fn(() =>
+      Promise.resolve([{ visible: true, reasons: ['author'], publicGate: true, anonymous: true }])
+    );
+    const answer = await build(query).explainPostAsMember('m1', 'p1');
+    expect(answer).toEqual({ visible: true, reasons: ['anonymous'], publicGate: true });
+  });
+});

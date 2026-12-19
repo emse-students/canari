@@ -97,6 +97,7 @@ import {
   type ListPostsParams,
   VIEW_AS_FEEDS,
   type ViewAsFeed,
+  viewAsReasonsFor,
 } from './list-feed';
 import { engagedAccountsSql } from './engagement-sql';
 import {
@@ -2314,7 +2315,10 @@ export class PostsService {
       await this.withReplayRowFacts(decorated),
       params.asUserId
     );
-    return (page as any[]).map((p) => ({ ...p, viewAsReasons: reasons.get(p.id) ?? [] }));
+    return (page as any[]).map((p) => ({
+      ...p,
+      viewAsReasons: viewAsReasonsFor(p.anonymous, reasons.get(p.id) ?? []),
+    }));
   }
 
   /**
@@ -2329,19 +2333,25 @@ export class PostsService {
   ): Promise<{ visible: boolean; reasons: string[]; publicGate: boolean } | null> {
     this.logger.debug('[VIEW_AS] explain one post: read-only');
     const { reasons, gate } = postVisibilityReasonsSql('vp', 'vu', { readGrants: true });
-    const rows: { visible: boolean; reasons: string[]; publicGate: boolean }[] =
-      await this.postRepo.manager.query(
-        `SELECT ${postVisibleToViewerSql('vp', '$2')} AS visible,
-           ${reasons} AS reasons, ${gate} AS "publicGate"
+    const rows: {
+      visible: boolean;
+      reasons: string[];
+      publicGate: boolean;
+      anonymous: boolean | null;
+    }[] = await this.postRepo.manager.query(
+      `SELECT ${postVisibleToViewerSql('vp', '$2')} AS visible,
+           ${reasons} AS reasons, ${gate} AS "publicGate", vp.anonymous AS anonymous
          FROM posts vp JOIN users vu ON vu.id = $2
          WHERE vp.id = $1::uuid`,
-        [postId, asUserId]
-      );
+      [postId, asUserId]
+    );
     if (!rows[0]) {
       this.logger.debug('[VIEW_AS] explain: post or member not found');
       return null;
     }
-    return rows[0];
+    // An anonymous post's doors would name its writer: see `viewAsReasonsFor`.
+    const { anonymous, ...answer } = rows[0];
+    return { ...answer, reasons: viewAsReasonsFor(anonymous, answer.reasons) };
   }
 
   /** The door names that open each post of `ids` to the member, read with the feed's own options. */

@@ -40,6 +40,8 @@ export function feedLabel(feed: ViewAsFeed): string {
 /** The plain-words name of a door the server reports; an unknown name is shown as sent, never dropped. */
 export function reasonLabel(reason: string): string {
   switch (reason) {
+    case 'anonymous':
+      return m.admin_viewas_reason_anonymous();
     case 'cohort':
       return m.admin_viewas_reason_cohort();
     case 'author':

@@ -248,6 +248,14 @@ if (routeMap && tokenMap && refererMap) {
       ],
       ['/api/posts/admin/view-as/?asUserId=u-1', '/api/posts/admin/view-as?query-redacted'],
       ['/api/posts/admin/view-ass?x=keep', '/api/posts/admin/view-ass?x=keep'],
+      // Express routes case-insensitively, so the rule must too.
+      ['/api/posts/Admin/View-As?asUserId=u-1', '/api/posts/Admin/View-As?query-redacted'],
+      // The PAGE carries the member in its path: a reload or a deep link must not log it.
+      ['/admin/people/u-1/view-as', '/admin/people/redacted/view-as'],
+      ['/admin/people/u-1/view-as/?x=1', '/admin/people/redacted/view-as'],
+      ['/ADMIN/people/u-1/View-As?x=1', '/ADMIN/people/redacted/View-As'],
+      ['/admin/people/u-1', '/admin/people/u-1'],
+      ['/admin/people/u-1/view-as-not?x=keep', '/admin/people/u-1/view-as-not?x=keep'],
       // A user's avatar carries the viewer's avatar token in `t` (2026-11-03): the query goes.
       ['/api/users/u-1/avatar?t=SID.20000.MACSECRET', '/api/users/u-1/avatar?query-redacted'],
       ['/api/users/u-1/avatar?x=1&t=SECRET', '/api/users/u-1/avatar?query-redacted'],
@@ -456,6 +464,7 @@ const QUIET_LOCATIONS = [
   // The auth subrequest (review of #4323): an upstream error in it is logged with the CLIENT's raw
   // request line, so every authenticated route's query - the socket and call tokens, the Gravatar
   // hash - would reach the error log through it, whatever the calling location declares.
+  ['location ~* ^/api/posts/admin/view-as(?:/|$) {', 'the member "Voir en tant que" reads as'],
   ['location = /internal/auth/verify {', 'the raw request line of the request it verifies'],
 ];
 for (const [opening, what] of QUIET_LOCATIONS) {

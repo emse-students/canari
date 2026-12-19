@@ -9348,5 +9348,6 @@
   "admin_viewas_reason_repost": "repartagé par une personne suivie",
   "admin_viewas_reason_association": "audience de l'association",
   "admin_viewas_reason_staff_campus": "personnel du campus",
-  "admin_viewas_reason_republication": "republié par une association"
+  "admin_viewas_reason_republication": "republié par une association",
+  "admin_viewas_reason_anonymous": "post anonyme : la porte qui l'ouvre n'est pas montrée"
 }

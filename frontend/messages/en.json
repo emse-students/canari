@@ -9348,5 +9348,6 @@
   "admin_viewas_reason_repost": "reposted by someone they follow",
   "admin_viewas_reason_association": "the association's audience",
   "admin_viewas_reason_staff_campus": "campus staff",
-  "admin_viewas_reason_republication": "republished by an association"
+  "admin_viewas_reason_republication": "republished by an association",
+  "admin_viewas_reason_anonymous": "anonymous post: the door that opens it is not shown"
 }
