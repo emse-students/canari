@@ -86,6 +86,14 @@ export const DOUBLE_TAP_LIMIT = 0.02;
  */
 export const TRAVEL_SLOPE_FLOOR_MS = 100;
 
+/**
+ * A gap longer than this is a pause (a coffee, a call), left out of the slope: one of minutes outweighs hundreds of
+ * hand-sized gaps in a least-squares fit and says nothing of the distance. A win that is idle for hours (365 moves
+ * over 2 h 6 min, slope -8338) was refused on it, 2026-12-19. A cheat gains nothing: the fast gaps it must hide are the
+ * ones still read.
+ */
+export const SLOPE_GAP_CEILING_MS = 10_000;
+
 /** Two moves closer in time than this are one gesture's reach; farther in space than {@link LEAP_CELLS}, a leap. */
 const LEAP_GAP_MS = 100;
 const LEAP_CELLS = 15;
@@ -163,7 +171,8 @@ export interface GapStats {
   /** Gaps seen, and those under {@link DOUBLE_TAP_GAP_MS} between two different cells. */
   gaps: number;
   doubleTaps: number;
-  /** Sums of the distance `d` (cells) and the gap `g` (ms) for the least-squares slope. */
+  /** Gaps under {@link SLOPE_GAP_CEILING_MS}, the only ones the slope reads, and the sums over them: distance `d` (cells), gap `g` (ms). */
+  fitted: number;
   sd: number;
   sg: number;
   sdd: number;
@@ -172,7 +181,7 @@ export interface GapStats {
 
 /** No gap seen yet. */
 function createGapStats(): GapStats {
-  return { gaps: 0, doubleTaps: 0, sd: 0, sg: 0, sdd: 0, sdg: 0 };
+  return { gaps: 0, doubleTaps: 0, fitted: 0, sd: 0, sg: 0, sdd: 0, sdg: 0 };
 }
 
 /** Adds the gap between two consecutive moves. */
@@ -181,6 +190,9 @@ function pushPair(stats: GapStats, last: PlacedMove, next: PlacedMove): void {
   const d = Math.hypot(next.x - last.x, next.y - last.y);
   stats.gaps++;
   if (g < DOUBLE_TAP_GAP_MS && d > 0) stats.doubleTaps++;
+  // A pause is the player away, not a hand paying for distance: it would drag the whole line (an idle 2 h win read -8338).
+  if (g > SLOPE_GAP_CEILING_MS) return;
+  stats.fitted++;
   stats.sd += d;
   stats.sg += g;
   stats.sdd += d * d;
@@ -205,8 +217,8 @@ export function doubleTapShare(stats: GapStats): number | null {
  * {@link GAME_PACE_MIN_MOVES} moves, or when every move is at the same distance from the last (no slope to read).
  */
 export function travelSlope(stats: GapStats): { slope: number; intercept: number } | null {
-  const n = stats.gaps;
-  if (n + 1 < GAME_PACE_MIN_MOVES) return null;
+  const n = stats.fitted;
+  if (stats.gaps + 1 < GAME_PACE_MIN_MOVES || n < 2) return null;
   const varD = stats.sdd - (stats.sd * stats.sd) / n;
   if (varD <= 1e-9) return null;
   const slope = (stats.sdg - (stats.sd * stats.sg) / n) / varD;
