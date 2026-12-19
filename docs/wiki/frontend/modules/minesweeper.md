@@ -1346,4 +1346,4 @@ the totals and their coverage, the drain tick, the global lock, the terminal mar
 
 ## Double flag guard (2026-12-19)
 
-`doubleFlag.ts`: `flag()` in the modal ignores a second flag toggle of the same cell within 250 ms (a double click would put the flag on and straight off). The ignored toggle is never pushed to the move list.
+`doubleFlag.ts`: `flag()` in the modal ignores a second flag toggle of the same cell within 150 ms (a double click would put the flag on and straight off). The ignored toggle is never pushed to the move list.

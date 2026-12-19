@@ -1,9 +1,9 @@
 /**
  * A flag toggled twice on one cell within this window is a double click, not two decisions: the second
- * toggle would take the flag straight back off (owner, 2026-12-19, quality of life). 250 ms sits under
+ * toggle would take the flag straight back off (owner, 2026-12-19, quality of life). 150 ms sits under
  * a deliberate flag-then-unflag and over the gap of a fast double click.
  */
-export const DOUBLE_FLAG_WINDOW_MS = 250;
+export const DOUBLE_FLAG_WINDOW_MS = 150;
 
 /** The last flag toggle the player made, to judge the next one against. */
 export interface LastFlag {
