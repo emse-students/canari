@@ -1,0 +1,172 @@
+// @vitest-environment happy-dom
+/** The Calendrier settings: the switch, the school portal recognised (name prefilled), the real help steps with their warning, the privacy note, Tester and Retirer. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushSync, mount, tick, unmount } from 'svelte';
+
+const api = vi.hoisted(() => ({
+  fetchTimetableAccount: vi.fn(),
+  fetchTimetableEvents: vi.fn(),
+  setTimetableEnabled: vi.fn(),
+  updateTimetableLink: vi.fn(),
+  addTimetableLink: vi.fn(),
+  removeTimetableLink: vi.fn(),
+  testTimetableLink: vi.fn(),
+}));
+vi.mock('$lib/timetable/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/timetable/api')>()),
+  ...api,
+}));
+vi.mock('$lib/stores/confirm.svelte', () => ({ showConfirm: vi.fn(async () => true) }));
+
+import { setCurrentUserId } from '$lib/stores/userState.svelte';
+import { resetTimetableForTests } from '$lib/timetable/timetableStore.svelte';
+import { m } from '$lib/paraglide/messages';
+import Section from './SettingsTimetableSection.svelte';
+
+let component: ReturnType<typeof mount> | null = null;
+async function settle() {
+  for (let i = 0; i < 8; i++) {
+    await tick();
+    await Promise.resolve();
+    flushSync();
+  }
+}
+async function render(): Promise<HTMLElement> {
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  component = mount(Section, { target });
+  await settle();
+  return target;
+}
+function type(el: HTMLInputElement, value: string) {
+  el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+const link = {
+  id: 'l1',
+  name: 'EDT',
+  color: '#2f6fed',
+  hidden: false,
+  maskedUrl: 'https://portail.emse.fr/...',
+};
+const FICTIONAL = 'https://portail.emse.fr/ics/fictional-code-0000.ics';
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.clearAllMocks();
+  resetTimetableForTests();
+  setCurrentUserId('u1');
+  api.fetchTimetableAccount.mockResolvedValue({ enabled: true, links: [link] });
+});
+afterEach(() => {
+  if (component) unmount(component);
+  component = null;
+  document.body.innerHTML = '';
+});
+
+describe('the help and the privacy note', () => {
+  it('gives the real steps of the school portal and warns that the link is personal', async () => {
+    const root = await render();
+    const help = root.querySelector('[data-timetable-help]')!;
+    expect(help.querySelectorAll('li')).toHaveLength(4);
+    expect(help.textContent).toContain('promethee.emse.fr');
+    expect(help.textContent).toContain('Abonnement Ical');
+    expect(help.querySelector('[data-help-warning]')!.textContent).toContain(
+      m.timetable_help_warning()
+    );
+    expect(help.textContent).not.toMatch(/confirm/i);
+  });
+
+  it('says the link is encrypted, follows the account and is read when the section opens, with no course kept', async () => {
+    const root = await render();
+    expect(root.querySelector('[data-timetable-privacy]')!.textContent).toBe(m.timetable_privacy());
+  });
+});
+
+describe('adding a link', () => {
+  it('recognises the school portal host and prefills the name once, leaving a typed name alone', async () => {
+    const root = await render();
+    const [url, name] = [
+      ...root.querySelectorAll<HTMLInputElement>(
+        '[data-add-link-form] input[type="text"], [data-add-link-form] input:not([type])'
+      ),
+    ];
+    type(url, FICTIONAL);
+    await settle();
+    expect(root.querySelector('[data-emse-recognised]')).not.toBeNull();
+    expect(name.value).toBe(m.timetable_emse_default_name());
+  });
+
+  it('does not overwrite a name the person typed', async () => {
+    const root = await render();
+    const [url, name] = [...root.querySelectorAll<HTMLInputElement>('[data-add-link-form] input')];
+    type(name, 'Mon planning');
+    type(url, FICTIONAL);
+    await settle();
+    expect(name.value).toBe('Mon planning');
+  });
+
+  it('sends the pasted link once and clears the field afterwards', async () => {
+    api.addTimetableLink.mockResolvedValue({ enabled: true, links: [link] });
+    const root = await render();
+    const [url, name] = [...root.querySelectorAll<HTMLInputElement>('[data-add-link-form] input')];
+    type(url, `webcal://portail.emse.fr/ics/fictional-code-0000.ics`);
+    type(name, 'EDT');
+    await settle();
+    root.querySelector<HTMLFormElement>('[data-add-link-form]')!.requestSubmit();
+    await settle();
+    expect(api.addTimetableLink).toHaveBeenCalledWith({
+      name: 'EDT',
+      url: 'webcal://portail.emse.fr/ics/fictional-code-0000.ics',
+      color: '#2f6fed',
+    });
+    expect(url.value).toBe('');
+  });
+});
+
+describe('a saved link', () => {
+  it('shows only the masked link, never the link', async () => {
+    const root = await render();
+    expect(root.textContent).toContain('https://portail.emse.fr/...');
+    expect(root.textContent).not.toContain('fictional-code');
+  });
+
+  it('"Tester" reads it by id and says how many lessons it gives', async () => {
+    api.testTimetableLink.mockResolvedValue({ status: 'ok', eventCount: 12 });
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-test-link="l1"]')!.click();
+    await settle();
+    expect(api.testTimetableLink).toHaveBeenCalledWith({ id: 'l1' });
+    expect(root.querySelector('[data-link-row="l1"] [role="status"]')!.textContent).toContain('12');
+  });
+
+  it('"Tester" names a refused link', async () => {
+    api.testTimetableLink.mockResolvedValue({ status: 'refused', eventCount: 0 });
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-test-link="l1"]')!.click();
+    await settle();
+    expect(root.querySelector('[data-link-row="l1"] [role="status"]')!.textContent).toContain(
+      m.timetable_status_refused()
+    );
+  });
+
+  it('"Retirer" removes it after a confirmation', async () => {
+    api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    await settle();
+    expect(api.removeTimetableLink).toHaveBeenCalledWith('l1');
+  });
+});
+
+describe('the switch', () => {
+  it('writes the new state to the account', async () => {
+    api.fetchTimetableAccount.mockResolvedValue({ enabled: false, links: [] });
+    api.setTimetableEnabled.mockResolvedValue({ enabled: true, links: [] });
+    const root = await render();
+    root.querySelector<HTMLElement>('[role="switch"], input[type="checkbox"]')!.click();
+    await settle();
+    expect(api.setTimetableEnabled).toHaveBeenCalledWith(true);
+  });
+});

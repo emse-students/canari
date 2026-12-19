@@ -24,6 +24,7 @@ import {
   Building2,
   CalendarClock,
   CalendarDays,
+  CalendarRange,
   ClipboardList,
   FolderOpen,
   Flag,
@@ -106,6 +107,8 @@ export interface DashboardFacts {
    * production shows nothing). `false` until the probe answers, and when it fails.
    */
   canaquizAvailable: boolean;
+  /** The person switched their personal timetable on (`timetableTabVisible()`): the Calendrier row. */
+  timetableEnabled?: boolean;
   /** Every probe above has answered (or failed, logged); until then only the free groups draw. */
   probesSettled: boolean;
   /** A sign-out is in flight; the sign-out row is disabled meanwhile. */
@@ -147,6 +150,17 @@ const ENTRIES: readonly DashboardEntry[] = [
     label: () => m.nav_calendar_label(),
     summary: () => m.nav_calendar_desc(),
     icon: CalendarDays,
+  },
+  {
+    // The person's own timetable from their ICS links (owner, 2026-12-18): drawn only once the
+    // person switched it on in Settings, like the Mail tab. Apart from the associations' Agenda.
+    key: 'timetable',
+    group: 'campus',
+    target: '/timetable',
+    label: () => m.nav_timetable_label(),
+    summary: () => m.nav_timetable_desc(),
+    icon: CalendarRange,
+    may: (f) => f.timetableEnabled === true,
   },
   {
     key: 'associations',

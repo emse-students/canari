@@ -112,6 +112,7 @@ LYDIA_PROVIDER_TOKEN	warn	warn	secret:LYDIA_PROVIDER_TOKEN	Lydia payments are un
 LYDIA_PROVIDER_PRIVATE_TOKEN	required	warn	secret:LYDIA_PROVIDER_PRIVATE_TOKEN	no Responsable can be added to a Lydia Business (it signs business/addcashier, enrolment lot 2)
 LYDIA_ENV	required	skip	secret:LYDIA_ENV	core-service cannot tell which Lydia base URL the production Provider pair belongs to, and the template default of homologation would send production credentials to the sandbox
 LYDIA_KEY_ENCRYPTION_SECRET	required	required	secret:LYDIA_KEY_ENCRYPTION_SECRET	no association can store or open its Lydia Business key, so every Lydia callback is refused and the PUT key route answers 503
+TIMETABLE_KEY_ENCRYPTION_SECRET	required	required	secret:TIMETABLE_KEY_ENCRYPTION_SECRET	no user can store or open a Calendrier ICS link, so the section answers 503 on every write and every read
 LIVE_REPLAY_TOTAL_MAX_GB	silent	silent	secret:LIVE_REPLAY_TOTAL_MAX_GB	the default replay cap (20 GB) applies, which is the intended value; a value that is not a positive number stops social-service at boot
 CAMPUS_TREND_THRESHOLD	silent	silent	secret:CAMPUS_TREND_THRESHOLD	the production threshold (10 distinct accounts) applies, which is the intended value; a value that is not a positive integer stops social-service at boot
 LIVE_KEY_ENCRYPTION_SECRET	required	required	secret:LIVE_KEY_ENCRYPTION_SECRET	no live key can be sealed or opened at rest, so every live start answers 503 and no viewer is served a key

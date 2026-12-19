@@ -231,8 +231,9 @@ afterAll(() => {
 });
 
 describe('every worker loads in a worker scope', () => {
-  it('reads the six workers and the two AudioWorklets the app spawns from the source, not from a list', () => {
+  it('reads the seven workers and the two AudioWorklets the app spawns from the source, not from a list', () => {
     expect(entries).toEqual([
+      'src/lib/timetable/icsParser.worker.ts',
       'src/lib/workers/encryption.worker.ts',
       'src/lib/workers/liveFrameClock.worker.ts',
       'src/lib/workers/loudnessTap.worklet.ts',
