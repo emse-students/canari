@@ -391,6 +391,32 @@ export class VssService {
     });
   }
 
+  /**
+   * The name of the account a report of this dossier says signed it, for a referent who reads the
+   * dossier (null when no such account is left). HERE and not under `/api/users`, whose access line
+   * would name the signer at the second: `/api/vss/` keeps none, and every opening asks it once (a
+   * report naming nobody asks this phone's own account), so the requests do not sort the dossiers
+   * (docs/wiki/vss-referents-space.md, "The screens"). No line names the account.
+   */
+  async signerName(account: string, dossierId: Hex, signer: string) {
+    return this.guarded('signerName', async () => {
+      const m = this.db.manager;
+      await this.forReferent(m, account, dossierId);
+      const [row]: {
+        displayName: string | null;
+        firstName: string | null;
+        lastName: string | null;
+      }[] = await m.query(
+        `SELECT "displayName", "firstName", "lastName" FROM users WHERE id = $1`,
+        [signer]
+      );
+      const full = [row?.firstName, row?.lastName].filter(Boolean).join(' ');
+      const name = row?.displayName?.trim() || full.trim() || null;
+      this.logger.debug(`[VSS] signer name served: ${name === null ? 'none' : 'one'}`);
+      return { name };
+    });
+  }
+
   /** A referent writes: a message, an admission, a new key. */
   async referentAppend(account: string, dossierId: Hex, entry: string) {
     return this.guarded('referentAppend', async () => {

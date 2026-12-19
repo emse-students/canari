@@ -46,9 +46,13 @@ the switcher's snapshot; every page boot releases it.
   account it claims and the check (`referent/identity.ts`). EVERY phone checks for itself: it asks the
   server for the keys the signing device publishes and checks the signature natively. A recorded
   verdict is never believed over that check: one that disagrees is told, naming who recorded it. The
-  lookup leaves no trace at rest: nginx serves `/api/mls/devices/<user>/<device>/signature-keys` with
-  no access line, chat-delivery's debug line counts keys and names nobody, and an ANONYMOUS report
-  makes the phone look up its own keys instead, so the requests alone do not sort the dossiers.
+  lookups leave no trace at rest: nginx serves `/api/mls/devices/<user>/<device>/signature-keys` with
+  no access line (on the DECODED path, `.+`), chat-delivery counts keys and names nobody, and the
+  signer's NAME comes from `/api/vss/dossiers/<id>/names/<account>` (`signerNameOf`), never from
+  `/api/users`, whose access line would name them. An ANONYMOUS report makes the phone ask both about
+  its own account instead, so the number of requests does not sort the dossiers; a server watching
+  live still sees who asks, and asking about oneself IS the decoy (no colleague can stand in: the
+  chain names referents by their scheme keys, not by the MLS devices the key route takes).
 - **One verdict per dossier, in the notes**: the first phone to see a dossier (on its page, or in the
   scheme's walk, opened or not) records what it saw of the identity as a note: the key that verified
   the signature, none signed, none published (`unlisted`, inconclusive: never shown as a verdict), or

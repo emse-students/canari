@@ -985,8 +985,9 @@ server {\n\
     # A DEVICE'S SIGNATURE KEYS KEEP NO ACCESS LINE (2026-12-19, review of #5043): a referent's phone\n\
     # asks this route about the account that signed a VSS report each time it opens it, so the line\n\
     # would name the signer beside the referent's address and the second (docs/wiki/vss-referents-space.md,\n\
-    # "The screens"). The same body as /api/mls/ below; a regex location wins over that prefix.\n\
-    location ~ ^/api/mls/devices/[^/]+/[^/]+/signature-keys$ {\n\
+    # "The screens"). The same body as /api/mls/ below; a regex location wins over that prefix. `.+`, not\n\
+    # one segment each: the location matches the DECODED path, so an id carrying %2F still lands here.\n\
+    location ~ ^/api/mls/devices/.+/signature-keys$ {\n\
     access_log off;\n\
     error_log /var/log/nginx/error.log crit;\n\
     auth_request /internal/auth/verify;\n\

@@ -61,10 +61,11 @@ from there.
 Stated, because the promise is exact: how many dossiers a dispositif has, their entries and size
 classes, each week of activity, and WHO READS each, so whom a depositor excluded. An excluded referent
 is answered as if the dossier did not exist: no row, no count, no notification. A SIGNED report is
-checked by each referent phone against the keys the server lists for the signing device. No line
-keeps that request (no access log, no id in the service's log), and an anonymous report makes the
-phone ask for its own keys, but a server watching LIVE sees which account a referent's phone asks
-about: the depositor who signs is named to the referents, and to such a server. A live request has a
+checked by each referent phone against the keys the server lists for the signing device, and named
+by a lookup under `/api/vss/`. No line keeps either request (no access log, no id in a service's
+log), and an anonymous report makes the phone ask both about its own account, which evens out their
+number only: a server watching LIVE sees who asks and about whom, so the depositor who signs is named
+to the referents, and to such a server. A live request has a
 network address, which Canari does not keep and the network in front of it may. A server watching live
 could match an anonymous request with the same phone's other traffic. It can withhold: a hole inside a log is detected, a missing tail
 is not, so each side is shown the last entry the other had seen. And a depositor's WEB page is served by

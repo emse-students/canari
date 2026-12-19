@@ -101,6 +101,18 @@ export async function readDossier(
   return { dispositif: last.dispositif, entries };
 }
 
+/**
+ * The name of the account a signed report of this dossier names, null when none is left. Served
+ * under `/api/vss/`, which keeps no access line (`identity.ts`, `signerNameOf`).
+ */
+export async function readSignerName(dossier: string, signer: string): Promise<string | null> {
+  Log.d('VSS', 'reading the name a report names');
+  const { name } = await json<{ name: string | null }>(
+    `dossiers/${encodeURIComponent(dossier)}/names/${encodeURIComponent(signer)}`
+  );
+  return name;
+}
+
 /** A dossier's whole notes log, page after page: the referents' routes alone serve it. */
 export async function readNotes(dossier: string): Promise<{ entries: string[] }> {
   Log.d('VSS', 'reading the notes of a dossier');

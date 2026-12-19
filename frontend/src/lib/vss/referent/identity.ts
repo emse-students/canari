@@ -1,7 +1,9 @@
 import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
+import { currentUserId } from '$lib/stores/userState.svelte';
 import { toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
 import type { IdentityCheck } from '../content';
+import { readSignerName } from './api';
 import { identityKey } from './native';
 import type { DossierNotes, OpenDossier } from './space.svelte';
 
@@ -41,21 +43,22 @@ function firstRecord(notes: DossierNotes, claim: Claim) {
 
 /**
  * What the server lists today: the claim's device keys, or - for a report naming nobody - THIS
- * phone's own, a DECOY: every opening of every dossier asks the same route once, so the request does
- * not tell a signed report from an anonymous one. The route keeps no access line (nginx) and
- * chat-delivery names nobody when it serves it.
+ * phone's own, a DECOY. Every opening of every dossier asks the route once, so their COUNT and timing
+ * do not sort the dossiers; the route keeps no access line (nginx) and chat-delivery names nobody when
+ * it serves it. The decoy does NOT hide anything from a server watching live: it sees who asks, and
+ * asking about oneself is the decoy (the chain names referents by their scheme keys, not by the MLS
+ * devices this route takes, so no colleague can stand in). Said in
+ * docs/wiki/protocols/vss-dossiers-anonymous-path.md, "What the server still learns".
  */
-async function lookUp(
-  dossier: OpenDossier,
-  claim: Claim | null
-): Promise<'unanswered' | 'unlisted' | Uint8Array[]> {
+async function lookUp(claim: Claim | null): Promise<'unanswered' | 'unlisted' | Uint8Array[]> {
   const mls = globalSession.ensureMls();
-  const own = dossier.team.view?.me?.account;
+  const own = currentUserId();
   const listed = claim
     ? await mls.fetchDeviceSignatureKeys(claim.account, claim.device)
     : own
       ? await mls.fetchDeviceSignatureKeys(own, mls.getDeviceId())
       : null;
+  if (!claim && own === null) Log.w('VSS', 'no decoy lookup: no account signed in');
   if (listed === null || listed.kind !== 'keys') {
     if (claim) Log.d('VSS', 'identity not checked now: no answer');
     return 'unanswered';
@@ -71,7 +74,7 @@ async function checkNow(
   dossier: OpenDossier,
   claim: Claim
 ): Promise<string | null | 'unlisted' | undefined> {
-  const listed = await lookUp(dossier, claim);
+  const listed = await lookUp(claim);
   if (listed === 'unanswered') return undefined;
   if (listed === 'unlisted') {
     Log.d('VSS', 'identity not checked now: no key listed');
@@ -99,6 +102,29 @@ async function record(notes: DossierNotes, check: IdentityCheck): Promise<void> 
   }
 }
 
+/**
+ * A report naming nobody: the decoy lookup, then its note - only when the decoy was answered, as a
+ * signed report writes nothing on no answer, so the two kinds are written on the same condition.
+ */
+async function recordAnonymous(notes: DossierNotes): Promise<void> {
+  if ((await lookUp(null)) === 'unanswered') return;
+  await record(notes, { anonymous: true });
+}
+
+/**
+ * The name of the account the report says signed it, null for a report naming nobody or an account
+ * no longer there. Asked under `/api/vss/` (no access line, never `/api/users`, which keeps one), and
+ * asked for EVERY report: one naming nobody asks this phone's own account, a decoy with the same
+ * limit as the keys' (`lookUp`).
+ */
+export async function signerNameOf(dossier: OpenDossier): Promise<string | null> {
+  const claim = claimOf(dossier);
+  const asked = claim?.account ?? currentUserId();
+  if (asked === null) return null;
+  const name = await readSignerName(dossier.id, asked);
+  return claim ? name : null;
+}
+
 /** The claim a report makes, or null when it names nobody. */
 function claimOf(dossier: OpenDossier): Claim | null {
   const identity = dossier.report?.identity;
@@ -119,8 +145,7 @@ export async function judgeIdentity(
   if (dossier.report === null) return { kind: 'unchecked' };
   const claim = claimOf(dossier);
   if (!claim) {
-    await lookUp(dossier, null);
-    await record(notes, { anonymous: true });
+    await recordAnonymous(notes);
     return { kind: 'anonymous' };
   }
   const first = firstRecord(notes, claim);
@@ -147,10 +172,7 @@ export async function judgeIdentity(
 export async function recordFirstSight(dossier: OpenDossier, notes: DossierNotes): Promise<void> {
   if (notes.checks.length > 0 || notes.pending !== null || dossier.report === null) return;
   const claim = claimOf(dossier);
-  if (!claim) {
-    await lookUp(dossier, null);
-    return record(notes, { anonymous: true });
-  }
+  if (!claim) return recordAnonymous(notes);
   const now = await checkNow(dossier, claim);
   if (now !== undefined) await record(notes, verdictOf(claim, now));
 }

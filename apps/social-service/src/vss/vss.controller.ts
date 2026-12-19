@@ -29,7 +29,7 @@ import { VssService } from './vss.service';
  * by the signed chain and the dossier's own log. A global administrator creates a scheme and gets
  * nothing else here: no route of this controller shows them a dossier.
  */
-@RouteParams({ id: 'uuid', dossier: 'opaque', blob: 'opaque', index: 'opaque' })
+@RouteParams({ id: 'uuid', dossier: 'opaque', blob: 'opaque', index: 'opaque', signer: 'opaque' })
 @Controller('vss')
 @UseGuards(VssEnabledGuard, NginxAuthGuard)
 export class VssController {
@@ -80,6 +80,16 @@ export class VssController {
     @Query('from', new DefaultValuePipe(0), ParseIntPipe) from: number
   ) {
     return this.vss.referentRead(userId, hex32OrNotFound(dossier), from);
+  }
+
+  /** The name of the account a signed report of this dossier names: unlogged, see the service. */
+  @Get('dossiers/:dossier/names/:signer')
+  signerName(
+    @Headers('x-user-id') userId: string,
+    @Param('dossier') dossier: string,
+    @Param('signer') signer: string
+  ) {
+    return this.vss.signerName(userId, hex32OrNotFound(dossier), signer);
   }
 
   /** Hands back to a restored server the entries of a dossier it lost. */

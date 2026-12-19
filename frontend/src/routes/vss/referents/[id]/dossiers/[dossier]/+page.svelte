@@ -10,13 +10,12 @@
   import { guardUnsavedChanges } from '$lib/navigation/unsavedChanges';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
-  import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import { readDocument } from '$lib/vss/anonymousApi';
   import { encodeMessage } from '$lib/vss/content';
   import { readSignedDocument, type SchemeDocument } from '$lib/vss/document';
   import type { ChunkSource } from '$lib/vss/attachments';
   import { readBlobChunk, readBlobs } from '$lib/vss/referent/api';
-  import { judgeIdentity, type IdentityVerdict } from '$lib/vss/referent/identity';
+  import { judgeIdentity, signerNameOf, type IdentityVerdict } from '$lib/vss/referent/identity';
   import { DossierNotes, OpenDossier, referentSession, Team } from '$lib/vss/referent/space.svelte';
   import { referentName } from '$lib/vss/wording';
   import { spaceFailure } from '$lib/vss/referent/wording';
@@ -75,8 +74,11 @@
             ? team.document
             : await readSignedDocument(await readDocument(id, view.form), view.form);
       }
-      const claimed = dossier.report?.identity;
-      claimedName = claimed ? await resolveUserDisplayName(claimed.account) : null;
+      // Never through `/api/users`, whose access line would name the signer (identity.ts).
+      claimedName = await signerNameOf(dossier).catch((e: unknown) => {
+        Log.d('VSS', 'the name a report names was not read', e);
+        return null;
+      });
       identity = await judgeIdentity(dossier, notes).catch((e: unknown) => {
         Log.d('VSS', 'the identity was not checked', e);
         return { kind: 'unchecked' } as const;

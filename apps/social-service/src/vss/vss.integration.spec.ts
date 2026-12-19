@@ -184,6 +184,22 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     expect(read).toEqual({ dispositif: ID, entries: [base64(quiet.entry)], length: 1 });
   });
 
+  it('names the account a report names to its readers alone, by the same refusal as the dossier', async () => {
+    await db.query(
+      `CREATE TABLE users ("id" varchar PRIMARY KEY, "displayName" text, "firstName" text, "lastName" text)`
+    );
+    await db.query(
+      `INSERT INTO users VALUES ('signer', ' Sam ', 'Samuel', 'X'), ('plain', NULL, 'Pat', 'Y')`
+    );
+    const [quiet] = opened;
+    expect(await vss.signerName('ana', quiet.id, 'signer')).toEqual({ name: 'Sam' });
+    expect(await vss.signerName('ana', quiet.id, 'plain')).toEqual({ name: 'Pat Y' });
+    expect(await vss.signerName('ana', quiet.id, 'gone')).toEqual({ name: null });
+    // Not a reader: the dossier does not exist for them, and neither does the name.
+    expect(await refusal(vss.signerName('bob', quiet.id, 'signer'))).toEqual([404, undefined]);
+    await db.query('DROP TABLE users');
+  });
+
   it('takes a report once, paid for, and as it was signed', async () => {
     const [quiet] = opened;
     const deposit = await paid(quiet.entry);

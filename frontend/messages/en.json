@@ -8932,7 +8932,7 @@
   "vss_phone_of_numbered": "Phone {number} of {name}",
   "vss_author_title": "Saying who you are",
   "vss_author_member": "Sign with my Canari identity",
-  "vss_author_member_hint": "The referents will know that this report comes from you. Canari keeps no trace of it, but a referent's phone asks the server for your account's keys each time it opens the report: a server watched at that moment could learn it. This signature is strong evidence, and you will not be able to take it back.",
+  "vss_author_member_hint": "The referents will know that this report comes from you. Canari keeps no trace of it, but a referent's phone asks the server for your account's keys and name each time it opens the report: a server watched at that moment could learn it. This signature is strong evidence, and you will not be able to take it back.",
   "vss_author_anonymous_hint": "Your report is anonymous: the referents will not know who wrote it.",
   "vss_author_session_lost": "Your session was closed: your report will be anonymous. To sign it, open your session again.",
   "vss_author_locked_hint": "To sign it with your Canari identity, open your session first, then come back to this page.",

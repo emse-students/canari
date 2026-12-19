@@ -110,9 +110,8 @@ export class DeviceSignatureKeysService {
       if (leaf?.identity === `${userId}:${deviceId}`) {
         if (!keys.includes(leaf.signatureKey)) keys.push(leaf.signatureKey);
       } else {
-        this.logger.error(
-          `[DEVICE_KEY] current key package unreadable or foreign user=${userId} device=${deviceId}`
-        );
+        // No ids: this serves a referent's identity check too, and would name the signer (below).
+        this.logger.error('[DEVICE_KEY] current key package unreadable or foreign');
       }
     }
     // NAMES NOBODY: a referent's phone asks for the keys of the account that signed a VSS report, and

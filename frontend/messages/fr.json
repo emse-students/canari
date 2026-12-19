@@ -8932,7 +8932,7 @@
   "vss_phone_of_numbered": "Téléphone {number} de {name}",
   "vss_author_title": "Dire qui vous êtes",
   "vss_author_member": "Signer avec mon identité Canari",
-  "vss_author_member_hint": "Les référents sauront que ce témoignage vient de vous. Canari n'en garde aucune trace, mais le téléphone d'un référent demande au serveur les clés de votre compte chaque fois qu'il ouvre le signalement : un serveur surveillé à ce moment-là pourrait l'apprendre. Cette signature est une preuve solide, que vous ne pourrez pas retirer.",
+  "vss_author_member_hint": "Les référents sauront que ce témoignage vient de vous. Canari n'en garde aucune trace, mais le téléphone d'un référent demande au serveur les clés et le nom de votre compte chaque fois qu'il ouvre le signalement : un serveur surveillé à ce moment-là pourrait l'apprendre. Cette signature est une preuve solide, que vous ne pourrez pas retirer.",
   "vss_author_anonymous_hint": "Votre témoignage est anonyme : les référents ne sauront pas qui l'a écrit.",
   "vss_author_session_lost": "Votre session s'est fermée : votre témoignage sera anonyme. Pour le signer, rouvrez votre session.",
   "vss_author_locked_hint": "Pour le signer avec votre identité Canari, ouvrez d'abord votre session, puis revenez sur cette page.",

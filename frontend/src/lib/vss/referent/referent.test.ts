@@ -29,6 +29,7 @@ const api = vi.hoisted(() => ({
   readNotes: vi.fn(),
   appendNoteEntry: vi.fn(),
   restoreNoteEntries: vi.fn(),
+  readSignerName: vi.fn(),
 }));
 const anonymous = vi.hoisted(() => ({ readScheme: vi.fn() }));
 
@@ -39,9 +40,11 @@ const mls = vi.hoisted(() => ({ fetchDeviceSignatureKeys: vi.fn(), getDeviceId: 
 vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
   globalSession: { ensureMls: () => mls },
 }));
+// The signed-in account: the decoy lookups ask about it.
+vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'root' }));
 
 const { DossierNotes, handBackPages, InDoubt, OpenDossier, Team } = await import('./space.svelte');
-const { judgeIdentity, recordFirstSight } = await import('./identity');
+const { judgeIdentity, recordFirstSight, signerNameOf } = await import('./identity');
 const { cardText, invitationText, readCardText, readInvitation } = await import('./qr');
 const { dispositifHex, dispositifUuid, VssError } = await import('../engine');
 
@@ -530,6 +533,25 @@ describe("the report's identity", () => {
     expect(mls.fetchDeviceSignatureKeys).toHaveBeenCalledTimes(1);
     expect(native.writeNotesAct).toHaveBeenCalledTimes(1);
     expect(await judgeIdentity(open, notes)).toEqual({ kind: 'anonymous' });
+  });
+
+  it('writes the anonymous note only when its decoy was answered, as a signed report does', async () => {
+    const { open, notes } = await read(nameless);
+    mls.getDeviceId.mockReturnValue('my-phone');
+    mls.fetchDeviceSignatureKeys.mockResolvedValueOnce({ kind: 'unanswered', detail: 'offline' });
+    await recordFirstSight(open, notes);
+    expect(native.writeNotesAct).not.toHaveBeenCalled();
+    expect(notes.checks).toEqual([]);
+  });
+
+  it('asks the name under the scheme, about the signer or - naming nobody - this account', async () => {
+    api.readSignerName.mockResolvedValue('Sam');
+    const signed = await read(identified);
+    expect(await signerNameOf(signed.open)).toBe('Sam');
+    expect(api.readSignerName).toHaveBeenLastCalledWith(signed.open.id, 'ana');
+    const { open } = await read(nameless);
+    expect(await signerNameOf(open)).toBeNull();
+    expect(api.readSignerName).toHaveBeenLastCalledWith(open.id, 'root');
   });
 });
 

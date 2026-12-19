@@ -475,7 +475,8 @@ for (const opening of [
   'location /api/vss/ {',
   'location ~ ^/vss(?:/|$) {',
   // A referent's identity check names the account that signed a report (review of #5043).
-  'location ~ ^/api/mls/devices/[^/]+/[^/]+/signature-keys$ {',
+  // `.+`: nginx matches the DECODED path, so an id carrying an encoded slash must still land here.
+  'location ~ ^/api/mls/devices/.+/signature-keys$ {',
 ]) {
   const at = lines.indexOf(opening);
   if (at === -1) {
@@ -489,6 +490,18 @@ for (const opening of [
   const errorLogs = block.filter((l) => /^error_log\s/.test(l));
   if (errorLogs.length !== 1 || !LOUD_ENOUGH_LEVEL.test(errorLogs[0])) {
     fail(`\`${opening}\` does not set its own error_log at crit or above`);
+  }
+}
+// The key lookup's location matches what the client can send, DECODED: an id carrying an encoded
+// slash, or a device id with one, must still fall in it and not in the logged /api/mls/.
+{
+  const keys = lines.find((l) => l.startsWith('location ~ ^/api/mls/devices/'));
+  const pattern = keys && new RegExp(keys.slice('location ~ '.length, -' {'.length));
+  for (const path of [
+    '/api/mls/devices/user/device/signature-keys',
+    '/api/mls/devices/us/er/de/vice/signature-keys',
+  ]) {
+    if (!pattern?.test(path)) fail(`${path} would be logged: the key lookup's location misses it`);
   }
 }
 // And a chunk is named for the page that asks for it.
