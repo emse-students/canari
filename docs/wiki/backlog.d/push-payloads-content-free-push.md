@@ -1,6 +1,6 @@
 ## P1 - Push payloads: nothing for Google and Apple, and the production week
 
-target: 1.12.0
+target: 1.12.1
 
 ### P1 - content-free push: the 7-day production measure of `wake` (G6)
 
@@ -46,7 +46,7 @@ Built and in production on `wake`: the switch, the wake send and `GET /api/mls/p
 readings. The mechanism, the switch and its flip and revert are in
 [content-free-push](../protocols/content-free-push.md). What is left is the iOS gate below and the G6
 window above; the steps behind them are WP-W4 (`1.11.1`), WP-W5 and WP-W3c (`1.11.2`) and WP-W7
-(`1.12.0`), each its own entry.
+(`1.12.1`), each its own entry.
 
 #### Readings owed (the code is verified only by COMPILING, and iOS not even that before a release)
 
