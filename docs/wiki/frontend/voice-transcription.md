@@ -146,16 +146,33 @@ VoiceTranscript.svelte (under the note)        lib/transcription/
 
 ## What is left
 
-1. **The kit is hosted by the pipeline (2026-12-19).** `build.yml` runs
-   `bun tools/transcription-assets/build.mjs --out frontend/build/transcription` after the web build:
-   model files fetched from Hugging Face at the pinned commit BY THE RUNNER (three attempts, each
-   failure logged), the WebAssembly copied from `frontend/node_modules`, every file checked against
-   the manifest before it is written (run against the real files on 2026-12-19: all eight match). It
-   rides the `frontend-build` artifact beside `build/client`, and `Dockerfile.frontend` copies it to
-   `/usr/share/nginx/html/transcription/` BEFORE the client copy (that layer is the same every
-   release) and serves `/transcription/` with `access_log off` (who downloads the model is who
-   transcribes). `make local-frontend` stages it too. The native apps are other builds that do not
-   run the step, so they never carry it. Nothing is installed on the host.
+1. **The kit is hosted by the pipeline, and SHIPPED DARK (2026-12-19).** The image build
+   (`build.yml`, the `frontend` image's job, never the `frontend-build` artifact) runs
+   `bun tools/transcription-assets/build.mjs --out frontend/build/transcription`: model files fetched
+   from Hugging Face at the pinned commit BY THE RUNNER, the WebAssembly copied from the lockfile's
+   `onnxruntime-web`, every file checked against the manifest's SHA-256 before it is written. Its
+   cost and why it is accepted:
+   - **Dark on purpose.** The switch is off in the same release that carries the kit, because the flip
+     needs a dev alpha to answer 200 for every file first. The price of that order is 266 MB in each
+     `frontend` image and nothing visible to a user.
+   - **One layer digest from release to release.** Every file and directory of the kit has a fixed
+     mtime (2000-01-01) and mode (`KIT_EPOCH_SECONDS` in `lib.mjs`) and the COPY sits before the client
+     copy, so GHCR and the estates receive and pull the 266 MB layer ONCE per manifest change, not per
+     release. `tools/transcription-assets/kit.test.mjs` builds the tree twice, seconds apart, and
+     asserts an identical fingerprint (mutation: without the normalisation it fails); two Docker builds
+     of such a tree gave the same layer digest. A bumped manifest is a new layer and the old directory
+     is dropped from the image.
+   - **Hugging Face is asked once per manifest change**: `actions/cache` restores the staged directory
+     keyed by the manifest and the tool's own files, and `build.mjs` re-verifies it against the hashes
+     (a cache hit installs nothing). A download is bounded by an IDLE limit (no byte for 60 s), not by
+     a total time, so a slow transfer of any size completes while a stalled one fails and is retried
+     three times, a short or long body counting as a failed attempt too.
+   - **Not in the 7-day `frontend-build` artifact**, so the SSR image and the artifact store never
+     carry it.
+   - nginx serves `/transcription/` (`location ^~`, so the `.mjs` regex cannot win) with
+     `access_log off` (who downloads the model is who transcribes). `make local-frontend` stages it
+     too. The native apps are other builds that do not run the step. Nothing is installed on the host.
+   - On a manifest bump the client purges the older version's files from its cache.
 2. **Flip `VOICE_TRANSCRIPTION_COMPILED`** (one line in `features.ts`) once an alpha is on dev, the
    deployed origin answers 200 for each manifest file and the reading below has passed on a phone
    browser. It is the lead's to flip; it was NOT flipped in the pull request that hosts the kit,

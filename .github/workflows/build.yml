@@ -341,14 +341,6 @@ jobs:
           BUILD_WEB: '1'
         run: bun run build
 
-      # THE ON-DEVICE TRANSCRIPTION KIT rides the artifact beside build/client, never inside it: the
-      # nginx image copies it to /transcription/ (Dockerfile.frontend), and the native apps, which
-      # package a different build, never carry its 266 MB. Every file is checked against the
-      # manifest's SHA-256 before it is written, so a model that differs from the pinned one fails
-      # THIS step.
-      - name: Stage the transcription kit
-        run: bun tools/transcription-assets/build.mjs --out frontend/build/transcription
-
       - name: Upload frontend build artifact
         uses: actions/upload-artifact@v7
         with:
@@ -393,6 +385,41 @@ jobs:
         with:
           name: frontend-build
           path: frontend/build/
+
+      # THE ON-DEVICE TRANSCRIPTION KIT IS STAGED HERE, IN THE IMAGE'S OWN BUILD, NEVER IN THE
+      # `frontend-build` ARTIFACT (266 MB, kept 7 days, downloaded by the SSR image too, for nothing).
+      # It ships DARK on purpose: the action is switched off (`VOICE_TRANSCRIPTION_COMPILED`) until a
+      # dev alpha has served `/transcription/<version>/` with 200s, which needs the files in the image
+      # first (docs/wiki/decisions/2026-12-17/voice-transcription-model.md).
+      #
+      # THE CACHE IS KEYED BY THE MANIFEST: Hugging Face is asked once per manifest change, not once per
+      # release. `build.mjs` re-verifies whatever the cache restored against the manifest's SHA-256, so a
+      # poisoned or truncated entry fails the build instead of shipping. On a hit nothing is installed:
+      # the runtime wasm is already in the restored directory; on a miss it comes from the frontend
+      # lockfile's onnxruntime-web. The tree carries a fixed epoch and mode, so the layer keeps ONE digest
+      # from release to release (`tools/transcription-assets/kit.test.mjs`).
+      - name: Restore the transcription kit
+        if: matrix.name == 'frontend'
+        id: kit-cache
+        uses: actions/cache@v6
+        with:
+          path: frontend/build/transcription
+          key: transcription-kit-${{ hashFiles('frontend/src/lib/transcription/assets.manifest.json', 'tools/transcription-assets/*.mjs') }}
+
+      - name: Setup Bun for the transcription kit
+        if: matrix.name == 'frontend'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: ".bun-version"
+
+      - name: Install the runtime the kit copies from
+        if: matrix.name == 'frontend' && steps.kit-cache.outputs.cache-hit != 'true'
+        working-directory: frontend
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Stage the transcription kit
+        if: matrix.name == 'frontend'
+        run: bun tools/transcription-assets/build.mjs --out frontend/build/transcription
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1

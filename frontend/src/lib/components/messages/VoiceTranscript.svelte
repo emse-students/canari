@@ -14,7 +14,6 @@
     productionTranscriptionDeps,
     voiceTranscriptionAvailable,
   } from '$lib/transcription/voiceTranscriptionDeps';
-  import { ensureTranscriptErasure } from '$lib/transcription/transcriptErasureWiring';
 
   interface Props {
     /** The message the note belongs to: its transcript is kept under it, and goes when it goes. */
@@ -35,8 +34,6 @@
     deps ?? productionTranscriptionDeps(() => src)
   );
   onMount(() => {
-    // A stored transcript lives and dies with its message: the erasure watches every message write.
-    if (!deps) ensureTranscriptErasure();
     void flow.load();
     // A block leaving the screen ends what it started: the worker dies with the signal.
     return () => flow.cancel();

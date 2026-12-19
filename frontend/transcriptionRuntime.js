@@ -12,7 +12,7 @@ export const ORT_WEBGPU_SPECIFIER = 'onnxruntime-web/webgpu';
  *
  * @param {string} fromFile a file of this package, to resolve `onnxruntime-web` from
  */
-export function ortWasmEntry(fromFile) {
+function ortWasmEntry(fromFile) {
   // package.json is not an export of the package: resolve a public subpath, which lives in dist/.
   const cjs = createRequire(fromFile).resolve('onnxruntime-web/wasm');
   return path.join(path.dirname(cjs), 'ort.wasm.min.mjs');

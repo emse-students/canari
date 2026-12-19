@@ -16,3 +16,12 @@ export const loadVoiceTranscript:
   | null = __VOICE_TRANSCRIPTION_COMPILED__
   ? () => import('$lib/components/messages/VoiceTranscript.svelte')
   : null;
+
+/**
+ * The transcript erasure's wiring, loaded at the start of the app, or `null` while the feature is not
+ * compiled in. It is bound at the start and not at the first transcript block, so a note deleted
+ * before any block mounted still takes its stored text with it.
+ */
+export const loadTranscriptErasure:
+  | (() => Promise<typeof import('./transcriptErasureWiring')>)
+  | null = __VOICE_TRANSCRIPTION_COMPILED__ ? () => import('./transcriptErasureWiring') : null;

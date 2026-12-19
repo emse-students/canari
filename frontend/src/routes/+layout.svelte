@@ -137,6 +137,7 @@
   import { m } from '$lib/paraglide/messages';
   import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
   import { Log } from '$lib/utils/Log';
+  import { loadTranscriptErasure } from '$lib/transcription/voiceTranscriptLoader';
   import { TAB_FADE_CLASS, shouldFadeTabEntry } from '$lib/navigation/tabFade';
 
   let { children } = $props();
@@ -277,6 +278,10 @@
     const disposeKeyboardMedia = installKeyboardMediaDispatcher();
     // What became of a save the OS killed the app behind (the picker outlived the process), told once.
     const disposePendingSaveOutcome = watchPendingSaveOutcome();
+    // A stored transcript lives and dies with its message, so the erasure watches every message write
+    // from the START of the app, not from the first transcript block that mounts (null while the
+    // feature is not compiled in: nothing was ever stored, and none of it is in the build).
+    void loadTranscriptErasure?.().then((wiring) => wiring.ensureTranscriptErasure());
     // A page that has just loaded holds no call: an ongoing-call service still up is the orphan of
     // the page before it (a reload mid-call). Once per page load (WP-C-BG-A).
     if (isAndroidTauriRuntime()) {

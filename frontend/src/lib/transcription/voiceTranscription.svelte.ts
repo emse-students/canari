@@ -119,7 +119,7 @@ export class VoiceTranscription {
 
   /** Reads the stored transcript and the kit's presence. Never rejects. */
   async load(): Promise<void> {
-    console.debug('[transcription] load', { message: this.note.messageId.slice(0, 8) });
+    console.debug('[transcription] load');
     try {
       const stored = await this.deps.recall(this.note);
       if (stored !== null) {

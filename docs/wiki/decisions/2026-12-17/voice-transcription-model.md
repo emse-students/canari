@@ -30,3 +30,9 @@ Taken by the worker that measured it, all REVERSIBLE; the numbers are on
 - **Native is not in this first version**: the measurement decided the web ships first, and unrun
   Kotlin and Swift plus a new App Store purpose string do not belong in a release nobody has read on a
   phone. Reversible; it is the next pull request.
+- **The kit ships dark, and what that costs** (review of 2026-12-19): the image carries 266 MB the
+  action does not yet use, because the flip waits for a dev alpha to serve `/transcription/v1/` with
+  200s. It is staged in the image's own build (not the 7-day artifact), cached by manifest hash, with
+  a fixed epoch and mode so the layer digest is the same every release (asserted by
+  `tools/transcription-assets/kit.test.mjs`). Reversible: dropping the COPY and the step removes it.
+  Principle 7 (simple) pays for principle 1 (nothing leaves, no third-party host).

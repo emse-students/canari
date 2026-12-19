@@ -20,6 +20,8 @@ function fakeCache() {
     put: async (key: string, response: Response) => {
       store.set(key, new Uint8Array(await response.arrayBuffer()));
     },
+    keys: async () => [...store.keys()].map((key) => new Request(key)),
+    delete: async (request: Request) => store.delete(request.url),
   } as unknown as Cache;
   return { cache, store };
 }
@@ -69,6 +71,37 @@ describe('downloadKit', () => {
     expect(seen[0]).toBe(0);
     expect(seen[seen.length - 1]).toBe(a.bytes + b.bytes);
     expect((await kitStatus(env)).ready).toBe(true);
+  });
+
+  it('purges the files of an older kit version and keeps the current ones', async () => {
+    const a = await assetOf('m/a.json', 'alpha-content');
+    const { env, store } = setup([a], { 'm/a.json': 'alpha-content' });
+    const old = `${ORIGIN}/transcription/v0/m/old.onnx`;
+    store.set(old, enc('stale'));
+    await downloadKit({}, env);
+    expect(store.has(old)).toBe(false);
+    expect(store.size).toBe(1);
+    await downloadKit({}, env);
+    expect(store.size).toBe(1);
+  });
+
+  it('asks for the kit with no credentials, no cache and no referrer', async () => {
+    const { cache } = fakeCache();
+    const fetchSpy = vi.fn(async () => new Response('', { status: 404 }));
+    vi.stubGlobal('caches', { open: async () => cache });
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      await expect(downloadKit({})).rejects.toBeInstanceOf(TranscriptionKitError);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const init = (fetchSpy.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(init).toMatchObject({
+      credentials: 'omit',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+    });
   });
 
   it('refuses bytes that are not the pinned ones and stores nothing of them', async () => {

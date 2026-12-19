@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  ORT_WEBGPU_SPECIFIER,
-  ortWasmEntry,
-  transcriptionRuntime,
-} from '../../../transcriptionRuntime.js';
+import { ORT_WEBGPU_SPECIFIER, transcriptionRuntime } from '../../../transcriptionRuntime.js';
 import { existsSync } from 'node:fs';
 
 type Resolve = (source: string, importer: string | undefined) => unknown;
@@ -13,7 +9,6 @@ const lib = '/app/node_modules/@huggingface/transformers/dist/transformers.web.j
 describe('the transcription runtime redirect is scoped to the one import that needs it', () => {
   it("sends the speech library's webgpu import to the CPU, external-wasm build", () => {
     const entry = resolve(ORT_WEBGPU_SPECIFIER, lib);
-    expect(entry).toBe(ortWasmEntry(import.meta.url));
     expect(String(entry)).toMatch(/ort\.wasm\.min\.mjs$/);
     expect(existsSync(String(entry))).toBe(true);
   });

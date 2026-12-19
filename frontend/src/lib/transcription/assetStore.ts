@@ -1,4 +1,5 @@
 import { assetOfPath, assetUrl, TRANSCRIPTION_ASSETS, type TranscriptionAsset } from './assets';
+import { sha256Hex as sha256HexOfBytes } from '$lib/vss/hash';
 
 /** The Cache Storage bucket of the kit. The version is in the file URLs, not here: one bucket, one `removeKit`. */
 const TRANSCRIPTION_CACHE_NAME = 'canari-transcription-kit';
@@ -46,13 +47,12 @@ export interface KitEnvironment {
   assets: readonly TranscriptionAsset[];
 }
 
-/** SHA-256 of `bytes`, lowercase hex. */
+/** SHA-256 of `bytes`, lowercase hex, or the typed `unsupported` fault where SubtleCrypto is absent. */
 export async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   if (typeof crypto === 'undefined' || !crypto.subtle) {
     throw new TranscriptionKitError('unsupported', null, 'SubtleCrypto is not available');
   }
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return sha256HexOfBytes(bytes);
 }
 
 function defaultEnvironment(): KitEnvironment {
@@ -63,7 +63,14 @@ function defaultEnvironment(): KitEnvironment {
       }
       return caches.open(TRANSCRIPTION_CACHE_NAME);
     },
-    fetchFile: (url, signal) => fetch(url, { signal, credentials: 'omit', cache: 'no-store' }),
+    fetchFile: (url, signal) =>
+      fetch(url, {
+        signal,
+        credentials: 'omit',
+        cache: 'no-store',
+        // The kit is asked for by the page that holds the user's notes: no URL of it leaves in a Referer.
+        referrerPolicy: 'no-referrer',
+      }),
     digest: sha256Hex,
     freeBytes: async () => {
       const estimate = await navigator.storage?.estimate?.();
@@ -78,6 +85,32 @@ function defaultEnvironment(): KitEnvironment {
 /** The key a kit file is stored under: its absolute URL, so a runtime that asks by URL finds it. */
 function cacheKey(env: KitEnvironment, path: string): string {
   return new URL(assetUrl(path), env.origin).href;
+}
+
+/**
+ * Deletes what the cache holds that the CURRENT manifest does not name: the files of an older kit
+ * version (a manifest bump is a new directory, so the old one is never asked for again and would sit
+ * on the device for good). Best effort per entry: a refused delete is logged, never thrown, the next
+ * download retries it.
+ */
+async function purgeStale(cache: Cache, env: KitEnvironment): Promise<void> {
+  const wanted = new Set(env.assets.map((file) => cacheKey(env, file.path)));
+  let keys: readonly Request[];
+  try {
+    keys = await cache.keys();
+  } catch (err) {
+    console.warn('[transcription] could not list the kit cache to purge old versions', err);
+    return;
+  }
+  for (const request of keys) {
+    if (wanted.has(request.url)) continue;
+    try {
+      const removed = await cache.delete(request);
+      console.debug('[transcription] purged a file of an older kit', { removed });
+    } catch (err) {
+      console.warn('[transcription] could not purge a file of an older kit', err);
+    }
+  }
 }
 
 /** What is stored and what is not. Reads only the cache: no request, no byte counted. */
@@ -186,6 +219,7 @@ export async function downloadKit(
     onProgress?.({ loadedBytes: totalBytes, totalBytes: totalBytes });
     return;
   }
+  await purgeStale(cache, env);
   const free = await env.freeBytes();
   if (free !== null && free < status.missingBytes) {
     console.warn('[transcription] not enough room for the kit', {

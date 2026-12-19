@@ -12,7 +12,7 @@ q8, about 12 % of words wrong, 266 MB the first time) is the one that ships.
 **Built, 2026-12-17 to 2026-12-19** ([voice-transcription](../frontend/voice-transcription.md)): the
 web path (consent naming the bytes, hash-checked kit from our own origin, worker, local text that
 dies with its message), and the kit hosted by the image (`build.yml` stages it, `Dockerfile.frontend`
-serves `/transcription/` unlogged). It is behind `VOICE_TRANSCRIPTION_COMPILED = false`.
+serves `/transcription/` unlogged). The kit ships DARK (266 MB in the image, one layer digest per manifest, cached) behind `VOICE_TRANSCRIPTION_COMPILED = false`.
 
 **What is left**
 
