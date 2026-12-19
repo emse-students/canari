@@ -341,6 +341,14 @@ jobs:
           BUILD_WEB: '1'
         run: bun run build
 
+      # THE ON-DEVICE TRANSCRIPTION KIT rides the artifact beside build/client, never inside it: the
+      # nginx image copies it to /transcription/ (Dockerfile.frontend), and the native apps, which
+      # package a different build, never carry its 266 MB. Every file is checked against the
+      # manifest's SHA-256 before it is written, so a model that differs from the pinned one fails
+      # THIS step.
+      - name: Stage the transcription kit
+        run: bun tools/transcription-assets/build.mjs --out frontend/build/transcription
+
       - name: Upload frontend build artifact
         uses: actions/upload-artifact@v7
         with:

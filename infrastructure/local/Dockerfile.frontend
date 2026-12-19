@@ -30,6 +30,12 @@ FROM nginx:stable-alpine@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f666
 # says so itself, in an "upgrade is likely a no-op" warning (docs/wiki/cicd.md, container images are scanned).
 RUN apk upgrade --no-cache libxml2 libcrypto3 libssl3 busybox ssl_client && apk info -e 'libxml2>=2.13.9-r5' 'libssl3>=3.5.10-r0' 'busybox>=1.37.0-r35' 'ssl_client>=1.37.0-r35'
 
+# The transcription kit FIRST: its layer is the same from one release to the next (a versioned directory),
+# so a deploy does not pay its 266 MB again.
+COPY frontend/build/transcription /usr/share/nginx/html/transcription
+# The transcription kit FIRST: its layer is the same from one release to the next (a versioned
+# directory), so a deploy does not pay its 266 MB again.
+COPY frontend/build/transcription /usr/share/nginx/html/transcription
 COPY frontend/build/client /usr/share/nginx/html
 COPY frontend/build/prerendered /usr/share/nginx/html
 
@@ -560,6 +566,34 @@ server {\n\
     # NO ACCESS LINE: the name of a chunk says which page asked for it, so a line here would tell who\n\
     # opened a page that has none of its own (/vss below).\n\
     location /_app/immutable/ {\n\
+    access_log off;\n\
+    try_files $uri =404;\n\
+    add_header Cache-Control "public, max-age=31536000, immutable";\n\
+    include /etc/nginx/snippets/csp.conf;\n\
+    add_header X-Content-Type-Options "nosniff" always;\n\
+    add_header X-Frame-Options "DENY" always;\n\
+    }\n\
+    \n\
+    # THE ON-DEVICE TRANSCRIPTION KIT (frontend/src/lib/transcription, tools/transcription-assets): a\n\
+    # model and a runtime the app downloads once, after the user's consent, ONLY from this origin.\n\
+    # NO ACCESS LINE: who downloads it is who transcribes voice notes, and no log may say so (charter\n\
+    # principle 1). Versioned directories, so \`immutable\` is true; the client checks every file's\n\
+    # SHA-256 against its manifest, so a wrong byte here is refused there.\n\
+    location /transcription/ {\n\
+    access_log off;\n\
+    try_files $uri =404;\n\
+    add_header Cache-Control "public, max-age=31536000, immutable";\n\
+    include /etc/nginx/snippets/csp.conf;\n\
+    add_header X-Content-Type-Options "nosniff" always;\n\
+    add_header X-Frame-Options "DENY" always;\n\
+    }\n\
+    \n\
+    # THE ON-DEVICE TRANSCRIPTION KIT (frontend/src/lib/transcription, tools/transcription-assets): a\n\
+    # model and a runtime the app downloads once, after the user's consent, ONLY from this origin.\n\
+    # NO ACCESS LINE: who downloads it is who transcribes voice notes, and no log may say so (charter\n\
+    # principle 1). Versioned directories, so immutable is true; the client checks every file's\n\
+    # SHA-256 against its manifest, so a wrong byte served here is refused there.\n\
+    location /transcription/ {\n\
     access_log off;\n\
     try_files $uri =404;\n\
     add_header Cache-Control "public, max-age=31536000, immutable";\n\

@@ -38,9 +38,18 @@ async function bytesOf(entry) {
     if (mirror) return new Uint8Array(await readFile(join(mirror, source.repo, source.file)));
     const url = huggingFaceUrl(source);
     console.log('fetch', url);
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`${entry.path}: HTTP ${response.status} from ${url}`);
-    return new Uint8Array(await response.arrayBuffer());
+    // A build-time download from a third party: three attempts, each failure logged, then the build fails.
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return new Uint8Array(await response.arrayBuffer());
+      } catch (err) {
+        console.error(`${entry.path}: attempt ${attempt} of 3 failed: ${err.message}`);
+        if (attempt >= 3) throw new Error(`${entry.path}: ${err.message} from ${url}`);
+        await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
+      }
+    }
   }
   if (source.kind === 'npm-package') {
     return new Uint8Array(

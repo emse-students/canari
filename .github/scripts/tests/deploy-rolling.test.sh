@@ -252,7 +252,8 @@ auth_held() {
 # ── 0. The real configurations accept the lists ──────────────────────────────
 printf 'deploy-rolling: the real frontend image and edge configuration, with rendered lists\n'
 CTX="$TMP/frontend-ctx"
-mkdir -p "$CTX/frontend/build/client" "$CTX/frontend/build/prerendered"
+mkdir -p "$CTX/frontend/build/client" "$CTX/frontend/build/prerendered" "$CTX/frontend/build/transcription"
+: >"$CTX/frontend/build/transcription/.keep"
 : >"$CTX/frontend/build/client/.keep"
 : >"$CTX/frontend/build/prerendered/.keep"
 if docker build -q -t rolltest/frontend-real -f "$REPO/infrastructure/local/Dockerfile.frontend" "$CTX" >/dev/null; then

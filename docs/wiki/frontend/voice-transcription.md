@@ -8,7 +8,7 @@ Google. The owner's decision, and the split by platform:
 
 | Platform | Engine | State |
 | --- | --- | --- |
-| Web (browser, PWA) | a small Whisper model, downloaded once after the user's consent, run in a worker | **built, behind `VOICE_TRANSCRIPTION_COMPILED = false`**; what is left is in [what is left](#what-is-left) |
+| Web (browser, PWA) | a small Whisper model, downloaded once after the user's consent, run in a worker | **built and hosted by the pipeline, behind `VOICE_TRANSCRIPTION_COMPILED = false`** until a phone reading; what is left is in [what is left](#what-is-left) |
 | Android | the system's offline recogniser, fed the note as a file | [designed](#native-the-design-nothing-built-nothing-run) |
 | iOS | `SFSpeechRecognizer` with `requiresOnDeviceRecognition`, fed the note as a file | [designed](#native-the-design-nothing-built-nothing-run) |
 
@@ -81,11 +81,14 @@ arithmetic and not from a timer.
 
 ## Decision
 
-**Ship the web version with `whisper-base`, quantised (q8), on one WebAssembly thread**, labelled in the
-UI as an automatic transcription that may contain mistakes. Reasons: it is the largest model inside
-the owner's size band, it is the first that is readable, and a quality tier above it is a manifest
-swap (below), not a rewrite. **`small` is the owner's call**: 249 MB and 35 s a note against a
-12 % error rate - recorded as the question in [what is left](#what-is-left), not decided here.
+**Ship the web version with `whisper-small`, quantised (q8), on one WebAssembly thread** (owner,
+2026-12-19, relayed by the lead: "the accurate model"), labelled in the UI as an automatic transcription that may
+contain mistakes. Reasons: it is the first that reads as a transcript and not as a gist (12 % of words
+wrong against 28 % for base), and the owner chose accuracy over size. The price is stated, not hidden:
+**266 MB** to download once (the consent names it), about 35 s a note on a desktop CPU and two to
+four times that on a phone (owed), and a memory floor: a browser that reports under 4 GiB
+(`navigator.deviceMemory`) is told so instead of being let to crash (`voiceTranscriptionDeps.ts`).
+The first plan, `base` (77 MB, 10 s), stays a manifest swap away (below).
 Language: the model is told the interface language (`fr` or `en`), the language the measurements used;
 a note in another language is wrong in that language's sound, and a picker is a later question.
 
@@ -105,7 +108,7 @@ VoiceTranscript.svelte (under the note)        lib/transcription/
 
 - **Where the files come from: this origin, never a third party** (principle 1: a host that learns
   who transcribes learns who sends voice notes). The kit is `assets.manifest.json`: 7 model files and
-  the runtime's WebAssembly, **93.9 MB** in all (77.4 MB of it the model), each pinned by size and
+  the runtime's WebAssembly, **266.1 MB** in all (251.9 MB of it the model), each pinned by size and
   SHA-256, served at `/transcription/<version>/`. The page's CSP (`connect-src 'self'`) enforces it.
   The consent names the bytes still to fetch, computed from the manifest. nginx compresses the
   WebAssembly, so the wire is smaller than the figure named: the figure is an upper bound.
@@ -113,9 +116,12 @@ VoiceTranscript.svelte (under the note)        lib/transcription/
   (`downloadKit`); presence in the cache is therefore the proof, and a drop mid-way keeps the verified
   files. A wrong byte is `integrity`, never stored, never retried from another host.
 - **The runtime is not in the bundle**: the library is a lazy chunk of the worker (527 kB); its
-  WebAssembly is a kit file handed over as bytes. `vite.config.js` points `onnxruntime-web/webgpu` at
-  `onnxruntime-web/wasm` in its external-wasm form, otherwise Vite emits a 27 MB `.wasm` into every
-  build, native apps included. A full `vite build` was run: no `ort` wasm in `build/`.
+  WebAssembly is a kit file handed over as bytes. The worker pass's `transcriptionRuntime()` plugin (`frontend/transcriptionRuntime.js`) points the ONE
+  import of `onnxruntime-web/webgpu` made by `@huggingface/transformers` at the external-wasm CPU
+  build, otherwise Vite emits a 27 MB `.wasm` into every build, native apps included. It is scoped to
+  that importer (no global alias or resolve condition: `transcriptionRuntime.test.ts`), and
+  `scripts/check-transcription-chunks.mjs`, the last step of `bun run build`, fails a build whose
+  output disagrees with the switch (worker chunk present while off, or any ort wasm at all).
 - **Under the production CSP** (`script-src 'self' 'wasm-unsafe-eval'`, `connect-src 'self' blob:`,
   `worker-src 'self' blob:`): a production build of the worker and the store, served with that CSP,
   downloaded the kit, verified it, stored it and transcribed a clip with **no request to any host
@@ -130,31 +136,44 @@ VoiceTranscript.svelte (under the note)        lib/transcription/
   `kit-missing` (cleared since: Retry downloads again).
 - **The text** is shown under the note with a disclaimer, hideable, and kept on this device in one
   sealed slot of the local copies (`copy:voice-transcripts`, newest 200) - the lifetime of the other
-  local copies: a sign-out or a change of account empties it. A "remove the model" action frees the 94 MB.
+  local copies: a sign-out or a change of account empties it. A "remove the model" action frees the 266 MB.
+- **A transcript is part of its message and does not outlive it**: it is keyed by conversation and
+  message, and `transcriptErasure.ts` asks the message store after every write whether the note is
+  still there (deleted for everyone, a tombstone, a retention sweep, a conversation left or erased);
+  a read that fails erases its candidates.
 - **Not offered** on the native shells (the system recogniser is their path) and where there is no
   worker, WebAssembly or Cache Storage (`voiceTranscriptionAvailable`).
 
 ## What is left
 
-1. **Host the kit (the owner's / the lead's call: it touches the image build and the CI).**
-   `bun tools/transcription-assets/build.mjs --out <dir>` writes `<dir>/v1/` from the manifest (model
-   files fetched from Hugging Face at the pinned commit by the CI runner, the WebAssembly copied from
-   `frontend/node_modules`; every file checked against the manifest before it is written). It then has
-   to be copied into the nginx image at `/usr/share/nginx/html/transcription/v1/` by a step next to
-   `COPY frontend/build/client` in `infrastructure/local/Dockerfile.frontend`, **and kept out of the
-   native bundles** (it must not be under `frontend/build`, which the Tauri apps package). Nothing
-   is installed on the host: it is files in the image. Until then the switch stays off.
-2. **Flip `VOICE_TRANSCRIPTION_COMPILED`** once the deployed origin answers 200 for each manifest file
-   and a reading on the web build (below) has passed.
-3. **Owner's call: base (77 MB, about 30 % wrong, 10 s) or small (249 MB, about 12 % wrong, 35 s).**
-   Swapping is: change the repository and revision in `assets.manifest.json`, rebuild the hashes,
-   bump `version` (a new directory, the old cache entries are simply never asked for again).
-4. **Native**: [below](#native-the-design-nothing-built-nothing-run).
+1. **The kit is hosted by the pipeline (2026-12-19).** `build.yml` runs
+   `bun tools/transcription-assets/build.mjs --out frontend/build/transcription` after the web build:
+   model files fetched from Hugging Face at the pinned commit BY THE RUNNER (three attempts, each
+   failure logged), the WebAssembly copied from `frontend/node_modules`, every file checked against
+   the manifest before it is written (run against the real files on 2026-12-19: all eight match). It
+   rides the `frontend-build` artifact beside `build/client`, and `Dockerfile.frontend` copies it to
+   `/usr/share/nginx/html/transcription/` BEFORE the client copy (that layer is the same every
+   release) and serves `/transcription/` with `access_log off` (who downloads the model is who
+   transcribes). `make local-frontend` stages it too. The native apps are other builds that do not
+   run the step, so they never carry it. Nothing is installed on the host.
+2. **Flip `VOICE_TRANSCRIPTION_COMPILED`** (one line in `features.ts`) once an alpha is on dev, the
+   deployed origin answers 200 for each manifest file and the reading below has passed on a phone
+   browser. It is the lead's to flip; it was NOT flipped in the pull request that hosts the kit,
+   because nothing has run on a phone.
+3. **The model is `small`** (owner, 2026-12-19). Back to `base` is: repository and revision in
+   `assets.manifest.json`, new hashes, bump `version` (a new directory; old cache entries are never
+   asked for again).
+4. **Native: the next pull request, not the first version.** The first version is the web one, as
+   the measurement decided; the plugin is [below](#native-the-design-nothing-built-nothing-run), and
+   a mobile build would carry Kotlin and Swift nobody has run, plus a new App Store purpose string.
+   Until it exists the action is absent in the apps, on purpose.
 5. **Readings owed** (none taken: nothing was run on a phone):
-   - web on a PHONE browser (Chrome Android, Safari iOS): download over mobile data, time of a short
-     and a long note, memory, a spontaneous note's accuracy;
-   - cancel during the download and during the run; offline after the download;
-   - Safari: a webm voice note is refused as `decode`, an m4a is transcribed.
+   - web on a PHONE browser (Chrome Android, Safari iOS): the 266 MB download over mobile data and
+     over Wi-Fi, time of a short and a long note, memory (does the tab survive), a spontaneous
+     note's accuracy;
+   - cancel during the download and during the run; offline after the download; "remove the model";
+   - Safari: a webm voice note is refused as `decode`, an m4a is transcribed;
+   - delete a note for everyone and read that its transcript is gone.
 
 ## Native: the design (nothing built, nothing run)
 
@@ -199,7 +218,7 @@ silent fallback to the network recogniser.
 - The temp file is a 16 kHz mono WAV (or CAF) of the decoded note, deleted after the answer.
 
 **Why not Whisper in the native shells too**: it would be one engine and one set of numbers, but a
-94 MB model in a phone's web view, on a CPU with no threads, against a recogniser the phone already
+266 MB model in a phone's web view, on a CPU with no threads, against a recogniser the phone already
 has and keeps current. The owner chose the system recogniser (2026-12-16).
 
 **To build it**: a Tauri plugin next to `tauri-plugin-gallery`, the two native files above, the
@@ -211,5 +230,5 @@ real answer, and the bench phones decide which is which), and the iPhone 12.
 
 [principes](../../principes.md) 1 (nothing leaves, the text included), 3 (no attention hook: an action
 the user chooses, never an automatic transcription of every note), 7 (simple: one worker per run, no
-background service). The reversible choices (base over small, language from the interface, switch
+background service). The reversible choices (small over base, language from the interface, switch
 off) are in the [decision page](../decisions/2026-12-17/voice-transcription-model.md).

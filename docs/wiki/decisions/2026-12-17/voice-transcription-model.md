@@ -18,3 +18,15 @@ Taken by the worker that measured it, all REVERSIBLE; the numbers are on
 6. **WebGPU is not shipped**: the shipped model is quantised and the GPU runtime runs quantised
    operators on the CPU anyway (measured). One runtime, the CPU one, also keeps the kit at 94 MB.
 7. **Not offered on the native shells until the system-recogniser plugin exists.**
+
+## 2026-12-19: the accurate model, the kit hosted, native left for its own pull request
+
+- **`whisper-small` q8 replaces base** (owner: "the accurate model"; 12 % of words wrong against 28 %,
+  266 MB against 94 MB, charter principle 1 untouched). Items 1 and 4 above are amended accordingly.
+  A browser reporting under 4 GiB of memory is told so rather than crashed. Reversible: a manifest swap.
+- **The pipeline hosts the kit** (`build.yml`, `Dockerfile.frontend`, `/transcription/` with
+  `access_log off`: who downloads the model is who transcribes, principle 1). The switch stays `false`
+  until a phone reading passes: the lead flips it.
+- **Native is not in this first version**: the measurement decided the web ships first, and unrun
+  Kotlin and Swift plus a new App Store purpose string do not belong in a release nobody has read on a
+  phone. Reversible; it is the next pull request.
