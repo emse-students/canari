@@ -179,7 +179,12 @@ describe('PostsService.listPostsAsMember', () => {
       {} as PostMediaRetentionService
     );
     const priv = service as unknown as Record<string, jest.Mock>;
-    priv.listPostRows = jest.fn(() => Promise.resolve([{ id: 'p1' }, { id: 'p2' }]));
+    priv.listPostRows = jest.fn(() =>
+      Promise.resolve([
+        { id: 'p1', anonymous: false },
+        { id: 'p2', anonymous: false },
+      ])
+    );
     priv.decorateListRows = jest.fn((rows: unknown) => Promise.resolve(rows));
     priv.withReplayRowFacts = jest.fn((rows: unknown) => Promise.resolve(rows));
     priv.withAuthorFollowFacts = jest.fn((rows: unknown) => Promise.resolve(rows));
@@ -217,8 +222,8 @@ describe('PostsService.listPostsAsMember', () => {
       offset: 0,
     });
     expect(page).toEqual([
-      { id: 'p1', viewAsReasons: ['shared_space'] },
-      { id: 'p2', viewAsReasons: [] },
+      { id: 'p1', anonymous: false, viewAsReasons: ['shared_space'] },
+      { id: 'p2', anonymous: false, viewAsReasons: [] },
     ]);
   });
 
