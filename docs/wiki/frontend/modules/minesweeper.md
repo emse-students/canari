@@ -1343,3 +1343,7 @@ older rows. A replay costs about 380 ms, hence stored rather than computed at re
 the totals and their coverage, the drain tick, the global lock, the terminal mark, an old row without facts, no loss NUMBER for another member, ban and unban, no win, a removed score, an unreadable replay),
 `minesweeper.achievements.spec.ts` (another member sees the achievements of defeats; "any%" judged against its award date and still revoked; `flagsPlaced`); client `MinesweeperPlayerFigures.svelte.test.ts`, `MinesweeperStats.svelte.test.ts`,
 `routes/games/player/[id]/page.svelte.test.ts`, `routes/games/page.svelte.test.ts` (the row link).
+
+## Double flag guard (2026-12-19)
+
+`doubleFlag.ts`: `flag()` in the modal ignores a second flag toggle of the same cell within 250 ms (a double click would put the flag on and straight off). The ignored toggle is never pushed to the move list.

@@ -79,6 +79,7 @@
     haptic,
   } from '$lib/minesweeper/haptics';
   import { LongPress } from '$lib/minesweeper/longPress';
+  import { isDoubleFlag, type LastFlag } from '$lib/minesweeper/doubleFlag';
   import type { Insets } from '$lib/minesweeper/view';
   import { VIEW_TRANSITION_BASE_MS, MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
   import {
@@ -834,10 +835,16 @@
     handlePostMove();
   }
 
+  /** The last flag toggle, so a double click does not put the flag on and straight off. */
+  let lastFlag: LastFlag | null = null;
+
   function flag(x: number, y: number) {
     if (board.status !== 'playing') return;
     const cell = board.cells[y * board.width + x];
     if (cell.state === 'revealed') return;
+    const now = performance.now();
+    if (isDoubleFlag(lastFlag, y * board.width + x, now)) return;
+    lastFlag = { cell: y * board.width + x, at: now };
     const t = moveTime();
     if (rankedMode && challengeId) watchMove(cheatWatch, t, x, y);
     moves.push({ type: 'flag', x, y, t });
