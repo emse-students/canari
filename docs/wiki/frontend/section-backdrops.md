@@ -33,7 +33,7 @@ lists the bare ones (login, auth, legal, camera, `/f`, `/q`, `/vss`, `/dev`, the
 | `/games`, `/canaquiz`, `/settings`, `/shop`, `/account` | their own | translucent |
 | `/notifications`, `/dashboard`, `/profile`, `/search`, `/help`, `/directory`, `/documents`, `/lists` | neutral | translucent |
 | `/forms`, `/bookings`, `/admin` | neutral | opaque |
-| any path with a `new`, `edit`, `create`, `launch` or `manage` segment | its tint | opaque |
+| `/profile/me/...` (own editors), and any path with a `new`, `edit`, `create`, `launch`, `manage`, `export` or `members` segment | its tint | opaque |
 | `/login`, `/auth`, `/legal`, `/camera`, `/f`, `/q`, `/vss`, `/dev`, `/app-shell`, `/`, `.well-known` | none | - |
 
 The neutral patterns are a bell, a person, a magnifier, a compass and a book.

@@ -17,7 +17,7 @@ const WEARS: readonly (readonly [string, BackdropSection, boolean])[] = [
   ['/lives/abc', 'feed', true],
   ['/live-reports', 'feed', false],
   ['/calendar', 'agenda', true],
-  ['/calendar/export', 'agenda', true],
+  ['/calendar/export', 'agenda', false],
   ['/events', 'agenda', true],
   ['/timetable', 'agenda', true],
   ['/chat', 'chat', false],
@@ -26,7 +26,11 @@ const WEARS: readonly (readonly [string, BackdropSection, boolean])[] = [
   ['/c/join/tok', 'communities', false],
   ['/associations', 'communities', true],
   ['/associations/bde', 'communities', true],
-  ['/associations/bde/members', 'communities', true],
+  ['/associations/bde/posts', 'communities', true],
+  ['/associations/bde/calendar', 'communities', true],
+  ['/associations/bde/members', 'communities', false],
+  ['/lists/slug/members', 'neutral', false],
+  ['/lists/slug', 'neutral', true],
   ['/associations/new', 'communities', false],
   ['/associations/bde/edit/general', 'communities', false],
   ['/institutions', 'communities', true],
@@ -49,7 +53,8 @@ const WEARS: readonly (readonly [string, BackdropSection, boolean])[] = [
   ['/notifications/requests', 'neutral', true],
   ['/dashboard', 'neutral', true],
   ['/profile', 'neutral', true],
-  ['/profile/me/photo', 'neutral', true],
+  ['/profile/me/bio', 'neutral', false],
+  ['/profile/me/birthday', 'neutral', false],
   ['/profile/u1/posts', 'neutral', true],
   ['/search', 'neutral', true],
   ['/help/lydia-pro', 'neutral', true],
@@ -96,6 +101,14 @@ describe('the backdrop a page wears', () => {
     for (const path of ['/shopping', '/chatter', '/postscript', '/cart', '/games2', '/formsx']) {
       expect(backdropOf(path)).toBeNull();
     }
+  });
+
+  it('treats a dynamic id as a read page, and a bare work word as opaque (fails safe)', () => {
+    // Ids are UUIDs, numbers or slugs: never one of the work words, so a real page is never opaque by accident.
+    expect(backdropOf('/associations/3f2a9c1e-7b64-4d0a-9f1c-2a5e8d7b6c40')?.reading).toBe(true);
+    expect(backdropOf('/posts/42')?.reading).toBe(true);
+    // A slug that WAS a work word would only make its page opaque, never unreadable.
+    expect(backdropOf('/associations/edit')).toEqual({ section: 'communities', reading: false });
   });
 
   it('reaches every tint from some route', () => {

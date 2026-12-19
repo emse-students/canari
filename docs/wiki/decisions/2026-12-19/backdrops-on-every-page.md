@@ -17,8 +17,10 @@ The mechanism is in [section-backdrops](../../frontend/section-backdrops.md).
    reading prefix (one rule on the path segment, no per-page exception).
 
 Taken as the recommended and reversible option: forms and bookings take the neutral tint (their owning section is not obvious: both serve every association), the
-profile's own edit sections stay translucent (the owner listed the profile among the pages one reads), and a route directory in neither list fails
+a route directory in neither list fails
 `backdropSection.test.ts`, so a new page is a decision rather than a page left bare by accident.
 
 **Fix (1.11.2-alpha.4 reading, Mi 9T).** An Agenda pin sat behind the page heading "Agenda des associations": the header-band rule only covered the desktop slots, while
 the three phone slots were at 4, 11 and 17 % of the screen. The phone slots now start at 25 % (`PHONE_MIN_Y`), tested for every section like the desktop band.
+
+**Review round 1.** The split inside "profile": the owner listed the profile among the pages one reads, but `/profile/me/<section>` (bio, birthday, associations) are editors, so they are opaque; another member's profile and one's own profile page stay translucent. `/calendar/export` is an options screen: opaque. The association and list sections were inspected: `posts`, `calendar` and `shop` are read (the calendar's event form is a modal, already opaque); `members` shows permission toggles to a manager, so it is opaque (the `members` and `export` segments join the create/edit words, one rule). The rule assumes a dynamic segment is a UUID, a number or a slug, never a bare `new` or `edit`; a match fails safe (opaque).

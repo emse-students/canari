@@ -63,6 +63,9 @@ const BACKDROP_ROUTES: readonly (readonly [
   ['/account', 'shop', true],
   ['/notifications', 'neutral', true],
   ['/dashboard', 'neutral', true],
+  // One's OWN profile editors (`/profile/me/<section>`: bio, birthday, associations) fill fields in; another member's profile and
+  // the own profile page itself are read. Must stay before `/profile`.
+  ['/profile/me', 'neutral', false],
   ['/profile', 'neutral', true],
   ['/search', 'neutral', true],
   ['/help', 'neutral', true],
@@ -95,10 +98,23 @@ export const PLAIN_PREFIXES: readonly string[] = [
 ];
 
 /**
- * A path segment that marks a page one FILLS IN or administers (create, edit, launch, manage): opaque even under a prefix whose
- * pages are read. One rule for every prefix, so no page carries its own exception.
+ * A path segment that marks a page one FILLS IN or administers (create, edit, launch, manage, the calendar's export options, an
+ * association's roster with its permission toggles): opaque even under a prefix whose pages are read. One rule for every prefix, so
+ * no page carries its own exception.
+ *
+ * ASSUMPTION: a dynamic segment (an id, a slug) is a UUID, a number or a slug, never a bare `new`, `edit`... A slug that was exactly
+ * one of these words would make its page opaque, which FAILS SAFE (an opaque card is always legible); `backdropSection.test.ts`
+ * pins both halves.
  */
-const WORK_SEGMENTS: ReadonlySet<string> = new Set(['new', 'edit', 'create', 'launch', 'manage']);
+const WORK_SEGMENTS: ReadonlySet<string> = new Set([
+  'new',
+  'edit',
+  'create',
+  'launch',
+  'manage',
+  'export',
+  'members',
+]);
 
 function underPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
