@@ -405,7 +405,7 @@ describe('a chord is judged like the digs it makes (owner, 2026-12-10)', () => {
     expect(chordEffect(board, 0)).toEqual({ kind: 'opens', opens: [1, 3] });
     expect(chordEffect(board, 1)).toBeNull();
     // A 1 whose only hidden neighbour is its mine: the chord flags it.
-    expect(chordEffect(boardFromLayout(['1#', '11']), 0)).toEqual({ kind: 'flags' });
+    expect(chordEffect(boardFromLayout(['1#', '11']), 0)).toEqual({ kind: 'flags', placed: 1 });
     // A blank, or a number that can neither open nor flag, does nothing.
     expect(chordEffect(boardFromLayout(['0.', '..']), 0)).toEqual({ kind: 'none' });
     expect(chordEffect(boardFromLayout(['1#', '..']), 0)).toEqual({ kind: 'none' });

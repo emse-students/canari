@@ -10,9 +10,12 @@ import { DECLARE_EVENTS, SECRET_ACHIEVEMENT_IDS } from './minesweeper.achievemen
 
 describe('MinesweeperController declare', () => {
   const declareAchievement = jest.fn();
-  const controller = new MinesweeperController({
-    declareAchievement,
-  } as unknown as MinesweeperService);
+  const controller = new MinesweeperController(
+    {
+      declareAchievement,
+    } as unknown as MinesweeperService,
+    {} as never
+  );
 
   beforeEach(() => declareAchievement.mockReset());
 
@@ -58,7 +61,10 @@ describe('the declare event', () => {
 
 describe('MinesweeperController submit', () => {
   const submit = jest.fn().mockResolvedValue({ ok: true });
-  const controller = new MinesweeperController({ submit } as unknown as MinesweeperService);
+  const controller = new MinesweeperController(
+    { submit } as unknown as MinesweeperService,
+    {} as never
+  );
 
   beforeEach(() => submit.mockClear());
 
