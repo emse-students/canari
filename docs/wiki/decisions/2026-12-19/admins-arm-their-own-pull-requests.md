@@ -77,20 +77,30 @@ job that uses `create-github-app-token` does not. Triggers: the `pull_request_ta
 on `main`, a `release` event on its tag, a `workflow_dispatch` on the branch chosen (so only from `main` or a
 release branch). A job with an environment records a deployment per run; that is the accepted cost of the policy
 being enforced by GitHub itself. The existing ruleset (22152902) covers the default branch only, and tag
-protection is not configured, hence steps 1 and 2.
+protection is not configured, hence the two rulesets.
 
-Owner steps (repository settings, done by hand, in this order):
+**The two rulesets are asserted, not only described**: the scheduled `arming-bypass` job runs
+`.github/scripts/release-ref-rulesets.sh` with the App token. It fails with an `::error::` naming what is missing when
+no active ruleset covers `refs/heads/release/v*` (branch) or `refs/tags/v*` (tag) with creation, update and
+deletion all restricted, or when a ruleset lists a bypass actor beyond the admin role and the App. **It fails whenever they are
+missing, which is the reminder.** If the token cannot see `bypass_actors`, that half is
+reported as not checked with a warning and the rule half still decides.
 
-1. A BRANCH ruleset on `release/v*`: restrict creation, update and deletion; bypass actors are the admin role
-   and the canari-auto-merge App.
-2. A TAG ruleset on `v*`: restrict creation, update and deletion; same bypass actors.
-3. Create the `automerge-app` environment BEFORE any run that declares it (GitHub creates it unrestricted on first use).
-4. Set its deployment policy to "Selected branches and tags": branch `main`, branch `release/v*`, tag `v*`.
-5. Add the two secrets to the environment (same values).
-6. Merge this pull request.
-7. THEN delete the two repository-level copies. Before the merge, main's workflows read only the repository
-   secrets: deleting them first breaks arming and releases.
-8. Verify: a `workflow_dispatch` from a feature branch is refused at the environment; a write-role account cannot
+**Done 2026-12-19, by the lead on the owner's word**: ruleset 29979682 ("release refs", branch, `refs/heads/release/v*`)
+and ruleset 29979683 ("release tags", tag, `refs/tags/v*`), each restricting creation, update and deletion, with the admin
+role and the arming App as the only bypass actors; and the `automerge-app` environment, with custom deployment policies
+branch `main`, branch `release/v*`, tag `v*`. The morning `arming-bypass` check asserts all of it. The environment half
+needs the App's "Environments: read" permission: without it the check logs a warning naming that permission and skips
+that half (the job does not request the permission itself, since a mint asking for one the App lacks would fail the job).
+The App id used for the bypass comparison is a default in the script (an installation token cannot call `GET /app`).
+
+Owner steps still to do, in this order:
+
+a. Add `AUTOMERGE_APP_CLIENT_ID` and `AUTOMERGE_APP_PRIVATE_KEY` to the `automerge-app` environment. The PEM is not
+   held anywhere readable: generate a new private key in the App's settings, or paste the existing one.
+b. Merge this pull request. Before the merge, main's workflows read only the repository secrets.
+c. THEN delete the two repository-level copies of the secrets: deleting them first breaks arming and releases.
+d. Verify: a `workflow_dispatch` from a feature branch is refused at the environment; a write-role account cannot
    push `release/probe` or a tag `vprobe`.
 
 **The same flaw in the contributor path, fixed in the same way**: the rule "an approver who pushed to the branch

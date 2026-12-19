@@ -398,6 +398,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/app-token-environment.test.mjs
 	@bash .github/scripts/tests/github-alerts-report.test.sh
 	@bash .github/scripts/tests/sibling-arming-bypass.test.sh
+	@bash .github/scripts/tests/release-ref-rulesets.test.sh
 	@bash .github/scripts/tests/bump-version.test.sh
 	@bash .github/scripts/tests/bump-staging.test.sh
 	@bash .github/scripts/tests/release-preflight.test.sh

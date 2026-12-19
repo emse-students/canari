@@ -652,6 +652,14 @@ jobs:
           SIBLINGS: 'emse-students/Sky emse-students/MiGallery emse-students/refonte-portail-etu'
         run: bash .github/scripts/sibling-arming-bypass.sh
 
+      # The two rulesets the `automerge-app` environment's policy rests on (release/v* branches and v*
+      # tags creatable only by admins and the App) are settings with no commit: asserted here, every morning.
+      - name: Assert the release refs are creatable only by admins and the App
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+        run: bash .github/scripts/release-ref-rulesets.sh
+
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # THE ACTIONS CACHE QUOTA IS 10 GB, AND BUILDKIT NEVER EVICTS
   #

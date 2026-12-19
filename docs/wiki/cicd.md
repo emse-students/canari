@@ -4128,7 +4128,7 @@ the `approval` step records, per head, a `Branch lineage` CHECK RUN made with th
 whose marker, made by the App, says `m=1`; otherwise the PR is disarmed and takes the contributor path.
 The same markers feed the "an approver who pushed does not count" rule. More than 250 commits, or a role or a
 status that cannot be read, fail closed (`::error::`). The step judges this once and hands `exempt`,
-`lineage_lost` and its head to the arming step. The App key lives only in the `automerge-app` environment (main, `release/v*`, tags `v*`, which only admins and the App may create: two rulesets); every job that mints the token declares it, asserted by `app-token-environment.test.mjs`. Reasoning and limits:
+`lineage_lost` and its head to the arming step. The App key lives only in the `automerge-app` environment (main, `release/v*`, tags `v*`, which only admins and the App may create: two rulesets); every job that mints the token declares it, asserted by `app-token-environment.test.mjs`, and the two rulesets by the morning `arming-bypass` job (`release-ref-rulesets.sh`). Reasoning and limits:
 [decisions](decisions/2026-12-19/admins-arm-their-own-pull-requests.md).
 **No account name is written in the workflow** (owner, 2026-12-19, "Je n'aime pas le fait de hardcoder des trucs").
 
