@@ -19,6 +19,7 @@
   import { internalPath } from '$lib/utils/internalPath';
   import {
     Copy,
+    Eye,
     ExternalLink,
     GraduationCap,
     ShieldCheck,
@@ -274,6 +275,14 @@
           >
             <ExternalLink size={14} class="shrink-0" />
             {m.admin_person_open_public_label()}
+          </a>
+          <a
+            href={resolve('/admin/people/[id]/view-as', { id: encodeURIComponent(p.id) })}
+            class="text-accent-text inline-flex min-h-11 items-center gap-1 text-sm font-semibold hover:underline"
+            data-testid="admin-person-view-as"
+          >
+            <Eye size={14} class="shrink-0" />
+            {m.admin_viewas_open()}
           </a>
         {/snippet}
       </ProfileHeader>

@@ -9323,5 +9323,30 @@
         "daysPlural=other": "PDF, JPEG, PNG or WebP, 8 MB at most. Readable by the form's managers, and deleted {days} days after your answer."
       }
     }
-  ]
+  ],
+  "admin_viewas_title": "View as",
+  "admin_viewas_subtitle": "Read-only, no trace: the feeds as this person sees them.",
+  "admin_viewas_banner": "You are reading the feeds as this person sees them. Nothing is recorded, nothing is changed, and messages are never shown.",
+  "admin_viewas_feeds_label": "Feeds",
+  "admin_viewas_feed_all": "All",
+  "admin_viewas_feed_followed": "Following",
+  "admin_viewas_feed_custom": "Custom",
+  "admin_viewas_feed_associations": "Associations",
+  "admin_viewas_feed_reels": "CanaReels",
+  "admin_viewas_load_error": "This feed could not be loaded. Try again in a moment.",
+  "admin_viewas_empty": "Nothing in this feed for this person.",
+  "admin_viewas_media_count": "{count} media",
+  "admin_viewas_reasons_label": "Visible because:",
+  "admin_viewas_reasons_none": "no door opens it",
+  "admin_viewas_more": "Load more",
+  "admin_viewas_open": "View as this person",
+  "admin_viewas_reason_cohort": "cohort under review",
+  "admin_viewas_reason_author": "the post's author",
+  "admin_viewas_reason_shared_space": "space shared with the author",
+  "admin_viewas_reason_personal_republication": "republication accepted by the author",
+  "admin_viewas_reason_follower": "follows the author",
+  "admin_viewas_reason_repost": "reposted by someone they follow",
+  "admin_viewas_reason_association": "the association's audience",
+  "admin_viewas_reason_staff_campus": "campus staff",
+  "admin_viewas_reason_republication": "republished by an association"
 }

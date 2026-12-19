@@ -240,6 +240,14 @@ if (routeMap && tokenMap && refererMap) {
       ['/auth/callbacks?code=keep', '/auth/callbacks?code=keep'],
       ['/auth/callback//?code=keep', '/auth/callback//?code=keep'],
       ['/auth/login?code=keep', '/auth/login?code=keep'],
+      // "Voir en tant que" leaves NO trace (owner, 2026-12-19): the member it reads as is in the query.
+      ['/api/posts/admin/view-as?asUserId=u-1&feed=all', '/api/posts/admin/view-as?query-redacted'],
+      [
+        '/api/posts/admin/view-as/post/p-1?asUserId=u-1',
+        '/api/posts/admin/view-as/post/p-1?query-redacted',
+      ],
+      ['/api/posts/admin/view-as/?asUserId=u-1', '/api/posts/admin/view-as?query-redacted'],
+      ['/api/posts/admin/view-ass?x=keep', '/api/posts/admin/view-ass?x=keep'],
       // A user's avatar carries the viewer's avatar token in `t` (2026-11-03): the query goes.
       ['/api/users/u-1/avatar?t=SID.20000.MACSECRET', '/api/users/u-1/avatar?query-redacted'],
       ['/api/users/u-1/avatar?x=1&t=SECRET', '/api/users/u-1/avatar?query-redacted'],

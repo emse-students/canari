@@ -148,6 +148,7 @@ map $request_uri $route_redacted_request_uri {\n\
     "~^/api/ws/?[?]" "/api/ws?query-redacted";\n\
     "~^(?<form_head>/api/(?:public/)?forms/)[^/?]+(?<form_tail>/submit)/?(?:[?].*)?$" "${form_head}redacted${form_tail}";\n\
     "~^/api/presence[?]" "/api/presence?query-redacted";\n\
+    "~^(?<viewas_path>/api/posts/admin/view-as(?:/post/[^/?]+)?)/?[?]" "${viewas_path}?query-redacted";\n\
     "~*^/api/mls/gifs/media/?(?:[?]|$)" "/api/mls/gifs/media?query-redacted";\n\
     "~*^/api/mls/mail/gravatar/?(?:[?]|$)" "/api/mls/mail/gravatar?query-redacted";\n\
     "~^/api/mls/gifs(?:[?/]|$)" "/api/mls/gifs?query-redacted";\n\

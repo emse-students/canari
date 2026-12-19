@@ -4,6 +4,7 @@ import { HttpModule } from '@nestjs/axios';
 import { ConfigModule } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { PostsController } from './posts.controller';
+import { AdminViewAsController } from './admin-view-as.controller';
 import { PostsService } from './posts.service';
 import { CommentIdentityService } from './comment-identity';
 import { PostInteractionsService } from './post-interactions.service';
@@ -59,6 +60,8 @@ import { ModerationModule } from '../moderation/moderation.module';
   ],
   controllers: [
     PostsController,
+    // Admin "Voir en tant que": read-only, global admins only (owner, 2026-12-17).
+    AdminViewAsController,
     RepublicationsController,
     MemberRepostsController,
     // Engagement WP-9: "share my activity".
