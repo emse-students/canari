@@ -20,10 +20,11 @@ const maybe = URL ? describe : describe.skip;
 const migration = (name: string) => readFileSync(join(__dirname, '..', 'migrations', name), 'utf8');
 const M190 = migration('190_calendar_month_projects.sql');
 const M218 = migration('218_calendar_month_project_spaces.sql');
+const M235 = migration('235_calendar_month_projects_drop_spaceid.sql');
 
-/** The rollback block of 218: the lines between its two markers, un-commented. */
-function rollbackSql(): string {
-  const lines = M218.split('\n');
+/** The rollback block of a migration (218 by default): the lines between its two markers, un-commented. */
+function rollbackSql(source: string = M218): string {
+  const lines = source.split('\n');
   const from = lines.findIndex((l) => l.includes('-- DOWN BEGIN'));
   const to = lines.findIndex((l) => l.includes('-- DOWN END'));
   expect(from).toBeGreaterThan(0);
@@ -209,5 +210,78 @@ maybe('migration 218 against PostgreSQL (a month belongs to several spaces)', ()
     expect(await rows(`SELECT count(*)::int AS n FROM calendar_month_project_spaces`)).toEqual([
       { n: (await rows(`SELECT count(*)::int AS n FROM calendar_month_projects`))[0].n },
     ]);
+  });
+
+  const legacyColumn = () =>
+    rows(
+      `SELECT 1 FROM information_schema.columns
+        WHERE table_schema = $1 AND table_name = 'calendar_month_projects' AND column_name = 'spaceId'`,
+      [schema]
+    );
+
+  it('235 drops the legacy column, is re-runnable, and a save naming no spaceId still works', async () => {
+    expect(await legacyColumn()).toHaveLength(1);
+    await client.query(M235);
+    await client.query(M235);
+    expect(await legacyColumn()).toHaveLength(0);
+    // The service's own insert (it never names the column) and its link rows still work.
+    await client.query(
+      `INSERT INTO calendar_month_projects (id, month, settings) VALUES ($1, '2027-03', $2::jsonb)`,
+      [id(31), SETTINGS]
+    );
+    await client.query(
+      `INSERT INTO calendar_month_project_spaces ("projectId", "spaceId", month) VALUES ($1, $2, '2027-03')`,
+      [id(31), SPACES[2]]
+    );
+  });
+
+  it('235 rolls back to a nullable column refilled with the lowest linked space', async () => {
+    await client.query(rollbackSql(M235));
+    expect(
+      await rows(`SELECT "spaceId" FROM calendar_month_projects WHERE id = $1`, [id(31)])
+    ).toEqual([{ spaceId: SPACES[2] }]);
+    expect(
+      await rows(
+        `SELECT count(*)::int AS n FROM calendar_month_projects p
+          WHERE "spaceId" IS NULL
+            AND EXISTS (SELECT 1 FROM calendar_month_project_spaces l WHERE l."projectId" = p.id)`
+      )
+    ).toEqual([{ n: 0 }]);
+    // Dropping again after the rollback leaves the column gone, and the rollback restores it again.
+    await client.query(M235);
+    expect(await legacyColumn()).toHaveLength(0);
+    await client.query(rollbackSql(M235));
+    expect(await legacyColumn()).toHaveLength(1);
+  });
+
+  it('chains the rollbacks: 235 DOWN then 218 DOWN rebuilds the shape of 190', async () => {
+    await client.query(rollbackSql(M235));
+    await client.query(rollbackSql(M218));
+    expect(await rows(`SELECT to_regclass('calendar_month_project_spaces')::text AS t`)).toEqual([
+      { t: null },
+    ]);
+    expect(
+      await rows(`SELECT count(*)::int AS n FROM calendar_month_projects WHERE "spaceId" IS NULL`)
+    ).toEqual([{ n: 0 }]);
+    expect(
+      await rows(
+        `SELECT is_nullable FROM information_schema.columns
+          WHERE table_schema = $1 AND table_name = 'calendar_month_projects' AND column_name = 'spaceId'`,
+        [schema]
+      )
+    ).toEqual([{ is_nullable: 'NO' }]);
+    // The unique key (spaceId, month) and the cascade foreign key are back.
+    await expect(
+      client.query(
+        `INSERT INTO calendar_month_projects ("spaceId", month, settings) VALUES ($1, '2027-03', $2::jsonb)`,
+        [SPACES[2], SETTINGS]
+      )
+    ).rejects.toMatchObject({ code: '23505' });
+    await expect(
+      client.query(
+        `INSERT INTO calendar_month_projects ("spaceId", month, settings) VALUES ($1, '2027-04', $2::jsonb)`,
+        [id(99), SETTINGS]
+      )
+    ).rejects.toMatchObject({ code: '23503' });
   });
 });
