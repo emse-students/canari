@@ -2933,6 +2933,30 @@ one), the docker-compose block of `infrastructure/authentik` carries a group `au
 the server and worker lines in one pull request, and `test-miconnect-blueprints` gates it by booting
 the file.
 
+### The blueprint jobs never reach the school's CAS (2026-12-19)
+
+**What failed.** `MiConnect blueprints (upgraded)` went red on main (run 50446468397, attempt 1)
+because applying `30-sources.yaml` makes authentik validate the CAS source by fetching its
+`oidc_well_known_url` live; the school's server timed out from the runner (`ConnectTimeoutError`) and
+a rerun passed. A gate that waits on a third party is neither deterministic nor reproducible, and a
+retry or a longer timeout would only hide the dependency.
+
+**The mechanism.** `infrastructure/authentik/test-blueprints.sh` (both legs, and the previous-ref
+build of the upgraded one) adds a `cas-stub` service to the throwaway project: the nginx image the
+`gate` already pins, serving fixed copies of the discovery document and the JWKS
+(`infrastructure/authentik/cas-stub/`) under a certificate generated for the run, with the network
+alias `cas.emse.fr`. The worker, where blueprints are applied, trusts that certificate only
+(`REQUESTS_CA_BUNDLE`). The blueprint file is byte-identical to production's, the production apply
+(`apply-blueprints.sh` on the host) is untouched, and the fixture carries exactly the URLs the
+blueprint names, so the second apply still changes nothing. After the first apply the script reads the
+stub's access log and FAILS unless it served the discovery: a lost alias would otherwise fall back to
+the real CAS and stay green until that server is down.
+
+**Other remote fetches at validation time:** none. The only other external URL a blueprint validates
+is the Alumni SAML source, whose certificate is pasted into the file (no metadata URL is fetched);
+every other `https://` value is stored text. When a blueprint gains a source with a discovery or
+metadata URL, add its documents to the stub in the same change.
+
 **One thing this does not cover, owed a decision rather than code:**
 
 - **`gen/android` may not resolve at all.** Its `settings.gradle` applies the git-ignored
