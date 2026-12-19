@@ -1,0 +1,5 @@
+### Changed - Minesweeper quality of life: a faster long press, no double-click flag flicker
+
+The secondary click on a finger now fires after 100 ms (was 350), and the settings slider goes down to 100 ms (was 150) ([minesweeper](docs/wiki/frontend/modules/minesweeper.md)).
+
+A double click on one cell no longer puts a flag on and straight off: a second flag toggle of the same cell within 250 ms is ignored (and never reaches the move list).

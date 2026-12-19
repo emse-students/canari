@@ -49,7 +49,7 @@ tap DUG - a second tap on a cell the first tap flagged is a real second action (
 **Controls.** The board is FITTED as large as the padded screen allows (it used to stop at 1x), refits on
 rotation or resize until the player has moved it, and can never be dragged or zoomed out of reach
 (`clampView`). A drag works with a plain mouse press too, a flick glides and stops against an edge, the
-long press is 350 ms (was 450) with a progress ring drawn above the finger, and the phone vibrates on a
+long press is 100 ms since 2026-12-19 (was 350, 450 before) with a progress ring drawn above the finger, and the phone vibrates on a
 long press, a win and a loss. Cell handlers are delegated from the grid (one set, not five per cell).
 
 **Fixed on the way:** a pinch left `justPanned` set, so the NEXT tap was swallowed; and the browser's
@@ -581,7 +581,7 @@ shows `verifiedAt` through `formatRelative` (`utils/time.ts`), the exact date in
 | Setting | Default | Reads |
 | --- | --- | --- |
 | Double-tap zoom | on | the double-tap branch of `handleGridClick` |
-| Long-press delay | 350 ms, 150-600 in steps of 50 (the floor was 200 until 2026-11-13) | the long-press timer AND the ring's duration |
+| Long-press delay | 100 ms, 100-600 in steps of 50 (the default was 350 and the floor 200, then 150, until 2026-12-19) | the long-press timer AND the ring's duration |
 | Vibrations | on | `buzz()` in front of every `haptic()` call |
 | Animation speed | normal; `off` when the system asks for reduced motion and nothing is stored | zoom transition, overlay fade/scale, win glow (CSS `--ms-anim`) |
 
@@ -1343,3 +1343,7 @@ older rows. A replay costs about 380 ms, hence stored rather than computed at re
 the totals and their coverage, the drain tick, the global lock, the terminal mark, an old row without facts, no loss NUMBER for another member, ban and unban, no win, a removed score, an unreadable replay),
 `minesweeper.achievements.spec.ts` (another member sees the achievements of defeats; "any%" judged against its award date and still revoked; `flagsPlaced`); client `MinesweeperPlayerFigures.svelte.test.ts`, `MinesweeperStats.svelte.test.ts`,
 `routes/games/player/[id]/page.svelte.test.ts`, `routes/games/page.svelte.test.ts` (the row link).
+
+## Double flag guard (2026-12-19)
+
+`doubleFlag.ts`: `flag()` in the modal ignores a second flag toggle of the same cell within 250 ms (a double click would put the flag on and straight off). The ignored toggle is never pushed to the move list.
