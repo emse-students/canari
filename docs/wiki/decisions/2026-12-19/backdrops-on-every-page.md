@@ -13,11 +13,10 @@ The mechanism is in [section-backdrops](../../frontend/section-backdrops.md).
    `backdropContrast.test.ts` covers it.
 3. **Translucent cards where one READS, opaque where one fills in or administers.** Translucent: notifications, dashboard, profile, search, help, directory,
    documents, lists, events, lives, associations, institutions, purchases, and the six pages of the 2026-12-18 decision. Opaque: Discussions, Communities, Mail
-   (as before), forms, bookings, admin, the live-report reader, the group and community invite pages, and **any create / edit / launch / manage page** under a
+   (as before), forms, bookings, admin, the live-report reader, the group and community invite pages, and **any create / edit / launch / manage / export page, the association roster and one's own profile editors** under a
    reading prefix (one rule on the path segment, no per-page exception).
 
-Taken as the recommended and reversible option: forms and bookings take the neutral tint (their owning section is not obvious: both serve every association), the
-a route directory in neither list fails
+Taken as the recommended and reversible option: forms and bookings take the neutral tint (their owning section is not obvious: both serve every association), and a route directory in neither list fails
 `backdropSection.test.ts`, so a new page is a decision rather than a page left bare by accident.
 
 **Fix (1.11.2-alpha.4 reading, Mi 9T).** An Agenda pin sat behind the page heading "Agenda des associations": the header-band rule only covered the desktop slots, while
