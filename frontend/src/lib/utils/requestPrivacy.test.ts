@@ -173,6 +173,8 @@ describe.each(Object.entries(ROUTES))('the %s route names nobody', (_name, path)
       redactRequestText(`GET ${path}: boom`),
       redactRequestText(`it failed at ${url}.`),
       redactRequestText(`"${path}", then [${url}];`),
+      redactRequestText(`<${url}> and {${path}}`),
+      redactRequestText(`\u00ab ${path}\u00bb, \u201c${url}\u201d, \u2018${path}\u2019`),
     ];
     for (const text of texts) for (const secret of SECRETS) expect(text).not.toContain(secret);
     expect(redactRequestText(`(${path}): boom`)).toMatch(/^\(\/api\/[^)]*\): boom$/);

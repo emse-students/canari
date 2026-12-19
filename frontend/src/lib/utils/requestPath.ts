@@ -76,7 +76,10 @@ export function redactRequestText(text: string): string {
   return text.replace(/(?:[a-z][a-z0-9+.-]*:\/\/[^\s/"'`]*)?\/[^\s"'`]*/gi, (found) => {
     // The punctuation a sentence puts after a url (`(... )`, `...: boom`, `... .`) is not part of
     // it: matched without it, put back after.
-    const [, token, tail] = /^(.*?)([)\],.:;!'"]*)$/.exec(found) as RegExpExecArray;
+    // Closers too: `>`, `}`, and the curly quotes and guillemet (escaped: this file stays ASCII).
+    const [, token, tail] = /^(.*?)([)\]}>,.:;!'"\u2019\u201d\u00bb]*)$/.exec(
+      found
+    ) as RegExpExecArray;
     return isQuietRequestPath(token) ? loggedRequestPath(token) + tail : found;
   });
 }
