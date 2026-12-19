@@ -1,0 +1,85 @@
+<!doctype html><meta charset="utf-8" /><title>asr bench</title>
+<pre id="log"></pre>
+<script type="importmap">
+  { "imports": { "onnxruntime-web/webgpu": "/ort/ort.webgpu.bundle.min.mjs" } }
+</script>
+<script type="module">
+  const q = new URLSearchParams(location.search);
+  const model = q.get('model') ?? 'whisper-tiny',
+    dtype = q.get('dtype') ?? 'q8',
+    device = q.get('device') ?? 'wasm';
+  const threads = +(q.get('threads') ?? 4),
+    set = q.get('set') ?? 'wav',
+    limit = +(q.get('n') ?? 999),
+    name = q.get('name') ?? `${model}-${dtype}-${device}-${threads}t-${set}`;
+  const log = (...a) => {
+    document.getElementById('log').textContent += a.join(' ') + '\n';
+  };
+  const { pipeline, env } = await import('/lib/transformers.min.js');
+  env.allowRemoteModels = false;
+  env.allowLocalModels = true;
+  env.localModelPath = '/models/';
+  env.useBrowserCache = false;
+  env.backends.onnx.wasm.wasmPaths = '/ort/';
+  env.backends.onnx.wasm.numThreads = threads;
+  const out = {
+    name,
+    model,
+    dtype,
+    device,
+    threads,
+    set,
+    crossOriginIsolated,
+    ua: navigator.userAgent,
+    clips: [],
+  };
+  const t0 = performance.now();
+  const asr = await pipeline('automatic-speech-recognition', 'onnx-community/' + model, {
+    device,
+    dtype: { encoder_model: dtype, decoder_model_merged: dtype },
+  });
+  out.loadMs = performance.now() - t0;
+  log('loaded', out.loadMs);
+  const stride = +(q.get('stride') ?? 1);
+  const meta = (await (await fetch('/data/meta.json')).json())
+    .filter((_, i) => i % stride === 0)
+    .slice(0, limit);
+  async function wav(path) {
+    const b = new DataView(await (await fetch(path)).arrayBuffer());
+    const n = (b.byteLength - 44) / 2;
+    const f = new Float32Array(n);
+    for (let i = 0; i < n; i++) f[i] = b.getInt16(44 + i * 2, true) / 32768;
+    return f;
+  }
+  const mit = q.get('mit') ?? '0';
+  const opts = (sec) => ({
+    language: 'french',
+    task: 'transcribe',
+    ...(mit === '1'
+      ? { no_repeat_ngram_size: 5, max_new_tokens: Math.ceil(sec * 7) + 12 }
+      : mit === '2'
+        ? { repetition_penalty: 1.2, max_new_tokens: Math.ceil(sec * 7) + 12 }
+        : {}),
+  });
+  out.mit = mit;
+  // warm-up (shader compile / wasm init) on the first clip, not counted
+  const first = await wav(`/data/${set}/${meta[0].id}.wav`);
+  await asr(first, { language: 'french', task: 'transcribe' });
+  for (const c of meta) {
+    const a = await wav(`/data/${set}/${c.id}.wav`);
+    const t = performance.now();
+    const r = await asr(a, opts(a.length / 16000));
+    const ms = performance.now() - t;
+    const sec = a.length / 16000;
+    out.clips.push({ id: c.id, set: c.set, ref: c.ref, hyp: r.text, sec, ms });
+    log(c.id, sec.toFixed(1), (ms / 1000).toFixed(2), r.text.slice(0, 50));
+  }
+  out.heapMB = performance.memory ? performance.memory.usedJSHeapSize / 1e6 : null;
+  await fetch('/results?name=' + name, { method: 'POST', body: JSON.stringify(out) });
+  log('DONE');
+  const rest = JSON.parse(q.get('queue') ?? '[]');
+  if (rest.length) {
+    await new Promise((r) => setTimeout(r, 500));
+    location.href = '/?' + rest[0] + '&queue=' + encodeURIComponent(JSON.stringify(rest.slice(1)));
+  } else document.title = 'ALLDONE';
+</script>

@@ -242,6 +242,7 @@ describe('every worker loads in a worker scope', () => {
       'src/lib/workers/mlsHost.sharedworker.ts',
       'src/lib/workers/mlsKeyPackage.worker.ts',
       'src/lib/workers/rnnoise.worklet.ts',
+      'src/lib/workers/voiceTranscribe.worker.ts',
     ]);
   });
 
