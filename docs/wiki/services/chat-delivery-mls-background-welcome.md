@@ -48,9 +48,11 @@ other re-add of a removed user, and any push answer to a link's ask, is still re
   and the stage is left for the foreground, which resubmits the recorded commit (the gate answers an
   accepted one `duplicate`), merges, then sends the Welcome its record owes
   (`settleUnresolvedCommits` in the frontend MLS client);
-- only a COLD process stages or settles. If the foreground manager is loaded in the process
-  (`live_manager_in_process`) the prepare refuses `warm-process` and sends nothing; the newcomer
-  re-asks every 60 s while its app is open (`requestReAdd`);
+- only a COLD process stages or settles (owner, 2026-12-19: this stays,
+  [decision](../decisions/2026-12-19/a-warm-phone-keeps-an-admission-for-the-next-open.md)). If the
+  foreground manager is loaded in the process (`live_manager_in_process`) the prepare refuses
+  `warm-process` and sends nothing, and the request is KEPT ([below](#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19));
+  the newcomer also re-asks every 60 s while its app is open (`requestReAdd`);
 - the KeyPackage is bound to the requester the push named; a package naming another device or an
   unpinned key is refused before anything is staged (`identity-mismatch`, `signature-key-changed`);
 - the background never catches a stale group up: an `epoch_mismatch` with the server ahead of the base
@@ -59,6 +61,47 @@ other re-add of a removed user, and any push answer to a link's ask, is still re
 
 A group holding an unsettled stage is not answered again (`commit-pending`), and the native send
 refuses it typed, so the foreground settles first.
+
+### A request that could not run is kept, never dropped (2026-12-19)
+
+Two refusals of `processWelcomeRequestBackground` say nothing about the request, only about this phone
+right now, and used to end the wake ("left to the foreground", which a phone with no app to open never
+reached: Mi 9T, 42 groups, 6 admitted in the best run). `AdmissionHold` (`push/AdmissionHold.kt`, JVM
+tested by `AdmissionHoldTest`) classifies them where they are decided:
+
+- `warm-process` from the pre-lock read, and a server NEVER REACHED (`AddLockAnswer.Unreachable` at the
+  lock, `ServerFetch.Unreachable` at the key-package fetch, now typed at the throw like the lock's) keep
+  the request. A held lock, an HTTP answer, an answer without a package and every other token still end it.
+- A kept request is an ENVELOPE WAKE in the held store (`HeldFrames.wake`, silent, one per group and
+  requester: the newcomer's minute-by-minute re-ask replaces the older copy). It is `HELD_FOR_EVENT`: no
+  replay job, because a job would run at once and meet the same fact. Its replay is an EVENT: a push, the
+  network recovering (an unreachable hold arms `watchRecovery`), the app leaving the front, the next process.
+- A warm hold carries the process run that refused it (`_coldOnlyRun`): that run does not even fetch it
+  again (`Replay.COLD_ONLY`, kept, never stops a pass), a new process does and admits it cold. Opening the app
+  leaves it held, and its replay then finds the request already answered (`already-member` and the like).
+- **Also kept:** the app opening between the pre-lock read and the prepare (the prepare answers `warm-process` or
+  `foreground-active`), the MLS state lock not acquired, and a run that THREW. A throw is counted on the copy
+  (`_failures`, durable) and bounded: after `MAX_FAILURES` (3) the copy stays held but is no longer replayed
+  (`Replay.EXHAUSTED`, said once at ERROR), the app's open admits it, and the app's PROVEN session (`sessionProven`, the same proof as a drawn wake's) removes it - it is the one silent wake that proof clears. An exhausted copy starts no pass and keeps no job alive (`replayableWakesHeld`). The count is throws IN A ROW: a run that ended without throwing resets it. No clock anywhere.
+- **One run per held copy (the herd guard).** Every push starts a pass that finds the same copies still held;
+  a copy a run holds on the lane is claimed per process run (`AdmissionHold.InFlight`, taken where the request is
+  handed to the lane, released in the run's `finally`) and skipped by the pass (`Replay.IN_FLIGHT`): 42 copies
+  and a burst of pushes queue 42 runs, not 42 per push (the shape Android killed the process for,
+  `runSerializedWithWakeLock`). A claim dies with its process run, like a draw's. A pass that skipped a claimed copy owes it one more pass when the run ends (`InFlight.release`), so a network recovery used up on a copy the lane still held is not lost. **Extra passes terminate by proof:** a pass of source `in-flight` (the one a release starts) never notes a skip, so it owes no further pass - extra passes <= event passes (two copies whose runs both end in a hold would otherwise feed each other for ever). The check and the note are ONE step under one lock (`skipIfClaimed`), so a release cannot land between them. A lane whose executor refuses the task gives the claim back through the same release (`onRefused`, caught only at the executor's `execute`).
+- **The newer ask wins by arrival order, not by the order the runs end in** (`_askOrder`, the durable hold
+  counter stamped where the envelope is dispatched and carried through a replay): an older run ending last cannot
+  replace the newer copy, whose envelope may be the only one the server still holds.
+- **"Never lost" covers replays.** A request whose run is killed before it holds (the process dies mid-run) or
+  that came without an envelope (a full push) has no copy; it is re-asked by the newcomer's own cadence
+  (`requestReAdd`) and by the pending list the app reads at its open. What this entry closes is the phone
+  DECIDING to drop a request it could have kept.
+- **The lane owns the end.** The dispatch of a welcome request settles nothing (`EnvelopeRun.HANDED_TO_LANE`,
+  `Replay.ON_LANE`): the run settles the held copy when it is done and keeps it when it could not run, so a
+  lane that dies mid-run leaves the request held. The envelope id rides with the map for this type only
+  (`WakeAnswer.carriesEnvelopeId`); a full push has no envelope and nothing to keep (said at WARN).
+
+Not built, still the entry's: the stale base (`epoch_mismatch` from a state the group left) and the pace of
+a burst of 42 ([entry](../backlog.d/mls-background-admission-of-a-stranded-new-device.md)).
 
 **Welcomes die with the membership.** Every path that ends a device's membership deletes the Welcomes
 queued for it in the same transaction, through `endDeviceMemberships`: member removal or self-leave,
