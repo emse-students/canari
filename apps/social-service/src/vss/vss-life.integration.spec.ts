@@ -118,6 +118,7 @@ maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
     await db.query('UPDATE vss_dispositifs SET "id" = $1 WHERE "id" = $2', [ID, id]);
     let document: string | undefined;
     const week = weekOf(new Date());
+    const refusals: unknown[] = [];
     const checks: { words: string[]; row: Awaited<ReturnType<typeof columns>> }[] = [];
     for (const [kind, ...words] of story) {
       if (kind === 'chain') {
@@ -140,8 +141,11 @@ maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
         await vss.referentAppend(words[0], dossier, base64(words[1]));
       } else if (kind === 'short-close') {
         // A closure shorter than the retention of the form it was filed under: refused, and kept nowhere.
-        await expect(vss.referentAppend(words[0], dossier, base64(words[1]))).rejects.toMatchObject(
-          { response: { code: 'retention' } }
+        refusals.push(
+          await vss.referentAppend(words[0], dossier, base64(words[1])).then(
+            () => null,
+            (e: unknown) => e
+          )
         );
         takeLogged('warn', '[VSS] refused: retention');
       } else if (kind === 'depositor') {
@@ -154,6 +158,7 @@ maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
         checks.push({ words, row: await columns() });
       }
     }
+    expect(refusals).toEqual([expect.objectContaining({ response: { code: 'retention' } })]);
     expect(checks).toHaveLength(11);
     for (const { words, row } of checks) {
       const [state, years, erase, destroy] = words;
@@ -164,16 +169,14 @@ maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
         state === 'withdrawn' ? '6' : years
       );
       expect(row.closedWeek).toBe(closed ? week : null);
-      if (state === 'withdrawn') {
-        // The retention runs from the WITHDRAWAL, by the numbers of the form the dossier was filed under
-        // (6 years), although the scheme republished another form (1 year) after the filing.
-        expect(row.retentionYears).toBe(6);
-        expect(row.destroyWeek).toBe(destroyWeek(week, 6));
-      } else {
-        // The destruction week follows the years of the closure or of the last extension.
-        expect(row.destroyWeek === null ? '-' : 'set').toBe(destroy);
-        expect(row.destroyWeek).toBe(closed ? destroyWeek(week, Number(years)) : null);
-      }
+      // The retention of a withdrawn dossier runs from the WITHDRAWAL, by the numbers of the form it was
+      // filed under (6 years), although the scheme republished another form (1 year) after the filing.
+      // A closed one follows the years of its closure or of the last extension.
+      const withdrawn = state === 'withdrawn';
+      expect(row.destroyWeek === null ? '-' : 'set').toBe(withdrawn ? 'set' : destroy);
+      expect(row.destroyWeek).toBe(
+        withdrawn ? destroyWeek(week, 6) : closed ? destroyWeek(week, Number(years)) : null
+      );
       // The delay is the one of the form the dossier was FILED under (21 days), never a default and
       // never the one the scheme published since (1 day).
       expect(row.eraseDueWeek).toBe(erase === 'set' ? eraseDueWeek(week, 21) : null);

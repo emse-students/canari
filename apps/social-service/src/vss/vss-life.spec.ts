@@ -80,12 +80,8 @@ describe('the numbers a scheme publishes', () => {
     ['no delay', '{"eraseDelayDays":0}', 'out-of-range'],
     ['a decade of delay', '{"eraseDelayDays":366}', 'out-of-range'],
   ])('refuses %s, and says why', (_what, content, fault) => {
+    expect(() => schemeNumbers(content)).toThrow(expect.objectContaining({ fault }));
     expect(() => schemeNumbers(content)).toThrow(SchemeNumbersError);
-    try {
-      schemeNumbers(content);
-    } catch (e) {
-      expect((e as SchemeNumbersError).fault).toBe(fault);
-    }
   });
 });
 
