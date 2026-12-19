@@ -11,10 +11,10 @@ import { intlLocale } from '$lib/utils/intlLocale';
 import { decodeMessage } from './content';
 
 /** Where a dossier stands (`CaseState` in the core). */
-export type CaseState = 'received' | 'taken' | 'closed' | 'withdrawn';
+type CaseState = 'received' | 'taken' | 'closed' | 'withdrawn';
 
 /** What a life cycle entry did. */
-export type LifeKind =
+type LifeKind =
   | 'take-charge'
   | 'close'
   | 'reopen'

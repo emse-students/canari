@@ -9248,7 +9248,6 @@
   "vss_life_consent_revoked": "The person took back their consent to an export",
   "vss_life_export": "{name} exported the dossier: {scope}",
   "vss_life_export_scope": "the report and the conversation, as a PDF, without the attached files",
-  "vss_life_you_title": "Your report",
   "vss_life_withdraw_button": "Withdraw my report",
   "vss_life_withdraw_hint": "The referents stop acting. The dossier stays readable and you can still write in it. Withdrawing erases nothing.",
   "vss_life_withdraw_confirm": "Withdraw your report? The referents will stop acting. The dossier is kept until you ask for it to be erased.",

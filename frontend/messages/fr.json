@@ -9248,7 +9248,6 @@
   "vss_life_consent_revoked": "La personne a retiré son accord pour un export",
   "vss_life_export": "{name} a exporté le dossier : {scope}",
   "vss_life_export_scope": "le signalement et la conversation, en PDF, sans les fichiers joints",
-  "vss_life_you_title": "Votre signalement",
   "vss_life_withdraw_button": "Retirer mon signalement",
   "vss_life_withdraw_hint": "Les gestionnaires cessent d'agir. Le dossier reste lisible et vous pouvez toujours y écrire. Retirer n'efface rien.",
   "vss_life_withdraw_confirm": "Retirer votre signalement ? Les gestionnaires cesseront d'agir. Le dossier reste conservé tant que vous n'en demandez pas l'effacement.",
