@@ -1,6 +1,6 @@
 ## P1 - Push payloads: nothing for Google and Apple, and the production week
 
-target: 1.11.2
+target: 1.11.3
 
 ### P1 - content-free push: the 7-day production measure of `wake` (G6)
 

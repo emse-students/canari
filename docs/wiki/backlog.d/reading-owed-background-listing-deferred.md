@@ -1,6 +1,6 @@
 ## P2 - Reading owed - background listing deferred to the screen edge (#5035)
 
-target: 1.11.2
+target: 1.11.3
 reading-bucket: D
 reading-when: next-alpha
 reading-fixtures: Mi 9T on the first alpha holding #5035, the test account, dev
