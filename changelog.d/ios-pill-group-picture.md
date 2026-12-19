@@ -1,0 +1,3 @@
+### Fixed - the iPhone's header pill draws a named group's picture
+
+The pill rasterised only photos served as `blob:` or `data:`, so a named group's picture (the media URL of another origin, on the native apps) was left out and only the name showed. It now reads such a photo through `fetch`, as the face cache does ([backlog](docs/wiki/backlog.d/reading-owed-ios-named-group-pill-picture.md)). The leftover tile of a signed-out account in the iPhone share sheet was audited: no donation path remains that could create it, and its reading is owed ([backlog](docs/wiki/backlog.d/reading-owed-ios-share-sheet-stale-alpha-tile.md)).

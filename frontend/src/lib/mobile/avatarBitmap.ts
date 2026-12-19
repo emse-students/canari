@@ -17,20 +17,63 @@ import { Log } from '$lib/utils/Log';
 const SIDE = 32;
 const SCALE = 3;
 
+/** A photo the canvas may read, with the size to crop it by. */
+interface ReadablePhoto {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+}
+
+/** The last foreign photo read, so a redraw of the same pill (theme, presence) asks nothing. */
+let lastForeign: { src: string; photo: Promise<ReadablePhoto | null> } | null = null;
+
 /**
- * The loaded photo inside `root`, if any - a still-loading or broken one draws nothing, and so does
- * one the page may not READ: the avatar cache hands the `<img>` an API URL itself when its own
- * fetch got no answer (`AvatarDisplay.direct`), and on the native apps that URL is another origin,
- * whose pixels would taint the canvas and make `toDataURL` throw.
+ * The bytes of a photo served from another origin, as a bitmap the canvas may read.
+ *
+ * ON THE NATIVE APPS THE API IS ANOTHER ORIGIN FROM THE PAGE (`tauri://localhost`): an `<img>` shows
+ * it, but its pixels taint the canvas and `toDataURL` throws, so the pill used to draw WITHOUT the
+ * photo - a named group's picture (`GroupAvatar` hands the `<img>` the public media URL itself) was
+ * missing from the iOS pill (1.11.2-alpha.1). `fetch` is routed natively to the services' origins
+ * and is not subject to CORS, so the same bytes are read through it, the way `userAvatarCache`
+ * already reads a face. A refused or undecodable answer is said and draws nothing.
  */
-function loadedPhoto(root: HTMLElement): HTMLImageElement | null {
+function foreignPhoto(src: string): Promise<ReadablePhoto | null> {
+  if (lastForeign?.src === src) return lastForeign.photo;
+  Log.d('avatarBitmap', 'the photo is served from another origin - read through fetch');
+  const photo = (async (): Promise<ReadablePhoto | null> => {
+    try {
+      const answer = await fetch(src, { mode: 'cors' });
+      if (!answer.ok) {
+        Log.i('avatarBitmap', `the photo answered ${answer.status} - drawn without it`);
+        return null;
+      }
+      const bitmap = await createImageBitmap(await answer.blob());
+      return { source: bitmap, width: bitmap.width, height: bitmap.height };
+    } catch (e) {
+      Log.i('avatarBitmap', `the photo could not be read - drawn without it: ${String(e)}`);
+      return null;
+    }
+  })();
+  lastForeign = { src, photo };
+  // A failed read is not remembered: the next draw asks again.
+  void photo.then((p) => {
+    if (!p && lastForeign?.photo === photo) lastForeign = null;
+  });
+  return photo;
+}
+
+/**
+ * The loaded photo inside `root`, if any - a still-loading or broken one draws nothing. One the
+ * page may not READ (another origin) is fetched instead, see {@link foreignPhoto}.
+ */
+async function loadedPhoto(root: HTMLElement): Promise<ReadablePhoto | null> {
   const img = root.querySelector('img');
   if (!img || !img.complete || img.naturalWidth === 0) return null;
-  if (!/^(blob|data):/.test(img.currentSrc || img.src)) {
-    Log.d('avatarBitmap', 'the photo is not readable here (a direct URL) - drawn without it');
-    return null;
+  const src = img.currentSrc || img.src;
+  if (/^(blob|data):/.test(src)) {
+    return { source: img, width: img.naturalWidth, height: img.naturalHeight };
   }
-  return img;
+  return foreignPhoto(src);
 }
 
 /** An SVG as an image, with `currentColor` resolved - an SVG loaded as an image has no context. */
@@ -113,7 +156,7 @@ async function paintAvatarCircle(
   y: number,
   side: number
 ): Promise<boolean> {
-  const photo = loadedPhoto(root);
+  const photo = await loadedPhoto(root);
   const svg = photo ? null : root.querySelector('svg');
   const initials = photo || svg ? null : initialsBox(root);
   if (!photo && !svg && !initials) return false;
@@ -124,11 +167,11 @@ async function paintAvatarCircle(
   ctx.arc(side / 2, side / 2, side / 2, 0, Math.PI * 2);
   ctx.clip();
   if (photo) {
-    const crop = Math.min(photo.naturalWidth, photo.naturalHeight);
+    const crop = Math.min(photo.width, photo.height);
     ctx.drawImage(
-      photo,
-      (photo.naturalWidth - crop) / 2,
-      (photo.naturalHeight - crop) / 2,
+      photo.source,
+      (photo.width - crop) / 2,
+      (photo.height - crop) / 2,
       crop,
       crop,
       0,
