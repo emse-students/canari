@@ -116,6 +116,7 @@ import {
   parseClearedMarks,
   withSeedRaisedTo,
 } from '$lib/utils/chat/discussionsClearedFrame';
+import { CALENDAR_PERSONAL_EVENT } from '$lib/timetable/personalLayerFrame';
 import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
 import { recordNativeReadElsewhere } from '$lib/utils/nativeNotification';
 import {
@@ -859,6 +860,45 @@ async function applyDiscussionsCleared(
     }
   }
   log(`${tag} ${applied}/${marks.length} badge(s) cleared`);
+}
+
+/**
+ * Applies one `calendar_personal` frame: a snapshot of the Calendrier's personal layer sent by one of
+ * the account's own devices on its self thread. Refused unless it is the account's own frame on its
+ * self thread (a member of any other group must not write the layer). The merge, the sealed copy and
+ * the answer to a peer that lacked something are in `timetable/personalLayerSync.ts`.
+ *
+ * KNOWN LIMIT, shared with `discussions_cleared`: a frame arriving on a self row this device still
+ * types `group` is refused and consumed. The next snapshot (any device, any change) restores it, since
+ * a snapshot is the WHOLE layer.
+ */
+async function applyCalendarPersonal(
+  data: Record<string, unknown>,
+  ctx: SystemEventContext
+): Promise<void> {
+  const { conversations, convoKey, senderNorm, userId, log } = ctx;
+  const tag = `[CAL-PERSONAL] snapshot from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}...`;
+  log(`${tag} received`);
+  if (
+    senderNorm !== userId.toLowerCase() ||
+    conversations.get(convoKey)?.conversationType !== 'self'
+  ) {
+    console.error(`${tag} REFUSED: not this account's own frame on its self thread`);
+    return;
+  }
+  const key = ctx.deviceKey();
+  if (!key) {
+    console.error(`${tag} NOT KEPT: no device key in hand; the next snapshot restores it`);
+    return;
+  }
+  const { receivePersonalSnapshot } = await import('$lib/timetable/personalLayerSync');
+  const outcome = await receivePersonalSnapshot(userId, key, convoKey, data);
+  if ('refused' in outcome) {
+    console.error(`${tag} REFUSED: ${outcome.refused}`);
+    return;
+  }
+  if (outcome.dropped > 0) console.error(`${tag} ${outcome.dropped} unreadable entry(ies) dropped`);
+  log(`${tag} merged=${outcome.merged} answered=${outcome.answered}`);
 }
 
 /**
@@ -2527,6 +2567,11 @@ export async function handleSystemEvent(
 
   if (event === DISCUSSIONS_CLEARED_EVENT) {
     await applyDiscussionsCleared(data, ctx);
+    return true;
+  }
+
+  if (event === CALENDAR_PERSONAL_EVENT) {
+    await applyCalendarPersonal(data, ctx);
     return true;
   }
 

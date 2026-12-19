@@ -18,6 +18,8 @@ export interface CalEvent {
   linkName: string;
   color: string;
   uid: string;
+  /** The occurrence key of the session: see `TimetableEvent.occ`. */
+  occ: string | null;
   title: string;
   allDay: boolean;
   start: Date;
@@ -122,6 +124,7 @@ export function toCalEvents(
         linkName: link.name,
         color: link.color,
         uid: e.uid,
+        occ: e.occ ?? null,
         title: e.title,
         allDay: e.allDay,
         start,

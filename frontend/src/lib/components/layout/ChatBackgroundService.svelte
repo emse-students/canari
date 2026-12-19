@@ -256,7 +256,8 @@
   import { insertMessageOrdered } from '$lib/utils/chat/messageOrder';
   import { mergeRelayedBatch } from '$lib/utils/chat/messageMerge';
   import { mergeAnnouncedMessage } from '$lib/utils/chat/salonEcho';
-  import { forgetDeliveredSalonSend } from '$lib/utils/chat/messaging';
+  import { forgetDeliveredSalonSend, sendCalendarPersonal } from '$lib/utils/chat/messaging';
+  import { setPersonalCarrier } from '$lib/timetable/personalLayerSync';
   import { resealOwedElsewhere } from '$lib/utils/resealOwedLock';
   import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 
@@ -662,6 +663,33 @@
       restartOffered = false;
       resealOwedInOtherTab = false;
     }
+  });
+  // THE CALENDRIER'S PERSONAL LAYER TRAVELS ON "MES NOTES" (`timetable/personalLayerSync.ts`): the
+  // carrier is how that module reaches the self thread, registered while a session is up and read at
+  // call time, so a conversation change never re-registers it. A bare announcement never creates the
+  // thread (`findSelf`); a change owed may (`ensureSelf`, silent, like "Tout marquer comme lu").
+  $effect(() => {
+    const deviceId = globalSession.myDeviceId;
+    if (!globalSession.isLoggedIn || !globalSession.userId || !deviceId) return;
+    untrack(() => {
+      setPersonalCarrier({
+        deviceId,
+        deviceKey: () => globalSession.deviceKeyB64 || null,
+        findSelf: () => findSelfConversation(globalConvs.conversations)?.[0] ?? null,
+        ensureSelf: async () => {
+          const outcome = await globalConvs.openSelfConversation(convCtx(), { silent: true });
+          if (!outcome.ok || !outcome.key) {
+            appendLog(
+              `[CAL-PERSONAL] no self thread to carry it (${outcome.ok ? 'no key' : outcome.reason})`
+            );
+            return null;
+          }
+          return outcome.key;
+        },
+        send: sendCalendarPersonal,
+      });
+    });
+    return () => setPersonalCarrier(null);
   });
   // THE NOTEPAD MOVES INTO "MES NOTES" (`notepadMigration.ts`): once per signed-in account whose
   // conversations are all drawn, from the leader tab only (a follower neither creates nor posts on

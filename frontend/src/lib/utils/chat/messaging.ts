@@ -46,6 +46,7 @@ import {
   DISCUSSIONS_CLEARED_EVENT,
   type ClearedMark,
 } from '$lib/utils/chat/discussionsClearedFrame';
+import { CALENDAR_PERSONAL_EVENT } from '$lib/timetable/personalLayerFrame';
 import { appendLog } from '$lib/utils/sessionLog';
 import { GraineSealUnavailableError } from '$lib/utils/graine/sealUnavailable';
 import {
@@ -1592,6 +1593,25 @@ export async function sendDiscussionsCleared(
     DISCUSSIONS_CLEARED_EVENT,
     selfConversationId,
     encodeAppMessage(mkSystem(DISCUSSIONS_CLEARED_EVENT, JSON.stringify({ marks })))
+  );
+}
+
+/**
+ * Enqueues one `calendar_personal` snapshot of the Calendrier's personal layer on the self thread
+ * ("Mes notes"), the only channel only this account's devices belong to. Silent and durable like every
+ * control event. A snapshot is the WHOLE layer (idempotent to merge), so no queued one is ever dropped
+ * for a newer: the merge makes order and repeats harmless (`timetable/personalLayer.ts`).
+ *
+ * @returns false when the queue could not take it (logged).
+ */
+export function sendCalendarPersonal(
+  selfConversationId: string,
+  snapshotJson: string
+): Promise<boolean> {
+  return enqueueControlEvent(
+    CALENDAR_PERSONAL_EVENT,
+    selfConversationId,
+    encodeAppMessage(mkSystem(CALENDAR_PERSONAL_EVENT, snapshotJson))
   );
 }
 

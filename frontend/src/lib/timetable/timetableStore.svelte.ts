@@ -25,6 +25,7 @@ import {
   type TimetableRead,
 } from './api';
 import { addDays, readWindow, windowCovers } from './timetableLogic';
+import { attachPersonalLayer, purgeOrphans } from './personalLayerStore.svelte';
 
 /** The snapshot is skipped above this size: a calendar of a few hundred KB is the realistic ceiling. */
 const MAX_SNAPSHOT_CHARS = 900_000;
@@ -44,6 +45,8 @@ let readAt = $state<number | null>(null);
 let status = $state<ReadStatus>('idle');
 let fromCache = $state(false);
 let seq = 0;
+/** The account was answered by the server in THIS document: only then may a removed link be told from an unread one. */
+let accountFresh = false;
 
 /** What this device last kept for `userId`, or an empty snapshot. */
 function readSnapshot(userId: string): Snapshot {
@@ -90,6 +93,7 @@ function adopt(userId: string | null): void {
   // The previous account's parse has no reader any more: its worker is ended, not left running.
   reading?.abort();
   reading = null;
+  accountFresh = false;
   ownerId = userId;
   const snap = userId ? readSnapshot(userId) : { account: null, read: null, readAt: null };
   account = snap.account;
@@ -137,6 +141,7 @@ export async function loadTimetableAccount(): Promise<void> {
     const fresh = await fetchTimetableAccount();
     if (ownerId !== userId) return;
     account = fresh;
+    accountFresh = true;
     writeSnapshot();
   } catch (err) {
     // The kept copy stays: the entry keeps showing offline. Logged, never silent.
@@ -181,6 +186,7 @@ export async function openTimetable(anchor: Date): Promise<void> {
   reading?.abort();
   const controller = new AbortController();
   reading = controller;
+  void attachPersonalLayer();
   status = 'reading';
   Log.d('timetable', `opening: reading ${from.toISOString()} .. ${to.toISOString()}`);
   try {
@@ -194,6 +200,15 @@ export async function openTimetable(anchor: Date): Promise<void> {
     fromCache = false;
     status = 'ready';
     writeSnapshot();
+    if (accountFresh && account) {
+      // A link the read names is known even when this device's account answer predates it.
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- an argument, not state
+      const known = new Set([
+        ...account.links.map((l) => l.id),
+        ...fresh.links.map((l) => l.linkId),
+      ]);
+      purgeOrphans(fresh, known);
+    }
   } catch (err) {
     if (mine !== seq) return;
     Log.w('timetable', `the read failed, the kept copy stays: ${String(err)}`);

@@ -433,6 +433,13 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### A frame an old app does not know: `calendar_personal` (2026-12-19)
+
+**What:** a snapshot of the Calendrier's personal layer, a silent control event on the account's own "Mes notes" thread
+([decision](decisions/2026-12-19/calendrier-personal-layer-in-mes-notes.md)). **What an old app does:** it ignores the
+unknown event and ACKs it, so nothing blocks the delivery queue; it has no personal layer and shows none. It keeps
+the Calendrier as before. **Removal:** nothing to delete (the frame is the design); no old path is kept alive for it.
+
 ### Frames an old app does not route (2026-12-17)
 
 **What:** `live.list.changed` (social-service, a live went on air) and `calls.sibling.changed` (chat-delivery,

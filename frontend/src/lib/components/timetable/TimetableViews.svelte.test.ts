@@ -29,6 +29,7 @@ const lesson = (
   linkName: 'EDT',
   color: '#2f6fed',
   uid: title,
+  occ: '',
   title,
   allDay: false,
   start: new Date(2026, 10, 9, h1),

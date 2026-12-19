@@ -15,8 +15,8 @@ and shows no association event. Decisions: [calendrier-ics](decisions/2026-12-18
   under its OWN secret `TIMETABLE_KEY_ENCRYPTION_SECRET`, and follows the account. Account erasure deletes both tables.
 - **The server is a fetch relay, it does not parse.** `GET /api/timetable/feeds` fetches each link on
   demand (SSRF guard, size cap, content-type and `BEGIN:VCALENDAR` checks) and answers
-  `{ links: [{ linkId, status, ics }] }` with the RAW file. It keeps nothing: no cache, no table of
-  events, no parse. A link that does not open yields a per-link status and the others still answer.
+  `{ links: [{ linkId, status, ics }] }` with the RAW file. It keeps no lesson: no cache, no table of
+  events, no parse (the member's personal layer is elsewhere: [below](#the-personal-layer-2026-12-19)). A link that does not open yields a per-link status and the others still answer.
   A HIDDEN link is not read at all (the client would drop it, and the read costs the school's host).
   The answer is bounded in total: `MAX_RELAY_BYTES` = 2 MiB of file text across the links (a year of
   lessons is a few hundred KB, so eight ordinary links fit), taken in link order, the rest answered
@@ -34,6 +34,26 @@ and shows no association event. Decisions: [calendrier-ics](decisions/2026-12-18
   "Mes liens" shows or hides each link, remembered on the account.
 - **Details** (room, description, teacher) are shown only when the ICS provides them: room from LOCATION,
   teacher only from ORGANIZER CN or ATTENDEE ROLE=CHAIR, never invented.
+
+## The personal layer (2026-12-19)
+
+**What the server keeps, exactly (amended 2026-12-19, it used to read "nothing").** About the LESSONS: still nothing (the
+relay above caches no event). About the links: what it kept (name, colour, hidden, the URL sealed under the server secret).
+About the member's PERSONAL LAYER - hidden sessions, notes, own slots, subject colours: **nothing in any table**. The layer is
+kept on each device sealed under the device key and travels between the member's devices only as MLS ciphertext, in
+snapshot frames `calendar_personal` on the account's own "Mes notes" thread, like "Tout marquer comme lu"; the delivery
+service holds ciphertext it cannot read, as for any message. No new key, no new endpoint, no migration. Decision,
+merge rule, identity, purge and limits: [calendrier-personal-layer-in-mes-notes](decisions/2026-12-19/calendrier-personal-layer-in-mes-notes.md).
+
+- **Code**: `timetable/personalLayer.ts` (pure model: merge, bounds, snapshot, identity, orphans, `applyLayer`),
+  `personalLayerSync.ts` (sealed copy, carrier, send, receive, answer), `personalLayerFrame.ts` (the event name),
+  `personalLayerStore.svelte.ts` (the screens' reactive layer and gestures), the receiving branch `applyCalendarPersonal` in
+  `mls-client/messagePipeline/systemMessageHandler.ts`, the carrier registered by `ChatBackgroundService.svelte`, the
+  parser's `occ` (a session's occurrence key).
+- **Tests**: `personalLayer.test.ts` (merge permutations, bounds, snapshot, identity, hide filter, purge),
+  `personalLayerSync.test.ts` (devices exchanging snapshots: no self thread, new device, concurrent edits, refusals),
+  `personalLayerStore.svelte.test.ts`, `systemMessageHandler.calendarPersonal.test.ts`, `icsParser.test.ts` (`occ`).
+- **Not built yet**: the UI (hide, note, own slot, "Cours masques", colour picker), waiting on the pinned-card change.
 
 ## Security (P1, SSRF, and a stranger's file)
 

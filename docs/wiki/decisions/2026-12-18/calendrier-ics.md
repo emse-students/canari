@@ -19,7 +19,7 @@ sale) and 7 (simplicity). Mechanism: [timetable](../../timetable.md).
    VCALENDAR checks) that answers the raw bytes and keeps nothing, and the device parses and expands for
    the window it shows, under a deterministic work budget. Considered and kept: the server cannot be asked
    to cap a parse, because every cap there is a share of everyone's CPU.
-6. **The server keeps no course.** No cache, no event table. The device keeps its last parsed read for
+6. **The server keeps no course.** *(Amended 2026-12-19: the member's personal layer is kept encrypted on the devices and synced through "Mes notes", still nothing on the server: [decision](../2026-12-19/calendrier-personal-layer-in-mes-notes.md).)* No cache, no event table. The device keeps its last parsed read for
    instant and offline display and re-reads at every opening. No refresh button.
 7. **Views.** Desktop: Semaine (default), Mois (classic grid), Liste. Phone: Jour (default) and Liste.
    "Mes liens" shows or hides each link, remembered.

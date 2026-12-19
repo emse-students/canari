@@ -50,6 +50,7 @@ const readOf = (title: string): TimetableRead => ({
       events: [
         {
           uid: title,
+          occ: '',
           title,
           start: '2026-11-09T08:00:00.000Z',
           end: '2026-11-09T09:00:00.000Z',

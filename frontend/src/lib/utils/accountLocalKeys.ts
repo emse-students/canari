@@ -125,6 +125,13 @@ export const ACCOUNT_KEY = {
    */
   mailOutbox: (userId: string, slot: string) => `canari_mail_outbox:v1:${userId}:${slot}`,
   /**
+   * `timetable/personalLayerSync.ts`: the Calendrier's personal layer (hidden sessions, notes, own slots,
+   * subject colours), SEALED under the device key. It is the member's data, told to their other devices
+   * through "Mes notes": a chosen sign-out and the account deletion erase it, an expired session keeps it.
+   */
+  timetablePersonal: (userId: string, slot: string) =>
+    `canari_timetable_personal:v1:${userId}:${slot}`,
+  /**
    * `workspaceSnapshot.ts`: the account's last community list, drawn before the network answers.
    * Called with `''` it is the prefix every sign-out erases.
    */
@@ -537,6 +544,7 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.mailLocalDraft(userId, ''),
     ACCOUNT_KEY.mailLocalCopy(userId, ''),
     ACCOUNT_KEY.mailOutbox(userId, ''),
+    ACCOUNT_KEY.timetablePersonal(userId, ''),
     ACCOUNT_KEY.promptDeclines(userId, ''),
   ];
 }

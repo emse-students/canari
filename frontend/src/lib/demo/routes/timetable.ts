@@ -44,6 +44,7 @@ function lesson(
 ): TimetableEvent {
   return {
     uid,
+    occ: '',
     title,
     start: dayAt(day, h1 - 1),
     end: dayAt(day, h2 - 1),
@@ -67,6 +68,7 @@ const SCHOOL: TimetableEvent[] = [
   lesson('s9', 'Gestion', 4, 9, 11, { room: 'B-020' }),
   {
     uid: 's10',
+    occ: '',
     title: "Vacances de fin d'annee",
     start: '2026-12-21',
     end: '2027-01-04',
