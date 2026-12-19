@@ -83,6 +83,17 @@ Device (`icsParser.ts`), all bounds numbers in the file and proven by counting, 
   UNTIL, BYDAY with ordinals, BYMONTHDAY, BYMONTH, BYSETPOS), EXDATE, RDATE, RECURRENCE-ID overrides,
   CANCELLED. Unsupported rules are counted, not guessed.
 
+## The feed card
+
+Owner, 2026-12-19 ("comme la carte mail"): `CalendarActivationCard` in the feed, right after the school
+mail card, the Alumni-link pattern on `FeedPromptCard`: one line, "Ton emploi du temps dans Canari",
+and "Activer". Shown only while the account is KNOWN (`timetableAccount()`) and the section is OFF, so
+it leaves by itself once the section is on. Dismissed means gone from durable state: the help
+`prompt-calendar-activation` in the account's server-side `help_seen` (on the three help-id lists).
+"Activer" runs `activateTimetable` in `timetableStore.svelte.ts`, the SAME function as the page's own
+"Le Calendrier est désactivé - Activer" button, then opens `/timetable` to paste the link; a refusal is
+written on the card (and logged), never swallowed. Test: `CalendarActivationCard.svelte.test.ts`.
+
 ## The secret
 
 `TIMETABLE_KEY_ENCRYPTION_SECRET` (dev: `DEV_TIMETABLE_KEY_ENCRYPTION_SECRET`; social-service; 64 hex
