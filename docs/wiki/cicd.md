@@ -4121,11 +4121,15 @@ role since 2026-12-19, a `maintain` approver who pushed still does not count).
 A colleague with write access whose AI-written visual change was merged before anyone looked is what asked
 for it. A pull request by an admin or maintain-role author, and Dependabot's, are automatic: no label, no
 approval (the author's own role is the approval, and `Maintainer approval` is posted green). **The
-exemption covers the whole branch**: every commit's author AND committer must be a maintainer by role (or
-`web-flow`; a commit with no linked login is foreign), so a write-role collaborator's push to an admin's
-pull request sends it down the contributor path. **A role or a commit list that cannot be read fails
-closed** (contributor path, `::error::`). The `approval` step judges this once and hands `exempt` and its
-head to the arming step.
+exemption follows who PUSHED, never what the commits claim** (commit logins come from forgeable e-mails):
+the `approval` step records, per head, a `Branch lineage` status (`v1;m=<1|0>;p=<pushers>`) from the
+`synchronize` event's sender; `m` stays 1 only while every push was a maintainer's, and a maintainer's
+`opened` / `reopened` / `ready_for_review` vouches for the head. A maintainer author is exempt only on a head
+whose marker, made by the Actions bot, says `m=1`; otherwise the PR is disarmed and takes the contributor path.
+The same markers feed the "an approver who pushed does not count" rule. More than 250 commits, or a role or a
+status that cannot be read, fail closed (`::error::`). The step judges this once and hands `exempt`,
+`lineage_lost` and its head to the arming step. Reasoning and limits:
+[decisions](decisions/2026-12-19/admins-arm-their-own-pull-requests.md).
 **No account name is written in the workflow** (owner, 2026-12-19, "Je n'aime pas le fait de hardcoder des trucs").
 
 The label name and the roles live ONCE, in the workflow's top-level `env` (`READY_LABEL`, `MAINTAINER_ROLES`), inside a

@@ -199,7 +199,7 @@ run_case() {
   local def=true
   case "$2" in "$MAINT" | some-admin | some-maintainer) def=exempt ;; esac
   out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_OUTPUT="$work/output" IS_DEPENDABOT="$1" IS_FORK="${CASE_FORK:-false}" REPO=o/r PR=5 MAINTAINER_ROLES="admin maintain" READY_LABEL="$READY" GITHUB_STEP_SUMMARY="$work/summary" AUTHOR="$2" HEAD_REF="$3" GH_TOKEN=x \
-    HEAD_SHA="${CASE_HEAD:-$M2}" EVENT_ACTION="${CASE_ACTION:-synchronize}" APPROVED="${CASE_APPROVED-$def}" APPROVED_HEAD="${CASE_APPROVED_HEAD:-${CASE_HEAD:-$M2}}" FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
+    HEAD_SHA="${CASE_HEAD:-$M2}" EVENT_ACTION="${CASE_ACTION:-synchronize}" APPROVED="${CASE_APPROVED-$def}" APPROVED_HEAD="${CASE_APPROVED_HEAD:-${CASE_HEAD:-$M2}}" LINEAGE_LOST="${CASE_LINEAGE_LOST:-}" FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
   st=$?
 }
 # Armed: by the shared step (`armable=true`), or - the App's path - by the step itself, bound to the
@@ -1033,6 +1033,24 @@ not_armed "B37 a verdict that is not exempt (a foreign commit on the branch) sen
 fixtures
 CASE_ACTION=unlabeled FAKE_PERMISSION=maintain run_case false 'some-maintainer' 'fix/x'
 if [ "$st" = 0 ] && ! armed && grep -q 'nothing to do' <<<"$out"; then pass "B37 a label event on a maintainer's pull request does nothing"; else fail "B37 a label event touched a maintainer's pull request (exit $st)" "$out"; fi
+
+# A MAINTAINER'S PULL REQUEST THAT A NON-MAINTAINER PUSHED TO LOSES ITS ARMING AT ONCE (review of #5041): it was
+# armed on the maintainer's own work, and the approval step hands lineage_lost when the head has no proof that
+# only maintainers pushed. It was never labelled, so only this rule disarms it.
+case_lineage_lost() {
+  fixtures; echo '{"autoMergeRequest": {"mergeMethod": "SQUASH"}}' >"$work/fix/armed.json"
+  CASE_LINEAGE_LOST=1 CASE_APPROVED=false CASE_ACTION=synchronize FAKE_PERMISSION=admin run_case false 'some-admin' 'fix/x'
+}
+case_lineage_lost
+if [ "$st" = 0 ] && ! armed && disarmed; then pass "B37 a maintainer's armed pull request that a non-maintainer pushed to is disarmed, never labelled or not"; else fail "B37 a lineage loss left it armed (exit $st)" "$out"; fi
+fixtures; echo '{"autoMergeRequest": {"mergeMethod": "SQUASH"}}' >"$work/fix/armed.json"
+CASE_APPROVED=false CASE_ACTION=synchronize FAKE_PERMS="alice=write" run_case false alice 'fix/x'
+if [ "$st" = 0 ] && ! disarmed; then pass "B37 a write-role author's own arming is still left alone (the lineage rule is for maintainers' pull requests)"; else fail "B37 a contributor's own arming was disarmed (exit $st)" "$out"; fi
+sed -E 's/disarm_if_armed "a non-maintainer pushed[^"]*"/true/' "$work/step.raw" >"$work/mutant.raw"
+if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the lineage disarm gate was not found"; else
+  STEP_RAW="$work/mutant.raw" case_lineage_lost
+  if ! disarmed; then pass "B38 without the lineage disarm gate the maintainer's pull request stays armed"; else fail "B38 the lineage mutation still disarmed" "$out"; fi
+fi
 
 # The job-level condition is `D && (T || R)` (draft, target event, same repository), written
 # `T && D || D && R` so the siblings' two lines stay as they are: a fork's pull_request_target event runs

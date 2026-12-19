@@ -187,6 +187,12 @@ jobs:
           # A fork is NEVER exempt, whatever login it carries: a boolean from a comparison, no pull
           # request text is interpolated (a deleted fork reads as a fork).
           IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+          # The push as the EVENT reports it: who made it (the one trusted signal), the head it left and the
+          # head it replaced. Env, never interpolated into the script.
+          EVENT_ACTION: ${{ github.event.action }}
+          SENDER: ${{ github.event.sender.login }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
           context='Maintainer approval'
@@ -217,51 +223,120 @@ jobs:
             done
             return 1
           }
-          branch_is_maintainers_only() {
-            local logins login role seen=' '
-            if ! logins="$(gh api "repos/$REPO/pulls/$PR/commits?per_page=100" --paginate --jq '.[] | (.author.login // "(none)"), (.committer.login // "(none)")')"; then
-              echo "::error::#$PR: its commits could not be read - treated as NOT maintainer-only (fail closed), so an approval is asked."
+          # WHO PUSHED IS KNOWN ONLY AT THE PUSH, AND ONLY FROM THE EVENT (review of #5041, owner-side
+          # threat: a write-role collaborator pushes to a maintainer's open pull request). The author and
+          # committer LOGINS of a commit come from its e-mail addresses, which anyone can forge, and the
+          # timeline's `committed` events carry no actor at all (measured on #5041): neither says who
+          # pushed. The one trusted signal is `github.event.sender.login` of the `synchronize` run that
+          # the push raised. It is made DURABLE by a commit status, "Branch lineage", that THIS step posts
+          # (so its creator is the Actions bot, which a person cannot be) on the head the event carries:
+          #   v1;m=<1|0>;p=<logins that pushed, lower case, comma separated, or + when unknown>
+          # m=1 means "every push to this branch so far was a maintainer's". A push extends the marker of
+          # its parent (`before`): m stays 1 only if the sender is a maintainer by role AND the parent
+          # was m=1; a parent with no marker (a branch older than this rule, a head nobody judged) gives
+          # m=0. A maintainer's own `opened`, `reopened` or `ready_for_review` VOUCHES for the head as it
+          # stands (their gesture, as when they open any pull request). A status can be neither deleted
+          # nor edited, so a write-role user cannot clear a m=0: the absence of proof is the fail-safe
+          # state and only a maintainer's vouch restores it. Statuses from anybody but the Actions bot
+          # are not read. (Stated limit: a write-role user can still run a workflow of their own branch
+          # that posts as the Actions bot - the trust already granted with write access, see CONTRIBUTING.)
+          is_hex40() { [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]]; }
+          role_is_maintainer() { # <login>: an unreadable role is NOT a maintainer
+            local r
+            if ! r="$(gh api "repos/$REPO/collaborators/$1/permission" --jq '.role_name')"; then
+              echo "::error::#$PR: the role of $1 could not be read - treated as NOT a maintainer (fail closed)."
               return 1
             fi
-            while IFS= read -r login; do
-              [ -n "$login" ] || continue
-              case "$seen" in *" ${login,,} "*) continue ;; esac
-              if [ "$login" = '(none)' ]; then
-                echo "::warning::#$PR: a commit has no linked GitHub login - foreign, so an approval is asked."
-                return 1
-              fi
-              if [ "$login" != 'web-flow' ]; then
-                if ! role="$(gh api "repos/$REPO/collaborators/$login/permission" --jq '.role_name')"; then
-                  echo "::error::#$PR: the role of commit author $login could not be read - treated as NOT maintainer-only (fail closed)."
-                  return 1
-                fi
-                if ! is_maintainer_role "$role"; then
-                  echo "::warning::#$PR: $login ('$role') has a commit on this branch - not maintainer-only, so an approval is asked."
-                  return 1
-                fi
-              fi
-              seen="$seen${login,,} "
-            done <<<"$logins"
-            echo "#$PR: every commit is by a maintainer or web-flow."
+            is_maintainer_role "$r"
           }
+          marker_of() { # <sha>: the description of the newest lineage status the Actions bot made there; nothing when none or unreadable (said)
+            local d
+            if ! d="$(gh api "repos/$REPO/commits/$1/statuses?per_page=100" --jq '[.[] | select(.context == "Branch lineage" and .creator.login == "github-actions[bot]")] | .[0].description // empty')"; then
+              echo "::error::#$PR: the lineage marker of ${1:0:7} could not be read - treated as absent (fail closed)."
+              return 0
+            fi
+            printf '%s' "$d"
+          }
+          parse_marker() { # <description>: sets M_FLAG and M_PUSHERS, fails on anything but the v1 shape
+            [[ "$1" =~ ^v1\;m=([01])\;p=(.*)$ ]] || return 1
+            M_FLAG="${BASH_REMATCH[1]}"
+            M_PUSHERS="${BASH_REMATCH[2]}"
+          }
+          # The commit list: metadata only, so FORGEABLE, kept as a floor for the pushers and never as a
+          # proof. GitHub lists at most 250 commits even with --paginate: a count that differs from the
+          # pull request's own, or 250 and more, is OVERFLOW (unknown, said); a failed read is UNREADABLE.
+          md_state=ok
+          md_logins=''
+          if cnt="$(gh api "repos/$REPO/pulls/$PR" --jq '.commits')" && lst="$(gh api "repos/$REPO/pulls/$PR/commits?per_page=100" --paginate --jq '.[] | (.author.login // "(none)"), (.committer.login // "(none)")')"; then
+            listed=$(( $(grep -c . <<<"$lst" || true) / 2 ))
+            if ! [[ "$cnt" =~ ^[0-9]+$ ]] || [ "$cnt" -ge 250 ] || [ "$listed" != "$cnt" ]; then
+              echo "::error::#$PR: its commit list cannot be trusted ($listed listed, the pull request says '$cnt', GitHub stops at 250) - overflow: its pushers are unknown."
+              md_state=overflow
+            else
+              md_logins="$({ grep -vx -e '(none)' -e 'web-flow' <<<"$lst" || true; } | tr 'A-Z' 'a-z' | sort -u)"
+            fi
+          else
+            echo "::error::#$PR: its commits could not be read."
+            md_state=unreadable
+          fi
+          # Mark the head the EVENT carries (the push it reports), not the head read now: a later push
+          # has its own run and its own marker, and the chain stays whole.
+          case "$EVENT_ACTION" in synchronize | opened | reopened | ready_for_review) mark_event=1 ;; *) mark_event='' ;; esac
+          if [ -n "$mark_event" ] && is_hex40 "${EVENT_HEAD:-}" && [ "$AUTHOR" != 'dependabot[bot]' ] && [ "$AUTHOR" != 'canari-auto-merge[bot]' ]; then
+            cur="$(marker_of "$EVENT_HEAD")"
+            sender_m=0
+            if [ -n "${SENDER:-}" ] && role_is_maintainer "$SENDER"; then sender_m=1; fi
+            prev_p=''
+            m=$sender_m
+            if [ "$EVENT_ACTION" = 'synchronize' ]; then
+              m=0
+              if is_hex40 "${BEFORE_SHA:-}"; then
+                pd="$(marker_of "$BEFORE_SHA")"
+                if [ -n "$pd" ] && parse_marker "$pd"; then
+                  prev_p="$M_PUSHERS"
+                  if [ "$M_FLAG" = 1 ] && [ "$sender_m" = 1 ]; then m=1; fi
+                else
+                  echo "::warning::#$PR: the previous head ${BEFORE_SHA:0:7} carries no lineage proof - this push cannot be vouched (a maintainer's ready for review does)."
+                fi
+              fi
+            elif [ -n "$cur" ] && parse_marker "$cur"; then
+              prev_p="$M_PUSHERS"
+              if [ "$M_FLAG" = 1 ]; then m=1; fi
+            fi
+            if [ "$md_state" != ok ] || [[ ",$prev_p," == *,+,* ]]; then
+              p='+'
+            else
+              p="$({ printf '%s\n' "$md_logins" "${SENDER,,}"; tr ',' '\n' <<<"$prev_p"; } | { grep -v '^$' || true; } | sort -u | paste -sd, -)"
+              if [ "${#p}" -gt 110 ]; then p='+'; fi
+            fi
+            desc="v1;m=$m;p=$p"
+            if [ "$EVENT_ACTION" = 'synchronize' ] && [ -n "$cur" ]; then
+              echo "#$PR: ${EVENT_HEAD:0:7} already carries its lineage marker - a rerun keeps it."
+            elif [ "$cur" = "$desc" ]; then
+              echo "#$PR: ${EVENT_HEAD:0:7} already carries '$desc'."
+            elif gh api "repos/$REPO/statuses/$EVENT_HEAD" -f state=success -f context='Branch lineage' -f description="$desc" >/dev/null; then
+              echo "#$PR: lineage of ${EVENT_HEAD:0:7} recorded as '$desc' (sender $SENDER, event $EVENT_ACTION)."
+            else
+              echo "::error::#$PR: the lineage marker of ${EVENT_HEAD:0:7} could not be posted - a maintainer's pull request will not be exempt on it (fail closed)."
+            fi
+          fi
           exempt=''
+          lineage_lost=''
+          hm=''
           if [ "${IS_FORK:?}" != 'true' ]; then
             if [ "$AUTHOR" = 'dependabot[bot]' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ]; then
               exempt=1
-            elif arole="$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.role_name')"; then
-              echo "approval: the role of $AUTHOR is '$arole'."
-              if is_maintainer_role "$arole"; then
-                # THE EXEMPTION COVERS THE WHOLE BRANCH, NOT ONLY ITS AUTHOR (review of #5041): a
-                # write-role collaborator can push a commit to a maintainer's open pull request, and the
-                # author's role alone would then bless it unseen. Every commit's author AND committer must
-                # be a maintainer by role, or web-flow (GitHub's own commits); a commit with no linked
-                # login is foreign. Any read error is NOT exempt (fail closed), said at error level.
-                if branch_is_maintainers_only; then exempt=1; fi
+            elif role_is_maintainer "$AUTHOR"; then
+              hm="$(marker_of "$head")"
+              if [ -n "$hm" ] && parse_marker "$hm" && [ "$M_FLAG" = 1 ]; then
+                exempt=1
+              else
+                lineage_lost=1
+                echo "::warning::#$PR: $AUTHOR is a maintainer but ${head:0:7} has no proof that every push was a maintainer's (marker '${hm:-none}') - the contributor path: a label AND another maintainer's approval, or a maintainer's ready for review."
               fi
-            else
-              echo "::error::#$PR: the role of its author $AUTHOR could not be read - treated as NOT a maintainer (fail closed), so an approval is asked."
             fi
           fi
+          out "lineage_lost=$lineage_lost"
           if [ -n "$exempt" ]; then
             echo "$AUTHOR's pull requests arm themselves: no approval is asked."
             out "approved=exempt"
@@ -280,11 +355,25 @@ jobs:
           # approval of a branch they also fixed covers the contributor's commits, which are what is
           # being approved. Without it, a branch the only admin repaired could never merge
           # (2026-12-17, #4969). Decided by the role, read live, never by a login.
-          if ! pushers="$(gh api "repos/$REPO/pulls/$PR/commits?per_page=100" --paginate --jq '.[] | (.author.login // empty), (.committer.login // empty)')"; then
+          # THE PUSHERS ARE THE SENDERS RECORDED IN THE LINEAGE MARKER, with the commit metadata only as
+          # a floor (forgeable: a maintainer could otherwise approve their own push under another
+          # name). An overflowing commit list or a marker that lists + (too many to record) means
+          # "everybody pushed": no approver counts but an admin.
+          if [ "$md_state" = 'unreadable' ]; then
             echo "::error::#$PR: its commits could not be read - verdict UNKNOWN (pending)."
             out "approved=unknown"
             post pending "Commits unreadable: waiting" || true
             exit 0
+          fi
+          pushers_all=''
+          if [ "$md_state" = 'overflow' ]; then pushers_all=1; fi
+          pushers="$md_logins"
+          [ -n "$hm" ] || hm="$(marker_of "$head")"
+          if [ -n "$hm" ] && parse_marker "$hm"; then
+            pushers="$pushers"$'\n'"${M_PUSHERS//,/$'\n'}"
+            if [[ ",$M_PUSHERS," == *,+,* ]]; then pushers_all=1; fi
+          else
+            echo "::warning::#$PR: ${head:0:7} carries no lineage marker - its pushers are read from commit metadata alone, which can be forged."
           fi
           # The LATEST review of each login that says something (a comment changes nothing); the list
           # is in time order. An approval counts only on the CURRENT head, from a login other than the
@@ -302,7 +391,7 @@ jobs:
               unreadable="$login"
               continue
             fi
-            pushed=''
+            pushed="$pushers_all"
             while IFS= read -r pusher; do
               if [ -n "$pusher" ] && [ "${pusher,,}" = "${login,,}" ]; then pushed=1; break; fi
             done <<<"$pushers"
@@ -383,6 +472,8 @@ jobs:
           # The verdict of the `approval` step above and the head it judged (see there).
           APPROVED: ${{ steps.approval.outputs.approved }}
           APPROVED_HEAD: ${{ steps.approval.outputs.head }}
+          # 1 when the author is a maintainer by role but the head has no proof that only maintainers pushed.
+          LINEAGE_LOST: ${{ steps.approval.outputs.lineage_lost }}
           # canari-only:end
         run: |
           set -euo pipefail
@@ -742,6 +833,12 @@ jobs:
           case "$permission" in
             admin | maintain | write)
               if ! author_is_maintainer; then
+                # A maintainer's pull request that a non-maintainer pushed to LOSES its automatic arming
+                # at once, even though it was never labelled: what was armed was the maintainer's own work.
+                if [ "${LINEAGE_LOST:-}" = '1' ]; then
+                  echo "::warning::#$PR: $AUTHOR is a maintainer but a non-maintainer pushed to this branch (or it was never vouched) - it takes the contributor path."
+                  disarm_if_armed "a non-maintainer pushed to a maintainer's pull request"
+                fi
                 if ! last="$(gh api "repos/$REPO/issues/$PR/events?per_page=100" --paginate --jq '.[] | select((.event == "labeled" or .event == "unlabeled") and .label.name == $ENV.READY_LABEL) | .event + " " + (.actor.login // "")' | tail -n 1)"; then
                   echo "::error::#$PR: its label history could not be read, so nobody can say whether its author asked for the merge - not armed."
                   echo "armable=false" >> "$GITHUB_OUTPUT"

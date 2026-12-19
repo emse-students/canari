@@ -65,7 +65,24 @@ case "$2" in
     for kv in ${FAKE_ROLES:-}; do [ "${kv%%=*}" = "$login" ] && { echo "${kv#*=}"; exit 0; }; done
     echo read
     ;;
-  repos/o/r/statuses/*) if [ "${FAKE_POST_FAIL:-}" = 1 ]; then echo "HTTP 403" >&2; exit 1; fi ;;
+  repos/o/r/commits/*/statuses*)
+    [ "${FAKE_STATUS_FAIL:-}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
+    sha="$(sed 's#repos/o/r/commits/\([0-9a-f]*\)/statuses.*#\1#' <<<"$2")"
+    if [ -f "$FIX/status_$sha.json" ]; then serve "$FIX/status_$sha.json"; else echo '[]' | jq -r "${jqexpr:-.}"; fi
+    ;;
+  repos/o/r/statuses/*)
+    if [ "${FAKE_POST_FAIL:-}" = 1 ]; then echo "HTTP 403" >&2; exit 1; fi
+    # A lineage marker posted by the step is the Actions bot's: it is read back by the next lookup.
+    ctx=''; desc=''
+    for ((i = 0; i < ${#args[@]}; i++)); do
+      case "${args[$i]}" in context=*) ctx="${args[$i]#context=}" ;; description=*) desc="${args[$i]#description=}" ;; esac
+    done
+    if [ "$ctx" = 'Branch lineage' ]; then
+      sha="${2#repos/o/r/statuses/}"
+      [ -f "$FIX/status_$sha.json" ] || echo '[]' >"$FIX/status_$sha.json"
+      jq --arg d "$desc" '[{context: "Branch lineage", creator: {login: "github-actions[bot]"}, state: "success", description: $d}] + .' "$FIX/status_$sha.json" >"$FIX/tmp" && mv "$FIX/tmp" "$FIX/status_$sha.json"
+    fi
+    ;;
   *) echo "unexpected $*" >&2; exit 1 ;;
 esac
 SH
@@ -92,45 +109,87 @@ review() { # <login> <state> <commit>
 }
 fixtures() { # <review lines...>
   rm -rf "$work/fix"; mkdir -p "$work/fix"
-  echo "{\"head\": {\"sha\": \"$HEAD\"}}" >"$work/fix/pull.json"
   if [ $# -gt 0 ]; then printf '%s\n' "$@" | jq -s . >"$work/fix/reviews.json"; else echo '[]' >"$work/fix/reviews.json"; fi
   echo '[{"author": {"login": "alice"}, "committer": {"login": "web-flow"}}]' >"$work/fix/commits.json"
   if [ -n "${FAKE_COMMITS_JSON:-}" ]; then echo "$FAKE_COMMITS_JSON" >"$work/fix/commits.json"; fi
+  # The pull request's own commit count, which the step compares with the listed commits (GitHub stops at 250).
+  echo "{\"head\": {\"sha\": \"$HEAD\"}, \"commits\": ${FAKE_COMMIT_COUNT:-$(jq length "$work/fix/commits.json")}}" >"$work/fix/pull.json"
 }
+# A lineage status as the Actions bot (or, to forge one, somebody else) leaves it on a commit.
+marker() { # <sha> <description> [<creator>]
+  local f="$work/fix/status_$1.json"
+  [ -f "$f" ] || echo '[]' >"$f"
+  jq --arg d "$2" --arg c "${3:-github-actions[bot]}" '[{context: "Branch lineage", creator: {login: $c}, state: "success", description: $d}] + .' "$f" >"$work/fix/tmp" && mv "$work/fix/tmp" "$f"
+}
+vouched() { marker "$HEAD" "v1;m=1;p=$1"; } # the head's lineage as a maintainer left it
 run_case() { # <author> [<dependabot true|false>]  (FAKE_ROLES etc. in the environment; STEP_RAW to mutate)
   cp "${STEP_RAW:-$work/step.raw}" "$work/step.sh"
   : >"$work/gh.log"
   : >"$work/output"
-  out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_STEP_SUMMARY="$work/summary" GITHUB_OUTPUT="$work/output" REPO=o/r PR=5 AUTHOR="$1" IS_FORK="${CASE_FORK:-false}" \
+  out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_STEP_SUMMARY="$work/summary" GITHUB_OUTPUT="$work/output" REPO=o/r PR=5 AUTHOR="$1" IS_FORK="${CASE_FORK:-false}" EVENT_ACTION="${CASE_ACTION:-labeled}" SENDER="${CASE_SENDER:-}" EVENT_HEAD="${CASE_EVENT_HEAD:-$HEAD}" BEFORE_SHA="${CASE_BEFORE:-}" \
     MAINTAINER_ROLES="$ROLES" GH_TOKEN=x FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
   st=$?
-  state="$(sed -n 's/^api repos\/o\/r\/statuses\/[0-9a-f]* .*-f state=\([a-z]*\) .*/\1/p' "$work/gh.log" | tail -n 1)"
+  state="$(grep 'context=Maintainer approval' "$work/gh.log" | sed -n 's/^api repos\/o\/r\/statuses\/[0-9a-f]* .*-f state=\([a-z]*\) .*/\1/p' | tail -n 1)"
   verdict="$(sed -n 's/^approved=//p' "$work/output" | tail -n 1)"
   judged="$(sed -n 's/^head=//p' "$work/output" | tail -n 1)"
-  posted_to="$(sed -n 's/^api repos\/o\/r\/statuses\/\([0-9a-f]*\) .*/\1/p' "$work/gh.log" | tail -n 1)"
+  posted_to="$(grep 'context=Maintainer approval' "$work/gh.log" | sed -n 's/^api repos\/o\/r\/statuses\/\([0-9a-f]*\) .*/\1/p' | tail -n 1)"
+  lineage_posted="$(grep 'context=Branch lineage' "$work/gh.log" | sed -n 's/.*-f description=\(.*\)$/\1/p' | tail -n 1)"
 }
 expect() { # <name> <state> [<exit>]
   if [ "$state" = "$2" ] && [ "$st" = "${3:-0}" ]; then pass "$1"; else fail "$1 (state '$state', exit $st, wanted '$2')" "$out"; fi
 }
 
 # ── who needs no approval ─────────────────────────────────────────────────────────────────────────
-FAKE_COMMITS_JSON="$(mc "$MAINT")" fixtures; FAKE_ROLES="$MAINT=admin" run_case "$MAINT"; expect "an admin's own pull request passes by itself" success
-FAKE_COMMITS_JSON="$(mc someone)" fixtures; FAKE_ROLES="someone=maintain" run_case someone; expect "a maintain-role author's own pull request passes by itself" success
-# THE EXEMPTION COVERS THE WHOLE BRANCH (review of #5041): every commit's author AND committer must be a maintainer by role, or web-flow.
-FAKE_COMMITS_JSON='[{"author": {"login": "someone"}, "committer": {"login": "web-flow"}}, {"author": {"login": "zed"}, "committer": {"login": "zed"}}]' fixtures
-FAKE_ROLES="someone=admin zed=write" run_case someone; expect "a write-role collaborator's commit on an admin's pull request ends the exemption (pending)" pending
-if grep -q 'not maintainer-only' <<<"$out"; then pass "and the run says whose commit it was"; else fail "the foreign commit was not named" "$out"; fi
-FAKE_COMMITS_JSON='[{"author": {"login": "someone"}, "committer": {"login": "zed"}}]' fixtures
-FAKE_ROLES="someone=admin zed=write" run_case someone; expect "a foreign COMMITTER (the update-branch button) ends the exemption too" pending
-FAKE_COMMITS_JSON='[{"author": {"login": "someone"}, "committer": {"login": "web-flow"}}, {"author": {"login": "pal"}, "committer": {"login": "web-flow"}}]' fixtures
-FAKE_ROLES="someone=admin pal=maintain" run_case someone; expect "an admin's pull request carrying only maintainers' commits stays exempt" success
-FAKE_COMMITS_JSON='[{"author": null, "committer": {"login": "web-flow"}}]' fixtures
-FAKE_ROLES="someone=admin" run_case someone; expect "a commit with no linked login counts as foreign (pending)" pending
-FAKE_COMMITS_JSON="$(mc someone)" fixtures
-FAKE_COMMITS_FAIL=1 FAKE_ROLES="someone=admin" run_case someone; expect "an unreadable commit list is not exempt (fail closed: pending)" pending
-if grep -q '::error::.*commits could not be read' <<<"$out"; then pass "and it is logged at error level"; else fail "the unreadable commits were swallowed" "$out"; fi
-FAKE_COMMITS_JSON="$(mc zed)" fixtures
-FAKE_ROLE_FAIL=zed FAKE_ROLES="someone=admin" run_case someone; expect "a commit author whose role cannot be read is not exempt (fail closed: pending)" pending
+fixtures; vouched "$MAINT"; FAKE_ROLES="$MAINT=admin" run_case "$MAINT"; expect "an admin's own pull request, whose head carries a vouched lineage, passes by itself" success
+fixtures; vouched someone; FAKE_ROLES="someone=maintain" run_case someone; expect "a maintain-role author's own pull request passes by itself" success
+# THE EXEMPTION FOLLOWS WHO PUSHED, read from the event's sender and kept in a status the Actions bot made
+# (review of #5041): commit metadata is forgeable, so it proves nothing.
+fixtures; FAKE_ROLES="someone=admin" run_case someone; expect "a maintainer's head with no lineage marker is NOT exempt (pending: no proof)" pending
+[ "$(sed -n 's/^lineage_lost=//p' "$work/output" | tail -n 1)" = 1 ] && pass "and the run hands lineage_lost to the arming step" || fail "lineage_lost was not handed on"
+fixtures; marker "$HEAD" "v1;m=0;p=someone,zed"; FAKE_ROLES="someone=admin zed=write" run_case someone; expect "a marker saying a non-maintainer pushed (m=0) ends the exemption" pending
+fixtures; marker "$HEAD" "v1;m=1;p=someone" zed; FAKE_ROLES="someone=admin zed=write" run_case someone; expect "a lineage status made by SOMEBODY ELSE than the Actions bot is not read" pending
+fixtures; marker "$HEAD" "v1;m=1;p=someone"; FAKE_STATUS_FAIL=1 FAKE_ROLES="someone=admin" run_case someone; expect "an unreadable marker is absent proof (fail closed: pending)" pending
+if grep -q '::error::.*lineage marker.*could not be read' <<<"$out"; then pass "and it is logged at error level"; else fail "the unreadable marker was swallowed" "$out"; fi
+fixtures; marker "$HEAD" 'v2;m=1;p=x'; FAKE_ROLES="someone=admin" run_case someone; expect "a marker that is not the v1 shape proves nothing" pending
+# A PUSH: the sender decides, the parent's marker is the chain. Commit metadata claims the admin in every case below.
+FWD='[{"author": {"login": "someone"}, "committer": {"login": "someone"}}]'
+fixtures; marker "$OLD" "v1;m=1;p=someone"
+CASE_ACTION=synchronize CASE_SENDER=zed CASE_BEFORE="$OLD" FAKE_COMMITS_JSON="$FWD" fixtures; marker "$OLD" "v1;m=1;p=someone"
+CASE_ACTION=synchronize CASE_SENDER=zed CASE_BEFORE="$OLD" FAKE_ROLES="someone=admin zed=write" run_case someone
+expect "a write-role user's push to an admin's pull request, with commits CLAIMING the admin, ends the exemption" pending
+[ "$lineage_posted" = "v1;m=0;p=someone,zed" ] && pass "and the marker recorded on the new head says so (m=0, the sender zed)" || fail "the marker posted was '$lineage_posted'"
+# DURABLE: a later push by the maintainer on top of that head does not restore it.
+fixtures; marker "$OLD" "v1;m=0;p=someone,zed"
+CASE_ACTION=synchronize CASE_SENDER=someone CASE_BEFORE="$OLD" FAKE_ROLES="someone=admin zed=write" run_case someone
+expect "a maintainer's later push on top of a non-maintainer's push stays not exempt (durable)" pending
+[ "$lineage_posted" = "v1;m=0;p=alice,someone,zed" ] && pass "and the chain keeps m=0 and both pushers" || fail "the chain marker was '$lineage_posted'"
+fixtures; marker "$OLD" "v1;m=1;p=someone"
+CASE_ACTION=synchronize CASE_SENDER=someone CASE_BEFORE="$OLD" FAKE_ROLES="someone=admin" run_case someone
+expect "a maintainer's push on top of a vouched head keeps the exemption" success
+[ "$lineage_posted" = "v1;m=1;p=alice,someone" ] && pass "and records m=1" || fail "the marker posted was '$lineage_posted'"
+fixtures
+CASE_ACTION=synchronize CASE_SENDER=someone CASE_BEFORE="$OLD" FAKE_ROLES="someone=admin" run_case someone
+expect "a maintainer's push whose parent carries NO marker cannot be vouched (pending)" pending
+fixtures
+CASE_ACTION=synchronize CASE_SENDER=someone FAKE_ROLES="someone=admin" run_case someone
+expect "a push event with no usable 'before' cannot be vouched (pending)" pending
+# VOUCHING: a maintainer's opened, reopened or ready_for_review is their own gesture on the head as it stands.
+for act in opened reopened ready_for_review; do
+  fixtures; CASE_ACTION=$act CASE_SENDER=someone FAKE_ROLES="someone=admin" run_case someone
+  expect "a maintainer's $act vouches for the head and the pull request is exempt" success
+done
+fixtures; CASE_ACTION=ready_for_review CASE_SENDER=zed FAKE_ROLES="someone=admin zed=write" run_case someone
+expect "a write-role user's ready_for_review vouches for nothing (pending)" pending
+fixtures; marker "$HEAD" "v1;m=1;p=someone"; CASE_ACTION=ready_for_review CASE_SENDER=zed FAKE_ROLES="someone=admin zed=write" run_case someone
+expect "and never withdraws a vouch already recorded" success
+fixtures; CASE_ACTION=opened CASE_SENDER=someone FAKE_ROLE_FAIL=someone FAKE_ROLES="someone=admin" run_case someone
+expect "a sender whose role cannot be read vouches for nothing (fail closed: pending)" pending
+# THE 250-COMMIT CAP: the list stops at 250 even with --paginate.
+FAKE_COMMIT_COUNT=300 fixtures; CASE_ACTION=opened CASE_SENDER=someone FAKE_ROLES="someone=admin" run_case someone
+if [ "$lineage_posted" = "v1;m=1;p=+" ] && grep -q '::error::.*cannot be trusted' <<<"$out"; then pass "a commit list shorter than the pull request's count records the pushers as unknown (+) and logs an error"; else fail "the truncated list was trusted ('$lineage_posted')" "$out"; fi
+BIG="$(jq -nc '[range(250) | {author: {login: "someone"}, committer: {login: "web-flow"}}]')"
+FAKE_COMMITS_JSON="$BIG" fixtures; CASE_ACTION=opened CASE_SENDER=someone FAKE_ROLES="someone=admin" run_case someone
+if [ "$lineage_posted" = "v1;m=1;p=+" ]; then pass "250 commits is the cap itself: the pushers are unknown (+)"; else fail "a list at the cap was trusted ('$lineage_posted')" "$out"; fi
 fixtures; FAKE_ROLES="someone=write" run_case someone; expect "a write-role author's own pull request waits (pending)" pending
 fixtures; FAKE_ROLES="someone=triage" run_case someone; expect "a triage-role author's own pull request waits (pending)" pending
 fixtures; FAKE_ROLE_FAIL=someone run_case someone
@@ -171,7 +230,7 @@ fixtures "$(review boss APPROVED "$HEAD")"; FAKE_ROLES="alice=write boss=admin" 
 verdict_is "an approved pull request hands 'true' and the head it judged to the arming step" true
 fixtures; FAKE_ROLES="alice=write" run_case alice
 verdict_is "an unapproved one hands 'false'" false
-FAKE_COMMITS_JSON="$(mc "$MAINT")" fixtures; FAKE_ROLES="$MAINT=admin" run_case "$MAINT"
+fixtures; vouched "$MAINT"; FAKE_ROLES="$MAINT=admin" run_case "$MAINT"
 verdict_is "an admin's pull request hands 'exempt'" exempt
 # ── unreadable answers never pass: verdict unknown, status pending, the step itself does not go red ──
 fixtures "$(review boss APPROVED "$HEAD")"; FAKE_API_FAIL=1 FAKE_ROLES="boss=admin" run_case alice
@@ -207,7 +266,7 @@ expect "a maintain-role approver who pushed to the branch still does not count (
 # a red step for an automatic author.
 fixtures "$(review boss APPROVED "$HEAD")"; FAKE_POST_FAIL=1 FAKE_ROLES="alice=write boss=admin" run_case alice
 if [ "$verdict" = unknown ]; then pass "a status that cannot be posted turns even an approval into verdict unknown"; else fail "a failed post kept the verdict '$verdict'" "$out"; fi
-FAKE_COMMITS_JSON="$(mc "$MAINT")" fixtures; FAKE_POST_FAIL=1 FAKE_ROLES="$MAINT=admin" run_case "$MAINT"
+fixtures; vouched "$MAINT"; FAKE_POST_FAIL=1 FAKE_ROLES="$MAINT=admin" run_case "$MAINT"
 if [ "$st" != 0 ]; then pass "an automatic author whose status cannot be posted fails the step"; else fail "an unposted exempt status passed" "$out"; fi
 # ── the roles are configuration, written once ─────────────────────────────────────────────────────
 if [ "$ROLES" = "admin maintain" ] && [ "$(grep -c '^  MAINTAINER_ROLES:' "$wf")" = 1 ]; then pass "the maintainer roles are 'admin maintain', written once in the workflow env"; else fail "MAINTAINER_ROLES is '$ROLES' or repeated"; fi
@@ -270,6 +329,7 @@ flips() { # <name> <sed expression> <expected state once removed> <author> <role
   sed -E "$expr" "$work/step.raw" >"$work/mutant.raw"
   if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "mutation '$name' changed nothing - the gate was not found"; return; fi
   fixtures "$@"
+  if [ -n "${CASE_SETUP:-}" ]; then eval "$CASE_SETUP"; fi
   STEP_RAW="$work/mutant.raw" FAKE_ROLES="$roles" run_case "$author"
   if [ "$state" = "$want" ]; then pass "mutation: without the $name gate the case flips to $want"; else fail "mutation '$name' did not flip (state '$state', wanted $want)" "$out"; fi
 }
@@ -277,10 +337,27 @@ flips "current-head" 's/\[ "\$commit" = "\$head" \]/true/' success alice "alice=
 CASE_FORK=true FAKE_COMMITS_JSON='[{"author": {"login": "zed"}, "committer": {"login": "web-flow"}}]' flips "not-the-author" 's/\[ "\$\{login,,\} " != "\$\{AUTHOR,,\}" \] \|\| continue/true/; s/\[ "\$\{login,,\}" != "\$\{AUTHOR,,\}" \] \|\| continue/true/' success alice "alice=admin" "$(review alice APPROVED "$HEAD")"
 flips "maintainer-role" 's/\[ "\$1" = "\$allowed" \]/true/' success alice "alice=write reader=read" "$(review reader APPROVED "$HEAD")"
 flips "latest-review" 's/last\[\$1\] = \$0/last[NR] = $0/' success alice "alice=write boss=admin" "$(review boss APPROVED "$HEAD")" "$(review boss DISMISSED "$HEAD")"
-FAKE_COMMITS_JSON="$(mc "$MAINT")" CASE_FORK=true flips "fork-not-exempt" 's/if \[ "\$\{IS_FORK:\?\}" != .true. \]; then/if true; then/' success "$MAINT" "$MAINT=admin"
-FAKE_COMMITS_JSON="$(mc "$MAINT")" flips "exempt-author" 's/if is_maintainer_role "\$arole"; then$/if false; then/' pending "$MAINT" "$MAINT=admin"
-FAKE_ROLE_FAIL=someone flips "role-unreadable-closed" 's/(echo "::error::#\$PR: the role of its author)/exempt=1; \1/' success someone "someone=read"
-FAKE_COMMITS_JSON='[{"author": {"login": "someone"}, "committer": {"login": "web-flow"}}, {"author": {"login": "zed"}, "committer": {"login": "zed"}}]' flips "branch-maintainers-only" 's/if branch_is_maintainers_only; then exempt=1; fi/exempt=1/' success someone "someone=admin zed=write"
+CASE_SETUP='vouched "$MAINT"' CASE_FORK=true flips "fork-not-exempt" 's/if \[ "\$\{IS_FORK:\?\}" != .true. \]; then/if true; then/' success "$MAINT" "$MAINT=admin"
+CASE_SETUP='vouched "$MAINT"' flips "exempt-author" 's/elif role_is_maintainer "\$AUTHOR"; then/elif false; then/' pending "$MAINT" "$MAINT=admin"
+CASE_SETUP='marker "$HEAD" "v1;m=0;p=someone"' flips "lineage-flag" 's/\[ "\$M_FLAG" = 1 \]; then$/true; then/' success someone "someone=admin"
+CASE_SETUP='marker "$HEAD" "v1;m=1;p=someone" zed' flips "bot-made-marker" 's/ and \.creator\.login == "github-actions\[bot\]"//' success someone "someone=admin zed=write"
+CASE_ACTION=synchronize CASE_SENDER=zed CASE_BEFORE="$OLD" CASE_SETUP='marker "$OLD" "v1;m=1;p=someone"; marker "$HEAD" "v1;m=1;p=someone"' flips "sender-is-maintainer" 's/if \[ "\$M_FLAG" = 1 \] && \[ "\$sender_m" = 1 \]; then m=1; fi/if [ "$M_FLAG" = 1 ]; then m=1; fi/' success someone "someone=admin zed=write"
+CASE_ACTION=ready_for_review CASE_SENDER=zed flips "vouch-needs-a-maintainer" 's/^( *)m=\$sender_m$/\1m=1/' success someone "someone=admin zed=write"
+CASE_ACTION=synchronize CASE_SENDER=someone CASE_BEFORE="$OLD" flips "parent-must-be-marked" 's/m=0$/m=1/' success someone "someone=admin"
+CASE_ACTION=opened CASE_SENDER=someone FAKE_COMMIT_COUNT=300 CASE_SETUP='true' flips "commit-count-guard" 's/\[ "\$listed" != "\$cnt" \]/false/' success someone "someone=admin"
+# THE APPROVER'S PUSHES ARE THE RECORDED SENDERS TOO (same class: a forged identity). The commits below name only the author.
+fixtures "$(review pal APPROVED "$HEAD")"; marker "$HEAD" "v1;m=0;p=alice,pal"; FAKE_ROLES="alice=write pal=maintain" run_case alice
+expect "a maintainer the marker records as a pusher is not counted as approver, whatever the commit metadata says" pending
+fixtures "$(review pal APPROVED "$HEAD")"; marker "$HEAD" "v1;m=0;p=+"; FAKE_ROLES="alice=write pal=maintain" run_case alice
+expect "a marker with unknown pushers (+) excludes every non-admin approver" pending
+fixtures "$(review boss APPROVED "$HEAD")"; marker "$HEAD" "v1;m=0;p=+"; FAKE_ROLES="alice=write boss=admin" run_case alice
+expect "but an admin approver still counts when the pushers are unknown" success
+fixtures "$(review pal APPROVED "$HEAD")"; marker "$HEAD" "v1;m=0;p=alice"; FAKE_ROLES="alice=write pal=maintain" run_case alice
+expect "a maintainer who did not push counts" success
+FAKE_COMMIT_COUNT=300 fixtures "$(review pal APPROVED "$HEAD")"; FAKE_ROLES="alice=write pal=maintain" run_case alice
+expect "a commit list that overflows excludes every non-admin approver too" pending
+CASE_SETUP='marker "$HEAD" "v1;m=0;p=alice,pal"' flips "recorded-pushers" 's/^ *pushers="\$pushers".*$/:/' success alice "alice=write pal=maintain" "$(review pal APPROVED "$HEAD")"
+CASE_SETUP='marker "$HEAD" "v1;m=0;p=+"' flips "unknown-pushers" 's/pushed="\$pushers_all"/pushed=""/' success alice "alice=write pal=maintain" "$(review pal APPROVED "$HEAD")"
 # A DELETED FORK reads as a fork: `head.repo` is null, and null != the repository name is true in the expression, never an exemption.
 if [ "$(grep -c 'IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}' "$wf")" = 2 ]; then pass "both steps derive IS_FORK from 'head.repo.full_name != repository', so a deleted fork (null) is a fork"; else fail "IS_FORK is not derived by that comparison in both steps"; fi
 if ! grep -q 'MAINTAINER_LOGIN' "$wf"; then pass "the workflow carries no MAINTAINER_LOGIN"; else fail "MAINTAINER_LOGIN is back in the workflow"; fi
