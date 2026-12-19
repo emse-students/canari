@@ -319,4 +319,45 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     filed = 500;
     expect(await refusal(vss.deposit(ID, deposit))).toEqual([429, 'too-many']);
   });
+
+  it('takes back from a referent what a restored server lost, and from nobody else', async () => {
+    const rows = async (table: string, key: string, id: unknown): Promise<string[]> =>
+      (await db.query(`SELECT "entry" FROM ${table} WHERE "${key}" = $1 ORDER BY "seq"`, [id])).map(
+        (r: { entry: Buffer }) => r.entry.toString('base64')
+      );
+
+    // The chain, as a backup older than its last two entries left it.
+    const chain = await rows('vss_chain_entries', 'dispositifId', ID);
+    const lostActs = chain.slice(-2);
+    await db.query('DELETE FROM vss_chain_entries WHERE "dispositifId" = $1 AND "seq" >= $2', [
+      ID,
+      chain.length - 2,
+    ]);
+    expect(await refusal(vss.restoreChain('nobody', ID, lostActs))).toEqual([404, undefined]);
+    expect(await rows('vss_chain_entries', 'dispositifId', ID)).toHaveLength(chain.length - 2);
+    expect(await vss.restoreChain('root', ID, lostActs)).toEqual({ length: chain.length });
+    takeLogged('warn', /^\[VSS\] chain of .*: 2 lost entries handed back$/);
+    expect(await vss.restoreChain('root', ID, lostActs)).toEqual({ length: chain.length });
+    expect(await rows('vss_chain_entries', 'dispositifId', ID)).toEqual(chain);
+
+    // A dossier that lost its last entry: handed back by a referent who reads it.
+    const id = Buffer.from(opened[1].id, 'hex');
+    const log = await rows('vss_dossier_entries', 'dossierId', id);
+    await db.query('DELETE FROM vss_dossier_entries WHERE "dossierId" = $1 AND "seq" = $2', [
+      id,
+      log.length - 1,
+    ]);
+    const lost = log.slice(-1);
+    expect(await refusal(vss.restoreDossier('ana', opened[1].id, lost))).toEqual([404, undefined]);
+    expect(await vss.restoreDossier('root', opened[1].id, lost)).toEqual({ length: log.length });
+    takeLogged('warn', /^\[VSS\] a dossier of .*: 1 lost entries handed back$/);
+    expect(await rows('vss_dossier_entries', 'dossierId', id)).toEqual(log);
+    // Another dossier's entry does not continue this log: refused, not kept.
+    const stranger = [base64(opened[0].entry)];
+    expect(await refusal(vss.restoreDossier('root', opened[1].id, stranger))).toEqual([
+      409,
+      'broken-chain',
+    ]);
+    expect(await rows('vss_dossier_entries', 'dossierId', id)).toEqual(log);
+  });
 });

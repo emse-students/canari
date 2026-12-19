@@ -9055,6 +9055,7 @@
   "vss_ref_withdraw": "Withdraw my proposal",
   "vss_ref_propose": "Propose",
   "vss_ref_in_post": "Referents in post",
+  "vss_ref_deleted_in_post": "Deleted account, still in the team: {names}. New dossiers stay sealed to them until a referent removes them from the team.",
   "vss_ref_root": "Salaried referent",
   "vss_ref_confirmed": "Confirmed",
   "vss_ref_this_phone": "this phone",

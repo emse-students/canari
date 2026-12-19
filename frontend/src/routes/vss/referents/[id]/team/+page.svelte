@@ -14,7 +14,13 @@
   import { readCard, type StrongActRequest, type TeamAct } from '$lib/vss/referent/native';
   import { invitationText, readCardText } from '$lib/vss/referent/qr';
   import { Desk, Team } from '$lib/vss/referent/space.svelte';
-  import { journalLine, platformName, serverName, spaceFailure } from '$lib/vss/referent/wording';
+  import {
+    deletedAccounts,
+    journalLine,
+    platformName,
+    serverName,
+    spaceFailure,
+  } from '$lib/vss/referent/wording';
   import { signedName } from '$lib/vss/wording';
 
   /**
@@ -37,6 +43,8 @@
   let removing = $state<string | null>(null);
   let alsoRemove = $state<string[]>([]);
   let profileNames = $state<Record<string, string>>({});
+  /** Colleagues in post whose account was deleted: reports still reach them until they are removed. */
+  let deleted = $state<string[]>([]);
 
   const view = $derived(team.view);
   const me = $derived(view?.me.account ?? null);
@@ -72,6 +80,7 @@
       if (name) found[account] = name;
     }
     profileNames = found;
+    deleted = await deletedAccounts((view?.referents ?? []).map((r) => r.account));
   }
 
   async function load(): Promise<void> {
@@ -323,6 +332,11 @@
 
       <section class="space-y-3">
         <h2 class="text-text-main font-bold">{m.vss_ref_in_post()}</h2>
+        {#if deleted.length > 0}
+          <p class="text-red-err text-sm" role="alert">
+            {m.vss_ref_deleted_in_post({ names: deleted.map(nameOf).join(', ') })}
+          </p>
+        {/if}
         <ul class="space-y-3">
           {#each view.referents as referent (referent.account)}
             <li class="border-cn-border bg-cn-surface space-y-3 rounded-2xl border p-4">

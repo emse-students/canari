@@ -14,7 +14,12 @@ import {
 import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { RouteParams } from '../common/route-params';
-import { ChainEntryDto, CreateDispositifDto, DossierEntryDto } from './dto/vss.dto';
+import {
+  ChainEntryDto,
+  CreateDispositifDto,
+  DossierEntryDto,
+  RestoreEntriesDto,
+} from './dto/vss.dto';
 import { VssEnabledGuard } from './vss-enabled.guard';
 import { hex32OrNotFound } from './vss-params';
 import { VssService } from './vss.service';
@@ -50,6 +55,17 @@ export class VssController {
     return this.vss.appendChain(userId, id, dto);
   }
 
+  /** Hands back to a restored server the chain entries it lost. */
+  @Post('dispositifs/:id/chain/restore')
+  @HttpCode(200)
+  restoreChain(
+    @Headers('x-user-id') userId: string,
+    @Param('id') id: string,
+    @Body() dto: RestoreEntriesDto
+  ) {
+    return this.vss.restoreChain(userId, id, dto.entries);
+  }
+
   /** The dossiers this account reads. */
   @Get('dispositifs/:id/dossiers')
   dossiers(@Headers('x-user-id') userId: string, @Param('id') id: string) {
@@ -64,6 +80,17 @@ export class VssController {
     @Query('from', new DefaultValuePipe(0), ParseIntPipe) from: number
   ) {
     return this.vss.referentRead(userId, hex32OrNotFound(dossier), from);
+  }
+
+  /** Hands back to a restored server the entries of a dossier it lost. */
+  @Post('dossiers/:dossier/restore')
+  @HttpCode(200)
+  restoreDossier(
+    @Headers('x-user-id') userId: string,
+    @Param('dossier') dossier: string,
+    @Body() dto: RestoreEntriesDto
+  ) {
+    return this.vss.restoreDossier(userId, hex32OrNotFound(dossier), dto.entries);
   }
 
   /** Writes in a dossier. */

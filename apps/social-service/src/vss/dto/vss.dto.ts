@@ -1,4 +1,7 @@
 import {
+  ArrayMaxSize,
+  ArrayNotEmpty,
+  IsArray,
   IsBase64,
   IsBoolean,
   IsInt,
@@ -51,6 +54,19 @@ export class DossierEntryDto {
   @IsBase64()
   @MaxLength(BASE64_MAX)
   entry: string;
+}
+
+/**
+ * Entries a referent's phone holds and a server restored from a backup lost, handed back in order.
+ * Each is judged as when it was first kept; none needs to be the sender's own.
+ */
+export class RestoreEntriesDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(256)
+  @IsBase64({}, { each: true })
+  @MaxLength(BASE64_MAX, { each: true })
+  entries: string[];
 }
 
 /** Asks what a deposit will cost, naming its entry by hash. */

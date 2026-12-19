@@ -21,6 +21,8 @@ const api = vi.hoisted(() => ({
   appendDossierEntry: vi.fn(),
   appendTeamEntry: vi.fn(),
   listDossiers: vi.fn(),
+  restoreTeamEntries: vi.fn(),
+  restoreDossierEntries: vi.fn(),
 }));
 const anonymous = vi.hoisted(() => ({ readScheme: vi.fn() }));
 
@@ -290,11 +292,29 @@ describe('the team', () => {
     expect(t.pending).toBeNull();
   });
 
-  it('says that the server lost entries this phone holds', async () => {
-    native.syncTeam.mockResolvedValueOnce({ view: team(), giveBack: ['x'] });
+  it('hands back what a restored server lost, then reads it whole', async () => {
+    native.syncTeam
+      .mockResolvedValueOnce({ view: team(), giveBack: ['x'] })
+      .mockResolvedValueOnce({ view: team(), giveBack: [] });
+    api.restoreTeamEntries.mockResolvedValueOnce({ length: 3 });
     const t = new Team(SCHEME);
     await t.sync();
-    expect(t.lost).toBe(true);
-    expect(t.inPost).toBe(true);
+    expect(api.restoreTeamEntries).toHaveBeenCalledWith(SCHEME, ['x']);
+    expect(t.lost).toBe(false);
+  });
+
+  it('says the loss once the hand-back is refused, or once a server keeps losing', async () => {
+    native.syncTeam.mockResolvedValue({ view: team(), giveBack: ['x'] });
+    api.restoreTeamEntries.mockRejectedValueOnce(new ApiRefusalError(404, null, 'gone'));
+    const refused = new Team(SCHEME);
+    await refused.sync();
+    expect(refused.lost).toBe(true);
+    expect(refused.inPost).toBe(true);
+
+    api.restoreTeamEntries.mockResolvedValueOnce({ length: 3 });
+    const forgetful = new Team(SCHEME);
+    await forgetful.sync();
+    expect(forgetful.lost).toBe(true);
+    expect(api.restoreTeamEntries).toHaveBeenCalledTimes(2);
   });
 });

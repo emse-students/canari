@@ -93,6 +93,21 @@ export async function readDossier(
   }
 }
 
+/** Hands back to a restored server the chain entries it lost, in order. */
+export function restoreTeamEntries(id: string, entries: string[]): Promise<{ length: number }> {
+  Log.d('VSS', 'handing back lost chain entries');
+  return json(`dispositifs/${encodeURIComponent(id)}/chain/restore`, post({ entries }));
+}
+
+/** Hands back to a restored server the entries of a dossier it lost, in order. */
+export function restoreDossierEntries(
+  dossier: string,
+  entries: string[]
+): Promise<{ length: number }> {
+  Log.d('VSS', 'handing back lost dossier entries');
+  return json(`dossiers/${encodeURIComponent(dossier)}/restore`, post({ entries }));
+}
+
 /** Writes in a dossier. */
 export function appendDossierEntry(dossier: string, entry: string): Promise<{ length: number }> {
   Log.d('VSS', 'writing in a dossier');

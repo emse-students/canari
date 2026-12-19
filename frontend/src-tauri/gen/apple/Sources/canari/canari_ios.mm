@@ -1459,6 +1459,64 @@ static void CanariObserveCallIdleTimer(void) {
   NSLog(@"[CanariIOS] listening for the screen idle timer");
 }
 
+/// NOTHING OF THE REFERENTS' SPACE IN THE APP SWITCHER. While a screen holds it, the page posts
+/// `webkit.messageHandlers.canariPrivacyScreen` `{hold: true}` (`privacyScreen.ts`), and `{hold: false}`
+/// when it lets go; every page boot posts `{hold: false}`, so a reload never leaves it on. iOS takes the
+/// switcher's snapshot AFTER `willResignActive`, so a plain opaque view is laid over the window there
+/// and taken off at `didBecomeActive`: what the snapshot shows is that view, never a dossier.
+static BOOL g_canariPrivacyScreen = NO;
+static UIView *g_canariPrivacyCover = nil;
+
+@interface CanariPrivacyScreenHandler : NSObject <WKScriptMessageHandler>
+@end
+@implementation CanariPrivacyScreenHandler
+- (void)userContentController:(WKUserContentController *)controller
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+  NSDictionary *body = [message.body isKindOfClass:[NSDictionary class]] ? message.body : nil;
+  if (![body[@"hold"] isKindOfClass:[NSNumber class]]) {
+    NSLog(@"[CanariIOS] privacy screen ignored, the page posted no {hold}");
+    return;
+  }
+  g_canariPrivacyScreen = [body[@"hold"] boolValue];
+  NSLog(@"[CanariIOS] privacy screen %@", g_canariPrivacyScreen ? @"held" : @"released");
+}
+@end
+
+static void CanariObservePrivacyScreen(void) {
+  static CanariPrivacyScreenHandler *handler = nil;
+  WKWebView *webView = CanariFindWebView();
+  if (webView == nil || handler != nil) {
+    return;
+  }
+  handler = [CanariPrivacyScreenHandler new];
+  [webView.configuration.userContentController addScriptMessageHandler:handler
+                                                                  name:@"canariPrivacyScreen"];
+  NSLog(@"[CanariIOS] listening for the privacy screen");
+}
+
+/// Lays the cover over the window while a screen holds the privacy screen, before the snapshot.
+static void CanariCoverForSwitcher(void) {
+  if (!g_canariPrivacyScreen || g_canariPrivacyCover != nil) return;
+  UIWindow *window = CanariFindWebView().window;
+  if (window == nil) {
+    NSLog(@"[CanariIOS] privacy screen held and no window to cover - the snapshot is not hidden");
+    return;
+  }
+  UIView *cover = [[UIView alloc] initWithFrame:window.bounds];
+  cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  cover.backgroundColor = UIColor.systemBackgroundColor;
+  [window addSubview:cover];
+  g_canariPrivacyCover = cover;
+  NSLog(@"[CanariIOS] privacy cover laid for the switcher");
+}
+
+static void CanariUncoverAfterSwitcher(void) {
+  if (g_canariPrivacyCover == nil) return;
+  [g_canariPrivacyCover removeFromSuperview];
+  g_canariPrivacyCover = nil;
+  NSLog(@"[CanariIOS] privacy cover taken off");
+}
+
 /// `canariDeviceLock`: whether the phone is UNLOCKED and the app ACTIVE right now - the fact the
 /// call-only unlock needs before it opens a session over a ringing call (owner decision of
 /// 2026-12-05, "téléphone déverrouillé"; `frontend/src/lib/mobile/deviceLock.ts`). Read natively at
@@ -1518,6 +1576,7 @@ static void CanariRegisterCallPageHandlers(NSString *where) {
   CanariMailRefreshPageAppeared();
   CanariObserveCallProximity();
   CanariObserveCallIdleTimer();
+  CanariObservePrivacyScreen();
   CanariObserveDeviceLock();
   if (!registered) {
     registered = YES;
@@ -2110,6 +2169,7 @@ static void CanariWriteNotificationDeliveryState(void) {
 }
 
 static void CanariOnDidBecomeActive(__unused NSNotification *note) {
+  CanariUncoverAfterSwitcher();
   CanariWriteNotificationDeliveryState();
   g_isInForeground = true;
   CanariSetAppGroupForegroundFlag(YES);
@@ -2154,6 +2214,8 @@ static void CanariOnDidBecomeActive(__unused NSNotification *note) {
 }
 
 static void CanariOnWillResignActive(__unused NSNotification *note) {
+  // First: the switcher's snapshot follows this notification.
+  CanariCoverForSwitcher();
   g_isInForeground = false;
   // FIRST after the flag it reads, before any file write: a frame the page takes from now on is not
   // seen landing.

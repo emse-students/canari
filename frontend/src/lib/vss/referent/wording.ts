@@ -3,6 +3,7 @@
  */
 import { m } from '$lib/paraglide/messages';
 import { Log } from '$lib/utils/Log';
+import { fetchUserProfile, isDeletedAccountError } from '$lib/stores/user';
 import { resolveUserDisplayName } from '$lib/utils/users/displayName';
 import { VssError } from '../engine';
 import { failureMessage } from '../wording';
@@ -39,6 +40,24 @@ export async function serverName(account: string): Promise<string | null> {
     Log.d('VSS', 'no profile name for a referent', e);
     return null;
   }
+}
+
+/**
+ * The accounts among `accounts` the server says are deleted. A deleted colleague stays in post in the
+ * signed chain, and reports keep being sealed to their phones, until a referent removes them: the team
+ * page says so. Only the server's word, and only ever a prompt to act, never an act.
+ */
+export async function deletedAccounts(accounts: readonly string[]): Promise<string[]> {
+  const deleted: string[] = [];
+  for (const account of accounts) {
+    try {
+      await fetchUserProfile(account);
+    } catch (e) {
+      if (isDeletedAccountError(e)) deleted.push(account);
+      else Log.d('VSS', 'a referent account could not be looked up', e);
+    }
+  }
+  return deleted;
 }
 
 /** The platform byte of a device card (`PLATFORM_*` in `mls-core/src/vss/chain.rs`). */

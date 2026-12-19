@@ -9,6 +9,7 @@
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { Log } from '$lib/utils/Log';
   import { isTauriRuntime } from '$lib/utils/tauriRuntime';
+  import { setPrivacyScreen } from '$lib/mobile/privacyScreen';
   import { VssError } from '$lib/vss/engine';
   import { referentSession } from '$lib/vss/referent/space.svelte';
   import { spaceFailure } from '$lib/vss/referent/wording';
@@ -67,9 +68,14 @@
     if (document.visibilityState === 'hidden') void referentSession.close();
   }
 
-  onMount(() => document.addEventListener('visibilitychange', onVisibility));
+  onMount(() => {
+    // Nothing of the space in the app switcher, the door included: it names the scheme.
+    if (isTauriRuntime()) setPrivacyScreen(true);
+    document.addEventListener('visibilitychange', onVisibility);
+  });
 
   onDestroy(() => {
+    if (isTauriRuntime()) setPrivacyScreen(false);
     document.removeEventListener('visibilitychange', onVisibility);
     void referentSession.close();
   });

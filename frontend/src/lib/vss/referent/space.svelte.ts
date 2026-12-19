@@ -27,6 +27,8 @@ import {
   appendTeamEntry,
   listDossiers,
   readDossier,
+  restoreDossierEntries,
+  restoreTeamEntries,
   type DossierRow,
 } from './api';
 import {
@@ -127,6 +129,23 @@ function settles(e: unknown): boolean {
     e instanceof ApiRefusalError ||
     (e instanceof VssError && (e.code === 'would-be-void' || e.code === 'dropped'))
   );
+}
+
+/**
+ * Hands back what a restored server lost, ONCE per read: the read after it must find nothing missing,
+ * and a server that keeps losing is told on the screen (`lost`), never fed in a loop.
+ *
+ * @returns whether the entries were handed back, so the log must be read again.
+ */
+async function handBack(lost: string[], restore: (entries: string[]) => Promise<unknown>) {
+  if (lost.length === 0) return false;
+  try {
+    await restore(lost);
+    return true;
+  } catch (e) {
+    Log.d('VSS', 'the lost entries were not handed back', e);
+    return false;
+  }
 }
 
 /** A send whose answer was lost: the same bytes are sent again, never new ones. */
@@ -257,13 +276,21 @@ export class Team {
     return this.view?.me.account !== null && this.view?.me.account !== undefined;
   }
 
-  /** Reads the chain and the document again, judged on this phone. */
-  async sync(): Promise<void> {
+  /**
+   * Reads the chain and the document again, judged on this phone. Entries a restored server lost are
+   * handed back first, once (`handingBack`).
+   */
+  async sync(handingBack = true): Promise<void> {
     const served = await readScheme(this.id);
     const synced = await syncTeam(this.hex, served.chain);
+    if (synced.giveBack.length > 0) {
+      Log.d('VSS', `the server lost ${synced.giveBack.length} chain entries`);
+      if (handingBack && (await handBack(synced.giveBack, (e) => restoreTeamEntries(this.id, e)))) {
+        return this.sync(false);
+      }
+    }
     this.#served = served.chain;
     this.lost = synced.giveBack.length > 0;
-    if (this.lost) Log.d('VSS', `the server lost ${synced.giveBack.length} chain entries`);
     this.view = synced.view;
     this.document =
       synced.view.form && served.document !== null
@@ -332,8 +359,11 @@ export class OpenDossier {
     readonly id: string
   ) {}
 
-  /** Reads the log again, judged on this phone with its keys. The chain is read first. */
-  async sync(): Promise<void> {
+  /**
+   * Reads the log again, judged on this phone with its keys. The chain is read first; entries a
+   * restored server lost are handed back, once (`handingBack`).
+   */
+  async sync(handingBack = true): Promise<void> {
     const served = await readDossier(this.id);
     let synced;
     try {
@@ -343,9 +373,17 @@ export class OpenDossier {
       await this.team.sync();
       synced = await syncDossier(this.team.hex, this.id, served.entries);
     }
+    if (synced.giveBack.length > 0) {
+      Log.d('VSS', `the server lost ${synced.giveBack.length} dossier entries`);
+      if (
+        handingBack &&
+        (await handBack(synced.giveBack, (e) => restoreDossierEntries(this.id, e)))
+      ) {
+        return this.sync(false);
+      }
+    }
     this.#served = served.entries;
     this.lost = synced.giveBack.length > 0;
-    if (this.lost) Log.d('VSS', `the server lost ${synced.giveBack.length} dossier entries`);
     this.#draw(synced.view);
   }
 

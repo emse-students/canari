@@ -203,6 +203,38 @@ export class VssService {
     );
   }
 
+  /**
+   * HANDS BACK what a server restored from a backup lost: entries a referent's phone holds, in order,
+   * each judged as when it was first kept (`push` refuses a void one and one that does not continue the
+   * chain). None needs to be the sender's own - they are signed by whoever wrote them - but the sender
+   * must be in post once they are back, so only a referent hands back. The documents of a lost
+   * `publish-form` are not handed back: the phones keep entries, and the referents publish again.
+   */
+  async restoreChain(account: string, id: string, entries64: string[]) {
+    return this.guarded('restoreChain', () =>
+      this.db.transaction(async (m) => {
+        await this.dispositif(m, id, 'FOR UPDATE');
+        const held = await this.chainEntries(m, id);
+        const chain = VssChain.stored(hexOf(id), held);
+        let added = 0;
+        for (const entry64 of entries64) {
+          const entry = Buffer.from(entry64, 'base64');
+          if (held.some((e) => e.equals(entry))) continue;
+          chain.push(entry);
+          await m.query(
+            'INSERT INTO vss_chain_entries ("dispositifId", "seq", "entry") VALUES ($1, $2, $3)',
+            [id, chain.length - 1, entry]
+          );
+          held.push(entry);
+          added += 1;
+        }
+        if (chain.devicesOf(account).length === 0) throw new NotFoundException();
+        if (added > 0) this.logger.warn(`[VSS] chain of ${id}: ${added} lost entries handed back`);
+        return { length: chain.length };
+      })
+    );
+  }
+
   // --- The depositor's side ---------------------------------------------------------------------
 
   /** What a deposit costs. */
@@ -337,6 +369,40 @@ export class VssService {
     );
   }
 
+  /**
+   * Hands back the entries of a dossier a restored server lost, from a referent who reads it. Judged as
+   * when first kept, save the head they quote, which is the chain's head of their own time. A restored
+   * row takes this week: the week it was first kept is in no backup.
+   */
+  async restoreDossier(account: string, dossierId: Hex, entries64: string[]) {
+    return this.guarded('restoreDossier', () =>
+      this.db.transaction(async (m) => {
+        const row = await this.forReferent(m, account, dossierId, true);
+        const dispositif = hexOf(row.dispositifId);
+        const held = await this.dossierEntries(m, row.id);
+        const chain = VssChain.stored(dispositif, await this.chainEntries(m, row.dispositifId));
+        const dossier = VssDossier.stored(dispositif, row.id.toString('hex'), chain, held);
+        const week = weekOf(new Date());
+        let added = 0;
+        for (const entry64 of entries64) {
+          const entry = Buffer.from(entry64, 'base64');
+          if (held.some((e) => e.equals(entry))) continue;
+          const { action } = dossier.push(chain, entry);
+          await this.keep(m, dossier, entry, week);
+          if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
+          held.push(entry);
+          added += 1;
+        }
+        if (added > 0) {
+          this.logger.warn(
+            `[VSS] a dossier of ${row.dispositifId}: ${added} lost entries handed back`
+          );
+        }
+        return { length: dossier.length };
+      })
+    );
+  }
+
   // --- Shared -----------------------------------------------------------------------------------
 
   /** Judges one entry against its log and keeps it. The caller holds both locks. */
@@ -360,14 +426,21 @@ export class VssService {
     if (!dossierTakes(room)) throw this.refused('full');
     const week = weekOf(new Date());
     await this.keep(m, dossier, entry, week);
-    if (action.kind === 'rotate-depositor') {
-      await m.query('UPDATE vss_dossiers SET "locator" = $2, "tokenHash" = $3 WHERE "id" = $1', [
-        row.id,
-        bytes(action.access.locator),
-        bytes(action.access.tokenHash),
-      ]);
-    }
+    if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
     return { length: dossier.length };
+  }
+
+  /** A rotated code: the locator and token the depositor comes back with from now on. */
+  private async moveAccess(
+    m: EntityManager,
+    row: DossierRow,
+    access: { locator: Hex; tokenHash: Hex }
+  ): Promise<void> {
+    await m.query('UPDATE vss_dossiers SET "locator" = $2, "tokenHash" = $3 WHERE "id" = $1', [
+      row.id,
+      bytes(access.locator),
+      bytes(access.tokenHash),
+    ]);
   }
 
   private async keep(m: EntityManager, dossier: VssDossier, entry: Buffer, week: string) {

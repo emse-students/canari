@@ -9055,6 +9055,7 @@
   "vss_ref_withdraw": "Retirer ma proposition",
   "vss_ref_propose": "Proposer",
   "vss_ref_in_post": "Référents en poste",
+  "vss_ref_deleted_in_post": "Compte supprimé, toujours dans l'équipe : {names}. Les nouveaux dossiers leur restent scellés jusqu'à ce qu'un référent les retire de l'équipe.",
   "vss_ref_root": "Référent salarié",
   "vss_ref_confirmed": "Confirmé",
   "vss_ref_this_phone": "ce téléphone",
