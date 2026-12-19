@@ -37,12 +37,6 @@ is what proves it.
   presentation is not applied**: every MLS handler already files its own thread, sound and level after
   the decrypt, and the wake's alert already equals the frame's sound and level, so applying it would add
   only a risk of overwriting the title.
-- **One live notification per post.** `apns-collapse-id` is an HTTP header a wake cannot carry (it
-  would name the post to Apple), and the extension cannot set the delivered request's identifier. So
-  `removeSupersededPostDeliveries` removes, before handing the new content over, the delivered
-  notifications whose `userInfo` carries the same `collapseId`. A reaction to a chat message keeps its
-  header on the wake (an opaque id, [design](content-free-push.md#32-everything-sent-through-sendpushtouser---no-durable-row-exists-so-one-is-written)),
-  so it is left to APNs. `quiet` (a passive update) is read by the existing `applyQuietUpdate` after the merge.
 - **A silent envelope goes to the app** (`canari_push.mm`, `CanariHandleWakeBackgroundFrame`): same two
   ids, `push` as its only answer, the kinds `channel_read`, `welcome_request_pending`, `social`,
   `form_reminder`, `channel`, then the SAME background allowlist a full silent frame meets
@@ -53,6 +47,16 @@ is what proves it.
   but a wake names no kind and no level, so nothing says whether the conversation is muted: the line is
   filed with no sound and `passive` (Android's rule), and no queue row is claimed (an envelope is no row).
   A queued row keeps its row claim exactly as before. `gone` is still the passive "already received".
+
+
+### One live notification per post
+
+`apns-collapse-id` is an HTTP header a wake cannot carry (it
+would name the post to Apple), and the extension cannot set the delivered request's identifier. So
+`removeSupersededPostDeliveries` removes, before handing the new content over, the delivered
+notifications whose `userInfo` carries the same `collapseId`. A reaction to a chat message keeps its
+header on the wake (an opaque id, [design](content-free-push.md#32-everything-sent-through-sendpushtouser---no-durable-row-exists-so-one-is-written)),
+so it is left to APNs. `quiet` (a passive update) is read by the existing `applyQuietUpdate` after the merge.
 
 ### A background launch does not register
 
