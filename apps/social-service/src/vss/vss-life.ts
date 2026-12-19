@@ -60,30 +60,61 @@ export interface SchemeNumbers {
   eraseDelayDays: number;
 }
 
-const whole = (value: unknown, min: number, max: number): number | null =>
-  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
-    ? value
-    : null;
+/** Why a form's numbers could not be read: classified at the throw, since a deletion is decided from them. */
+export type SchemeNumbersFault = 'missing' | 'unparseable' | 'out-of-range';
+
+/** A form whose numbers cannot be trusted: the caller refuses the act and logs the code, never a default. */
+export class SchemeNumbersError extends Error {
+  constructor(readonly fault: SchemeNumbersFault) {
+    super(fault);
+  }
+}
 
 /**
- * Reads `retentionYears` and `eraseDelayDays` out of a published document. A document that does not parse,
- * or a number out of bounds, gives the default for THAT number: the server must always have a delay,
- * and the depositor was shown the same text.
+ * Reads one number: an ABSENT one (a form signed before the life cycle) is the default, as on the phones;
+ * a PRESENT one that is not a whole number in bounds is an error, never silently replaced.
+ */
+function readNumber(
+  doc: Record<string, unknown>,
+  name: string,
+  min: number,
+  max: number,
+  fallback: number
+): number {
+  const value = doc[name];
+  if (value === undefined) return fallback;
+  if (typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max)
+    return value;
+  throw new SchemeNumbersError('out-of-range');
+}
+
+/**
+ * Reads `retentionYears` and `eraseDelayDays` out of a form the dossier was FILED under. A missing or
+ * unparseable form, or a number out of bounds, throws a {@link SchemeNumbersError}: these numbers decide
+ * a deletion, so the server refuses the act rather than invent a delay. A number the form does not say
+ * is the default (a form signed before the life cycle), the phones' own rule.
  */
 export function schemeNumbers(content: string | null): SchemeNumbers {
-  let doc: unknown = null;
+  if (content === null) throw new SchemeNumbersError('missing');
+  let doc: unknown;
   try {
-    doc = content === null ? null : JSON.parse(content);
+    doc = JSON.parse(content);
   } catch {
-    // Not JSON: the defaults apply, and the apps refuse such a document where it is published.
+    throw new SchemeNumbersError('unparseable');
   }
-  const read = (name: string, min: number, max: number): number | null =>
-    doc !== null && typeof doc === 'object'
-      ? whole((doc as Record<string, unknown>)[name], min, max)
-      : null;
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) {
+    throw new SchemeNumbersError('unparseable');
+  }
+  const fields = doc as Record<string, unknown>;
   return {
-    retentionYears: read('retentionYears', 1, 30) ?? DEFAULT_RETENTION_YEARS,
-    eraseDelayDays: read('eraseDelayDays', 1, MAX_ERASE_DELAY_DAYS) ?? DEFAULT_ERASE_DELAY_DAYS,
+    retentionYears: readNumber(fields, 'retentionYears', 1, 30, DEFAULT_RETENTION_YEARS),
+    eraseDelayDays: readNumber(
+      fields,
+      'eraseDelayDays',
+      1,
+      MAX_ERASE_DELAY_DAYS,
+      DEFAULT_ERASE_DELAY_DAYS
+    ),
   };
 }
 
@@ -98,10 +129,15 @@ export interface LifeRow {
 /**
  * THE ALLOWLIST OF DELETION: the states in which a dossier may be destroyed, and nothing else.
  * Either the depositor's erase fell due (and was not taken back: a cancel clears the week in the same
- * transaction as its entry), or the dossier is CLOSED and its retention has run out. A received, taken or
- * withdrawn dossier with no erase pending is never deleted, whatever its dates say.
+ * transaction as its entry), or the dossier is CLOSED OR WITHDRAWN and its retention has run out (it runs
+ * from the closure, or from the withdrawal, which no referent can follow by a closure). A received or
+ * taken dossier with no erase pending is never deleted, whatever its dates say.
  */
 export function deletableIn(row: LifeRow, now: string): boolean {
   if (row.eraseDueWeek !== null && row.eraseDueWeek <= now) return true;
-  return row.state === 'closed' && row.destroyWeek !== null && row.destroyWeek <= now;
+  return (
+    (row.state === 'closed' || row.state === 'withdrawn') &&
+    row.destroyWeek !== null &&
+    row.destroyWeek <= now
+  );
 }

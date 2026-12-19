@@ -6,6 +6,7 @@ import {
   eraseDueWeek,
   mondayOnOrAfter,
   reminderDue,
+  SchemeNumbersError,
   schemeNumbers,
 } from './vss-life';
 
@@ -56,24 +57,35 @@ describe('the numbers a scheme publishes', () => {
     });
   });
 
-  it('gives the defaults for what it does not say, or says out of bounds', () => {
+  it('gives the defaults for a number a form signed before the life cycle does not say', () => {
     const defaults = {
       retentionYears: DEFAULT_RETENTION_YEARS,
       eraseDelayDays: DEFAULT_ERASE_DELAY_DAYS,
     };
     expect(DEFAULT_RETENTION_YEARS).toBe(5);
     expect(DEFAULT_ERASE_DELAY_DAYS).toBe(14);
-    for (const content of [null, 'not json', '[]', '{}', '{"retentionYears":"5"}']) {
-      expect(schemeNumbers(content)).toEqual(defaults);
+    expect(schemeNumbers('{}')).toEqual(defaults);
+    expect(schemeNumbers('{"retentionYears":9}')).toEqual({ ...defaults, retentionYears: 9 });
+  });
+
+  // A deletion is decided from these numbers: an unreadable form is REFUSED with its code, never defaulted.
+  it.each([
+    ['no form', null, 'missing'],
+    ['not json', 'not json', 'unparseable'],
+    ['a list', '[]', 'unparseable'],
+    ['a number that is no number', '{"retentionYears":"5"}', 'out-of-range'],
+    ['no retention', '{"retentionYears":0}', 'out-of-range'],
+    ['a century', '{"retentionYears":31}', 'out-of-range'],
+    ['half a year', '{"retentionYears":2.5}', 'out-of-range'],
+    ['no delay', '{"eraseDelayDays":0}', 'out-of-range'],
+    ['a decade of delay', '{"eraseDelayDays":366}', 'out-of-range'],
+  ])('refuses %s, and says why', (_what, content, fault) => {
+    expect(() => schemeNumbers(content)).toThrow(SchemeNumbersError);
+    try {
+      schemeNumbers(content);
+    } catch (e) {
+      expect((e as SchemeNumbersError).fault).toBe(fault);
     }
-    expect(schemeNumbers('{"retentionYears":0,"eraseDelayDays":0}')).toEqual(defaults);
-    expect(schemeNumbers('{"retentionYears":31,"eraseDelayDays":366}')).toEqual(defaults);
-    expect(schemeNumbers('{"retentionYears":2.5,"eraseDelayDays":1e9}')).toEqual(defaults);
-    // One number out of bounds does not take the other with it.
-    expect(schemeNumbers('{"retentionYears":9,"eraseDelayDays":0}')).toEqual({
-      retentionYears: 9,
-      eraseDelayDays: DEFAULT_ERASE_DELAY_DAYS,
-    });
   });
 });
 
@@ -87,17 +99,20 @@ describe('the allowlist of deletion', () => {
     ...over,
   });
 
-  it('permits a due erase, and a closed dossier whose retention ran out', () => {
+  it('permits a due erase, and a closed or withdrawn dossier whose retention ran out', () => {
     expect(deletableIn(row({ eraseDueWeek: '2026-12-14' }), now)).toBe(true);
     expect(deletableIn(row({ eraseDueWeek: '2026-12-07' }), now)).toBe(true);
     expect(deletableIn(row({ state: 'closed', destroyWeek: '2026-12-14' }), now)).toBe(true);
+    // The retention of a withdrawn dossier runs from the withdrawal: nothing else could ever close it.
+    expect(deletableIn(row({ state: 'withdrawn', destroyWeek: '2026-12-14' }), now)).toBe(true);
+    expect(deletableIn(row({ state: 'withdrawn', destroyWeek: '2026-12-21' }), now)).toBe(false);
   });
 
   it('permits nothing else', () => {
     expect(deletableIn(row({ eraseDueWeek: '2026-12-21' }), now)).toBe(false);
     expect(deletableIn(row({ state: 'closed', destroyWeek: '2026-12-21' }), now)).toBe(false);
-    // A destruction date on a dossier that is not closed (no honest write leaves one) deletes nothing.
-    for (const state of ['received', 'taken', 'withdrawn'] as const) {
+    // A destruction date on a dossier that is neither closed nor withdrawn (no honest write leaves one) deletes nothing.
+    for (const state of ['received', 'taken'] as const) {
       expect(deletableIn(row({ state, destroyWeek: '2020-01-06' }), now)).toBe(false);
     }
     expect(deletableIn(row({ state: 'closed' }), now)).toBe(false);

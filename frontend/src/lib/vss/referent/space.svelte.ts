@@ -528,12 +528,37 @@ export class OpenDossier {
     await this.#write(act);
   }
 
-  /** Records that one export of the dossier was made; `covers` says what it contains. */
-  async recordExport(covers: string): Promise<void> {
+  /**
+   * EXPORTS the dossier, RECORD FIRST: the log is read again, the export record is appended and the server
+   * must have ACCEPTED it, and only then does `draw` build and save the file. A file is never made on a
+   * consent that was withdrawn, already used by a colleague, or whose record did not land: a refused or
+   * lost record means NO file. Two referents racing: the log is linear, so only the one whose record
+   * stands (it quotes the head the other moved) ever reaches `draw`.
+   *
+   * @throws VssError `would-be-void` when no consent stands, or the record did not stand.
+   * @throws InDoubt while an entry is in doubt, or the record's answer was lost.
+   */
+  async exportAfterRecord(covers: string, draw: () => Promise<void>): Promise<void> {
     if (this.pending !== null) throw new InDoubt(this.pending, null);
-    Log.d('VSS', 'recording an export');
-    await this.upkeep();
+    Log.d('VSS', 'exporting: reading the consent first');
+    await this.sync();
+    if (!this.view?.case.consentOpen) {
+      Log.d('VSS', 'no consent stands: nothing exported');
+      throw new VssError('would-be-void');
+    }
+    if ((await this.upkeep()) > 0) await this.sync();
+    const from = this.view?.length ?? 0;
     await this.#write({ kind: 'export-record', text: encodeMessage(covers) });
+    await this.sync();
+    const stands = this.view?.case.life.some(
+      (entry) =>
+        entry.kind === 'export' && entry.seq >= from && entry.account === referentSession.account
+    );
+    if (!stands) {
+      Log.d('VSS', 'the export record did not stand: nothing exported');
+      throw new VssError('would-be-void');
+    }
+    await draw();
   }
 
   /** Sends again the entry whose answer was lost (decided again if its place was taken). */

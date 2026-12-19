@@ -18,7 +18,7 @@ import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { sha256 } from './vss-codec';
-import { VssLifeService } from './vss-life.service';
+import { SWEEP_BATCH, VssLifeService } from './vss-life.service';
 import { destroyWeek, eraseDueWeek } from './vss-life';
 import { isWork } from './vss-work';
 import { VssService, weekOf } from './vss.service';
@@ -138,6 +138,12 @@ maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
         dossier = words[0];
       } else if (kind === 'referent') {
         await vss.referentAppend(words[0], dossier, base64(words[1]));
+      } else if (kind === 'short-close') {
+        // A closure shorter than the retention of the form it was filed under: refused, and kept nowhere.
+        await expect(vss.referentAppend(words[0], dossier, base64(words[1]))).rejects.toMatchObject(
+          { response: { code: 'retention' } }
+        );
+        takeLogged('warn', '[VSS] refused: retention');
       } else if (kind === 'depositor') {
         await vss.depositorAppend({
           locator: words[0],
@@ -153,12 +159,23 @@ maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
       const [state, years, erase, destroy] = words;
       const closed = state === 'closed';
       expect(row.state).toBe(state);
-      expect(row.retentionYears === null ? '-' : String(row.retentionYears)).toBe(years);
+      // The core knows no years for a withdrawn dossier (the fixture says '-'): the server's are the filed form's.
+      expect(row.retentionYears === null ? '-' : String(row.retentionYears)).toBe(
+        state === 'withdrawn' ? '6' : years
+      );
       expect(row.closedWeek).toBe(closed ? week : null);
-      // The destruction week follows the years of the closure or of the last extension.
-      expect(row.destroyWeek === null ? '-' : 'set').toBe(destroy);
-      expect(row.destroyWeek).toBe(closed ? destroyWeek(week, Number(years)) : null);
-      // The delay is the one the scheme's SIGNED document published (21 days), never a default.
+      if (state === 'withdrawn') {
+        // The retention runs from the WITHDRAWAL, by the numbers of the form the dossier was filed under
+        // (6 years), although the scheme republished another form (1 year) after the filing.
+        expect(row.retentionYears).toBe(6);
+        expect(row.destroyWeek).toBe(destroyWeek(week, 6));
+      } else {
+        // The destruction week follows the years of the closure or of the last extension.
+        expect(row.destroyWeek === null ? '-' : 'set').toBe(destroy);
+        expect(row.destroyWeek).toBe(closed ? destroyWeek(week, Number(years)) : null);
+      }
+      // The delay is the one of the form the dossier was FILED under (21 days), never a default and
+      // never the one the scheme published since (1 day).
       expect(row.eraseDueWeek).toBe(erase === 'set' ? eraseDueWeek(week, 21) : null);
       expect(row.reminded).toBe(false);
     }
@@ -168,7 +185,7 @@ maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
     const { life: weeks } = await vss.referentRead('root', dossier);
     expect(weeks).toEqual({
       closedWeek: null,
-      destroyWeek: null,
+      destroyWeek: destroyWeek(weekOf(new Date()), 6),
       eraseDueWeek: eraseDueWeek(weekOf(new Date()), 21),
     });
     expect(await vss.listDossiers('root', ID)).toMatchObject([{ id: dossier, state: 'withdrawn' }]);
@@ -194,12 +211,17 @@ maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
 
   /** A dossier row in a given state, with an entry and a reader so the cascade has something to take. */
   async function seed(n: number, columnsOf: Record<string, string | number | boolean | null>) {
-    const id = Buffer.alloc(32, n);
+    const numbered = (length: number) => {
+      const out = Buffer.alloc(length);
+      out.writeUInt16BE(n, length - 2);
+      return out;
+    };
+    const id = numbered(32);
     const fields = {
       id,
       dispositifId: ID,
-      locator: Buffer.alloc(16, n),
-      tokenHash: Buffer.alloc(32, n),
+      locator: numbered(16),
+      tokenHash: numbered(32),
       week: weeksFrom(-10),
       ...columnsOf,
     };
@@ -233,7 +255,9 @@ maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
     });
     const taken = await seed(3, { state: 'taken' });
     // Inconsistent rows no honest write leaves, provoked: a destruction date on a dossier that is not closed.
-    const withdrawnWithDate = await seed(4, { state: 'withdrawn', destroyWeek: past });
+    const withdrawnPast = await seed(4, { state: 'withdrawn', destroyWeek: past });
+    const withdrawnFuture = await seed(10, { state: 'withdrawn', destroyWeek: future });
+    const withdrawnNoDate = await seed(11, { state: 'withdrawn' });
     const receivedWithDate = await seed(5, { state: 'received', destroyWeek: past });
     const takenWithDate = await seed(6, { state: 'taken', destroyWeek: past });
     const erasePast = await seed(7, { state: 'taken', eraseDueWeek: past });
@@ -244,24 +268,43 @@ maybe('the life of a dossier against PostgreSQL (migration 236)', () => {
       eraseDueWeek: past,
     });
     const result = await life.sweepOnce();
-    expect(result.erased).toBe(3);
-    const gone = [closedPast, erasePast, erasedWhileClosedAndKept];
-    for (const id of [closedPast, erasePast, erasedWhileClosedAndKept])
-      expect(await exists(id)).toBe(false);
+    expect(result.erased).toBe(4);
+    const gone = [closedPast, erasePast, erasedWhileClosedAndKept, withdrawnPast];
+    for (const id of gone) expect(await exists(id)).toBe(false);
     for (const id of [
       closedFuture,
       taken,
-      withdrawnWithDate,
+      withdrawnFuture,
+      withdrawnNoDate,
       receivedWithDate,
       takenWithDate,
       eraseFuture,
     ]) {
       expect(await exists(id)).toBe(true);
     }
-    expect(gone).toHaveLength(3);
+    expect(gone).toHaveLength(4);
     // The entries of the dossiers that were erased went with them; the others keep theirs.
     const [{ n }] = await db.query('SELECT count(*)::int AS n FROM vss_dossier_entries');
-    expect(n).toBe(6);
+    expect(n).toBe(7);
+  });
+
+  it('is not blocked by a full batch of dossiers it must keep, at the front of the read', async () => {
+    const past = weeksFrom(-1);
+    // More candidates than one pass reads, all outside the allowlist (a date on a taken dossier), with
+    // ids BELOW the one dossier that is deletable: a read that starts over at the front never gets past them.
+    for (let n = 0; n < SWEEP_BATCH + 5; n++)
+      await seed(1000 + n, { state: 'taken', destroyWeek: past });
+    const behind = await seed(3000, {
+      state: 'closed',
+      closedWeek: weeksFrom(-400),
+      retentionYears: 5,
+      destroyWeek: past,
+    });
+    expect(await life.sweepOnce()).toMatchObject({ erased: 1 });
+    expect(await exists(behind)).toBe(false);
+    await db.query(
+      `DELETE FROM vss_dossiers WHERE "state" = 'taken' AND "destroyWeek" IS NOT NULL`
+    );
   });
 
   it('does not erase a dossier whose erase was cancelled between the read and the delete', async () => {

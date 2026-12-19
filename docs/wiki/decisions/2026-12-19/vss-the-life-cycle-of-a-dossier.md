@@ -28,7 +28,12 @@ consent.
 4. **Messages are never refused by a state.** A withdrawn or closed dossier still takes messages: the
    person must always be able to write to the referents, and the referents to answer.
 5. **Withdraw is possible only while the dossier is open** (received or taken). Once closed there is
-   nothing left to stop; the person's means then is the erase.
+   nothing left to stop; the person's means then is the erase. **A withdrawal starts the retention**
+   (review of 2026-12-19): every closing act is void after it, so without this a withdrawn dossier would
+   be kept for ever. The server sets `destroyWeek` = the withdrawal week plus the dossier's retention,
+   in the same transaction as the entry, and `deletableIn` allows a withdrawn dossier past it. **A
+   dossier left `received` for ever stays as it is**: the reminder is the answer, and the machine never
+   guesses that nobody is coming back.
 6. **A reopened dossier is taken in charge by the referent who reopens it.** A take-charge may be handed
    over to another referent; a referent cannot take charge of a dossier they already hold.
 7. **Retention is bounded 1 to 30 years, the erase delay 1 to 365 days**, in the signed document and in
@@ -38,16 +43,37 @@ consent.
    after the end of the closure week plus N calendar years, the erase-due week the first Monday on or
    after the end of the request week plus the delay. The server never destroys earlier than a person was
    told.
-9. **The server's dates only draw a date.** The state and the closure years come from the signed log; the
-   years of a `close` come from the app (read from the document), and the core cannot verify them against
-   it. A server serving a false week could misdraw a date, never make a phone write or erase.
-10. **The sweep deletes by allowlist** (`deletableIn`: erase due, or closed and destruction week past),
-    re-judges every candidate in the statement that deletes it, and isolates each dossier. Its errors are
+9. **The server's dates only draw a date.** The state and the closure years come from the signed log. The
+   core cannot verify the years of a `close` against the document, so the SERVER does: a closure shorter
+   than the retention of the form the dossier was filed under is refused (`retention`); a closure may
+   only keep a dossier longer, as the privacy policy says (extension only). The numbers (retention,
+   erase delay) are read from the dossier's OWN filed form, the hash in its `open` entry, never from the
+   scheme's current form: the depositor was shown those. A form that is missing, unparseable or out of
+   bounds is refused with an error log carrying a code alone, never replaced by a default, since a
+   deletion is decided from it. A server serving a false week could misdraw a date, never make a phone
+   write or erase.
+10. **The sweep deletes by allowlist** (`deletableIn`: erase due, or closed or withdrawn and destruction
+    week past), reads its candidates by keyset on the id (rows it keeps can never hide the ones behind
+    them), re-judges every candidate in the statement that deletes it, and isolates each dossier. Its errors are
     logged by code only: no line names a dossier, a scheme or a path.
 11. **The reminder is a signal, not a clock for the data**: one neutral push to the root, two weeks after
     the opening of a dossier still `received`, once, whatever the retries (`reminded` is set in the same
     transaction).
 12. **New entry types under the same label.** No `v2`: an older build answers `update-required` to a
     type it does not know. The notes log refuses the life cycle types.
-13. **The export PDF names no scheme, date or dossier** (file `export.pdf`) and lists attachments as not
+13. **The export is recorded BEFORE it is drawn.** The phone reads the log again, appends the export
+    record, and only when the server accepted it (and the record stands in the log) draws and saves the
+    file: a consent withdrawn or used by a colleague, or a record that fails, means no file. **The export
+    PDF names no scheme, date or dossier** (file `export.pdf`) and lists attachments as not
     included; the file is saved in clear in the downloads of the referent's phone, which the screen says.
+
+## What this does not protect against (stated, not solved)
+
+- **A stolen follow-up code.** Whoever holds the code can rotate the depositor key, then file an
+  `erase-request` that the real depositor, now locked out, cannot cancel. Nothing in the protocol tells
+  the two apart: the code IS the identity of an anonymous depositor (the owner chose to keep nothing on
+  the phone, so there is no second factor). The delay is the only brake, and the referents see the
+  request in the talk and may write before it falls due.
+- **The off-site copies.** An erase reaches the live database; the nightly database backups keep it for
+  their own rotation (14 days), and a PDF already exported to a referent's phone stays there until that
+  referent deletes it. The privacy policy and the register say so.

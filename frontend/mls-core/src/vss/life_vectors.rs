@@ -191,16 +191,33 @@ fn write_story() {
     );
     lines.push(format!("document {document}"));
     lines.push(format!("chain ana {}", hex(w.entries.last().unwrap())));
-    let mut c = Case::open(&w, &[]);
+    let mut c = Case::open_under(&w, sha256(document.as_bytes()), &[]);
     lines.push(format!(
         "open {} {}",
         hex(c.dossier.id()),
         hex(&c.entries[0])
     ));
     lines.push("expect received - - -".into());
+    // The scheme republishes its form AFTER the report was filed, with other numbers: the dossier keeps
+    // the numbers of the form it was filed under (6 years, 21 days), never these.
+    let later = r#"{"questions":[],"retentionYears":1,"eraseDelayDays":1}"#;
+    w.act(
+        &ana,
+        ChainAction::PublishForm {
+            hash: sha256(later.as_bytes()),
+        },
+    );
+    lines.push(format!("document {later}"));
+    lines.push(format!("chain ana {}", hex(w.entries.last().unwrap())));
     let (locator, token) = (hex(&c.me.locator), hex(c.me.access_token.as_slice()));
     let me = c.me.clone();
     let mut step = |c: &mut Case, who: &str, entry: Vec<u8>, expect: &str| {
+        // An entry the SERVER must refuse (a closure shorter than the filed form's retention): it is
+        // signed but never stands, so the log goes on without it.
+        if expect.is_empty() {
+            lines.push(format!("short-close {who} {}", hex(&entry)));
+            return;
+        }
         c.stands(&w, Ok(entry.clone()));
         lines.push(match who {
             "depositor" => format!("depositor {locator} {token} {}", hex(&entry)),
@@ -210,8 +227,13 @@ fn write_story() {
     };
     let e = c.dossier.write_take_charge(&w.chain, &ana).unwrap();
     step(&mut c, "ana", e, "taken - - -");
-    let e = c.dossier.write_close(&w.chain, &ana, 5).unwrap();
-    step(&mut c, "ana", e, "closed 5 - set");
+    let short = c
+        .dossier
+        .sign_entry(&w.chain, &ana, 0, &DossierAction::Close { years: 5 }, None)
+        .unwrap();
+    step(&mut c, "ana", short, "");
+    let e = c.dossier.write_close(&w.chain, &ana, 6).unwrap();
+    step(&mut c, "ana", e, "closed 6 - set");
     let e = c
         .dossier
         .write_extend_retention(&w.chain, &root, 8)

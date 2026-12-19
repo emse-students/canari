@@ -164,11 +164,14 @@ copy of the same rules in the same transaction; the server keeps only the weeks 
   closes (the retention in years goes in the entry), reopens, or extends the retention (only upward,
   never past 30 years); the depositor withdraws. Messages are never refused by a state: a person must be
   able to write to the referents whatever the state, and a withdrawn dossier stays readable.
-- **Retention**: a closed dossier is destroyed N years after its closure, N being the scheme's
-  `retentionYears` (default 5, 1 to 30, set in the signed document and changeable per scheme), extendable
-  per dossier by an entry recorded in the dossier. The destruction week is the first Monday on or after
-  the end of the closure week plus N calendar years: deadlines are rounded LATER, never sooner. The
-  machine destroys, from the dossier's durable state alone ([the sweep](#the-sweep-and-the-reminder)).
+- **Retention**: a closed OR WITHDRAWN dossier is destroyed N years after its closure or its withdrawal,
+  N being the `retentionYears` (default 5, 1 to 30) of the form version the dossier was FILED under (never
+  the scheme's later one), changeable per scheme and extendable per dossier by an entry recorded in it. A
+  closure can only keep a dossier longer than that form promised: the server refuses a shorter one. The
+  destruction week is the first Monday on or after the end of the closure (or withdrawal) week plus N
+  calendar years: deadlines are rounded LATER, never sooner. A dossier left `received` for ever is not
+  destroyed (the reminder is the answer). The machine destroys from the dossier's durable state alone
+  ([the sweep](#the-sweep-and-the-reminder)).
 - **Withdraw and erase are two gestures** (a depositor may be pressured to erase): WITHDRAW is
   immediate (the referents stop acting) and erases nothing; ERASE takes effect after the scheme's
   `eraseDelayDays` (default 14, 1 to 365), is announced in the acknowledgement and on the erase button,

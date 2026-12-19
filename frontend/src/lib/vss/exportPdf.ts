@@ -23,7 +23,6 @@ export type ExportLine = PdfLine;
  * reading, no device, no account id, only the names the referents' space already shows.
  */
 export function exportLines(input: {
-  scheme: string;
   state: string;
   document: SchemeDocument;
   answers: Selections;
@@ -32,7 +31,8 @@ export function exportLines(input: {
 }): ExportLine[] {
   Log.d('VSS', 'building the export lines');
   const lines: ExportLine[] = [
-    { text: `${m.vss_export_title()} - ${input.scheme}`, heading: true },
+    // No scheme name, no date, no dossier id: the file says nothing of where it comes from.
+    { text: m.vss_export_title(), heading: true },
     { text: m.vss_export_state({ state: input.state }) },
     { text: m.vss_export_report(), heading: true, gap: true },
   ];

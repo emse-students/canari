@@ -200,13 +200,7 @@
         {/if}
       </section>
 
-      <ReferentLife
-        {dossier}
-        document={filed}
-        scheme={team.view?.name ?? ''}
-        {nameOf}
-        onfailure={(why) => (failure = why)}
-      />
+      <ReferentLife {dossier} document={filed} {nameOf} onfailure={(why) => (failure = why)} />
 
       {#if dossier.view.excluded.length > 0}
         <p class="text-text-muted text-sm">

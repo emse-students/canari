@@ -43,7 +43,8 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 // The signed-in account: the decoy lookups ask about it.
 vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'root' }));
 
-const { DossierNotes, handBackPages, InDoubt, OpenDossier, Team } = await import('./space.svelte');
+const { DossierNotes, handBackPages, InDoubt, OpenDossier, referentSession, Team } =
+  await import('./space.svelte');
 const { judgeIdentity, recordFirstSight, signerNameOf } = await import('./identity');
 const { cardText, invitationText, readCardText, readInvitation } = await import('./qr');
 const { dispositifHex, dispositifUuid, VssError } = await import('../engine');
@@ -201,18 +202,12 @@ describe('the life of a dossier', () => {
     expect(api.appendDossierEntry.mock.calls.at(-1)?.[1]).toBe('signed');
   });
 
-  it('closes with the years the form states, and records an export with its sealed scope', async () => {
+  it('closes with the years the form states', async () => {
     const open = await opened();
-    native.writeDossierAct.mockResolvedValueOnce('closed').mockResolvedValueOnce('exported');
+    native.writeDossierAct.mockResolvedValueOnce('closed');
     servesDossier(['report', 'closed'], dossier({ length: 2 }));
-    servesDossier(['report', 'closed', 'exported'], dossier({ length: 3 }));
     await open.lifeAct({ kind: 'close', years: 7 });
-    await open.recordExport('le PDF');
-    const acts = native.writeDossierAct.mock.calls.map((c) => c[2]);
-    expect(acts[0]).toEqual({ kind: 'close', years: 7 });
-    expect(acts[1]).toMatchObject({ kind: 'export-record' });
-    // The scope is sealed like a message: it is no plain text.
-    expect((acts[1] as { text: string }).text).not.toBe('le PDF');
+    expect(native.writeDossierAct.mock.calls[0][2]).toEqual({ kind: 'close', years: 7 });
   });
 
   it('draws the state, the weeks and the life lines, and keeps consents out of the talk', async () => {
@@ -253,6 +248,120 @@ describe('the life of a dossier', () => {
     const before = native.writeDossierAct.mock.calls.length;
     await expect(open.lifeAct({ kind: 'take-charge' })).rejects.toBeInstanceOf(InDoubt);
     expect(native.writeDossierAct.mock.calls.length).toBe(before);
+  });
+});
+
+describe('exporting a dossier: the record first, the file after', () => {
+  const standing = (length: number, life: { seq: number; kind: 'export' }[] = []) =>
+    dossier({
+      length,
+      case: {
+        state: 'taken',
+        by: 'root',
+        years: null,
+        erasePending: false,
+        consentOpen: life.length === 0,
+        life: life.map((entry) => ({ ...entry, account: 'root', years: null })),
+      },
+    });
+  const draw = vi.fn(async () => {});
+
+  beforeEach(() => {
+    referentSession.account = 'root';
+    draw.mockClear();
+  });
+
+  it('draws only once the server accepted the record, and the record is sealed', async () => {
+    const open = await opened(['report'], standing(1));
+    servesDossier(['report'], standing(1));
+    native.writeDossierAct.mockResolvedValueOnce('record');
+    // The send proves the record is kept by reading the log again, and the export reads it once more.
+    servesDossier(['report', 'record'], standing(2, [{ seq: 1, kind: 'export' }]));
+    servesDossier(['report', 'record'], standing(2, [{ seq: 1, kind: 'export' }]));
+    await open.exportAfterRecord('le PDF', draw);
+    expect(draw).toHaveBeenCalledTimes(1);
+    const act = native.writeDossierAct.mock.calls[0][2] as { kind: string; text: string };
+    expect(act.kind).toBe('export-record');
+    expect(act.text).not.toBe('le PDF');
+    // The file is made after the append, never before.
+    expect(api.appendDossierEntry.mock.invocationCallOrder[0]).toBeLessThan(
+      draw.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('makes no file, and writes nothing, when the consent was withdrawn', async () => {
+    const open = await opened(['report'], standing(1));
+    servesDossier(
+      ['report'],
+      dossier({
+        case: {
+          state: 'taken',
+          by: 'root',
+          years: null,
+          erasePending: false,
+          consentOpen: false,
+          life: [],
+        },
+      })
+    );
+    await expect(open.exportAfterRecord('le PDF', draw)).rejects.toEqual(
+      new VssError('would-be-void')
+    );
+    expect(draw).not.toHaveBeenCalled();
+    expect(native.writeDossierAct).not.toHaveBeenCalled();
+  });
+
+  it('makes no file for the second of two referents racing for one consent', async () => {
+    const open = await opened(['report'], standing(1));
+    servesDossier(['report'], standing(1));
+    // The colleague's record landed first: ours quotes a head that moved and is refused ...
+    native.writeDossierAct.mockResolvedValueOnce('mine');
+    api.appendDossierEntry.mockRejectedValueOnce(
+      new ApiRefusalError(400, 'broken-chain', 'refused')
+    );
+    servesTeam(['g'], 1);
+    servesDossier(
+      ['report', 'theirs'],
+      dossier({
+        length: 2,
+        case: {
+          state: 'taken',
+          by: 'root',
+          years: null,
+          erasePending: false,
+          consentOpen: false,
+          life: [],
+        },
+      })
+    );
+    // ... and decided again against the log as it now stands, the core refuses: the consent is used up.
+    native.writeDossierAct.mockRejectedValueOnce(new VssError('would-be-void'));
+    await expect(open.exportAfterRecord('le PDF', draw)).rejects.toEqual(
+      new VssError('would-be-void')
+    );
+    expect(draw).not.toHaveBeenCalled();
+  });
+
+  it('makes no file when the record is lost: the answer is in doubt', async () => {
+    const open = await opened(['report'], standing(1));
+    servesDossier(['report'], standing(1));
+    native.writeDossierAct.mockResolvedValueOnce('record');
+    api.appendDossierEntry.mockRejectedValueOnce(new ApiRefusalError(502, null, 'lost'));
+    await expect(open.exportAfterRecord('le PDF', draw)).rejects.toBeInstanceOf(InDoubt);
+    expect(draw).not.toHaveBeenCalled();
+  });
+
+  it('makes no file when the record did not stand in the log it was kept in', async () => {
+    const open = await opened(['report'], standing(1));
+    servesDossier(['report'], standing(1));
+    native.writeDossierAct.mockResolvedValueOnce('record');
+    // Kept, but judged void: no export line in the life of the dossier.
+    servesDossier(['report', 'record'], standing(2));
+    servesDossier(['report', 'record'], standing(2));
+    await expect(open.exportAfterRecord('le PDF', draw)).rejects.toEqual(
+      new VssError('would-be-void')
+    );
+    expect(draw).not.toHaveBeenCalled();
   });
 });
 

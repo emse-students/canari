@@ -9,6 +9,7 @@
     RETENTION_YEARS_RANGE,
     type SchemeDocument,
   } from '$lib/vss/document';
+  import { VssError } from '$lib/vss/engine';
   import { downloadExportPdf, exportLines } from '$lib/vss/exportPdf';
   import { eraseText, stateText } from '$lib/vss/lifecycle';
   import { referentSession, type OpenDossier } from '$lib/vss/referent/space.svelte';
@@ -23,13 +24,12 @@
     dossier: OpenDossier;
     /** The form the report was filed under: its questions head the export. */
     document: SchemeDocument | null;
-    scheme: string;
     nameOf: (account: string) => string;
     /** Tells a failure on the page. */
     onfailure: (why: string) => void;
   }
 
-  let { dossier, document, scheme, nameOf, onfailure }: Props = $props();
+  let { dossier, document, nameOf, onfailure }: Props = $props();
 
   let busy = $state(false);
   let extended = $state('');
@@ -90,25 +90,28 @@
       extended = '';
   }
 
-  /** Builds the PDF here, saves it, and only then records in the log that an export was made. */
+  /**
+   * Records the export in the log FIRST (the server must accept it), then builds the PDF here and saves
+   * it: a withdrawn or used consent, or a record that did not land, yields no file at all.
+   */
   async function exportPdf(): Promise<void> {
     const filed = document;
-    const current = dossier.view;
-    const answers = dossier.report?.answers;
-    if (!filed || !current || !answers) return;
+    if (!filed) return;
     await run(async () => {
-      const lines = exportLines({
-        scheme,
-        state: stateText(current.case, dossier.weeks, nameOf),
-        document: filed,
-        answers,
-        talk: dossier.talk,
-        nameOf,
+      await dossier.exportAfterRecord(m.vss_life_export_scope(), async () => {
+        const current = dossier.view;
+        const answers = dossier.report?.answers;
+        if (!current || !answers) throw new VssError('would-be-void');
+        const lines = exportLines({
+          state: stateText(current.case, dossier.weeks, nameOf),
+          document: filed,
+          answers,
+          talk: dossier.talk,
+          nameOf,
+        });
+        await downloadExportPdf(lines);
+        notice = m.vss_ref_life_export_done();
       });
-      await downloadExportPdf(lines);
-      await dossier.recordExport(m.vss_life_export_scope());
-      await dossier.sync();
-      notice = m.vss_ref_life_export_done();
     });
   }
 </script>

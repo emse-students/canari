@@ -44,7 +44,16 @@ interface History {
 }
 
 export type DossierAction =
-  | { kind: 'open'; hpke: Hex; access: VssAccess; excluded: string[]; kept: Hex[]; seals: Hex[] }
+  | {
+      kind: 'open';
+      hpke: Hex;
+      access: VssAccess;
+      /** The hash of the form version the report was filed under. */
+      form: Hex;
+      excluded: string[];
+      kept: Hex[];
+      seals: Hex[];
+    }
   | { kind: 'message' }
   | { kind: 'admit'; reader: Hex; history: History }
   | { kind: 'exclude'; account: string; kept: Hex[]; seals: Hex[] }
@@ -140,10 +149,18 @@ function readAction(log: LogKind, type: number, r: Reader): DossierAction {
     case 1: {
       const hpke = r.hex(32);
       const access = readAccess(r);
-      r.take(32);
+      const form = r.hex(32);
       const excluded = r.list(5, () => r.account());
       if (!ascending(excluded)) throw new VssRefusal('malformed');
-      return { kind: 'open', hpke, access, excluded, kept: readKept(r), seals: readNewKey(r) };
+      return {
+        kind: 'open',
+        hpke,
+        access,
+        form,
+        excluded,
+        kept: readKept(r),
+        seals: readNewKey(r),
+      };
     }
     case 2:
       return { kind: 'message' };
@@ -241,6 +258,8 @@ export class VssDossier {
   private bytes = 0;
   /** The life cycle, read from the log alone (`apply_life` in dossier.rs). */
   caseState: CaseState = 'received';
+  /** The form version the report was filed under: its numbers, not the scheme's current ones, bind the dossier. */
+  form: Hex | null = null;
   /** The referent who took charge, or closed; null when received or withdrawn. */
   caseBy: string | null = null;
   /** The retention a closed dossier carries, in years. */
@@ -463,6 +482,7 @@ export class VssDossier {
       this.checkNewKey(chain, at, generation, action.seals, author, excluded);
       if (action.seals.length < 2) throw voided('Readers');
       this.depositor = author;
+      this.form = action.form;
       this.access = action.access;
       this.exclusions.push([this.length + 1, excluded]);
       this.excluded = excluded;

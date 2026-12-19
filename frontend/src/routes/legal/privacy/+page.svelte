@@ -809,15 +809,18 @@
           ; l'application installée est plus sûre, et la page le dit. L'état de votre dossier (reçu,
           pris en charge, clos, retiré) est écrit dans le dossier lui-même, que les référents et
           vous lisez ; le serveur n'en garde que ce qui lui sert à agir, par semaine : son état, la
-          semaine de clôture et la semaine de destruction prévue. Un dossier clos est détruit par la
-          machine cinq ans après sa clôture, sauf décision contraire des référents, inscrite dans le
-          dossier, et le dispositif peut fixer une autre durée, que vous voyez. Vous pouvez retirer
-          votre signalement (les référents n'agissent plus, rien n'est effacé) ou demander
-          l'effacement du dossier, qui a lieu au bout de quatorze jours, ou du délai que fixe le
-          dispositif, et que vous pouvez annuler pendant ce délai, depuis n'importe quel appareil,
-          avec votre code. Un référent ne peut exporter votre dossier en PDF qu'avec votre
-          consentement, valable pour un seul export ; le fichier est fabriqué sur son téléphone,
-          sans passer par notre serveur, et l'export est inscrit dans le dossier.
+          semaine de clôture et la semaine de destruction prévue. Un dossier clos ou retiré est
+          détruit par la machine cinq ans après sa clôture ou son retrait, et le dispositif peut
+          fixer une autre durée, que vous voyez ; les référents ne peuvent que la prolonger, par une
+          décision inscrite dans le dossier. Vous pouvez retirer votre signalement (les référents
+          n'agissent plus, rien n'est effacé) ou demander l'effacement du dossier, qui a lieu au
+          bout de quatorze jours, ou du délai que fixe le dispositif, et que vous pouvez annuler
+          pendant ce délai, depuis n'importe quel appareil, avec votre code. Un référent ne peut
+          exporter votre dossier en PDF qu'avec votre consentement, valable pour un seul export ; le
+          fichier est fabriqué sur son téléphone, sans passer par notre serveur, et l'export est
+          inscrit dans le dossier. Un effacement atteint la base de données en service, pas les
+          sauvegardes, où la donnée peut subsister jusqu'à 14 jours, ni un PDF déjà exporté sur le
+          téléphone d'un référent.
         </dd>
       </div>
       <div>
@@ -1419,10 +1422,10 @@
           <tr>
             <td>Dossiers de signalement (violences sexistes et sexuelles)</td>
             <td>
-              Cinq ans après la clôture du dossier, durée que chaque dispositif peut modifier et que
-              les référents peuvent prolonger par une décision inscrite dans le dossier ; quatorze
-              jours après une demande d'effacement, délai que chaque dispositif peut modifier et que
-              la personne peut annuler
+              Cinq ans après la clôture ou le retrait du dossier, durée que chaque dispositif peut
+              modifier et que les référents peuvent seulement prolonger, par une décision inscrite
+              dans le dossier ; quatorze jours après une demande d'effacement, délai que chaque
+              dispositif peut modifier et que la personne peut annuler
             </td>
           </tr>
           <tr>

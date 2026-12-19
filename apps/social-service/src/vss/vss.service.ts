@@ -17,7 +17,7 @@ import { VssActivityService, activityRecipients } from './vss-activity';
 import { VssChain } from './vss-chain';
 import { type Hex, VssRefusal, sha256 } from './vss-codec';
 import { type DossierAction, type LifeKind, VssDossier, dossierIdOf, isLife } from './vss-dossier';
-import { destroyWeek, eraseDueWeek, schemeNumbers } from './vss-life';
+import { destroyWeek, eraseDueWeek, SchemeNumbersError, schemeNumbers } from './vss-life';
 import { chainTakes, dossierTakes, notesTakes, takesPhone } from './vss-room';
 import { BLOB_BYTES_CAP, BLOB_CHUNK_STORED_BYTES, chunkProblem, chunkVerdict } from './vss-blobs';
 import { bitsFor, isPaid, isPriceOf, mintChallenge } from './vss-work';
@@ -467,7 +467,7 @@ export class VssService {
           if (!dossierTakes(room)) throw this.refused('full');
           await this.keep(m, dossier, entry, week);
           if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
-          if (isLife(action)) await this.keepLife(m, row, action, dossier, chain, week);
+          if (isLife(action)) await this.keepLife(m, row, action, dossier, week);
           seen.add(entry.toString('base64'));
           added += 1;
         }
@@ -701,9 +701,14 @@ export class VssService {
     if (room.need === 'idle') throw this.refused('idle');
     if (!dossierTakes(room)) throw this.refused('full');
     const week = weekOf(new Date());
+    if (action.kind === 'close') {
+      // A closure may keep a dossier LONGER than the form it was filed under promised, never shorter.
+      const filed = await this.filedNumbers(m, row, dossier);
+      if (action.years < filed.retentionYears) throw this.refused('retention');
+    }
     await this.keep(m, dossier, entry, week);
     if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
-    if (isLife(action)) await this.keepLife(m, row, action, dossier, chain, week);
+    if (isLife(action)) await this.keepLife(m, row, action, dossier, week);
     // Only a message is news to the other referents: an admission, a key, an exclusion or a new
     // code is the scheme's own housekeeping (owner, 2026-12-19). `told` is read after the commit.
     if (action.kind === 'message') told.push(...this.toldOf(chain, dossier, writer));
@@ -730,50 +735,81 @@ export class VssService {
   }
 
   /**
+   * The numbers of the form a dossier was FILED under (never the scheme's current form: the depositor was
+   * shown those, and they bind the dossier). A form that is missing, unreadable or out of bounds is
+   * REFUSED with an error log carrying the code alone, since a deletion is decided from these numbers.
+   */
+  private async filedNumbers(m: EntityManager, row: DossierRow, dossier: VssDossier) {
+    if (dossier.form === null) throw this.refused('document');
+    const content = await this.documentText(m, row.dispositifId, dossier.form);
+    try {
+      return schemeNumbers(content);
+    } catch (e) {
+      if (!(e instanceof SchemeNumbersError)) throw e;
+      this.logger.error(`[VSS] a filed form could not be read: ${e.fault}`);
+      throw this.refused('document');
+    }
+  }
+
+  /**
    * What the server acts on, kept in the SAME transaction as the entry that decided it, from the state the
    * log leaves: the week a closure was kept in, the week the retention runs out, the week an erase falls
-   * due. The apps judge the log themselves; these columns exist only for `vss-life.service.ts`, which
-   * deletes a dossier from them. A cancel and a reopen clear what they take back.
+   * due. The retention runs from the closure OR from the withdrawal (a withdrawn dossier is never closed:
+   * every closing act is void after it), by the numbers of the form the dossier was filed under. The apps
+   * judge the log themselves; these columns exist only for `vss-life.service.ts`, which deletes a dossier
+   * from them. A cancel and a reopen clear what they take back.
    */
   private async keepLife(
     m: EntityManager,
     row: DossierRow,
     action: Extract<DossierAction, { kind: LifeKind }>,
     dossier: VssDossier,
-    chain: VssChain,
     week: string
   ): Promise<void> {
-    this.logger.debug(`[VSS] life entry kept: ${action.kind}`);
-    const [was]: { closedWeek: string | null; eraseDueWeek: string | null }[] = await m.query(
-      `SELECT "closedWeek"::text AS "closedWeek", "eraseDueWeek"::text AS "eraseDueWeek"
+    this.logger.debug('[VSS] a life entry kept');
+    const [was]: {
+      closedWeek: string | null;
+      destroyWeek: string | null;
+      retentionYears: number | null;
+      eraseDueWeek: string | null;
+    }[] = await m.query(
+      `SELECT "closedWeek"::text AS "closedWeek", "destroyWeek"::text AS "destroyWeek",
+              "retentionYears", "eraseDueWeek"::text AS "eraseDueWeek"
          FROM vss_dossiers WHERE "id" = $1`,
       [row.id]
     );
-    const closed = dossier.caseState === 'closed' && dossier.retentionYears !== null;
-    const closedWeek = closed ? (action.kind === 'close' ? week : (was?.closedWeek ?? week)) : null;
-    const years = closed ? dossier.retentionYears : null;
+    const filed =
+      ['erase-request', 'withdraw'].includes(action.kind) ||
+      (dossier.erasePending && !was?.eraseDueWeek)
+        ? await this.filedNumbers(m, row, dossier)
+        : null;
+    let closedWeek: string | null = null;
+    let years: number | null = null;
+    let destroy: string | null = null;
+    if (dossier.caseState === 'closed' && dossier.retentionYears !== null) {
+      closedWeek = action.kind === 'close' ? week : (was?.closedWeek ?? week);
+      years = dossier.retentionYears;
+      destroy = destroyWeek(closedWeek, years);
+    } else if (dossier.caseState === 'withdrawn') {
+      if (action.kind === 'withdraw' && filed) {
+        years = filed.retentionYears;
+        destroy = destroyWeek(week, years);
+      } else {
+        years = was?.retentionYears ?? null;
+        destroy = was?.destroyWeek ?? null;
+      }
+    }
     let erase: string | null = null;
     if (dossier.erasePending) {
-      if (action.kind === 'erase-request' || !was?.eraseDueWeek) {
-        const content = chain.form
-          ? await this.documentText(m, row.dispositifId, chain.form)
-          : null;
-        erase = eraseDueWeek(week, schemeNumbers(content).eraseDelayDays);
-      } else {
-        erase = was.eraseDueWeek;
-      }
+      erase =
+        action.kind === 'erase-request' || !was?.eraseDueWeek
+          ? eraseDueWeek(week, filed!.eraseDelayDays)
+          : was.eraseDueWeek;
     }
     await m.query(
       `UPDATE vss_dossiers SET "state" = $2, "closedWeek" = $3, "retentionYears" = $4,
               "destroyWeek" = $5, "eraseDueWeek" = $6 WHERE "id" = $1`,
-      [
-        row.id,
-        dossier.caseState,
-        closedWeek,
-        years,
-        closedWeek && years ? destroyWeek(closedWeek, years) : null,
-        erase,
-      ]
+      [row.id, dossier.caseState, closedWeek, years, destroy, erase]
     );
   }
 

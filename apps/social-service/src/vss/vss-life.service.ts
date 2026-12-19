@@ -7,9 +7,8 @@ import { type LifeRow, deletableIn, reminderDue } from './vss-life';
 import { weekOf } from './vss.service';
 
 /** Dossiers one pass looks at; a backlog is taken over several passes of the same run. */
-const BATCH = 200;
-/** A run takes at most this many passes: a bound, not a schedule. */
-const MAX_PASSES = 25;
+export const SWEEP_BATCH = 200;
+const BATCH = SWEEP_BATCH;
 
 /** A dossier the sweep is looking at: only what it must act on. */
 interface Candidate extends LifeRow {
@@ -59,18 +58,24 @@ export class VssLifeService {
    */
   private async eraseDue(week: string): Promise<number> {
     let total = 0;
-    for (let pass = 0; pass < MAX_PASSES; pass++) {
+    // KEYSET PAGINATION on the id: every pass starts past the last row SEEN, so rows kept (not deletable,
+    // or whose delete failed) at the front can never hide the ones behind them, and the run ends because
+    // the key only moves forward.
+    let after: Buffer = Buffer.alloc(0);
+    for (;;) {
       const rows: Candidate[] = await this.db.query(
         `SELECT "id", "state", "closedWeek"::text AS "closedWeek", "destroyWeek"::text AS "destroyWeek",
                 "eraseDueWeek"::text AS "eraseDueWeek"
            FROM vss_dossiers
-          WHERE ("eraseDueWeek" IS NOT NULL AND "eraseDueWeek" <= $1::date)
-             OR ("destroyWeek" IS NOT NULL AND "destroyWeek" <= $1::date)
+          WHERE "id" > $3
+            AND (("eraseDueWeek" IS NOT NULL AND "eraseDueWeek" <= $1::date)
+              OR ("destroyWeek" IS NOT NULL AND "destroyWeek" <= $1::date))
           ORDER BY "id" LIMIT $2`,
-        [week, BATCH]
+        [week, BATCH, after]
       );
       let done = 0;
       for (const row of rows) {
+        after = row.id;
         try {
           if (!deletableIn(row, week)) {
             // The loose read named a dossier the allowlist does not permit: it is kept.
@@ -95,7 +100,7 @@ export class VssLifeService {
         }
       }
       total += done;
-      if (rows.length < BATCH || done === 0) break;
+      if (rows.length < BATCH) break;
     }
     return total;
   }

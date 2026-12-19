@@ -27,7 +27,6 @@ const file = {
 
 const run = (talk: TalkLine[]) =>
   exportLines({
-    scheme: 'Scheme',
     state: 'Taken',
     document,
     answers: { q1: 'A thing', q2: file } as never,
@@ -69,5 +68,13 @@ describe('exportLines', () => {
       .map((l) => l.text)
       .join('\n');
     expect(text).toContain('name-ana');
+  });
+});
+
+describe('exportLines title', () => {
+  it('names no scheme: the file says nothing of where it comes from', () => {
+    const [title] = run([]);
+    expect(title.heading).toBe(true);
+    expect(title.text).not.toContain(' - ');
   });
 });
