@@ -7,6 +7,7 @@ import kitConfig from './kit.config.js';
 import tailwindcss from '@tailwindcss/vite';
 import { paraglideVitePlugin } from '@inlang/paraglide-js';
 import { workerStandIns } from './workerStandIns.js';
+import { transcriptionRuntime, transcriptionSwitchDefine } from './transcriptionRuntime.js';
 import { demoBuild, isDemoBuild } from './demo/vitePlugin.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -160,7 +161,13 @@ export default defineConfig(async () => ({
   resolve: { alias: [LIB_ALIAS] },
   // The page modules a worker cannot load are replaced by stand-ins in the WORKER passes only.
   // A demo build swaps the WASM modules in the worker passes too: three workers import the loader.
-  worker: { plugins: () => [workerStandIns(), ...(isDemoBuild() ? [demoBuild()] : [])] },
+  worker: {
+    plugins: () => [
+      workerStandIns(),
+      transcriptionRuntime(),
+      ...(isDemoBuild() ? [demoBuild()] : []),
+    ],
+  },
   build: {
     // The app's shared chunk measures 1,058.59 kB (2026-12-08), the largest after it is the lazy
     // mediabunny encoder at 763.69 kB. The limit is that measured size rounded up, so the warning
@@ -169,6 +176,8 @@ export default defineConfig(async () => ({
     chunkSizeWarningLimit: 1060,
   },
   define: {
+    // The transcription switch as a literal the bundler folds (see transcriptionSwitchDefine).
+    ...transcriptionSwitchDefine(__dirname),
     'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
     // The build name `/_app/version.json` serves (kit.config.js `version.name`), compiled into every
     // bundle - the browser-wide MLS worker's included, which cannot read `$app/env`. It makes each
