@@ -27,6 +27,17 @@ A role that cannot be read (API error) is treated as NOT a maintainer and logged
 pull request then needs the label and an approval like any contributor, and the step never arms on a
 guess. Pinned by `arm-auto-merge-app.test.sh` (B37, with a mutation) and `maintainer-approval.test.sh`.
 
+## The exemption covers the branch, not only its author (review of #5041)
+
+A write-role collaborator can push a commit to an admin's open pull request. An exemption read from the
+author alone would bless that commit unseen: the `synchronize` run would post `Maintainer approval`
+green on the new head and re-arm. So the exempt verdict also reads `pulls/<n>/commits` and requires the
+author AND the committer of EVERY commit to be a maintainer by role (or `web-flow`, GitHub's own
+commits); a commit with no linked login is foreign. Otherwise the pull request takes the contributor path
+(label AND a maintainer's approval of the last commit). Any read error (commits, a role) is not exempt
+and logged at `::error::`. The role and the branch are judged ONCE, by the approval step, which hands
+`exempt` and the head it judged to the arming step, so the two cannot disagree.
+
 ## Risk, stated
 
 Any admin or maintain-role account now merges its own pull request on a green `CI passed`. That is the

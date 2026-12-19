@@ -217,13 +217,47 @@ jobs:
             done
             return 1
           }
+          branch_is_maintainers_only() {
+            local logins login role seen=' '
+            if ! logins="$(gh api "repos/$REPO/pulls/$PR/commits?per_page=100" --paginate --jq '.[] | (.author.login // "(none)"), (.committer.login // "(none)")')"; then
+              echo "::error::#$PR: its commits could not be read - treated as NOT maintainer-only (fail closed), so an approval is asked."
+              return 1
+            fi
+            while IFS= read -r login; do
+              [ -n "$login" ] || continue
+              case "$seen" in *" ${login,,} "*) continue ;; esac
+              if [ "$login" = '(none)' ]; then
+                echo "::warning::#$PR: a commit has no linked GitHub login - foreign, so an approval is asked."
+                return 1
+              fi
+              if [ "$login" != 'web-flow' ]; then
+                if ! role="$(gh api "repos/$REPO/collaborators/$login/permission" --jq '.role_name')"; then
+                  echo "::error::#$PR: the role of commit author $login could not be read - treated as NOT maintainer-only (fail closed)."
+                  return 1
+                fi
+                if ! is_maintainer_role "$role"; then
+                  echo "::warning::#$PR: $login ('$role') has a commit on this branch - not maintainer-only, so an approval is asked."
+                  return 1
+                fi
+              fi
+              seen="$seen${login,,} "
+            done <<<"$logins"
+            echo "#$PR: every commit is by a maintainer or web-flow."
+          }
           exempt=''
           if [ "${IS_FORK:?}" != 'true' ]; then
             if [ "$AUTHOR" = 'dependabot[bot]' ] || [ "$AUTHOR" = 'canari-auto-merge[bot]' ]; then
               exempt=1
             elif arole="$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.role_name')"; then
               echo "approval: the role of $AUTHOR is '$arole'."
-              if is_maintainer_role "$arole"; then exempt=1; fi
+              if is_maintainer_role "$arole"; then
+                # THE EXEMPTION COVERS THE WHOLE BRANCH, NOT ONLY ITS AUTHOR (review of #5041): a
+                # write-role collaborator can push a commit to a maintainer's open pull request, and the
+                # author's role alone would then bless it unseen. Every commit's author AND committer must
+                # be a maintainer by role, or web-flow (GitHub's own commits); a commit with no linked
+                # login is foreign. Any read error is NOT exempt (fail closed), said at error level.
+                if branch_is_maintainers_only; then exempt=1; fi
+              fi
             else
               echo "::error::#$PR: the role of its author $AUTHOR could not be read - treated as NOT a maintainer (fail closed), so an approval is asked."
             fi
@@ -359,23 +393,14 @@ jobs:
           # Written before any API read, because there is nothing to judge.
           summary() { echo "$1" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
           # IS THE AUTHOR A MAINTAINER? (owner, 2026-12-19: no account name is written anywhere.) The
-          # repository role of the author is read live, once, and is one of MAINTAINER_ROLES or not.
-          # A role that cannot be read is NOT a maintainer: the pull request then takes the contributor
-          # path (label AND approval), and the error line accuses - a fallback is a signal.
-          AUTHOR_MAINT=''
+          # role and the commits are judged ONCE, by the `approval` step, which hands `exempt` and the
+          # head it judged through its outputs: this step never reads the role itself, so the two cannot
+          # disagree. Anything but `exempt` on THIS head (unknown, a stale head, a role or a commit that
+          # could not be read) is NOT a maintainer: the contributor path, label AND approval.
           author_is_maintainer() {
-            if [ -z "$AUTHOR_MAINT" ]; then
-              AUTHOR_MAINT=false
-              if arole="$(gh api "repos/$REPO/collaborators/$AUTHOR/permission" --jq '.role_name')"; then
-                echo "#$PR: the role of $AUTHOR is '$arole'."
-                for allowed in $MAINTAINER_ROLES; do
-                  if [ "$arole" = "$allowed" ]; then AUTHOR_MAINT=true; fi
-                done
-              else
-                echo "::error::#$PR: the role of its author $AUTHOR could not be read - treated as NOT a maintainer (fail closed): it needs the $READY_LABEL label and an approval."
-              fi
-            fi
-            [ "$AUTHOR_MAINT" = true ]
+            if [ "$APPROVED" = 'exempt' ] && [ "$APPROVED_HEAD" = "$HEAD_SHA" ]; then return 0; fi
+            echo "#$PR: $AUTHOR is not exempt on ${HEAD_SHA:0:7} (verdict '${APPROVED:-missing}' on '${APPROVED_HEAD:0:7}') - the contributor path."
+            return 1
           }
           # Disarm what is armed (a failure to disarm is loud and fails the run).
           disarm_if_armed() { # <why>

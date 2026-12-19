@@ -96,10 +96,7 @@ case "$1 ${2:-}" in
   api*/permission)
     # FAKE_PERMS="login=perm login=perm" answers per login; FAKE_PERMISSION is the fallback.
     login="$(sed 's#.*/collaborators/\(.*\)/permission#\1#' <<<"$2")"
-    [ "${FAKE_ROLE_FAIL:-}" = 1 ] && [[ "$jqexpr" == *role_name* ]] && { echo "HTTP 502" >&2; exit 1; }
     for kv in ${FAKE_PERMS:-}; do [ "${kv%%=*}" = "$login" ] && { echo "${kv#*=}"; exit 0; }; done
-    # FAKE_ROLE_FAIL=1: only the lookup of a ROLE (role_name) fails, the legacy permission answers.
-    [ "${FAKE_ROLE_FAIL:-}" = 1 ] && [[ "$jqexpr" == *role_name* ]] && { echo "HTTP 502" >&2; exit 1; }
     echo "${FAKE_PERMISSION:-read}"
     ;;
   api*)
@@ -197,8 +194,12 @@ run_case() {
   : >"$work/output"
   : >"$work/gh.log"
   : >"$work/summary"
+  # The `approval` step judges the author's role and branch ONCE and hands the verdict over (APPROVED): a
+  # maintainer author arrives as `exempt`, anyone else as `true` unless a case says otherwise.
+  local def=true
+  case "$2" in "$MAINT" | some-admin | some-maintainer) def=exempt ;; esac
   out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_OUTPUT="$work/output" IS_DEPENDABOT="$1" IS_FORK="${CASE_FORK:-false}" REPO=o/r PR=5 MAINTAINER_ROLES="admin maintain" READY_LABEL="$READY" GITHUB_STEP_SUMMARY="$work/summary" AUTHOR="$2" HEAD_REF="$3" GH_TOKEN=x \
-    HEAD_SHA="${CASE_HEAD:-$M2}" EVENT_ACTION="${CASE_ACTION:-synchronize}" APPROVED="${CASE_APPROVED-true}" APPROVED_HEAD="${CASE_APPROVED_HEAD:-${CASE_HEAD:-$M2}}" FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
+    HEAD_SHA="${CASE_HEAD:-$M2}" EVENT_ACTION="${CASE_ACTION:-synchronize}" APPROVED="${CASE_APPROVED-$def}" APPROVED_HEAD="${CASE_APPROVED_HEAD:-${CASE_HEAD:-$M2}}" FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
   st=$?
 }
 # Armed: by the shared step (`armable=true`), or - the App's path - by the step itself, bound to the
@@ -540,7 +541,7 @@ fi
 fixtures
 echo "{\"head\": {\"sha\": \"$M2\"}}" >"$work/fix/pulls_5.json"
 # shellcheck disable=SC2209 # a per-call variable for a shell function
-CASE_HEAD="$O1" CASE_ACTION=ready_for_review FAKE_PERMISSION=admin run_case false "$MAINT" 'fix/x'
+CASE_HEAD="$O1" CASE_APPROVED_HEAD="$M2" CASE_ACTION=ready_for_review FAKE_PERMISSION=admin run_case false "$MAINT" 'fix/x'
 if [ "$st" = 0 ] && armed && grep -qx "head_sha=$M2" "$work/output"; then
   pass "B32 a stale head on the ready event is judged as the current head and armed on it (#4798)"
 else
@@ -1009,10 +1010,10 @@ if [ "$st" = 0 ] && ! armed && grep -q 'nothing to do' <<<"$out"; then pass "B37
 # A MAINTAINER IS A ROLE, never a login (owner, 2026-12-19): admin and maintain arm with no label and no
 # approval; write needs both; an unreadable role is NOT a maintainer and says so.
 fixtures
-CASE_APPROVED=false FAKE_PERMISSION=admin run_case false 'some-admin' 'fix/x'
+CASE_APPROVED=exempt FAKE_PERMISSION=admin run_case false 'some-admin' 'fix/x'
 if [ "$st" = 0 ] && armed && ! grep -q 'events' "$work/gh.log"; then pass "B37 an admin author arms with no label and no approval, whatever the login"; else fail "B37 an admin author did not arm by themselves (exit $st)" "$out"; fi
 fixtures
-CASE_APPROVED=false FAKE_PERMISSION=maintain run_case false 'some-maintainer' 'fix/x'
+CASE_APPROVED=exempt FAKE_PERMISSION=maintain run_case false 'some-maintainer' 'fix/x'
 if [ "$st" = 0 ] && armed; then pass "B37 a maintain-role author arms with no label and no approval"; else fail "B37 a maintain-role author did not arm by themselves (exit $st)" "$out"; fi
 fixtures
 CASE_APPROVED=true FAKE_PERMISSION=write run_case false 'some-writer' 'fix/x'
@@ -1021,8 +1022,14 @@ fixtures; events labeled some-writer
 CASE_APPROVED=false FAKE_PERMISSION=write run_case false 'some-writer' 'fix/x'
 not_armed "B37 a write-role author with the label but no approval is not armed"
 fixtures
-FAKE_ROLE_FAIL=1 FAKE_PERMISSION=admin run_case false 'some-admin' 'fix/x'
-if [ "$st" = 0 ] && ! armed && grep -q 'NOT a maintainer' <<<"$out" && grep -q '::error::' <<<"$out"; then pass "B37 a role that cannot be read fails closed (not a maintainer), and the run accuses"; else fail "B37 an unreadable role armed or was silent (exit $st)" "$out"; fi
+CASE_APPROVED=unknown FAKE_PERMISSION=admin run_case false 'some-admin' 'fix/x'
+not_armed "B37 a maintainer whose role or branch the approval step could not judge (unknown) is not armed: fail closed"
+fixtures
+CASE_APPROVED=exempt CASE_APPROVED_HEAD="$M1" FAKE_PERMISSION=admin run_case false 'some-admin' 'fix/x'
+not_armed "B37 an exempt verdict judged on ANOTHER head is not believed"
+fixtures; events labeled some-admin
+CASE_APPROVED=false FAKE_PERMISSION=admin run_case false 'some-admin' 'fix/x'
+not_armed "B37 a verdict that is not exempt (a foreign commit on the branch) sends a maintainer's pull request down the contributor path"
 fixtures
 CASE_ACTION=unlabeled FAKE_PERMISSION=maintain run_case false 'some-maintainer' 'fix/x'
 if [ "$st" = 0 ] && ! armed && grep -q 'nothing to do' <<<"$out"; then pass "B37 a label event on a maintainer's pull request does nothing"; else fail "B37 a label event touched a maintainer's pull request (exit $st)" "$out"; fi
@@ -1083,7 +1090,7 @@ CASE_APPROVED=false FAKE_PERMS="alice=write" run_case false alice 'fix/x'
 if ! grep -qx 'armable=true' "$work/output" && ! grep -q -- '^pr merge' "$work/gh.log"; then pass "B39 an unapproved contributor is handed nothing to merge, directly or by arming"; else fail "B39 an unapproved contributor reached the merge step" "$out"; fi
 # An admin's own, Dependabot's and the App's pull requests do not wait for any approval.
 fixtures
-CASE_APPROVED=false FAKE_PERMISSION=admin run_case false "$MAINT" 'fix/x'
+CASE_APPROVED=exempt FAKE_PERMISSION=admin run_case false "$MAINT" 'fix/x'
 if [ "$st" = 0 ] && armed; then pass "B39 the owner's pull request arms with no approval"; else fail "B39 the owner's pull request waited for an approval (exit $st)" "$out"; fi
 fixtures
 CASE_APPROVED=false run_case true 'dependabot[bot]' 'dependabot/cargo/x'
@@ -1107,10 +1114,10 @@ case_unlabeled_armed() {
   echo '{"autoMergeRequest": {"mergeMethod": "SQUASH"}}' >"$work/fix/armed.json"
   CASE_ACTION=unlabeled FAKE_PERMS="alice=write" run_case false alice 'fix/x'
 }
-case_role_unreadable() { fixtures; FAKE_ROLE_FAIL=1 FAKE_PERMISSION=admin run_case false 'some-admin' 'fix/x'; }
+case_exempt_other_head() { fixtures; CASE_APPROVED=exempt CASE_APPROVED_HEAD="$M1" FAKE_PERMISSION=admin run_case false 'some-admin' 'fix/x'; }
 case_label_event_maintainer() { fixtures; CASE_ACTION=unlabeled FAKE_PERMISSION=admin run_case false "$MAINT" 'fix/x'; }
 mutant_flips "label-required" 's/if ! author_is_maintainer; then/if false; then/' case_no_label armed
-mutant_flips "role-read-fails-closed" 's/AUTHOR_MAINT=false$/AUTHOR_MAINT=true/' case_role_unreadable armed
+mutant_flips "exempt-bound-to-the-head" 's/ && \[ "\$APPROVED_HEAD" = "\$HEAD_SHA" \]; then return 0/; then return 0/' case_exempt_other_head armed
 mutant_flips "labeler-write-access" '/case "\$lperm" in/{n;s/admin \| maintain \| write\)/*)/}' case_triage_label armed
 mutant_flips "latest-label-event" 's/tail -n 1\)"; then/head -n 1)"; then/' case_relabeled_off armed
 # The disarm mutation must show as 'still armed': read the log instead of the arming verdict.
@@ -1209,7 +1216,7 @@ case_fork_writer() { fixtures; events labeled alice; CASE_ACTION=labeled CASE_AP
 mutant_flips "fork-never-armed" 's#if \[ "\$\{IS_FORK:\?\}" = .true. \]; then#if false; then#' case_fork_writer armed
 sed -E 's/if \[ "\$\{IS_FORK:\?\}" != .true. \]; then/if true; then/' "$work/step.raw" >"$work/mutant.raw"
 if cmp -s "$work/step.raw" "$work/mutant.raw"; then fail "B38 the fork label gate was not found"; else
-  fixtures; events labeled boss; STEP_RAW="$work/mutant.raw" CASE_ACTION=labeled CASE_APPROVED=true FAKE_PERMS="boss=admin" fork_case "$MAINT"
+  fixtures; events labeled boss; STEP_RAW="$work/mutant.raw" CASE_ACTION=labeled CASE_APPROVED=exempt FAKE_PERMS="boss=admin" fork_case "$MAINT"
   if grep -q 'nothing to do' <<<"$out"; then pass "B38 without the fork gate the owner's login would swallow a fork's label"; else fail "B38 the fork label mutation changed nothing" "$out"; fi
 fi
 

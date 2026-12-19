@@ -39,6 +39,7 @@ awk '
 grep -q 'Maintainer approval' "$work/step.raw" || { fail "the approval step could not be extracted - the test and the workflow disagree"; exit 1; }
 # NO LOGIN IS NAMED BY THE WORKFLOW (owner, 2026-12-19): MAINT is a fictional account, a maintainer by its ROLE.
 MAINT=root-admin
+mc() { printf '[{"author": {"login": "%s"}, "committer": {"login": "web-flow"}}]' "$1"; } # a branch of ONE author's commits
 ROLES="$(sed -n 's/^  MAINTAINER_ROLES: *//p' "$wf")"
 
 mkdir -p "$work/bin"
@@ -113,8 +114,23 @@ expect() { # <name> <state> [<exit>]
 }
 
 # ── who needs no approval ─────────────────────────────────────────────────────────────────────────
-fixtures; FAKE_ROLES="$MAINT=admin" run_case "$MAINT"; expect "an admin's own pull request passes by itself" success
-fixtures; FAKE_ROLES="someone=maintain" run_case someone; expect "a maintain-role author's own pull request passes by itself" success
+FAKE_COMMITS_JSON="$(mc "$MAINT")" fixtures; FAKE_ROLES="$MAINT=admin" run_case "$MAINT"; expect "an admin's own pull request passes by itself" success
+FAKE_COMMITS_JSON="$(mc someone)" fixtures; FAKE_ROLES="someone=maintain" run_case someone; expect "a maintain-role author's own pull request passes by itself" success
+# THE EXEMPTION COVERS THE WHOLE BRANCH (review of #5041): every commit's author AND committer must be a maintainer by role, or web-flow.
+FAKE_COMMITS_JSON='[{"author": {"login": "someone"}, "committer": {"login": "web-flow"}}, {"author": {"login": "zed"}, "committer": {"login": "zed"}}]' fixtures
+FAKE_ROLES="someone=admin zed=write" run_case someone; expect "a write-role collaborator's commit on an admin's pull request ends the exemption (pending)" pending
+if grep -q 'not maintainer-only' <<<"$out"; then pass "and the run says whose commit it was"; else fail "the foreign commit was not named" "$out"; fi
+FAKE_COMMITS_JSON='[{"author": {"login": "someone"}, "committer": {"login": "zed"}}]' fixtures
+FAKE_ROLES="someone=admin zed=write" run_case someone; expect "a foreign COMMITTER (the update-branch button) ends the exemption too" pending
+FAKE_COMMITS_JSON='[{"author": {"login": "someone"}, "committer": {"login": "web-flow"}}, {"author": {"login": "pal"}, "committer": {"login": "web-flow"}}]' fixtures
+FAKE_ROLES="someone=admin pal=maintain" run_case someone; expect "an admin's pull request carrying only maintainers' commits stays exempt" success
+FAKE_COMMITS_JSON='[{"author": null, "committer": {"login": "web-flow"}}]' fixtures
+FAKE_ROLES="someone=admin" run_case someone; expect "a commit with no linked login counts as foreign (pending)" pending
+FAKE_COMMITS_JSON="$(mc someone)" fixtures
+FAKE_COMMITS_FAIL=1 FAKE_ROLES="someone=admin" run_case someone; expect "an unreadable commit list is not exempt (fail closed: pending)" pending
+if grep -q '::error::.*commits could not be read' <<<"$out"; then pass "and it is logged at error level"; else fail "the unreadable commits were swallowed" "$out"; fi
+FAKE_COMMITS_JSON="$(mc zed)" fixtures
+FAKE_ROLE_FAIL=zed FAKE_ROLES="someone=admin" run_case someone; expect "a commit author whose role cannot be read is not exempt (fail closed: pending)" pending
 fixtures; FAKE_ROLES="someone=write" run_case someone; expect "a write-role author's own pull request waits (pending)" pending
 fixtures; FAKE_ROLES="someone=triage" run_case someone; expect "a triage-role author's own pull request waits (pending)" pending
 fixtures; FAKE_ROLE_FAIL=someone run_case someone
@@ -155,7 +171,7 @@ fixtures "$(review boss APPROVED "$HEAD")"; FAKE_ROLES="alice=write boss=admin" 
 verdict_is "an approved pull request hands 'true' and the head it judged to the arming step" true
 fixtures; FAKE_ROLES="alice=write" run_case alice
 verdict_is "an unapproved one hands 'false'" false
-fixtures; FAKE_ROLES="$MAINT=admin" run_case "$MAINT"
+FAKE_COMMITS_JSON="$(mc "$MAINT")" fixtures; FAKE_ROLES="$MAINT=admin" run_case "$MAINT"
 verdict_is "an admin's pull request hands 'exempt'" exempt
 # ── unreadable answers never pass: verdict unknown, status pending, the step itself does not go red ──
 fixtures "$(review boss APPROVED "$HEAD")"; FAKE_API_FAIL=1 FAKE_ROLES="boss=admin" run_case alice
@@ -191,7 +207,7 @@ expect "a maintain-role approver who pushed to the branch still does not count (
 # a red step for an automatic author.
 fixtures "$(review boss APPROVED "$HEAD")"; FAKE_POST_FAIL=1 FAKE_ROLES="alice=write boss=admin" run_case alice
 if [ "$verdict" = unknown ]; then pass "a status that cannot be posted turns even an approval into verdict unknown"; else fail "a failed post kept the verdict '$verdict'" "$out"; fi
-fixtures; FAKE_POST_FAIL=1 FAKE_ROLES="$MAINT=admin" run_case "$MAINT"
+FAKE_COMMITS_JSON="$(mc "$MAINT")" fixtures; FAKE_POST_FAIL=1 FAKE_ROLES="$MAINT=admin" run_case "$MAINT"
 if [ "$st" != 0 ]; then pass "an automatic author whose status cannot be posted fails the step"; else fail "an unposted exempt status passed" "$out"; fi
 # ── the roles are configuration, written once ─────────────────────────────────────────────────────
 if [ "$ROLES" = "admin maintain" ] && [ "$(grep -c '^  MAINTAINER_ROLES:' "$wf")" = 1 ]; then pass "the maintainer roles are 'admin maintain', written once in the workflow env"; else fail "MAINTAINER_ROLES is '$ROLES' or repeated"; fi
@@ -261,9 +277,12 @@ flips "current-head" 's/\[ "\$commit" = "\$head" \]/true/' success alice "alice=
 CASE_FORK=true FAKE_COMMITS_JSON='[{"author": {"login": "zed"}, "committer": {"login": "web-flow"}}]' flips "not-the-author" 's/\[ "\$\{login,,\} " != "\$\{AUTHOR,,\}" \] \|\| continue/true/; s/\[ "\$\{login,,\}" != "\$\{AUTHOR,,\}" \] \|\| continue/true/' success alice "alice=admin" "$(review alice APPROVED "$HEAD")"
 flips "maintainer-role" 's/\[ "\$1" = "\$allowed" \]/true/' success alice "alice=write reader=read" "$(review reader APPROVED "$HEAD")"
 flips "latest-review" 's/last\[\$1\] = \$0/last[NR] = $0/' success alice "alice=write boss=admin" "$(review boss APPROVED "$HEAD")" "$(review boss DISMISSED "$HEAD")"
-CASE_FORK=true flips "fork-not-exempt" 's/if \[ "\$\{IS_FORK:\?\}" != .true. \]; then/if true; then/' success "$MAINT" "$MAINT=admin"
-flips "exempt-author" 's/if is_maintainer_role "\$arole"; then exempt=1; fi/true/' pending "$MAINT" "$MAINT=admin"
+FAKE_COMMITS_JSON="$(mc "$MAINT")" CASE_FORK=true flips "fork-not-exempt" 's/if \[ "\$\{IS_FORK:\?\}" != .true. \]; then/if true; then/' success "$MAINT" "$MAINT=admin"
+FAKE_COMMITS_JSON="$(mc "$MAINT")" flips "exempt-author" 's/if is_maintainer_role "\$arole"; then$/if false; then/' pending "$MAINT" "$MAINT=admin"
 FAKE_ROLE_FAIL=someone flips "role-unreadable-closed" 's/(echo "::error::#\$PR: the role of its author)/exempt=1; \1/' success someone "someone=read"
+FAKE_COMMITS_JSON='[{"author": {"login": "someone"}, "committer": {"login": "web-flow"}}, {"author": {"login": "zed"}, "committer": {"login": "zed"}}]' flips "branch-maintainers-only" 's/if branch_is_maintainers_only; then exempt=1; fi/exempt=1/' success someone "someone=admin zed=write"
+# A DELETED FORK reads as a fork: `head.repo` is null, and null != the repository name is true in the expression, never an exemption.
+if [ "$(grep -c 'IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}' "$wf")" = 2 ]; then pass "both steps derive IS_FORK from 'head.repo.full_name != repository', so a deleted fork (null) is a fork"; else fail "IS_FORK is not derived by that comparison in both steps"; fi
 if ! grep -q 'MAINTAINER_LOGIN' "$wf"; then pass "the workflow carries no MAINTAINER_LOGIN"; else fail "MAINTAINER_LOGIN is back in the workflow"; fi
 FAKE_COMMITS_JSON='[{"author": {"login": "boss"}, "committer": {"login": "web-flow"}}]' flips "not-a-pusher" 's/if \[ -n "\$pushed" \]; then/if false; then/' success alice "alice=write boss=maintain" "$(review boss APPROVED "$HEAD")"
 FAKE_COMMITS_JSON="[{\"author\": {\"login\": \"$MAINT\"}, \"committer\": {\"login\": \"web-flow\"}}]" flips "admin-may-approve-after-a-push" 's/\|\| pushed=..$/|| true/' pending alice "alice=write $MAINT=admin" "$(review "$MAINT" APPROVED "$HEAD")"
