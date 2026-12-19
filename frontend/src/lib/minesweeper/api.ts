@@ -88,8 +88,8 @@ export interface LeaderboardPage {
   total: number;
 }
 
-/** One of the caller's own wins, as the stats tab lists it. */
-export interface MinesweeperRecentWin {
+/** One of a player's wins, as the profile's chart draws it. */
+interface MinesweeperRecentWin {
   scoreId: string;
   durationMs: number;
   moveCount: number;
@@ -97,28 +97,55 @@ export interface MinesweeperRecentWin {
 }
 
 /**
- * The caller's own RANKED record. Casual games never reach the server, so `played` counts the
- * challenges opened and `lost` is every one that did not become a score.
+ * The totals of a player's RANKED WINS (the server never receives the moves of a lost game). `countedWins` is how many
+ * of the `wins` the three replay-derived figures cover: lower than `wins` until the player's own read has had every
+ * older win's replay read, and the screen then says so.
  */
-export interface MinesweeperStats {
-  played: number;
-  won: number;
-  lost: number;
-  /** 0..1, null before the first ranked game. */
-  winRate: number | null;
-  bestMs: number | null;
-  rank: number | null;
-  /** The duration of the first ranked win, null before one: the stats screen shows the gain since it. */
-  firstMs: number | null;
-  /** The best overall rank ever held, null before a win. */
-  bestRank: number | null;
-  /** The player's class year, null without one or without a win. */
-  promo: number | null;
-  /** Rank among that class's verified bests, null when `promo` is. */
-  promoRank: number | null;
-  /** Latest wins, newest first. */
-  recent: MinesweeperRecentWin[];
+interface MinesweeperPlayerTotals {
+  countedWins: number;
+  wins: number;
+  minesFound: number;
+  cellsCleared: number;
+  playTimeMs: number;
+  flagsPlaced: number;
+  guessesSurvived: number;
+  winsWithoutFlag: number;
+  /** Moves a second of the fastest win, null without a win. */
+  fastestPace: number | null;
 }
+
+/**
+ * A player's RANKED profile, as `GET minesweeper/users/:userId/profile` answers it. What OTHERS see is what the player
+ * achieved: `played`, `lost` and `winRate` are present ONLY when `self` is true (the server leaves the keys out
+ * otherwise). `visible: false` is the whole answer for a player the caller may not see, whatever the reason.
+ */
+export type MinesweeperPlayerProfile =
+  | { visible: false }
+  | {
+      visible: true;
+      self: boolean;
+      won: number;
+      bestMs: number | null;
+      rank: number | null;
+      /** The duration of the first ranked win, null before one: the screen shows the gain since it. */
+      firstMs: number | null;
+      /** The best overall rank ever held, null before a win. */
+      bestRank: number | null;
+      /** The player's class year, null without one or without a win. */
+      promo: number | null;
+      /** Rank among that class's verified bests, null when `promo` is. */
+      promoRank: number | null;
+      /** Latest wins, newest first. */
+      recent: MinesweeperRecentWin[];
+      totals: MinesweeperPlayerTotals;
+      played?: number;
+      lost?: number;
+      /** 0..1, null before the first ranked game. */
+      winRate?: number | null;
+    };
+
+/** The profile of a player that is visible: what the figures screen draws. */
+export type VisibleMinesweeperProfile = Extract<MinesweeperPlayerProfile, { visible: true }>;
 
 /** A user banned from the ranked game, as a global admin sees them. */
 export interface MinesweeperBan {
@@ -284,11 +311,13 @@ export async function fetchMinesweeperPromos(): Promise<MinesweeperPromos> {
   return { promos: data.promos ?? [], mine: data.mine ?? null };
 }
 
-/** The caller's own ranked record: played, won, best / average / median, latest wins, rank. */
-export async function fetchMinesweeperStats(): Promise<MinesweeperStats> {
-  const res = await apiFetch(`${minesweeperBase()}/stats`);
+/** A player's ranked profile (the caller's own with `self`, defeats included; another member's without). */
+export async function fetchMinesweeperPlayerProfile(
+  userId: string
+): Promise<MinesweeperPlayerProfile> {
+  const res = await apiFetch(`${minesweeperBase()}/users/${encodeURIComponent(userId)}/profile`);
   if (!res.ok) {
-    throw await refusalFromResponse(res, 'Failed to load minesweeper stats');
+    throw await refusalFromResponse(res, 'Failed to load minesweeper profile');
   }
   return res.json();
 }

@@ -81,7 +81,12 @@ JSON with a version, `v: 1`; a reader that does not know the version says to upd
 
 - `frontend/mls-core/src/vss/`: the rules, the only implementation a client trusts. `tests.rs` holds every attack of the reviews.
 - `frontend/mls-wasm/src/vss.rs`: the depositor's bindings, used on the web AND in the apps, which ship that
-  module already. The referents' keys will be native (slice 3). Refusals cross as bare codes.
+  module already. Refusals cross as bare codes.
+- `frontend/mls-core/src/vss/referent.rs`: a referent device's keys from the stored secret, the memory of
+  a log (`reconcile`: never shorter, never different), the cards, and the views the screens read.
+  `frontend/src-tauri/src/commands/vss.rs` is its only caller: the keys stay in the native process, the
+  logs a phone holds are under `vss/<account>/` in the app data directory, and a release build refuses
+  to mint a key outside a phone. `frontend/src/lib/vss/referent/` is the WebView side.
 - `frontend/src/lib/vss/`: `anonymousApi.ts` (the only way to the public routes), `scheme.ts` (a scheme judged
   from its chain and the pins), `deposit.ts`, `ownDossier.svelte.ts`, `identity.ts`. `vss.test.ts` runs them on
   the built core against `vss-depositor.json`, a case Rust wrote.
@@ -97,4 +102,4 @@ JSON with a version, `v: 1`; a reader that does not know the version says to upd
   the creation of a dispositif by an administrator, who gets nothing else). Both write no access line.
 - A deleted account keeps its opaque id in the signed chain, and in the dossiers that exclude it: changing
   an entry would void every later one. **It also stays in post**: reports keep being sealed to that person's
-  phones until a referent removes them. The referents' space must say so (slice 3).
+  phones until a referent removes them. The referents' space must say so (slice 3b).

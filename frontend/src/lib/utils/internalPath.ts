@@ -131,10 +131,11 @@ export function loginReturningTo(pathname: string, search: string, hash: string)
 /**
  * Whether a path belongs to the reporting scheme (`/vss`). Those pages are for somebody who may not
  * want to be recognised: no session is asked for, unlocked or started from them, and no navigation is
- * drawn around them (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path").
+ * drawn around them (docs/wiki/protocols/vss-dossiers-anonymous-path.md, "The anonymous path"). The
+ * referents' space (`/vss/referents`) is not one: a referent is signed in, and acts under their own name.
  */
 export function isReportingPath(path: string): boolean {
-  return /^\/vss(?:[/?#]|$)/.test(path);
+  return /^\/vss(?:[/?#]|$)/.test(path) && !/^\/vss\/referents(?:[/?#]|$)/.test(path);
 }
 
 /**

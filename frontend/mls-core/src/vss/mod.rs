@@ -7,7 +7,8 @@
 //! - [`keys`]: the follow-up code, the device keys, the seals and the content encryption;
 //! - [`chain`]: the signed list of referents a depositor's app trusts instead of the server;
 //! - [`dossier`]: one report and its chat, a signed log sealed to the readers it owes;
-//! - [`work`]: what an anonymous deposit costs its sender.
+//! - [`work`]: what an anonymous deposit costs its sender;
+//! - [`referent`]: a referent device's keys, the logs it remembers, and what its screens show.
 //!
 //! An entry that breaks a rule is VOID ([`Verdict::Void`]): it keeps its place in the hash chain and
 //! changes nothing. Only a broken hash chain or an unknown version stops a replay ([`VssError`]).
@@ -16,8 +17,11 @@ pub mod chain;
 pub mod codec;
 pub mod dossier;
 pub mod keys;
+pub mod referent;
 pub mod work;
 
+#[cfg(test)]
+mod referent_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -59,6 +63,9 @@ pub enum VssError {
     /// The platform could not produce randomness.
     #[error("no randomness")]
     Randomness,
+    /// The server's log differs from the one this device holds at an entry both have.
+    #[error("VSS log differs from the one held")]
+    Diverged,
 }
 
 impl VssError {
@@ -76,6 +83,7 @@ impl VssError {
             Self::RekeyFirst => "rekey-first",
             Self::WouldBeVoid(_) => "would-be-void",
             Self::Randomness => "randomness",
+            Self::Diverged => "diverged",
         }
     }
 }

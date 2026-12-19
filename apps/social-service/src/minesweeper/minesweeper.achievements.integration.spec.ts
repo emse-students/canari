@@ -106,6 +106,7 @@ maybe('minesweeper achievements against PostgreSQL', () => {
     // The migration under test, applied for real (the table needs `minesweeper_scores` first).
     await q(migration('217_minesweeper_achievements.sql'));
     await q(migration('221_minesweeper_super8_topgun_catchup.sql'));
+    await q(migration('231_minesweeper_flags_placed.sql'));
     await createModerationJournal({ query: (sql) => q(sql) });
     for (const [id, promo] of PEOPLE) {
       await q(`INSERT INTO users (id, "displayName", promo) VALUES ($1, $2, $3)`, [
@@ -309,6 +310,7 @@ maybe('minesweeper achievements against PostgreSQL', () => {
     expect(await topgun()).toEqual([]);
 
     await q(migration('221_minesweeper_super8_topgun_catchup.sql'));
+    await q(migration('231_minesweeper_flags_placed.sql'));
     const rows = await topgun();
     expect(rows.map((r) => r.userId).sort()).toEqual(
       ['t1', 't10', 't11', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9'].sort()
@@ -320,6 +322,7 @@ maybe('minesweeper achievements against PostgreSQL', () => {
     // The older players are pushed out of the top ten by these eleven: nothing is taken from them.
     // A second run changes nothing (the primary key).
     await q(migration('221_minesweeper_super8_topgun_catchup.sql'));
+    await q(migration('231_minesweeper_flags_placed.sql'));
     expect(await topgun()).toHaveLength(11);
 
     // Silent: nothing is announced, and the next win of t1 announces no "Top Gun" again.

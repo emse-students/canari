@@ -158,12 +158,86 @@ export class MinesweeperAchievementsService {
    */
   async settle(userId: string): Promise<void> {
     try {
-      await this.withPlayerLock(userId, undefined, (em) => this.catchUpIn(userId, em, {}));
+      await this.withPlayerLock(userId, undefined, async (em) => {
+        await this.awardCurrentEventsIn(userId, em);
+        await this.catchUpIn(userId, em, {});
+      });
     } catch (err) {
       this.logger.error(
         `minesweeper achievements settle failed user=${userId}: ${err instanceof Error ? err.message : String(err)}`
       );
     }
+  }
+
+  /**
+   * The player's achievements brought to the CURRENT state, with their revocations, under their lock: the rank events
+   * their standing NOW justifies ({@link awardCurrentEventsIn}), then a full reconcile. What the facts drain runs for a
+   * player once the replays of their older wins are read. SILENT BY TYPE (owner, 2026-12-18): it returns nothing, so no
+   * caller can announce what a catch-up credited; only a game's own award (`judgeNewWin`, `declare`) returns keys.
+   * NEVER throws (logged at error, the next read heals it).
+   */
+  async refresh(userId: string): Promise<void> {
+    try {
+      await this.withPlayerLock(userId, undefined, async (em) => {
+        await this.awardCurrentEventsIn(userId, em);
+        await this.reconcileIn(userId, em);
+      });
+    } catch (err) {
+      this.logger.error(
+        `minesweeper achievements refresh failed user=${userId}: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+  }
+
+  /**
+   * The rank events a player earned WITHOUT a new win: they are in the top {@link TOPGUN_RANK}, first overall or first of
+   * their promo NOW (judged on every score stored, the DATABASE's present), and "I'll be back" from their own history
+   * (a win strictly faster than every one before it). Each is credited to the score that holds it up (the player's best,
+   * or for "back" the earliest win that beat the earlier ones), inserted silently, never revoked because somebody
+   * else passed the player later (an event is a moment, a badge is never taken for another person's act) and revoked
+   * only with its own credited score, as every event. Idempotent: the primary key.
+   */
+  private async awardCurrentEventsIn(userId: string, em: EntityManager): Promise<AchievementKey[]> {
+    const mine = (await em.query(
+      `/* ach:current-best */
+       SELECT id FROM minesweeper_scores WHERE "userId" = $1 ORDER BY "durationMs" ASC, "verifiedAt" ASC LIMIT 1`,
+      [userId]
+    )) as Array<{ id: string }>;
+    if (mine.length === 0) return [];
+    const bestId = mine[0].id;
+    const inserted: AchievementKey[] = [];
+    const award = async (id: string, credit: string): Promise<void> => {
+      if (await this.insert(em, userId, id, 0, credit)) inserted.push({ id, tier: 0 });
+    };
+    const overall = await this.standingAt(em, userId, bestId, 'overall', true);
+    if (overall?.best_score_id) {
+      if (Number(overall.ahead) < TOPGUN_RANK) await award('topgun', overall.best_score_id);
+      if (Number(overall.players) >= PROMO_FIRST_MIN_PLAYERS && Number(overall.not_behind) === 0)
+        await award('king', overall.best_score_id);
+    }
+    const promo = await this.standingAt(em, userId, bestId, 'promo', true);
+    if (
+      promo?.best_score_id &&
+      Number(promo.players) >= PROMO_FIRST_MIN_PLAYERS &&
+      Number(promo.not_behind) === 0
+    )
+      await award('highlander', promo.best_score_id);
+    const back = (await em.query(
+      `/* ach:current-back */
+       SELECT w.id FROM minesweeper_scores w
+       WHERE w."userId" = $1
+         AND w."durationMs" < (SELECT MIN(p."durationMs") FROM minesweeper_scores p
+                               WHERE p."userId" = $1 AND p."verifiedAt" < w."verifiedAt")
+       ORDER BY w."verifiedAt" ASC LIMIT 1`,
+      [userId]
+    )) as Array<{ id: string }>;
+    if (back.length > 0) await award('back', back[0].id);
+    if (inserted.length > 0) {
+      this.logger.log(
+        `minesweeper rank events from the current standing user=${userId} ${inserted.map((k) => k.id).join(',')}`
+      );
+    }
+    return inserted;
   }
 
   /** The wins and the lost games of a player, as the judge reads them (`game`: one game left out). */
@@ -240,7 +314,23 @@ export class MinesweeperAchievementsService {
         })
         .map((h) => achievementKey({ id: h.achievement, tier: h.tier }))
     );
-    const derived = derivedAchievements(wins, losses, new Date(), standing);
+    const metaRow = heldByKey.get(achievementKey({ id: 'anypct', tier: 0 }));
+    // The catalogue's epochs matter only to a player who holds the meta (see `derivedAchievements`).
+    const addedAt = new Map<string, Date>();
+    if (metaRow) {
+      const epochs = (await em.query(
+        `SELECT achievement, "addedAt" FROM minesweeper_catalogue_epochs`
+      )) as Array<{ achievement: string; addedAt: Date }>;
+      for (const e of epochs) addedAt.set(e.achievement, new Date(e.addedAt));
+    }
+    const derived = derivedAchievements(
+      wins,
+      losses,
+      new Date(),
+      standing,
+      metaRow ? new Date(metaRow.earnedAt) : null,
+      addedAt
+    );
     const wanted = new Set(derived.map(achievementKey));
 
     const unlocked: AchievementKey[] = [];
@@ -325,14 +415,15 @@ export class MinesweeperAchievementsService {
     em: EntityManager,
     userId: string,
     scoreId: string,
-    scope: 'overall' | 'promo'
+    scope: 'overall' | 'promo',
+    current = false
   ): Promise<Standing | null> {
     const promo = scope === 'promo';
     const rows = (await em.query(
       `
       /* ach:${scope} */
       WITH ${promo ? 'me AS (SELECT promo FROM users WHERE id = $1 AND promo IS NOT NULL),' : ''}
-      win AS (SELECT "verifiedAt" AS at FROM minesweeper_scores WHERE id = $2 AND "userId" = $1),
+      win AS (SELECT ${current ? 'now()' : 's0."verifiedAt"'} AS at FROM minesweeper_scores s0 WHERE s0.id = $2 AND s0."userId" = $1),
       bests AS (
         SELECT s."userId" AS uid, MIN(s."durationMs") AS best
         FROM minesweeper_scores s
@@ -391,6 +482,46 @@ export class MinesweeperAchievementsService {
       [userId, scoreId]
     )) as unknown[];
     if (beaten.length > 0) await award('back', scoreId);
+
+    // "You'll be back": this win is the player's new best AND takes the place back from a rival who had passed them.
+    // "Had passed" is read from the stored scores (their `verifiedAt`), not from a rank log: at some earlier instant
+    // the player's best was strictly ahead of the rival's, then a later score of the rival beat the player's best,
+    // and now this win beats the rival's best. Strict everywhere (an equal time passes nobody), behind from the start
+    // counts for nothing, a banned rival or one on the other side of the review cohort is no rival, and a removed
+    // score is simply not a row. One bounded query: the rivals are the players who scored before this win.
+    const repassed = (await em.query(
+      `/* ach:youllbeback */
+       SELECT w.id FROM minesweeper_scores w
+       WHERE w.id = $2 AND w."userId" = $1
+         AND w."durationMs" < (SELECT MIN(p."durationMs") FROM minesweeper_scores p
+                               WHERE p."userId" = $1 AND p."verifiedAt" < w."verifiedAt")
+         AND EXISTS (
+           SELECT 1 FROM (
+             SELECT DISTINCT s."userId" AS rid FROM minesweeper_scores s
+             WHERE s."userId" <> $1 AND s."verifiedAt" <= w."verifiedAt"
+               AND NOT EXISTS (SELECT 1 FROM minesweeper_bans b WHERE b."userId" = s."userId")
+               AND ${sameSideAsSql(userId, 's."userId"')}
+           ) rv
+           WHERE w."durationMs" < (SELECT MIN(x."durationMs") FROM minesweeper_scores x
+                                   WHERE x."userId" = rv.rid AND x."verifiedAt" <= w."verifiedAt")
+             AND EXISTS (
+               SELECT 1 FROM minesweeper_scores r
+               WHERE r."userId" = rv.rid AND r."verifiedAt" < w."verifiedAt"
+                 AND r."durationMs" < (SELECT MIN(p."durationMs") FROM minesweeper_scores p
+                                       WHERE p."userId" = $1 AND p."verifiedAt" < r."verifiedAt")
+                 AND EXISTS (
+                   SELECT 1 FROM minesweeper_scores pu
+                   WHERE pu."userId" IN ($1, rv.rid) AND pu."verifiedAt" < r."verifiedAt"
+                     AND (SELECT MIN(p."durationMs") FROM minesweeper_scores p
+                          WHERE p."userId" = $1 AND p."verifiedAt" <= pu."verifiedAt")
+                       < (SELECT MIN(x."durationMs") FROM minesweeper_scores x
+                          WHERE x."userId" = rv.rid AND x."verifiedAt" <= pu."verifiedAt")
+                 )
+             )
+         )`,
+      [userId, scoreId]
+    )) as unknown[];
+    if (repassed.length > 0) await award('youllbeback', scoreId);
 
     const overall = await this.standingAt(em, userId, scoreId, 'overall');
     // "Top Gun" and "Il ne peut en rester qu'un" reward a win that IS the player's best at that moment: a slower win

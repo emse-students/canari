@@ -107,7 +107,7 @@ const FIRST_BUILD_JUDGED_BY_STARTS = '1.8.4';
 const STATS_STARTED_CUTOFF = '2026-12-01T00:00:00Z';
 const LEADERBOARD_LIMIT = 25;
 /** How many of a player's latest wins `stats` returns. */
-const RECENT_WINS_LIMIT = 10;
+const RECENT_WINS_LIMIT = 20;
 
 /** Statuses a submit may verify: `rejected` and `submitted` are final. */
 const SUBMITTABLE: ReadonlyArray<string> = ['open', 'played', 'expired'];
@@ -525,6 +525,7 @@ export class MinesweeperService {
       deviceClass: dto.deviceClass ?? null,
       guessCount: watch.guesses,
       flagActions: achievementTally.flagActions,
+      flagsPlaced: achievementTally.flagsPlaced,
       wastedMoves: achievementTally.wastedMoves,
       wrongFlags: achievementTally.wrongFlags,
       allMinesFlagged: allMinesFlagged(achievementTally),
@@ -880,45 +881,59 @@ export class MinesweeperService {
    * game that was lost, abandoned or rejected.
    */
   async stats(userId: string) {
-    const [startedCount, aggregateRows, recent, standing, firstMs, bestRank, promoStanding] =
-      await Promise.all([
-        this.startedChallenges(userId),
-        this.scores.query(
-          `
+    const [startedCount, record] = await Promise.all([
+      this.startedChallenges(userId),
+      this.rankedRecord(userId),
+    ]);
+    const won = record.won;
+    // A score always has its challenge, but never trust that for a ratio: won cannot exceed played.
+    const played = Math.max(startedCount, won);
+    return {
+      played,
+      lost: played - won,
+      winRate: played > 0 ? won / played : null,
+      ...record,
+    };
+  }
+
+  /**
+   * What a player ACHIEVED, and nothing about what they lost: their wins, best time, ranks, first win and latest wins.
+   * The part of `stats` that other members may see (the player profile); `stats` adds the games played, lost and the
+   * rate, which only the player is shown.
+   */
+  async rankedRecord(userId: string) {
+    const [aggregateRows, recent, standing, firstMs, bestRank, promoStanding] = await Promise.all([
+      this.scores.query(
+        `
         SELECT COUNT(*)::int AS won,
                MIN("durationMs")::int AS best
         FROM minesweeper_scores
         WHERE "userId" = $1
         `,
-          [userId]
-        ) as Promise<Array<{ won: number | string; best: number | null }>>,
-        this.scores.query(
-          `
+        [userId]
+      ) as Promise<Array<{ won: number | string; best: number | null }>>,
+      this.scores.query(
+        `
         SELECT id AS "scoreId", "durationMs", "moveCount", "verifiedAt"
         FROM minesweeper_scores
         WHERE "userId" = $1
         ORDER BY "verifiedAt" DESC
         LIMIT ${RECENT_WINS_LIMIT}
         `,
-          [userId]
-        ) as Promise<
-          Array<{ scoreId: string; durationMs: number; moveCount: number; verifiedAt: Date }>
-        >,
-        this.me(userId),
-        this.firstWinMs(userId),
-        this.bestRankEver(userId),
-        this.promoRankOf(userId),
-      ]);
+        [userId]
+      ) as Promise<
+        Array<{ scoreId: string; durationMs: number; moveCount: number; verifiedAt: Date }>
+      >,
+      this.me(userId),
+      this.firstWinMs(userId),
+      this.bestRankEver(userId),
+      this.promoRankOf(userId),
+    ]);
 
     const won = Number(aggregateRows[0]?.won ?? 0);
-    // A score always has its challenge, but never trust that for a ratio: won cannot exceed played.
-    const played = Math.max(startedCount, won);
     const aggregate = aggregateRows[0];
     return {
-      played,
       won,
-      lost: played - won,
-      winRate: played > 0 ? won / played : null,
       bestMs: won > 0 ? (aggregate?.best ?? null) : null,
       rank: standing.rank,
       firstMs,

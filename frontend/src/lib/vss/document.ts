@@ -33,7 +33,7 @@ const VERSION = 1;
  * The questions a report may hold. No file (its routes are still to come), no price, no audience: the
  * builder's other types need a server that reads the answers.
  */
-const REPORT_QUESTION_TYPES: readonly string[] = [
+export const REPORT_QUESTION_TYPES: readonly string[] = [
   'short_text',
   'long_text',
   'single_choice',
@@ -109,6 +109,24 @@ function isQuestion(value: unknown): boolean {
     isAnswerCondition(value.showIf) &&
     optionsFit
   );
+}
+
+/** A document with nothing in it yet: the first one a scheme's referents write. */
+export const EMPTY_DOCUMENT: SchemeDocument = {
+  names: {},
+  welcome: '',
+  emergency: [],
+  questions: [],
+  acknowledgement: '',
+};
+
+/**
+ * The text the referents sign: its SHA-256 goes into the chain's `publish-form`. The fields in a fixed
+ * order, so a document unchanged is the same text.
+ */
+export function encodeDocument(document: SchemeDocument): string {
+  const { names, welcome, emergency, questions, acknowledgement } = document;
+  return JSON.stringify({ v: VERSION, names, welcome, emergency, questions, acknowledgement });
 }
 
 /**

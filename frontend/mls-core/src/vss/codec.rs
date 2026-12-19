@@ -108,6 +108,16 @@ impl<'a> Reader<'a> {
         Ok(text.to_string())
     }
 
+    /// Whether every byte was read.
+    pub fn is_empty(&self) -> bool {
+        self.rest.is_empty()
+    }
+
+    /// What is left, taken whole.
+    pub fn rest(self) -> &'a [u8] {
+        self.rest
+    }
+
     pub fn finish(self) -> Result<(), VssError> {
         if self.rest.is_empty() {
             Ok(())

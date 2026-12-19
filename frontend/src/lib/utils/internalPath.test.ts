@@ -155,4 +155,17 @@ describe('isReportingPath: pages nobody is recognised on', () => {
     }
     for (const path of ['/vssx', '/x/vss', '/']) expect(isReportingPath(path)).toBe(false);
   });
+
+  it('leaves out the referents space, where a referent is signed in', () => {
+    for (const path of [
+      '/vss/referents',
+      '/vss/referents/',
+      '/vss/referents/abc',
+      '/vss/referents?x',
+    ]) {
+      expect(isReportingPath(path)).toBe(false);
+      expect(isSignedOutPath(path)).toBe(false);
+    }
+    expect(isReportingPath('/vss/referentsx')).toBe(true);
+  });
 });

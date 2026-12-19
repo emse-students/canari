@@ -23,6 +23,7 @@ import { SubmitMinesweeperDto } from './dto/submit-minesweeper.dto';
 import { unpackMoves } from './movePacking';
 import { DECLARE_EVENTS } from './minesweeper.achievements';
 import { describeUnlocked, localeOf } from './minesweeper.achievements.texts';
+import { MinesweeperPlayerService } from './minesweeper.player.service';
 import { MinesweeperService } from './minesweeper.service';
 import { RouteParams } from '../common/route-params';
 
@@ -36,7 +37,10 @@ const DECLARE_PER_MINUTE = 30;
 export class MinesweeperController {
   private readonly logger = new Logger(MinesweeperController.name);
 
-  constructor(private readonly minesweeperService: MinesweeperService) {}
+  constructor(
+    private readonly minesweeperService: MinesweeperService,
+    private readonly playerService: MinesweeperPlayerService
+  ) {}
 
   /** Issues a seeded challenge; server clock starts here. */
   @Post('challenges')
@@ -172,6 +176,16 @@ export class MinesweeperController {
       viewerId,
       localeOf(acceptLanguage)
     );
+  }
+
+  /**
+   * A player's profile (owner, 2026-12-17): what they ACHIEVED in ranked games. Open to every signed-in account on the
+   * ranking's own terms; `self` is decided by the caller's id, never by a parameter. Another member's answer has no
+   * defeat, no games played and no rate (`shapeProfile`).
+   */
+  @Get('users/:userId/profile')
+  playerProfile(@Headers('x-user-id') viewerId: string, @Param('userId') targetUserId: string) {
+    return this.playerService.profile(targetUserId, viewerId);
   }
 
   /** Caller's personal best + rank, if any. */
