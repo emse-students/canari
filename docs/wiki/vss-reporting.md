@@ -1,7 +1,7 @@
 # VSS reporting - the HVSSD scheme hosted in Canari (design, 2026-12-15)
 
-**Status: designed with the owner on 2026-12-15; slices 1 (core and server) and 2 (the
-depositor's pages) built, closed behind `VSS_ENABLED`. How it is sealed:
+**Status: designed with the owner on 2026-12-15; slices 1 (core and server), 2 (the
+depositor's pages) and 3a (the referents' space) built, closed behind `VSS_ENABLED`. How it is sealed:
 [vss-dossiers](protocols/vss-dossiers.md) (2026-12-17), which replaced "one MLS group per dossier".** Entry
 [vss-reporting-scheme](backlog.d/vss-reporting-scheme.md); decisions
 [2026-12-15](decisions/2026-12-15/the-vss-reporting-scheme-framing.md).
@@ -212,6 +212,11 @@ with the code). By address only: no menu entry leads there yet.
   (`lib/vss/prose.ts`): one referent alone could otherwise learn the address, or the account, of every visitor.
 - **The form takes** short and long texts, single and multiple choices, lists, scales and text blocks.
 
+## The referents' space
+
+The screens, the door, joining face to face, the handover walk, and how an act is written and settled:
+[vss-referents-space](vss-referents-space.md).
+
 ## Open
 
 - **Numbers owed by the referents**: retention after closure, erase delay, the answer delay stated
@@ -222,5 +227,11 @@ with the code). By address only: no menu entry leads there yet.
 1. Core and server: the sealing and chain rules, dispositifs, the unauthenticated routes,
    proof-of-work, the switch.
 2. Depositor: the form, the deposit, the follow-up code, the chat.
-3. Referents: the locked space, states, tags, handover, notifications and the reminder.
-4. Life cycle: retention, deferred erase, consented export, emergency resources, acknowledgement.
+3. Referents, in two parts. **3a (built)**: the locked space, the team and its acts, cooptation face to
+   face, reading and answering, the handover walk, the signed document, the administrator's creation.
+   **3b**: the private tags (the notes log), the CHECK of a signed report, the neutral notifications,
+   attachments, no preview in the app switcher, the deleted colleague's notice, and handing back the
+   entries a restored server lost.
+4. Life cycle: the states (received, taken in charge, closed, withdrawn) and the one reminder they
+   decide, retention, deferred erase, consented export. The states moved here from 3 (2026-12-18): the
+   protocol already carried them with the life cycle, and the reminder is read from them.

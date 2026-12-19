@@ -1,11 +1,11 @@
 # VSS dossiers - the cryptographic design (v3, 2026-12-17)
 
-**Status: the core, the server and the depositor's side are built (slices 1 and 2); the referents' is not.** What the scheme is for, and every product decision:
+**Status: the core, the server, the depositor's side and the referents' space are built (slices 1, 2 and 3a).** What the scheme is for, and every product decision:
 [vss-reporting](../vss-reporting.md). This page is the only copy of HOW a dossier is sealed, who can
 open it, and what the server still learns. v3 answers three deep reviews, the last one of the code.
 
 **Specified here and NOT built yet**: the referents' notes log, the CHECK of the identity signature and the verdict
-recorded on it, the attachment routes, any real pin, showing each side the last entry the other had seen, and the referents' screens.
+recorded on it, the attachment routes, any real pin, showing each side the last entry the other had seen, and handing back to a restored server the entries it lost (the referents' routes take only an account's own entries).
 
 **The adversaries**: a server under somebody else's control, which reads and rewrites every row,
 answers what it likes and sees every request; a malicious or departed referent; a thief with a
@@ -62,7 +62,9 @@ can be replayed as another, nor into MLS
 ## Keys
 
 - **Referent device**: an Ed25519 pair (its public key IS the device's id) and an X25519 pair, minted
-  for VSS alone. The secrets are sealed under a random key held by the phone's secure hardware, never
+  for VSS alone. The phone stores ONE random 32-byte secret in its keystore (`vss_referent_<account>`)
+  and derives both: HKDF-SHA-256 with the salt `canari-vss-referent-v1`, `info` `sign-seed` then
+  `hpke-ikm` (`referent::device_keys`). Frozen like the rest: another derivation is another device. The secrets are sealed under a random key held by the phone's secure hardware, never
   one derived from a short code. **Referent keys exist only in the phone apps, and the referents'
   space refuses to open in a browser**: the web app's JavaScript is served by the very server this
   design distrusts, and one trapped page would export the keys to every dossier.
@@ -123,10 +125,9 @@ the server. Without a pin only a dispositif whose GENESIS says demonstration acc
 banner. The checkpoint bounds a rollback to the INSTALLED release, and is how the right branch is chosen if a root
 key is stolen.
 
-**Cooptation is face to face.** The server relays the newcomer's keys and could swap them, so both
-screens compare a fingerprint of the newcomer's device (QR code). The same code gives the newcomer the
-signer's chain head, so a new referent device is never a first visit. For a lost phone BOTH signers
-scan it, the approver included.
+**Cooptation is face to face**, by two QR codes and never through the server; a referent phone keeps no
+chain on the server's word alone, and the journal names a referent only for an entry their device signed:
+[vss-referent-devices](vss-referent-devices.md).
 
 **Memory.** A client keeps the signed chain, not only its head: it refuses a shorter or diverging one,
 and hands the missing entries back to a server restored from a backup. Dossier logs are kept the same
