@@ -17,8 +17,11 @@ import { VssChain } from './vss-chain';
 import { type Hex, VssRefusal, sha256 } from './vss-codec';
 import { VssDossier, dossierIdOf } from './vss-dossier';
 import { chainTakes, dossierTakes, takesPhone } from './vss-room';
+import { BLOB_BYTES_CAP, BLOB_CHUNK_STORED_BYTES, chunkProblem, chunkVerdict } from './vss-blobs';
 import { bitsFor, isPaid, isPriceOf, mintChallenge } from './vss-work';
 import type {
+  BlobChunkDto,
+  BlobChunkRefDto,
   ChainEntryDto,
   CreateDispositifDto,
   DepositDto,
@@ -50,7 +53,7 @@ interface DossierRow {
 }
 
 /** The anonymous writes, by the name {@link VssService} gives its calls. */
-const ANONYMOUS = new Set(['deposit', 'depositorAppend']);
+const ANONYMOUS = new Set(['deposit', 'depositorAppend', 'putBlobChunk']);
 
 const hexOf = (uuid: string): Hex => uuid.replaceAll('-', '').toLowerCase();
 const bytes = (hex: Hex) => Buffer.from(hex, 'hex');
@@ -401,6 +404,110 @@ export class VssService {
         return { length: dossier.length };
       })
     );
+  }
+
+  // --- Attachments (`vss-blobs.ts`) ---------------------------------------------------------------
+
+  /**
+   * A depositor sends one chunk of a file of their report. The same chunk sent again is kept once; a
+   * file's size class is fixed by its first chunk. Past the dispositif's disk cap a chunk is refused
+   * and an error logged, so a flood fills no disk.
+   */
+  async putBlobChunk(dto: BlobChunkDto): Promise<void> {
+    await this.guarded('putBlobChunk', () =>
+      this.db.transaction(async (m) => {
+        const chunk = { count: dto.count, index: dto.index, data: Buffer.from(dto.data, 'base64') };
+        const problem = chunkProblem(chunk);
+        if (problem) throw this.refused(problem);
+        const row = await this.byCode(m, dto, 'FOR UPDATE');
+        const blob = bytes(dto.blob);
+        const files: { blobId: Buffer; count: number }[] = await m.query(
+          'SELECT DISTINCT "blobId", "count" FROM vss_dossier_blobs WHERE "dossierId" = $1',
+          [row.id]
+        );
+        const file = files.find((f) => f.blobId.equals(blob));
+        const [at]: { data: Buffer }[] = file
+          ? await m.query(
+              'SELECT "data" FROM vss_dossier_blobs WHERE "dossierId" = $1 AND "blobId" = $2 AND "index" = $3',
+              [row.id, blob, dto.index]
+            )
+          : [];
+        const verdict = chunkVerdict(
+          chunk,
+          file ? { count: file.count, data: at?.data ?? null } : null,
+          files.length
+        );
+        if (verdict === 'same') return;
+        if (verdict !== 'keep') throw this.refused(verdict);
+        const [{ chunks }]: { chunks: string }[] = await m.query(
+          `SELECT count(*) AS "chunks" FROM vss_dossier_blobs b
+             JOIN vss_dossiers d ON d."id" = b."dossierId" WHERE d."dispositifId" = $1`,
+          [row.dispositifId]
+        );
+        if ((Number(chunks) + 1) * BLOB_CHUNK_STORED_BYTES > BLOB_BYTES_CAP) {
+          this.logger.error(`[VSS] ${row.dispositifId}: attachments are at their disk cap`);
+          throw this.refused('storage-full');
+        }
+        await m.query(
+          'INSERT INTO vss_dossier_blobs ("dossierId", "blobId", "count", "index", "data", "week") VALUES ($1, $2, $3, $4, $5, $6)',
+          [row.id, blob, dto.count, dto.index, chunk.data, weekOf(new Date())]
+        );
+      })
+    );
+  }
+
+  /** The chunks a depositor's dossier holds, per file: what is still to send after an interruption. */
+  async heldBlobs(dto: DepositorDto) {
+    return this.guarded('heldBlobs', async () => {
+      const m = this.db.manager;
+      const row = await this.byCode(m, dto);
+      return this.blobsOf(m, row.id);
+    });
+  }
+
+  /** A chunk of a file of one's own report. */
+  async depositorBlobChunk(dto: BlobChunkRefDto) {
+    return this.guarded('depositorBlobChunk', async () => {
+      const m = this.db.manager;
+      const row = await this.byCode(m, dto);
+      return this.blobChunk(m, row.id, dto.blob, dto.index);
+    });
+  }
+
+  /** The files a referent's dossier holds, per file, and the chunks of each. */
+  async referentBlobs(account: string, dossierId: Hex) {
+    return this.guarded('referentBlobs', async () => {
+      const m = this.db.manager;
+      const row = await this.forReferent(m, account, dossierId);
+      return this.blobsOf(m, row.id);
+    });
+  }
+
+  /** A chunk of a file of a dossier this account reads. */
+  async referentBlobChunk(account: string, dossierId: Hex, blob: string, index: number) {
+    return this.guarded('referentBlobChunk', async () => {
+      const m = this.db.manager;
+      const row = await this.forReferent(m, account, dossierId);
+      return this.blobChunk(m, row.id, blob, index);
+    });
+  }
+
+  private async blobsOf(m: EntityManager, dossier: Buffer) {
+    const rows: { blobId: Buffer; count: number; held: number[] }[] = await m.query(
+      `SELECT "blobId", "count", array_agg("index" ORDER BY "index") AS "held"
+         FROM vss_dossier_blobs WHERE "dossierId" = $1 GROUP BY "blobId", "count" ORDER BY "blobId"`,
+      [dossier]
+    );
+    return rows.map((r) => ({ blob: r.blobId.toString('hex'), count: r.count, held: r.held }));
+  }
+
+  private async blobChunk(m: EntityManager, dossier: Buffer, blob: string, index: number) {
+    const [row]: { data: Buffer }[] = await m.query(
+      'SELECT "data" FROM vss_dossier_blobs WHERE "dossierId" = $1 AND "blobId" = $2 AND "index" = $3',
+      [dossier, bytes(blob), index]
+    );
+    if (!row) throw new NotFoundException();
+    return { data: row.data.toString('base64') };
   }
 
   // --- Shared -----------------------------------------------------------------------------------

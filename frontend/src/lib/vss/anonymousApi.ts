@@ -133,3 +133,30 @@ export async function readLog(access: DepositorAccess, from = 0): Promise<Omit<L
 export async function appendEntry(access: DepositorAccess, entry: string): Promise<void> {
   await call('dossier/entries', { ...access, entry });
 }
+
+/** The chunks one's own dossier holds of each file (`attachments.ts`). */
+export async function heldBlobs(
+  access: DepositorAccess
+): Promise<{ blob: string; count: number; held: number[] }[]> {
+  return (await call('dossier/blobs', access)).json();
+}
+
+/** Sends one chunk of a file of one's own report. */
+export async function putBlobChunk(
+  access: DepositorAccess,
+  chunk: { blob: string; count: number; index: number; data: string }
+): Promise<void> {
+  await call('dossier/blobs/put', { ...access, ...chunk });
+}
+
+/** Reads one chunk of a file of one's own report, as base64. */
+export async function readBlobChunk(
+  access: DepositorAccess,
+  blob: string,
+  index: number
+): Promise<string> {
+  const answer: { data: string } = await (
+    await call('dossier/blobs/get', { ...access, blob, index })
+  ).json();
+  return answer.data;
+}

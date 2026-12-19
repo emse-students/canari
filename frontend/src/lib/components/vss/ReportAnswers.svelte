@@ -1,34 +1,118 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import { Paperclip } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { answerText, commentText, otherText } from '$lib/forms/answerText';
   import type { Selections } from '$lib/forms/fillAnswers';
   import { questionItemsOf } from '$lib/forms/formBlocks';
+  import { m } from '$lib/paraglide/messages';
+  import { downloadDecryptedFile } from '$lib/utils/fileDownload';
+  import { Log } from '$lib/utils/Log';
+  import {
+    isAttachmentRef,
+    openAttachment,
+    savedName,
+    type AttachmentRef,
+    type ChunkSource,
+  } from '$lib/vss/attachments';
   import type { SchemeDocument } from '$lib/vss/document';
+  import { VssError } from '$lib/vss/engine';
 
-  /** A report as it was filed, under the questions of its day: the answered ones, in order. */
+  /**
+   * A report as it was filed, under the questions of its day: the answered ones, in order. A file is
+   * listed by the name its report gives and opened from `source`, decrypted on this device.
+   */
   interface Props {
     document: SchemeDocument;
     answers: Selections;
+    source?: ChunkSource;
   }
 
-  let { document, answers }: Props = $props();
+  let { document, answers, source }: Props = $props();
 
   const lines = $derived(
     questionItemsOf(document.questions)
-      .map((item) => ({
-        id: item.id,
-        label: item.label,
-        text: answerText(answers[item.id], item, undefined, null, otherText(answers, item.id)),
-        comment: commentText(answers, item.id),
-      }))
-      .filter(({ text, comment }) => text || comment)
+      .map((item) => {
+        const answer = answers[item.id];
+        const file = item.type === 'file' && isAttachmentRef(answer) ? answer : null;
+        return {
+          id: item.id,
+          label: item.label,
+          file,
+          // A file answer this build cannot read says nothing rather than a staged id or a key.
+          text:
+            item.type === 'file'
+              ? ''
+              : answerText(answer, item, undefined, null, otherText(answers, item.id)),
+          comment: commentText(answers, item.id),
+        };
+      })
+      .filter(({ text, comment, file }) => text || comment || file)
   );
+
+  /** The files whose chunks are all on the server, by id; null until the server answered. */
+  let whole = $state<Set<string> | null>(null);
+  let opening = $state<string | null>(null);
+  let problems = $state<Record<string, string>>({});
+
+  onMount(() => {
+    if (!source || !lines.some((line) => line.file)) return;
+    source
+      .held()
+      .then((held) => {
+        whole = new Set(held.filter((f) => f.held.length === f.count).map((f) => f.blob));
+      })
+      .catch((e: unknown) => Log.d('VSS', 'the files of the report were not listed', e));
+  });
+
+  async function open(file: AttachmentRef, position: number): Promise<void> {
+    if (!source) return;
+    opening = file.id;
+    problems = { ...problems, [file.id]: '' };
+    try {
+      await downloadDecryptedFile(await openAttachment(file, source), savedName(file, position));
+    } catch (e) {
+      Log.d('VSS', 'a file of the report was not opened', e);
+      const broken = e instanceof VssError && e.code === 'attachment-broken';
+      problems = {
+        ...problems,
+        [file.id]: broken ? m.vss_attachment_broken() : m.vss_attachment_failed(),
+      };
+    } finally {
+      opening = null;
+    }
+  }
 </script>
 
 <dl class="space-y-4">
-  {#each lines as line (line.id)}
+  {#each lines as line, position (line.id)}
     <div>
       <dt class="text-text-muted text-sm font-semibold">{line.label}</dt>
-      <dd class="text-text-main mt-1 text-sm break-words whitespace-pre-wrap">{line.text}</dd>
+      {#if line.file}
+        {@const file = line.file}
+        <dd class="text-text-main mt-1 flex items-center gap-2 text-sm">
+          <Paperclip size={16} class="text-text-muted shrink-0" />
+          <span class="min-w-0 flex-1 truncate">{file.name}</span>
+          {#if source && whole?.has(file.id) !== false}
+            <Button
+              variant="secondary"
+              size="compact"
+              disabled={opening !== null || whole === null}
+              onclick={() => void open(file, position + 1)}
+            >
+              {m.vss_attachment_open()}
+            </Button>
+          {/if}
+        </dd>
+        {#if whole !== null && !whole.has(file.id)}
+          <dd class="text-text-muted mt-1 text-xs">{m.vss_attachment_missing()}</dd>
+        {/if}
+        {#if problems[file.id]}
+          <dd class="text-red-err mt-1 text-xs" role="alert">{problems[file.id]}</dd>
+        {/if}
+      {:else}
+        <dd class="text-text-main mt-1 text-sm break-words whitespace-pre-wrap">{line.text}</dd>
+      {/if}
       {#if line.comment}
         <dd class="text-text-main mt-1 text-sm break-words whitespace-pre-wrap">{line.comment}</dd>
       {/if}

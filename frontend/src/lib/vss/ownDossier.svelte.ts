@@ -2,7 +2,15 @@ import type { VssCode, VssDossier } from '$lib/wasm/mls_wasm.js';
 import type { Selections } from '$lib/forms/fillAnswers';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
-import { accessOf, appendEntry, readDocument, readLog } from './anonymousApi';
+import {
+  accessOf,
+  appendEntry,
+  heldBlobs,
+  readBlobChunk,
+  readDocument,
+  readLog,
+} from './anonymousApi';
+import type { ChunkSource } from './attachments';
 import { decodeMessage, decodeReport, encodeMessage, type ReportIdentity } from './content';
 import { isStale, mayHaveLanded } from './deposit';
 import { readSignedDocument, type SchemeDocument } from './document';
@@ -89,6 +97,12 @@ export class OwnDossier {
   }
 
   /** Reads the log under `code`, which must be its depositor's, and changes nothing here if it fails. */
+  /** Where the report's files are read: with the code held now, which a new code replaces. */
+  readonly files: ChunkSource = {
+    held: () => heldBlobs(accessOf(this.#code)),
+    chunk: (blob, index) => readBlobChunk(accessOf(this.#code), blob, index),
+  };
+
   async #read(code: VssCode): Promise<void> {
     const log = await readLog(accessOf(code), this.#entries.length);
     // After the log: the list is then at least as long as the one its last entry quotes.

@@ -16,6 +16,7 @@ import { HttpException } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { BLOB_CHUNK_STORED_BYTES } from './vss-blobs';
 import { sha256 } from './vss-codec';
 import { isWork } from './vss-work';
 import { VssService, weekOf } from './vss.service';
@@ -117,6 +118,9 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     const migration = readFileSync(join(__dirname, '../migrations/222_vss_dossiers.sql'), 'utf8');
     await db.query(migration);
     await db.query(migration); // idempotent: a second run is a no-op
+    const blobs = readFileSync(join(__dirname, '../migrations/233_vss_dossier_blobs.sql'), 'utf8');
+    await db.query(blobs);
+    await db.query(blobs);
     vss = new VssService(db, {
       evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
       get: async () => String(filed),
@@ -340,24 +344,90 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     expect(await vss.restoreChain('root', ID, lostActs)).toEqual({ length: chain.length });
     expect(await rows('vss_chain_entries', 'dispositifId', ID)).toEqual(chain);
 
-    // A dossier that lost its last entry: handed back by a referent who reads it.
-    const id = Buffer.from(opened[1].id, 'hex');
+    // A dossier that lost its last entry: handed back by a referent who reads it. Not the second one,
+    // which the paging test filled with bytes that are no entry.
+    const rootReads = (await vss.listDossiers('root', ID)).map((d) => d.id);
+    const target = opened.find((o, at) => at !== 1 && rootReads.includes(o.id));
+    if (!target) throw new Error('root reads no clean dossier of the story');
+    const other = opened.find((o) => o.id !== target.id)!;
+    const id = Buffer.from(target.id, 'hex');
     const log = await rows('vss_dossier_entries', 'dossierId', id);
     await db.query('DELETE FROM vss_dossier_entries WHERE "dossierId" = $1 AND "seq" = $2', [
       id,
       log.length - 1,
     ]);
     const lost = log.slice(-1);
-    expect(await refusal(vss.restoreDossier('ana', opened[1].id, lost))).toEqual([404, undefined]);
-    expect(await vss.restoreDossier('root', opened[1].id, lost)).toEqual({ length: log.length });
+    const outsider = (
+      await Promise.all(
+        ['ana', 'bob', 'cleo', 'nobody'].map(async (a) => ({
+          a,
+          reads: (await vss.listDossiers(a, ID).catch(() => [])).some((d) => d.id === target.id),
+        }))
+      )
+    ).find((x) => !x.reads)!.a;
+    expect(await refusal(vss.restoreDossier(outsider, target.id, lost))).toEqual([404, undefined]);
+    expect(await vss.restoreDossier('root', target.id, lost)).toEqual({ length: log.length });
     takeLogged('warn', /^\[VSS\] a dossier of .*: 1 lost entries handed back$/);
     expect(await rows('vss_dossier_entries', 'dossierId', id)).toEqual(log);
     // Another dossier's entry does not continue this log: refused, not kept.
-    const stranger = [base64(opened[0].entry)];
-    expect(await refusal(vss.restoreDossier('root', opened[1].id, stranger))).toEqual([
+    const stranger = [base64(other.entry)];
+    expect(await refusal(vss.restoreDossier('root', target.id, stranger))).toEqual([
       409,
       'broken-chain',
     ]);
     expect(await rows('vss_dossier_entries', 'dossierId', id)).toEqual(log);
+  });
+
+  it('keeps the chunks of an attachment for its depositor and its readers, gone with the dossier', async () => {
+    let code: { locator: string; token: string } | undefined;
+    let dossier = '';
+    const rootReads = (await vss.listDossiers('root', ID)).map((d) => d.id);
+    for (const candidate of [...codes].reverse()) {
+      const read = await vss.depositorRead(candidate).catch(() => null);
+      if (read && rootReads.includes(read.id)) {
+        code = candidate;
+        dossier = read.id;
+        break;
+      }
+    }
+    if (!code) throw new Error('no code of the story opens a dossier root reads');
+    const blob = 'ab'.repeat(16);
+    const chunk = (fill: number) => ({
+      ...code,
+      blob,
+      count: 2,
+      index: 0,
+      data: Buffer.alloc(BLOB_CHUNK_STORED_BYTES, fill).toString('base64'),
+    });
+    await vss.putBlobChunk(chunk(1));
+    await vss.putBlobChunk(chunk(1)); // sent again: kept once
+    expect(await refusal(vss.putBlobChunk(chunk(2)))).toEqual([400, 'taken']);
+    expect(await refusal(vss.putBlobChunk({ ...chunk(1), count: 4 }))).toEqual([400, 'blob-size']);
+    const held = [{ blob, count: 2, held: [0] }];
+    expect(await vss.heldBlobs(code)).toEqual(held);
+    expect(await vss.referentBlobs('root', dossier)).toEqual(held);
+    expect((await vss.referentBlobChunk('root', dossier, blob, 0)).data).toBe(chunk(1).data);
+    expect((await vss.depositorBlobChunk({ ...code, blob, index: 0 })).data).toBe(chunk(1).data);
+    expect(await refusal(vss.referentBlobChunk('nobody', dossier, blob, 0))).toEqual([
+      404,
+      undefined,
+    ]);
+    expect(await refusal(vss.depositorBlobChunk({ ...code, blob, index: 1 }))).toEqual([
+      404,
+      undefined,
+    ]);
+    expect(await refusal(vss.heldBlobs({ ...code, token: '00'.repeat(32) }))).toEqual([
+      404,
+      undefined,
+    ]);
+    for (const other of ['1', '2', '3', '4']) {
+      await vss.putBlobChunk({ ...chunk(1), blob: other.repeat(32) });
+    }
+    expect(await refusal(vss.putBlobChunk({ ...chunk(1), blob: 'cd'.repeat(16) }))).toEqual([
+      400,
+      'too-many-files',
+    ]);
+    await db.query('DELETE FROM vss_dossiers WHERE "id" = $1', [Buffer.from(dossier, 'hex')]);
+    expect((await db.query('SELECT count(*)::int AS "n" FROM vss_dossier_blobs'))[0].n).toBe(0);
   });
 });

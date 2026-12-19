@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import {
   VssChainEntryRow,
+  VssDossierBlobRow,
   VssDispositifRow,
   VssDocumentRow,
   VssDossierEntryRow,
@@ -22,6 +23,7 @@ import { VssService } from './vss.service';
       VssDossierRow,
       VssDossierEntryRow,
       VssDossierReaderRow,
+      VssDossierBlobRow,
     ]),
   ],
   controllers: [VssController, VssPublicController],

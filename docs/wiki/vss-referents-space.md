@@ -47,6 +47,8 @@ the switcher's snapshot; every page boot releases it.
   for the keys the signing device published, checks the signature natively and records the verdict in
   the log; every later phone re-checks against the recorded key, so a forged record is told. No key
   published, or no answer: marked unchecked, nothing recorded, tried again at the next opening.
+- **The files of a report** are listed by the names the sealed report gives and opened on the phone
+  ([vss-attachments](protocols/vss-attachments.md)).
 - **A server restored from a backup**: a read that finds entries this phone holds and the server lacks
   hands them back once (`restoreTeamEntries`, `restoreDossierEntries`), then reads again; only a loss
   that persists is told on the screen.

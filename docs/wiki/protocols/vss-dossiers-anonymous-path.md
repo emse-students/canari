@@ -12,8 +12,9 @@ Second half of [vss-dossiers](vss-dossiers.md), split to stay under the page bud
   nothing and logging nothing; it logs no content-hashed chunk; and a referer on `/vss` reads as the home page in
   any OTHER request's line. `access-log-redaction.test.mjs` holds all three. In the app, this code and the core log
   at debug only, which the exportable log never keeps, and that log hides every `/vss` path (`appLogRedact.ts`).
-- **Attachments** use their own anonymous blob routes, padded, deleted with the dossier. The messaging's
-  media routes require a session and would name the depositor.
+- **Attachments** use their own anonymous blob routes, padded, deleted with the dossier
+  ([vss-attachments](vss-attachments.md)). The messaging's media routes require a session and would
+  name the depositor.
 - **No push for an anonymous dossier.** A push token is the account's device, so storing one beside a
   dossier would name its author in the database. The app checks its dossiers when
   their page is opened, not at every launch, which would pair the two traffics day after day.

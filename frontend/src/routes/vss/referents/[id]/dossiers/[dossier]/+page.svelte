@@ -14,6 +14,8 @@
   import { readDocument } from '$lib/vss/anonymousApi';
   import { encodeMessage } from '$lib/vss/content';
   import { readSignedDocument, type SchemeDocument } from '$lib/vss/document';
+  import type { ChunkSource } from '$lib/vss/attachments';
+  import { readBlobChunk, readBlobs } from '$lib/vss/referent/api';
   import { judgeIdentity, type IdentityVerdict } from '$lib/vss/referent/identity';
   import { OpenDossier, referentSession, Team } from '$lib/vss/referent/space.svelte';
   import { referentName } from '$lib/vss/wording';
@@ -40,6 +42,10 @@
   guardUnsavedChanges(() => text.trim().length > 0, m.vss_ref_message_leave);
 
   const nameOf = (account: string) => referentName(account, team.document, filed);
+  const files: ChunkSource = {
+    held: () => readBlobs(dossierId),
+    chunk: (blob, index) => readBlobChunk(dossierId, blob, index),
+  };
 
   async function load(): Promise<void> {
     failure = '';
@@ -136,7 +142,7 @@
           <p class="text-text-muted text-sm">{m.vss_ref_anonymous()}</p>
         {/if}
         {#if dossier.report && filed}
-          <ReportAnswers document={filed} answers={dossier.report.answers} />
+          <ReportAnswers document={filed} answers={dossier.report.answers} source={files} />
         {:else}
           <p class="text-text-muted text-sm"><em>{m.vss_talk_unreadable()}</em></p>
         {/if}

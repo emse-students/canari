@@ -4,6 +4,7 @@ import {
   IsArray,
   IsBase64,
   IsBoolean,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -13,6 +14,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { BLOB_CHUNK_COUNTS, BLOB_CHUNK_STORED_BYTES } from '../vss-blobs';
 
 /** Half a mebibyte of entry: a long report and its seals, many times over. */
 export const ENTRY_MAX_BYTES = 512 * 1024;
@@ -20,6 +22,8 @@ const BASE64_MAX = Math.ceil(ENTRY_MAX_BYTES / 3) * 4;
 /** The form, the emergency resources and the acknowledgement, as JSON text. */
 const DOCUMENT_MAX_CHARS = 128 * 1024;
 const HEX_32 = /^[0-9a-f]{64}$/;
+/** A chunk of an attachment as base64 (`vss-blobs.ts`). */
+const CHUNK_BASE64_MAX = Math.ceil(BLOB_CHUNK_STORED_BYTES / 3) * 4;
 
 /** An administrator opens a dispositif; its root referent signs its first entry. */
 export class CreateDispositifDto {
@@ -110,4 +114,27 @@ export class DepositorEntryDto extends DepositorDto {
   @IsBase64()
   @MaxLength(BASE64_MAX)
   entry: string;
+}
+
+// --- Attachments (`vss-blobs.ts`) ------------------------------------------------------------------
+
+/** One chunk of an attachment: which file of the dossier, and where in it. */
+export class BlobChunkRefDto extends DepositorDto {
+  @Matches(/^[0-9a-f]{32}$/)
+  blob: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(23)
+  index: number;
+}
+
+/** A depositor sends one chunk of an attachment. */
+export class BlobChunkDto extends BlobChunkRefDto {
+  @IsIn([...BLOB_CHUNK_COUNTS])
+  count: number;
+
+  @IsBase64()
+  @MaxLength(CHUNK_BASE64_MAX)
+  data: string;
 }

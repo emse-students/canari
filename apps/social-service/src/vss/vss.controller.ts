@@ -21,7 +21,7 @@ import {
   RestoreEntriesDto,
 } from './dto/vss.dto';
 import { VssEnabledGuard } from './vss-enabled.guard';
-import { hex32OrNotFound } from './vss-params';
+import { hex16OrNotFound, hex32OrNotFound } from './vss-params';
 import { VssService } from './vss.service';
 
 /**
@@ -29,7 +29,7 @@ import { VssService } from './vss.service';
  * by the signed chain and the dossier's own log. A global administrator creates a scheme and gets
  * nothing else here: no route of this controller shows them a dossier.
  */
-@RouteParams({ id: 'uuid', dossier: 'opaque' })
+@RouteParams({ id: 'uuid', dossier: 'opaque', blob: 'opaque', index: 'opaque' })
 @Controller('vss')
 @UseGuards(VssEnabledGuard, NginxAuthGuard)
 export class VssController {
@@ -102,5 +102,29 @@ export class VssController {
     @Body() dto: DossierEntryDto
   ) {
     return this.vss.referentAppend(userId, hex32OrNotFound(dossier), dto.entry);
+  }
+
+  // --- Attachments (`vss-blobs.ts`) ---------------------------------------------------------------
+
+  /** The files of a dossier, and the chunks the server holds of each. */
+  @Get('dossiers/:dossier/blobs')
+  blobs(@Headers('x-user-id') userId: string, @Param('dossier') dossier: string) {
+    return this.vss.referentBlobs(userId, hex32OrNotFound(dossier));
+  }
+
+  /** One chunk of a file of a dossier. */
+  @Get('dossiers/:dossier/blobs/:blob/:index')
+  blobChunk(
+    @Headers('x-user-id') userId: string,
+    @Param('dossier') dossier: string,
+    @Param('blob') blob: string,
+    @Param('index', ParseIntPipe) index: number
+  ) {
+    return this.vss.referentBlobChunk(
+      userId,
+      hex32OrNotFound(dossier),
+      hex16OrNotFound(blob),
+      index
+    );
   }
 }

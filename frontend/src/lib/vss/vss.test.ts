@@ -124,7 +124,6 @@ describe('the signed document', () => {
   };
 
   it.each([
-    ['a file question', { type: 'file' }],
     ['a picture', { imageUrl: '/api/media/public/x' }],
     ['a picture in a text', { description: 'Lis ![](https://elsewhere.test/x.png)' }],
     ['a picture by reference', { description: 'Lis ![x][a]\n\n[a]: https://elsewhere.test/x.png' }],

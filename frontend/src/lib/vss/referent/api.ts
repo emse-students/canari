@@ -113,3 +113,18 @@ export function appendDossierEntry(dossier: string, entry: string): Promise<{ le
   Log.d('VSS', 'writing in a dossier');
   return json(`dossiers/${encodeURIComponent(dossier)}/entries`, post({ entry }));
 }
+
+/** The chunks the server holds of each file of a dossier (`attachments.ts`). */
+export function readBlobs(
+  dossier: string
+): Promise<{ blob: string; count: number; held: number[] }[]> {
+  return json(`dossiers/${encodeURIComponent(dossier)}/blobs`);
+}
+
+/** One chunk of a file of a dossier, as base64. */
+export async function readBlobChunk(dossier: string, blob: string, index: number): Promise<string> {
+  const answer: { data: string } = await json(
+    `dossiers/${encodeURIComponent(dossier)}/blobs/${encodeURIComponent(blob)}/${index}`
+  );
+  return answer.data;
+}

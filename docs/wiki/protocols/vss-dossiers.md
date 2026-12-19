@@ -4,7 +4,7 @@
 [vss-reporting](../vss-reporting.md). This page is the only copy of HOW a dossier is sealed, who can
 open it, and what the server still learns. v3 answers three deep reviews, the last one of the code.
 
-**Specified here and NOT built yet**: the referents' notes log, the attachment routes, any real pin, and showing each side the last entry the other had seen.
+**Specified here and NOT built yet**: the referents' notes log, any real pin, and showing each side the last entry the other had seen. The files of a report: [vss-attachments](vss-attachments.md).
 
 **The adversaries**: a server under somebody else's control, which reads and rewrites every row,
 answers what it likes and sees every request; a malicious or departed referent; a thief with a
