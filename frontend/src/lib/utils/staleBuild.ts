@@ -123,12 +123,35 @@ export interface StaleBuildRecovery {
    * share the first one's decision, so the reader is asked once.
    */
   onPreloadError(error: unknown): Promise<StaleBuildVerdict>;
+  /**
+   * Whether the NEXT client-side navigation must be a document load, and says so only once per
+   * served build. True when a failed lazy load found the server on another build (the reader may
+   * have declined the offered reload, or never seen it): the new build is then loaded by the very
+   * next navigation - deterministically, from durable state - instead of the tab crashing on every
+   * route whose lazy module is gone. The same guard as the offered reload: a build already reloaded
+   * toward is never forced again, so a cached shell cannot loop.
+   */
+  takeNavigationReload(): boolean;
+}
+
+let installed: StaleBuildRecovery | null = null;
+
+/** The tab's one recovery, set by `hooks.client.ts`; `null` where there is none (Tauri, tests). */
+export function installedStaleBuildRecovery(): StaleBuildRecovery | null {
+  return installed;
+}
+
+/** Registers the tab's recovery for the layout's navigation hook. */
+export function installStaleBuildRecovery(recovery: StaleBuildRecovery): void {
+  installed = recovery;
 }
 
 /** Builds the recovery over `deps`. */
 export function createStaleBuildRecovery(deps: StaleBuildDeps): StaleBuildRecovery {
   // Mirrors the storage so a denied or failing `sessionStorage` still stops a loop within this page.
   let memoReloadedFor: string | null = null;
+  // The served build a failed lazy load found this tab behind, until a reload toward it was taken.
+  let staleServed: string | null = null;
   // ONE decision in flight: every failure arriving while it runs is the same event seen twice.
   let inFlight: Promise<StaleBuildVerdict> | null = null;
 
@@ -175,6 +198,7 @@ export function createStaleBuildRecovery(deps: StaleBuildDeps): StaleBuildRecove
         );
         return verdict;
       case 'offer-reload': {
+        staleServed = verdict.servedVersion;
         console.warn(
           `[staleBuild] build ${deps.runningVersion} is no longer served (now ${verdict.servedVersion}) - offering a reload:`,
           error
@@ -194,6 +218,14 @@ export function createStaleBuildRecovery(deps: StaleBuildDeps): StaleBuildRecove
   };
 
   return {
+    takeNavigationReload(): boolean {
+      if (staleServed === null || readReloadedFor() === staleServed) return false;
+      recordReloadedFor(staleServed);
+      console.warn(
+        `[staleBuild] this tab runs ${deps.runningVersion} and ${staleServed} is served - the next navigation loads the new build`
+      );
+      return true;
+    },
     onPreloadError(error: unknown): Promise<StaleBuildVerdict> {
       if (inFlight) {
         console.log(

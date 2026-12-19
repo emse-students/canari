@@ -197,6 +197,24 @@ export function readerLevelOf(video: HTMLMediaElement): number {
  * routed element plays and closed once none is mounted (see the module comment).
  */
 export class LoudnessAudio {
+  /**
+   * How many WebKit streams this session has met. A stream on WebKit is NEVER routed (MSE through Web
+   * Audio may play silent): that is the engine, not an event, so the sentence is said for the FIRST
+   * and the rest are counted (one iOS log held 108 of it, a pair of lines per video).
+   */
+  #webkitStreams = 0;
+
+  /** Counts a WebKit stream; `true` for the first of the session, which says the whole sentence. */
+  noteWebKitStream(): boolean {
+    this.#webkitStreams += 1;
+    return this.#webkitStreams === 1;
+  }
+
+  /** WebKit streams met so far this session. */
+  get webkitStreams(): number {
+    return this.#webkitStreams;
+  }
+
   #context: AudioContext | null = null;
   #unavailable = false;
   /** Handles whose element is routed through the current context. */
@@ -367,7 +385,6 @@ class RouteHandle implements LoudnessHandle {
   #resumePending = false;
   #pendingSaid = false;
   #fellBack = false;
-  #streamSaid = false;
   #disposed = false;
   readonly #ensure = () => this.#ensureRoute();
   readonly #onPlay = () => {
@@ -414,14 +431,14 @@ class RouteHandle implements LoudnessHandle {
     }
     if (this.webkitStream) {
       this.audio.want(this, false);
-      if (!this.#streamSaid) {
-        this.#streamSaid = true;
+      const first = this.audio.noteWebKitStream();
+      if (first) {
         console.warn(
           '[LOUDNESS] a stream on WebKit is not routed (MSE through Web Audio may play silent, ' +
             'owed an iPhone 12 reading)'
         );
       }
-      this.#fallBack('a WebKit stream');
+      this.#fallBack('a WebKit stream', first);
       return;
     }
     this.audio.want(this, true);
@@ -558,13 +575,18 @@ class RouteHandle implements LoudnessHandle {
   }
 
   /** The fallback, said for what it is. */
-  #fallBack(cause: string): void {
+  #fallBack(cause: string, say = true): void {
     if (this.#fellBack || this.#disposed) return;
     this.#fellBack = true;
     this.audio.want(this, false);
     const factor = dbToGain(this.#gainDb);
+    // The engine's standing fact, said in full for the session's first element: counted for the rest.
+    const warn = say
+      ? (...args: unknown[]) => console.warn(...args)
+      : (line: string) =>
+          Log.d('LOUDNESS', `${line} (WebKit stream ${this.audio.webkitStreams} of the session)`);
     if (factor >= 1) {
-      console.warn(
+      warn(
         `[LOUDNESS] FALLBACK: ${cause} - a raise of ${this.#describe()} cannot go through the` +
           ' element volume: played as is'
       );
@@ -576,14 +598,12 @@ class RouteHandle implements LoudnessHandle {
     // iOS ignores a written volume (read-only, always 1): read back, never assumed.
     if (Math.abs(this.video.volume - wanted) > 1e-3) {
       fallbackFactors.delete(this.video);
-      console.warn(
+      warn(
         `[LOUDNESS] FALLBACK: ${cause} - and this engine ignores the element volume: played as is`
       );
       return;
     }
-    console.warn(
-      `[LOUDNESS] FALLBACK: ${cause} - ${this.#describe()} applied through the element volume`
-    );
+    warn(`[LOUDNESS] FALLBACK: ${cause} - ${this.#describe()} applied through the element volume`);
   }
 
   /** Gives back the volume the fallback took, so a new measurement starts from the reader's level. */

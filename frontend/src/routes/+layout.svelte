@@ -6,6 +6,7 @@
   import { pageScrollPaddingClass } from '$lib/components/layout/pageScrollPadding';
   import { ensureMyAssociations, retryFailedMyAssociationsProbe } from '$lib/associations/api';
   import { followAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
+  import { installedStaleBuildRecovery } from '$lib/utils/staleBuild';
   import { afterNavigate, beforeNavigate, goto, onNavigate, preloadData } from '$app/navigation';
   import {
     onArrivedAtEntry,
@@ -247,7 +248,19 @@
     syncNativeGround('boot-gate');
   });
 
-  beforeNavigate(({ from, to, shallow, type }) => {
+  beforeNavigate(({ from, to, shallow, type, cancel }) => {
+    // A tab left behind by a deploy (a lazy module failed and the server serves another build) loads
+    // the new build with this very navigation, once per build (`staleBuild.takeNavigationReload`).
+    if (
+      to &&
+      !shallow &&
+      type !== 'leave' &&
+      installedStaleBuildRecovery()?.takeNavigationReload()
+    ) {
+      cancel();
+      window.location.assign(to.url.href);
+      return;
+    }
     // The entry being left keeps its offset for a Back to it (`lib/navigation/navigationMemory.ts`,
     // which ignores a shallow navigation of any type itself).
     onLeavingEntry({ type, shallow, from, to }, pageScrollWrap?.scrollTop ?? 0, pageScrollWrap);

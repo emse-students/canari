@@ -6793,6 +6793,10 @@ Each line was either explained and made one honest line, or fixed where it start
   command answered twice. The next log decides the owner; muting the line would hide it.
   (1.10.1: the audit line never reached the log; see the 1.10.0 section below, which holds the mechanism now.)
 
+## The six logs members submitted (2026-12-19)
+
+Six production logs (android 1.10.1, 1.10.2, 1.11.1 x2; ios 1.10.1; web 1.11.1), read as aggregated patterns. Changed: the web mail relay token ([mail](mail-client-transport.md#the-relay-token-is-asked-at-every-open-2026-12-19)); `staleBuild.takeNavigationReload` (a tab behind a deploy loads the new build with its next navigation, once per build, even after the reload prompt was declined; `routes/+layout.svelte` `beforeNavigate`); an untitled attached form with no answer and an FCM registration with no answer are `warn` (a transport failure is no defect); the WebKit stream loudness sentence is said for the session's first stream and counted for the rest (`LoudnessAudio.noteWebKitStream`). Read, not changed: `[QUEUE] ... arrived twice` (`pull:done`) came from clients paging the pull by a ms-truncated date, which #4998 (keyset cursor, in 1.11.2) replaced, so the 1.10.x counts are expected to vanish and the 1.11.1 ones are the reading to take against 1.11.2; the boxless-row line is already once per row (#4866) and its cause is still the open one above; `[GROUP_LABEL] ... undated stored name` repairs the row once per group; `idbConnection.closedBySystem` is WebKit closing a connection, reopened by the next transaction ([offline](frontend/offline-and-weak-network.md)); `keystore_empty` is the saved unlock being unusable and lands on the PIN keypad; `[WS] N pings without server response` is the zombie detector. Filed: [mail cut](backlog.d/p2-web-mail-relay-cut-mid-session.md), [unreadable forms](backlog.d/p3-post-lists-forms-its-reader-cannot-read.md), [killed on screen](backlog.d/p2-android-killed-on-screen-name-the-cause.md).
+
 ## The lines of the 1.10.0 log (owner's Mi 9T, 2026-12-10)
 
 Six recurring lines, read against `main` (the build that wrote the log predates #4691).
