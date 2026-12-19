@@ -4,7 +4,10 @@
 depositor's pages) and 3a (the referents' space) built, closed behind `VSS_ENABLED`. How it is sealed:
 [vss-dossiers](protocols/vss-dossiers.md) (2026-12-17), which replaced "one MLS group per dossier".** Entry
 [vss-reporting-scheme](backlog.d/vss-reporting-scheme.md); decisions
-[2026-12-15](decisions/2026-12-15/the-vss-reporting-scheme-framing.md).
+[2026-12-15](decisions/2026-12-15/the-vss-reporting-scheme-framing.md); 2026-12-19, the depositor's
+[tracking code is never kept on the phone](decisions/2026-12-19/vss-the-tracking-code-is-never-kept-on-the-phone.md),
+[the signing hint is the short one](decisions/2026-12-19/vss-the-signing-hint-is-the-short-one.md) and
+[the referent's opening confirmation stays as written](decisions/2026-12-19/vss-the-creator-name-stays-as-written.md).
 
 A student association runs a scheme for reporting sexist and sexual violence, harassment and
 discrimination (VSS / HVSSD). Today it is a hosted web form: the form vendor, the account that owns
