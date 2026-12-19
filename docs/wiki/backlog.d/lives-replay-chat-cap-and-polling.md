@@ -25,7 +25,7 @@ it in one pull request. This feeds the
 ceiling; the border path for far viewers is unmeasured past 85 Mb/s), and the other tenants' share
 agreed with the school IT department (G14).
 
-### The chat and the reactions of a live replayed in sync with the video, as on Twitch (owner wish, 2026-11-20; designed, not built)
+### The chat and the reactions of a live replayed in sync with the video, as on Twitch (owner wish, 2026-11-20; the server half built dark 2026-12-20, the client and the register owed)
 
 **Wrong:** the replay design says "the chat is not replayed" ([live-replays](../live-replays.md), C2 of
 [lives](../services/lives-chat.md)); the owner wants lines and reactions
@@ -35,29 +35,21 @@ replay post. A line is sealed under the live key (which social-service holds: in
 confidentiality against the server); reactions are plaintext counts per 2 s window; both carry
 `createdAt` on the database clock, like the replay's segments, so `atMs = createdAt - first createdAt`.
 
-**PARKED 2026-12-17** (a stored chat changes what is kept about people): the question and the recommendation
-are in [open-questions](../open-questions.md#the-chat-and-reactions-of-a-live-replayed-with-the-video-parked-2026-12-17); this
-entry keeps the design below.
+**BUILT, SERVER SIDE, SWITCHED OFF (2026-12-20)** ([live-replays](../live-replays.md#the-chat-is-kept-with-the-replay-2026-12-20)):
+migration 238 (additive), `publishReplay` keeps the standing lines on the replay post behind
+`LIVE_REPLAY_CHAT_ENABLED` (`false` on both estates), `GET /api/lives/:id/replay/chat` and the author's
+`DELETE /api/lives/:id/replay/chat/:messageId`. Reactions are NOT kept (deleted at publication, as before).
+
+**Left, in one pull request, then flip the switch:** the replay player's client (open the lines with the
+key the replay route returns, schedule them off the media time through the segment seek map, the author's
+delete), the fixed composer line "Vos messages peuvent être conservés avec la rediffusion" on every live, the
+privacy "Directs" section and register rows C19 and C20, the reaction sums per window if wanted, then the
+readings (a seek redraws the last lines; an author's delete, a block and an erasure each remove a line).
 
 **Decided (owner, 2026-11-20, [decisions](../decisions/owner-decisions-of-2026-11-20.md)):** a fixed line
 under the composer on every live, "Vos messages peuvent être conservés avec la rediffusion", plus the
 author deleting their own line from the replay; ONE switch (Rediffusion off deletes the chat and the
 reactions too); reactions replay as anonymous sums per window.
-
-**Build:**
-
-1. Keep the lines and reaction windows at publication, hanging on the live row so the replay's purge
-   cascades them. Fold reactions to one row per window with no account id; erase the lines of a viewer the
-   broadcaster removed.
-2. A line is its author's: erasure deletes it, the broadcaster and staff can hide it (tombstone, C14), the
-   author can delete it from the replay (idempotent). A reported line keeps its own table and rule.
-3. Lines stay sealed under the live key; the replay client opens them with the key the replay route
-   returns. No new place where the server reads a message.
-4. `GET /api/lives/:id/replay/chat?from=<seq>`, paged, `no-store`, behind the replay post's visibility gate,
-   answering `{ lines: [{ id, clientId, authorId, sealed, atMs }], reactions: [{ atMs, counts }], nextFrom }`.
-   Blocked authors are filtered per reader in SQL; lines older than the first kept segment are dropped. The
-   client schedules lines off the player's media time through the segment seek map.
-5. Read-only: no new line or reaction, no push, no new mention notification.
 
 **Still open (recommendation first):** the delay (measure it on the phones, then shift every line by one
 server constant); who sees a line (everyone the replay is shown to, minus blocks and removed viewers);

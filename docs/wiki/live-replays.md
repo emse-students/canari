@@ -172,7 +172,7 @@ two generations of one phone write byte-equal inits) and any player but ffmpeg -
    title as caption, `studentsOnly = false` (D8). **A UNIQUE partial index on `posts."liveId"`** makes
    the insert idempotent (`ON CONFLICT DO NOTHING`): two replicas, a crash, a retry - one replay. In
    the SAME transaction the live's chat rows and reaction bursts are deleted (**the chat stays
-   ephemeral**; a reported line is in its own table under its own rule); the arrival keys go after the
+   ephemeral** unless [the chat switch](#the-chat-is-kept-with-the-replay-2026-12-20) is on; a reported line is in its own table under its own rule); the arrival keys go after the
    commit, as at a purge.
 3. **The purge waits for the replay post, and nothing else.** An ended live whose replay post EXISTS
    is kept (a `debug` line, no clock); once the post is gone - expired and deleted by the worker,
@@ -886,8 +886,30 @@ deletes and cannot be undone). `Toggle` is disabled once the live has started. *
 with the whole backlog trimmed, off before publication, off after publication, a stranger, a purged live),
 `live-replay-choice.spec.ts`, `liveBroadcast.svelte.test.ts`, `api.test.ts`.
 
-**Not built, asked the same day**: the chat and the reactions replayed in sync with the video
-([decision 6](decisions/owner-decisions-of-2026-11-20.md), [design and open questions](backlog.d/lives-replay-chat-cap-and-polling.md#the-chat-and-the-reactions-of-a-live-replayed-in-sync-with-the-video-as-on-twitch-owner-wish-2026-11-20-designed-not-built)).
-Today a live's chat and reaction rows are deleted in the publication transaction, as designed above.
+**The chat and the reactions replayed in sync with the video** ([decision 6](decisions/owner-decisions-of-2026-11-20.md)):
+the chat half is built on the server and switched off, see [the chat is kept with the replay](#the-chat-is-kept-with-the-replay-2026-12-20);
+the reactions are still deleted in the publication transaction, as designed above.
+
+## The chat is kept with the replay (2026-12-20)
+
+Owner, 2026-12-17: the chat is kept like the video. Built on the server, **behind `LIVE_REPLAY_CHAT_ENABLED`
+(`false` on both estates, `env-manifest.tsv`): off, `publishReplay` deletes the chat as before and the chat route is the
+neutral 404** (charter principle 1: what is stored about people changes, so the composer notice, the register
+rows C19 and C20 and the readings come first, [backlog](backlog.d/lives-replay-chat-cap-and-polling.md)).
+
+- **Migration 238** (ADDITIVE: two nullable columns, a foreign key and a check added `NOT VALID` then validated, one
+  index; no row read or written): `live_chat_messages."replayPostId"` references `posts` `ON DELETE CASCADE`, and
+  `"atMs"` places the line on the replay's time line. Both NULL together or both set (the check). The cascade is the
+  lifetime rule: whatever deletes the replay post (hourly expiry, the organiser's switch, moderation, the broadcaster's
+  erasure) deletes its chat in the same statement.
+- **At publication** (`keepChatWithReplay`, same transaction as the post): hidden lines, lines older than the first
+  stored segment and a removed viewer's lines are deleted; the others get `replayPostId`, `atMs` (from the first
+  segment's database clock, as the segments are placed) and an empty `mentionedUserIds`. Lines stay sealed under the live key.
+- **`GET /api/lives/:id/replay/chat?from=<seq>`**: the replay's own gate (`openReplay`, shared with `replay`), `no-store`,
+  `{ liveId, lines: [{ id, clientId, authorId, sealed, atMs }], nextFrom }`; a reader the live's read grid withholds the chat
+  from gets an empty page, a reader's blocked authors and removed viewers are filtered in SQL.
+- **`DELETE /api/lives/:id/replay/chat/:messageId`**: the author deletes their own kept line; idempotent, always 204.
+- Tests: `lives.integration.spec.ts` "the chat kept with a replay" (switch off, switch on, paging and blocks, the author's delete,
+  the cascade, the check). The client player is not built.
 
 **A cold page load asks for replays too (2026-12-13).** `serverLiveReplaysMode()` answers `off` until `/api/version` has answered, so the first read of a cold full-page load (feed, profile preview, `/profile/<id>/posts`, a post by its link) left without `withReplays` and omitted a person's replay posts until an in-app navigation re-read them. `liveReplaysWanted()` in `posts/api.ts` awaits `awaitVersionFirstAttempt()` when the verdict is not settled (`isVersionVerdictSettled`): the check's FIRST attempt, never its whole retry ladder (about 26 s with `/api/version` unanswered, a captive portal for one). A first attempt that failed leaves the switch `off` and the read goes without replays; the next read, once the check has answered, asks again. On the fact, never a clock; the read's ordering point is issued after the wait. Tests: `api.withReplays.test.ts`, `appVersionCheck.verdictSettled.test.ts`.

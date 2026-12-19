@@ -21,7 +21,14 @@ import { Live } from './live.entity';
 @Index('live_chat_messages_seq', ['liveId', 'seq'], { unique: true })
 @Index('live_chat_messages_client', ['liveId', 'authorId', 'clientId'], { unique: true })
 @Index('live_chat_messages_author_idx', ['authorId', 'createdAt'])
+@Index('live_chat_messages_replay_idx', ['replayPostId', 'seq'], {
+  where: '"replayPostId" IS NOT NULL',
+})
 @Check('live_chat_messages_hidden', `("hiddenAt" IS NULL) = (sealed IS NOT NULL)`)
+@Check(
+  'live_chat_messages_replay_shape',
+  `(("replayPostId" IS NULL) = ("atMs" IS NULL)) AND ("atMs" IS NULL OR "atMs" >= 0)`
+)
 export class LiveChatMessage {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -62,4 +69,16 @@ export class LiveChatMessage {
    */
   @Column({ type: 'text', array: true, default: () => "'{}'" })
   mentionedUserIds: string[];
+
+  /**
+   * The replay post this line is KEPT with (migration 238, owner 2026-12-17): set at the replay's
+   * publication, `ON DELETE CASCADE` so the database deletes the line in the statement that deletes
+   * the post, whatever deletes it. NULL while the live runs and for a live with no replay.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  replayPostId: string | null;
+
+  /** Where the line sits on the replay's time line, ms from its first segment; NULL with `replayPostId`. */
+  @Column({ type: 'integer', nullable: true })
+  atMs: number | null;
 }

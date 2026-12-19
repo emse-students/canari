@@ -473,7 +473,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'live_chat_messages.mentionedUserIds': {
     action: 'kept',
     reason:
-      'ephemeral: the row goes with its live (C2), and the ids are only the addressees of a one-minute notice window',
+      'ephemeral: the ids are only the addressees of a one-minute notice window, emptied when the line is kept with its replay (migration 238); the row goes with its replay post or its live',
   },
   'live_reaction_bursts.userId': { action: 'delete' },
   // The strike ladder (WP-L8b): a withdrawal is a record ABOUT the account, and goes with it; the
