@@ -221,14 +221,18 @@ export async function switchTimetable(enabled: boolean): Promise<void> {
 }
 
 /**
- * THE ONE ACTIVATION: switches the section on, then reads the window around `anchor`. Used by the
- * Calendrier page's own "Activer" and by the feed card, so there is one implementation. A refusal
- * of the switch throws (the caller says it to the person); the read never throws.
+ * THE ONE ACTIVATION: switches the section on. With an `anchor` (the Calendrier page, already open,
+ * which no mount will read again) it then reads the window around it; with `null` (the feed card,
+ * which leaves for the page, whose own mount reads) it reads nothing. One implementation for both.
+ * A refusal of the switch throws (the caller says it to the person); the read never throws.
  */
-export async function activateTimetable(anchor: Date): Promise<void> {
-  Log.d('timetable', 'activation: switching the section on');
+export async function activateTimetable(anchor: Date | null): Promise<void> {
+  Log.d(
+    'timetable',
+    `activation: switching the section on, read ${anchor ? 'now' : 'left to the page'}`
+  );
   await switchTimetable(true);
-  await openTimetable(anchor);
+  if (anchor) await openTimetable(anchor);
 }
 
 /** Adds a link, then the section reads it at its next opening (or now, when open). */

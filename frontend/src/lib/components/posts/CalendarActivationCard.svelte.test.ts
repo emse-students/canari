@@ -98,6 +98,7 @@ describe('the Calendrier activation card', () => {
     (card()!.querySelector('button') as HTMLButtonElement).click();
     await tick();
     expect(tt.activate).toHaveBeenCalledTimes(1);
+    expect(tt.activate).toHaveBeenCalledWith(null);
     expect(nav.goto).toHaveBeenCalledWith('/timetable');
     expect(seen.has('prompt-calendar-activation')).toBe(false);
   });

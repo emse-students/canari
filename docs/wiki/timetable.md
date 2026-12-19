@@ -90,8 +90,11 @@ mail card, the Alumni-link pattern on `FeedPromptCard`: one line, "Ton emploi du
 and "Activer". Shown only while the account is KNOWN (`timetableAccount()`) and the section is OFF, so
 it leaves by itself once the section is on. Dismissed means gone from durable state: the help
 `prompt-calendar-activation` in the account's server-side `help_seen` (on the three help-id lists).
-"Activer" runs `activateTimetable` in `timetableStore.svelte.ts`, the SAME function as the page's own
-"Le Calendrier est désactivé - Activer" button, then opens `/timetable` to paste the link; a refusal is
+The account is known because AppSidebar's `watchTimetableTab` loads it on `/posts`; until then the card
+stays hidden. "Activer" runs `activateTimetable` in `timetableStore.svelte.ts`, the SAME function as the
+page's own "Le Calendrier est désactivé - Activer" button (the page passes an anchor and so reads at
+once; the card passes `null`, the page it lands on reads on mount). It lands on `/timetable`, which
+offers "Ajouter un lien", one more hop to `/settings/timetable`, where the link is pasted; a refusal is
 written on the card (and logged), never swallowed. Test: `CalendarActivationCard.svelte.test.ts`.
 
 ## The secret

@@ -15,7 +15,9 @@
    * while the account is KNOWN and the section is off; it leaves by itself once the section is on.
    *
    * "Activer" runs the SAME function as the Calendrier page's own button (`activateTimetable`),
-   * then opens the page, where the person pastes their link.
+   * then lands on /timetable, which offers "Ajouter un lien" (one more hop, to /settings/timetable).
+   * It relies on the account being loaded by AppSidebar's `watchTimetableTab` on /posts: until it is
+   * known the card stays hidden.
    *
    * DISMISSED MEANS GONE, FROM DURABLE STATE: the help `prompt-calendar-activation` in the
    * account's server-side `help_seen`.
@@ -39,7 +41,7 @@
     Log.d('timetable', 'activation card: Activer pressed');
     failure = null;
     try {
-      await activateTimetable(new Date());
+      await activateTimetable(null);
     } catch (err) {
       failure = timetableErrorText(err);
       Log.w('timetable', `ERROR: the activation from the card failed: ${String(err)}`);

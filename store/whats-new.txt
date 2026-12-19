@@ -1,10 +1,7 @@
-version: 1.12.0
+version: 1.12.1
 Nouveau :
-- Le Calendrier : ton emploi du temps de l'école, depuis ton lien ICS (à activer)
-- Des fonds décorés sur toutes les pages
-- La page joueur du démineur, avec tes succès sur ton profil
-- Le succès « You'll be back »
-Corrigé :
-- Les notifications voyagent sans texte lisible, sur tous les téléphones
-- Une notification reçue app ouverte pendant une coupure réseau n'est plus perdue
-- Une partie de démineur en pause n'est plus refusée
+- Démineur : les 37 succès deviennent des médailles dessinées, à gagner
+- Ta vitrine de médailles : celles qui restent à gagner sont grisées
+- Cinq médailles de ton choix sur ton profil, et tu peux en cacher aux autres
+- Sur chaque médaille, la part des joueurs qui l'ont
+- Démineur : l'appui long se déclenche plus vite
