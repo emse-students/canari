@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ACHIEVEMENT_ART, ACHIEVEMENT_FAMILY } from './achievementArt';
 import { PUBLIC_ACHIEVEMENT_IDS, publicCard, secretCard } from './achievements';
+import { withMedalDefaults } from './api';
 
 /**
  * THE 37 DRAWINGS ARE PINNED (owner, 2026-12-19, the validated sheet of 2026-12-17): 28 public ones in the client table,
@@ -63,5 +64,31 @@ describe('the 37 medals', () => {
     expect(publicCard('kachow')?.ring).toBe('bronze');
     expect(at('film', 0)).toBe('unique');
     expect(secretCard({ id: 'x', tier: 0, label: 'n', art: '<svg/>' })?.ring).toBe('secret');
+  });
+});
+
+describe('a view from an older server', () => {
+  it('is the same view with no strip, nothing hidden and no figure', () => {
+    const old = { earned: [], lockedSecrets: 9, total: 37 };
+    expect(withMedalDefaults(old)).toEqual({
+      ...old,
+      strip: [],
+      chosen: false,
+      masked: [],
+      rarity: {},
+    });
+  });
+
+  it('keeps what a current server sent', () => {
+    const view = {
+      earned: [],
+      lockedSecrets: 1,
+      total: 37,
+      strip: ['film'],
+      chosen: true,
+      masked: ['back'],
+      rarity: { film: 3 },
+    };
+    expect(withMedalDefaults(view)).toEqual(view);
   });
 });

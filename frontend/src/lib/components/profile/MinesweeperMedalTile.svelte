@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import type { AchievementCard } from '$lib/minesweeper/achievements';
   import { m } from '$lib/paraglide/messages';
   import MinesweeperAchievementBadge from './MinesweeperAchievementBadge.svelte';
@@ -19,9 +20,9 @@
   data-achievement={card.id}
   data-tier={card.tier}
 >
-  <button
-    type="button"
-    class="hover:bg-cn-surface focus-visible:ring-accent-icon flex w-full flex-col items-center gap-1.5 rounded-xl p-2 outline-none focus-visible:ring-2"
+  <Button
+    variant="bare"
+    class="hover:bg-cn-surface flex w-full flex-col items-center gap-1.5 rounded-xl p-2"
     aria-label={card.earned ? card.name : `${card.name} (${m.minesweeper_ach_not_earned()})`}
     onclick={onOpen}
   >
@@ -35,5 +36,5 @@
     <span class="text-cn-dark text-2xs line-clamp-2 text-center font-bold" aria-hidden="true"
       >{card.name}</span
     >
-  </button>
+  </Button>
 </li>

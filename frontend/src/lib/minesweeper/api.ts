@@ -331,11 +331,29 @@ export async function fetchMinesweeperMe(): Promise<MinesweeperStanding> {
   return res.json();
 }
 
+/**
+ * The view as an OLDER server answers it: a rolling deploy can serve a client newer than the server, and a view without
+ * the medals' fields (\`strip\`, \`chosen\`, \`masked\`, \`rarity\`) is the same view with no strip, nothing hidden and no figure.
+ */
+export function withMedalDefaults(
+  view: Partial<MinesweeperAchievementsView>
+): MinesweeperAchievementsView {
+  return {
+    earned: view.earned ?? [],
+    lockedSecrets: view.lockedSecrets ?? 0,
+    total: view.total ?? 0,
+    strip: view.strip ?? [],
+    chosen: view.chosen ?? false,
+    masked: view.masked ?? [],
+    rarity: view.rarity ?? {},
+  };
+}
+
 /** The caller's own achievements: earned ones in full, a COUNT of the secret ones still locked. */
 export async function fetchMyMinesweeperAchievements(): Promise<MinesweeperAchievementsView> {
   const res = await apiFetch(`${minesweeperBase()}/achievements`, { headers: languageHeader() });
   if (!res.ok) throw await refusalFromResponse(res, 'Failed to load minesweeper achievements');
-  return res.json();
+  return withMedalDefaults(await res.json());
 }
 
 /**
@@ -356,7 +374,7 @@ export async function saveMedalChoice(
     body: JSON.stringify({ strip, masked }),
   });
   if (!res.ok) throw await refusalFromResponse(res, 'Failed to save the medal choice');
-  return res.json();
+  return withMedalDefaults(await res.json());
 }
 
 /** A fact the phone saw that the server cannot (it names the fact, never the achievement it settles). */
@@ -483,7 +501,7 @@ export async function fetchMinesweeperUserAchievements(
     { headers: languageHeader() }
   );
   if (!res.ok) throw await refusalFromResponse(res, 'Failed to load minesweeper achievements');
-  return res.json();
+  return withMedalDefaults(await res.json());
 }
 
 /** Standing for any user - used on public/own profile badges. */

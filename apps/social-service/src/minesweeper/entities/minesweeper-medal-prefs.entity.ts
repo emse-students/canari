@@ -6,7 +6,11 @@ import { Column, Entity, PrimaryColumn } from 'typeorm';
  */
 @Entity('minesweeper_medal_prefs')
 export class MinesweeperMedalPrefs {
-  @PrimaryColumn({ type: 'varchar', length: 255 })
+  @PrimaryColumn({
+    type: 'varchar',
+    length: 255,
+    primaryKeyConstraintName: 'minesweeper_medal_prefs_pkey',
+  })
   userId!: string;
 
   /** The chosen strip, at most five achievement ids; null = the default (the rarest the player holds). */
