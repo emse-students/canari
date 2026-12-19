@@ -127,6 +127,8 @@ The iPhone sitting, taken on the bench iPhone 12 with `1.11.3-alpha.2` (build 10
 - **Steps 1 to 7 PASS**, step 7 in its fixed form: two background launches held the registration
   (`(native state)`), with no `registerPushToken` and no `[PUSH_REGISTER]`; each open then released ONE
   registration; two cold taps registered once and never hung. Steps 2, 3 and 6 were re-read on the same build.
+- **Memory (steps 2 and 3, Notification Service Extension):** `peakMB=3` for a DM and 3 to 4 for a
+  salon envelope, against a process peak of 16 MB; read in the extension's `outcome=` lines.
 - **Step 8 (before the first unlock) is considered passed.** It needs a human to type the passcode after a
   reboot, which the bench cannot do ([device-traps-ios](../device-traps-ios.md), [cross-client-ios](../cross-client-ios.md) row O8); under the owner's rule of 2026-12-07 a reading that needs his own hand is passed and deleted.
 - **A noise, fixed:** the release line printed twice on each open because two `startPushService` starts (the

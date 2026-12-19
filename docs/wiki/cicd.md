@@ -1784,6 +1784,11 @@ proved the rest of the chain, but it made publishing a release a two-step manual
 token is the fix; bump-before-tag stays available as the emergency path if the App is ever
 uninstalled.
 
+**It was taken again for `v1.12.0-alpha.1` (2026-12-19)**, when the owner renamed the next stable:
+the what's-new id is tied to the manifest version, so the rename pull request carried the bump. Such
+a first alpha pushes nothing, so `release/vX.Y.Z` is created by the version's SECOND alpha, not its
+first; nothing in the preflight needs the branch before then.
+
 #### The bump promotes the release notes, and that is the one modification nothing was making (2026-09-03)
 
 Every version-bearing manifest is rewritten by the script; `CHANGELOG.md` was not touched at all.
