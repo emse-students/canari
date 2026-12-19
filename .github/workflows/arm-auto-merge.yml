@@ -176,6 +176,22 @@ jobs:
       # NO CHECKOUT, as everywhere in this file: the step reads the API and runs nothing of the pull
       # request. (A maintainer merges a fork's pull request by hand.) No review event runs this file:
       # nothing re-judges the verdict when an approval is withdrawn except a label event or a push.
+      # THE LINEAGE MARKER IS WRITTEN AND READ WITH THE APP'S TOKEN, NEVER THE JOB'S (review of #5041). The
+      # job's `GITHUB_TOKEN` is the Actions bot, which a write-role user can also be: a workflow of their own
+      # branch holds the same token and could post the same marker. A check run created with the App's
+      # installation token carries the App's own `app.slug`, which only a holder of the App's private key
+      # can produce. The App has `checks: write` (measured with `GET /apps/<slug>`); it has NO `statuses`
+      # permission, which is why the marker is a check run and not a commit status. Same `if:` as the
+      # approval step, and the token asks for `checks: write` only.
+      - name: Mint the identity that records who pushed
+        id: lineage-token
+        if: (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          permission-checks: write
+
       - name: Judge the approval of the current head and post it as a status
         id: approval
         if: (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL)
@@ -193,6 +209,9 @@ jobs:
           SENDER: ${{ github.event.sender.login }}
           EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # The App's token and slug, for the lineage marker ONLY (see the step above); never the job's.
+          LINEAGE_TOKEN: ${{ steps.lineage-token.outputs.token }}
+          LINEAGE_APP: ${{ steps.lineage-token.outputs.app-slug }}
         run: |
           set -euo pipefail
           context='Maintainer approval'
@@ -228,18 +247,19 @@ jobs:
           # committer LOGINS of a commit come from its e-mail addresses, which anyone can forge, and the
           # timeline's `committed` events carry no actor at all (measured on #5041): neither says who
           # pushed. The one trusted signal is `github.event.sender.login` of the `synchronize` run that
-          # the push raised. It is made DURABLE by a commit status, "Branch lineage", that THIS step posts
-          # (so its creator is the Actions bot, which a person cannot be) on the head the event carries:
+          # the push raised. It is made DURABLE by a CHECK RUN, "Branch lineage", that THIS step creates
+          # with the App's token (so its `app.slug` is the App's, which a person cannot be) on the head the
+          # event carries:
           #   v1;m=<1|0>;p=<logins that pushed, lower case, comma separated, or + when unknown>
           # m=1 means "every push to this branch so far was a maintainer's". A push extends the marker of
           # its parent (`before`): m stays 1 only if the sender is a maintainer by role AND the parent
           # was m=1; a parent with no marker (a branch older than this rule, a head nobody judged) gives
           # m=0. A maintainer's own `opened`, `reopened` or `ready_for_review` VOUCHES for the head as it
-          # stands (their gesture, as when they open any pull request). A status can be neither deleted
-          # nor edited, so a write-role user cannot clear a m=0: the absence of proof is the fail-safe
-          # state and only a maintainer's vouch restores it. Statuses from anybody but the Actions bot
-          # are not read. (Stated limit: a write-role user can still run a workflow of their own branch
-          # that posts as the Actions bot - the trust already granted with write access, see CONTRIBUTING.)
+          # stands (their gesture, as when they open any pull request). A check run can be neither
+          # deleted nor edited by a user, so a write-role user cannot clear a m=0: the absence of proof is
+          # the fail-safe state and only a maintainer's vouch restores it. Check runs from any app but this
+          # App (the Actions bot included) are not read, and the App's token is never in a pull request's
+          # reach: it is minted from a secret, in a run of the BASE branch's workflow file.
           is_hex40() { [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]]; }
           role_is_maintainer() { # <login>: an unreadable role is NOT a maintainer
             local r
@@ -249,9 +269,13 @@ jobs:
             fi
             is_maintainer_role "$r"
           }
-          marker_of() { # <sha>: the description of the newest lineage status the Actions bot made there; nothing when none or unreadable (said)
+          marker_of() { # <sha>: the summary of the newest lineage check run THE APP made there; nothing when none or unreadable (said)
             local d
-            if ! d="$(gh api "repos/$REPO/commits/$1/statuses?per_page=100" --jq '[.[] | select(.context == "Branch lineage" and .creator.login == "github-actions[bot]")] | .[0].description // empty')"; then
+            if [ -z "${LINEAGE_TOKEN:-}" ] || [ -z "${LINEAGE_APP:-}" ]; then
+              echo "::error::#$PR: the App's token is missing - no lineage marker can be read or written (fail closed)."
+              return 0
+            fi
+            if ! d="$(GH_TOKEN="$LINEAGE_TOKEN" gh api "repos/$REPO/commits/$1/check-runs?check_name=Branch%20lineage&per_page=100" --jq '[.check_runs[] | select(.name == "Branch lineage" and .app.slug == $ENV.LINEAGE_APP)] | sort_by(.id) | last | .output.summary // empty')"; then
               echo "::error::#$PR: the lineage marker of ${1:0:7} could not be read - treated as absent (fail closed)."
               return 0
             fi
@@ -314,7 +338,7 @@ jobs:
               echo "#$PR: ${EVENT_HEAD:0:7} already carries its lineage marker - a rerun keeps it."
             elif [ "$cur" = "$desc" ]; then
               echo "#$PR: ${EVENT_HEAD:0:7} already carries '$desc'."
-            elif gh api "repos/$REPO/statuses/$EVENT_HEAD" -f state=success -f context='Branch lineage' -f description="$desc" >/dev/null; then
+            elif [ -n "${LINEAGE_TOKEN:-}" ] && GH_TOKEN="$LINEAGE_TOKEN" gh api "repos/$REPO/check-runs" -f name='Branch lineage' -f head_sha="$EVENT_HEAD" -f status=completed -f conclusion=success -f 'output[title]=Branch lineage' -f "output[summary]=$desc" >/dev/null; then
               echo "#$PR: lineage of ${EVENT_HEAD:0:7} recorded as '$desc' (sender $SENDER, event $EVENT_ACTION)."
             else
               echo "::error::#$PR: the lineage marker of ${EVENT_HEAD:0:7} could not be posted - a maintainer's pull request will not be exempt on it (fail closed)."

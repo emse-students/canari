@@ -65,23 +65,24 @@ case "$2" in
     for kv in ${FAKE_ROLES:-}; do [ "${kv%%=*}" = "$login" ] && { echo "${kv#*=}"; exit 0; }; done
     echo read
     ;;
-  repos/o/r/commits/*/statuses*)
+  repos/o/r/commits/*/check-runs*)
+    # Lineage markers are check runs; only a call made with the APP's token (apptok) sees what the App made.
     [ "${FAKE_STATUS_FAIL:-}" = 1 ] && { echo "HTTP 502" >&2; exit 1; }
-    sha="$(sed 's#repos/o/r/commits/\([0-9a-f]*\)/statuses.*#\1#' <<<"$2")"
-    if [ -f "$FIX/status_$sha.json" ]; then serve "$FIX/status_$sha.json"; else echo '[]' | jq -r "${jqexpr:-.}"; fi
+    sha="$(sed 's#repos/o/r/commits/\([0-9a-f]*\)/check-runs.*#\1#' <<<"$2")"
+    if [ "${GH_TOKEN:-}" = apptok ] && [ -f "$FIX/status_$sha.json" ]; then serve "$FIX/status_$sha.json"; else echo '{"check_runs": []}' | jq -r "${jqexpr:-.}"; fi
+    ;;
+  repos/o/r/check-runs)
+    # Creating one needs the App's token: the job's token is refused, as the App-only rule demands.
+    if [ "${GH_TOKEN:-}" != apptok ] || [ "${FAKE_POST_FAIL:-}" = 1 ]; then echo "HTTP 403" >&2; exit 1; fi
+    desc=''; sha=''
+    for ((i = 0; i < ${#args[@]}; i++)); do
+      case "${args[$i]}" in 'output[summary]='*) desc="${args[$i]#output\[summary\]=}" ;; head_sha=*) sha="${args[$i]#head_sha=}" ;; esac
+    done
+    [ -f "$FIX/status_$sha.json" ] || echo '{"check_runs": []}' >"$FIX/status_$sha.json"
+    jq --arg d "$desc" '.check_runs += [{id: ((.check_runs | map(.id) | max // 0) + 1), name: "Branch lineage", app: {slug: "canari-auto-merge"}, output: {summary: $d}}]' "$FIX/status_$sha.json" >"$FIX/tmp" && mv "$FIX/tmp" "$FIX/status_$sha.json"
     ;;
   repos/o/r/statuses/*)
     if [ "${FAKE_POST_FAIL:-}" = 1 ]; then echo "HTTP 403" >&2; exit 1; fi
-    # A lineage marker posted by the step is the Actions bot's: it is read back by the next lookup.
-    ctx=''; desc=''
-    for ((i = 0; i < ${#args[@]}; i++)); do
-      case "${args[$i]}" in context=*) ctx="${args[$i]#context=}" ;; description=*) desc="${args[$i]#description=}" ;; esac
-    done
-    if [ "$ctx" = 'Branch lineage' ]; then
-      sha="${2#repos/o/r/statuses/}"
-      [ -f "$FIX/status_$sha.json" ] || echo '[]' >"$FIX/status_$sha.json"
-      jq --arg d "$desc" '[{context: "Branch lineage", creator: {login: "github-actions[bot]"}, state: "success", description: $d}] + .' "$FIX/status_$sha.json" >"$FIX/tmp" && mv "$FIX/tmp" "$FIX/status_$sha.json"
-    fi
     ;;
   *) echo "unexpected $*" >&2; exit 1 ;;
 esac
@@ -115,11 +116,11 @@ fixtures() { # <review lines...>
   # The pull request's own commit count, which the step compares with the listed commits (GitHub stops at 250).
   echo "{\"head\": {\"sha\": \"$HEAD\"}, \"commits\": ${FAKE_COMMIT_COUNT:-$(jq length "$work/fix/commits.json")}}" >"$work/fix/pull.json"
 }
-# A lineage status as the Actions bot (or, to forge one, somebody else) leaves it on a commit.
-marker() { # <sha> <description> [<creator>]
+# A lineage check run as the App (or, to forge one, as another app such as github-actions) leaves it on a commit.
+marker() { # <sha> <description> [<app slug>]
   local f="$work/fix/status_$1.json"
-  [ -f "$f" ] || echo '[]' >"$f"
-  jq --arg d "$2" --arg c "${3:-github-actions[bot]}" '[{context: "Branch lineage", creator: {login: $c}, state: "success", description: $d}] + .' "$f" >"$work/fix/tmp" && mv "$work/fix/tmp" "$f"
+  [ -f "$f" ] || echo '{"check_runs": []}' >"$f"
+  jq --arg d "$2" --arg a "${3:-canari-auto-merge}" '.check_runs += [{id: ((.check_runs | map(.id) | max // 0) + 1), name: "Branch lineage", app: {slug: $a}, output: {summary: $d}}]' "$f" >"$work/fix/tmp" && mv "$work/fix/tmp" "$f"
 }
 vouched() { marker "$HEAD" "v1;m=1;p=$1"; } # the head's lineage as a maintainer left it
 run_case() { # <author> [<dependabot true|false>]  (FAKE_ROLES etc. in the environment; STEP_RAW to mutate)
@@ -127,13 +128,13 @@ run_case() { # <author> [<dependabot true|false>]  (FAKE_ROLES etc. in the envir
   : >"$work/gh.log"
   : >"$work/output"
   out="$(cd "$work" && PATH="$wbin:$PATH" GITHUB_STEP_SUMMARY="$work/summary" GITHUB_OUTPUT="$work/output" REPO=o/r PR=5 AUTHOR="$1" IS_FORK="${CASE_FORK:-false}" EVENT_ACTION="${CASE_ACTION:-labeled}" SENDER="${CASE_SENDER:-}" EVENT_HEAD="${CASE_EVENT_HEAD:-$HEAD}" BEFORE_SHA="${CASE_BEFORE:-}" \
-    MAINTAINER_ROLES="$ROLES" GH_TOKEN=x FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
+    MAINTAINER_ROLES="$ROLES" GH_TOKEN=x LINEAGE_TOKEN="${CASE_LINEAGE_TOKEN-apptok}" LINEAGE_APP=canari-auto-merge FIX="$work/fix" FAKE_GH_LOG="$work/gh.log" bash "$work/step.sh" 2>&1)"
   st=$?
   state="$(grep 'context=Maintainer approval' "$work/gh.log" | sed -n 's/^api repos\/o\/r\/statuses\/[0-9a-f]* .*-f state=\([a-z]*\) .*/\1/p' | tail -n 1)"
   verdict="$(sed -n 's/^approved=//p' "$work/output" | tail -n 1)"
   judged="$(sed -n 's/^head=//p' "$work/output" | tail -n 1)"
   posted_to="$(grep 'context=Maintainer approval' "$work/gh.log" | sed -n 's/^api repos\/o\/r\/statuses\/\([0-9a-f]*\) .*/\1/p' | tail -n 1)"
-  lineage_posted="$(grep 'context=Branch lineage' "$work/gh.log" | sed -n 's/.*-f description=\(.*\)$/\1/p' | tail -n 1)"
+  lineage_posted="$(grep '^api repos/o/r/check-runs' "$work/gh.log" | sed -n 's/.*-f output\[summary\]=\(.*\)$/\1/p' | tail -n 1)"
 }
 expect() { # <name> <state> [<exit>]
   if [ "$state" = "$2" ] && [ "$st" = "${3:-0}" ]; then pass "$1"; else fail "$1 (state '$state', exit $st, wanted '$2')" "$out"; fi
@@ -147,7 +148,10 @@ fixtures; vouched someone; FAKE_ROLES="someone=maintain" run_case someone; expec
 fixtures; FAKE_ROLES="someone=admin" run_case someone; expect "a maintainer's head with no lineage marker is NOT exempt (pending: no proof)" pending
 [ "$(sed -n 's/^lineage_lost=//p' "$work/output" | tail -n 1)" = 1 ] && pass "and the run hands lineage_lost to the arming step" || fail "lineage_lost was not handed on"
 fixtures; marker "$HEAD" "v1;m=0;p=someone,zed"; FAKE_ROLES="someone=admin zed=write" run_case someone; expect "a marker saying a non-maintainer pushed (m=0) ends the exemption" pending
-fixtures; marker "$HEAD" "v1;m=1;p=someone" zed; FAKE_ROLES="someone=admin zed=write" run_case someone; expect "a lineage status made by SOMEBODY ELSE than the Actions bot is not read" pending
+fixtures; marker "$HEAD" "v1;m=1;p=someone" github-actions; FAKE_ROLES="someone=admin" run_case someone; expect "a lineage check run made by the ACTIONS bot (any workflow's GITHUB_TOKEN, a write user's included) is not read" pending
+fixtures; marker "$HEAD" "v1;m=1;p=someone" some-other-app; FAKE_ROLES="someone=admin" run_case someone; expect "nor one made by any other app" pending
+fixtures; marker "$HEAD" "v1;m=1;p=someone"; CASE_LINEAGE_TOKEN='' FAKE_ROLES="someone=admin" run_case someone; expect "without the App's token nothing can be read or written (fail closed: pending)" pending
+if grep -q "::error::.*App's token is missing" <<<"$out"; then pass "and it is logged at error level"; else fail "the missing token was swallowed" "$out"; fi
 fixtures; marker "$HEAD" "v1;m=1;p=someone"; FAKE_STATUS_FAIL=1 FAKE_ROLES="someone=admin" run_case someone; expect "an unreadable marker is absent proof (fail closed: pending)" pending
 if grep -q '::error::.*lineage marker.*could not be read' <<<"$out"; then pass "and it is logged at error level"; else fail "the unreadable marker was swallowed" "$out"; fi
 fixtures; marker "$HEAD" 'v2;m=1;p=x'; FAKE_ROLES="someone=admin" run_case someone; expect "a marker that is not the v1 shape proves nothing" pending
@@ -275,8 +279,9 @@ if [ "$ROLES" = "admin maintain" ] && [ "$(grep -c '^  MAINTAINER_ROLES:' "$wf")
 jobs="$(grep -cE '^  [a-z-]+:$' <(sed -n '/^jobs:/,$p' "$wf"))"
 job_name="$(sed -n '/^jobs:/,/^    runs-on/{s/^    name: //p}' "$wf")"
 if [ "$jobs" = 1 ] && [ "$job_name" != 'Maintainer approval' ]; then pass "one job, not named like the status it posts"; else fail "the jobs are $jobs, named '$job_name'"; fi
-first_step="$(grep -nE '^      - name: ' "$wf" | sed -n 1p)"
-if grep -q 'Judge the approval' <<<"$first_step" && grep -q 'steps.approval.outputs.approved' "$wf" && grep -q 'steps.approval.outputs.head' "$wf"; then pass "the approval step comes first and the guard reads its two outputs"; else fail "the approval step is not first or the guard does not read it"; fi
+# The approval step follows ONLY the App-token mint that its lineage marker needs.
+first_step="$(grep -nE '^      - name: ' "$wf" | sed -n 2p)"
+if grep -q 'Mint the identity that records who pushed' <<<"$(grep -nE '^      - name: ' "$wf" | sed -n 1p)" && grep -q 'Judge the approval' <<<"$first_step" && grep -q 'steps.approval.outputs.approved' "$wf" && grep -q 'steps.approval.outputs.head' "$wf"; then pass "the approval step comes first and the guard reads its two outputs"; else fail "the approval step is not first or the guard does not read it"; fi
 if grep -E '^\s*-?\s*uses:\s*actions/checkout' "$wf" >/dev/null; then fail "the workflow checks out code"; else pass "the workflow checks nothing out"; fi
 # NO `pull_request_review` TRIGGER (2026-12-17): a run of this file raised by it ended in `startup_failure`
 # with no job, whatever the content (proved on #5005: a minimal file at this path failed, the identical
@@ -284,8 +289,8 @@ if grep -E '^\s*-?\s*uses:\s*actions/checkout' "$wf" >/dev/null; then fail "the 
 # nothing, so it must stay out, and no step may still branch on the event it would have raised.
 if grep -qE '^\s*pull_request_review\s*:' "$wf" || grep -qE '^\s*on:.*pull_request_review' "$wf" || grep -qE '^\s*-\s*pull_request_review\s*$' "$wf" || grep -q "github.event_name == 'pull_request_review'" "$wf"; then fail "the workflow listens to pull_request_review again (it always ends in startup_failure)"; else pass "no pull_request_review trigger and no step branching on it"; fi
 # Taking the label off re-judges the approval from the live reviews (a dismissed approval then posts
-# pending): the three steps still run on an `unlabeled` event of the ready label.
-if [ "$(grep -c "github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL" "$wf")" = 3 ]; then pass "an unlabel of the ready label runs the approval step, the mint step and the guard"; else fail "the label conditions of the steps are not the three expected"; fi
+# pending): the four steps (the lineage mint included) still run on an `unlabeled` event of the ready label.
+if [ "$(grep -c "github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.label.name == env.READY_LABEL" "$wf")" = 4 ]; then pass "an unlabel of the ready label runs the approval step, the mint step and the guard"; else fail "the label conditions of the steps are not the four expected"; fi
 # The approval step has the permissions it needs, and the App token does not post the status.
 approval_block="$(sed -n '/Judge the approval/,/^      - name: Mint/p' "$wf")"
 if grep -qE '^      statuses: write' "$wf" && grep -q 'GH_TOKEN: ${{ github.token }}' <<<"$approval_block"; then pass "the status is posted with the workflow's own token (statuses: write)"; else fail "the approval step's token or permission is not the workflow's own"; fi
@@ -340,7 +345,9 @@ flips "latest-review" 's/last\[\$1\] = \$0/last[NR] = $0/' success alice "alice=
 CASE_SETUP='vouched "$MAINT"' CASE_FORK=true flips "fork-not-exempt" 's/if \[ "\$\{IS_FORK:\?\}" != .true. \]; then/if true; then/' success "$MAINT" "$MAINT=admin"
 CASE_SETUP='vouched "$MAINT"' flips "exempt-author" 's/elif role_is_maintainer "\$AUTHOR"; then/elif false; then/' pending "$MAINT" "$MAINT=admin"
 CASE_SETUP='marker "$HEAD" "v1;m=0;p=someone"' flips "lineage-flag" 's/\[ "\$M_FLAG" = 1 \]; then$/true; then/' success someone "someone=admin"
-CASE_SETUP='marker "$HEAD" "v1;m=1;p=someone" zed' flips "bot-made-marker" 's/ and \.creator\.login == "github-actions\[bot\]"//' success someone "someone=admin zed=write"
+CASE_SETUP='marker "$HEAD" "v1;m=1;p=someone" github-actions' flips "app-made-marker" 's/ and \.app\.slug == \$ENV\.LINEAGE_APP//' success someone "someone=admin"
+CASE_SETUP='marker "$HEAD" "v1;m=1;p=someone"' flips "app-token-read" 's/GH_TOKEN="\$LINEAGE_TOKEN" gh api "repos\/\$REPO\/commits/gh api "repos\/$REPO\/commits/' pending someone "someone=admin"
+CASE_ACTION=opened CASE_SENDER=someone flips "app-token-write" 's/GH_TOKEN="\$LINEAGE_TOKEN" gh api "repos\/\$REPO\/check-runs"/gh api "repos\/$REPO\/check-runs"/' pending someone "someone=admin"
 CASE_ACTION=synchronize CASE_SENDER=zed CASE_BEFORE="$OLD" CASE_SETUP='marker "$OLD" "v1;m=1;p=someone"; marker "$HEAD" "v1;m=1;p=someone"' flips "sender-is-maintainer" 's/if \[ "\$M_FLAG" = 1 \] && \[ "\$sender_m" = 1 \]; then m=1; fi/if [ "$M_FLAG" = 1 ]; then m=1; fi/' success someone "someone=admin zed=write"
 CASE_ACTION=ready_for_review CASE_SENDER=zed flips "vouch-needs-a-maintainer" 's/^( *)m=\$sender_m$/\1m=1/' success someone "someone=admin zed=write"
 CASE_ACTION=synchronize CASE_SENDER=someone CASE_BEFORE="$OLD" flips "parent-must-be-marked" 's/m=0$/m=1/' success someone "someone=admin"

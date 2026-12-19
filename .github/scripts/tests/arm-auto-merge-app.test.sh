@@ -905,8 +905,8 @@ else
   fail "B37b the label spelled in the concurrency group is not the env's"
 fi
 # The label name must not be a gate by event filter alone: the step conditions skip other labels.
-if [ "$(grep -c "github.event.label.name == env.READY_LABEL" "$wf")" = 3 ]; then
-  pass "B37c the approval step, the mint step and the guard step all skip a label event for any other label"
+if [ "$(grep -c "github.event.label.name == env.READY_LABEL" "$wf")" = 4 ]; then
+  pass "B37c the lineage mint, the approval step, the mint step and the guard step all skip a label event for any other label"
 else
   fail "B37c an unrelated label would mint a token or run the guard"
 fi

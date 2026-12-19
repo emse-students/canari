@@ -40,28 +40,35 @@ A write-role collaborator can push a commit to an admin's open pull request. Two
   "who pushed this commit" later.
 
 The one trusted signal is `github.event.sender.login` of the `synchronize` run the push raised (a run exists
-for every push to a ready pull request). It is made DURABLE by a commit status the approval step posts, context
-`Branch lineage`, on the head the event carries: `v1;m=<1|0>;p=<pushers>`. A push extends its parent's marker
+for every push to a ready pull request). It is made DURABLE by a CHECK RUN the approval step creates with the
+App's token, named `Branch lineage`, on the head the event carries (its summary is): `v1;m=<1|0>;p=<pushers>`. A push extends its parent's marker
 (the event's `before`): `m` stays 1 only if the sender is a maintainer by role AND the parent was `m=1`;
 a parent without a marker, an unreadable one or a sender whose role cannot be read gives `m=0`. A maintainer's
 own `opened`, `reopened` or `ready_for_review` VOUCHES for the head as it stands (their gesture, as when they
-open any pull request). A maintainer author is exempt only when the head's marker, made by the Actions bot, says
+open any pull request). A maintainer author is exempt only when the head's marker, made by the App, says
 `m=1`; otherwise `lineage_lost` is handed to the arming step, which DISARMS what was armed and sends the pull
 request down the contributor path (label AND another maintainer's approval, or the maintainer taking it out of
 draft and back, which vouches again).
 
-**Why a status survives what a label or a comment does not**: a commit status cannot be deleted or edited by
-anyone, and only statuses whose creator is the Actions bot are read. A write user can post a status, but under
-their own login, which is ignored. The absence of a proof is the safe state, so deleting something proves
-nothing for the attacker. Chain breaks fail closed: two pushes in the seconds one run takes can leave the middle
+**Why a check run made by the App survives what a label, a comment or a status does not**: a check run cannot be
+deleted or edited by a user, and only check runs whose `app.slug` is the App's (read from the minted token,
+`app-slug`, not written in the file) are read. A first version trusted a commit status created by the Actions
+bot and was closed (review of #5041): a write-role user's own branch workflow holds the same `GITHUB_TOKEN` and
+can post as that bot, but cannot produce the App's slug without its private key. The App has `checks: write`
+(measured with `GET /apps/<slug>`) and no `statuses` permission, which is why the marker is a check run. The
+token is minted from a secret in a run of the BASE branch's workflow file, asks for `checks: write` only, and is
+used for the marker alone. The absence of a proof is the safe state, so deleting something proves nothing for the
+attacker. Chain breaks fail closed: two pushes in the seconds one run takes can leave the middle
 head unmarked (GitHub keeps only the newest pending run), after which the pull request is not exempt until a
 maintainer vouches again. A pull request that existed before this rule has no marker and needs one vouch.
 
-**Stated limit**: a write-role user can still run a workflow from their own branch that posts a status as the
-Actions bot, so a determined write user is not stopped by this (nor by the label and approval of 2026-12-16): the
-trust granted with write access is the boundary, see [cicd](../../cicd.md). The alternative, requiring a verified
-signature on every commit of an exempt pull request, would resist that too but would force every maintainer
-and every agent to sign commits; it is NOT implemented and is the owner's policy call.
+**Limit closed**: the hole "a write-role user's own workflow posts the marker as the Actions bot" is shut by
+trusting the App alone. What stays stated: a maintainer's `ready_for_review` vouches for the head as it stands
+(including pushes made during draft, whose runs are skipped); two pushes within the seconds one run takes can
+leave the middle head unmarked (GitHub keeps only the newest pending run), after which the pull request is not
+exempt until a maintainer vouches again; an existing pull request has no marker and needs one vouch after this
+merges. A verified signature on every commit of an exempt pull request is NOT required: it would force every
+maintainer and agent to sign, and is the owner's policy call.
 
 **The same flaw in the contributor path, fixed in the same way**: the rule "an approver who pushed to the branch
 does not count" read the commits' logins too, so a maintainer could push under another name and approve their
