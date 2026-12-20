@@ -136,6 +136,17 @@ fn read_held(
     key: Option<&CacheKey>,
     now: u64,
 ) -> Result<Held, FacesAbsent> {
+    read_held_counting(dir, owner, key, now).map(|(held, _)| held)
+}
+
+/// [`read_held`], plus how many entries the bound dropped from what the file holds (the read's cue
+/// to prune the file itself, [`prune_faces`]).
+fn read_held_counting(
+    dir: &Path,
+    owner: &str,
+    key: Option<&CacheKey>,
+    now: u64,
+) -> Result<(Held, usize), FacesAbsent> {
     let path = faces_path(dir, owner).map_err(|e| {
         log::warn!("[MAIL_FACES] {e}");
         FacesAbsent::Unreadable
@@ -184,12 +195,65 @@ fn read_held(
             }
         }
     }
+    let before = held.len();
     bound(&mut held, now);
-    Ok(held)
+    let dropped = before - held.len();
+    Ok((held, dropped))
+}
+
+/// Seals and writes `held` for `owner` (through a temporary file renamed over the old one), or
+/// removes the file when nothing is held. The caller holds [`WRITE_LOCK`].
+fn write_held(dir: &Path, owner: &str, key: &CacheKey, held: &Held) -> Result<(), String> {
+    let path = faces_path(dir, owner)?;
+    if held.is_empty() {
+        return remove_files(&path).map(|_| ());
+    }
+    let sealed = seal_file(key, Purpose::MailFaces, &encode(owner, held));
+    let parent = path.parent().ok_or("no parent")?;
+    std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
+    let tmp = path.with_extension("bin.tmp");
+    std::fs::write(&tmp, &sealed)
+        .and_then(|()| std::fs::rename(&tmp, &path))
+        .map_err(|e| format!("write the faces map: {e}"))
+}
+
+/// Removes `path` and its scratch file; whether one was there.
+fn remove_files(path: &Path) -> Result<bool, String> {
+    let mut removed = false;
+    for file in [path.with_extension("bin.tmp"), path.to_path_buf()] {
+        match std::fs::remove_file(&file) {
+            Ok(()) => removed = true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("remove the faces map: {e}")),
+        }
+    }
+    Ok(removed)
+}
+
+/// Drops from `owner`'s file what the bounds no longer allow (older than [`FACE_MAX_AGE_SECS`]), under
+/// the lock, so the 30 days bound the device's copy and not only what is read. Called by the
+/// watcher's read when it met expired entries.
+pub(crate) fn prune_faces(
+    dir: &Path,
+    owner: &str,
+    key: &CacheKey,
+    now: u64,
+) -> Result<usize, String> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    match read_held_counting(dir, owner, Some(key), now) {
+        Ok((held, dropped)) if dropped > 0 => {
+            write_held(dir, owner, key, &held)?;
+            log::debug!("[MAIL_FACES] {dropped} expired entries pruned");
+            Ok(dropped)
+        }
+        _ => Ok(0),
+    }
 }
 
 /// Merges `learned` (address -> member id, as the page's lookup answered) into `owner`'s file at
-/// `now` and returns how many entries it holds. A malformed pair (an address too long or empty, an
+/// `now`, REMOVES `removed` (the addresses the lookup answered "no member" for: a member who blocked
+/// the reader on another device, or left, must stop drawing a face) and returns how many entries it
+/// holds. A malformed pair (an address too long or empty, an
 /// id outside the allowlist) is skipped. Sealed under `key`; written through a temporary file
 /// renamed over the old one, so the watcher never reads half a file.
 pub(crate) fn remember_faces(
@@ -197,9 +261,10 @@ pub(crate) fn remember_faces(
     owner: &str,
     key: &CacheKey,
     learned: &BTreeMap<String, String>,
+    removed: &[String],
     now: u64,
 ) -> Result<usize, String> {
-    let path = faces_path(dir, owner)?;
+    faces_path(dir, owner)?;
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     // A file that does not open (another key, damaged) is replaced by what is learned now: it was
     // only ever a cache of answers the page asks again.
@@ -222,18 +287,16 @@ pub(crate) fn remember_faces(
             },
         );
     }
+    for address in removed {
+        held.remove(&normal(address));
+    }
     bound(&mut held, now);
-    let sealed = seal_file(key, Purpose::MailFaces, &encode(owner, &held));
-    let parent = path.parent().ok_or("no parent")?;
-    std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
-    let tmp = path.with_extension("bin.tmp");
-    std::fs::write(&tmp, &sealed)
-        .and_then(|()| std::fs::rename(&tmp, &path))
-        .map_err(|e| format!("write the faces map: {e}"))?;
+    write_held(dir, owner, key, &held)?;
     log::debug!(
         // log-safe: counts only.
-        "[MAIL_FACES] {} learned, {skipped} skipped, {} held",
+        "[MAIL_FACES] {} learned, {} removed, {skipped} skipped, {} held",
         learned.len(),
+        removed.len(),
         held.len()
     );
     Ok(held.len())
@@ -258,20 +321,85 @@ pub(crate) fn lookup_faces(
         .collect())
 }
 
-/// Removes `owner`'s file and a write in flight. Idempotent. Returns whether one was removed.
+/// Removes `owner`'s file and a write in flight, UNDER the write lock: this is the ONE deleter, so
+/// a write in progress can never bring a map back after it (the Android bridge's forget reaches it
+/// through [`erase_answer`]). Idempotent. Returns whether one was removed.
 pub(crate) fn erase_faces_of(dir: &Path, owner: &str) -> Result<bool, String> {
     let path = faces_path(dir, owner)?;
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let mut removed = false;
-    for file in [path.with_extension("bin.tmp"), path] {
-        match std::fs::remove_file(&file) {
-            Ok(()) => removed = true,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("remove the faces map: {e}")),
-        }
-    }
+    let removed = remove_files(&path)?;
     if removed {
         log::info!("[MAIL_FACES] the account's faces map erased");
+    }
+    Ok(removed)
+}
+
+/// Removes EVERY account's map (the forget that does not know the leaving account), under the lock.
+/// Returns how many files went.
+pub(crate) fn erase_all_faces(dir: &Path) -> Result<usize, String> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let watch = dir.join(super::mail_watch::MAIL_WATCH_DIR);
+    let entries = match std::fs::read_dir(&watch) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(format!("read {}: {e}", super::mail_watch::MAIL_WATCH_DIR)),
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let base = name.strip_suffix(".tmp").unwrap_or(&name);
+        if base.starts_with("mail_faces_") && base.ends_with(".bin") {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => removed += 1,
+                Err(e) => return Err(format!("remove the faces map: {e}")),
+            }
+        }
+    }
+    if removed > 0 {
+        log::info!("[MAIL_FACES] {removed} faces map file(s) erased");
+    }
+    Ok(removed)
+}
+
+/// The JNI erasure's body: `owner` empty erases every account's. `-1` when it failed (said).
+pub(crate) fn erase_answer(dir: &Path, owner: &str) -> i32 {
+    let done = if owner.is_empty() {
+        erase_all_faces(dir)
+    } else {
+        erase_faces_of(dir, owner).map(usize::from)
+    };
+    match done {
+        Ok(n) => n as i32,
+        Err(e) => {
+            log::error!("[MAIL_FACES] the erasure failed: {e}");
+            -1
+        }
+    }
+}
+
+/// iOS only: the faces the page mirrored for the new-mail banner (`files/avatar_*`, which on iOS hold
+/// MAIL SENDERS' faces and nothing else) and the banner copies, removed with the map: at a chosen
+/// sign-out, a block change, the switch off and the account's deletion. Returns how many went.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn erase_mirrored_faces(dir: &Path, cache_dir: &Path) -> Result<usize, String> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut removed = 0;
+    if let Ok(entries) = std::fs::read_dir(dir.join("files")) {
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().starts_with("avatar_") {
+                std::fs::remove_file(entry.path())
+                    .map_err(|e| format!("remove a mirrored face: {e}"))?;
+                removed += 1;
+            }
+        }
+    }
+    match std::fs::remove_dir_all(cache_dir.join("notice_faces")) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("remove the banner copies: {e}")),
+    }
+    if removed > 0 {
+        log::info!("[MAIL_FACES] {removed} mirrored face file(s) erased");
     }
     Ok(removed)
 }
@@ -310,6 +438,7 @@ pub(crate) async fn mail_faces_remember(
     app: tauri::AppHandle,
     user_id: String,
     faces: BTreeMap<String, String>,
+    removed: Option<Vec<String>>,
 ) -> Result<FacesStored, String> {
     let count = faces.len();
     log::debug!(
@@ -324,12 +453,13 @@ pub(crate) async fn mail_faces_remember(
                 return Ok(FacesStored::NoKey);
             };
             let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-            let held = remember_faces(&dir, &user_id, &key, &faces, now_secs())?;
+            let removed = removed.unwrap_or_default();
+            let held = remember_faces(&dir, &user_id, &key, &faces, &removed, now_secs())?;
             Ok(FacesStored::Stored { held })
         }
         #[cfg(not(target_os = "android"))]
         {
-            let _ = (app, user_id, faces);
+            let _ = (app, user_id, faces, removed);
             log::debug!("[MAIL_FACES] no native reader off Android - nothing written");
             Ok(FacesStored::NoReader)
         }
@@ -345,6 +475,12 @@ pub(crate) fn mail_faces_forget(app: tauri::AppHandle, user_id: String) -> Resul
     use tauri::Manager;
     log::debug!("[MAIL_FACES] mail_faces_forget");
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "ios")]
+    {
+        let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+        erase_mirrored_faces(&dir, &cache)
+            .inspect_err(|e| log::warn!("[MAIL_FACES] mirrored faces not erased: {e}"))?;
+    }
     erase_faces_of(&dir, &user_id).inspect_err(|e| log::warn!("[MAIL_FACES] not erased: {e}"))
 }
 
@@ -366,7 +502,15 @@ pub(crate) fn faces_answer(
         }
     };
     match lookup_faces(dir, owner, key, &addresses, now) {
-        Ok(found) => serde_json::json!(found).to_string(),
+        Ok(found) => {
+            // The bound applies to the file too: the read that met expired entries drops them.
+            if let Some(key) = key {
+                if let Err(e) = prune_faces(dir, owner, key, now) {
+                    log::warn!("[MAIL_FACES] the expired entries were not pruned: {e}");
+                }
+            }
+            serde_json::json!(found).to_string()
+        }
         Err(why) => {
             log::debug!(
                 // log-safe: `why.token()` is a fixed reason word.
@@ -407,6 +551,7 @@ mod tests {
             "alice",
             &KEY,
             &learned(&[("Bob@etu.emse.fr ", "member-bob")]),
+            &[],
             1_000,
         )
         .unwrap();
@@ -439,6 +584,7 @@ mod tests {
             "alice",
             &KEY,
             &learned(&[("a@etu.emse.fr", "m1")]),
+            &[],
             10,
         )
         .unwrap();
@@ -473,6 +619,7 @@ mod tests {
             "alice",
             &KEY,
             &learned(&[("old@etu.emse.fr", "m1")]),
+            &[],
             100,
         )
         .unwrap();
@@ -495,6 +642,7 @@ mod tests {
             "alice",
             &KEY,
             &learned(&[("new@etu.emse.fr", "m2")]),
+            &[],
             later,
         )
         .unwrap();
@@ -511,6 +659,7 @@ mod tests {
                 "alice",
                 &KEY,
                 &learned(&[(&format!("u{i}@etu.emse.fr"), "m")]),
+                &[],
                 1_000 + i as u64,
             )
             .unwrap();
@@ -538,19 +687,36 @@ mod tests {
                 (&"a".repeat(ADDRESS_MAX_CHARS + 1), "m"),
                 ("good@etu.emse.fr", "m-good"),
             ]),
+            &[],
             5,
         )
         .unwrap();
         assert_eq!(n, 1);
-        assert!(remember_faces(&dir, "../x", &KEY, &BTreeMap::new(), 5).is_err());
+        assert!(remember_faces(&dir, "../x", &KEY, &BTreeMap::new(), &[], 5).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_erasure_removes_the_account_alone_and_is_idempotent() {
         let dir = tmp("erase");
-        remember_faces(&dir, "alice", &KEY, &learned(&[("a@etu.emse.fr", "m1")]), 5).unwrap();
-        remember_faces(&dir, "bob", &KEY, &learned(&[("b@etu.emse.fr", "m2")]), 5).unwrap();
+        remember_faces(
+            &dir,
+            "alice",
+            &KEY,
+            &learned(&[("a@etu.emse.fr", "m1")]),
+            &[],
+            5,
+        )
+        .unwrap();
+        remember_faces(
+            &dir,
+            "bob",
+            &KEY,
+            &learned(&[("b@etu.emse.fr", "m2")]),
+            &[],
+            5,
+        )
+        .unwrap();
         let mine = faces_path(&dir, "alice").unwrap();
         std::fs::write(mine.with_extension("bin.tmp"), b"half").unwrap();
         assert!(erase_faces_of(&dir, "alice").unwrap());
@@ -567,7 +733,15 @@ mod tests {
     #[test]
     fn the_watchers_forget_takes_the_map_with_the_rest() {
         let dir = tmp("forget");
-        remember_faces(&dir, "alice", &KEY, &learned(&[("a@etu.emse.fr", "m1")]), 5).unwrap();
+        remember_faces(
+            &dir,
+            "alice",
+            &KEY,
+            &learned(&[("a@etu.emse.fr", "m1")]),
+            &[],
+            5,
+        )
+        .unwrap();
         crate::commands::mail_watch::forget(&dir, "alice").unwrap();
         assert!(!faces_path(&dir, "alice").unwrap().exists());
         let _ = std::fs::remove_dir_all(&dir);
@@ -576,7 +750,15 @@ mod tests {
     #[test]
     fn the_jni_answer_is_a_json_object_and_empty_on_every_absence() {
         let dir = tmp("jni");
-        remember_faces(&dir, "alice", &KEY, &learned(&[("a@etu.emse.fr", "m1")]), 5).unwrap();
+        remember_faces(
+            &dir,
+            "alice",
+            &KEY,
+            &learned(&[("a@etu.emse.fr", "m1")]),
+            &[],
+            5,
+        )
+        .unwrap();
         let ok = faces_answer(&dir, "alice", Some(&KEY), r#"["a@etu.emse.fr"]"#, 6);
         assert_eq!(ok, r#"{"a@etu.emse.fr":"m1"}"#);
         assert_eq!(
@@ -585,6 +767,135 @@ mod tests {
         );
         assert_eq!(faces_answer(&dir, "alice", Some(&KEY), "not json", 6), "{}");
         assert_eq!(faces_answer(&dir, "nobody", Some(&KEY), "[]", 6), "{}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_no_member_answer_removes_the_address_and_an_empty_map_leaves_no_file() {
+        let dir = tmp("removed");
+        remember_faces(
+            &dir,
+            "alice",
+            &KEY,
+            &learned(&[("a@etu.emse.fr", "m1"), ("b@etu.emse.fr", "m2")]),
+            &[],
+            5,
+        )
+        .unwrap();
+        let n = remember_faces(
+            &dir,
+            "alice",
+            &KEY,
+            &BTreeMap::new(),
+            &["A@etu.emse.fr ".to_string()],
+            6,
+        )
+        .unwrap();
+        assert_eq!(n, 1);
+        let found = lookup_faces(
+            &dir,
+            "alice",
+            Some(&KEY),
+            &["a@etu.emse.fr".to_string(), "b@etu.emse.fr".to_string()],
+            7,
+        )
+        .unwrap();
+        assert_eq!(found.len(), 1);
+        assert!(found.contains_key("b@etu.emse.fr"));
+        let n = remember_faces(
+            &dir,
+            "alice",
+            &KEY,
+            &BTreeMap::new(),
+            &["b@etu.emse.fr".into()],
+            8,
+        )
+        .unwrap();
+        assert_eq!(n, 0);
+        assert!(!faces_path(&dir, "alice").unwrap().exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_erasure_waits_for_a_write_in_flight() {
+        let dir = tmp("lock");
+        remember_faces(
+            &dir,
+            "alice",
+            &KEY,
+            &learned(&[("a@etu.emse.fr", "m1")]),
+            &[],
+            5,
+        )
+        .unwrap();
+        let guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let d = dir.clone();
+        let handle = std::thread::spawn(move || {
+            let r = erase_faces_of(&d, "alice");
+            tx.send(r).unwrap();
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(300))
+                .is_err(),
+            "the erase must block while the lock is held"
+        );
+        drop(guard);
+        let done = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(done, Ok(true));
+        handle.join().unwrap();
+        assert!(!faces_path(&dir, "alice").unwrap().exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_owner_erases_every_account_and_a_failure_is_minus_one() {
+        let dir = tmp("all");
+        for u in ["alice", "bob"] {
+            remember_faces(&dir, u, &KEY, &learned(&[("a@etu.emse.fr", "m1")]), &[], 5).unwrap();
+        }
+        assert_eq!(erase_answer(&dir, ""), 2);
+        assert!(!faces_path(&dir, "alice").unwrap().exists());
+        assert!(!faces_path(&dir, "bob").unwrap().exists());
+        assert_eq!(erase_answer(&dir, ""), 0);
+        assert_eq!(erase_answer(&dir, "../x"), -1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_watcher_read_prunes_the_expired_entries_from_the_file() {
+        let dir = tmp("prune");
+        remember_faces(
+            &dir,
+            "alice",
+            &KEY,
+            &learned(&[("a@etu.emse.fr", "m1")]),
+            &[],
+            100,
+        )
+        .unwrap();
+        let late = 100 + FACE_MAX_AGE_SECS + 1;
+        let answer = faces_answer(&dir, "alice", Some(&KEY), r#"["a@etu.emse.fr"]"#, late);
+        assert_eq!(answer, "{}");
+        // The entry is gone from the disk, not only hidden: a read in the past finds nothing.
+        assert!(!faces_path(&dir, "alice").unwrap().exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_ios_erase_removes_the_mirrored_faces_and_the_banner_copies_only() {
+        let dir = tmp("ios");
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(dir.join("files")).unwrap();
+        std::fs::create_dir_all(cache.join("notice_faces")).unwrap();
+        std::fs::write(dir.join("files").join("avatar_m1.jpg"), b"x").unwrap();
+        std::fs::write(dir.join("files").join("other.txt"), b"x").unwrap();
+        std::fs::write(cache.join("notice_faces").join("m1-1.jpg"), b"x").unwrap();
+        assert_eq!(erase_mirrored_faces(&dir, &cache), Ok(1));
+        assert!(!dir.join("files").join("avatar_m1.jpg").exists());
+        assert!(dir.join("files").join("other.txt").exists());
+        assert!(!cache.join("notice_faces").exists());
+        assert_eq!(erase_mirrored_faces(&dir, &cache), Ok(0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

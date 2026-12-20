@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Log
 import fr.emse.canari.mail.NativeVaultOrder
 import fr.emse.canari.mail.NativeVaultRecord
+import fr.emse.canari.mail.facesEraseWanted
 import fr.emse.canari.mail.guardedMailOp
 import fr.emse.canari.mail.nativeCopyFileUserOf
 import fr.emse.canari.mail.nativeVaultAad
@@ -251,6 +252,8 @@ object MailWatchVault {
                 // The shown list goes with the cursor, its notices cancelled (D8: no watch will take them down).
                 MailShownNotices.erase(context, userId)
             }
+            // The senders-who-are-members map goes with the cursor (D8) and with the switch off.
+            if (facesEraseWanted(alsoCursor, userId)) eraseFaces(context, userId)
             if (files.isEmpty()) Log.d(TAG, "erase: no sealed copy to erase")
             else Log.i(TAG, "erase done: $removed of ${files.size} files, cursor too: $alsoCursor") // log-safe: counts and a boolean
         }
@@ -277,7 +280,7 @@ object MailWatchVault {
      * Canari sign-out. Idempotent.
      */
     fun eraseFaces(context: Context, userId: String?) {
-        MailFaces.erase(dir(context), userId)
+        MailFaces.erase(context, userId)
     }
 
     private fun existingKey(): SecretKey? {

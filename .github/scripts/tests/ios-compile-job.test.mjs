@@ -158,11 +158,13 @@ for (const p of [
   'frontend/src-tauri/build.rs',
   'frontend/src-tauri/tauri.conf.json',
   'frontend/src-tauri/tauri.ios.conf.json',
+  // The crate's own Rust: its iOS-gated blocks are compiled by no host build (review of #5078).
+  'frontend/src-tauri/src/lib.rs',
+  'frontend/src-tauri/src/commands/mail_faces.rs',
 ]) {
   check(hit(p), `triggers on ${p}`, `does NOT trigger on ${p}`);
 }
 for (const p of [
-  'frontend/src-tauri/src/lib.rs',
   'frontend/src-tauri/Cargo.lock',
   'frontend/src-tauri/tauri.local.conf.json',
   'frontend/src-tauri/gen/android/app/build.gradle.kts',

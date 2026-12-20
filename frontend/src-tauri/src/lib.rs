@@ -596,6 +596,31 @@ pub extern "system" fn Java_fr_emse_canari_MailFaces_nativeMailFacesOf<'a>(
         .unwrap_or_else(|_| env.new_string("{}").unwrap())
 }
 
+/// JNI export of the faces map's erasure (`commands::mail_faces::erase_answer`): the Kotlin side
+/// never deletes the file itself, so the write lock in Rust is the ONE guard. `userId` empty erases
+/// every account's map. Answers how many files went, `-1` on a failure (said in the log).
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_fr_emse_canari_MailFaces_nativeMailFacesErase<'a>(
+    mut env: jni::JNIEnv<'a>,
+    _this: jni::objects::JObject<'a>,
+    data_dir: jni::objects::JString<'a>,
+    user_id: jni::objects::JString<'a>,
+) -> jni::sys::jint {
+    let answer = (|| -> Option<i32> {
+        let dir: String = env.get_string(&data_dir).ok()?.into();
+        let user: String = env.get_string(&user_id).ok()?.into();
+        Some(commands::mail_faces::erase_answer(
+            std::path::Path::new(&dir),
+            &user,
+        ))
+    })();
+    answer.unwrap_or_else(|| {
+        log::error!("[MAIL_FACES] jni-erase-arguments");
+        -1
+    })
+}
+
 /// The title of a push for an UNNAMED group, from its members' first names as the app draws it
 /// (`mobile::unnamed_group_label`): `dataDir` holds `display_names.json` and
 /// `conversation_nicknames.json`, `membersJson` is the decrypt answer's `treeMembers` array,

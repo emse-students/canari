@@ -10,10 +10,9 @@ import fr.emse.canari.mail.faceAddressesJson
 import fr.emse.canari.mail.faceAddressesOf
 import fr.emse.canari.mail.faceMemberIdOrNull
 import fr.emse.canari.mail.faceMemberOf
+import fr.emse.canari.mail.facesEraseWanted
 import fr.emse.canari.mail.isFaceMemberId
 import fr.emse.canari.mail.mailNoticeOf
-import fr.emse.canari.mail.nativeFacesFileName
-import fr.emse.canari.mail.nativeFacesUserOf
 import fr.emse.canari.mail.nativeNoticeOf
 import fr.emse.canari.mail.parseFaces
 import org.junit.Assert.assertEquals
@@ -60,11 +59,11 @@ class MailFacesTest {
     fun `the maps answer is read as addresses to allowed member ids and anything else is empty`() {
         val faces = parseFaces("""{"a@etu.emse.fr":"member-1","evil@etu.emse.fr":"../x","b@emse.fr":""}""")
         assertEquals(mapOf("a@etu.emse.fr" to "member-1"), faces)
-        assertTrue(parseFaces("{}").isEmpty())
-        assertTrue("a body that is not JSON is no face, never a crash", parseFaces("not json").isEmpty())
-        assertEquals("member-1", faceMemberOf(" a@etu.emse.fr ", faces))
-        assertNull(faceMemberOf("stranger@etu.emse.fr", faces))
-        assertNull(faceMemberOf(null, faces))
+        assertEquals(emptyMap<String, String>(), parseFaces("{}"))
+        assertNull("a body that is not JSON is unreadable (null, so the caller says so), never a crash", parseFaces("not json"))
+        assertEquals("member-1", faceMemberOf(" a@etu.emse.fr ", faces.orEmpty()))
+        assertNull(faceMemberOf("stranger@etu.emse.fr", faces.orEmpty()))
+        assertNull(faceMemberOf(null, faces.orEmpty()))
     }
 
     @Test
@@ -77,13 +76,11 @@ class MailFacesTest {
     }
 
     @Test
-    fun `the map file name is rusts and its owner is read back`() {
-        assertEquals("mail_faces_alice.bin", nativeFacesFileName("alice"))
-        assertNull(nativeFacesFileName("../alice"))
-        assertEquals("alice", nativeFacesUserOf("mail_faces_alice.bin"))
-        assertNull(nativeFacesUserOf("vault_alice.bin"))
-        assertNull(nativeFacesUserOf("mail_faces_.bin"))
-        assertNull(nativeFacesUserOf("mail_faces_alice.bin.tmp"))
+    fun `a forget erases the map with the cursor, and always when it does not know the account`() {
+        assertTrue(facesEraseWanted(alsoCursor = true, userId = "alice"))
+        assertTrue("the switch off and D8 erase every account's", facesEraseWanted(alsoCursor = false, userId = null))
+        assertTrue(facesEraseWanted(alsoCursor = true, userId = null))
+        assertFalse("a forget that keeps the cursor keeps the map", facesEraseWanted(alsoCursor = false, userId = "alice"))
     }
 
     @Test

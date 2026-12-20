@@ -4123,7 +4123,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          *   and a byte array, which is why neither call site carries a copy of this.
          */
         private fun Context.decodeSampled(target: Int, quiet: Boolean = false, decode: (BitmapFactory.Options) -> Bitmap?): Bitmap? =
-            AvatarIcon.decodeSampled(target, quiet, decode)
+            AvatarIcon.decodeSampled(target, quiet, TAG, decode)
 
         /**
          * Downloads the sender's avatar, with a 24h file cache - of the picture, and of the answer

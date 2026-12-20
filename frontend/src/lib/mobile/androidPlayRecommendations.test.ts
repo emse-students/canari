@@ -68,7 +68,7 @@ describe("Google Play's release recommendations, the actionable ones", () => {
     // notification builder. What this counts is that there is still exactly ONE of it.
     expect(fcm.match(/fun (Context\.)?decodeSampled\(/g)).toHaveLength(1);
     // ...and the push's one is only a hand-off to the shared helper, which holds the logic once.
-    expect(fcm).toContain('AvatarIcon.decodeSampled(target, quiet, decode)');
+    expect(fcm).toContain('AvatarIcon.decodeSampled(target, quiet, TAG, decode)');
     expect(avatarIcon.match(/fun decodeSampled\(/g)).toHaveLength(1);
     for (const call of avatarIcon.match(/BitmapFactory\.decode\w+\([^\n]*/g) ?? []) {
       expect(call).toMatch(/,\s*it\)/);

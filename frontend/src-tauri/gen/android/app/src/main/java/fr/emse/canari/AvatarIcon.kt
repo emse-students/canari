@@ -52,18 +52,18 @@ object AvatarIcon {
      * @param decode Runs ONE decode pass under the given options. The same lambda serves a file and a
      *   byte array, which is why neither call site carries a copy of this.
      */
-    fun decodeSampled(target: Int, quiet: Boolean = false, decode: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
+    fun decodeSampled(target: Int, quiet: Boolean = false, tag: String = TAG, decode: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         decode(bounds)
         val shortest = minOf(bounds.outWidth, bounds.outHeight)
         if (shortest <= 0) {
             // The decoder reports -1 on bytes it cannot read at all. Saying so is the point: the
             // caller only sees a null, which is indistinguishable from "this user has no avatar".
-            Log.w(TAG, "decodeSampled: unreadable image header (${bounds.outWidth}x${bounds.outHeight})")
+            Log.w(tag, "decodeSampled: unreadable image header (${bounds.outWidth}x${bounds.outHeight})")
             return null
         }
         val sample = iconSampleSize(shortest, target)
-        if (!quiet) Log.d(TAG, "decodeSampled: ${bounds.outWidth}x${bounds.outHeight} -> inSampleSize=$sample, target=$target")
+        if (!quiet) Log.d(tag, "decodeSampled: ${bounds.outWidth}x${bounds.outHeight} -> inSampleSize=$sample, target=$target")
         return decode(BitmapFactory.Options().apply { inSampleSize = sample })
     }
 

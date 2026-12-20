@@ -30,6 +30,7 @@ const mailFacesRs = read('../../../src-tauri/src/commands/mail_faces.rs');
 const mailWatchRs = read('../../../src-tauri/src/commands/mail_watch.rs');
 const mailFacesKt = read(`${ANDROID}MailFaces.kt`);
 const mailWatcherKt = read(`${ANDROID}NativeMailWatcher.kt`);
+const vaultKt = read(`${ANDROID}MailWatchVault.kt`);
 const nativeCacheKeyKt = read(`${ANDROID}NativeCacheKey.kt`);
 const firebaseKt = read(`${ANDROID}CanariFirebaseMessagingService.kt`);
 const applicationKt = read(`${ANDROID}CanariApplication.kt`);
@@ -183,8 +184,9 @@ describe('the push key-group join ledger is sealed by Rust alone', () => {
 describe('the mail notice faces map is sealed by Rust alone (D13, 2026-12-20)', () => {
   // Which of a reader's correspondents are Canari members, in a file the native watcher reads with no
   // page alive (`commands/mail_faces.rs`): a list of third parties, so never a plain file.
-  const writer = between(mailFacesRs, /pub\(crate\) fn remember_faces\(/, /\n}\n/);
-  const reader = between(mailFacesRs, /fn read_held\(/, /\n}\n/);
+  // The ONE writer (write_held: remember and the prune both end there) and the ONE reader.
+  const writer = between(mailFacesRs, /fn write_held\(/, /\n}\n/);
+  const reader = between(mailFacesRs, /fn read_held_counting\(/, /\n}\n/);
 
   it('writes the map sealed, through a temporary file, and writes nothing in the clear', () => {
     expect(writer).toContain('seal_file(key, Purpose::MailFaces,');
@@ -217,7 +219,23 @@ describe('the mail notice faces map is sealed by Rust alone (D13, 2026-12-20)', 
     );
     const forgetNow = between(mailWatcherKt, /private fun forgetNow\(/, /\n {4}}\n/);
     expect(forgetNow).toContain('MailWatchVault.eraseFaces(app, userId)');
-    expect(forgetNow).toMatch(/\(alsoCursor && userId != null\) \|\| userId == null/);
+    expect(forgetNow).toContain('facesEraseWanted(alsoCursor, userId)');
+    // The native ACCOUNT_CLOSED and MAIL_OFF ends erase through the vault's erase, which takes the map.
+    expect(between(vaultKt, /fun erase\(context: Context/, /\n {4}}\n/)).toContain(
+      'facesEraseWanted(alsoCursor, userId)'
+    );
+  });
+
+  it('there is ONE deleter, in Rust under the write lock: Kotlin erases through the JNI export', () => {
+    expect(mailFacesKt).toContain('nativeMailFacesErase(');
+    expect(mailFacesKt).not.toMatch(/\.delete\(\)|listFiles/);
+    expect(libRs).toContain('Java_fr_emse_canari_MailFaces_nativeMailFacesErase');
+    expect(between(mailFacesRs, /pub\(crate\) fn erase_faces_of\(/, /\n}\n/)).toContain(
+      'WRITE_LOCK'
+    );
+    expect(between(mailFacesRs, /pub\(crate\) fn erase_all_faces\(/, /\n}\n/)).toContain(
+      'WRITE_LOCK'
+    );
   });
 });
 

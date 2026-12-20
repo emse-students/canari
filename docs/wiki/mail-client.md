@@ -259,11 +259,16 @@ face**:
    `mail_watch/mail_faces_<account>.bin`, SEALED under the install's native cache key
    (`commands/mail_faces.rs`, `Purpose::MailFaces`, joined to `nativeCacheSeal.test.ts`), the owner
    inside the seal; **bounded by 500 addresses and 30 days** (a clock only as a bound on how long the
-   device keeps a fact about a third party). Only members the reader may see: the answers are the
+   device keeps a fact about a third party; the expired entries are dropped from the FILE at the
+   watcher's read and at every write, never only hidden). A lookup that answers "no member" for an
+   address REMOVES it (a block made on another device, a member who left); "cannot tell" changes
+   nothing. **One deleter:** Kotlin never deletes the file, it calls the JNI `nativeMailFacesErase`
+   into Rust, which erases under the same lock as the page's writes, so a write in flight cannot
+   bring a map back after it. Only members the reader may see: the answers are the
    server's, which already leave out a block either way, and **a block changed on the device erases
    the file at once** (the screen asks again and restates what it may still show). It is erased with
    the account's native mail state (`MailWatchVault.eraseFaces`, Rust `forget`: the switch off, D8,
-   the account's deletion and local wipe), at a chosen sign-out and at the account's erasure
+   the account's deletion and local wipe, and the native end of a closed mailbox), at a chosen sign-out and at the account's erasure
    (`forgetMailFacesMirror`). Register C33 and the privacy policy say what, where and how long.
 2. **The mirrored face file.** `files/avatar_<id>.jpg`, written by `avatarMirror.ts` when the page
    DREW that member (the chat pushes read the same file). A shared helper, `AvatarIcon.kt`, owns the
@@ -280,9 +285,13 @@ another tab) carries the member id the page already holds.
 (documented for iOS). The page asks `mail_notice_face`, which COPIES the mirrored file (the system
 MOVES what it is given, and reads the type from the extension, so the copy is named for the sniffed
 type: jpeg, png or gif; a webp has none) and the banner attaches it as a thumbnail - only for a
-member the page already holds, never a lookup. `avatarMirror.ts` now mirrors on iOS too (the same
-`files/avatar_<id>.jpg`). A face the system refuses never costs the banner: posted plain, said at
-warn. **Desktop: not supported** - the plugin's desktop path does not use `attachments`, so a desktop
+member the page already holds, never a lookup. **On iOS `avatarMirror.ts` mirrors ONLY the faces of members the Mail screen
+matched to a sender** (`mailSenderMembers.ts`; Android mirrors every face, for the chat push), so a
+chat face is not kept unsealed on the phone; those files (`files/avatar_*`, pruned at 30 days) and
+the banner copies go with the map's erasure events (`erase_mirrored_faces`). The banner goes through
+the plugin's `notify` command awaited directly: the plugin's JS `sendNotification` returns void and
+never rejects, so a face the system refuses (it throws in `makeAttachments` and takes the whole
+request) is only catchable on that call; it is then posted plain, said at warn. **Desktop: not supported** - the plugin's desktop path does not use `attachments`, so a desktop
 banner has no face (the web's still does, from its `icon`).
 
 **What a build cannot show.** All of this compiles and is unit tested; what a phone DRAWS is a reading

@@ -3,7 +3,6 @@ package fr.emse.canari
 import android.content.Context
 import android.util.Log
 import fr.emse.canari.mail.faceAddressesJson
-import fr.emse.canari.mail.nativeFacesUserOf
 import fr.emse.canari.mail.parseFaces
 
 /**
@@ -32,14 +31,16 @@ object MailFaces {
         if (addresses.isEmpty()) return emptyMap()
         Log.d(TAG, "memberIdsOf: ${addresses.size} address(es)") // log-safe: a count
         return try {
-            parseFaces(
-                nativeMailFacesOf(
-                    MlsContextLoader.tauriDataDir(context).absolutePath,
-                    userId,
-                    faceAddressesJson(addresses),
-                    NativeCacheKey.retrieve(context),
-                )
+            val answer = nativeMailFacesOf(
+                MlsContextLoader.tauriDataDir(context).absolutePath,
+                userId,
+                faceAddressesJson(addresses),
+                NativeCacheKey.retrieve(context),
             )
+            parseFaces(answer) ?: run {
+                Log.e(TAG, "memberIdsOf: Rust answered something that is not a JSON object - no faces")
+                emptyMap()
+            }
         } catch (e: Throwable) {
             Log.e(TAG, "memberIdsOf: the map was not read (${e.javaClass.simpleName}) - no faces") // log-safe: a class name
             emptyMap()
@@ -47,19 +48,27 @@ object MailFaces {
     }
 
     /**
-     * Erases [userId]'s map, or EVERY account's when [userId] is `null` (the forget that does not know
-     * the leaving account), and a write in flight. Rust's `erase_faces_of` removes the same names.
-     * Called by [MailWatchVault.eraseFaces] on the ops thread. Returns how many files went.
+     * Rust's erasure (`erase_answer`): the ONE deleter, under the same lock as the page's writes, so a
+     * write in flight can never bring a map back after it. [userId] empty erases every account's.
+     * Answers how many files went, `-1` when it failed (said by Rust).
      */
-    fun erase(dir: java.io.File, userId: String?): Int {
-        var removed = 0
-        for (f in dir.listFiles().orEmpty()) {
-            val name = f.name.removeSuffix(".tmp")
-            val owner = nativeFacesUserOf(name) ?: continue
-            if (userId != null && owner != userId) continue
-            if (f.delete()) removed++ else Log.e(TAG, "a faces map file was NOT erased")
+    private external fun nativeMailFacesErase(dataDir: String, userId: String): Int
+
+    /**
+     * Erases [userId]'s map, or EVERY account's when [userId] is `null` (the forget that does not know
+     * the leaving account). Goes through Rust, never deletes here: if the native library lacks the
+     * symbol this says so and deletes NOTHING outside the lock. Returns how many files went (`-1`
+     * when it could not). Called by [MailWatchVault.eraseFaces] on the ops thread.
+     */
+    fun erase(context: Context, userId: String?): Int {
+        Log.d(TAG, "erase: ${if (userId == null) "every account" else "one account"}'s faces map")
+        return try {
+            val n = nativeMailFacesErase(MlsContextLoader.tauriDataDir(context).absolutePath, userId ?: "")
+            if (n < 0) Log.e(TAG, "erase: Rust could not erase the faces map")
+            n
+        } catch (e: Throwable) {
+            Log.e(TAG, "erase: the faces map was NOT erased, the native link is missing (${e.javaClass.simpleName})") // log-safe: a class name
+            -1
         }
-        if (removed > 0) Log.i(TAG, "erased $removed faces map file(s)") // log-safe: a count
-        return removed
     }
 }

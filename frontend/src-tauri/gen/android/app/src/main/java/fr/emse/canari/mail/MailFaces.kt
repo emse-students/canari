@@ -47,16 +47,14 @@ fun isFaceMemberId(id: String): Boolean =
 /** The member id of a notice as the page sent it: [id] when it is an allowed one, else `null`. */
 fun faceMemberIdOrNull(id: String?): String? = id?.takeIf { isFaceMemberId(it) }
 
-/** The file of [userId]'s sealed map in `mail_watch/`, or `null` for an id outside the allowlist. Rust writes the same name. */
-fun nativeFacesFileName(userId: String): String? =
-    if (isFaceMemberId(userId)) "mail_faces_$userId.bin" else null
-
-/** The account a `mail_faces_<id>.bin` file name is for, or `null` for any other name. */
-fun nativeFacesUserOf(fileName: String): String? {
-    if (!fileName.startsWith("mail_faces_") || !fileName.endsWith(".bin")) return null
-    val id = fileName.removePrefix("mail_faces_").removeSuffix(".bin")
-    return id.takeIf { isFaceMemberId(it) }
-}
+/**
+ * Whether a forget must erase the sealed faces map: with the cursor of a known account (D8, the
+ * switch off, a chosen sign-out), and always when the forget does not know the leaving account
+ * ([userId] null: every account's goes). A forget that keeps the cursor (a session change that is
+ * not a departure) keeps the map too.
+ */
+fun facesEraseWanted(alsoCursor: Boolean, userId: String?): Boolean =
+    userId == null || alsoCursor
 
 /** The distinct, non-blank sender addresses of [items], in the order first met: what the map is asked about. */
 fun faceAddressesOf(items: List<NativeInboxItem>): List<String> =
@@ -66,15 +64,15 @@ fun faceAddressesOf(items: List<NativeInboxItem>): List<String> =
 fun faceAddressesJson(addresses: List<String>): String = org.json.JSONArray(addresses).toString()
 
 /**
- * Rust's answer, `{"<address>": "<member id>"}`, as a map: an entry whose id is not allowed is dropped
- * (said by the caller through the count), a body that is not a JSON object is an EMPTY map - the caller
- * has already logged the absence in Rust, and a face is never worth failing a notice for.
+ * Rust's answer, `{"<address>": "<member id>"}`, as a map: an entry whose id is not allowed is dropped,
+ * and a body that is not a JSON object is `null` (the caller says so: this pure function has no log,
+ * and an unreadable answer is not the same as an empty map).
  */
-fun parseFaces(json: String): Map<String, String> {
+fun parseFaces(json: String): Map<String, String>? {
     val o = try {
         JSONObject(json)
     } catch (_: JSONException) {
-        return emptyMap()
+        return null
     }
     val out = linkedMapOf<String, String>()
     for (address in o.keys()) {

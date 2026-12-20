@@ -303,11 +303,13 @@ fi
 # Rust), the manifest, build script and Tauri config that decide what is linked and
 # bundled (owner, 2026-11-04; NOT `Cargo.lock`, which Dependabot bumps would turn into a
 # macOS run each), the scripts it runs, `ios.yml` (the release build it mirrors) and the
-# toolchain pin. A change to the crate's Rust sources alone is compiled for the host by
-# `test-rust` and for iOS by the release.
+# toolchain pin, and (2026-12-20, review of #5078) the crate's own Rust sources: a
+# `cfg(target_os = "ios")` block is compiled by NO host build, so a defect in one (an
+# unused import under `-D warnings`, a missing symbol) reached the release unseen.
 if has '^frontend/src-tauri/gen/apple/' || \
    has '^frontend/src-tauri/(plugins|patches)/[^/]+/ios/' || \
    has '^frontend/src-tauri/.*\.(swift|m|mm|h)$' || \
+   has '^frontend/src-tauri/src/.*\.rs$' || \
    has '^frontend/src-tauri/(Cargo\.toml|build\.rs|tauri(\.ios)?\.conf\.json)$' || \
    has '^rust-toolchain\.toml$' || \
    has '^\.github/workflows/ios\.yml$' || \

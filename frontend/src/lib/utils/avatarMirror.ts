@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isMobileTauriRuntime } from '$lib/utils/appVersion';
+import { isAndroidTauriRuntime, isMobileTauriRuntime } from '$lib/utils/appVersion';
+import { isMailSenderMember } from '$lib/mail/mailSenderMembers';
 import { toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
 
@@ -51,7 +52,8 @@ async function digestOf(bytes: Uint8Array): Promise<string> {
  * thread as an array and 130-150 ms as base64 (Mi 9T, 2026-10-13).
  *
  * Phones only (Android, and iOS - where the file is what the new-mail banner attaches,
- * `mail_notice_face`): the iOS NOTIFICATION EXTENSION reads an app-group container this does not
+ * `mail_notice_face`, and ONLY for a member the Mail screen matched to a sender:
+ * `mailSenderMembers.ts`): the iOS NOTIFICATION EXTENSION reads an app-group container this does not
  * write, so a chat banner there draws no mirrored face. Best-effort,
  * and the failure is a real answer rather than a swallowed one: it costs the notification a
  * request, which is exactly what it cost before, never the face on screen.
@@ -61,6 +63,9 @@ async function digestOf(bytes: Uint8Array): Promise<string> {
  */
 export async function mirrorAvatarToNative(userId: string, blob: Blob): Promise<void> {
   if (!userId.trim() || !isMobileTauriRuntime()) return;
+  // iOS mirrors a face ONLY for a mail sender the Mail screen matched (it serves the banner and
+  // nothing else there): a chat face is not kept on the device, unsealed, for no reader.
+  if (!isAndroidTauriRuntime() && !isMailSenderMember(userId)) return;
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let digest: string;
   try {

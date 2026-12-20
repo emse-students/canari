@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.SystemClock
 import android.util.Log
 import fr.emse.canari.mail.MailGroupSummary
+import fr.emse.canari.mail.facesEraseWanted
 import fr.emse.canari.mail.MailNotice
 import fr.emse.canari.mail.MailNoticeError
 import fr.emse.canari.mail.MailWatchCommand
@@ -294,7 +295,7 @@ object NativeMailWatcher {
         // The senders-who-are-members map goes with the cursor, and with EVERY account's when the
         // forget does not know the leaving one: a sealed list of someone's correspondents outlives
         // neither their sign-out nor their account.
-        if ((alsoCursor && userId != null) || userId == null) MailWatchVault.eraseFaces(app, userId)
+        if (facesEraseWanted(alsoCursor, userId)) MailWatchVault.eraseFaces(app, userId)
         if (watch != null && stopWatch == null) {
             Log.i(TAG, "forget: the native run watches another account - left running")
             return

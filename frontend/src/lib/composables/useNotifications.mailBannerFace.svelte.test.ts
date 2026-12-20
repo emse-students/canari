@@ -15,15 +15,23 @@ vi.mock('@tauri-apps/plugin-notification', () => ({
   isPermissionGranted: vi.fn(async () => true),
   requestPermission: vi.fn(async () => 'granted'),
   sendNotification: vi.fn(async (options: Record<string, unknown>) => {
-    if (runtime.refuseAttachments && options.attachments) throw new Error('attachment unreadable');
+    // The real plugin returns void and never rejects: the refusal is in the invoke it does not await.
     sent.push(options);
   }),
   removeActive: vi.fn(async () => {}),
   onAction: vi.fn(async () => ({ unregister: () => {} })),
 }));
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn(async (cmd: string) => {
+  invoke: vi.fn(async (cmd: string, args?: { options?: Record<string, unknown> }) => {
     if (cmd === 'mail_notice_face') return face.url;
+    if (cmd === 'plugin:notification|notify') {
+      // The call shape of the plugin's own `sendNotification`: { options: notification }.
+      if (runtime.refuseAttachments && args?.options?.attachments) {
+        throw new Error('attachment unreadable');
+      }
+      sent.push(args!.options!);
+      return undefined;
+    }
     throw new Error(`unexpected ${cmd}`);
   }),
 }));
@@ -75,7 +83,7 @@ describe('a new-mail banner on an iPhone', () => {
     for (const banner of sent) expect(banner.attachments).toBeUndefined();
   });
 
-  it('is never lost to a face the system refuses: posted plain, and said as an error', async () => {
+  it('is never lost to a face the system refuses (the native notify rejects): posted plain, and said as an error', async () => {
     runtime.refuseAttachments = true;
     const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
     expect(await raise('m1')).toBe(true);

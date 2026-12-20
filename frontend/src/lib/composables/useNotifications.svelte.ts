@@ -32,6 +32,7 @@ import {
 import { reactionCollapseKey, reactionNotificationKey } from '$lib/utils/chat/reactionNotification';
 import { stableNotifId } from '$lib/utils/stableNotifId';
 import { isTauriRuntime } from '$lib/utils/openExternal';
+import { invoke } from '@tauri-apps/api/core';
 import { bannerFaceAttachments } from '$lib/mail/mailBannerFace';
 import { appendLog } from '$lib/utils/sessionLog';
 import { Log } from '$lib/utils/Log';
@@ -1083,12 +1084,18 @@ export function useNotifications() {
         ...(isIosTauriRuntime() ? { sound: 'canari_gazouillis_mail.wav' } : {}),
       };
       const attachments = await bannerFaceAttachments(notice.faceMember);
+      if (!attachments) {
+        await sendNotification(banner);
+        return true;
+      }
       try {
-        await sendNotification(attachments ? { ...banner, attachments } : banner);
+        // The plugin's JS `sendNotification` RETURNS void whether or not the native side refuses
+        // (the refusal is a rejection of the underlying invoke it never awaits), so a plain retry
+        // behind it is dead code. The same command, awaited here, is what can be refused: a face
+        // the system cannot read as an image throws in `makeAttachments` and takes the whole request.
+        await invoke('plugin:notification|notify', { options: { ...banner, attachments } });
       } catch (err) {
-        if (!attachments) throw err;
-        // A face the system refused (a file it cannot read as an image) must never cost the mail
-        // its banner: said at warn - it is a defect of the copy, not an expected path - and posted plain.
+        // A defect of the copy, not an expected path: said at warn, and the mail posts plain.
         Log.w(
           'NOTIF',
           `ERROR: a mail banner with a face was refused (${String(err)}) - posted without it`

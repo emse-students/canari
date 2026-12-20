@@ -940,6 +940,10 @@ pub(crate) fn store_avatar_mirror(
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         decode_avatar_b64(&data_b64)
             .and_then(|data| write_avatar_mirror(&data_dir, &user_id, &data))
+            .inspect(|()| {
+                #[cfg(target_os = "ios")]
+                prune_old_avatar_mirrors(&data_dir, std::time::SystemTime::now());
+            })
             .inspect_err(|e| {
                 log::warn!(
                     "[AVATAR_MIRROR] {} not mirrored: {e}",
@@ -952,6 +956,34 @@ pub(crate) fn store_avatar_mirror(
         let _ = (app, data_b64);
         log::warn!("[AVATAR_MIRROR] refused off a phone for {user_id}: no reader here");
         Err("phones only".into())
+    }
+}
+
+/// iOS: the mirrored faces are mail senders' only and are bounded like the map: an
+/// `avatar_*` file untouched for 30 days goes (Android's mirror is the push notification's and
+/// stays as it is). Best effort, said when a file cannot go.
+#[cfg(any(target_os = "ios", test))]
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub(crate) fn prune_old_avatar_mirrors(data_dir: &std::path::Path, now: std::time::SystemTime) {
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 3600);
+    let Ok(entries) = std::fs::read_dir(data_dir.join("files")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("avatar_") {
+            continue;
+        }
+        let age = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok());
+        if age.is_some_and(|a| a > MAX_AGE) {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => log::debug!("[AVATAR_MIRROR] an expired mirrored face removed"),
+                Err(e) => log::warn!("[AVATAR_MIRROR] an expired face was not removed: {e}"),
+            }
+        }
     }
 }
 
@@ -1063,7 +1095,10 @@ pub(crate) fn mail_notice_face(
 
 #[cfg(test)]
 mod avatar_mirror_tests {
-    use super::{avatar_cache_stem, decode_avatar_b64, notice_face_copy, write_avatar_mirror};
+    use super::{
+        avatar_cache_stem, decode_avatar_b64, notice_face_copy, prune_old_avatar_mirrors,
+        write_avatar_mirror,
+    };
 
     #[test]
     fn decodes_the_base64_the_webview_sends_and_refuses_anything_else() {
@@ -1171,6 +1206,25 @@ mod avatar_mirror_tests {
         assert!(write_avatar_mirror(&dir, "u1", b"<html>").is_err());
         assert!(write_avatar_mirror(&dir, " ", JPEG).is_err());
         assert!(!dir.join("files/avatar_u1.jpg").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_old_mirrored_face_is_pruned_and_a_fresh_one_stays() {
+        let dir = std::env::temp_dir().join(format!("canari-prune-faces-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("files")).unwrap();
+        let old = dir.join("files").join("avatar_old.jpg");
+        std::fs::write(&old, b"x").unwrap();
+        let other = dir.join("files").join("keep.txt");
+        std::fs::write(&other, b"x").unwrap();
+        let soon = std::time::SystemTime::now();
+        prune_old_avatar_mirrors(&dir, soon);
+        assert!(old.exists(), "a fresh face stays");
+        let later = soon + std::time::Duration::from_secs(31 * 24 * 3600);
+        prune_old_avatar_mirrors(&dir, later);
+        assert!(!old.exists(), "a face older than 30 days goes");
+        assert!(other.exists(), "only avatar files are touched");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

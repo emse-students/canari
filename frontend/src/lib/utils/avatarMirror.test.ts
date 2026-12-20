@@ -11,8 +11,13 @@ const invoke = vi.fn();
 let android = true;
 let ios = false;
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
-vi.mock('$lib/utils/appVersion', () => ({ isMobileTauriRuntime: () => android || ios }));
+vi.mock('$lib/utils/appVersion', () => ({
+  isMobileTauriRuntime: () => android || ios,
+  isAndroidTauriRuntime: () => android,
+}));
 
+const { noteMailSenderMembers, clearMailSenderMembers } =
+  await import('$lib/mail/mailSenderMembers');
 const { mirrorAvatarToNative, forgetMirroredAvatars } = await import('./avatarMirror');
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -30,6 +35,7 @@ beforeEach(() => {
   invoke.mockReset();
   android = true;
   ios = false;
+  clearMailSenderMembers();
   forgetMirroredAvatars();
 });
 
@@ -92,9 +98,18 @@ describe('mirrorAvatarToNative', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it('on iOS mirrors a face ONLY for a member the Mail screen matched to a sender', async () => {
+    android = false;
+    ios = true;
+    invoke.mockResolvedValue(undefined);
+    await mirrorAvatarToNative('user-1', JPEG());
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it('mirrors on iOS too: the new-mail banner attaches the file', async () => {
     android = false;
     ios = true;
+    noteMailSenderMembers(['user-1']);
     invoke.mockResolvedValue(undefined);
     await mirrorAvatarToNative('user-1', JPEG());
     expect(invoke).toHaveBeenCalledWith('store_avatar_mirror', {

@@ -9,6 +9,7 @@ import { registerPerReaderCache } from '$lib/utils/sharedCache';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
 import { forgetMailFacesMirror, mirrorMailFaces } from './mailFacesMirror';
+import { noteMailSenderMembers } from './mailSenderMembers';
 
 /**
  * WHICH SCHOOL-MAIL SENDERS ARE CANARI MEMBERS, so the Mail tab draws their Canari face
@@ -184,6 +185,9 @@ export async function askCanariSenders(addresses: readonly string[]): Promise<vo
 
 async function askOnce(chunk: string[]): Promise<void> {
   const sentIn = generation;
+  // The reader the question is asked FOR, held now: the answer is written down for that reader or
+  // for none (a sign-out between the ask and the answer must not file it under the next account).
+  const reader = currentUserId();
   for (const a of chunk) asking.add(a);
   try {
     const res = await apiFetch(`${coreUrl()}/api/users/mail-senders`, {
@@ -216,9 +220,16 @@ async function askOnce(chunk: string[]): Promise<void> {
       for (const a of chunk) answers.set(a, false);
       return;
     }
+    if (sentIn !== generation) {
+      // The generation moved while the body was read (a block changed or the reader left): the
+      // check above ran before this await, so it is repeated here, before anything is applied.
+      Log.d('MAIL-FACE', `${chunk.length} answer(s) dropped - a forget came while reading them`);
+      return;
+    }
     const senders = body.senders ?? {};
     let matched = 0;
     const members: Record<string, string> = {};
+    const removed: string[] = [];
     for (const a of chunk) {
       // An own property only: an address the server did not name is no member, whatever a
       // prototype would answer for it.
@@ -227,12 +238,18 @@ async function askOnce(chunk: string[]): Promise<void> {
       if (member) {
         matched++;
         members[a] = member;
+      } else {
+        // "No member" (not "cannot tell", which is the `unknown` branch above): a member who
+        // blocked the reader elsewhere stops drawing a face in the native notice as well.
+        removed.push(a);
       }
       answers.set(a, member);
     }
     // The members this lookup found are written down for the native new-mail notice (Android),
-    // from this answer alone: no second lookup (`mailFacesMirror.ts`).
-    void mirrorMailFaces(currentUserId(), members);
+    // from this answer alone: no second lookup (`mailFacesMirror.ts`). A "no member" answer REMOVES
+    // the address from it.
+    noteMailSenderMembers(Object.values(members));
+    void mirrorMailFaces(reader, members, removed);
     Log.d(
       'MAIL-FACE',
       `${chunk.length} sender(s) looked up, ${matched} member(s), ${chunk.length - matched} not`

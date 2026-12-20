@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
+import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
+import { forgetMirroredAvatars } from '$lib/utils/avatarMirror';
+import { clearMailSenderMembers } from './mailSenderMembers';
 import { Log } from '$lib/utils/Log';
 
 /**
@@ -19,7 +21,9 @@ import { Log } from '$lib/utils/Log';
  *   blocks the reader and one the reader blocks - the screen's own decision. A block changed HERE
  *   erases the map at once ({@link forgetMailFacesMirror}); the screen asks again and restates what
  *   it may still show.
- * - ANDROID ONLY: iOS and the desktop post from the page, which reads its answers in memory.
+ * - THE MAP IS ANDROID'S: iOS and the desktop post from the page, which reads its answers in memory.
+ *   On iOS only the erasure runs here: the faces mirrored for the banner (mail senders' only,
+ *   `mailSenderMembers.ts`) and the banner copies go with the same events.
  * - BEST EFFORT, BUT SAID: a refused write costs the notice an icon, never a mail; it is logged.
  */
 
@@ -36,21 +40,31 @@ function enqueue(job: () => Promise<void>): Promise<void> {
 }
 
 /**
- * Hands the native side the members the lookup just matched: `faces` maps a normalised address to
- * the member id. A no-op off Android, for no signed-in reader, or with nothing to say. Never throws.
+ * Hands the native side what the lookup just answered: `faces` maps a normalised address to the
+ * member id, `removed` lists the addresses it answered "no member" for (a member who blocked the
+ * reader on another device, or left: their face must stop being drawn). "Cannot tell" is in neither
+ * list: it changes nothing. A no-op off Android, for no signed-in reader, or with nothing to say.
+ * Never throws.
  */
 export function mirrorMailFaces(
   userId: string | null,
-  faces: Record<string, string>
+  faces: Record<string, string>,
+  removed: readonly string[] = []
 ): Promise<void> {
   const count = Object.keys(faces).length;
-  if (!userId || count === 0 || !isAndroidTauriRuntime()) return Promise.resolve();
-  Log.d('MAIL-FACE', `${count} member(s) handed to the native notice`);
+  if (!userId || (count === 0 && removed.length === 0) || !isAndroidTauriRuntime()) {
+    return Promise.resolve();
+  }
+  Log.d(
+    'MAIL-FACE',
+    `${count} member(s) and ${removed.length} removal(s) handed to the native notice`
+  );
   return enqueue(async () => {
     try {
       const out = await invoke<{ outcome: string; held?: number }>('mail_faces_remember', {
         userId,
         faces,
+        removed,
       });
       if (out.outcome === 'noKey') {
         Log.w(
@@ -66,10 +80,16 @@ export function mirrorMailFaces(
 
 /**
  * Erases `userId`'s native map: a block changed here, or the account leaves (a chosen sign-out, the
- * account's deletion). Resolves after every write sent before it. A no-op off Android. Never throws.
+ * account's deletion). Resolves after every write sent before it. A no-op off a phone. Never throws.
  */
 export function forgetMailFacesMirror(userId: string | null): Promise<void> {
-  if (!userId || !isAndroidTauriRuntime()) return Promise.resolve();
+  const ios = isIosTauriRuntime();
+  if (!userId || !(isAndroidTauriRuntime() || ios)) return Promise.resolve();
+  if (ios) {
+    // The faces mirrored for the banner are forgotten with the file erasure: written again on demand.
+    clearMailSenderMembers();
+    forgetMirroredAvatars();
+  }
   return enqueue(async () => {
     try {
       const removed = await invoke<boolean>('mail_faces_forget', { userId });
