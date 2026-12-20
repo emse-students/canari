@@ -45,7 +45,7 @@
   );
   // Why the typed extension cannot go, shown only once something is typed.
   const extendProblem = $derived(
-    extended === '' ? null : extensionProblem(extended, view?.years ?? null)
+    extended === '' || extended == null ? null : extensionProblem(extended, view?.years ?? null)
   );
   const canClose = $derived(view?.state === 'received' || view?.state === 'taken');
 

@@ -10,7 +10,7 @@
   import { adminScopeLabels, ensureMayOpenAdmin } from '$lib/admin/access';
   import { adminQueueCounts, loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
   import { isCanaquizAvailable } from '$lib/canaquiz/api';
-  import { listMySchemes } from '$lib/vss/referent/api';
+  import { hasReferentSeat } from '$lib/vss/referent/api';
   import { timetableTabVisible, watchTimetableTab } from '$lib/timetable/timetableStore.svelte';
   import { fetchBureauLiveChatReports } from '$lib/moderation/api';
   import { dashboardHubGroups } from '$lib/navigation/dashboardSections';
@@ -47,13 +47,9 @@
       // The bureau's reported live chat lines still visible: the server answers [] to a reader who
       // speaks for no association, so only a holder with a line waiting gets the entry.
       fetchBureauLiveChatReports().then((list) => (bureauLiveChatPending = list.length)),
-      // A referent seat: the schemes this account serves, a scheme its root has not opened yet
-      // included. A failure hides the row and is logged here, so it is never a wrong row.
-      listMySchemes()
-        .then((list) => (referentSeat = list.length > 0))
-        .catch((e) => {
-          Log.d('dashboard', 'referent seat probe failed, the referents row stays hidden', e);
-        }),
+      // A referent seat (memoized for the session: the server replays chains to answer). A failure
+      // goes through the handler below like its siblings and keeps the row hidden.
+      hasReferentSeat().then((v) => (referentSeat = v)),
       // The SAME predicate `/admin` admits on, so no console is offered that would refuse its reader.
       ensureMayOpenAdmin().then((v) => {
         mayOpenAdmin = v;

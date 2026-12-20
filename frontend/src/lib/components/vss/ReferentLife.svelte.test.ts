@@ -103,6 +103,9 @@ describe('extending the retention of a closed dossier', () => {
     expect(target.querySelector('[data-testid="vss-ref-extend-problem"]')?.textContent).toContain(
       m.vss_ref_life_extend_min({ years: 5 })
     );
+    type('');
+    expect(target.querySelector('[data-testid="vss-ref-extend-problem"]')).toBeNull();
+    expect(submit.disabled).toBe(true);
     type('7');
     expect(submit.disabled).toBe(false);
     expect(target.querySelector('[data-testid="vss-ref-extend-problem"]')).toBeNull();

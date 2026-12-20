@@ -67,9 +67,9 @@ vi.mock('$lib/canaquiz/api', () => ({
   },
 }));
 vi.mock('$lib/vss/referent/api', () => ({
-  listMySchemes: async () => {
+  hasReferentSeat: async () => {
     if (state.schemes === null) throw new Error('500');
-    return state.schemes;
+    return state.schemes.length > 0;
   },
 }));
 vi.mock('$lib/admin/access', async (importOriginal) => ({
@@ -163,12 +163,17 @@ describe('dashboard hub', () => {
     expect(rows().find(([k]) => k === 'referents')?.[1]).toBe('/vss/referents');
   });
 
-  it('hides the referents row without a seat, and when the probe fails (logged, never a wrong row)', async () => {
+  it('hides the referents row without a seat, and when the probe fails (warned like its siblings)', async () => {
     await render();
     expect(keys()).not.toContain('referents');
     document.body.innerHTML = '';
     state.schemes = null;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await render();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('referent seat probe failed'),
+      expect.anything()
+    );
     expect(keys()).not.toContain('referents');
     expect(keys()).toContain('games');
   });

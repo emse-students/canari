@@ -8,6 +8,7 @@ import { apiFetch, type ApiFetchOptions } from '$lib/utils/apiFetch';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
+import { currentUserId } from '$lib/stores/user';
 
 /** A scheme this account serves, or one waiting for its root to sign the first entry. */
 export interface MyScheme {
@@ -51,15 +52,51 @@ async function json<T>(path: string, init?: ApiFetchOptions): Promise<T> {
 
 const post = (body: unknown): ApiFetchOptions => ({ method: 'POST', body: JSON.stringify(body) });
 
-/** The schemes this account serves. */
-export function listMySchemes(): Promise<MyScheme[]> {
+/**
+ * Whether the signed-in account holds a referent seat, as the Menu last learned it, for the app session.
+ * Keyed by account, so a sign-out and a different account never read the other's answer. The server
+ * replays every chain to answer `dispositifs`, so the Menu must not ask on every open.
+ */
+let seatMemo: { account: string | null; seat: boolean } | null = null;
+
+function rememberSeat(seat: boolean): void {
+  seatMemo = { account: currentUserId(), seat };
+}
+
+/** Forgets the memo: called wherever a seat can change. */
+function forgetSeat(): void {
+  seatMemo = null;
+}
+
+/** The schemes this account serves, asked FRESH (the referents' pages); the seat memo is refreshed from it. */
+export async function listMySchemes(): Promise<MyScheme[]> {
   Log.d('VSS', 'listing the schemes this account serves');
-  return json('dispositifs');
+  const list = await json<MyScheme[]>('dispositifs');
+  rememberSeat(list.length > 0);
+  return list;
+}
+
+/**
+ * Whether this account serves at least one scheme, for the Menu: asked of the server once per account
+ * and session, then remembered until a call that changes a seat ({@link forgetSeat}) or a fresh list of the
+ * referents' pages updates it.
+ */
+export async function hasReferentSeat(): Promise<boolean> {
+  const account = currentUserId();
+  if (seatMemo && seatMemo.account === account) {
+    Log.d('VSS', 'seat check: answered from the session memo');
+    return seatMemo.seat;
+  }
+  Log.d('VSS', 'seat check: asking the server');
+  const list = await json<MyScheme[]>('dispositifs');
+  rememberSeat(list.length > 0);
+  return list.length > 0;
 }
 
 /** An administrator creates a scheme; its root then signs the first entry from their phone. */
 export function createScheme(scheme: NewScheme): Promise<{ id: string }> {
   Log.d('VSS', 'creating a scheme');
+  forgetSeat();
   return json('dispositifs', post(scheme));
 }
 
@@ -70,6 +107,7 @@ export function appendTeamEntry(
   document?: string
 ): Promise<{ length: number }> {
   Log.d('VSS', 'appending to a referent chain');
+  forgetSeat();
   return json(`dispositifs/${encodeURIComponent(id)}/chain`, post({ entry, document }));
 }
 
@@ -201,6 +239,7 @@ export function restoreNoteEntries(
 
 /** Hands back to a restored server the chain entries it lost, in order. */
 export function restoreTeamEntries(id: string, entries: string[]): Promise<{ length: number }> {
+  forgetSeat();
   Log.d('VSS', 'handing back lost chain entries');
   return json(`dispositifs/${encodeURIComponent(id)}/chain/restore`, post({ entries }));
 }
