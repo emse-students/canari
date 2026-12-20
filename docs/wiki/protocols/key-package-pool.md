@@ -104,7 +104,7 @@ when a package stopped being published - or the claim instant, which
 let a later rule separate "abandoned" from "claimed, Welcome in flight". It would only ever help
 bundles minted after it exists, which is why it was passed over in favour of a one-off prune; the
 one-off prune is now refuted, so this is the remaining path. **Nobody has costed it, and it is not
-started.**
+started.** *Since refuted for the 84-day horizon: [refuted 2026-12-20](#shrinking-the-pile-by-what-the-server-no-longer-lists-is-refuted-a-claim-ledger-adds-nothing-and-a-device-join-at-the-limit-mints-nothing-2026-12-20) - a claim ledger reclaims nothing past the expiry.*
 
 **AND THE DIRECT PRUNE HAS NO SURFACE EITHER, WHICH IS WHAT 2026-09-11 FOUND WHEN IT WENT TO RUN
 IT.** The user's 2026-09-10 decision to prune the test fixture by hand was recorded as though the
@@ -275,7 +275,7 @@ Three candidate rules, and what each actually costs:
 
 | Rule | Safe? | Reclaims the 2 338? |
 | --- | --- | --- |
-| `not_after < now` (shipped) | yes | no - 84 days never arrives |
+| `not_after < now` (shipped) | **by measurement, not by construction**: the observed Welcome window is 46 days at worst, so 84 days has margin, but a bundle claimed on day 80 can have its Welcome queued until day 170 | no - 84 days never arrives |
 | Drop what the server's DELETE says it removed | **yes, by construction** - a returned row was never claimed, so no Welcome can exist for it | no, only the 50 currently published |
 | Keep published + last-resort + the K most recently minted | only if K mints cannot happen inside a Welcome's delivery window | yes, ~4.9 MB at K=200 |
 
@@ -998,3 +998,48 @@ it is past half its life. Only a copy that may commit mints (`refusesCommitsHere
 
 Tests: `devices.controller.key-packages-low.spec.ts`, `keyPackageTopUp.test.ts`,
 `keyPackagesLowFrame.test.ts` (both dispatchers), `mls-core/tests/last_resort_rotation.rs`.
+
+## SHRINKING THE PILE BY "WHAT THE SERVER NO LONGER LISTS" IS REFUTED, A CLAIM LEDGER ADDS NOTHING, AND A DEVICE JOIN AT THE LIMIT MINTS NOTHING (2026-12-20)
+
+**The entry that asked for it** (owner web log `1.8.3`: 467 bundles, 1.1 MB, rewritten by every
+checkpoint) said: ask the server which of the device's published refs are still in the pool and
+drop the private halves of the rest. That is the rule this page already refuted, and the numbers
+close the other door too:
+
+- **Absent from the pool is what a claimed bundle looks like, and nothing separates "claimed, the
+  Welcome is in flight" from "claimed, no Welcome will ever come".** The Welcome delivery window
+  above reaches 45 days 20 h in flight (a join completed after 35 days 16 h). Dropping the private
+  half of a bundle a Welcome is still addressed to strands the invitee in that group.
+- **A server-side claim ledger would not help.** A queued Welcome lives `RETENTION_WINDOW_MS`
+  (90 days, `retention.constants.ts`); a bundle can be claimed at any point of its 84-day life. A
+  bundle is therefore provably dead only 90 days after its CLAIM, which is always later than the 84
+  days after its MINT that the client already prunes on. Every claim made before such a column
+  existed would also read as unclaimed, that is dead. It costs a migration and reclaims nothing
+  past the expiry.
+- **What stays true:** the prune's signal is expiry (`not_after`), plus the two provable sets: what
+  the server's `DELETE ... RETURNING` named, and a pool whose publication request was never made.
+  Only those two are safe by construction. **The 84-day expiry is safe by MEASUREMENT, not by
+  construction:** the worst observed Welcome window is 46 days, but a bundle claimed on day 80 can
+  have its Welcome queued until day 170 (90-day retention). That gap is recorded as a finding in
+  [open-questions](../open-questions.md#finding---the-84-day-key-package-expiry-is-safe-by-measurement-not-by-construction), not as work.
+
+**The next step is a measurement, not a prune.** The 467 figure is from a build that predates the
+pool forget (2026-12-01) and the held last-resort reuse. Take the device state census on current
+builds from the load-time log on the bench phones (`key package census - N proven (X one-time, Y
+last-resort); ... mint instant(s), largest batch Z`): one-time against last-resort, grouped by mint
+instant. If the pile still grows, the fix is on the mint and publish side (a mint that is never
+published, a round that re-mints a full pool), not on the prune. The two ways to shrink the cost
+of an unavoidable pile are parked as a decision: [open-questions](../open-questions.md#decision-owed---should-the-keypackage-pile-leave-the-blob-every-checkpoint-rewrites).
+
+**A device refused for the account's limit mints nothing at a join.** `DeviceLimitReachedError` is
+terminal, yet each `[READD]` external join found no published package and started a round that
+minted, persisted, was refused and forgot (the 2026-12-01 forget fixed the memory, not the round).
+`BaseMlsService.noteKeyPackageRoundSettled` now keeps the refusal until a round succeeds, and
+`awaitOwnKeyPackagePublished` answers `round_failed` without starting one, warned once per refusal
+(`reportOwnKeyPackageUnverified`), debug after. What lifts it: a successful round (the boot round
+still tries once per connection), and a successful `deleteDevice` of THIS instance, which starts
+one fresh round. A deletion made from ANOTHER device lifts it only at the next connection: no
+frame tells this device (`device_revoked` goes to the deleted device alone). Test:
+`BaseMlsService.joinAfterRegistration.test.ts` (a second join after the refusal mints nothing; a
+successful round lifts it).
+
