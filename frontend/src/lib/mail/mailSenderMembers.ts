@@ -19,14 +19,14 @@ import { Log } from '$lib/utils/Log';
  *   block or the switch off never lands after it.
  */
 /**
- * The switch's reader, REGISTERED by `mailFacesMirror.ts` rather than imported here: this module is
+ * The switch's reader, REGISTERED by `mailSenderFaces.svelte.ts` rather than imported here: this module is
  * reached from `avatarMirror.ts`, which the chat worker's module graph reaches
  * (`workerMlsService.test.ts` pins that graph), and the switch is a rune module a worker must not
  * load. Until it is registered (no Mail screen ran) the gate is shut: nothing is kept.
  */
 let switchReader: (userId: string) => boolean = () => false;
 
-/** Registers how the new-mail notification switch of an account is read (`mailFacesMirror.ts`). */
+/** Registers how the new-mail notification switch of an account is read (`mailSenderFaces.svelte.ts`). */
 export function registerMirrorGate(reader: (userId: string) => boolean): void {
   switchReader = reader;
 }

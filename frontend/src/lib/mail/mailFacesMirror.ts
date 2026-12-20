@@ -1,16 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
 import { forgetMirroredAvatar, forgetMirroredAvatars } from '$lib/utils/avatarMirror';
-import {
-  bumpMailMirrorGeneration,
-  mirrorFacesWanted,
-  registerMirrorGate,
-} from './mailSenderMembers';
-import { mailNotificationsWanted } from './mailWatchSwitch.svelte';
+import { bumpMailMirrorGeneration, mirrorFacesWanted } from './mailSenderMembers';
 import { Log } from '$lib/utils/Log';
-
-// The gate every face write asks (`mailSenderMembers.ts` explains why it is registered, not imported).
-registerMirrorGate((userId) => mailNotificationsWanted(userId));
 
 /**
  * THE PAGE'S SIDE OF THE NATIVE NEW-MAIL NOTICE'S FACE (D13,

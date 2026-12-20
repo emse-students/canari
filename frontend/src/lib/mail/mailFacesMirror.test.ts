@@ -13,7 +13,6 @@ vi.mock('$lib/utils/avatarMirror', () => ({
   },
 }));
 vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'u1' }));
-vi.mock('./mailWatchSwitch.svelte', () => ({ mailNotificationsWanted: () => gate.on }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 vi.mock('$lib/utils/appVersion', () => ({
   isAndroidTauriRuntime: () => runtime.android,
@@ -22,7 +21,9 @@ vi.mock('$lib/utils/appVersion', () => ({
 
 import { Log } from '$lib/utils/Log';
 import { forgetMailFaceOf, forgetMailFacesMirror, mirrorMailFaces } from './mailFacesMirror';
-import { mailMirrorGeneration } from './mailSenderMembers';
+import { mailMirrorGeneration, registerMirrorGate } from './mailSenderMembers';
+
+registerMirrorGate(() => gate.on);
 
 beforeEach(() => {
   invoke.mockReset();

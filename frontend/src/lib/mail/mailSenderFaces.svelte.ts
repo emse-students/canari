@@ -13,7 +13,9 @@ import {
   clearMailSenderMembers,
   forgetMailSenderMember,
   noteMailSenderMembers,
+  registerMirrorGate,
 } from './mailSenderMembers';
+import { mailNotificationsWanted } from './mailWatchSwitch.svelte';
 
 /**
  * WHICH SCHOOL-MAIL SENDERS ARE CANARI MEMBERS, so the Mail tab draws their Canari face
@@ -101,6 +103,10 @@ let generation = $state(0);
 let retryEpoch = $state(0);
 /** Whether a lookup was deferred offline since the last reconnect. */
 let deferredOffline = false;
+
+// The gate every mail face write asks (`mailSenderMembers.ts` says why it is registered here, from the
+// Mail screen's module, and not imported by the modules a chat worker reaches).
+registerMirrorGate((userId) => mailNotificationsWanted(userId));
 
 registerPerReaderCache(() => {
   readerRefused = null;
