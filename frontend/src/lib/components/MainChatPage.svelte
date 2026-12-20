@@ -39,12 +39,18 @@
   } from '$lib/utils/windowAttention.svelte';
   import { Log } from '$lib/utils/Log';
   import {
+    readBlockedByMissingServerTime,
     readMarkTarget,
     watermarkFor,
     withOwnReadAdvanced,
     withUndatedRowsRead,
   } from '$lib/utils/chat/readState';
-  import { serverTimeSeen } from '$lib/utils/chat/serverClock';
+  import {
+    holdReadForServerTime,
+    onFirstServerTime,
+    releaseReadHeldForServerTime,
+    serverTimeSeen,
+  } from '$lib/utils/chat/serverClock';
   import { createReadMarkDebounce } from '$lib/utils/chat/readMarkDebounce';
   import { createOpenedConversationDismissal } from '$lib/utils/chat/openedConversationDismissal';
   import { handOverConversationEvent } from '$lib/utils/nativeNotification';
@@ -887,7 +893,18 @@
     );
   }
 
+  /**
+   * Bumped by the first server time of the account: the receipt effect reads it, so a reading held
+   * for want of a clock (`holdReadForServerTime`) runs again and marks once one is known.
+   */
+  let serverTimeWake = $state(0);
+  /** The conversation whose reading this effect holds for a server time, so leaving releases it. */
+  let heldReadId: string | null = null;
+  /** Cancels the wake-up registered for the held reading. */
+  let cancelServerTimeWake: (() => void) | null = null;
+
   $effect(() => {
+    void serverTimeWake;
     // LEAVING INSIDE THE WINDOW DELIVERS THE MARK, AND IT IS DETECTED HERE, FIRST, BEFORE ANY RETURN.
     // The left conversation's own callback runs: a DM's hands its mark to the outbox, a salon's
     // delivers the owed queue AND the banner signal for the account's other devices. This was the
@@ -896,6 +913,14 @@
     // `readMarkDebounce.leave.svelte.test.ts` pins that this call stays the effect's first statement.
     const selectedNow = convs.selectedContact;
     untrack(() => readMarks.follow(selectedNow));
+    if (heldReadId && heldReadId !== selectedNow) {
+      // The reader left a conversation whose mark was still waiting for a clock.
+      const left = heldReadId;
+      heldReadId = null;
+      cancelServerTimeWake?.();
+      cancelServerTimeWake = null;
+      untrack(() => releaseReadHeldForServerTime(session.userId, left));
+    }
     if (!convs.selectedContact || !session.isLoggedIn) {
       openedDismissal.reset();
       return;
@@ -954,6 +979,32 @@
       isSelectedChannel,
       serverTimeSeen(session.userId)
     );
+    // A READING BEFORE ANY SERVER TIME IS HELD, NOT DROPPED: the mark cannot move without a clock, so
+    // the reading waits for the first one (`onFirstServerTime` runs this effect again) and the boot
+    // restore leaves the badge down meanwhile (`readHeldForServerTime`).
+    if (
+      verdict !== 'idle' &&
+      readBlockedByMissingServerTime(
+        convo.messages,
+        held,
+        isSelectedChannel,
+        serverTimeSeen(session.userId)
+      )
+    ) {
+      untrack(() => {
+        holdReadForServerTime(session.userId, currentSelection);
+        heldReadId = currentSelection;
+        if (!cancelServerTimeWake) {
+          cancelServerTimeWake = onFirstServerTime(session.userId, () => {
+            cancelServerTimeWake = null;
+            serverTimeWake += 1;
+          });
+        }
+      });
+    } else if (heldReadId === currentSelection) {
+      heldReadId = null;
+      untrack(() => releaseReadHeldForServerTime(session.userId, currentSelection));
+    }
     // THIS DEVICE'S READER OPENED THE CONVERSATION: the notifications the WebView raised for it while
     // the app was open elsewhere go with it, a reaction's included (`openedConversationDismissal.ts`).
     // BEFORE the `target` return - a reaction moves no mark, so a conversation with nothing new to mark

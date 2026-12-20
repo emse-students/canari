@@ -36,6 +36,11 @@ vi.mock('./history', async (importOriginal) => ({
 import { loadExistingConversations } from './conversations';
 import { mergeFcmMessagesIntoConversations } from './fcmMemoryMerge';
 import { withUndatedRowsRead } from './readState';
+import {
+  holdReadForServerTime,
+  releaseReadHeldForServerTime,
+  resetServerClockForTests,
+} from './serverClock';
 
 const ME = 'u1';
 
@@ -524,5 +529,39 @@ describe('the census badged list, and a stranded undated row', () => {
     const store = stranded({ localReadSeed: 2_000 });
     store.messages.push(row('m2', 'bob', 3_000));
     expect(await coldStart(store)).toBe(1);
+  });
+});
+
+describe('a conversation read before any server time is known', () => {
+  beforeEach(() => {
+    resetServerClockForTests();
+    replay.mockClear();
+    connectivity.reset();
+  });
+  afterEach(() => resetServerClockForTests());
+
+  it('is not re-badged by a restore while its mark is held for a clock', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    const store = durableStore();
+    store.messages.push(row('m1', 'bob', 1_000));
+    holdReadForServerTime(ME, 'g-1');
+
+    expect(await coldStart(store)).toBe(0);
+
+    // The hold is what keeps it down: released (the mark moved, or the reader left), the marks
+    // held decide again and the unread message counts.
+    releaseReadHeldForServerTime(ME, 'g-1');
+    expect(await coldStart(store)).toBe(1);
+    debug.mockRestore();
+  });
+
+  it('holds only the conversation being read: another keeps its derived badge', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+    const store = durableStore();
+    store.messages.push(row('m1', 'bob', 1_000));
+    holdReadForServerTime(ME, 'some-other-group');
+
+    expect(await coldStart(store)).toBe(1);
+    debug.mockRestore();
   });
 });

@@ -6,10 +6,15 @@ target: 1.12.1
 
 A device folds only into the lowest group id and decides nothing otherwise ([history-reconciliation](../protocols/history-reconciliation.md#a-crossed-11-pair-the-lower-id-is-never-deleted-2026-11-12)). Left, in order:
 
-1. **The cross-creator race**: both people start a DM with each other at the same instant. The 2026-12-09 server rule (`409 DIRECT_CONVERSATION_EXISTS`, [chat-delivery](../services/chat-delivery-conversations.md#one-live-11-per-creator-and-peer)) is scoped to the caller's own groups, so it does not close this. Test: two concurrent creations for one pair end on one group id. Measure before building.
-2. **One thread for the pairs that already exist (b).** Both rows and both MLS groups kept, shown as one thread keyed to the lowest id; sends go to the survivor, nothing is moved, no client deletes the other group (its end is proven by the server, never by a clock). Every reader by conversation id becomes alias-aware.
+1. **The cross-creator race**: both people start a DM with each other at the same instant. The 2026-12-09 server rule (`409 DIRECT_CONVERSATION_EXISTS`, [chat-delivery](../services/chat-delivery-conversations.md#one-live-11-per-creator-and-peer)) is scoped to the caller's own groups, so it does not close this; the window is the time between the creator's row and the peer's seat, which no server answer can hand back. **Measure first** (the production `GROUP BY` below). Test when built: two concurrent creations for one pair end on one group id.
+2. **One thread for the pairs that already exist (b).** DESIGNED 2026-12-20, NOT BUILT: [the design](../protocols/history-reconciliation.md#the-design-of-the-one-thread-2026-12-20-not-built) (a message carries its source group id; one pure alias map, lowest id wins; the 43 reader files migrated in six groups, each a slice with tests; a source-reading guard). The first slice is the pure map plus the presentation group.
 3. **Accepted until then:** two rows for one person when both peers' recency keeps the higher id; in a mixed pair, the new client keeping the lower id while an old one keeps the higher still loses both (closes when the floors pass 1.6.11).
-4. **One rig reading on dev:** a crossed pair, both peers rebooted with opposite recencies, ends with the lower group alive and no `absent-conversation` refusal.
+
+### What no code closes (owed, in this order)
+
+- **The production measure (the lead, read-only):** one `GROUP BY` over live `dm_groups` (`isGroup = false`, `kind = 'conversation'`, grouped by unordered pair) counting pairs holding two live rows (0 on 2026-12-09). It decides whether item 1 and the slice order are worth the cost.
+- **One rig reading on dev**, after the first thread slice: a crossed pair, both peers rebooted with opposite recencies, ends with the lower group alive, one thread on each side and no `absent-conversation` refusal (the design page lists the full reading).
+- **A server feed of the groups ended since the last session**, which the banner section below needs.
 
 ### P2 - One 1:1 per person: the one locked-out pair, the unseated-creator rows and the duplicates
 
@@ -28,4 +33,4 @@ A banner goes with its conversation through the page's watcher (`endedConversati
 
 **Checked 2026-12-17:** `GET mls/users/:userId/groups` returns live groups only, so no positive signal exists today; it is a new server read ([decision](../decisions/2026-12-17/one-1to1-per-person-locked-out-pair-needs-a-measure.md)).
 
-**What would lift it:** a positive server signal at the catch-up (the deleted or excluded groups since the last session, not the absence of a row in a list incomplete at boot), consumed once per catch-up. Test: a closed-app deletion followed by a boot that takes the banner down, and a Welcome re-admission that does not.
+**What would lift it (the feed named above):** a positive server signal at the catch-up (the deleted or excluded groups since the last session, not the absence of a row in a list incomplete at boot), consumed once per catch-up. Test: a closed-app deletion followed by a boot that takes the banner down, and a Welcome re-admission that does not.
