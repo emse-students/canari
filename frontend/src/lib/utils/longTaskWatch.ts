@@ -17,7 +17,7 @@ export interface LongTaskEntry {
  * responses logged in the same millisecond and a silent gap - the page was busy, and nothing said with
  * what. The line pins the stall's start and length against the log's own `[RESTORE]` / boot lines, so
  * the next log names the phase it falls in instead of a guess. A browser without the Long Tasks API
- * (Safari, WebKit WebViews) says so once and watches nothing.
+ * (Safari, WebKit WebViews) logs that at debug and watches nothing.
  *
  * @returns a function that stops the watch.
  */

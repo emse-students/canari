@@ -1,7 +1,7 @@
 import { apiFetch } from '$lib/utils/apiFetch';
-import { createBatchGate } from '$lib/utils/batchGate';
+import { createBatchGate, releaseAfter, type BatchRound } from '$lib/utils/batchGate';
 import type { Campus, CursusEntry, Post } from '$lib/profile/miconnectProfile';
-import { forgetReaderCaches, SharedCache } from '$lib/utils/sharedCache';
+import { forgetReaderCaches, registerPerReaderCache, SharedCache } from '$lib/utils/sharedCache';
 import { setCurrentUserId, setGlobalAdmin, setFeedAudience } from '$lib/stores/userState.svelte';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { refusalOrigin, type ResponseOrigin } from '$lib/utils/apiJson';
@@ -340,9 +340,11 @@ type ProfileWaiter = { resolve: (p: UserProfile) => void; reject: (e: unknown) =
  */
 const profileGate = createBatchGate<ProfileWaiter>({
   name: 'users/batch',
-  flush: (batch) => flushProfileBatch(batch),
+  flush: (batch, round) => flushProfileBatch(batch, round),
   onFlushFailure: (waiter, e) => waiter.reject(e),
 });
+// A reader change frees the gate and aborts the bodies still being read (their callers reject, uncached).
+registerPerReaderCache(() => profileGate.reset());
 
 /**
  * Issues one request per chunk of `ids` and settles every waiting caller from its answer.
@@ -352,12 +354,16 @@ const profileGate = createBatchGate<ProfileWaiter>({
  * with no `deleted` field is an older server's, where absence is the plain 404. A transport failure rejects every
  * id in the chunk with what actually went wrong, which is not an answer and is not cached.
  */
-async function flushProfileBatch(batch: Map<string, ProfileWaiter[]>): Promise<void> {
+async function flushProfileBatch(
+  batch: Map<string, ProfileWaiter[]>,
+  round: BatchRound
+): Promise<void> {
   const ids = [...batch.keys()];
   const chunks: string[][] = [];
   for (let i = 0; i < ids.length; i += PROFILE_BATCH_MAX) {
     chunks.push(ids.slice(i, i + PROFILE_BATCH_MAX));
   }
+  const headSeen = releaseAfter(round, chunks.length);
   // In parallel: a second chunk is a second request, never a second round trip waiting on the first.
   await Promise.all(
     chunks.map(async (chunk) => {
@@ -366,9 +372,16 @@ async function flushProfileBatch(batch: Map<string, ProfileWaiter[]>): Promise<v
         `[USER] profile batch: ${chunk.length} id(s), ${again} asked again after the cache expired`
       );
       try {
-        const res = await apiFetch(
-          `${coreUrl()}/api/users/batch?ids=${chunk.map(encodeURIComponent).join(',')}`
-        );
+        let res: Response;
+        try {
+          res = await apiFetch(
+            `${coreUrl()}/api/users/batch?ids=${chunk.map(encodeURIComponent).join(',')}`,
+            { signal: round.signal }
+          );
+        } finally {
+          // The head is in (or the request failed): the gate is free, the body is read outside it.
+          headSeen();
+        }
         if (!res.ok) throw new UserProfileFetchError(res.status, await refusalOrigin(res));
         const { users, deleted, malformed } = (await res.json()) as {
           users: UserProfile[];
@@ -450,7 +463,10 @@ export function fetchUserProfile(userId: string): Promise<UserProfile> {
   // failure to ASK is evicted.
   profileCache.set(userId, { promise, expiresAt: now + 30_000 });
   promise.catch((e) => {
-    if (!isAbsentUserError(e)) profileCache.delete(userId);
+    // Only the entry THIS call wrote: a later fetch may already have replaced it.
+    if (!isAbsentUserError(e) && profileCache.get(userId)?.promise === promise) {
+      profileCache.delete(userId);
+    }
   });
   return promise;
 }

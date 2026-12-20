@@ -11,19 +11,43 @@ import { Log } from '$lib/utils/Log';
  * queue while a round is out now leave together, in ONE request, the moment it lands.
  *
  * THE WINDOW IS AN EVENT, NOT A CLOCK: the first id of an idle gate leaves on the next microtask
- * (no added latency when nothing is in flight); every later id waits for the round's settlement,
- * which is exact. A waiter costs at most one extra round trip. What bounds a round is the
- * transport's own deadline (`apiFetch` rejects at its response-head deadline and `flush` settles
- * its waiters whatever happened), never a timer here; {@link BatchGate.reset} frees the gate when
- * the reader changes.
+ * (no added latency when nothing is in flight); every later id waits until the round's RESPONSE
+ * HEAD landed, which is exact. A waiter costs at most one extra round trip.
+ *
+ * THE GATE IS HELD UNTIL THE HEAD, NEVER UNTIL THE BODY. `apiFetch` bounds the head with its own
+ * deadline; a body stalled mid-transfer (a radio drop) has no bound, and holding the gate for it
+ * would block every later ask until a reload. So `flush` calls `round.release()` once the head is
+ * in (or the request failed) and reads the body afterwards: a stalled body then costs only ITS OWN
+ * waiters. They are settled by the round's `signal`, aborted by {@link BatchGate.reset} (the reader
+ * changed) - the transport's own abort, no timer here.
  *
  * `flush` MUST settle every waiter it is given and never throw; a throw is logged and its waiters
  * are handed to `onFlushFailure` so none is left hanging.
  */
+export interface BatchRound {
+  /** Frees the gate for the next round: call when the response head is in, or the request failed. Idempotent. */
+  release(): void;
+  /** Aborted when the gate is reset: pass it to the request so a stalled body read rejects. */
+  signal: AbortSignal;
+}
+
+/** Returns a function that calls `round.release()` once it has been called `count` times (one per request of the round). */
+export function releaseAfter(round: BatchRound, count: number): () => void {
+  let left = count;
+  if (left <= 0) round.release();
+  return () => {
+    left--;
+    if (left <= 0) round.release();
+  };
+}
+
 export interface BatchGate<W> {
   /** Registers `waiter` for `id` in the batch that leaves next. */
   enqueue(id: string, waiter: W): void;
-  /** Frees the gate of an abandoned round (a reader change); what is queued still leaves, no waiter is dropped. */
+  /**
+   * A reader change: frees the gate, aborts the bodies still being read (their waiters settle as
+   * failed through the flush), and lets what is queued leave - no waiter is dropped.
+   */
   reset(): void;
 }
 
@@ -31,7 +55,7 @@ export function createBatchGate<W>(opts: {
   /** Names the read in the log. */
   name: string;
   /** Sends one round: every waiter of every id it is given must be settled when it returns. */
-  flush: (batch: Map<string, W[]>) => Promise<void>;
+  flush: (batch: Map<string, W[]>, round: BatchRound) => Promise<void>;
   /** Settles a waiter whose round threw (it should reject or resolve with "unknown"). */
   onFlushFailure: (waiter: W, error: unknown) => void;
 }): BatchGate<W> {
@@ -40,6 +64,8 @@ export function createBatchGate<W>(opts: {
   let scheduled = false;
   /** Bumped by reset so a round abandoned by a reader change does not free the next reader's gate. */
   let epoch = 0;
+  /** The rounds whose body may still be being read. */
+  const bodies = new Set<AbortController>();
 
   function schedule(): void {
     if (scheduled || roundOut || pending.size === 0) return;
@@ -56,26 +82,35 @@ export function createBatchGate<W>(opts: {
     pending = new Map();
     roundOut = true;
     const mine = epoch;
+    const controller = new AbortController();
+    bodies.add(controller);
+    let release!: () => void;
+    const headLanded = new Promise<void>((r) => (release = r));
     Log.d('BatchGate', `${opts.name}: round of ${batch.size} id(s)`);
-    try {
-      await opts.flush(batch);
-    } catch (e) {
-      Log.w(
-        'BatchGate',
-        `${opts.name}: a round threw, its waiters are settled as failed: ${String(e)}`
-      );
-      for (const waiters of batch.values()) for (const w of waiters) opts.onFlushFailure(w, e);
-    } finally {
-      if (mine === epoch) {
-        roundOut = false;
-        // The ids that queued while this round was out leave now, together.
-        if (pending.size > 0) {
-          Log.d(
-            'BatchGate',
-            `${opts.name}: ${pending.size} id(s) queued during the round leave together`
-          );
-          void run();
-        }
+    void (async () => {
+      try {
+        await opts.flush(batch, { release, signal: controller.signal });
+      } catch (e) {
+        Log.w(
+          'BatchGate',
+          `${opts.name}: a round threw, its waiters are settled as failed: ${String(e)}`
+        );
+        for (const waiters of batch.values()) for (const w of waiters) opts.onFlushFailure(w, e);
+      } finally {
+        bodies.delete(controller);
+        release();
+      }
+    })();
+    await headLanded;
+    if (mine === epoch) {
+      roundOut = false;
+      // The ids that queued while this round was out leave now, together.
+      if (pending.size > 0) {
+        Log.d(
+          'BatchGate',
+          `${opts.name}: ${pending.size} id(s) queued during the round leave together`
+        );
+        void run();
       }
     }
   }
@@ -91,6 +126,8 @@ export function createBatchGate<W>(opts: {
       Log.d('BatchGate', `${opts.name}: reset, ${pending.size} queued id(s) stay`);
       epoch++;
       roundOut = false;
+      for (const c of bodies) c.abort();
+      bodies.clear();
       schedule();
     },
   };

@@ -5,12 +5,15 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const apiFetchMock = vi.fn<(url: string) => Promise<Response>>();
-vi.mock('$lib/utils/apiFetch', () => ({ apiFetch: (url: string) => apiFetchMock(url) }));
+const apiFetchMock = vi.fn<(url: string, init?: { signal?: AbortSignal }) => Promise<Response>>();
+vi.mock('$lib/utils/apiFetch', () => ({
+  apiFetch: (url: string, init?: { signal?: AbortSignal }) => apiFetchMock(url, init),
+}));
 vi.mock('$lib/utils/apiUrl', () => ({ coreUrl: () => 'https://core.test' }));
 
 const { createBatchGate } = await import('./batchGate');
-const { avatarPhotoPresence } = await import('./avatarPresence');
+const { avatarPhotoPresence, forgetAvatarPresence, knownAvatarPresence } =
+  await import('./avatarPresence');
 const { fetchUserProfile } = await import('$lib/stores/user');
 const { forgetReaderCaches } = await import('./sharedCache');
 
@@ -117,5 +120,124 @@ describe('a simulated boot: many consumers, many turns', () => {
     expect(profiles.map((p) => p.id)).toEqual(
       Array.from({ length: 13 }, (_, t) => `boot-${String(t)}`)
     );
+  });
+});
+
+/** A response whose head is in but whose body never ends, until the request's signal aborts. */
+function stalledBody(signal?: AbortSignal): Response {
+  const res = new Response('{}');
+  res.json = () =>
+    new Promise((_, reject) =>
+      signal?.addEventListener('abort', () => reject(new Error('aborted')))
+    );
+  return res;
+}
+
+describe('a body that stalls never blocks a later round', () => {
+  it('the gate frees at the head: the next round leaves while the first body is still unread', async () => {
+    const rounds: string[][] = [];
+    const gate = createBatchGate<number>({
+      name: 'test',
+      flush: async (batch, round) => {
+        rounds.push([...batch.keys()]);
+        round.release();
+        if (rounds.length === 1) await new Promise(() => {}); // the body never ends
+      },
+      onFlushFailure: () => {},
+    });
+    gate.enqueue('a', 1);
+    await turn();
+    gate.enqueue('b', 2);
+    await turn();
+    expect(rounds).toEqual([['a'], ['b']]);
+  });
+
+  it('reset aborts the stalled body, so only its own waiters fail', async () => {
+    let signal!: AbortSignal;
+    const failed: string[] = [];
+    const gate = createBatchGate<string>({
+      name: 'test',
+      flush: async (batch, round) => {
+        signal = round.signal;
+        round.release();
+        await new Promise<void>((_, reject) =>
+          round.signal.addEventListener('abort', () => reject(new Error('aborted')))
+        );
+        void batch;
+      },
+      onFlushFailure: (w) => failed.push(w),
+    });
+    gate.enqueue('a', 'wa');
+    await turn();
+    gate.reset();
+    await turn();
+    expect(signal.aborted).toBe(true);
+    expect(failed).toEqual(['wa']);
+  });
+
+  it('avatar-presence: a stalled body does not hold the next ask, and a reader change settles it', async () => {
+    apiFetchMock.mockImplementationOnce(async (_u, init) => stalledBody(init?.signal));
+    apiFetchMock.mockImplementation(
+      async () => new Response(JSON.stringify({ withPhoto: ['n1'] }))
+    );
+    const stuck = avatarPhotoPresence('s1');
+    await turn();
+    expect(await avatarPhotoPresence('n1')).toBe(true);
+    expect(apiFetchMock).toHaveBeenCalledTimes(2);
+    forgetReaderCaches();
+    expect(await stuck).toBeNull();
+  });
+
+  it('users/batch: a stalled body does not hold the next ask, and a reader change rejects it', async () => {
+    apiFetchMock.mockImplementationOnce(async (_u, init) => stalledBody(init?.signal));
+    apiFetchMock.mockImplementation(
+      async () => new Response(JSON.stringify({ users: [{ id: 'ok1' }], deleted: [] }))
+    );
+    const stuck = fetchUserProfile('stuck1');
+    const stuckSettled = stuck.then(
+      () => 'resolved',
+      () => 'rejected'
+    );
+    await turn();
+    expect(((await fetchUserProfile('ok1')) as { id: string }).id).toBe('ok1');
+    forgetReaderCaches();
+    expect(await stuckSettled).toBe('rejected');
+  });
+});
+
+describe('merged batches and changes made while a round is out', () => {
+  it('ids that queued behind a round are chunked at 100 like any batch', async () => {
+    const first = deferred();
+    apiFetchMock.mockReturnValueOnce(first.promise);
+    apiFetchMock.mockImplementation(async () => new Response(JSON.stringify({ withPhoto: [] })));
+    const answers = [avatarPhotoPresence('x0')];
+    await turn();
+    for (let i = 1; i <= 150; i++) answers.push(avatarPhotoPresence(`x${String(i)}`));
+    first.resolve(new Response(JSON.stringify({ withPhoto: [] })));
+    await Promise.all(answers);
+    // 1 for the first round, 2 chunks (100 + 50) for the merged one.
+    expect(apiFetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('a reader change while a presence round is out does not write its answer for the next reader', async () => {
+    const first = deferred();
+    apiFetchMock.mockReturnValueOnce(first.promise);
+    const answer = avatarPhotoPresence('r1');
+    await turn();
+    forgetReaderCaches();
+    first.resolve(new Response(JSON.stringify({ withPhoto: ['r1'] })));
+    expect(await answer).toBe(true);
+    expect(knownAvatarPresence('r1')).toBeUndefined();
+  });
+
+  it('forgetting a face while its round is out keeps the old answer from overwriting the change', async () => {
+    const first = deferred();
+    apiFetchMock.mockReturnValueOnce(first.promise);
+    const answer = avatarPhotoPresence('me1');
+    await turn();
+    forgetAvatarPresence('me1');
+    first.resolve(new Response(JSON.stringify({ withPhoto: [] })));
+    expect(await answer).toBe(false);
+    expect(knownAvatarPresence('me1')).toBeUndefined();
   });
 });

@@ -169,6 +169,11 @@ export class OwnBirthdayFact {
     try {
       const { birthday } = await fetchMyBirthday();
       if (this.#account !== account) return;
+      // A save in the settings (`set`) landed while the read was out: it is newer than the read.
+      if (this.#answered) {
+        Log.d('birthdays', 'own birthday: a save answered first, the read is dropped');
+        return;
+      }
       this.#hasBirthday = birthday !== null;
       this.#answered = true;
       writeOwnBirthdayCopy(account, this.#hasBirthday);
