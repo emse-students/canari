@@ -819,6 +819,8 @@ async function applyDiscussionsCleared(
     conversations.get(convoKey)?.conversationType !== 'self'
   ) {
     console.error(`${tag} REFUSED: not this account's own frame on its self thread`);
+    // Another account's frame is nothing to ask again for; our own on a row not yet typed self is.
+    if (senderNorm === userId.toLowerCase()) await markLost(userId);
     return;
   }
   const serverAt = ctx.deliveryMeta?.queuedCreatedAt;
@@ -868,10 +870,17 @@ async function applyDiscussionsCleared(
  * self thread (a member of any other group must not write the layer). The merge, the sealed copy and
  * the answer to a peer that lacked something are in `timetable/personalLayerSync.ts`.
  *
- * KNOWN LIMIT, shared with `discussions_cleared`: a frame arriving on a self row this device still
- * types `group` is refused and consumed. The next snapshot (any device, any change) restores it, since
- * a snapshot is the WHOLE layer.
+ * A frame that cannot be kept (a self row this device still types `group`, no device key, a copy it
+ * cannot examine) is consumed, so the drop is MARKED durably (`personalLayerLost.ts`) and this device
+ * announces its own snapshot at its next flush: the devices holding more answer.
  */
+/** A dropped snapshot is asked for again: the durable mark makes this device announce its own next. */
+async function markLost(userId: string): Promise<void> {
+  const { markPersonalLayerLost } = await import('$lib/timetable/personalLayerLost');
+  markPersonalLayerLost(userId);
+}
+
+/** See above. */
 async function applyCalendarPersonal(
   data: Record<string, unknown>,
   ctx: SystemEventContext
@@ -884,11 +893,16 @@ async function applyCalendarPersonal(
     conversations.get(convoKey)?.conversationType !== 'self'
   ) {
     console.error(`${tag} REFUSED: not this account's own frame on its self thread`);
+    // Another account's frame is nothing to ask again for; our own on a row not yet typed self is.
+    if (senderNorm === userId.toLowerCase()) await markLost(userId);
     return;
   }
   const key = ctx.deviceKey();
   if (!key) {
-    console.error(`${tag} NOT KEPT: no device key in hand; the next snapshot restores it`);
+    console.error(
+      `${tag} NOT KEPT: no device key in hand; this device asks again at its next announcement`
+    );
+    await markLost(userId);
     return;
   }
   const { receivePersonalSnapshot } = await import('$lib/timetable/personalLayerSync');

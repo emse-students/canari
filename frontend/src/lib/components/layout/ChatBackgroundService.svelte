@@ -258,6 +258,7 @@
   import { mergeAnnouncedMessage } from '$lib/utils/chat/salonEcho';
   import { forgetDeliveredSalonSend, sendCalendarPersonal } from '$lib/utils/chat/messaging';
   import { setPersonalCarrier } from '$lib/timetable/personalLayerSync';
+  import { selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
   import { resealOwedElsewhere } from '$lib/utils/resealOwedLock';
   import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 
@@ -670,12 +671,21 @@
   // thread (`findSelf`); a change owed may (`ensureSelf`, silent, like "Tout marquer comme lu").
   $effect(() => {
     const deviceId = globalSession.myDeviceId;
+    // Read OUTSIDE untrack: a cold start has no device key before the session unlocks, and the carrier
+    // is registered again (and the screens reload the layer) when it arrives.
+    void globalSession.deviceKeyB64;
     if (!globalSession.isLoggedIn || !globalSession.userId || !deviceId) return;
     untrack(() => {
       setPersonalCarrier({
         deviceId,
         deviceKey: () => globalSession.deviceKeyB64 || null,
-        findSelf: () => findSelfConversation(globalConvs.conversations)?.[0] ?? null,
+        // Only a thread whose MLS tree holds this account's devices alone counts as "Mes notes".
+        findSelf: async () => {
+          const key = findSelfConversation(globalConvs.conversations)?.[0] ?? null;
+          const accountId = globalSession.userId;
+          if (!key || !accountId) return null;
+          return (await selfTreeIsMine(convCtx().ensureMls(), key, accountId)) ? key : null;
+        },
         ensureSelf: async () => {
           const outcome = await globalConvs.openSelfConversation(convCtx(), { silent: true });
           if (!outcome.ok || !outcome.key) {

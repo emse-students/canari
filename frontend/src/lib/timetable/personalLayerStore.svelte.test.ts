@@ -74,7 +74,7 @@ beforeEach(async () => {
   setPersonalCarrier({
     deviceId: 'devA',
     deviceKey: () => KEY,
-    findSelf: () => 'self-1',
+    findSelf: async () => 'self-1',
     ensureSelf: async () => 'self-1',
     send: async (_k, json) => (sent.push(json), true),
   });
@@ -134,12 +134,34 @@ describe('the gestures', () => {
   });
 });
 
+const PRESENT = {
+  uid: 'here',
+  occ: '',
+  title: 'Maths',
+  start: '2026-11-09T08:00:00.000Z',
+  end: '2026-11-09T10:00:00.000Z',
+  allDay: false,
+  room: null,
+  description: null,
+  teacher: null,
+};
+
 describe('the silent purge, through a read', () => {
   const gone = sessionIdOf('l1', 'gone', '')!;
   const read = (over: Partial<LinkRead> = {}): TimetableRead => ({
     from: '2026-09-01T00:00:00.000Z',
     to: '2027-05-01T00:00:00.000Z',
-    links: [{ linkId: 'l1', status: 'ok', truncated: false, events: [], ...over }],
+    links: [
+      {
+        linkId: 'l1',
+        status: 'ok',
+        truncated: false,
+        skipped: 0,
+        unsupported: 0,
+        events: [PRESENT],
+        ...over,
+      },
+    ],
   });
   const account = {
     enabled: true,
@@ -156,12 +178,39 @@ describe('the silent purge, through a read', () => {
     expect(noteOf(gone)).toBe('old');
   }
 
-  it('erases the note of a session a successful read no longer has', async () => {
+  it('erases the note of a session two successive successful reads no longer have, not one', async () => {
     await noteOnVanishedSession();
     api.fetchTimetableEvents.mockResolvedValue(read());
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
-    await vi.waitFor(() => expect(noteOf(gone)).toBeNull());
+    // One read only records the absence (durable): a school feed that blinked loses nothing.
+    expect(noteOf(gone)).toBe('old');
+    await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    expect(noteOf(gone)).toBeNull();
     expect(valueOf(personalLayer(), entryKey('n', gone))).toBeNull();
+  });
+
+  it('forgets an absence the next read does not repeat', async () => {
+    await noteOnVanishedSession();
+    api.fetchTimetableEvents.mockResolvedValue(read());
+    await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    // The session is back in the second read: the first sighting is wiped, and a third read alone keeps it.
+    api.fetchTimetableEvents.mockResolvedValue(
+      read({ events: [PRESENT, { ...PRESENT, uid: 'gone', occ: '' }] })
+    );
+    await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    api.fetchTimetableEvents.mockResolvedValue(read());
+    await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    expect(noteOf(gone)).toBe('old');
+  });
+
+  it('keeps it after a read that skipped events, found none, or could not count what it dropped', async () => {
+    await noteOnVanishedSession();
+    for (const over of [{ skipped: 1 }, { unsupported: 1 }, { events: [] }]) {
+      api.fetchTimetableEvents.mockResolvedValue(read(over));
+      await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+      await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    }
+    expect(noteOf(gone)).toBe('old');
   });
 
   it('keeps it after a failed read, a link that could not be read, or a truncated one', async () => {
@@ -172,7 +221,7 @@ describe('the silent purge, through a read', () => {
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     api.fetchTimetableEvents.mockResolvedValue(read({ truncated: true }));
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
-    await Promise.resolve();
+    await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     expect(noteOf(gone)).toBe('old');
   });
 
@@ -181,8 +230,34 @@ describe('the silent purge, through a read', () => {
     resetTimetableForTests(); // a cold document: the account is not fresh
     setCurrentUserId('u1');
     api.fetchTimetableEvents.mockResolvedValue(read());
+    // Twice: a guard-less purge would delete on the second read, so only the guard keeps it.
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
-    await Promise.resolve();
+    await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     expect(noteOf(gone)).toBe('old');
+  });
+
+  it("purges from the layer as it is NOW, not from the screen copy: a peer's newer note survives", async () => {
+    await noteOnVanishedSession();
+    api.fetchTimetableEvents.mockResolvedValue(read());
+    await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    // A peer edits the same note (counter above ours) while this screen still holds the old one.
+    const { receivePersonalSnapshot } = await import('./personalLayerSync');
+    await receivePersonalSnapshot('u1', KEY, 'self-1', {
+      v: 1,
+      d: 'devZ',
+      e: [
+        {
+          k: entryKey('n', gone),
+          r: 9,
+          d: 'devZ',
+          v: { at: '2026-11-09T08:00:00.000Z', t: 'peer' },
+        },
+      ],
+    });
+    await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    // The purge was stamped from the merged layer (r = 10, above the peer's 9): a stale-screen stamp
+    // (r = 3) would LOSE to the peer's entry and the two devices would differ for ever.
+    expect(noteOf(gone)).toBeNull();
+    expect(personalLayer().get(entryKey('n', gone))!.r).toBe(10);
   });
 });

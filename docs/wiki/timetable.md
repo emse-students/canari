@@ -46,12 +46,15 @@ service holds ciphertext it cannot read, as for any message. No new key, no new 
 merge rule, identity, purge and limits: [calendrier-personal-layer-in-mes-notes](decisions/2026-12-19/calendrier-personal-layer-in-mes-notes.md).
 
 - **Code**: `timetable/personalLayer.ts` (pure model: merge, bounds, snapshot, identity, orphans, `applyLayer`),
-  `personalLayerSync.ts` (sealed copy, carrier, send, receive, answer), `personalLayerFrame.ts` (the event name),
+  `personalLayerSync.ts` (sealed copy under a Web Lock, carrier, send, receive, answer by the sender's claims, the purge job:
+  two successive reads, an `occ` version grace), `personalLayerLost.ts` (the content-free dropped-snapshot flag),
+  `utils/chat/selfThreadTree.ts` ("Mes notes" confirmed from the MLS tree), `personalLayerFrame.ts` (the event name),
   `personalLayerStore.svelte.ts` (the screens' reactive layer and gestures), the receiving branch `applyCalendarPersonal` in
   `mls-client/messagePipeline/systemMessageHandler.ts`, the carrier registered by `ChatBackgroundService.svelte`, the
   parser's `occ` (a session's occurrence key).
 - **Tests**: `personalLayer.test.ts` (merge permutations, bounds, snapshot, identity, hide filter, purge),
-  `personalLayerSync.test.ts` (devices exchanging snapshots: no self thread, new device, concurrent edits, refusals),
+  `personalLayerSync.test.ts` (devices exchanging snapshots: no self thread, new device, concurrent edits, refusals, a
+  send-back storm that must end, an unreadable and an unopenable copy, the lost flag, the `occ` version grace),
   `personalLayerStore.svelte.test.ts`, `systemMessageHandler.calendarPersonal.test.ts`, `icsParser.test.ts` (`occ`).
 - **Not built yet**: the UI (hide, note, own slot, "Cours masques", colour picker), waiting on the pinned-card change.
 

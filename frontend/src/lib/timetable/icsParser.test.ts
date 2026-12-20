@@ -803,6 +803,17 @@ describe('parseIcsEvents - the occurrence key a personal note hangs on', () => {
     expect(at('20261110T150000Z').occ).toBe('');
   });
 
+  it('is null for an event the file gave no UID, so a made-up uid is never a session identity', () => {
+    const e = parseIcsEvents(wrap(ev('DTSTART:20261109T080000Z', 'SUMMARY:Conf')), w).events[0];
+    expect(e.uid).not.toBe('');
+    expect(e.occ).toBeNull();
+    const series = parseIcsEvents(
+      wrap(ev('DTSTART:20261102T080000Z', 'RRULE:FREQ=WEEKLY;COUNT=2', 'SUMMARY:M')),
+      w
+    ).events;
+    expect(series.map((x) => x.occ)).toEqual([null, null]);
+  });
+
   it('is the original instant of each occurrence of a series, distinct per occurrence', () => {
     const ics = wrap(
       ev('UID:ser', 'DTSTART:20261102T080000Z', 'RRULE:FREQ=WEEKLY;COUNT=3', 'SUMMARY:Maths')

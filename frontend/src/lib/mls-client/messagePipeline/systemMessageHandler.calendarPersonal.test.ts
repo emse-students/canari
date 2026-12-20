@@ -1,9 +1,11 @@
+// @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 
 const receive = vi.hoisted(() => vi.fn());
 vi.mock('$lib/timetable/personalLayerSync', () => ({ receivePersonalSnapshot: receive }));
 
 import { handleSystemEvent } from './systemMessageHandler';
+import { personalLayerWasLost, clearPersonalLayerLost } from '$lib/timetable/personalLayerLost';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
 
 /**
@@ -69,5 +71,26 @@ describe('handleSystemEvent - calendar_personal', () => {
     expect(await handleSystemEvent('calendar_personal', frame, ctx as any)).toBe(true);
     expect(receive).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalled();
+    // A snapshot consumed once is never re-sent: the durable mark makes this device ask again.
+    expect(personalLayerWasLost('me')).toBe(true);
+    clearPersonalLayerLost('me');
+  });
+
+  it('marks a dropped snapshot when the layer refuses it, and not a stranger frame', async () => {
+    clearPersonalLayerLost('me');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    receive.mockReset().mockResolvedValue({ refused: 'cannot be examined' });
+    await handleSystemEvent('calendar_personal', frame, makeCtx() as any);
+    // The layer itself marks a refusal it takes; the handler only logs it.
+    await handleSystemEvent('calendar_personal', frame, makeCtx({ senderNorm: 'other' }) as any);
+    expect(personalLayerWasLost('me')).toBe(false);
+  });
+
+  it('marks its own frame arriving on a row not yet typed self', async () => {
+    clearPersonalLayerLost('me');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await handleSystemEvent('calendar_personal', frame, makeCtx({}, 'group') as any);
+    expect(personalLayerWasLost('me')).toBe(true);
+    clearPersonalLayerLost('me');
   });
 });

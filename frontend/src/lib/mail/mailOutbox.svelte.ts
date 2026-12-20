@@ -825,6 +825,8 @@ export class MailOutbox {
     const key = this.deps.deviceKey();
     if (!key) return 'absent';
     const found = await store.read(this.deps.userId, key, slot, '', this.storage);
+    // An entry that could not be examined now (no key held) reads as before: nothing is known of it.
+    if (found.state === 'unreadable') return 'absent';
     if (found.state !== 'kept') return found.state;
     if (!isEntry(found.value)) {
       Log.w('MAIL-OUTBOX', 'ERROR: an outbox entry is not one this build wrote - parked');

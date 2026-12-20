@@ -207,7 +207,10 @@ export async function openTimetable(anchor: Date): Promise<void> {
         ...account.links.map((l) => l.id),
         ...fresh.links.map((l) => l.linkId),
       ]);
-      purgeOrphans(fresh, known);
+      // A failed purge is the layer's own concern: the read it followed was good.
+      await purgeOrphans(fresh, known).catch((e: unknown) =>
+        Log.w('timetable', `the personal layer purge failed: ${String(e)}`)
+      );
     }
   } catch (err) {
     if (mine !== seq) return;

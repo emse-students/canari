@@ -132,6 +132,11 @@ export const ACCOUNT_KEY = {
   timetablePersonal: (userId: string, slot: string) =>
     `canari_timetable_personal:v1:${userId}:${slot}`,
   /**
+   * `timetable/personalLayerLost.ts`: a content-free mark that this device dropped a personal-layer
+   * snapshot it was sent, so it announces its own at the next flush.
+   */
+  timetablePersonalLost: (userId: string) => `canari_timetable_personal_lost:v1:${userId}`,
+  /**
    * `workspaceSnapshot.ts`: the account's last community list, drawn before the network answers.
    * Called with `''` it is the prefix every sign-out erases.
    */
@@ -470,6 +475,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.seenCipherIndex(userId),
     ACCOUNT_KEY.agendaSpaceFilter(userId),
     ACCOUNT_KEY.timetableSnapshot(userId),
+    ACCOUNT_KEY.timetablePersonalLost(userId),
     ACCOUNT_KEY.agendaAssociationFilter(userId),
     ACCOUNT_KEY.directoryView(userId),
     ACCOUNT_KEY.recentSearches(userId),

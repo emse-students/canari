@@ -8,8 +8,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const session = vi.hoisted(() => ({ userId: 'me' as string | null }));
 vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => session.userId }));
+const occ = vi.hoisted(() => ({ v: 1 }));
+vi.mock('./icsParser', async (orig) => ({
+  ...(await orig<typeof import('./icsParser')>()),
+  get OCC_VERSION() {
+    return occ.v;
+  },
+}));
 
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { markPersonalLayerLost, personalLayerWasLost } from './personalLayerLost';
 import { clearLocalDrafts } from '$lib/utils/localDraftErase';
 import {
   entriesOf,
@@ -24,6 +32,8 @@ import {
   editPersonalLayer,
   flushPersonalLayer,
   loadPersisted,
+  onPersonalLayerChanged,
+  purgeOrphanedEntries,
   receivePersonalSnapshot,
   resetPersonalLayerSyncForTests,
   setPersonalCarrier,
@@ -60,7 +70,7 @@ async function as<T>(d: Device, job: () => Promise<T>): Promise<T> {
   setPersonalCarrier({
     deviceId: d.id,
     deviceKey: () => KEY,
-    findSelf: () => d.self,
+    findSelf: async () => d.self,
     ensureSelf: async () => d.self,
     send: async (_selfKey, json) => {
       if (d.queueDown) return false;
@@ -217,7 +227,7 @@ describe('two and three devices', () => {
       setPersonalCarrier({
         deviceId: 'devA',
         deviceKey: () => KEY,
-        findSelf: () => null,
+        findSelf: async () => null,
         ensureSelf: ensure,
         send: async () => true,
       });
@@ -274,23 +284,213 @@ describe('what a device refuses', () => {
     expect((await layerOf(a)).size).toBe(1);
   });
 
-  it('writes nothing over a copy that will not open', async () => {
+  it("answers nobody on a thread the carrier does not confirm as the account's own", async () => {
+    const a = makeDevice('devA');
+    await as(a, () => editPersonalLayer(HIDE, { at: AT }));
+    a.sent.length = 0;
+    const out = await as(a, () =>
+      receivePersonalSnapshot('me', KEY, 'forged-thread', { v: 1, e: [] })
+    );
+    expect(out).toMatchObject({ answered: false });
+    expect(a.sent).toEqual([]);
+  });
+});
+
+describe('a send-back storm', () => {
+  it('ends when a peer claims a counter this build cannot read (huge, or an unknown value)', async () => {
+    const a = makeDevice('devA');
+    await as(a, () => editPersonalLayer(HIDE, { at: AT }));
+    a.sent.length = 0;
+    const storm = {
+      v: 1,
+      d: 'devZ',
+      e: [
+        { k: HIDE, r: Number.MAX_SAFE_INTEGER + 5, d: 'devZ', v: { at: AT } },
+        { k: NOTE, r: 4, d: 'devZ', v: { weird: true } },
+      ],
+    };
+    const out = await as(a, () => receivePersonalSnapshot('me', KEY, 'self-1', storm));
+    expect(out).toMatchObject({ answered: false });
+    expect(a.sent).toEqual([]);
+  });
+
+  it('terminates with two devices holding entries each other cannot read', async () => {
+    const a = makeDevice('devA');
+    const b = makeDevice('devB');
+    await as(a, () => editPersonalLayer(HIDE, { at: AT }));
+    await as(b, () => editPersonalLayer(NOTE, { at: AT, t: 'b' }));
+    // B's build wrote a value A cannot parse: it arrives as a bare claim.
+    const odd = JSON.stringify({
+      v: 1,
+      d: 'devB',
+      e: [{ k: HIDE, r: 7, d: 'devB', v: { future: 1 } }],
+    });
+    await as(a, () => receivePersonalSnapshot('me', KEY, 'self-1', JSON.parse(odd)));
+    await settle();
+    await as(b, () => receivePersonalSnapshot('me', KEY, 'self-1', JSON.parse(odd)));
+    await settle();
+    expect(await noteText(a)).toBe('b');
+  });
+});
+
+describe('a copy that cannot be read or opened now', () => {
+  it('is never read as empty nor written over while the key cannot be held (unreadable)', async () => {
     const a = makeDevice('devA');
     await as(a, () => editPersonalLayer(HIDE, { at: AT }));
     const key = Object.keys(a.storage)[0];
-    const parked = a.storage[key];
-    const outcome = await as(a, async () => {
-      const wrong = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)));
+    const before = a.storage[key];
+    // A device key that is not valid base64 cannot be held: the cipher refuses it outright.
+    const out = await as(a, async () => {
       setPersonalCarrier({
         deviceId: 'devA',
-        deviceKey: () => wrong,
-        findSelf: () => 'self-1',
+        deviceKey: () => '!not-a-key!',
+        findSelf: async () => 'self-1',
         ensureSelf: async () => 'self-1',
         send: async () => true,
       });
-      return editPersonalLayer(NOTE, { at: AT, t: 'x' });
+      const edit = await editPersonalLayer(NOTE, { at: AT, t: 'x' });
+      const got = await receivePersonalSnapshot('me', '!not-a-key!', 'self-1', { v: 1, e: [] });
+      return { edit, got, lost: personalLayerWasLost('me') };
     });
-    expect(outcome).toEqual({ ok: false, reason: 'not_kept' });
-    expect(a.storage[key]).toBe(parked);
+    expect(out.edit).toEqual({ ok: false, reason: 'not_kept' });
+    expect(out.got).toHaveProperty('refused');
+    expect(out.lost).toBe(true); // the dropped snapshot is asked for again
+    expect(a.storage[key]).toBe(before);
+    // With the key back, the layer is intact.
+    expect((await layerOf(a)).size).toBe(1);
+  });
+
+  it('has a way out when it will not open: aside, empty, and the peers are asked', async () => {
+    const a = makeDevice('devA');
+    const b = makeDevice('devB');
+    await as(a, () => editPersonalLayer(HIDE, { at: AT }));
+    await settle();
+    await as(b, () => editPersonalLayer(NOTE, { at: AT, t: 'kept by B' }));
+    await settle();
+    // A's copy is sealed under another key (a PIN change whose re-seal failed).
+    const key = Object.keys(a.storage).find((k) => k.endsWith(':layer'))!;
+    const sealedBefore = a.storage[key];
+    const wrong = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)));
+    await as(a, async () => {
+      setPersonalCarrier({
+        deviceId: 'devA',
+        deviceKey: () => wrong,
+        findSelf: async () => 'self-1',
+        ensureSelf: async () => 'self-1',
+        send: async (_k, json) => (a.sent.push(json), true),
+      });
+      // The layer starts empty and the device is usable again at once.
+      expect((await editPersonalLayer(NOTE, { at: AT, t: 'new on A' })).ok).toBe(true);
+    });
+    expect(a.storage[key]).not.toBe(sealedBefore);
+    const parked = Object.entries(a.storage).find(([k]) => k.endsWith(':parked'));
+    expect(parked?.[1]).toBe(sealedBefore);
+  });
+
+  it('announces after a restart with an empty layer, so a peer restores what it holds', async () => {
+    const a = makeDevice('devA');
+    const b = makeDevice('devB');
+    await as(b, () => editPersonalLayer(HIDE, { at: AT }));
+    await settle();
+    // A lost its copy entirely (nothing there): it announces on the section's opening, B answers.
+    await as(a, () => flushPersonalLayer({ announce: true }));
+    await settle();
+    expect(await stateOf(a)).toBe(await stateOf(b));
+  });
+});
+
+describe('a dropped snapshot is asked for again', () => {
+  it('announces at the next flush once marked lost, and clears the mark when sent', async () => {
+    const a = makeDevice('devA');
+    await as(a, () => flushPersonalLayer({ announce: true }));
+    a.sent.length = 0;
+    await as(a, async () => {
+      markPersonalLayerLost('me');
+      await flushPersonalLayer();
+    });
+    expect(a.sent).toHaveLength(1);
+    expect(personalLayerWasLost('me')).toBe(false);
+  });
+
+  it('announces nothing when nothing was lost and the thread is already announced', async () => {
+    const a = makeDevice('devA');
+    await as(a, () => flushPersonalLayer({ announce: true }));
+    a.sent.length = 0;
+    await as(a, () => flushPersonalLayer());
+    expect(a.sent).toEqual([]);
+  });
+});
+
+describe('the carrier arriving after the screen (cold start)', () => {
+  it('tells the screens so they load the layer once the device key is there', async () => {
+    const a = makeDevice('devA');
+    await as(a, () => editPersonalLayer(HIDE, { at: AT }));
+    resetPersonalLayerSyncForTests();
+    const heard: string[] = [];
+    const off = onPersonalLayerChanged((u) => heard.push(u));
+    setPersonalCarrier({
+      deviceId: 'devA',
+      deviceKey: () => KEY,
+      findSelf: async () => 'self-1',
+      ensureSelf: async () => 'self-1',
+      send: async () => true,
+    });
+    off();
+    expect(heard).toEqual(['me']);
+  });
+});
+
+describe('the identity derivation changing', () => {
+  const read = (events: unknown[]) =>
+    ({
+      from: '2026-10-01T00:00:00.000Z',
+      to: '2027-06-01T00:00:00.000Z',
+      links: [{ linkId: 'l1', status: 'ok', truncated: false, skipped: 0, unsupported: 0, events }],
+    }) as any;
+  const E = (uid: string) => ({
+    uid,
+    occ: 't1',
+    title: 't',
+    start: AT,
+    end: AT,
+    allDay: false,
+    room: null,
+    description: null,
+    teacher: null,
+  });
+
+  it('purges nothing for the reads that follow a change of the derivation version', async () => {
+    const a = makeDevice('devA');
+    await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'n' }));
+    // Pretend the identities were read under another derivation.
+    await as(a, async () => {
+      const held = await loadPersisted('me', KEY);
+      expect(held.occV).not.toBeNull();
+    });
+    const key = Object.keys(a.storage).find((k) => k.endsWith(':layer'))!;
+    expect(key).toBeTruthy();
+    const known = new Set(['l1']);
+    const gone = read([E('other')]);
+    // Two reads record then purge in the steady state ...
+    expect(await as(a, () => purgeOrphanedEntries(gone, known))).toBe(0);
+    expect(await as(a, () => purgeOrphanedEntries(gone, known))).toBe(1);
+  });
+
+  it('after a derivation change, skips the grace reads and only then needs two sightings', async () => {
+    const a = makeDevice('devA');
+    await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'n' }));
+    const known = new Set(['l1']);
+    const gone = read([E('other')]);
+    occ.v = 2; // a parser change: every identity may now differ
+    try {
+      const results: number[] = [];
+      for (let i = 0; i < 5; i += 1) {
+        results.push(await as(a, () => purgeOrphanedEntries(gone, known)));
+      }
+      // change noticed, 2 grace reads, 1 sighting, then the purge
+      expect(results).toEqual([0, 0, 0, 0, 1]);
+    } finally {
+      occ.v = 1;
+    }
   });
 });

@@ -44,7 +44,12 @@ export interface SealedDraftKind {
 export type SealedWrite = 'written' | 'superseded' | 'quota' | 'failed';
 
 /** What a read found: the value, nothing, or an entry that is there and will not open (parked). */
-type SealedRead = { state: 'kept'; value: unknown } | { state: 'absent' } | { state: 'unopenable' };
+type SealedRead =
+  | { state: 'kept'; value: unknown }
+  | { state: 'absent' }
+  | { state: 'unopenable' }
+  /** The entry could not be examined now (no device key held, the cipher down): it says NOTHING about the entry. */
+  | { state: 'unreadable' };
 
 /** The entry points of one kind of sealed draft. */
 export interface SealedDraftStore {
@@ -227,7 +232,7 @@ export function sealedDraftStore(kind: SealedDraftKind): SealedDraftStore {
       // The device key could not be held (locked, cipher down): the entry is left untouched and is
       // read again at the next call, so it is neither removed nor parked here.
       Log.w('SEALED-DRAFT', `ERROR: the kept ${kind.label} could not be read`, err);
-      return { state: 'absent' };
+      return { state: 'unreadable' };
     }
   };
 

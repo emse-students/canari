@@ -449,6 +449,22 @@ describe('outbox native mirror', () => {
     expect(decoded.length).toBeGreaterThan(0);
   });
 
+  it('keeps the Calendrier personal layer OUT of the native mirror (that file holds the proto in clear)', () => {
+    const control = (event: string): OutboxEntry => ({
+      id: 'p1',
+      conversationId: 'self1',
+      sentAt: 1,
+      kind: 'control',
+      controlProto: encodeAppMessage(mkSystem(event, JSON.stringify({ v: 1, e: [] }))),
+      status: 'pending',
+      attempts: 0,
+      createdAt: 1,
+    });
+    expect(toMirrorEntry(control('calendar_personal'))).toBeNull();
+    // ...while an ordinary control frame is still mirrored.
+    expect(toMirrorEntry(control('discussions_cleared'))).not.toBeNull();
+  });
+
   it('excludes media entries (their proto cannot be built before upload)', () => {
     const e: OutboxEntry = {
       id: 'mm',

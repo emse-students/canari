@@ -430,11 +430,14 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
 
     async function deliverDmWelcome(
       initial: Array<[string, ReturnType<typeof emptyConversation>]>,
-      overrides: Record<string, unknown> = {}
+      overrides: Record<string, unknown> = {},
+      meta: Record<string, unknown> = { name: 'user-a::peer-user', isGroup: false },
+      tree?: string[]
     ) {
       const deps = baseDeps({ conversations: createTestConversations(initial), ...overrides });
       const mls = deps.mlsService as any;
-      mls.getGroupMeta = vi.fn().mockResolvedValue({ name: 'user-a::peer-user', isGroup: false });
+      mls.getGroupMeta = vi.fn().mockResolvedValue(meta);
+      if (tree) mls.getGroupMemberIdentities = vi.fn().mockResolvedValue(tree);
       mls.processWelcome = vi.fn().mockResolvedValue(dmGroup);
       mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
       setupMessageHandler(deps as any);
@@ -451,6 +454,23 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
     function expectEveryKeyIsItsRowId(conversations: Map<string, { id: string }>) {
       for (const [key, convo] of conversations) expect(key).toBe(convo.id);
     }
+
+    it("a group the server labels self is the account's own conversation only when its MLS tree is the account's alone", async () => {
+      const own = await deliverDmWelcome([], {}, { name: '', isGroup: false, kind: 'self' }, [
+        'user-a:dev-x',
+        'user-a:dev-y',
+      ]);
+      expect(own.conversations.get(dmGroup)?.conversationType).toBe('self');
+    });
+
+    it("does not treat a labelled-self group as the account's own when another member is in its tree", async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const other = await deliverDmWelcome([], {}, { name: '', isGroup: false, kind: 'self' }, [
+        'user-a:dev-x',
+        'peer-user:phone',
+      ]);
+      expect(other.conversations.get(dmGroup)?.conversationType).not.toBe('self');
+    });
 
     it('a first DM with this peer', async () => {
       const deps = await deliverDmWelcome([]);

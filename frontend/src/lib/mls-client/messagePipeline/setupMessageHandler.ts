@@ -14,6 +14,7 @@ import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
 import { decodeAppMessage, type IAppMessage } from '$lib/proto/codec';
 import { recordAuthorship } from '$lib/crypto/messageAuthorship';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
+import { selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
 import { drainForkFindings } from '$lib/mls-client/integrityFindings';
 import {
   appMessageSentAtMs,
@@ -2159,7 +2160,8 @@ async function upsertConversation(
   // "MES NOTES": another device of this account added this one. No peer to find - the server's
   // `kind` says so, and the name/roster resolution below would read it as a 1:1 with an unresolved
   // peer. The row is revived in place (a re-Welcome) or written fresh.
-  if (gData?.kind === 'self') {
+  // The label is the server's; the group's own members decide (`selfTreeIsMine`).
+  if (gData?.kind === 'self' && (await selfTreeIsMine(deps.mlsService, joinedGroupId, userId))) {
     const existing = conversations.get(joinedGroupId);
     const lastMessageAt = existing?.lastMessageAt || seed;
     conversations.set(

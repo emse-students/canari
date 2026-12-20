@@ -14,9 +14,7 @@ import {
   emptyLayer,
   entryKey,
   liveOf,
-  orphanKeys,
   sessionIdOf,
-  sessionIdsOfRead,
   valueOf,
   type ColourValue,
   type Layer,
@@ -27,6 +25,7 @@ import {
   flushPersonalLayer,
   loadPersisted,
   personalDeviceKey,
+  purgeOrphanedEntries,
   onPersonalLayerChanged,
   type LocalEdit,
 } from './personalLayerSync';
@@ -152,17 +151,17 @@ export function ownSlots(): { id: string; value: SlotValue }[] {
  * a link whose read was not `ok` or was truncated. Each purge is an ordinary edit, so it reaches the
  * other devices as a deletion.
  */
-export function purgeOrphans(read: TimetableRead, knownLinkIds: ReadonlySet<string>): void {
-  const keys = orphanKeys(
-    personalLayer(),
-    read.links,
-    { from: read.from, to: read.to },
-    sessionIdsOfRead(read.links),
-    knownLinkIds
-  );
-  if (keys.length === 0) return;
-  Log.d('timetable', `personal layer: ${keys.length} entries of vanished sessions purged`);
-  for (const key of keys) void edit(key, null);
+export async function purgeOrphans(
+  read: TimetableRead,
+  knownLinkIds: ReadonlySet<string>
+): Promise<number> {
+  // The job reads the layer as it is NOW (merged with what peers sent), never this screen's older copy.
+  const purged = await purgeOrphanedEntries(read, knownLinkIds);
+  if (purged > 0) {
+    const userId = currentUserId();
+    if (userId) await reload(userId);
+  }
+  return purged;
 }
 
 /** For tests. */

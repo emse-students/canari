@@ -7,7 +7,11 @@ Owner, 2026-12-19 ([decision](../decisions/2026-12-19/calendrier-personal-layer-
 **Built (draft PR):** the model and its merge (`timetable/personalLayer.ts`), the snapshot frame `calendar_personal` on the
 self thread and its receiving half in the MLS pipeline, the sealed copy and the sync (`personalLayerSync.ts`), the store
 and its gestures (`personalLayerStore.svelte.ts`), the session identity (`occ` in the parser), the silent purge after a
-read, the legacy entry, the re-seal and erase hooks.
+read (two successive reads, never after a read that skipped events or found none), the legacy entry, the re-seal and erase
+hooks, and the review round: "Mes notes" is confirmed from the group's own MLS members before a self-only frame is sent,
+the answer rule compares the sender's claims so two builds cannot answer each other for ever, an edit that shrinks the
+layer is never refused and a semester of hides makes room by forgetting the oldest sessions, an unreadable sealed copy is
+never read as empty or written over, and an unopenable one restarts empty and asks its peers.
 
 **Remaining:**
 - **The UI**, after the pinned-card change of the desktop click has merged (it rewrites the same components): hide or show

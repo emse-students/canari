@@ -37,9 +37,14 @@ read them). The one channel only the member's own devices belong to is "Mes note
 **Why a snapshot and not a delta.** A device that joins the self group later cannot read the epochs before it
 (MLS), and a replay of the log is not applied (decision 6 of the 2026-12-17 page). A delta stream would leave a new phone
 empty for ever. A snapshot is the whole layer, so ANY one frame brings a device up to date, and losing a frame costs
-nothing once the next arrives. The layer is bounded to fit ONE frame: at most 300 live entries, 200 tombstones, notes of
-240 characters, titles of 80, and an encoded snapshot of at most 60 000 characters; an edit past a bound is refused
-(`full`, `too_large`), never truncated.
+nothing once the next arrives. The layer is bounded to fit ONE frame: at most 300 live entries, 100 tombstones, notes of
+240 characters, titles of 80, and an encoded snapshot of at most 120 000 characters. **An edit that grows the layer past
+a bound first makes room: the live hides and notes of the EARLIEST sessions leave, as ordinary tombstones, until it fits**,
+so a semester of hiding other groups' sessions one by one never fills it (the sessions that are over are the ones
+forgotten). Only when nothing of that kind is left is the edit refused (`full`, `too_large`), never truncated. **An edit
+that does not grow the layer (a deletion, a shorter note, a purge) is never refused**, even over a merged layer larger than
+the budget: otherwise it could never be made smaller. A counter is capped at 1 000 000 (an edit past it is `invalid`),
+and a parsed entry past it is a claim this build cannot honour (below).
 
 ## The merge: per-entry last-writer-wins, no clock
 
@@ -54,7 +59,9 @@ the same set of frames hold the same layer, in any order, with repeats (proved b
 - **Two devices editing the same entry without seeing each other converge** on the one of the greater device id. One of the
   two edits is lost, by design and visibly (the member sees the winner on both devices); the alternative, a wall
   clock, would let a phone with a wrong date silently win for ever.
-- **A deletion is an entry** (a tombstone), or it would not converge. Tombstones are bounded (200, the lowest `r` leave
+- **Two entries with the same counter AND device id but different values** (a build that stored it differently) settle on
+  the value's canonical text, so they cannot stay split.
+- **A deletion is an entry** (a tombstone), or it would not converge. Tombstones are bounded (100, the lowest `r` leave
   first); a tombstone forgotten that way can let a stale snapshot bring a hide the member undid long ago back. For a
   session the orphan purge heals it; for a still-existing session it is the accepted cost of a bound.
 
@@ -62,8 +69,11 @@ the same set of frames hold the same layer, in any order, with repeats (proved b
 
 - **Every change sends the whole snapshot**, after the change is sealed on the device (the change is never refused for
   want of a self thread, below).
-- **A receiver merges, keeps, and ANSWERS with its own snapshot only when it holds something the sender lacked or holds
-  newer** (`holdsNewerThan`). An answer therefore carries information its asker did not have; after one round both hold
+- **A receiver merges, keeps, and ANSWERS with its own snapshot only when it holds something the sender's CLAIMS lack or
+  hold older** (`holdsNewerThan`). The comparison is made on the raw `(key, r, device)` the sender CLAIMED, before any
+  entry this build cannot read is dropped: an entry it cannot read (a value a newer build writes, a counter past the cap)
+  counts as "the sender holds newer" and is never answered. Comparing the parsed entries instead would let two builds
+  answer each other for ever. An answer therefore carries information its asker did not have; after one round both hold
   the same layer and neither has anything to add. The exchange ENDS (asserted by `settle()` in the sync test, which
   fails past ten rounds).
 - **A new device announces once.** On the first opening of the Calendrier on a self thread, a device sends its snapshot,
@@ -94,23 +104,57 @@ and nothing is lost: a member who never gets a self thread still has their layer
   entry is an ORPHAN and is erased. **There is no matching by title or time, ever**: such a guess would put a note on
   another session, which is worse than losing one.
 - **A copy kept by an older build** carries no `occ`: such a lesson cannot carry a change until it is read again.
+- **An event the file gave no UID** gets a made-up one from the parser (`<date>-<n>`, which changes with the file's order):
+  it is never an identity, so such a lesson carries no change (`occ` is `null`).
+- **Length.** A session id may be up to 400 characters (an Exchange UID plus an occurrence); the key limit is 402 on
+  the edit and the parse alike, so a lesson that can be annotated is a lesson whose entry survives the wire.
+
+## "Mes notes" is decided from the MLS tree, not from a label
+
+The layer is sent to "Mes notes" only when the group is the account's own, and that is decided from the group's MLS
+members: every leaf must be this account's (`treeIsOnlyUser`, `selfTreeIsMine`). A self conversation is now decided from
+the MLS group's own members, not from the server's label, at each place a self row is chosen or a self-only frame is sent: the
+Welcome that installs a self row, `openSelfConversation` on a held row, and the carrier's `findSelf` / `ensureSelf`. A
+group that is not confirmed (a foreign leaf, a tree that cannot be read) is logged and nothing is sent on it. This applies to
+"Tout marquer comme lu" and the notepad move as well, which go through the same seam.
 - **A link the member deletes** drops its entries (they name a link the account no longer has). Re-adding the same URL is
   a new link and a new identity.
 
 ## The silent purge ("Effacee sans rien dire")
 
-After a SUCCESSFUL read (`openTimetable`), a hide or a note is an orphan, and deleted, only when ALL hold: the account was
-answered by the server in this document (`accountFresh`); its link was read with status `ok` and NOT truncated; its anchor
+A read that only LOOKS complete must not erase the layer, so a candidate needs more than one read. After a SUCCESSFUL read
+(`openTimetable`), a hide or a note is a CANDIDATE only when ALL hold: the account was
+answered by the server in this document (`accountFresh`); its link was read with status `ok`, NOT truncated, with **no
+event skipped and none unsupported** (the parser's own counts reach `LinkRead`; a count that is missing is a refusal), and
+**at least one event** (a link that drops to zero events is a feed that blinked, never a school that cancelled everything); its anchor
 `at` (the session's start when it was annotated) lies inside the read window shrunk by seven days each side; and no event
-of that read carries its session id. An entry naming a link that is neither the account's nor in the read is an orphan
-too. A failed, partial or unreachable read purges nothing. Each purge is an ordinary edit, so it reaches the other devices
+of that read carries its session id. An entry naming a link that is neither the account's nor in the read is a candidate
+too. A failed, partial or unreachable read purges nothing.
+
+**A candidate is deleted only when it is one in TWO SUCCESSIVE successful reads.** The first read records the key as
+`absent` (durable, in the sealed copy); any read that does not list it as a candidate forgets it; the second deletes it.
+No clock: the durable state is the proof. The purge works on the layer as it is NOW (merged with what peers sent since the
+screen loaded it), so its deletion is stamped above a peer's newer entry instead of losing to it. The identity derivation
+is versioned (`OCC_VERSION`): after a parser change that could rename identities, the two following reads purge nothing. Each purge is an ordinary edit, so it reaches the other devices
 as a deletion. **Residual:** a session the school moves by more than the window is purged like a vanished one.
 
 ## At rest, on the device
 
 Sealed under the device key (`ACCOUNT_KEY.timetablePersonal`), re-sealed by every key change (`pinChange.ts`), kept by an
-expired session and erased by a sign-out someone chose and by the account's deletion, like the school mail outbox. A copy
-that will not open is parked and nothing is written over it.
+expired session and erased by a sign-out someone chose and by the account's deletion, like the school mail outbox.
+
+- **A copy that cannot be EXAMINED now** (no device key held, the cipher down) is a distinct state, `unreadable`. It says
+  nothing about what the copy holds, so it is never read as empty, never cached and never written over: an edit is
+  refused (`not_kept`), a received snapshot is dropped and the drop is MARKED (a content-free flag, below).
+- **A copy that will not OPEN** (a PIN change whose re-seal failed, a damaged entry) has a deterministic exit, so the layer
+  is not frozen for ever: the old text is moved aside under its own slot (`parked`, kept, never read again), the layer
+  starts EMPTY, and the device announces so the peers restore what they hold. A sole device keeps the old text in the
+  parked entry.
+- **A snapshot that could not be kept** (no device key, a copy it could not examine, a self row not yet typed self) is
+  consumed once by the pipeline and would never be sent again. A content-free flag (`personalLayerLost`, plain
+  `localStorage`, erased with the account) records it, and the next flush announces this device's snapshot and clears it.
+- **Two tabs of one browser** take a Web Lock around every read-modify-write of the sealed copy, and the memory copy is
+  trusted only while the sealed entry is the text it was read from, so neither can write over the other's change.
 
 ## Legacy
 
@@ -119,6 +163,17 @@ its layer stays empty and nothing breaks. A new app never fails on an old peer: 
 
 ## Known limits
 
-- **Two tabs of one browser** share the sealed copy; the `storage` event drops each tab's memory copy and tells its screens.
 - **A device without the layer receives nothing before it announces**: its own announcement is what restores it.
-- **Losing every device loses the layer**, exactly as it loses "Mes notes" (the `.canari` backup carries it with the notes).
+- **Losing every device loses the layer**, exactly as it loses "Mes notes". The `.canari` backup does NOT carry it: the
+  frame is a live event and the layer sits in its own sealed entry, which the backup does not read.
+- **The Android native outbox mirror never holds this frame.** `outbox_pending.ndjson` keeps control entries' proto in
+  clear for the background sender, and this snapshot carries the member's notes; `toMirrorEntry` keeps the event out, so
+  only the foreground flush sends it (and the next opening announces again if it was not).
+
+## The owner's two open questions, answered by the conservative default (2026-12-19)
+
+- **Sign-out.** A sign-out someone CHOSE erases the layer from this device, like "Mes notes" and the mail outbox; the other
+  devices keep theirs and restore it at the next announcement. An expired session keeps it.
+- **A concurrent edit.** Two devices editing the same entry unseen by each other get ONE deterministic winner (the greater
+  device id on an equal counter, then the value), on every device, with no clock. Reversible: a different rule is a change
+  to `beats` only.

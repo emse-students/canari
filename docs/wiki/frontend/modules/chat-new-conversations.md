@@ -170,6 +170,8 @@ A conversation whose only members are the account's own devices, end-to-end (cha
   - another holder means `self-conversation-arriving`;
   - none means one more request with `replaceUnheld`.
 
+  **A group is the account's own only when its MLS tree says so**: every leaf is this account's (`treeIsOnlyUser`, `selfTreeIsMine` in `utils/chat/selfThreadTree.ts`), checked where a self row is installed from a Welcome, where a held row is opened (`openSelfConversation`) and before any self-only frame is sent (the Calendrier's personal layer, [timetable](../../timetable.md#the-personal-layer-2026-12-19)). A group typed self whose tree holds anyone else is not used as Mes notes (logged).
+
   The notes are believed only from the answer's own `kind: 'self'` (`SelfConversationUnsupportedError`, [legacy-compatibility](../../legacy-compatibility.md)).
 - **Loss notice** (`SelfConversationLossNotice.svelte`): while a single device holds the notes, the top says losing it loses
   them and links the `.canari` backup. A holder is an active device with `selfConversationVersion >= SELF_CONVERSATION_VERSION`
