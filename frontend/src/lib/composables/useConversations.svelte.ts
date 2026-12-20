@@ -124,6 +124,7 @@ import {
   toConversationMeta,
   INITIAL_MESSAGES_PAGE,
 } from '$lib/utils/chat/conversations';
+import { trackStoreWork } from '$lib/db/backgroundStoreWork';
 import { readLandingPreview } from '$lib/utils/chat/landingPreview';
 import {
   reportBulkAdditionOutcome,
@@ -671,26 +672,29 @@ export function useConversations() {
     rows: readonly { id: string }[]
   ): void {
     if (!ctx.storage || rows.length === 0) return;
-    void settlePendingFor(
-      {
-        storage: ctx.storage,
-        deviceKey: () => ctx.deviceKeyB64,
-        // The page is stored under the group id and shown under the conversation's key.
-        conversations: {
-          get: () => conversations.get(contactName),
-          set: (_key, value) => conversations.set(contactName, value),
+    void trackStoreWork(
+      ctx.storage,
+      settlePendingFor(
+        {
+          storage: ctx.storage,
+          deviceKey: () => ctx.deviceKeyB64,
+          // The page is stored under the group id and shown under the conversation's key.
+          conversations: {
+            get: () => conversations.get(contactName),
+            set: (_key, value) => conversations.set(contactName, value),
+          },
+          messageReactions: ctx.messageReactions,
+          log: ctx.log,
         },
-        messageReactions: ctx.messageReactions,
-        log: ctx.log,
-      },
-      id,
-      rows.map((row) => row.id)
-    ).catch((e: unknown) => {
-      console.error(
-        `[PENDING] settling what waits for ${rows.length} loaded row(s) of ${id.slice(0, 8)}... threw - it stays kept:`,
-        e
-      );
-    });
+        id,
+        rows.map((row) => row.id)
+      ).catch((e: unknown) => {
+        console.error(
+          `[PENDING] settling what waits for ${rows.length} loaded row(s) of ${id.slice(0, 8)}... threw - it stays kept:`,
+          e
+        );
+      })
+    );
   }
 
   /**

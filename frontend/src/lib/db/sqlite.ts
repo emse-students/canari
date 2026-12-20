@@ -1,3 +1,4 @@
+import { drainStoreWork } from './backgroundStoreWork';
 import { heldSalonAttachmentIds } from '$lib/utils/chat/salonUnsent';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
@@ -289,6 +290,8 @@ export class SqliteStorage implements IStorage {
   /** Closes the SQLite handle. See {@link IStorage.close}. */
   async close(): Promise<void> {
     if (!this.db) return;
+    // A background read started on this store finishes BEFORE the handle goes.
+    await drainStoreWork(this);
     try {
       await this.db.close();
     } catch (e) {

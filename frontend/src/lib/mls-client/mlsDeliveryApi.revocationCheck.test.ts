@@ -25,6 +25,7 @@ describe('isDeviceRevoked on a dead session', () => {
     const { client, fetchFn } = api(async () => {
       throw new SessionExpiredError();
     });
+    expect(await client.revocationVerdict('u1', 'd1')).toBe('not-asked');
     expect(await client.isDeviceRevoked('u1', 'd1')).toBe(false);
     expect(fetchFn).not.toHaveBeenCalled();
     expect(info).toHaveBeenCalledWith(expect.stringContaining('revocation check not asked'));
@@ -40,7 +41,7 @@ describe('isDeviceRevoked on a dead session', () => {
         throw new TypeError('Failed to fetch');
       }) as unknown as typeof fetch,
     });
-    expect(await unreachable.isDeviceRevoked('u1', 'd1')).toBe(false);
+    expect(await unreachable.revocationVerdict('u1', 'd1')).toBe('not-revoked');
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('revocation check unreachable'));
   });
 });

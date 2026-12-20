@@ -16,7 +16,7 @@ Svelte 5 warns `derived_inert` when a derived whose owner block is `INERT` (outr
 
 Each is the visible end of something upstream ("NOISE IS NEVER ACCEPTABLE"). The revocation-check line is fixed (typed `SessionExpiredError`, info, nothing asked). Open:
 
-1. **`[PENDING] pull ... on a DESTROYED MLS client`** (`BaseMlsService.ts`): a caller holds a destroyed client. The line now carries the asker's frames (`readerFrames`); the next log names it, then stop it pulling. The login's catch-up (`initializeConnection`) and the Welcome pull (`recovery.ts`) were read and are not it.
+1. **`[PENDING] pull ... on a DESTROYED MLS client`** (`BaseMlsService.ts`): a caller holds a destroyed client. The line now carries the asker's frames (`utils/stackFrames.ts`); the next log names it, then stop it pulling. The login's catch-up (`initializeConnection`) and the Welcome pull (`recovery.ts`) were read and are not it.
 2. **`[CanariDBLog] is still open elsewhere - delete deferred`** (`utils/indexedDbDelete.ts:35`): NOT explained. Read 2026-12-20: `deviceReset` closes the log connection before the delete, and the log's own connection answers a `versionchange` delete with `end`, so a same-document holder cannot block it; the holder is another document without that handler (a tab or worker on an older build, plausible during a deploy). Closing earlier or awaiting the in-flight flush was tried and did not change a fake-indexeddb delete, so nothing was shipped. Needs a reading that names the other holder (tab count, build) before a fix.
 
 **Check:** a web reading of sign-out and a device revocation shows none of the two lines.

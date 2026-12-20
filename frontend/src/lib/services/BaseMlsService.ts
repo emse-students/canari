@@ -63,6 +63,7 @@ import {
   isTerminalWelcomeRefusal,
   whyWelcomeUndeliverable,
   type RefusedAdmit,
+  type RevocationVerdict,
   type WelcomeAddressability,
   ADD_LOCK_WAIT_BOUND_MS,
   boundAddLockWait,
@@ -104,7 +105,7 @@ import { sealedFrameEpoch } from '$lib/mls-client/sealedFrameEpoch';
 import { fingerprintKeyPackage, type DatedKeyPackage } from '$lib/mls-client/keyPackages';
 import { noteOwnLeafRefreshed, refreshLeafIfDue } from '$lib/mls-client/leafRefresh';
 import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
-import { readerFrames } from '$lib/utils/svelteWarningAudit';
+import { readerFrames } from '$lib/utils/stackFrames';
 import { UnpublishedBranchError } from '$lib/mls-client/publishedBranch';
 import {
   MlsStateUnreadableNowError,
@@ -2240,6 +2241,11 @@ export abstract class BaseMlsService implements IMlsService {
   /** @see pinResetElsewhereCallback */
   onPinResetElsewhere(callback: () => void): void {
     this.pinResetElsewhereCallback = callback;
+  }
+
+  /** @inheritdoc */
+  revocationVerdict(userId: string, deviceId: string): Promise<RevocationVerdict> {
+    return this.delivery.revocationVerdict(userId, deviceId);
   }
 
   /** Asks the server whether the named device is denylisted. `false` when the question cannot be reached. */

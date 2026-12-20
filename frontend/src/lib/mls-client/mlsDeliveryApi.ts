@@ -292,6 +292,13 @@ export interface ExclusionWindow {
 export type GroupExclusions = ReadonlyMap<string, readonly ExclusionWindow[]>;
 
 /** The answer did not have the shape the exclusions route promises - typed, so no caller reads a message. */
+/**
+ * What a revocation check came to: the server's `revoked` / `not-revoked`, or `not-asked` when the
+ * session had already ended, so no request left and nothing was learned either way. A caller that
+ * logs a DISAGREEMENT with a frame must not log it for `not-asked`.
+ */
+export type RevocationVerdict = 'revoked' | 'not-revoked' | 'not-asked';
+
 export class MalformedExclusionsError extends Error {
   constructor(detail: string) {
     super(`malformed exclusions answer: ${detail}`);
@@ -1790,6 +1797,14 @@ export class MlsDeliveryApi {
    * has nothing to do with revocation - a wrong answer no caller could see was wrong.
    */
   async isDeviceRevoked(userId: string, deviceId: string): Promise<boolean> {
+    return (await this.revocationVerdict(userId, deviceId)) === 'revoked';
+  }
+
+  /**
+   * {@link isDeviceRevoked} with its third answer told apart: `not-asked` (the session had ended, no
+   * request left) is not `not-revoked` (the server answered no). Never rejects.
+   */
+  async revocationVerdict(userId: string, deviceId: string): Promise<RevocationVerdict> {
     try {
       const res = await this.f(
         `${this.historyUrl}/api/mls/devices/${encodeURIComponent(userId)}/${encodeURIComponent(deviceId)}/revoked`,
@@ -1797,10 +1812,10 @@ export class MlsDeliveryApi {
       );
       if (!res.ok) {
         console.warn(`[MLS] revocation check answered ${res.status} - treated as NOT revoked`);
-        return false;
+        return 'not-revoked';
       }
       const d = (await res.json()) as { revoked?: boolean };
-      return d.revoked === true;
+      return d.revoked === true ? 'revoked' : 'not-revoked';
     } catch (e) {
       // ...AND ONLY WHEN THE REFUSAL NAMES THE DEVICE ASKED ABOUT: the session may be bound to an
       // id this install has since rotated away from, whose revocation says nothing about this one.
@@ -1811,7 +1826,7 @@ export class MlsDeliveryApi {
             ? '[MLS] revocation check: the server ended this session BECAUSE the device was revoked by its owner - revoked'
             : `[MLS] revocation check: the session ended by the revocation of ANOTHER device (${sanitizeForLog(e.revoked.deviceId)}) - not this one, not revoked`
         );
-        return mine;
+        return mine ? 'revoked' : 'not-revoked';
       }
       // A DEAD SESSION IS AN ANSWER OF THE AUTH LAYER, AND NOTHING WAS ASKED: the token was refused
       // before any request left (web readings of 2026-12-04: the check met the credential a
@@ -1822,14 +1837,14 @@ export class MlsDeliveryApi {
         console.info(
           '[MLS] revocation check not asked: the session has ended, the auth layer signs out - not a proof of revocation'
         );
-        return false;
+        return 'not-asked';
       }
       console.warn(
         isTransportFailure(e)
           ? `[MLS] revocation check unreachable - treated as NOT revoked: ${String(e)}`
           : `[MLS] revocation check not answered - treated as NOT revoked: ${String(e)}`
       );
-      return false;
+      return 'not-revoked';
     }
   }
 
