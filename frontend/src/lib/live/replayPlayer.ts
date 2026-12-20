@@ -41,7 +41,12 @@ import {
   type LiveVideoLike,
 } from './livePlayer';
 import { liveRetryDelayMs } from './liveViewerState';
-import { mediaStartsMs, measuredPositionAt, segmentPositionAt } from './replayTimeline';
+import {
+  arrivalMsAtMedia,
+  mediaStartsMs,
+  measuredPositionAt,
+  segmentPositionAt,
+} from './replayTimeline';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import type { LiveReplayPage, LiveReplaySegment } from './types';
 
@@ -225,7 +230,16 @@ export interface ReplayPlayerOptions {
   /** Told every state change. */
   onState(state: ReplayState): void;
   /** Told the first page's facts: the post, the length, and the expiry with the server's clock. */
-  onMeta?(meta: { postId: string; durationMs: number; expiresAt: string; serverNow: string }): void;
+  onMeta?(meta: {
+    postId: string;
+    durationMs: number;
+    expiresAt: string;
+    serverNow: string;
+    /** The chat is kept with this replay: the page then asks for the lines, with {@link key}. */
+    chatKept: boolean;
+    /** The live key (never logged): the kept chat lines are sealed under it. */
+    key: string;
+  }): void;
   deps?: Partial<ReplayPlayerDeps> & Pick<ReplayPlayerDeps, 'attach'>;
 }
 
@@ -353,6 +367,14 @@ export class ReplayPlayer {
     this.liveId = opts.liveId;
     this.video = opts.video;
     this.deps = { ...defaultDeps, ...opts.deps } as ReplayPlayerDeps;
+  }
+
+  /**
+   * Where the picture at `mediaSeconds` of the video sits on the server's arrival clock, the clock the
+   * kept chat lines are placed on (`arrivalMsAtMedia`); null before any segment is listed.
+   */
+  arrivalMsAt(mediaSeconds: number): number | null {
+    return arrivalMsAtMedia(this.segments, this.placed, mediaSeconds * 1000);
   }
 
   /** The state on screen now. */
@@ -688,6 +710,8 @@ export class ReplayPlayer {
         durationMs: page.durationMs,
         expiresAt: page.expiresAt,
         serverNow: page.serverNow,
+        chatKept: page.chatKept === true,
+        key: page.key,
       });
       // The bar reads the replay's own length from the first frame, before any media is in.
       if (this.source && page.durationMs > 0) this.source.duration = page.durationMs / 1000;

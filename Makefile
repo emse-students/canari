@@ -332,6 +332,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/box-cleanup.test.sh
 	@bash .github/scripts/tests/workflow-expressions.test.sh
 	@bun .github/scripts/tests/action-pins.test.mjs
+	@bun .github/scripts/tests/app-token-permissions.test.mjs
 	@bun .github/scripts/tests/image-digest-pins.test.mjs
 	@bun .github/scripts/tests/ecosystem-shape-vendored.test.mjs
 	@bun .github/scripts/tests/secret-levels.test.mjs

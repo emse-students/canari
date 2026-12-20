@@ -8,11 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import ReplayPane from './ReplayPane.svelte';
 import { LiveRefusalError } from '$lib/live/api';
+import { sealLiveChatMessage } from '$lib/live/liveChatCrypto';
 import type { PostEntity } from '$lib/posts/api';
 
 vi.mock('$lib/components/shared/VideoPlayer.svelte', async () => ({
   default: (await import('./ReplayVideoStub.test-helper.svelte')).default,
 }));
+// The signed-in account, written out here: a mock factory runs before the file's consts.
+vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'a'.repeat(64) }));
 vi.mock('$lib/paraglide/messages', () => ({
   m: new Proxy(
     {},
@@ -77,7 +80,7 @@ function render(
     create: () => new FakeSource(),
     isTypeSupported: () => true,
   }),
-  extra: { post?: PostEntity; loadCover?: unknown } = {}
+  extra: { post?: PostEntity; loadCover?: unknown; chatDeps?: unknown } = {}
 ) {
   const target = document.createElement('div');
   document.body.appendChild(target);
@@ -91,7 +94,13 @@ function render(
       active,
       playerSafeBottom: true,
       onReady,
-      deps: { fetchReplay: fetchReplay as never, mediaSource: mediaSource as never },
+      chatDeps: extra.chatDeps as never,
+      deps: {
+        fetchReplay: fetchReplay as never,
+        mediaSource: mediaSource as never,
+        // A segment that never arrives: the player waits, the page stays mounted, no real request is made.
+        fetchSegment: (() => new Promise(() => {})) as never,
+      },
     },
   });
   mounted.push(instance);
@@ -244,5 +253,102 @@ describe('ReplayPane', () => {
     );
     await settle();
     expect(target.querySelector('[data-replay-cover]')).toBeNull();
+  });
+
+  describe('the chat kept with the replay', () => {
+    const KEY = 'ab'.repeat(32);
+    const LIVE_UUID = '0b6f3a2e-9c1d-4e5f-8a7b-1c2d3e4f5a6b';
+    const ME = 'a'.repeat(64);
+    const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const keptPost = { ...post, liveId: LIVE_UUID } as PostEntity;
+    const segmentsPage = () =>
+      page({
+        liveId: LIVE_UUID,
+        key: KEY,
+        chatKept: true,
+        segments: [{ index: 0, name: 's0', bytes: 10, atMs: 0 }],
+      });
+    const chatLine = async (n: number, text: string, author: string, atMs: number) => ({
+      id: `m${n}`,
+      clientId: uuid(n),
+      authorId: author,
+      sealed: await sealLiveChatMessage(KEY, LIVE_UUID, uuid(n), author, text),
+      atMs,
+    });
+    const at = (target: HTMLElement, seconds: number, event: 'timeupdate' | 'seeked') => {
+      const video = target.querySelector('video')!;
+      Object.defineProperty(video, 'currentTime', { value: seconds, configurable: true });
+      video.dispatchEvent(new Event(event));
+      flushSync();
+    };
+    const shown = (target: HTMLElement) =>
+      [...target.querySelectorAll('[data-replay-chat-line]')].map((e) =>
+        e.getAttribute('data-replay-chat-line')
+      );
+    const rendered = async (fetchChat: unknown, deleteLine = vi.fn(async () => {})) => {
+      vi.mocked(console.debug).mockClear();
+      const lines = [
+        await chatLine(1, 'un', 'b'.repeat(64), 1000),
+        await chatLine(2, 'deux', 'b'.repeat(64), 5000),
+        await chatLine(3, 'trois', ME, 9000),
+      ];
+      const fetcher =
+        fetchChat ?? vi.fn(async () => ({ liveId: LIVE_UUID, lines, nextFrom: null }));
+      const out = render(true, async () => segmentsPage(), vi.fn(), undefined, {
+        post: keptPost,
+        chatDeps: { fetchChat: fetcher, deleteLine },
+      });
+      await settle();
+      // The lines are opened by real WebCrypto, which settles on its own time, not a microtask's.
+      await vi.waitFor(() =>
+        expect(console.debug).toHaveBeenCalledWith(expect.stringContaining('chat of'))
+      );
+      await vi.waitFor(() =>
+        expect(console.debug).toHaveBeenCalledWith(expect.stringMatching(/3 line\(s\), 0 dropped/))
+      );
+      await settle();
+      return { ...out, fetcher, deleteLine };
+    };
+
+    it('shows the lines at or before the playhead, and a seek back or forward redraws them', async () => {
+      const { target } = await rendered(undefined);
+      expect(shown(target)).toEqual([]);
+      at(target, 6, 'timeupdate');
+      expect(shown(target)).toEqual(['m1', 'm2']);
+      at(target, 0.5, 'seeked');
+      expect(shown(target)).toEqual([]);
+      at(target, 10, 'seeked');
+      expect(shown(target)).toEqual(['m1', 'm2', 'm3']);
+    });
+
+    it('asks for no chat at all when the replay page says it is not kept', async () => {
+      const fetchChat = vi.fn();
+      render(true, async () => ({ ...segmentsPage(), chatKept: false }), vi.fn(), undefined, {
+        post: keptPost,
+        chatDeps: { fetchChat },
+      });
+      await settle();
+      expect(fetchChat).not.toHaveBeenCalled();
+    });
+
+    it('lets the author delete their own line: gone at once, the server asked, put back if it refuses', async () => {
+      const deleteLine = vi.fn(async () => {});
+      const { target } = await rendered(undefined, deleteLine);
+      at(target, 10, 'timeupdate');
+      target.querySelector<HTMLElement>('[data-replay-chat-delete]')!.click();
+      await settle();
+      expect(deleteLine).toHaveBeenCalledExactlyOnceWith(LIVE_UUID, 'm3');
+      expect(shown(target)).toEqual(['m1', 'm2']);
+
+      const refused = vi.fn(async () => {
+        throw new Error('network');
+      });
+      document.body.innerHTML = '';
+      const second = await rendered(undefined, refused);
+      at(second.target, 10, 'timeupdate');
+      second.target.querySelector<HTMLElement>('[data-replay-chat-delete]')!.click();
+      await settle();
+      expect(shown(second.target)).toEqual(['m1', 'm2', 'm3']);
+    });
   });
 });

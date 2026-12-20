@@ -35,7 +35,8 @@ export class LiveChatController {
   async post(
     @Param('id') id: string,
     @Headers('x-user-id') userId: string,
-    @Body() body: { clientId?: unknown; sealed?: unknown; mentions?: unknown }
+    @Body()
+    body: { clientId?: unknown; sealed?: unknown; mentions?: unknown; replayNotice?: unknown }
   ) {
     const caller = callerOf(userId);
     await this.lives.mayChat(caller, id);

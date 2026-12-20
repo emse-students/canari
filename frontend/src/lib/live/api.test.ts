@@ -37,6 +37,8 @@ import {
   fetchWithdrawnBroadcasters,
   fetchLiveManifest,
   fetchLiveReplay,
+  fetchLiveReplayChat,
+  deleteLiveReplayChatLine,
   fetchLivePoster,
   fetchLiveSegment,
   isLiveCut,
@@ -629,6 +631,13 @@ describe('the chat routes (WP-L6)', () => {
       body: JSON.stringify({ clientId: CLIENT, sealed: 'c2VhbGVk', mentions: [CARA] }),
     });
 
+    // The consent proof rides only when the client drew the notice.
+    apiFetch.mockResolvedValueOnce(json(201, { id: 'm3', seq: 3 }));
+    await postLiveMessage(LIVE, CLIENT, 'c2VhbGVk', [], true);
+    expect(apiFetch.mock.lastCall![1].body).toBe(
+      JSON.stringify({ clientId: CLIENT, sealed: 'c2VhbGVk', replayNotice: true })
+    );
+
     apiFetch.mockResolvedValueOnce(json(201, { burstId: CLIENT, seq: 3 }));
     await postLiveReactions(LIVE, CLIENT, { like: 2 });
     expect(apiFetch).toHaveBeenLastCalledWith(`https://social.test/api/lives/${LIVE}/reactions`, {
@@ -677,5 +686,25 @@ describe('fetchLiveMentionAudience (owner, 2026-11-09)', () => {
     apiFetch.mockClear();
     expect(await fetchLiveMentionAudience(LIVE, [])).toEqual([]);
     expect(apiFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('the chat kept with a replay', () => {
+  it('reads a page by its cursor and the moderation flag, and deletes one line (204)', async () => {
+    apiFetch.mockImplementation(async () => json(200, { liveId: LIVE, lines: [], nextFrom: null }));
+    await fetchLiveReplayChat(LIVE);
+    expect(apiFetch).toHaveBeenLastCalledWith(
+      `https://social.test/api/lives/${LIVE}/replay/chat`,
+      {}
+    );
+    await fetchLiveReplayChat(LIVE, 40, { moderation: true });
+    expect(apiFetch).toHaveBeenLastCalledWith(
+      `https://social.test/api/lives/${LIVE}/replay/chat?from=40&moderation=true`,
+      {}
+    );
+    apiFetch.mockImplementation(async () => new Response(null, { status: 204 }));
+    await deleteLiveReplayChatLine(LIVE, 'm1');
+    expect(apiFetch.mock.lastCall![0]).toBe(`https://social.test/api/lives/${LIVE}/replay/chat/m1`);
+    expect(apiFetch.mock.lastCall![1].method).toBe('DELETE');
   });
 });

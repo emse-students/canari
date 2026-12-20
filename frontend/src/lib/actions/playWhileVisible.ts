@@ -137,6 +137,31 @@ export function isExpectedPlayInterruption(
   );
 }
 
+/**
+ * A MUTED ambient video refused with `NotAllowedError` is the engine's STANDING answer, not a fault of
+ * this video: WebKit in Low Power Mode and a data-saving WebView refuse every autoplay, muted or not,
+ * and the card keeps its first frame and its play button (the paused element draws it). Every video of
+ * the page gets the same answer, so the sentence is said for the FIRST one of the session and the
+ * rest are counted (one iOS log held a line per video). `NotSupportedError` (a source the device
+ * cannot decode) and an unexplained `AbortError` are about ONE video and stay a warning each.
+ */
+export function isStandingAutoplayRefusal(name: string, muted: boolean): boolean {
+  return name === 'NotAllowedError' && muted;
+}
+
+let standingRefusals = 0;
+
+/** Counts a standing refusal; `true` for the session's first, which says the whole sentence. */
+export function noteStandingAutoplayRefusal(): boolean {
+  standingRefusals += 1;
+  return standingRefusals === 1;
+}
+
+/** Forgets the count: tests only. */
+export function resetStandingAutoplayRefusalsForTest(): void {
+  standingRefusals = 0;
+}
+
 /** The latest `play()` asked on each ambient video: a rejection of an older one was superseded. */
 const playGeneration = new WeakMap<HTMLVideoElement, number>();
 
@@ -171,6 +196,20 @@ function tryPlay(video: HTMLVideoElement) {
       })
     ) {
       Log.d('VIDEO', `playWhileVisible: play() interrupted (${name}) by a pause or a new load`);
+      return;
+    }
+    if (isStandingAutoplayRefusal(name, video.muted)) {
+      if (noteStandingAutoplayRefusal()) {
+        console.warn(
+          '[video] playWhileVisible: the engine refuses muted autoplay (Low Power Mode or data saving) - every feed video keeps its first frame and play button; counted from here',
+          { name }
+        );
+      } else {
+        Log.d(
+          'VIDEO',
+          `playWhileVisible: play() refused (${name}, muted) - ${standingRefusals} this session`
+        );
+      }
       return;
     }
     console.warn('[video] playWhileVisible: play() refused', { name, muted: video.muted });

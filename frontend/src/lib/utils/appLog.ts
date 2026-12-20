@@ -780,6 +780,40 @@ async function reportPreviousWriterStall(): Promise<void> {
   );
 }
 
+/** What the system recorded of the previous process's death, as `canariProcessExit` answers it (Android). */
+export interface PreviousProcessVerdict {
+  /** A defect of its own, or a death at foreground/visible importance: the only deaths worth accusing. */
+  inFront: boolean;
+  reason: string;
+  importance: string;
+}
+
+/**
+ * Takes the native verdict on the previous process's death, ONCE per process (the native side hands
+ * it to the first page only). `null` where there is none to take: iOS, an older Android, a build
+ * without the bridge, or a page reloaded in a live process. Never throws.
+ */
+function takePreviousProcessVerdict(): PreviousProcessVerdict | null {
+  try {
+    const bridge = (window as Window & { canariProcessExit?: { take(): string } })
+      .canariProcessExit;
+    const raw = bridge?.take();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PreviousProcessVerdict>;
+    if (
+      typeof parsed.inFront !== 'boolean' ||
+      typeof parsed.reason !== 'string' ||
+      typeof parsed.importance !== 'string'
+    ) {
+      return null;
+    }
+    return { inFront: parsed.inFront, reason: parsed.reason, importance: parsed.importance };
+  } catch (error) {
+    console.warn(`[APPLOG] the previous process's verdict could not be read: ${String(error)}`);
+    return null;
+  }
+}
+
 /**
  * At boot, once: a marker still set means the previous session ended on screen, or that its last
  * leave-screen write never settled (see the module doc). One line, written with the next batch.
@@ -792,8 +826,20 @@ async function reportPreviousWriterStall(): Promise<void> {
  * backgrounded app is normal and must never be reported as a fault, so the line accuses nothing: it
  * marks where the log may have lost its last lines, and when the app left the screen.
  */
-async function reportPreviousSessionEnd(state: Exclude<MarkerState, null>): Promise<void> {
+async function reportPreviousSessionEnd(
+  state: Exclude<MarkerState, null>,
+  exit: PreviousProcessVerdict | null
+): Promise<void> {
   const last = await lastWrittenStamp();
+  if (state.kind === 'on-screen' && exit !== null && !exit.inFront) {
+    // THE MARKER SAYS WHERE THE PAGE LAST WAS; THE SYSTEM SAYS WHERE THE PROCESS DIED. A cached or
+    // service process was not on screen: the page is frozen the moment the app leaves, before the
+    // leave edge could mark it (production 2026-12-19: 78 such lines, none a crash).
+    console.info(
+      `[APPLOG] the previous session's process ended in the background (reason=${exit.reason} importance=${exit.importance}) - not on screen, nothing crashed; last written line at ${last}`
+    );
+    return;
+  }
   if (state.kind === 'on-screen') {
     console.warn(
       `[APPLOG] the previous session ended while on screen (killed or crashed) - last written line at ${last}`
@@ -1002,13 +1048,15 @@ export function installAppLogFlushTriggers(): void {
   // Read BEFORE this session sets its own marker.
   const keepMarker = isMobileTauriRuntime();
   const previous = keepMarker ? readOnScreenMarker() : null;
+  // Taken at EVERY boot, marker or not: the native side hands it to the process's first page only.
+  const exit = keepMarker ? takePreviousProcessVerdict() : null;
   // The spill is folded FIRST, through the write chain, so the previous session's report names the
   // true last line and no write of this session lands before the lines that are older than it.
   const folded =
     keepMarker && isSpillAvailable()
       ? (flushChain = flushChain.then(() => foldSpillIntoRing()))
       : Promise.resolve();
-  if (previous) void folded.then(() => reportPreviousSessionEnd(previous));
+  if (previous) void folded.then(() => reportPreviousSessionEnd(previous, exit));
   if (keepMarker) void reportPreviousWriterStall();
   if (keepMarker && isAppInForeground()) writeOnScreenMarker('on-screen');
   onAppScreenChange((onScreen) => {

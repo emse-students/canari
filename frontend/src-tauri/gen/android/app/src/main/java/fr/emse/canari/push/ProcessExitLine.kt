@@ -159,6 +159,25 @@ object ProcessExitLine {
     fun plan(records: List<Exit>, reported: Set<String>, zone: ZoneId): List<Report> =
         unreported(records, reported).map { Report(level(it), format(it, zone), it.key) }
 
+    /**
+     * Whether the process died IN FRONT of the user: a defect of its own (crash, native crash, ANR,
+     * initialisation failure, excessive resource usage) whatever it was doing, or any death at the
+     * importance of a foreground or visible process. A cached, service, foreground-service or
+     * top-sleeping process was NOT on screen when it died, whatever the page's last on-screen marker
+     * says: the page is frozen the moment the app leaves, before it can mark the leave (production
+     * 2026-12-19: 78 "ended while on screen" lines, every one of them a cached or service death -
+     * user-requested, other, low-memory, a self-exit of the activity's destruction - and none a crash).
+     * Read by the page through `canariProcessExit`; the verdict is made HERE, once.
+     */
+    fun diedInFront(exit: Exit): Boolean = when (exit.reason) {
+        CRASH, CRASH_NATIVE, ANR, INITIALIZATION_FAILURE, EXCESSIVE_RESOURCE_USAGE -> true
+        else -> importanceName(exit.importance).let { it == "foreground" || it == "visible" }
+    }
+
+    /** The JSON the page reads: the verdict and the two names that justify it (system constants only). */
+    fun verdictJson(exit: Exit): String =
+        "{\"inFront\":${diedInFront(exit)},\"reason\":\"${reasonName(exit.reason)}\",\"importance\":\"${importanceName(exit.importance)}\"}"
+
     /** The line: one sentence, ASCII, the instant in the device's zone. */
     fun format(exit: Exit, zone: ZoneId): String {
         val at = STAMP.format(Instant.ofEpochMilli(exit.atMs).atZone(zone))

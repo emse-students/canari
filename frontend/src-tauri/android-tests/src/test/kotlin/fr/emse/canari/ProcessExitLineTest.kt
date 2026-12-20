@@ -137,4 +137,28 @@ class ProcessExitLineTest {
         assertTrue(plan[0].line.contains("reason=native-crash"))
         assertTrue(ProcessExitLine.plan(list, setOf("1000", "2000"), utc).isEmpty())
     }
+
+    @Test
+    fun `only a death in front, or a defect of its own, is a death in front`() {
+        fun front(reason: Int, importance: Int) = ProcessExitLine.diedInFront(Exit(reason, importance, 0, 0L))
+        // The 2026-12-19 population: every one of these was cached or service, none a crash.
+        assertFalse(front(10, 400)) // user-requested, cached
+        assertFalse(front(13, 400)) // other, cached
+        assertFalse(front(3, 400)) // low-memory, cached
+        assertFalse(front(1, 125)) // exit-self, foreground-service
+        assertFalse(front(16, 125)) // package-updated, foreground-service
+        assertFalse(front(1, 400)) // exit-self, cached
+        assertTrue(front(3, 100)) // low-memory in front
+        assertTrue(front(2, 200)) // signaled, visible
+        assertTrue(front(4, 400)) // a crash is a defect whatever it was doing
+        assertTrue(front(6, 400)) // an ANR too
+    }
+
+    @Test
+    fun `the verdict the page reads names its two constants`() {
+        assertEquals(
+            "{\"inFront\":false,\"reason\":\"user-requested\",\"importance\":\"cached\"}",
+            ProcessExitLine.verdictJson(Exit(10, 400, 0, 0L)),
+        )
+    }
 }
