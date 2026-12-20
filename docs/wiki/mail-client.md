@@ -514,7 +514,7 @@ Owner feedback on the Mail tab, from the Mi 9T:
 
 ### Review follow-ups (2026-12-08)
 
-"Tout marquer comme lu" shows only when a whole folder is listed (no query, a folder open, something unread: `canMarkFolderRead`). The action takes the same `actTurn` as `act` and `decide`, waits for the outbox to drain and is refused (`behind-owed-actions`) if it still owes, so it never overtakes an older queued `unread`. A failed read restores only the rows it changed, and a live `reloadListed` mid-flight keeps the rows the optimistic read cleared (`clearedByFolderRead`). The Delete key ignores key repeat and an open compose; the row menu traps Tab. On the phone the status strip above `/mail` takes the mail surface (`data-mail-phone`, app.css).
+"Tout marquer comme lu" shows only when a whole folder is listed (no query, a folder open, something unread: `canMarkFolderRead`). The action takes the same `actTurn` as `act` and `decide`, waits for the outbox to drain and is refused (`behind-owed-actions`) if it still owes, so it never overtakes an older queued `unread`. A failed read restores only the rows it changed, and a live `reloadListed` mid-flight keeps the rows the optimistic read cleared (`clearedByFolderRead`). The Delete key ignores key repeat and an open compose; the row menu traps Tab. On the phone `/mail` wears the same top bar as every tab: the phone header owns the status strip, one surface ([section-backdrops](frontend/section-backdrops.md#the-top-bar-one-surface-glass-or-solid)).
 
 ## The search belongs to the list, and a new list starts clean (owner, 2026-12-08)
 

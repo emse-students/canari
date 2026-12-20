@@ -115,3 +115,42 @@ measured**: a phone (the Mi 9T), where GPU raster cost shows ([backlog](../backl
 Before (setting off) and after, fictional demo data only, kept out of the repository with the other
 trial pages: `section-backdrops-pr/` beside the trial (`feed-light-off|on`, `agenda-dark-off|on`,
 `settings-dark-on`, `feed-phone-dark-on`).
+
+## The top bar: one surface, glass or solid
+
+Owner, 2026-12-20: on a phone the backdrop ran behind the status bar (clock, battery) and was then cut by the
+opaque Canari header. Now the strip and `MobileHeader` are ONE element (`.phone-header`): the header owns the
+safe-area inset as its `padding-top` (height `3.5rem + inset`) and the shell gives its own top padding back
+(`@media (width < 48rem)`, no banner up; with a banner the strip stays the page ground and the header is a plain
+`3.5rem`). The backdrop already starts at y = 0, so it shows under the whole bar.
+
+- **Which material is a table by platform**, `frontend/src/lib/mobile/topBarSurface.ts`: `TOP_BAR_SURFACE = {ios:
+  'glass', android: 'glass'}`, everything else (website, desktop, a phone's browser) `solid`. No timer, no frame
+  sampling, no feature guess; **flipping Android to solid is that one line.** Reduced transparency (and a WebView without
+  `backdrop-filter`) makes the glass solid through the ONE shared fallback block of `app.css` that turns the
+  `--glass-chrome-*` tokens opaque; the bar has no rule of its own for it.
+- **Glass** is `.glass-surface`: the `--glass-chrome-bg` / `--glass-chrome-blur` tokens of `.glass-chrome` (one
+  recipe) without its pill border and shadow. The iOS tab bar is a native `UITabBar` (Liquid Glass, drawn by the
+  plugin), so no CSS can share a recipe with it; the web glass tokens are the only shared set.
+- **Solid** is `--surface-elevated`, the header's colour in both themes.
+- **Contrast** (`backdropContrast.test.ts`): main and muted icons on the glass over the worst phone ground (two blob
+  peaks, no pattern, the blur's `saturate(180%)` applied) are at least 5.3:1 in light and dark, every section (measured floor 5.32, asserted as 5.3).
+- **Not done: content scrolling UNDER the header.** The header stays in the flow, so only the backdrop is blurred.
+  Overlaying it needs `top` offsets on the ~16 `sticky top-0` sites and a padded chat shell
+  ([backlog](../backlog.d/top-bar-scroll-under.md)).
+- **Scroll cost of the glass (Chrome 4x CPU, demo build, 390 px phone, headless software raster, 2026-12-20).** Four
+  alternated passes each of 599 frames (Feed scrolled up and down, bar `solid` versus `glass`, light and dark, the
+  header's own class toggled on the same page): frames over 33 ms, solid 0, 5, 11, 0 (16) versus glass 3, 6, 6, 6 (21);
+  median 16.7 ms and p95 16.8 ms in all eight passes. The spread between two identical solid passes is larger than the
+  gap, so no cost is visible here. The layer behind the glass is static, which is the cheap case; the phones are
+  the real reading (procedure below). "Before" (an opaque bar over a strip) is the `solid` variant: same paint cost.
+- **Web and desktop** keep their bar: the website has no status strip (inset 0) and from 48 rem the header is not drawn.
+
+### Reading procedure for the bench phones (the lead, next pre-release)
+
+On the Mi 9T (Android) and the iPhone 12, in light and dark: (1) look at the top of Feed, Discussions and Agenda: no
+seam between the clock area and the header, the tint visible through it; (2) scroll the Feed 20 posts up and down and
+the Discussions list, watching for dropped frames (Android: `adb shell dumpsys gfxinfo <package> framestats` reset
+before, read after; or the Profile GPU rendering bars); (3) compare against Settings, "Fonds decores" off.
+**Android flips to `solid` if frames over 33 ms rise noticeably against the same scroll with a solid bar (the bar is
+the only variable), or the header judders.** The iPhone is flipped on the same reading.
