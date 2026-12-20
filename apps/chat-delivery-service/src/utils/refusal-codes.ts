@@ -164,6 +164,12 @@ export const RefusalCode = {
    * honest client reads it as "ask a member" (`no_leaf_of_user`) and never builds the commit again.
    */
   EXTERNAL_ENTRY_NOT_ADMITTED: 'EXTERNAL_ENTRY_NOT_ADMITTED',
+  /**
+   * 503 - the commit gate could not read the stored base it judges an external commit on (a failed
+   * read inside the advance's transaction, which aborts it). Nothing advanced or was written; the
+   * same commit submitted again is the cure.
+   */
+  ADMISSION_UNREADABLE: 'ADMISSION_UNREADABLE',
 } as const;
 
 /** A stable refusal code of this service. */

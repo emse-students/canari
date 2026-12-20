@@ -342,7 +342,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       // Epoch advanced and persisted, inside the transaction.
       expect(transaction).toHaveBeenCalledTimes(1);
       expect(groupUpdate).toHaveBeenCalledWith(
-        { id: 'group-1', activeEpoch: 5 },
+        { id: 'group-1', activeEpoch: 5, deletedAt: expect.any(FindOperator) },
         { activeEpoch: 6, epochSeatGeneration: 0 }
       );
       // Commit stored keyed by the epoch it advances FROM.
@@ -428,7 +428,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       // One transaction for both writes - which is the whole claim.
       expect(transaction).toHaveBeenCalledTimes(1);
       expect(groupUpdate).toHaveBeenCalledWith(
-        { id: 'group-1', activeEpoch: 5 },
+        { id: 'group-1', activeEpoch: 5, deletedAt: expect.any(FindOperator) },
         { activeEpoch: 6, epochSeatGeneration: 0 }
       );
     });
@@ -496,7 +496,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
 
       expect(res.accepted).toBe(true);
       expect(groupUpdate).toHaveBeenCalledWith(
-        { id: 'group-1', activeEpoch: 5 },
+        { id: 'group-1', activeEpoch: 5, deletedAt: expect.any(FindOperator) },
         { activeEpoch: 6, epochSeatGeneration: 0 }
       );
       expect(txInsertBuilder.values).not.toHaveBeenCalled();
@@ -817,6 +817,16 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         expect(countedRows()).toEqual([]);
       });
 
+      it('FAILS the commit typed (503) in count mode too when the base read throws', async () => {
+        groupInfoFind().mockRejectedValue(new Error('db down'));
+
+        const failure = await externalJoin('user-7', true).catch((e: unknown) => e);
+
+        expect(failure).toBeInstanceOf(ServiceUnavailableException);
+        expect(countedRows()).toEqual([]);
+        expect(commitInsertBuilder.values).not.toHaveBeenCalled();
+      });
+
       it('says an unread reading in ONE warning, with its reason', async () => {
         groupInfoFind().mockResolvedValue(null);
         const warn = jest.spyOn(
@@ -982,6 +992,31 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         ).toBe(true);
         expect(countedRows()).toEqual([]);
         expect(commitInsertBuilder.values).not.toHaveBeenCalled();
+      });
+
+      it('answers Gone, not epoch_mismatch, when the advance matched nothing because the group ended', async () => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+        groupUpdate.mockResolvedValueOnce({ affected: 0 });
+        txGroupFind.mockResolvedValueOnce([{ id: 'group-1', deletedAt: new Date() }]);
+
+        const failure = await externalJoin('user-2', true).catch((e: unknown) => e);
+
+        expect(failure).toBeInstanceOf(GoneException);
+        expect((failure as GoneException).getResponse()).toMatchObject({ error: 'group_deleted' });
+        // Nothing of it is recorded: no base, no commit log, no count.
+        expect(txInsertBuilder.values).not.toHaveBeenCalled();
+        expect(commitInsertBuilder.values).not.toHaveBeenCalled();
+        expect(countedRows()).toEqual([]);
+      });
+
+      it('answers epoch_mismatch when the advance matched nothing because another commit landed first', async () => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+        groupUpdate.mockResolvedValueOnce({ affected: 0 });
+        txGroupFind.mockResolvedValueOnce([{ id: 'group-1', deletedAt: null }]);
+
+        const res = await externalJoin('user-2', true);
+
+        expect(res).toMatchObject({ accepted: false, reason: 'epoch_mismatch' });
       });
 
       it('reads the switch BEFORE the transaction, never inside it', async () => {
@@ -3069,7 +3104,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
           })
         );
         expect(groupUpdate).toHaveBeenCalledWith(
-          { id: 'group-1', activeEpoch: 5 },
+          { id: 'group-1', activeEpoch: 5, deletedAt: expect.any(FindOperator) },
           { activeEpoch: 6, epochSeatGeneration: 0 }
         );
         // Delivered FROM the stored row - its id is what lets the device ACK it - as a silent,

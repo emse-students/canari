@@ -1141,6 +1141,26 @@ describe('BaseMlsService.externalJoin', () => {
     expect(ctx.mergePendingCommit).not.toHaveBeenCalled();
   });
 
+  it('reads the gate\'s 503 ADMISSION_UNREADABLE as an answer: retried, then a typed refusal, never "unreachable"', async () => {
+    const ctx = makeCtx();
+    ctx.delivery.fetchGroupInfo.mockResolvedValue({
+      groupInfo: 'AA==',
+      baseEpoch: 5,
+      activeEpoch: 5,
+    });
+    ctx.delivery.submitCommit.mockRejectedValue(
+      new ApiRefusalError(503, 'ADMISSION_UNREADABLE', 'Commit submission HTTP error (503)')
+    );
+
+    expect(await externalJoin(ctx, 'g')).toEqual({
+      joined: false,
+      reason: 'refused',
+      serverReason: 'admission_unreadable',
+    });
+    expect(ctx.delivery.submitCommit).toHaveBeenCalledTimes(3);
+    expect(ctx.mergePendingCommit).not.toHaveBeenCalled();
+  });
+
   it('reports a seat claim overtaken on every attempt as a typed refusal', async () => {
     const ctx = makeCtx();
     ctx.delivery.fetchGroupInfo.mockResolvedValue({

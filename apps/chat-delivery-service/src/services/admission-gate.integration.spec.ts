@@ -17,7 +17,7 @@
  * GATED ON `CHAT_DELIVERY_IT_DATABASE_URL`, the name every chat-delivery integration spec reads; CI's
  * `test-chat-delivery-integration` sets it (postgres:18). A throwaway schema, dropped at the end.
  */
-import { Logger, ServiceUnavailableException } from '@nestjs/common';
+import { GoneException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import type Redis from 'ioredis';
@@ -289,7 +289,7 @@ maybe('the commit gate refusal and its lock order (PostgreSQL)', () => {
    * `dm_groups` row (as `tombstoneGroups` does first) and is about to delete the base; the commit is
    * started and PARKS on the `dm_groups` advance - which, in the right order, it reaches before it has
    * locked `mls_group_info`. The deletion then deletes the base: with the commit holding that row
-   * too (the reverse order) this is a cycle, 40P01. Here it simply proceeds, and the commit ends.
+   * too (the reverse order) this is a cycle, 40P01. Here it simply proceeds, and the commit is refused Gone and records nothing.
    */
   it('does not deadlock with a group deletion: dm_groups is locked before mls_group_info', async () => {
     const group = await makeGroup([HOLDER]);
@@ -320,10 +320,18 @@ maybe('the commit gate refusal and its lock order (PostgreSQL)', () => {
 
       // The deletion's second statement: the base. In the reverse order the parked commit holds it.
       await deleter.query(`DELETE FROM mls_group_info WHERE "groupId" = $1`, [group]);
+      await deleter.query(`DELETE FROM dm_group_members WHERE "groupId" = $1`, [group]);
+      await deleter.query(`DELETE FROM mls_commit_log WHERE "groupId" = $1`, [group]);
       await deleter.query('COMMIT');
 
       const outcome = await committing;
-      expect(outcome).toMatchObject({ ok: true });
+      // The group ended while the commit waited: it is refused Gone, and NOTHING of it was recorded
+      // (no fresh base, no commit-log row) - not accepted on a deleted group.
+      expect(outcome).toMatchObject({ ok: false });
+      expect((outcome as { e: unknown }).e).toBeInstanceOf(GoneException);
+      expect(await countOf('mls_group_info', group)).toBe(0);
+      expect(await countOf('mls_commit_log', group)).toBe(0);
+      expect(await countOf('dm_device_group_memberships', group)).toBe(0);
     } finally {
       await deleter.query('ROLLBACK').catch(() => undefined);
       await deleter.end();
@@ -341,6 +349,13 @@ maybe('the commit gate refusal and its lock order (PostgreSQL)', () => {
     const sqlStates = results
       .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
       .map((r) => (r.reason as { driverError?: { code?: string } }).driverError?.code);
+    // A deadlock or lock timeout inside the gate's read is a typed 503 with no driverError: it would
+    // slip past the SQLSTATE check, so the type is asserted too.
+    expect(
+      results.some(
+        (r) => r.status === 'rejected' && r.reason instanceof ServiceUnavailableException
+      )
+    ).toBe(false);
     expect(sqlStates).not.toContain('40P01');
     expect(sqlStates).not.toContain('25P02');
   });

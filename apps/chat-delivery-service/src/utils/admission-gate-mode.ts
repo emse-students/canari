@@ -12,7 +12,7 @@ import type { EntityManager } from 'typeorm';
  * - `count` (the default): the commit is accepted and counted in `uninvited_entries`
  *   (`gate-no-leaf`), slice 4's disarmed reading.
  * - `refuse`: the commit is refused `403 EXTERNAL_ENTRY_NOT_ADMITTED` inside the advance's
- *   transaction, before the epoch moves, so nothing is left behind. An `unread` reading is never
+ *   transaction; the throw rolls the advance back, so nothing is left behind. An `unread` reading is never
  *   refused in either mode: the server that cannot say admits and counts.
  */
 export type AdmissionGateMode = 'count' | 'refuse';

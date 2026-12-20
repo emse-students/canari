@@ -530,7 +530,7 @@ class EpochAdvanceLost extends Error {
  * Thrown inside the advance's transaction when the commit gate, armed, reads an external commit as an
  * entry no member made (slice 5 of the admission fix-forward). The rollback undoes the advance; the
  * catch below answers a duplicate of an accepted commit first, then counts the refusal in a separate
- * short transaction and answers 403 `EXTERNAL_ENTRY_NOT_ADMITTED`. A type, never a message.
+ * autocommit statement and answers 403 `EXTERNAL_ENTRY_NOT_ADMITTED`. A type, never a message.
  */
 class AdmissionRefused extends Error {
   constructor() {
@@ -3573,13 +3573,30 @@ export class MessagingService {
           // it under - so it is stable here. The base's own (`epochSeatGeneration` before this
           // write) orders every departure since against this commit ({@link enrolAdmittedPeople}).
           const seatGenerations = await this.readSeatGenerations(m, groupId);
-          const advance = await m
-            .getRepository(Group)
-            .update(
-              { id: groupId, activeEpoch: baseEpoch },
-              { activeEpoch: baseEpoch + 1, epochSeatGeneration: seatGenerations.current }
-            );
-          if ((advance.affected ?? 0) !== 1) throw new EpochAdvanceLost('epoch_moved');
+          const advance = await m.getRepository(Group).update(
+            // `deletedAt IS NULL` is re-evaluated after any wait on the row: a deletion that
+            // committed meanwhile (`tombstoneGroups` sets it, then removes the group's rows) makes
+            // this match nothing, so a commit is never accepted on a deleted group.
+            { id: groupId, activeEpoch: baseEpoch, deletedAt: IsNull() },
+            { activeEpoch: baseEpoch + 1, epochSeatGeneration: seatGenerations.current }
+          );
+          if ((advance.affected ?? 0) !== 1) {
+            // TWO CAUSES, TOLD APART BY A FACT: the row is read again (a new statement, so it sees
+            // what committed while this one waited). A deleted group answers Gone, never
+            // `epoch_mismatch`: the client drops the conversation instead of rebuilding for ever.
+            const [now] = await m.getRepository(Group).find({
+              where: { id: groupId },
+              select: { id: true, deletedAt: true },
+            });
+            if (!now || now.deletedAt) {
+              this.logger.warn(
+                `[COMMIT][${traceId}] REJECT group_deleted group=${groupId} - the group ended while ` +
+                  `this commit waited on its row, so nothing of it is recorded`
+              );
+              throw new GoneException({ error: 'group_deleted', groupId });
+            }
+            throw new EpochAdvanceLost('epoch_moved');
+          }
           // THE ADMISSION RULE'S ONE FACT, READ UNDER THE BASE ROW'S LOCK (slice 5, prerequisite B).
           // LOCK ORDER, and it is load-bearing: `dm_groups` FIRST (the conditional advance just
           // above holds that row), THEN `mls_group_info` (locked by this read, replaced by
@@ -3850,12 +3867,12 @@ export class MessagingService {
         }
         // THE GATE REFUSED AN ENTRY NO MEMBER MADE (a duplicate of an accepted commit was answered
         // above): the transaction rolled back, so nothing of it stands. Counted AFTER the rollback,
-        // in a short transaction of its own, so the "owed before the flip" reading is a GROUP BY.
+        // as one autocommit statement of its own, so the "owed before the flip" reading is a GROUP BY.
         if (e instanceof AdmissionRefused) {
           this.logger.warn(
             `[ADMISSION_GATE][${traceId}] REFUSED group=${groupId} ` +
               `entrant=${entrantEntryKey(committer, deviceId)} baseEpoch=${baseEpoch} - an entry no ` +
-              `member made, refused before the epoch moved`
+              `member made, and the advance it had begun was rolled back`
           );
           await this.countGateRefusal({
             groupId,
@@ -4941,7 +4958,7 @@ export class MessagingService {
 
   /**
    * The server's reading of an EXTERNAL commit against the admission rule, taken under the commit
-   * lock before the epoch moves (slice 4 of the admission fix-forward,
+   * lock inside the advance's transaction (slice 4 of the admission fix-forward,
    * docs/wiki/protocols/admission-fix-forward.md#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01):
    *
    * - `exempt`: a 1:1 conversation (its peer IS the conversation) or a key group (an external
@@ -5013,17 +5030,18 @@ export class MessagingService {
           `fails, retryable: ` +
           String(e).replace(/\s+/g, ' ').slice(0, 160)
       );
-      throw new ServiceUnavailableException({
-        error: 'admission_unreadable',
-        message: 'the commit could not be judged, retry',
-      });
+      throw new ServiceUnavailableException(
+        refusalBody(RefusalCode.ADMISSION_UNREADABLE, 'the commit could not be judged, retry', {
+          error: 'admission_unreadable',
+        })
+      );
     }
   }
 
   /**
    * Counts a REFUSED entry in `uninvited_entries` as `gate-refused`, keyed like {@link countServerAdmission}
-   * (the epoch the commit would have created), in a short transaction of its own AFTER the refusal's
-   * rollback. One row per distinct entrant device and epoch: a retry of the same refused commit is a
+   * (the epoch the commit would have created), as ONE autocommit statement of its own AFTER the
+   * refusal's rollback. One row per distinct entrant device and epoch: a retry of the same refused commit is a
    * `repeat`. Never throws - a failure is logged at ERROR and the refusal still stands.
    */
   private async countGateRefusal(count: {

@@ -463,6 +463,15 @@ function isExternalEntryNotAdmitted(e: unknown): boolean {
 }
 
 /**
+ * Whether a failed external-commit submission is the server's 503 `ADMISSION_UNREADABLE`: the commit
+ * gate could not read the base it judges the commit on. An ANSWER (nothing advanced, nothing written),
+ * never "unreachable": the same commit submitted again is the cure.
+ */
+function isAdmissionUnreadable(e: unknown): boolean {
+  return e instanceof ApiRefusalError && e.status === 503 && e.code === 'ADMISSION_UNREADABLE';
+}
+
+/**
  * Answers a definitive refusal `e` of `groupId`'s commit staged on `baseEpoch`: `true` when it was a
  * `409 SEAT_CLAIM_OVERTAKEN` the commit transaction may rebuild from (the stage is cleared through
  * `clear`, and `attempt` is below the bound), `false` for any other refusal, left to the caller. On
@@ -11053,14 +11062,17 @@ export abstract class BaseMlsService implements IMlsService {
             const rateLimited = e instanceof ApiRefusalError && e.status === 429;
             const overtaken = isSeatClaimOvertaken(e);
             const notAdmitted = isExternalEntryNotAdmitted(e);
+            const unreadable = isAdmissionUnreadable(e);
             await dropGroupState(this, joined.groupId, {
               reason: rateLimited
                 ? 'the commit gate refused it under the rate limit'
-                : notAdmitted
-                  ? 'the commit gate refused an entry no member made'
-                  : overtaken
-                    ? 'an unrelated eviction overtook its seat claim'
-                    : 'the commit gate could not be reached',
+                : unreadable
+                  ? 'the commit gate could not read the base it judges the commit on'
+                  : notAdmitted
+                    ? 'the commit gate refused an entry no member made'
+                    : overtaken
+                      ? 'an unrelated eviction overtook its seat claim'
+                      : 'the commit gate could not be reached',
               // Built in memory during this very call and never checkpointed: there is nothing
               // durable to undo, and a save here would cost one per failed attempt.
               checkpoint: 'never-persisted',
@@ -11084,6 +11096,18 @@ export abstract class BaseMlsService implements IMlsService {
                 `[MLS] externalJoin for ${short}... REFUSED by the commit gate (EXTERNAL_ENTRY_NOT_ADMITTED, base ${gi.baseEpoch}) - no leaf of this account in the tree, a member's Add is the door; not retried`
               );
               return { joined: false, reason: 'no_leaf_of_user' };
+            }
+            // A 503 ADMISSION_UNREADABLE IS AN ANSWER TOO: the gate was reached and could not judge
+            // (a failed read of its base), and nothing advanced. Retried within the attempt bound
+            // like an overtaken claim, never reported as an unreachable gate.
+            if (unreadable) {
+              console.warn(
+                `[MLS] externalJoin for ${short}... the commit gate could not read its base (ADMISSION_UNREADABLE, base ${gi.baseEpoch}) - attempt ${attempt + 1}/${EXTERNAL_JOIN_MAX_ATTEMPTS}`
+              );
+              if (attempt === EXTERNAL_JOIN_MAX_ATTEMPTS - 1) {
+                return { joined: false, reason: 'refused', serverReason: 'admission_unreadable' };
+              }
+              continue;
             }
             // A 409 SEAT_CLAIM_OVERTAKEN IS AN ANSWER: nothing advanced, and the next attempt asks
             // for a fresh claim at once. Each refusal proves an eviction landed in between, and the
