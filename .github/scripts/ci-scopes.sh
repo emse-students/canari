@@ -42,6 +42,7 @@ run_all() {
   echo "ts=$ALL_TS"
   echo "frontend=true"
   echo "frontend_build=true"
+  echo "visual=true"
   echo "harness=true"
   echo "android=true"
   echo "android_app=true"
@@ -239,6 +240,17 @@ if has '^frontend/package.json' || has '^frontend/bun.lock' || has '^frontend/pa
   echo "frontend_build=true"
 else
   echo "frontend_build=false"
+fi
+
+# -- The visual diff (docs/wiki/frontend/demo-mode.md) --
+# Runs only when something the interface DRAWS changed: a source, style, message or static file of
+# the frontend that is not a test, or the demo build and its shooter. A docs-only pull request, a
+# backend one and a test-only one have nothing to compare.
+VISIBLE="$(grep -E "^frontend/(src|static|messages)/|^frontend/(vite|kit|svelte)\.config|^frontend/demo/|^tools/demo-screenshots/" <<<"$CHANGED" | grep -vE "\.(test|spec)\.[a-z]+$" || true)"
+if [[ -n "$VISIBLE" ]]; then
+  echo "visual=true"
+else
+  echo "visual=false"
 fi
 
 # -- Android unit tests --

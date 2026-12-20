@@ -72,6 +72,12 @@ function runScript(block) {
   return body.join('\n');
 }
 
+/**
+ * THE ONLY JOBS `CI passed` MUST NOT WAIT FOR (owner, 2026-12-16): the visual diff is information for a
+ * reviewer, never a verdict. They are listed, so a job cannot be left out of the gate by forgetting it.
+ */
+const ADVISORY = ['visual-shoot', 'visual-comment'];
+
 const names = jobNames();
 const gate = jobBlock('ci-passed');
 
@@ -81,7 +87,7 @@ if (!gate || names.length < 2) {
 } else {
   const needsText = gate.slice(gate.indexOf('needs:'), gate.indexOf('runs-on:'));
   const needs = new Set([...needsText.matchAll(/[a-z0-9-]+/g)].map((m) => m[0]));
-  for (const name of names.filter((n) => n !== 'ci-passed')) {
+  for (const name of names.filter((n) => n !== 'ci-passed' && !ADVISORY.includes(n))) {
     if (needs.has(name)) ok(`ci-passed needs ${name}`);
     else bad(`ci-passed does not need ${name} - that job can fail and the merge still happens`);
   }

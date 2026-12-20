@@ -4116,6 +4116,8 @@ Four scripts, and nothing else names a check's command:
 | `test-call-service-e2e` | CI only | - | - | coturn and five headless browsers on a Linux runner |
 | `dependency-ceiling` | CI only | - | - | decides on a Dependabot pull request only |
 | `dependency-audit` | CI only | - | - | a verdict on the advisory databases, not on the commit; ~5 min per tree |
+| `visual-shoot` | CI only, advisory | - | - | builds the demo of the base and of the head and shoots 40 screens each (headless Chrome); not part of `CI passed` |
+| `visual-comment` | CI only, advisory | - | - | posts the before/after pictures on the pull request, from base code only |
 | `test-miconnect-blueprints` | CI only | - | - | a full Authentik pair in Docker, in two parallel legs (fresh, upgraded) |
 | `upstream-monitor-freshness` | CI only | - | - | a push to `main` only; reads GitHub |
 | `ci-passed` | CI only | - | - | the aggregation of the jobs above |
