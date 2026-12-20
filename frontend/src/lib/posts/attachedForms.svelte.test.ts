@@ -11,6 +11,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { SessionExpiredError } from '$lib/stores/auth';
+import { TransportFailureError } from '$lib/utils/transportFailure';
 import {
   attachedFormSources,
   attachedFormsLoader,
@@ -267,6 +268,43 @@ describe('attachedFormsLoader - a read the session ending cancelled', () => {
     expect(loader.infos).toEqual([]);
     expect(error).not.toHaveBeenCalled();
     cleanup();
+    vi.restoreAllMocks();
+  });
+});
+
+describe('an untitled card whose read got no answer', () => {
+  it('is a transport failure said at warn, never at error', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const reads: AttachedFormReads = {
+      readSummary: vi.fn(() => Promise.reject(new TransportFailureError('reset'))),
+    };
+    const cleanup = $effect.root(() => {
+      attachedFormsLoader(() => [{ id: 'T' }], reads);
+    });
+    flushSync();
+    await settle();
+    cleanup();
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('could not be read - left as a placeholder'),
+      expect.any(TransportFailureError)
+    );
+    vi.restoreAllMocks();
+  });
+
+  it('a failure that is not a transport one still says error', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const reads: AttachedFormReads = {
+      readSummary: vi.fn(() => Promise.reject(new Error('form summaries: HTTP 500'))),
+    };
+    const cleanup = $effect.root(() => {
+      attachedFormsLoader(() => [{ id: 'E' }], reads);
+    });
+    flushSync();
+    await settle();
+    cleanup();
+    expect(error).toHaveBeenCalledTimes(1);
     vi.restoreAllMocks();
   });
 });

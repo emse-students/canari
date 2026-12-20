@@ -552,7 +552,13 @@ async function registerPushTokenOnce(
       console.warn(`[Push] ${err.message} - not retried (${err.kind})`, err.cause);
       return { ok: false, reason: 'unauthorized', unauthorized: err.kind };
     }
-    console.error('[Push] FCM token registration failed', err);
+    // NO ANSWER IS NOT A DEFECT: the request got none (a weak link, a deadline) and the retry ladder
+    // asks again, so it is said at warn; an error of any other kind stays an error.
+    if (isTransportFailure(err)) {
+      console.warn('[Push] FCM token registration got no answer - the ladder retries', err);
+    } else {
+      console.error('[Push] FCM token registration failed', err);
+    }
     return { ok: false, reason: 'rejected' };
   }
 }
