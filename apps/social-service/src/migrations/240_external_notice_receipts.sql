@@ -8,8 +8,10 @@
 -- GalleryNoticesService), three times MiGallery's 30-day horizon for a parked batch.
 --
 -- `external_notice_outbox`: one row per person TO NOTIFY, inserted with the receipt, deleted once chat-delivery
--- answered for it. `attempts` counts the failed sends; a row at the bound is marked `exhaustedAt` and kept (and
--- accused in the log) until the 90-day purge. The userId is a Canari account id, kept only while a push is owed.
+-- answered for it. A claim takes a LEASE (`claimedUntil`) and counts an attempt before the push; a failed row waits
+-- for its lease (one retry a minute at most). A row is given up (`exhaustedAt`, accused in the log) only when it is
+-- older than one hour AND attempted at least 3 times - by AGE, so a restart or a short outage never kills it - and
+-- is then kept until the 90-day purge. The userId is a Canari account id, kept only while a push is owed.
 --
 -- ADDITIVE and plain (not held): two new tables, no existing row read or changed. Idempotent for CD.
 --
@@ -37,6 +39,7 @@ CREATE TABLE IF NOT EXISTS external_notice_outbox (
   "idempotencyKey" varchar(36) NOT NULL,
   "userId" varchar(255) NOT NULL,
   attempts integer NOT NULL DEFAULT 0,
+  "claimedUntil" timestamptz,
   "exhaustedAt" timestamptz,
   "createdAt" timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (source, "idempotencyKey", "userId")
