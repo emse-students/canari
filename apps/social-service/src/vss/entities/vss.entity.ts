@@ -167,6 +167,27 @@ export class VssDossierTombstoneDeviceRow {
   device: Buffer;
 }
 
+/** A device told to forget a dossier it was removed from (migration 237); no foreign key to the dossier. */
+@Entity('vss_dossier_revocations')
+export class VssDossierRevocationRow {
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_revocations_pkey' })
+  dossierId: Buffer;
+
+  @Column({ type: 'uuid' })
+  dispositifId: string;
+
+  @ManyToOne(() => VssDispositifRow, { onDelete: 'CASCADE' })
+  @JoinColumn({
+    name: 'dispositifId',
+    foreignKeyConstraintName: 'vss_dossier_revocations_dispositifId_fkey',
+  })
+  dispositif?: VssDispositifRow;
+
+  @Index('vss_dossier_revocations_device')
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_revocations_pkey' })
+  device: Buffer;
+}
+
 /** An entry of a dossier's log. */
 @Entity('vss_dossier_entries')
 export class VssDossierEntryRow {

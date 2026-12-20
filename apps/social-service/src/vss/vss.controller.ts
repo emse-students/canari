@@ -78,9 +78,15 @@ export class VssController {
   destroyed(
     @Headers('x-user-id') userId: string,
     @Param('id') id: string,
-    @Query('device') device: string
+    @Query('device') device: string,
+    @Query('after') after?: string
   ) {
-    return this.vss.listDestroyed(userId, id, hex32OrNotFound(device));
+    return this.vss.listDestroyed(
+      userId,
+      id,
+      hex32OrNotFound(device),
+      after ? hex32OrNotFound(after) : ''
+    );
   }
 
   /** A device confirms it forgot dossiers; idempotent. */

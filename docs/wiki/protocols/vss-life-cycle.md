@@ -41,4 +41,7 @@ content). A read of a destroyed dossier answers 410 `destroyed` to an account wi
 `GET /vss/dispositifs/:id/destroyed?device=` lists a device's pending ids and
 `POST /vss/dispositifs/:id/destroyed/ack` (`{device, dossiers}`, idempotent) confirms them, after the
 phone deleted their files. The tombstone is deleted with its last pending row; a device leaving the
-chain loses its rows. A phone forgets ONLY what is named this way, never an absence or a 404.
+chain loses its rows. A device the depositor removed from the readers gets a REVOCATION row (no
+foreign key to the dossier) and names the dossier in the same list. The list is paged (256 ids, ordered, a
+cursor `after`) and the ack takes at most one page. A phone forgets ONLY what is named this way, never an
+absence or a 404.

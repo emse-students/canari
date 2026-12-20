@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
+import { PostgresQueryRunner } from 'typeorm/driver/postgres/PostgresQueryRunner';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { sha256 } from './vss-codec';
 import { SWEEP_BATCH, VssLifeService } from './vss-life.service';
@@ -49,6 +50,28 @@ function weeksFrom(weeks: number): string {
   return day.toISOString().slice(0, 10);
 }
 const noon = (week: string) => new Date(`${week}T12:00:00Z`);
+
+type Run = () => Promise<unknown>;
+/**
+ * Watches every statement the database is sent, from the pool or from a transaction alike (the sweep
+ * deletes inside one), and lets `handler` run code after it or fail it. Restored by `jest.restoreAllMocks`.
+ */
+function spySql(
+  handler: (sql: string, params: unknown[] | undefined, run: Run) => Promise<unknown>
+) {
+  const original = Reflect.get(
+    PostgresQueryRunner.prototype,
+    'query'
+  ) as PostgresQueryRunner['query'];
+  jest.spyOn(PostgresQueryRunner.prototype, 'query').mockImplementation(function (
+    this: PostgresQueryRunner,
+    sql: string,
+    params?: unknown[] | object
+  ) {
+    const list = params as unknown[] | undefined;
+    return handler(sql, list, () => original.call(this, sql, list)) as never;
+  });
+}
 
 maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
   const schema = `vss_life_it_${Math.random().toString(36).slice(2, 10)}`;
@@ -126,6 +149,7 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     const filedRows: unknown[] = [];
     const heldAfter: unknown[] = [];
     const heldAfterReferent: unknown[] = [];
+    const revocationsLeft: unknown[] = [];
     const checks: { words: string[]; row: Awaited<ReturnType<typeof columns>> }[] = [];
     for (const [kind, ...words] of story) {
       if (kind === 'chain') {
@@ -154,8 +178,29 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
         await db.query('UPDATE vss_dossiers SET "held" = true WHERE "id" = $1', [
           Buffer.from(dossier, 'hex'),
         ]);
+        if (revocationsLeft.length === 0) {
+          const [reader] = await db.query(
+            'SELECT "device" FROM vss_dossier_readers WHERE "dossierId" = $1 LIMIT 1',
+            [Buffer.from(dossier, 'hex')]
+          );
+          await db.query(
+            'INSERT INTO vss_dossier_revocations ("dossierId", "dispositifId", "device") VALUES ($1, $2, $3)',
+            [Buffer.from(dossier, 'hex'), ID, reader.device]
+          );
+        }
         await vss.referentAppend(words[0], dossier, base64(words[1]));
         heldAfterReferent.push((await columns()).held);
+        // A device that is a reader again loses the notice that it was removed: the first entry kept
+        // writes the readers, and the notice planted here for a device that reads is gone with it.
+        if (revocationsLeft.length === 0) {
+          revocationsLeft.push(
+            (
+              await db.query('SELECT 1 FROM vss_dossier_revocations WHERE "dossierId" = $1', [
+                Buffer.from(dossier, 'hex'),
+              ])
+            ).length
+          );
+        }
       } else if (kind === 'short-close') {
         // A closure shorter than the retention of the form it was filed under: refused, and kept nowhere.
         refusals.push(
@@ -211,6 +256,7 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     expect(filedRows).toEqual([
       expect.objectContaining({ filedRetentionYears: 6, filedEraseDelayDays: 21 }),
     ]);
+    expect(revocationsLeft).toEqual([0]);
     expect(heldAfterReferent.length).toBeGreaterThan(0);
     expect(heldAfterReferent.every((held) => held === true)).toBe(true);
     await db.query('UPDATE vss_dossiers SET "held" = false WHERE "id" = $1', [
@@ -277,6 +323,31 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
       eraseDueWeek: eraseDueWeek(weekOf(new Date()), 21),
     });
     expect(await vss.listDossiers('root', ID)).toMatchObject([{ id: dossier, state: 'withdrawn' }]);
+  });
+
+  it('tells a device the depositor removed to forget the dossier, and the sweep then needs nothing from it', async () => {
+    const devices = await devicesByAccount();
+    const ana = devices.get('ana')!;
+    const root = devices.get('root')!;
+    const readersOf = async () =>
+      (
+        await db.query('SELECT "device" FROM vss_dossier_readers WHERE "dossierId" = $1', [
+          Buffer.from(dossier, 'hex'),
+        ])
+      ).map((r: { device: Buffer }) => r.device.toString('hex'));
+    expect(await readersOf()).toContain(ana);
+    const [, , locator, token, entry] = story.find(([kind]) => kind === 'exclude')!;
+    await vss.depositorAppend({ locator, token, entry: base64(entry) });
+    expect(await readersOf()).not.toContain(ana);
+    const notices = await db.query('SELECT "device" FROM vss_dossier_revocations');
+    expect(notices).toEqual([{ device: Buffer.from(ana, 'hex') }]);
+    // A read says nothing (no oracle); the device's forget list names the dossier, the others' do not.
+    await expect(vss.referentRead('ana', dossier)).rejects.toMatchObject({ status: 404 });
+    expect(await vss.listDestroyed('ana', ID, ana)).toEqual({ destroyed: [dossier] });
+    expect(await vss.listDestroyed('root', ID, root)).toEqual({ destroyed: [] });
+    await vss.ackDestroyed('ana', ID, ana, [dossier]);
+    expect(await db.query('SELECT 1 FROM vss_dossier_revocations')).toEqual([]);
+    expect(await vss.listDestroyed('ana', ID, ana)).toEqual({ destroyed: [] });
   });
 
   it('keeps a dossier whose erase is not due yet, then erases it with everything it owns', async () => {
@@ -374,25 +445,65 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     await expect(vss.referentRead(first, gone)).rejects.toMatchObject({ status: 404 });
   });
 
-  it('releases a device that left the chain: its removal is the proof, no confirmation is owed', async () => {
+  it('lists and confirms 300 pending ids a page at a time, and nothing is left', async () => {
+    const [[first, one]] = [...(await devicesByAccount()).entries()];
+    const device = Buffer.from(one, 'hex');
+    const id = (n: number) => {
+      const out = Buffer.alloc(32);
+      out.writeUInt16BE(n, 30);
+      return out;
+    };
+    for (let n = 1; n <= 300; n++) {
+      await db.query(
+        'INSERT INTO vss_dossier_tombstones ("dossierId", "dispositifId", "week") VALUES ($1, $2, $3)',
+        [id(n), ID, weeksFrom(0)]
+      );
+      await db.query(
+        'INSERT INTO vss_dossier_tombstone_devices ("dossierId", "device") VALUES ($1, $2)',
+        [id(n), device]
+      );
+    }
+    let after = '';
+    const pages: number[] = [];
+    for (;;) {
+      const { destroyed } = await vss.listDestroyed(first, ID, one, after as never);
+      if (destroyed.length === 0) break;
+      pages.push(destroyed.length);
+      await vss.ackDestroyed(first, ID, one, destroyed);
+      after = destroyed[destroyed.length - 1];
+    }
+    expect(pages).toEqual([256, 44]);
+    expect(await db.query('SELECT 1 FROM vss_dossier_tombstones')).toEqual([]);
+    expect(await db.query('SELECT 1 FROM vss_dossier_tombstone_devices')).toEqual([]);
+  });
+
+  it('keeps a revocation after the dossier itself was destroyed: the notice does not depend on it', async () => {
     const devices = await devicesByAccount();
-    const [, one] = [...devices.entries()][0];
-    const gone = await seed(51, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
-    const departed = Buffer.alloc(32, 7);
-    for (const device of [Buffer.from(one, 'hex'), departed]) {
+    const ana = Buffer.from(devices.get('ana')!, 'hex');
+    const gone = await seed(52, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
+    await db.query(
+      'INSERT INTO vss_dossier_revocations ("dossierId", "dispositifId", "device") VALUES ($1, $2, $3)',
+      [Buffer.from(gone, 'hex'), ID, ana]
+    );
+    // Readers: ana's device, and one the chain does not hold in post. Only the first is owed anything.
+    const departed = Buffer.alloc(32, 5);
+    for (const device of [ana, departed]) {
       await db.query('INSERT INTO vss_dossier_readers ("dossierId", "device") VALUES ($1, $2)', [
         Buffer.from(gone, 'hex'),
         device,
       ]);
     }
     expect(await life.sweepOnce()).toMatchObject({ erased: 1 });
-    const pending = () =>
-      db.query('SELECT "device" FROM vss_dossier_tombstone_devices ORDER BY "device"');
-    expect(await pending()).toHaveLength(2);
-    // Any write of the chain judges the devices still in post: the departed one is released.
-    await vss.restoreChain('root', ID, []);
-    expect(await pending()).toEqual([{ device: Buffer.from(one, 'hex') }]);
-    await db.query('DELETE FROM vss_dossier_tombstones');
+    expect(await exists(gone)).toBe(false);
+    expect(
+      (await db.query('SELECT "device" FROM vss_dossier_tombstone_devices')).map(
+        (r: { device: Buffer }) => r.device.toString('hex')
+      )
+    ).toEqual([ana.toString('hex')]);
+    expect(await vss.listDestroyed('ana', ID, ana.toString('hex'))).toEqual({ destroyed: [gone] });
+    await vss.ackDestroyed('ana', ID, ana.toString('hex'), [gone]);
+    expect(await db.query('SELECT 1 FROM vss_dossier_revocations')).toEqual([]);
+    expect(await db.query('SELECT 1 FROM vss_dossier_tombstones')).toEqual([]);
   });
 
   /** A dossier row in a given state, with an entry and a reader so the cascade has something to take. */
@@ -499,15 +610,13 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
 
   it('does not erase a dossier whose erase was cancelled between the read and the delete', async () => {
     const id = await seed(20, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
-    const original = db.query.bind(db);
     let cancelled = false;
     // The cancel lands after the sweep read the row and before it deletes: the delete must match nothing.
-    jest.spyOn(db, 'query').mockImplementation(async (...args: Parameters<typeof db.query>) => {
-      const [sql] = args;
-      const rows = await original(...args);
+    spySql(async (sql, _params, run) => {
+      const rows = await run();
       if (!cancelled && sql.includes('FROM vss_dossiers') && sql.includes('LIMIT')) {
         cancelled = true;
-        await original('UPDATE vss_dossiers SET "eraseDueWeek" = NULL WHERE "id" = $1', [
+        await db.query('UPDATE vss_dossiers SET "eraseDueWeek" = NULL WHERE "id" = $1', [
           Buffer.from(id, 'hex'),
         ]);
       }
@@ -525,11 +634,9 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
 
   /** Runs a sweep with `between` landing after the candidates were read and before the delete. */
   async function sweepWithRaceOn(between: () => Promise<void>) {
-    const original = db.query.bind(db);
     let landed = false;
-    jest.spyOn(db, 'query').mockImplementation(async (...args: Parameters<typeof db.query>) => {
-      const [sql] = args;
-      const rows = await original(...args);
+    spySql(async (sql, _params, run) => {
+      const rows = await run();
       if (!landed && sql.includes('FROM vss_dossiers') && sql.includes('LIMIT')) {
         landed = true;
         await between();
@@ -606,9 +713,28 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     expect(await exists(late)).toBe(true);
   });
 
-  it('answers 404, not a broken chain, for a dossier swept while a referent hands entries back', async () => {
+  it('no longer reads a held dossier as a candidate, so it is not looked at every day', async () => {
+    const held = await seed(27, { state: 'taken', eraseDueWeek: weeksFrom(-1), held: true });
+    const seen: string[] = [];
+    spySql(async (sql, _params, run) => {
+      const rows = (await run()) as { id?: Buffer }[];
+      if (sql.includes('FROM vss_dossiers') && sql.includes('LIMIT')) {
+        for (const row of rows) if (row.id) seen.push(row.id.toString('hex'));
+      }
+      return rows;
+    });
+    try {
+      await life.sweepOnce();
+    } finally {
+      jest.restoreAllMocks();
+    }
+    expect(seen).not.toContain(held);
+    expect(await exists(held)).toBe(true);
+    await db.query('DELETE FROM vss_dossiers WHERE "id" = $1', [Buffer.from(held, 'hex')]);
+  });
+
+  it('answers 410, not a broken chain or a 404, for a dossier the sweep destroyed while a referent hands entries back', async () => {
     const id = await seed(25, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
-    // A reader the account really is, so only the locked read can tell the row is gone.
     const chain = VssChain.stored(
       ID.replaceAll('-', ''),
       (
@@ -626,26 +752,29 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     }
     const original = (vss as unknown as { dispositif: (...a: unknown[]) => Promise<unknown> })
       .dispositif;
-    // The sweep deletes the row between the unlocked read and the FOR UPDATE.
+    // A REAL sweep destroys it between the unlocked read and the FOR UPDATE: the tombstone is written
+    // with the delete, so the locked read has an answer to give.
     jest
       .spyOn(vss as unknown as { dispositif: typeof original }, 'dispositif')
       .mockImplementation(async function (this: unknown, ...args: unknown[]) {
-        await db.query('DELETE FROM vss_dossiers WHERE "id" = $1', [Buffer.from(id, 'hex')]);
+        await life.sweepOnce();
         return original.apply(this, args);
       });
     try {
-      await expect(vss.restoreDossier('root', id, [])).rejects.toMatchObject({ status: 404 });
+      await expect(vss.restoreDossier('root', id, [])).rejects.toMatchObject({
+        status: 410,
+        response: { code: 'destroyed' },
+      });
     } finally {
       jest.restoreAllMocks();
     }
+    await db.query('DELETE FROM vss_dossier_tombstones');
   });
 
   it('goes on to the other dossiers when one fails, logging the failure by its name alone', async () => {
     const bad = await seed(30, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
     const good = await seed(31, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
-    const original = db.query.bind(db);
-    jest.spyOn(db, 'query').mockImplementation(async (...args: Parameters<typeof db.query>) => {
-      const [sql, params] = args;
+    spySql(async (sql, params, run) => {
       const first = params?.[0];
       if (
         sql.includes('DELETE FROM vss_dossiers') &&
@@ -654,7 +783,7 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
       ) {
         throw Object.assign(new Error('a failure that carries a dossier'), { code: '57014' });
       }
-      return original(...args);
+      return run();
     });
     try {
       expect(await life.sweepOnce()).toMatchObject({ erased: 1 });
@@ -664,6 +793,34 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     takeLogged('error', '[VSS] a dossier could not be erased: Error 57014');
     expect(await exists(bad)).toBe(true);
     expect(await exists(good)).toBe(false);
+  });
+
+  it('releases a device the chain removed: its removal, written through the chain route, is the proof', async () => {
+    const devices = await devicesByAccount();
+    const ana = Buffer.from(devices.get('ana')!, 'hex');
+    const root = Buffer.from(devices.get('root')!, 'hex');
+    const gone = await seed(51, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
+    for (const device of [ana, root]) {
+      await db.query('INSERT INTO vss_dossier_readers ("dossierId", "device") VALUES ($1, $2)', [
+        Buffer.from(gone, 'hex'),
+        device,
+      ]);
+    }
+    await db.query(
+      'INSERT INTO vss_dossier_revocations ("dossierId", "dispositifId", "device") VALUES ($1, $2, $3)',
+      [Buffer.alloc(32, 9), ID, ana]
+    );
+    await life.sweepOnce();
+    expect(await exists(gone)).toBe(false);
+    const pending = () =>
+      db.query('SELECT "device" FROM vss_dossier_tombstone_devices ORDER BY "device"');
+    expect(await pending()).toHaveLength(2);
+    // A real entry of the chain removes ana: the rows owed by her device go with it, and the tombstone stays for root.
+    const [, , removal] = story.find(([kind]) => kind === 'remove')!;
+    await vss.appendChain('root', ID, { entry: base64(removal) });
+    expect(await pending()).toEqual([{ device: root }]);
+    expect(await db.query('SELECT 1 FROM vss_dossier_revocations')).toEqual([]);
+    await db.query('DELETE FROM vss_dossier_tombstones');
   });
 
   it('sends the one reminder for a dossier left received, to the root, and never again', async () => {

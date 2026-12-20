@@ -27,6 +27,7 @@ const api = vi.hoisted(() => ({
   listDossiers: vi.fn(),
   listDestroyed: vi.fn(),
   ackDestroyed: vi.fn(),
+  DESTROYED_PAGE: 256,
   restoreTeamEntries: vi.fn(),
   restoreDossierEntries: vi.fn(),
   readNotes: vi.fn(),
@@ -859,6 +860,13 @@ describe('a destroyed dossier does not stay on this phone', () => {
     expect(api.ackDestroyed).toHaveBeenCalledExactlyOnceWith(SCHEME, 'dev1', ['d1']);
   });
 
+  it('is not forgotten on a 410 that does not say destroyed', async () => {
+    const open = new OpenDossier(new Team(SCHEME), 'd1');
+    api.readDossier.mockRejectedValueOnce(new ApiRefusalError(410, 'something-else', 'gone'));
+    await expect(open.sync()).rejects.toBeInstanceOf(ApiRefusalError);
+    expect(native.dropDossiers).not.toHaveBeenCalled();
+  });
+
   it('is NEVER forgotten on a 404, a transport failure or a server error: only a 410 destroys', async () => {
     const open = new OpenDossier(new Team(SCHEME), 'd1');
     for (const failure of [
@@ -881,9 +889,33 @@ describe('a destroyed dossier does not stay on this phone', () => {
     api.listDossiers.mockResolvedValueOnce([{ id: 'kept' }]);
     api.listDestroyed.mockResolvedValueOnce(['x', 'y']);
     await desk.list();
-    expect(api.listDestroyed).toHaveBeenLastCalledWith(SCHEME, 'dev1');
+    expect(api.listDestroyed).toHaveBeenLastCalledWith(SCHEME, 'dev1', '');
     expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(['x', 'y']);
     expect(api.ackDestroyed).toHaveBeenCalledExactlyOnceWith(SCHEME, 'dev1', ['x', 'y']);
+  });
+
+  it('forgets 300 named dossiers a page at a time: each page dropped and confirmed, the cursor moving on', async () => {
+    const all = Array.from({ length: 300 }, (_, n) => String(n).padStart(64, '0'));
+    const desk = new Desk(new Team(SCHEME));
+    api.listDestroyed.mockImplementation(async (_id: string, _device: string, after = '') =>
+      all.filter((id) => id > after).slice(0, 256)
+    );
+    await desk.list();
+    expect(native.dropDossiers.mock.calls.map(([ids]) => ids.length)).toEqual([256, 44]);
+    expect(api.ackDestroyed.mock.calls.map(([, , ids]) => ids.length)).toEqual([256, 44]);
+    expect(api.listDestroyed.mock.calls.map(([, , after]) => after)).toEqual(['', all[255]]);
+  });
+
+  it('stops asking for pages when one could not be forgotten, so a failing phone is not looped on', async () => {
+    const all = Array.from({ length: 300 }, (_, n) => String(n).padStart(64, '0'));
+    const desk = new Desk(new Team(SCHEME));
+    api.listDestroyed.mockImplementation(async (_id: string, _device: string, after = '') =>
+      all.filter((id) => id > after).slice(0, 256)
+    );
+    native.dropDossiers.mockRejectedValue(new Error('locked'));
+    await desk.list();
+    expect(api.listDestroyed).toHaveBeenCalledTimes(1);
+    expect(api.ackDestroyed).not.toHaveBeenCalled();
   });
 
   it('forgets nothing while the chain is mid-handover, or for another account than the open space', async () => {

@@ -177,7 +177,8 @@ fn write() {
 /// What the server's life cycle test receives (`apps/social-service/src/vss/vss-life.integration.spec.ts`):
 /// a scheme whose document says how long an erase waits, one dossier, and only entries that STAND. `chain`
 /// lines name the account, `document` the text the next `chain` publishes, `open` the report, `referent`
-/// and `depositor` (locator, token) an entry, and
+/// and `depositor` (locator, token) an entry, `exclude` the depositor keeping ana out (account, locator, token,
+/// entry), `remove` the root's removal of ana from the chain (applied by the server's test on its own), and
 /// `expect` what the server keeps after it: `<state> <years> <erase week set> <destroy week set>`.
 const STORY: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -271,6 +272,21 @@ fn write_story() {
     step(&mut c, "ana", e, "withdrawn - - -");
     let e = c.dossier.write_erase_request(&w.chain, &me.keys).unwrap();
     step(&mut c, "depositor", e, "withdrawn - set -");
+    // The depositor keeps ana out: the server must tell her device, by a notice, to forget the dossier.
+    c.exclude(&w, "ana");
+    lines.push(format!(
+        "exclude ana {} {} {}",
+        hex(&c.me.locator),
+        hex(c.me.access_token.as_slice()),
+        hex(c.entries.last().unwrap())
+    ));
+    // The root removes ana from the chain. Written but NOT applied here, so the entries below still
+    // follow the chain the server holds; the server's test sends it on its own.
+    let removal = w
+        .chain
+        .write(&root, &ChainAction::Strong(super::tests::remove(&["ana"])))
+        .unwrap();
+    lines.push(format!("remove root {}", hex(&removal)));
     // A form the server must refuse at publication: its numbers cannot be read (zero years).
     let bad = r#"{"questions":[],"retentionYears":0,"eraseDelayDays":1}"#;
     w.act(

@@ -8,7 +8,10 @@ import {
   VssDossierEntryRow,
   VssDossierNoteRow,
   VssDossierReaderRow,
+  VssDossierRevocationRow,
   VssDossierRow,
+  VssDossierTombstoneDeviceRow,
+  VssDossierTombstoneRow,
 } from './entities/vss.entity';
 import { PushService } from '../push/push.service';
 import { VssActivityService } from './vss-activity';
@@ -29,6 +32,9 @@ import { VssService } from './vss.service';
       VssDossierNoteRow,
       VssDossierReaderRow,
       VssDossierBlobRow,
+      VssDossierTombstoneRow,
+      VssDossierTombstoneDeviceRow,
+      VssDossierRevocationRow,
     ]),
   ],
   controllers: [VssController, VssPublicController],

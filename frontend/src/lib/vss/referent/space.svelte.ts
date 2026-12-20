@@ -37,6 +37,7 @@ import {
   appendTeamEntry,
   appendNoteEntry,
   ackDestroyed,
+  DESTROYED_PAGE,
   listDestroyed,
   listDossiers,
   readDossier,
@@ -457,7 +458,7 @@ export class OpenDossier {
     const served = await readDossier(this.id).catch(async (e) => {
       // Only the server's positive word destroys: a 410 says the sweep destroyed it. A 404 (a restored
       // server loses rows too), a transport failure or a 5xx say nothing, and nothing is deleted.
-      if (e instanceof ApiRefusalError && e.status === 410) {
+      if (e instanceof ApiRefusalError && e.status === 410 && e.code === 'destroyed') {
         Log.d('VSS', 'a dossier was destroyed on the server');
         await forgetDestroyed(this.team, [this.id]);
       }
@@ -726,34 +727,61 @@ export class DossierNotes {
  * yet to be believed).
  */
 function mayForget(team: Team): boolean {
-  return (
-    !team.lost && referentSession.account !== null && currentUserId() === referentSession.account
-  );
+  if (team.lost) {
+    Log.d('VSS', 'not forgetting destroyed dossiers: the chain is mid-handover');
+    return false;
+  }
+  if (referentSession.account === null || referentSession.device === null) {
+    Log.d('VSS', 'not forgetting destroyed dossiers: the space is closed');
+    return false;
+  }
+  if (currentUserId() !== referentSession.account) {
+    // The open space belongs to somebody else than the signed-in account: never delete on its word.
+    Log.w('VSS', 'not forgetting destroyed dossiers: the open space is not the signed-in account');
+    return false;
+  }
+  return true;
 }
 
 /**
- * Forgets `ids` the server destroyed, then confirms them so it can drop the id it kept for this device.
- * A failure (a locked phone, the disk, the network) is logged and goes no further: it must never abort
- * the walk or the handover, and the next read finds the same ids pending.
+ * Forgets `ids` the server named, then confirms them so it can drop what it kept for this device. A
+ * failure (a locked phone, the disk, the network) is logged and goes no further: it must never abort the
+ * walk or the handover, and the next read finds the same ids pending. Says whether it all went through.
  */
-async function forgetDestroyed(team: Team, ids: string[]): Promise<void> {
-  if (ids.length === 0 || !mayForget(team) || referentSession.device === null) return;
+async function forgetDestroyed(team: Team, ids: string[]): Promise<boolean> {
+  if (ids.length === 0) return true;
+  if (!mayForget(team)) return false;
   try {
     await dropDossiers(ids);
-    await ackDestroyed(team.id, referentSession.device, ids);
   } catch (e) {
-    Log.d('VSS', `could not forget ${ids.length} destroyed dossiers: ${String(e)}`);
+    Log.w('VSS', `could not forget ${ids.length} named dossiers: ${String(e)}`);
+    return false;
   }
+  try {
+    await ackDestroyed(team.id, referentSession.device!, ids);
+  } catch (e) {
+    Log.w('VSS', `could not confirm ${ids.length} forgotten dossiers: ${String(e)}`);
+    return false;
+  }
+  return true;
 }
 
-/** Asks the server which dossiers it destroyed that this device still holds, and forgets them. */
+/**
+ * Asks the server which dossiers this device must forget (destroyed, or removed from its readers) and
+ * forgets them, a page at a time: each page is dropped and confirmed before the next is asked for, and
+ * the cursor only moves forward, so the loop ends even when a confirmation fails.
+ */
 async function forgetNamedDestroyed(team: Team): Promise<void> {
-  if (!mayForget(team) || referentSession.device === null) return;
+  if (!mayForget(team)) return;
   try {
-    const ids = await listDestroyed(team.id, referentSession.device);
-    await forgetDestroyed(team, ids);
+    let after = '';
+    for (;;) {
+      const ids = await listDestroyed(team.id, referentSession.device!, after);
+      if (!(await forgetDestroyed(team, ids)) || ids.length < DESTROYED_PAGE) return;
+      after = ids[ids.length - 1];
+    }
   } catch (e) {
-    Log.d('VSS', `could not list the destroyed dossiers: ${String(e)}`);
+    Log.w('VSS', `could not list the dossiers to forget: ${String(e)}`);
   }
 }
 

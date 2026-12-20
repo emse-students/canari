@@ -26,6 +26,7 @@
 --   ALTER TABLE vss_dossiers DROP COLUMN IF EXISTS "held";
 --   ALTER TABLE vss_dossiers DROP COLUMN IF EXISTS "filedEraseDelayDays";
 --   ALTER TABLE vss_dossiers DROP COLUMN IF EXISTS "filedRetentionYears";
+--   DROP TABLE IF EXISTS vss_dossier_revocations;
 --   DROP TABLE IF EXISTS vss_dossier_tombstone_devices;
 --   DROP TABLE IF EXISTS vss_dossier_tombstones;
 --   ALTER TABLE vss_dossiers DROP COLUMN IF EXISTS "reminded";
@@ -67,6 +68,19 @@ CREATE TABLE IF NOT EXISTS vss_dossier_tombstone_devices (
 );
 CREATE INDEX IF NOT EXISTS vss_dossier_tombstone_devices_device
   ON vss_dossier_tombstone_devices ("device");
+
+-- The revocations: a device the depositor removed from a dossier's readers is told, by an ANSWER, to forget
+-- the copy it holds (nothing else would: a read of it answers a plain 404). One row per (dossier, device),
+-- written in the transaction that shrank the readers, and deleted when the device confirms, or is
+-- re-added as a reader, or leaves the scheme's chain. NO foreign key to vss_dossiers: the notice must
+-- survive a later destruction of the dossier. An opaque id and a device, no content.
+CREATE TABLE IF NOT EXISTS vss_dossier_revocations (
+  "dossierId" bytea NOT NULL,
+  "dispositifId" uuid NOT NULL REFERENCES vss_dispositifs ("id") ON DELETE CASCADE,
+  "device" bytea NOT NULL,
+  PRIMARY KEY ("dossierId", "device")
+);
+CREATE INDEX IF NOT EXISTS vss_dossier_revocations_device ON vss_dossier_revocations ("device");
 
 -- What the sweep reads: only the dossiers with something pending, never the whole table.
 CREATE INDEX IF NOT EXISTS vss_dossiers_due

@@ -13,6 +13,7 @@ const BATCH = SWEEP_BATCH;
 /** A dossier the sweep is looking at: only what it must act on. */
 interface Candidate extends LifeRow {
   id: Buffer;
+  dispositifId: string;
 }
 
 /** What one run did. */
@@ -64,11 +65,11 @@ export class VssLifeService {
     let after: Buffer = Buffer.alloc(0);
     for (;;) {
       const rows: Candidate[] = await this.db.query(
-        `SELECT "id", "state", "closedWeek"::text AS "closedWeek", "destroyWeek"::text AS "destroyWeek",
-                "eraseDueWeek"::text AS "eraseDueWeek", "held"
+        `SELECT "id", "dispositifId", "state", "closedWeek"::text AS "closedWeek",
+                "destroyWeek"::text AS "destroyWeek", "eraseDueWeek"::text AS "eraseDueWeek", "held"
            FROM vss_dossiers
           WHERE "id" > $3
-            AND (("eraseDueWeek" IS NOT NULL AND "eraseDueWeek" <= $1::date)
+            AND (("eraseDueWeek" IS NOT NULL AND "eraseDueWeek" <= $1::date AND NOT "held")
               OR ("destroyWeek" IS NOT NULL AND "destroyWeek" <= $1::date))
           ORDER BY "id" LIMIT $2`,
         [week, BATCH, after]
@@ -82,27 +83,7 @@ export class VssLifeService {
             this.logger.debug('[VSS] a candidate is not in a deletable state - kept');
             continue;
           }
-          // A CTE, so the driver answers rows whatever the statement (TypeORM answers a bare DELETE with a pair).
-          const [{ n }]: { n: number }[] = await this.db.query(
-            `WITH gone AS (
-               DELETE FROM vss_dossiers
-                WHERE "id" = $1 AND "state" = $2 AND (NOT "held" OR $5::boolean)
-                  AND "eraseDueWeek" IS NOT DISTINCT FROM $3::date
-                  AND "destroyWeek" IS NOT DISTINCT FROM $4::date
-                RETURNING "id", "dispositifId"),
-             pending AS (
-               SELECT g."id", g."dispositifId", r."device"
-                 FROM gone g JOIN vss_dossier_readers r ON r."dossierId" = g."id"),
-             tomb AS (
-               INSERT INTO vss_dossier_tombstones ("dossierId", "dispositifId", "week")
-               SELECT DISTINCT "id", "dispositifId", $6::date FROM pending
-               ON CONFLICT DO NOTHING RETURNING 1),
-             owed AS (
-               INSERT INTO vss_dossier_tombstone_devices ("dossierId", "device")
-               SELECT "id", "device" FROM pending ON CONFLICT DO NOTHING RETURNING 1)
-             SELECT count(*)::int AS n FROM gone`,
-            [row.id, row.state, row.eraseDueWeek, row.destroyWeek, retentionRanOut(row, week), week]
-          );
+          const n = await this.destroy(row, week);
           done += n;
         } catch (e) {
           const { name, code } = e as Error & { code?: string };
@@ -113,6 +94,60 @@ export class VssLifeService {
       if (rows.length < BATCH) break;
     }
     return total;
+  }
+
+  /**
+   * Deletes one dossier and, in the same statement, writes its tombstone and one pending row per reader
+   * device STILL IN POST. The scheme is locked FOR SHARE first and its chain read under that lock: a
+   * chain write that removes a device takes the same lock FOR UPDATE, so it either commits before this
+   * (and the chain read here already lacks the device) or waits until this commits (and its own release
+   * then removes the row). Either order leaves no row for a device that is gone, whichever came first.
+   * A CTE, so the driver answers rows whatever the statement (TypeORM answers a bare DELETE with a pair).
+   */
+  private async destroy(row: Candidate, week: string): Promise<number> {
+    return this.db.transaction(async (m) => {
+      await m.query('SELECT 1 FROM vss_dispositifs WHERE "id" = $1 FOR SHARE', [row.dispositifId]);
+      const entries: { entry: Buffer }[] = await m.query(
+        'SELECT "entry" FROM vss_chain_entries WHERE "dispositifId" = $1 ORDER BY "seq"',
+        [row.dispositifId]
+      );
+      const inPost = VssChain.stored(
+        row.dispositifId.replaceAll('-', '').toLowerCase(),
+        entries.map((e) => e.entry)
+      )
+        .inPost()
+        .map((device) => Buffer.from(device, 'hex'));
+      const [{ n }]: { n: number }[] = await m.query(
+        `WITH gone AS (
+           DELETE FROM vss_dossiers
+            WHERE "id" = $1 AND "state" = $2 AND (NOT "held" OR $5::boolean)
+              AND "eraseDueWeek" IS NOT DISTINCT FROM $3::date
+              AND "destroyWeek" IS NOT DISTINCT FROM $4::date
+            RETURNING "id", "dispositifId"),
+         pending AS (
+           SELECT g."id", g."dispositifId", r."device"
+             FROM gone g JOIN vss_dossier_readers r ON r."dossierId" = g."id"
+            WHERE r."device" = ANY($7)),
+         tomb AS (
+           INSERT INTO vss_dossier_tombstones ("dossierId", "dispositifId", "week")
+           SELECT DISTINCT "id", "dispositifId", $6::date FROM pending
+           ON CONFLICT DO NOTHING RETURNING 1),
+         owed AS (
+           INSERT INTO vss_dossier_tombstone_devices ("dossierId", "device")
+           SELECT "id", "device" FROM pending ON CONFLICT DO NOTHING RETURNING 1)
+         SELECT count(*)::int AS n FROM gone`,
+        [
+          row.id,
+          row.state,
+          row.eraseDueWeek,
+          row.destroyWeek,
+          retentionRanOut(row, week),
+          week,
+          inPost,
+        ]
+      );
+      return n;
+    });
   }
 
   /**

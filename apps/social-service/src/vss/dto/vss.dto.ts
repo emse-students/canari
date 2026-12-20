@@ -14,6 +14,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+import { FORGET_PAGE } from '../vss-forget';
 import { BLOB_CHUNK_COUNTS, BLOB_CHUNK_STORED_BYTES } from '../vss-blobs';
 
 /** Half a mebibyte of entry: a long report and its seals, many times over. */
@@ -79,7 +80,7 @@ export class AckDestroyedDto {
   device: string;
 
   @IsArray()
-  @ArrayMaxSize(256)
+  @ArrayMaxSize(FORGET_PAGE)
   @Matches(HEX_32, { each: true })
   dossiers: string[];
 }

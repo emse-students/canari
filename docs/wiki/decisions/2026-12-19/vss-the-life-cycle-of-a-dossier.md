@@ -102,6 +102,27 @@ consent.
   while its chain is mid-handover or when the signed-in account is not the open space's, and a failure to
   forget is logged and never aborts the walk. (The destroyed list is its own route, not a field of the
   dossier list, so builds already reading that list are untouched.)
+- **A removed referent is told too (fifth review, 2026-12-20).** When the depositor excludes a device, the
+  readers shrink and a plain read answers it a 404: nothing would tell its phone to forget the log and the
+  notes, and a later erase would not reach it (the sweep only owes confirmations to CURRENT readers). So
+  the transaction that shrinks the readers writes a REVOCATION (`vss_dossier_revocations`: dossier id,
+  scheme, device; no foreign key to the dossier, so the notice survives its destruction; no content). The
+  device's forget list is its pending destroyed ids UNION its revoked ids, the ack deletes from both, and
+  the phone drops them exactly as for a 410; a read by a revoked device keeps answering 404 (no oracle). A
+  device re-added as a reader loses its notice, and a device that left the chain loses it too (its removal
+  is the proof it will never confirm). The list is paged (256 ids, ordered by id, a cursor `after`), and
+  the phone drops and confirms one page before asking for the next, so a device with any number pending
+  can always confirm (the confirmation is capped at one page); the cursor only moves forward, so the
+  loop ends even when a confirmation fails, and it stops at the first page that could not be forgotten.
+- **Pending rows are for devices in post, ordered by a lock.** The sweep locks the scheme FOR SHARE, reads
+  the chain under that lock and writes pending rows only for reader devices the chain holds in post. A
+  chain write that removes a device takes the same lock FOR UPDATE and releases the rows owed by devices
+  no longer in post after it. Either the removal commits first (the sweep reads the new chain) or it waits
+  until the sweep commits (its own release then removes the row): no order strands a row.
+- **The gap, stated.** A hold keeps a dossier's ERASE while the depositor never writes again, and nothing
+  tells the depositor (an anonymous person with no channel) that the erase waits on them. The retention
+  still runs, so the dossier is destroyed at its end whatever the hold; only the depositor's request is
+  deferred, never lost, on the conservative side.
 - **The depositor's gestures never depend on a referent document.** The numbers of the form a report is
   filed under (retention, erase delay) are read ONCE at deposit and kept on the dossier's row; a deposit
   under a form the scheme never published is refused (`form`). Erase, withdrawal and closure read the

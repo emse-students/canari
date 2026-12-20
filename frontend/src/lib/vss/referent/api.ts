@@ -79,14 +79,18 @@ export function listDossiers(id: string): Promise<DossierRow[]> {
   return json(`dispositifs/${encodeURIComponent(id)}/dossiers`);
 }
 
+/** The most ids the server lists or accepts at once: a device pages through the rest. */
+export const DESTROYED_PAGE = 256;
+
 /**
- * The dossiers of a scheme the server destroyed that this device has not yet confirmed: ids the server
+ * The dossiers of a scheme this device must forget (destroyed, or removed from its readers), one page: ids the server
  * NAMES, the only proof a phone takes to forget one.
  */
-export async function listDestroyed(id: string, device: string): Promise<string[]> {
-  Log.d('VSS', 'listing the destroyed dossiers');
+export async function listDestroyed(id: string, device: string, after = ''): Promise<string[]> {
+  Log.d('VSS', 'listing the dossiers to forget');
+  const cursor = after ? `&after=${encodeURIComponent(after)}` : '';
   const { destroyed } = await json<{ destroyed: string[] }>(
-    `dispositifs/${encodeURIComponent(id)}/destroyed?device=${encodeURIComponent(device)}`
+    `dispositifs/${encodeURIComponent(id)}/destroyed?device=${encodeURIComponent(device)}${cursor}`
   );
   return destroyed;
 }
