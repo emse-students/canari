@@ -1,11 +1,8 @@
 // @vitest-environment happy-dom
 import { Log } from './Log';
 import { forgetConsoleWrapperForTest, installConsoleIdTruncation } from './logTruncate';
-import {
-  forgetSvelteWarningAuditForTest,
-  installSvelteWarningAudit,
-  readerFrames,
-} from './svelteWarningAudit';
+import { forgetSvelteWarningAuditForTest, installSvelteWarningAudit } from './svelteWarningAudit';
+import { readerFrames } from './stackFrames';
 
 describe('installSvelteWarningAudit', () => {
   const originalWarn = console.warn;
@@ -59,7 +56,7 @@ describe('installSvelteWarningAudit', () => {
       '    at reader (https://h.example/chunks/Chat.js:10:5)',
       '    at caller (https://h.example/chunks/Chat.js:20:7)',
     ].join('\n');
-    const frames = readerFrames(stack);
+    const frames = readerFrames(stack, ['svelteWarningAudit']);
     expect(frames).toBe('at reader (/chunks/Chat.js:10:5) < at caller (/chunks/Chat.js:20:7)');
     expect(frames).not.toContain('h.example');
   });
