@@ -2473,6 +2473,15 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   box-shadow: 0 4px 20px var(--glass-chrome-shadow);
 }
 
+/* THE SAME FROSTED RECIPE FOR A BAR THAT IS A SURFACE, NOT A FLOATING PIECE: the `.glass-chrome` fill and
+   blur (ONE set of `--glass-chrome-*` tokens, no second recipe) without its pill border and drop shadow.
+   The phone app's top bar wears it where `topBarSurface()` says `glass` (`MobileHeader`). */
+.glass-surface {
+  background: var(--glass-chrome-bg);
+  -webkit-backdrop-filter: var(--glass-chrome-blur);
+  backdrop-filter: var(--glass-chrome-blur);
+}
+
 /* LIQUID GLASS OVER A PLAYING VIDEO (owner, 2026-11-09: *"du liquid glass, de belles choses"*) - the
    video player's controls (`components/ui/player/`), and nothing else. `.glass-chrome`'s recipe with
    the three things that make it read as Liquid Glass rather than frosted grey: a specular rim (the
@@ -2740,6 +2749,41 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
     var(--surface-elevated) var(--safe-area-inset-top, 0px),
     transparent var(--safe-area-inset-top, 0px)
   );
+}
+
+/* ON A PHONE THE STATUS STRIP AND THE HEADER ARE ONE SURFACE (owner, 2026-12-20: the section backdrop ran
+   behind the clock and was then cut by an opaque bar). The strip is no longer the shell's padding: the
+   header owns the inset (`padding-top`), so a single element - glass or solid, `topBarSurface.ts` - spans
+   from y = 0 to the header's bottom edge with no seam, and the backdrop, which already starts at y = 0,
+   shows through it (glass) or is hidden by it (solid). While a banner sits above the header the strip is
+   the page ground again and the header is its plain 3.5rem. From 48rem the header is not drawn and the
+   rule above (strip painted by the shell) still applies. `--cn-surface` is the SOLID colour here: on a
+   translucent-surface page it is redefined translucent, which would stack two transparencies. */
+.phone-header {
+  height: 3.5rem;
+  background: var(--surface-elevated);
+  --cn-surface: var(--cn-surface-solid);
+}
+.phone-header.glass-surface {
+  background: var(--glass-chrome-bg);
+}
+@media (width < 48rem) {
+  :root[data-phone-header]:not([data-banner-up]) .app-shell {
+    padding-top: 0;
+    background: none;
+  }
+  :root[data-phone-header]:not([data-banner-up]) .phone-header {
+    height: calc(3.5rem + var(--safe-area-inset-top, 0px));
+    padding-top: var(--safe-area-inset-top, 0px);
+  }
+}
+/* Reduced transparency asked for: the glass is the solid block (the same preference that hides the backdrop). */
+@media (prefers-reduced-transparency: reduce) {
+  .phone-header.glass-surface {
+    background: var(--surface-elevated);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* /mail hides the phone header and paints the cn-surface itself, so on the phone the strip takes

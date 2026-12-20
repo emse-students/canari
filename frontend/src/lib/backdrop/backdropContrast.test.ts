@@ -82,6 +82,14 @@ function themeTokens(theme: 'light' | 'dark') {
   };
 }
 
+/** The glass fill's strength in a theme: `--glass-chrome-bg: color-mix(... NN% ...)`, the dark block overriding the light. */
+function glassFillPct(theme: 'light' | 'dark'): number {
+  const value =
+    declarations(THEME_SELECTOR[theme]).get('--glass-chrome-bg') ??
+    declarations(THEME_SELECTOR.light).get('--glass-chrome-bg');
+  return Number(value!.match(/(\d+)%/)![1]) / 100;
+}
+
 const measured: string[] = [];
 
 describe.each(['light', 'dark'] as const)('contrast over the backdrops, %s', (theme) => {
@@ -105,7 +113,15 @@ describe.each(['light', 'dark'] as const)('contrast over the backdrops, %s', (th
     const groundWithStroke = over(ground, ink, t.patternPct);
     const cardOver = (surface: Rgb) => over(groundWithStroke, surface, t.surfacePct);
 
+    // The glass top bar (`.glass-surface` + `--glass-chrome-bg`, over the backdrop that now starts under
+    // the status bar): the translucent fill over the worst PHONE ground, for what the header draws.
+    const glassPct = glassFillPct(theme);
+    // The header is phone-only and a phone draws the tint alone (no stroke), so: two blob peaks, no pattern.
+    const glassOver = over(ground, t.surface, glassPct);
+
     const cases = {
+      'main (icons, brand) on the glass top bar': ratio(t.main, glassOver),
+      'muted (icons) on the glass top bar': ratio(t.muted, glassOver),
       'muted on bare ground under two blobs': ratio(t.muted, ground),
       'main on bare ground under two blobs': ratio(t.main, ground),
       'muted on a translucent card over blobs and stroke': ratio(t.muted, cardOver(t.surface)),
@@ -128,5 +144,5 @@ it('reports every ratio when CONTRAST_REPORT names a file', () => {
   // A way to READ the numbers (the wiki page quotes them), not an assertion: the checks are above.
   const out = process.env.CONTRAST_REPORT;
   if (out) writeFileSync(out, measured.join('\n'));
-  expect(measured.length).toBe(2 * BACKDROP_SECTIONS.length * 7);
+  expect(measured.length).toBe(2 * BACKDROP_SECTIONS.length * 9);
 });
