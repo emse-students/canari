@@ -124,6 +124,9 @@ class MainActivity : TauriActivity() {
      */
     private var liveWebView: WebView? = null
 
+    /** The phone's media volume, told to the page while the app is in front (`DeviceVolumeWatch`). */
+    private val deviceVolumeWatch by lazy { DeviceVolumeWatch(this) { liveWebView } }
+
     /**
      * How many overlays the page says a Back can still close (`BackBridge`). Lowered by
      * `onBackPressed` at the moment it hands a Back over, so two fast Backs close one overlay each.
@@ -1208,6 +1211,7 @@ class MainActivity : TauriActivity() {
         isInForeground = true
         val sessionCount = foregroundSession.incrementAndGet()
         Log.d("MainActivity", "onResume: foreground session $sessionCount") // log-safe: a counter
+        deviceVolumeWatch.start()
         // What an earlier process shared out, once per process - HERE because every door a share
         // comes in by (`onCreate`, `onNewIntent`) has been passed by the first resume, so a share
         // being taken back keeps its token and file (IncomingShare.sweepSharedOutOnce).
@@ -1273,6 +1277,7 @@ class MainActivity : TauriActivity() {
         // No stale camera flag survives the app leaving the screen: the page re-arms it on its return
         // if its camera is still live (`cameraHardware.svelte.ts`).
         applyCameraArmed(false, "onPause")
+        deviceVolumeWatch.stop()
         pushForeground(false)
         CallForegroundService.appOnScreenChanged(false)
         Log.d("MainActivity", "onPause: isInForeground=false")

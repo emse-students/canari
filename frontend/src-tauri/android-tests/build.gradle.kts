@@ -47,6 +47,8 @@ sourceSets {
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/keyboard")
         // The notification channels' sound URIs, built by name and never by numeric id (sounds.md), same rule.
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/sound")
+        // The media volume the page is told, for the speaker glyph at volume 0 (video-player.md), same rule.
+        kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/volume")
         // The mail watch service's transition table and the new-mail notice's link allowlist (mail lot 4), same rule.
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/mail")
         // A face's cache file stem and decode bound, shared by chat pushes and the new-mail notice, same rule.

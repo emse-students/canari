@@ -466,6 +466,13 @@ like the theme: not per account, not wiped by a sign-out.
   first, which silences THIS session without writing the store, so the element's `volumechange`
   (forwarded by `followVideoSound`) finds the answer already muted and writes nothing. Before, that
   retry would have remembered "off" for good - a refusal turned into a preference.
+- **The device volume, read-only** (owner, 2026-11-09). Where a phone shell reports its media volume
+  (a `canari-device-volume` event, detail `{ volume }`, a fraction; `mobile/deviceVolumeBridge.ts`),
+  `videoSound.deviceVolume` holds it and `effectiveMuted` / the speaker glyph read volume 0 as muted
+  (`VideoSoundButton`). It never writes `canari-video-sound` and never mutes the element, so the
+  reader's own answer returns when the volume rises. Android's producer is `DeviceVolumeWatch`
+  (broadcast, started at `onResume`, current value sent at once); iOS has none yet, so there the
+  value stays `null` and nothing changes.
 - **One volume LEVEL, and a desktop slider** (owner, 2026-11-11). `videoSound.level` is the last
   NON-ZERO level in (0, 1], stored under `canari-video-volume` (every read and write in try/catch) and
   applied to every video's `volume` (`VideoPlayer`'s effect, `LiveViewer`'s, `followVideoSound` for

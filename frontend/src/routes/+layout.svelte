@@ -49,6 +49,7 @@
   import { setPrivacyScreen } from '$lib/mobile/privacyScreen';
   import { initScreenOrientation } from '$lib/mobile/screenOrientation.svelte';
   import { initCameraHardware } from '$lib/mobile/cameraHardware.svelte';
+  import { attachDeviceVolumeBridge } from '$lib/mobile/deviceVolumeBridge';
   import {
     clearEdgeExclusionsForNewDocument,
     excludeLeftEdgeOver,
@@ -328,6 +329,8 @@
     // And the camera's volume-key and sensor flag a camera of the previous page may have left armed.
     initCameraHardware();
     themeStore.init();
+    // The phone's media volume, when its shell reports it: a device at 0 shows the speaker struck.
+    const detachDeviceVolume = attachDeviceVolumeBridge();
     // A device already over the media cache's cap comes under it now, not at its next download (the
     // cache is device-wide, so no account is needed). Never throws; says one line only if it evicts.
     void enforceMediaCacheCap();
@@ -395,6 +398,7 @@
       teardownHistory();
       teardownKeyboard();
       teardownOrientation();
+      detachDeviceVolume();
       window.removeEventListener('focus', onVersionCheckTrigger);
       window.removeEventListener('online', onVersionCheckTrigger);
       stopVersionReconnect();
