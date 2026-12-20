@@ -144,6 +144,12 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'minesweeper_challenges.userId': { action: 'delete' },
   'minesweeper_bans.userId': { action: 'delete' },
   'minesweeper_medal_prefs.userId': { action: 'delete' },
+  // The MiGallery notice's outbox (migration 240): one row per person owed a push, deleted once sent.
+  // An account erased in between is owed nothing: the row goes with it.
+  'external_notice_outbox.userId': { action: 'delete' },
+  'external_notice_receipts.recipientCount': NO_ACCOUNT(
+    'how many recipients the batch held: a count that names nobody; the row is purged at 90 days'
+  ),
   // The same row's two lists (migration 236): achievement ids only, deleted with the row by the statement above.
   'minesweeper_medal_prefs.strip': NO_ACCOUNT(
     'the achievement ids of the profile strip, deleted with the row of its player'
@@ -880,6 +886,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     sql: `DELETE FROM minesweeper_challenges WHERE "userId" = $1`,
   },
   { label: 'minesweeper_bans', sql: `DELETE FROM minesweeper_bans WHERE "userId" = $1` },
+  {
+    label: 'external_notice_outbox',
+    sql: `DELETE FROM external_notice_outbox WHERE "userId" = $1`,
+  },
   {
     label: 'minesweeper_medal_prefs',
     sql: `DELETE FROM minesweeper_medal_prefs WHERE "userId" = $1`,

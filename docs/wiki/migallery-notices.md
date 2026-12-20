@@ -45,6 +45,8 @@ Table `external_notice_receipts (source, "idempotencyKey")`, primary key on the 
 
 **Give-up is by AGE, not by a count of passes:** a row is exhausted only when it is older than 1 hour AND has been attempted at least 3 times, so a deploy or a chat-delivery outage of minutes or tens of minutes never kills it. It is then ACCUSED at error ("GIVEN UP") and kept until the 90-day purge. A notice hours late is worse than none.
 
+**Erasure.** An outbox row holds an account id, so it is erased WITH the account: `external_notice_outbox.userId` is classified `delete` in `account-erasure.ts` and its statement runs in the social erasure (`account-erasure.coverage.spec.ts` gates it; the integration spec runs the statement on a real row). A receipt holds no person (source, batch key, count) and is classified as such. The register rows for the notice (C1) are the owner's and must name the outbox and its erasure.
+
 Receipts are kept 90 days (daily purge in `GalleryNoticesService`), three times MiGallery's 30-day horizon for a parked batch. A row holds the source, the key and the recipient count: no person.
 
 ## The push

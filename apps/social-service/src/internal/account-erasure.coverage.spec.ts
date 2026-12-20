@@ -56,6 +56,12 @@ const RAW_TABLES = [
   // Migration 205's queue of media ids owed a delete: an id, a reason, counters. No account; a row
   // is dropped the moment media-service confirms the delete.
   'media_delete_outbox',
+  // Migration 240's receipts of the notices an external site sent (docs/wiki/migallery-notices.md): a
+  // source name, the caller's batch key and a recipient count - no account, no person; purged at 90 days.
+  'external_notice_receipts',
+  // Migration 240's outbox of pushes owed to people: holds an account id, so its `userId` is classified
+  // (deleted by the erasure) - the table's other columns are keys, counters and dates.
+  'external_notice_outbox',
   'read_grants',
   'read_grant_journal',
   // Migration 132's per-reader switch "voit les commentaires": the reader, who set it.

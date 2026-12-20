@@ -18,6 +18,7 @@ import { join } from 'path';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { ERASURE_STATEMENTS } from '../internal/account-erasure';
 import { parseGalleryNoticeBody } from './gallery-notice-body';
 import { NOTIFICATIONS_TARGET } from '../push/push-target';
 import { WAKE_ONLY_DATA_KEY } from '../push/push.service';
@@ -396,6 +397,17 @@ maybe('the MiGallery notice receipt and outbox against PostgreSQL (migration 240
     expect(await service.purgeReceipts()).toBe(1);
     expect(await receipts()).toBe(1);
     expect((await outbox()).map((r) => r.userId)).toEqual(['new']);
+  });
+
+  it('erasing the account deletes its owed push (the erasure statement, run as the erasure runs it)', async () => {
+    await q(
+      `INSERT INTO external_notice_outbox (source, "idempotencyKey", "userId") VALUES ('migallery', $1, 'u-a'), ('migallery', $1, 'u-b')`,
+      [KEY_A]
+    );
+    const statement = ERASURE_STATEMENTS.find((s) => s.label === 'external_notice_outbox');
+    expect(statement).toBeDefined();
+    await q(statement!.sql, ['u-a']);
+    expect((await outbox()).map((r) => r.userId)).toEqual(['u-b']);
   });
 
   it('logs a purge that fails, and answers 0', async () => {
