@@ -169,26 +169,9 @@ The off-screen handler of `MainChatPage` runs its delivery (debounced mark, owed
 
 Whether iOS keeps the WebView process running under the hold is read on hardware (check LF in [device-checks-native](../../device-checks-native.md)).
 
-### A read made before any server time is known is held, not dropped (2026-12-20)
+### A read before any server time is held
 
-On a first boot with no network `serverTimeSeen` is 0 and `serverMarkCeiling` answers 0 ("nothing known,
-nothing moved"), so the receipt effect of `MainChatPage.svelte` could not raise the mark: opening the
-conversation cleared its badge in memory only, and the boot restore (`publishBootCount`) then derived the
-count again from the marks held and put the badge back. Found through the `chat-open` visual diff flake
-([demo-mode](../demo-mode.md#the-demo-states-a-server-time-or-a-read-can-never-stick-2026-12-20)).
-
-- **The reading is held** (`serverClock.ts`: `holdReadForServerTime`, per account and conversation, memory
-  only) when `readBlockedByMissingServerTime` says the mark is blocked by the missing clock and by nothing
-  else. The effect registers ONE `onFirstServerTime` wake-up; the first `noteServerTime` from 0 runs it, the
-  effect runs again and marks as it always does. No second path to the mark exists.
-- **The restore leaves the badge down** while the hold stands: `publishBootCount` keeps the row's in-memory
-  count and says so at debug (`readHeldForServerTime`).
-- **The hold ends** when the mark moves (the effect's next run), or when the reader leaves the conversation.
-  A reader who leaves before any server time arrives drops the hold; a later restore then counts as before
-  (the stated limit: the first frame or response states a time within seconds of a connection).
-- Pinned by `serverClock.test.ts` (hold, one wake, cancel, a throwing waiter, blocked then moves) and
-  `restoreUnreadCount.test.ts` (a held read is not re-badged; released, it is; another conversation is not
-  held).
+See [held read](chat-read-state-held-read.md): the reading waits for the first server time, and the restore keeps the badge down meanwhile.
 
 ### Undated push previews
 
