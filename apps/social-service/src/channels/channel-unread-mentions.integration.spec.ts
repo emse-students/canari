@@ -17,7 +17,7 @@
  */
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { Client, types } from 'pg';
+import { Client } from 'pg';
 import { DataSource, Repository } from 'typeorm';
 import { ChannelService } from './channel.service';
 import { ERASURE_STATEMENTS } from '../internal/account-erasure';
@@ -96,12 +96,6 @@ maybe('the unread count of a salon at mentions, against PostgreSQL (migration 20
     admin = new Client({ connectionString: URL });
     await admin.connect();
     await admin.query(`CREATE SCHEMA ${schema}`);
-    // Production stores "createdAt" as a bare timestamp (baseline.sql) and runs with PostgreSQL and
-    // node both on UTC. Here node-pg would read that bare timestamp in the HOST zone, an hour off
-    // on a Paris machine, and the service would bound a read mark it was rightly given. Pin both
-    // sides to UTC (session zone below, parser here), as production is, so the spec means the same
-    // on any host. The parser is per test file: jest gives each file its own module registry.
-    types.setTypeParser(1114, (value: string) => new Date(`${value.replace(' ', 'T')}Z`));
     ds = new DataSource({
       type: 'postgres',
       url: URL,
@@ -109,7 +103,7 @@ maybe('the unread count of a salon at mentions, against PostgreSQL (migration 20
       synchronize: false,
       uuidExtension: 'pgcrypto',
       installExtensions: false,
-      extra: { options: `-c search_path=${schema} -c timezone=UTC` },
+      extra: { options: `-c search_path=${schema}` },
     });
     await ds.initialize();
     await ds.synchronize();
