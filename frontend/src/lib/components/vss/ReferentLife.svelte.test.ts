@@ -64,3 +64,47 @@ describe('closing a dossier from the referent space', () => {
     expect(closeButton(6)?.disabled).toBe(false);
   });
 });
+
+describe('extending the retention of a closed dossier', () => {
+  function closedForm(years: number) {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(ReferentLife, {
+      target,
+      props: {
+        dossier: {
+          ...dossier,
+          view: { holdsKey: true, case: { ...dossier.view.case, state: 'closed', years } },
+          filedYears: years,
+        } as never,
+        document: null as SchemeDocument | null,
+        nameOf: (account: string) => account,
+        onfailure: () => undefined,
+      },
+    });
+    mounted.push(() => void unmount(app));
+    flushSync();
+    const input = target.querySelector('input') as HTMLInputElement;
+    const submit = [...target.querySelectorAll('button')].find(
+      (b) => b.textContent?.trim() === m.vss_ref_life_extend()
+    ) as HTMLButtonElement;
+    const type = (value: string) => {
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+    };
+    return { target, submit, type };
+  }
+
+  it('refuses 3 years on a 5 year retention before any confirmation, and shows the minimum', () => {
+    const { target, submit, type } = closedForm(5);
+    type('3');
+    expect(submit.disabled).toBe(true);
+    expect(target.querySelector('[data-testid="vss-ref-extend-problem"]')?.textContent).toContain(
+      m.vss_ref_life_extend_min({ years: 5 })
+    );
+    type('7');
+    expect(submit.disabled).toBe(false);
+    expect(target.querySelector('[data-testid="vss-ref-extend-problem"]')).toBeNull();
+  });
+});

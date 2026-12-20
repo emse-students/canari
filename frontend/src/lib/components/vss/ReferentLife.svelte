@@ -4,10 +4,10 @@
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
-  import { RETENTION_YEARS_RANGE, type SchemeDocument } from '$lib/vss/document';
+  import type { SchemeDocument } from '$lib/vss/document';
   import { VssError } from '$lib/vss/engine';
   import { downloadExportPdf, exportLines } from '$lib/vss/exportPdf';
-  import { eraseText, stateText } from '$lib/vss/lifecycle';
+  import { eraseText, extensionProblem, stateText } from '$lib/vss/lifecycle';
   import { referentSession, type OpenDossier } from '$lib/vss/referent/space.svelte';
   import { spaceFailure } from '$lib/vss/referent/wording';
 
@@ -28,7 +28,8 @@
   let { dossier, document, nameOf, onfailure }: Props = $props();
 
   let busy = $state(false);
-  let extended = $state('');
+  // An `<input type="number">` binds a number, or an empty string when cleared.
+  let extended = $state<string | number>('');
   let notice = $state('');
 
   const view = $derived(dossier.view?.case ?? null);
@@ -41,6 +42,10 @@
     view !== null &&
       (view.state === 'received' || (view.state === 'taken' && view.by !== mine)) &&
       (dossier.view?.holdsKey ?? false)
+  );
+  // Why the typed extension cannot go, shown only once something is typed.
+  const extendProblem = $derived(
+    extended === '' ? null : extensionProblem(extended, view?.years ?? null)
   );
   const canClose = $derived(view?.state === 'received' || view?.state === 'taken');
 
@@ -72,13 +77,12 @@
   }
 
   async function extend(): Promise<void> {
-    const years = Number(extended);
-    if (
-      !Number.isInteger(years) ||
-      years < RETENTION_YEARS_RANGE.min ||
-      years > RETENTION_YEARS_RANGE.max
-    )
+    const problem = extensionProblem(extended, view?.years ?? null);
+    if (problem !== null) {
+      Log.d('VSS', 'an extension was refused before any confirmation', problem);
       return;
+    }
+    const years = Number(extended);
     if (!(await showConfirm(m.vss_ref_life_extend_confirm({ years }), { danger: true }))) return;
     if (
       await run(async () => {
@@ -188,10 +192,19 @@
             label={m.vss_ref_life_extend_years()}
             disabled={busy}
           />
-          <Button type="submit" variant="secondary" disabled={busy || !extended}>
+          <Button
+            type="submit"
+            variant="secondary"
+            disabled={busy || !extended || extendProblem !== null}
+          >
             {m.vss_ref_life_extend()}
           </Button>
         </form>
+        {#if extendProblem}
+          <p class="text-red-err text-sm" role="alert" data-testid="vss-ref-extend-problem">
+            {extendProblem}
+          </p>
+        {/if}
       {/if}
     {/if}
 
