@@ -187,7 +187,8 @@ describe('the avatar cache remembers "no picture", and only that', () => {
     // storage.rs empties `files/` by the prefix `avatar_`; a marker named otherwise would survive
     // a revocation and say, of a real person, that they have no photo.
     expect(kotlin).toContain('"${cacheFile.nameWithoutExtension}.absent"');
-    expect(kotlin).toContain('File(filesDir, "avatar_$safeId.jpg")');
+    // The cache file's name is the shared helper's (`AvatarIcon`, `AvatarIconRules`), read by the push.
+    expect(kotlin).toContain('AvatarIcon.cacheFile(filesDir, userId)');
   });
 });
 

@@ -473,8 +473,9 @@ data class NativeNoticeTexts(val unknownSender: String, val noSubject: String, v
  * "unknown"; the subject, else "(no subject)"; never the body; the conversation's link, else the
  * inbox. `null` for an id of another mailbox (never shown, as on the page); a failure when the
  * link allowlist refuses the conversation id ([mailNoticeOf]) - logged by the caller, never bent.
+ * [memberId] is the sender's Canari member id when the sealed map knows it ([faceMemberOf]).
  */
-fun nativeNoticeOf(item: NativeInboxItem, texts: NativeNoticeTexts): Result<MailNotice>? {
+fun nativeNoticeOf(item: NativeInboxItem, texts: NativeNoticeTexts, memberId: String? = null): Result<MailNotice>? {
     val n = nativeItemNumber(item.id) ?: return null
     val link = item.conversationId?.let { "fr.emse.canari://mail/$it" } ?: "fr.emse.canari://mail"
     return mailNoticeOf(
@@ -483,6 +484,7 @@ fun nativeNoticeOf(item: NativeInboxItem, texts: NativeNoticeTexts): Result<Mail
         item.subject ?: texts.noSubject,
         texts.publicTitle,
         link,
+        memberId,
     )
 }
 

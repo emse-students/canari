@@ -51,6 +51,11 @@ export interface AndroidMailNotice {
   publicTitle: string;
   /** The app link a tap opens: `fr.emse.canari://mail/<conversation>`. */
   link: string;
+  /**
+   * The Canari member who sent it, ONLY when this page already holds that answer (D13: a notice never
+   * asks): the large icon is their mirrored face. Absent for everyone else.
+   */
+  memberId?: string;
 }
 
 /** One new-mail summary (more than `MAX_SINGLE_NOTICES` at once). Mirrors `MailSummary.kt`. */

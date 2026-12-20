@@ -13,6 +13,7 @@ import { forgetStoredFeeds } from '$lib/posts/feedStoreEpoch';
 import { endPeerNames } from '$lib/utils/users/peerNameDirectory';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
+import { forgetMailFacesMirror } from '$lib/mail/mailFacesMirror';
 import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { currentUserId as signedInUserId } from '$lib/stores/userState.svelte';
@@ -160,6 +161,8 @@ export function clearUserLocally(options: { keepOwedMail?: boolean } = {}): void
     forgetConversationPins(leaving);
     // The device's copy of its group names (sealed names, slice B) leaves with the account.
     void forgetGroupNameMirror(leaving);
+    // And the sealed map of which mail senders are members (Android's new-mail notice).
+    void forgetMailFacesMirror(leaving);
   }
   // And the words it last searched (`search/recentSearches.ts`): a search is the member's own. By
   // prefix, like the notification copies above, so a sign-out that never saw the bound account

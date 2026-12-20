@@ -4075,10 +4075,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // class is unchanged - the service IS a Context, so `fetchAvatar(id)` still resolves.
 
         /** Cache file for a userId's avatar (filesystem-safe name). */
-        private fun Context.avatarCacheFile(userId: String): File {
-            val safeId = userId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(40)
-            return File(filesDir, "avatar_$safeId.jpg")
-        }
+        private fun Context.avatarCacheFile(userId: String): File = AvatarIcon.cacheFile(filesDir, userId)
 
         /**
          * The empty file that records "the server ANSWERED that there is no picture" for [cacheFile]
@@ -4105,8 +4102,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * resolution only to discover how big it was. The initials disc keeps its own 96 px, which
          * `initialsFallback.test.ts` pins against the two Apple copies; this is the avatar branch.
          */
-        private fun Context.notificationIconSizePx(): Int =
-            resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
+        private fun Context.notificationIconSizePx(): Int = AvatarIcon.sizePx(this)
 
         /**
          * Decodes an avatar no larger than the icon it becomes.
@@ -4126,21 +4122,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * @param decode Runs ONE decode pass under the given options. The same lambda serves a file
          *   and a byte array, which is why neither call site carries a copy of this.
          */
-        private fun Context.decodeSampled(target: Int, quiet: Boolean = false, decode: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            decode(bounds)
-            val shortest = minOf(bounds.outWidth, bounds.outHeight)
-            if (shortest <= 0) {
-                // The decoder reports -1 on bytes it cannot read at all. Saying so is the point: the
-                // caller only sees a null, which is indistinguishable from "this user has no avatar".
-                Log.w(TAG, "decodeSampled: unreadable image header (${bounds.outWidth}x${bounds.outHeight})")
-                return null
-            }
-            var sample = 1
-            while (shortest / (sample * 2) >= target) sample *= 2
-            if (!quiet) Log.d(TAG, "decodeSampled: ${bounds.outWidth}x${bounds.outHeight} -> inSampleSize=$sample, target=$target")
-            return decode(BitmapFactory.Options().apply { inSampleSize = sample })
-        }
+        private fun Context.decodeSampled(target: Int, quiet: Boolean = false, decode: (BitmapFactory.Options) -> Bitmap?): Bitmap? =
+            AvatarIcon.decodeSampled(target, quiet, TAG, decode)
 
         /**
          * Downloads the sender's avatar, with a 24h file cache - of the picture, and of the answer
@@ -4427,26 +4410,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * [notificationIconSizePx]. The centre square is scaled onto the whole target, which is the
          * framing the previous unscaled draw already produced.
          */
-        private fun circleCrop(src: Bitmap, target: Int): Bitmap {
-            val edge   = minOf(src.width, src.height)
-            val output = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(output)
-            // FILTER_BITMAP_FLAG is new and load-bearing now that the draw SCALES: without it the
-            // downscale is nearest-neighbour and a face comes out visibly aliased.
-            val paint  = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawCircle(target / 2f, target / 2f, target / 2f, paint)
-            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-            val left = (src.width - edge) / 2
-            val top  = (src.height - edge) / 2
-            canvas.drawBitmap(
-                src,
-                Rect(left, top, left + edge, top + edge),
-                Rect(0, 0, target, target),
-                paint
-            )
-            src.recycle()
-            return output
-        }
+        private fun circleCrop(src: Bitmap, target: Int): Bitmap = AvatarIcon.circleCrop(src, target)
 
         /**
          * Records how one visible message push ended - or what one read-elsewhere decision did to a

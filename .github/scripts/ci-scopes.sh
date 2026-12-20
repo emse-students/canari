@@ -63,6 +63,24 @@ CHANGED="$(git diff --name-only "$BASE" "$HEAD_REF")"
 # Helper: returns 0 if any changed file matches the pattern
 has() { grep -qE "$1" <<<"$CHANGED"; }
 
+# Returns 0 if a changed Rust file of the Tauri crate holds iOS-only code AT THE HEAD COMMIT. A file
+# the change deleted does not exist there (`cat-file -e` fails): skipped, never an error under
+# `set -e`. Plain grep, no dependency.
+has_ios_only_rust() {
+  local f
+  while IFS= read -r f; do
+    [[ "$f" =~ ^frontend/src-tauri/src/.*\.rs$ ]] || continue
+    git cat-file -e "$HEAD_REF:$f" 2>/dev/null || continue
+    # `>/dev/null`, not `grep -q`: an early-exiting reader fails the pipeline under pipefail
+    # (SIGPIPE on `git show`) once a file outgrows the pipe buffer - a false "no iOS code".
+    if git show "$HEAD_REF:$f" 2>/dev/null | grep -E 'target_os[[:space:]]*=[[:space:]]*"ios"|cfg\((any\()?ios[,)]' >/dev/null; then
+      echo "ios-only Rust changed: $f" >&2
+      return 0
+    fi
+  done <<<"$CHANGED"
+  return 1
+}
+
 # THE CI DEFINITION ITSELF CHANGED -> test everything, and THE PATH IS DERIVED FROM THE
 # RUN rather than written down here.
 #
@@ -303,9 +321,15 @@ fi
 # Rust), the manifest, build script and Tauri config that decide what is linked and
 # bundled (owner, 2026-11-04; NOT `Cargo.lock`, which Dependabot bumps would turn into a
 # macOS run each), the scripts it runs, `ios.yml` (the release build it mirrors) and the
-# toolchain pin. A change to the crate's Rust sources alone is compiled for the host by
-# `test-rust` and for iOS by the release.
-if has '^frontend/src-tauri/gen/apple/' || \
+# toolchain pin. ORDINARY Rust stays off this list (owner, 2026-11-04: a change to the crate's
+# Rust sources is compiled for the host by `test-rust`), BUT a changed file under
+# `src-tauri/src` that holds iOS-only code (`target_os = "ios"`, or a `cfg(ios)` alias) runs
+# it (owner, 2026-12-20, review of #5078): such a block is compiled by NO host build, so a
+# defect in one (an unused import under `-D warnings`, a missing symbol) reached the release
+# unseen. The decision reads the file's CONTENT at the head commit (`has_ios_only_rust`); a
+# file deleted by the change has no content there and decides nothing.
+if has_ios_only_rust || \
+   has '^frontend/src-tauri/gen/apple/' || \
    has '^frontend/src-tauri/(plugins|patches)/[^/]+/ios/' || \
    has '^frontend/src-tauri/.*\.(swift|m|mm|h)$' || \
    has '^frontend/src-tauri/(Cargo\.toml|build\.rs|tauri(\.ios)?\.conf\.json)$' || \
