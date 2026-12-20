@@ -92,6 +92,7 @@ describe('the allowlist of deletion', () => {
     closedWeek: null,
     destroyWeek: null,
     eraseDueWeek: null,
+    held: false,
     ...over,
   });
 
@@ -102,6 +103,19 @@ describe('the allowlist of deletion', () => {
     // The retention of a withdrawn dossier runs from the withdrawal: nothing else could ever close it.
     expect(deletableIn(row({ state: 'withdrawn', destroyWeek: '2026-12-14' }), now)).toBe(true);
     expect(deletableIn(row({ state: 'withdrawn', destroyWeek: '2026-12-21' }), now)).toBe(false);
+  });
+
+  it('keeps a held dossier from an erase, never from its retention', () => {
+    expect(deletableIn(row({ eraseDueWeek: '2026-12-07', held: true }), now)).toBe(false);
+    expect(deletableIn(row({ state: 'closed', destroyWeek: '2026-12-07', held: true }), now)).toBe(
+      true
+    );
+    expect(
+      deletableIn(
+        row({ state: 'closed', destroyWeek: '2026-12-21', eraseDueWeek: '2026-12-07', held: true }),
+        now
+      )
+    ).toBe(false);
   });
 
   it('permits nothing else', () => {

@@ -9200,6 +9200,7 @@
   "vss_error_untrusted": "La liste des référents n'a pas pu être vérifiée. Par sécurité, rien ne peut être déposé ni lu ici.",
   "vss_error_full": "Il n'y a plus de place pour un nouveau message. Les référents peuvent toujours vous lire.",
   "vss_error_taken": "Un témoignage existe déjà sous ce code. Ouvrez-le avec votre code de suivi pour vérifier ce qui est arrivé.",
+  "vss_error_form": "Le formulaire de ce dispositif a changé ou n'est plus disponible. Rechargez la page et recommencez.",
   "vss_error_busy": "Le service est occupé. Réessayez dans quelques minutes.",
   "vss_error_generic": "Cela n'a pas fonctionné. Réessayez.",
   "vss_error_attachment_too_large": "Ce fichier dépasse 10 Mo.",

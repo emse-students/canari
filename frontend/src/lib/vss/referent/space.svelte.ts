@@ -14,6 +14,7 @@
  *   interruption because what is owed is read from the logs, never remembered.
  */
 import { SvelteMap } from 'svelte/reactivity';
+import { currentUserId } from '$lib/stores/userState.svelte';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
 import { isTransportFailure } from '$lib/utils/transportFailure';
@@ -35,6 +36,8 @@ import {
   appendDossierEntry,
   appendTeamEntry,
   appendNoteEntry,
+  ackDestroyed,
+  listDestroyed,
   listDossiers,
   readDossier,
   readNotes,
@@ -45,10 +48,9 @@ import {
 } from './api';
 import {
   cardOf,
-  dropDossier,
+  dropDossiers,
   forget,
   lock,
-  pruneDossiers,
   syncDossier,
   syncNotes,
   syncTeam,
@@ -426,6 +428,8 @@ export class OpenDossier {
   view = $state.raw<DossierView | null>(null);
   report = $state.raw<Report | null>(null);
   talk = $state.raw<TalkLine[]>([]);
+  /** The retention the dossier was filed under: what a closure keeps at least (null until read). */
+  filedYears = $state.raw<number | null>(null);
   /** The weeks the server keeps, only to draw a date. */
   weeks = $state.raw<LifeWeeks | null>(null);
   lost = $state(false);
@@ -451,10 +455,11 @@ export class OpenDossier {
    */
   async sync(handingBack = true): Promise<void> {
     const served = await readDossier(this.id).catch(async (e) => {
-      // Only an ANSWER may destroy: a 404 says the server erased it, a transport failure says nothing.
-      if (e instanceof ApiRefusalError && e.status === 404) {
-        Log.d('VSS', 'a dossier is gone from the server: forgetting it here');
-        await dropDossier(this.id);
+      // Only the server's positive word destroys: a 410 says the sweep destroyed it. A 404 (a restored
+      // server loses rows too), a transport failure or a 5xx say nothing, and nothing is deleted.
+      if (e instanceof ApiRefusalError && e.status === 410) {
+        Log.d('VSS', 'a dossier was destroyed on the server');
+        await forgetDestroyed(this.team, [this.id]);
       }
       throw e;
     });
@@ -477,6 +482,7 @@ export class OpenDossier {
     }
     this.#served = served.entries;
     this.weeks = served.life ?? null;
+    this.filedYears = served.filedRetentionYears;
     this.lost = synced.giveBack.length > 0;
     this.#draw(synced.view);
   }
@@ -714,6 +720,43 @@ export class DossierNotes {
   }
 }
 
+/**
+ * Whether this phone may forget a destroyed dossier now: the open space is the signed-in account's, and
+ * the chain is not mid-handover (a server that lost entries is being fed them, so what it says is not
+ * yet to be believed).
+ */
+function mayForget(team: Team): boolean {
+  return (
+    !team.lost && referentSession.account !== null && currentUserId() === referentSession.account
+  );
+}
+
+/**
+ * Forgets `ids` the server destroyed, then confirms them so it can drop the id it kept for this device.
+ * A failure (a locked phone, the disk, the network) is logged and goes no further: it must never abort
+ * the walk or the handover, and the next read finds the same ids pending.
+ */
+async function forgetDestroyed(team: Team, ids: string[]): Promise<void> {
+  if (ids.length === 0 || !mayForget(team) || referentSession.device === null) return;
+  try {
+    await dropDossiers(ids);
+    await ackDestroyed(team.id, referentSession.device, ids);
+  } catch (e) {
+    Log.d('VSS', `could not forget ${ids.length} destroyed dossiers: ${String(e)}`);
+  }
+}
+
+/** Asks the server which dossiers it destroyed that this device still holds, and forgets them. */
+async function forgetNamedDestroyed(team: Team): Promise<void> {
+  if (!mayForget(team) || referentSession.device === null) return;
+  try {
+    const ids = await listDestroyed(team.id, referentSession.device);
+    await forgetDestroyed(team, ids);
+  } catch (e) {
+    Log.d('VSS', `could not list the destroyed dossiers: ${String(e)}`);
+  }
+}
+
 /** A scheme's dossiers, and the walk that keeps them owed to the right readers. */
 export class Desk {
   rows = $state.raw<DossierRow[]>([]);
@@ -724,12 +767,9 @@ export class Desk {
 
   async list(): Promise<void> {
     this.rows = await listDossiers(this.team.id);
-    // The list is an answer: a dossier held here and no longer in it was erased or withdrawn from us.
-    const dropped = await pruneDossiers(
-      this.team.hex,
-      this.rows.map((r) => r.id)
-    );
-    if (dropped > 0) Log.d('VSS', `forgot ${dropped} dossiers the server no longer lists`);
+    // What the server NAMES as destroyed is forgotten here, and only that: a list that no longer holds a
+    // dossier proves nothing (a restored server loses rows), so it is never read as one.
+    await forgetNamedDestroyed(this.team);
   }
 
   /**

@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  GoneException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -55,6 +56,8 @@ interface DossierRow {
   dispositifId: string;
   locator: Buffer;
   tokenHash: Buffer;
+  filedRetentionYears: number;
+  filedEraseDelayDays: number;
 }
 
 /** The anonymous writes, by the name {@link VssService} gives its calls. */
@@ -202,6 +205,7 @@ export class VssService {
           'INSERT INTO vss_chain_entries ("dispositifId", "seq", "entry") VALUES ($1, $2, $3)',
           [id, entries.length, entry]
         );
+        await this.releaseDeparted(m, id, chain);
         this.logger.log(`[VSS] chain of ${id}: ${action.kind} by ${account.slice(0, 8)}`);
         return { length: chain.length };
       })
@@ -264,6 +268,7 @@ export class VssService {
           added += 1;
         }
         if (chain.devicesOf(account).length === 0) throw new NotFoundException();
+        await this.releaseDeparted(m, id, chain);
         if (added > 0) this.logger.warn(`[VSS] chain of ${id}: ${added} lost entries handed back`);
         return { length: chain.length };
       })
@@ -415,6 +420,8 @@ export class VssService {
         dispositif: row.dispositifId,
         ...(await this.page(m, row.id, from)),
         life: await this.lifeWeeks(m, row.id),
+        // The retention the dossier was filed under: what a closure keeps at least, known without the document.
+        filedRetentionYears: row.filedRetentionYears,
       };
     });
   }
@@ -483,6 +490,7 @@ export class VssService {
         const week = weekOf(new Date());
         const seen = new Set(held.map((e) => e.toString('base64')));
         let added = 0;
+        let eraseChanged = false;
         for (const entry64 of entries64) {
           const entry = Buffer.from(entry64, 'base64');
           if (seen.has(entry.toString('base64'))) continue;
@@ -492,13 +500,19 @@ export class VssService {
           await this.keep(m, dossier, entry, week);
           if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
           if (isLife(action)) await this.keepLife(m, row, action, dossier, week);
+          // The depositor alone signs these two (the core rules): a referent cannot raise the hold.
+          if (action.kind === 'erase-request' || action.kind === 'erase-cancel')
+            eraseChanged = true;
           seen.add(entry.toString('base64'));
           added += 1;
         }
         if (added > 0) {
-          // A restore may have lost an entry of the depositor's too (an erase-cancel): the sweep keeps
-          // the dossier until the depositor writes again. Durable state, no clock.
-          await m.query('UPDATE vss_dossiers SET "held" = true WHERE "id" = $1', [row.id]);
+          // A restore that handed back the erase state of a dossier (a cancel may have been lost and
+          // another entry since taken for it): its ERASE waits for the depositor's next entry.
+          // Durable state, no clock, and never the retention.
+          if (eraseChanged) {
+            await m.query('UPDATE vss_dossiers SET "held" = true WHERE "id" = $1', [row.id]);
+          }
           this.logger.warn(
             `[VSS] a dossier of ${row.dispositifId}: ${added} lost entries handed back`
           );
@@ -778,31 +792,6 @@ export class VssService {
   }
 
   /**
-   * The numbers a dossier was filed under, from ITS ROW. Only a dossier filed before migration 237 has
-   * none there, and reads them from its filed form as that version did; any other never depends on a
-   * document (the depositor's gestures must work after a backup lost one).
-   */
-  private async rowNumbers(
-    m: EntityManager,
-    row: DossierRow,
-    dossier: VssDossier,
-    kept: { filedRetentionYears: number | null; filedEraseDelayDays: number | null } | undefined
-  ) {
-    if (kept && kept.filedRetentionYears !== null && kept.filedEraseDelayDays !== null) {
-      return { retentionYears: kept.filedRetentionYears, eraseDelayDays: kept.filedEraseDelayDays };
-    }
-    if (dossier.form === null) throw this.refused('document');
-    const content = await this.documentText(m, row.dispositifId, dossier.form);
-    try {
-      return schemeNumbers(content);
-    } catch (e) {
-      if (!(e instanceof SchemeNumbersError)) throw e;
-      this.logger.error(`[VSS] a filed form could not be read: ${e.fault}`);
-      throw this.refused('document');
-    }
-  }
-
-  /**
    * What the server acts on, kept in the SAME transaction as the entry that decided it, from the state the
    * log leaves: the week a closure was kept in, the week the retention runs out, the week an erase falls
    * due. The retention runs from the closure OR from the withdrawal (a withdrawn dossier is never closed:
@@ -824,8 +813,8 @@ export class VssService {
       destroyWeek: string | null;
       retentionYears: number | null;
       eraseDueWeek: string | null;
-      filedRetentionYears: number | null;
-      filedEraseDelayDays: number | null;
+      filedRetentionYears: number;
+      filedEraseDelayDays: number;
     }[] = await m.query(
       `SELECT "closedWeek"::text AS "closedWeek", "destroyWeek"::text AS "destroyWeek",
               "retentionYears", "eraseDueWeek"::text AS "eraseDueWeek",
@@ -833,14 +822,15 @@ export class VssService {
          FROM vss_dossiers WHERE "id" = $1`,
       [row.id]
     );
-    const filed =
-      ['erase-request', 'withdraw', 'close'].includes(action.kind) ||
-      (dossier.erasePending && !was?.eraseDueWeek)
-        ? await this.rowNumbers(m, row, dossier, was)
-        : null;
+    if (!was) throw new NotFoundException();
+    // The numbers of the form it was filed under, from the row: one path, never a document.
+    const filed = {
+      retentionYears: was.filedRetentionYears,
+      eraseDelayDays: was.filedEraseDelayDays,
+    };
     // A closure may keep a dossier LONGER than the form it was filed under promised, never shorter.
     // Judged here, which both the append and the restore route run, so no route skips it.
-    if (action.kind === 'close' && filed && action.years < filed.retentionYears) {
+    if (action.kind === 'close' && action.years < filed.retentionYears) {
       throw this.refused('retention');
     }
     let closedWeek: string | null = null;
@@ -851,7 +841,7 @@ export class VssService {
       years = dossier.retentionYears;
       destroy = destroyWeek(closedWeek, years);
     } else if (dossier.caseState === 'withdrawn') {
-      if (action.kind === 'withdraw' && filed) {
+      if (action.kind === 'withdraw') {
         years = filed.retentionYears;
         destroy = destroyWeek(week, years);
       } else {
@@ -863,7 +853,7 @@ export class VssService {
     if (dossier.erasePending) {
       erase =
         action.kind === 'erase-request' || !was?.eraseDueWeek
-          ? eraseDueWeek(week, filed!.eraseDelayDays)
+          ? eraseDueWeek(week, filed.eraseDelayDays)
           : was.eraseDueWeek;
     }
     await m.query(
@@ -996,12 +986,12 @@ export class VssService {
   private async forReferent(m: EntityManager, account: string, dossierId: Hex, locked = false) {
     const select = 'SELECT * FROM vss_dossiers WHERE "id" = $1';
     let [found]: DossierRow[] = await m.query(select, [bytes(dossierId)]);
-    if (!found) throw new NotFoundException();
+    if (!found) throw await this.absent(m, account, dossierId);
     if (locked) {
       await this.dispositif(m, found.dispositifId, 'FOR SHARE');
       // The row as locked: a sweep may have deleted it between the two reads, and that is a 404.
       [found] = await m.query(`${select} FOR UPDATE`, [found.id]);
-      if (!found) throw new NotFoundException();
+      if (!found) throw await this.absent(m, account, dossierId);
     }
     const chain = VssChain.stored(
       hexOf(found.dispositifId),
@@ -1013,6 +1003,109 @@ export class VssService {
     );
     if (!reads) throw new NotFoundException();
     return found;
+  }
+
+  /**
+   * What a read of a dossier that is not there answers: 410 `destroyed` when the sweep destroyed it AND this
+   * account has a device that has not yet confirmed it, a 404 that says nothing otherwise. Only an
+   * ANSWER tells a phone to forget; an absence (a restored server) never does.
+   */
+  private async absent(m: EntityManager, account: string, dossierId: Hex): Promise<HttpException> {
+    const [tomb]: { dispositifId: string }[] = await m.query(
+      'SELECT "dispositifId" FROM vss_dossier_tombstones WHERE "dossierId" = $1',
+      [bytes(dossierId)]
+    );
+    if (!tomb) return new NotFoundException();
+    const chain = VssChain.stored(
+      hexOf(tomb.dispositifId),
+      await this.chainEntries(m, tomb.dispositifId)
+    );
+    const [owed] = await m.query(
+      'SELECT 1 FROM vss_dossier_tombstone_devices WHERE "dossierId" = $1 AND "device" = ANY($2) LIMIT 1',
+      [bytes(dossierId), chain.devicesOf(account).map(bytes)]
+    );
+    if (!owed) return new NotFoundException();
+    this.logger.debug('[VSS] a destroyed dossier was asked for');
+    return new GoneException({ code: 'destroyed' });
+  }
+
+  /** A device must be one the account has in post: the ack and the list name one. */
+  private async ownDevice(
+    m: EntityManager,
+    account: string,
+    id: string,
+    device: Hex
+  ): Promise<Buffer> {
+    await this.dispositif(m, id);
+    const chain = VssChain.stored(hexOf(id), await this.chainEntries(m, id));
+    if (!chain.devicesOf(account).includes(device)) throw this.refused('not-your-device');
+    return bytes(device);
+  }
+
+  /**
+   * The dossiers of a scheme the sweep destroyed that `device` has not yet confirmed: ids only, no
+   * content. The phone forgets exactly these, then confirms them ({@link ackDestroyed}).
+   */
+  async listDestroyed(account: string, id: string, device: Hex) {
+    return this.guarded('listDestroyed', async () => {
+      const m = this.db.manager;
+      const mine = await this.ownDevice(m, account, id, device);
+      const rows: { dossierId: Buffer }[] = await m.query(
+        `SELECT d."dossierId" FROM vss_dossier_tombstone_devices d
+           JOIN vss_dossier_tombstones t ON t."dossierId" = d."dossierId"
+          WHERE t."dispositifId" = $1 AND d."device" = $2 ORDER BY d."dossierId"`,
+        [id, mine]
+      );
+      return { destroyed: rows.map((r) => r.dossierId.toString('hex')) };
+    });
+  }
+
+  /**
+   * A device confirms it forgot dossiers: its own pending rows go, and a tombstone with none left goes
+   * with them, so the opaque id lives only until every referent device has confirmed. Idempotent: a
+   * confirmation after the tombstone is gone answers the same.
+   */
+  async ackDestroyed(account: string, id: string, device: Hex, dossiers: Hex[]) {
+    return this.guarded('ackDestroyed', () =>
+      this.db.transaction(async (m) => {
+        const mine = await this.ownDevice(m, account, id, device);
+        const ids = dossiers.map(bytes);
+        await m.query(
+          `DELETE FROM vss_dossier_tombstone_devices
+            WHERE "device" = $2 AND "dossierId" = ANY($1)
+              AND "dossierId" IN (SELECT "dossierId" FROM vss_dossier_tombstones WHERE "dispositifId" = $3)`,
+          [ids, mine, id]
+        );
+        await this.dropSettled(m, ids);
+        return {};
+      })
+    );
+  }
+
+  /** Deletes the tombstones among `ids` that no device still owes a confirmation for. */
+  private async dropSettled(m: EntityManager, ids: Buffer[]): Promise<void> {
+    await m.query(
+      `DELETE FROM vss_dossier_tombstones t WHERE t."dossierId" = ANY($1)
+          AND NOT EXISTS (SELECT 1 FROM vss_dossier_tombstone_devices d WHERE d."dossierId" = t."dossierId")`,
+      [ids]
+    );
+  }
+
+  /**
+   * A device that left the chain will never confirm: its removal IS the proof, so its pending rows go
+   * (and the tombstones it alone held). Run after every chain write, so the chain as kept decides.
+   */
+  private async releaseDeparted(m: EntityManager, id: string, chain: VssChain): Promise<void> {
+    await m.query(
+      `DELETE FROM vss_dossier_tombstone_devices d USING vss_dossier_tombstones t
+        WHERE d."dossierId" = t."dossierId" AND t."dispositifId" = $1 AND NOT (d."device" = ANY($2))`,
+      [id, chain.inPost().map(bytes)]
+    );
+    await m.query(
+      `DELETE FROM vss_dossier_tombstones t WHERE t."dispositifId" = $1
+          AND NOT EXISTS (SELECT 1 FROM vss_dossier_tombstone_devices d WHERE d."dossierId" = t."dossierId")`,
+      [id]
+    );
   }
 
   private async isFiled(dossierId: Hex, entry: Buffer): Promise<boolean> {

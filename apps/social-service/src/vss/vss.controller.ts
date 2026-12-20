@@ -15,6 +15,7 @@ import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { RouteParams } from '../common/route-params';
 import {
+  AckDestroyedDto,
   ChainEntryDto,
   CreateDispositifDto,
   DossierEntryDto,
@@ -70,6 +71,27 @@ export class VssController {
   @Get('dispositifs/:id/dossiers')
   dossiers(@Headers('x-user-id') userId: string, @Param('id') id: string) {
     return this.vss.listDossiers(userId, id);
+  }
+
+  /** The dossiers destroyed that this device has not yet confirmed: opaque ids, nothing more. */
+  @Get('dispositifs/:id/destroyed')
+  destroyed(
+    @Headers('x-user-id') userId: string,
+    @Param('id') id: string,
+    @Query('device') device: string
+  ) {
+    return this.vss.listDestroyed(userId, id, hex32OrNotFound(device));
+  }
+
+  /** A device confirms it forgot dossiers; idempotent. */
+  @Post('dispositifs/:id/destroyed/ack')
+  @HttpCode(200)
+  ackDestroyed(
+    @Headers('x-user-id') userId: string,
+    @Param('id') id: string,
+    @Body() dto: AckDestroyedDto
+  ) {
+    return this.vss.ackDestroyed(userId, id, dto.device, dto.dossiers);
   }
 
   /** One dossier's log, from entry `from`. */

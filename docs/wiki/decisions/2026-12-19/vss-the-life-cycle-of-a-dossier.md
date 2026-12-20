@@ -83,21 +83,39 @@ consent.
 
 ## Guards added by the third review (2026-12-20)
 
-- **A referent phone forgets what the server erased.** One Rust command deletes the log and the notes of
-  ONE dossier named by id (never a glob), run when the server answers 404 for it; a second removes the
-  held dossiers of a scheme that its list no longer names (a held log is judged that scheme's by
-  replaying it under the chain held, so another scheme's files are never touched and a doubt keeps the
-  file). Only an ANSWER destroys: a transport failure or a 5xx deletes nothing. A server restored from a
-  backup that lost a whole dossier cannot get it back from a phone either way (the hand-back needs the row).
+- **A referent phone forgets only what the server NAMES as destroyed (fourth review, 2026-12-20).** The
+  first version deleted what a scheme's list no longer held, which is a denylist: the list depends on the
+  chain and on the reader rows, and a backup restore loses both, so an empty list after a restore (before
+  this phone's add-device, or before a deposit whose last copy this phone holds) would have emptied the
+  phone. Now the sweep writes a TOMBSTONE in the same statement as its compare-and-delete (an opaque id
+  and a week, no content, plus one pending row per reader device, read before the cascade removes them).
+  A read of a destroyed dossier answers 410 `destroyed` (only to an account with a pending device; a
+  404 says nothing), and `GET /dispositifs/:id/destroyed?device=` lists a device's pending ids. The phone
+  deletes the files of exactly those ids (one Rust command, by id, no scan, no replay), then confirms
+  (`POST .../destroyed/ack`, idempotent, only for a device the account has in the chain), which deletes
+  its pending row; **the tombstone goes with the last row**, so the opaque id of an erased report is kept
+  only until every referent device confirmed (principle 1), and contains no content. **A device removed
+  from the chain loses its pending rows**: its removal is the proof it will never confirm. This runs
+  after every chain write (append and hand-back) against the chain as kept, rather than in the
+  remove-device handler, so it holds whatever path removed the device and needs no second rule. A restore
+  that loses tombstones makes phones KEEP their files: the conservative side. The phone forgets nothing
+  while its chain is mid-handover or when the signed-in account is not the open space's, and a failure to
+  forget is logged and never aborts the walk. (The destroyed list is its own route, not a field of the
+  dossier list, so builds already reading that list are untouched.)
 - **The depositor's gestures never depend on a referent document.** The numbers of the form a report is
   filed under (retention, erase delay) are read ONCE at deposit and kept on the dossier's row; a deposit
   under a form the scheme never published is refused (`form`). Erase, withdrawal and closure read the
-  row, so a backup that lost the document cannot block them. Only a dossier filed before migration 237
-  has no numbers on its row and reads them from its filed form, as before.
-- **A restore holds the dossier.** A referent handing entries back marks the dossier `held`; the sweep
-  never deletes a held dossier, and the depositor's next entry clears the hold. Durable state, no clock,
-  on the conservative side: a held dossier whose depositor never returns is kept, never deleted. The
-  case guarded is a lost `erase-cancel`, which would otherwise let the sweep delete a kept dossier.
+  row, so a backup that lost the document cannot block them. Migration 237 backfills the defaults (5 and 14) on
+  every earlier row: a form signed before this version carried no numbers, so the defaults ARE its numbers.
+  There is one path and no fallback.
+- **A restore holds the ERASE of a dossier, on proof.** `held` is set only when a hand-back actually adds
+  an `erase-request` or `erase-cancel`: the core rules make the depositor alone their author, so a referent (or
+  a stolen referent phone) can never raise it, and handing back an entry the server already has changes
+  nothing. It keeps the ERASE deletion (`eraseDueWeek`) and NEVER the retention: a closed dossier past its
+  destruction week goes even if held, or anyone able to hand an entry back could keep a dossier past the
+  promise. It ends on the depositor's next entry (a durable proof, no clock); a held dossier whose
+  depositor never returns keeps its erase pending, the conservative side. The case guarded is a lost
+  `erase-cancel`, which would otherwise let the sweep delete a kept dossier.
 - **The sweep's delete re-checks the state, both weeks and the hold** in the statement itself, so a
   reopen, an extension or a hold landing between the read and the delete deletes nothing (each proved
   by a test that fails without the condition). `state` has a CHECK constraint (four values).

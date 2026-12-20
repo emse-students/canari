@@ -124,6 +124,8 @@ export interface LifeRow {
   closedWeek: string | null;
   destroyWeek: string | null;
   eraseDueWeek: string | null;
+  /** Set by a restore that handed back an erase entry: it keeps the ERASE, never the retention. */
+  held: boolean;
 }
 
 /**
@@ -131,10 +133,20 @@ export interface LifeRow {
  * Either the depositor's erase fell due (and was not taken back: a cancel clears the week in the same
  * transaction as its entry), or the dossier is CLOSED OR WITHDRAWN and its retention has run out (it runs
  * from the closure, or from the withdrawal, which no referent can follow by a closure). A received or
- * taken dossier with no erase pending is never deleted, whatever its dates say.
+ * taken dossier with no erase pending is never deleted, whatever its dates say. A HELD dossier is kept
+ * from an erase alone.
  */
 export function deletableIn(row: LifeRow, now: string): boolean {
-  if (row.eraseDueWeek !== null && row.eraseDueWeek <= now) return true;
+  if (row.eraseDueWeek !== null && row.eraseDueWeek <= now && !row.held) return true;
+  return retentionRanOut(row, now);
+}
+
+/**
+ * Whether the RETENTION of a closed or withdrawn dossier has run out. A hold (a restore may have lost a
+ * depositor's erase-cancel) keeps an erase, never this: otherwise anybody able to hand an entry back
+ * could keep a dossier past the retention the scheme promised.
+ */
+export function retentionRanOut(row: LifeRow, now: string): boolean {
   return (
     (row.state === 'closed' || row.state === 'withdrawn') &&
     row.destroyWeek !== null &&

@@ -113,12 +113,12 @@ export class VssDossierRow {
   eraseDueWeek: string | null;
 
   /** The retention of the form the dossier was FILED under, kept at deposit (migration 237). */
-  @Column({ type: 'int', nullable: true })
-  filedRetentionYears: number | null;
+  @Column({ type: 'int', default: 5 })
+  filedRetentionYears: number;
 
   /** The erase delay of the form the dossier was FILED under, kept at deposit (migration 237). */
-  @Column({ type: 'int', nullable: true })
-  filedEraseDelayDays: number | null;
+  @Column({ type: 'int', default: 14 })
+  filedEraseDelayDays: number;
 
   /** Kept by durable state after a restore, until the depositor writes again (migration 237). */
   @Column({ type: 'boolean', default: false })
@@ -127,6 +127,29 @@ export class VssDossierRow {
   /** Whether the one reminder of a dossier left received was sent. */
   @Column({ type: 'boolean', default: false })
   reminded: boolean;
+}
+
+/** That a dossier was destroyed: an opaque id and a week, no content (migration 237). */
+@Entity('vss_dossier_tombstones')
+export class VssDossierTombstoneRow {
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_tombstones_pkey' })
+  dossierId: Buffer;
+
+  @Column({ type: 'uuid' })
+  dispositifId: string;
+
+  @Column({ type: 'date' })
+  week: string;
+}
+
+/** A referent device that has not yet confirmed a tombstone (migration 237). */
+@Entity('vss_dossier_tombstone_devices')
+export class VssDossierTombstoneDeviceRow {
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_tombstone_devices_pkey' })
+  dossierId: Buffer;
+
+  @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_tombstone_devices_pkey' })
+  device: Buffer;
 }
 
 /** An entry of a dossier's log. */

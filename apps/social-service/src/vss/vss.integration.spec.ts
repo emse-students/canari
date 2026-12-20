@@ -190,6 +190,7 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
       length: 1,
       // The weeks the server keeps are served beside the log: a dossier never closed has none.
       life: { closedWeek: null, destroyWeek: null, eraseDueWeek: null },
+      filedRetentionYears: 5,
     });
   });
 

@@ -9200,6 +9200,7 @@
   "vss_error_untrusted": "The list of referents could not be verified. To be safe, nothing can be filed or read here.",
   "vss_error_full": "There is no room left for a new message. The referents can still read you.",
   "vss_error_taken": "A report already exists under this code. Open it with your follow-up code to check what arrived.",
+  "vss_error_form": "This scheme's form changed or is no longer available. Reload the page and try again.",
   "vss_error_busy": "The service is busy. Try again in a few minutes.",
   "vss_error_generic": "That did not work. Try again.",
   "vss_error_attachment_too_large": "This file is over 10 MB.",

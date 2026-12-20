@@ -473,6 +473,11 @@ export class VssChain {
     return this.roots.filter((r) => r.seq < length).pop()?.account ?? null;
   }
 
+  /** Every device in post now, whoever's: the ones a destroyed dossier may still be owed to. */
+  inPost(): Hex[] {
+    return this.devices.filter((d) => !ended(d, this.length)).map((d) => d.card.id);
+  }
+
   /** The devices through which an account is in post now. */
   devicesOf(account: string): Hex[] {
     return this.devices

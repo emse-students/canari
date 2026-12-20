@@ -39,6 +39,7 @@ const MIGRATIONS = [
   '233_vss_dossier_blobs.sql',
   '234_vss_dossier_notes.sql',
   '237_vss_dossier_life.sql',
+  '239_vss_dossier_state_check.sql',
 ];
 
 /** A Monday `weeks` weeks from the current one. */
@@ -124,6 +125,7 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     const badForms: unknown[] = [];
     const filedRows: unknown[] = [];
     const heldAfter: unknown[] = [];
+    const heldAfterReferent: unknown[] = [];
     const checks: { words: string[]; row: Awaited<ReturnType<typeof columns>> }[] = [];
     for (const [kind, ...words] of story) {
       if (kind === 'chain') {
@@ -148,7 +150,12 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
         // every erase, withdrawal and closure below still works, by the row.
         await db.query('DELETE FROM vss_documents WHERE "dispositifId" = $1', [ID]);
       } else if (kind === 'referent') {
+        // A referent writing never ends a hold: only the depositor's entry settles what a restore lost.
+        await db.query('UPDATE vss_dossiers SET "held" = true WHERE "id" = $1', [
+          Buffer.from(dossier, 'hex'),
+        ]);
         await vss.referentAppend(words[0], dossier, base64(words[1]));
+        heldAfterReferent.push((await columns()).held);
       } else if (kind === 'short-close') {
         // A closure shorter than the retention of the form it was filed under: refused, and kept nowhere.
         refusals.push(
@@ -204,6 +211,11 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     expect(filedRows).toEqual([
       expect.objectContaining({ filedRetentionYears: 6, filedEraseDelayDays: 21 }),
     ]);
+    expect(heldAfterReferent.length).toBeGreaterThan(0);
+    expect(heldAfterReferent.every((held) => held === true)).toBe(true);
+    await db.query('UPDATE vss_dossiers SET "held" = false WHERE "id" = $1', [
+      Buffer.from(dossier, 'hex'),
+    ]);
     expect(heldAfter.length).toBeGreaterThan(0);
     expect(heldAfter.every((held) => held === false)).toBe(true);
     expect(checks).toHaveLength(11);
@@ -231,24 +243,29 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     }
   });
 
-  it('holds a dossier whose lost entry a referent handed back, until the depositor writes again', async () => {
+  it('holds a dossier only when a restore handed back an erase entry, never for a referent entry', async () => {
     const id = Buffer.from(dossier, 'hex');
-    const [last] = await db.query(
-      'SELECT "seq", "entry" FROM vss_dossier_entries WHERE "dossierId" = $1 ORDER BY "seq" DESC LIMIT 1',
+    const lost = await db.query(
+      'SELECT "seq", "entry" FROM vss_dossier_entries WHERE "dossierId" = $1 ORDER BY "seq" DESC LIMIT 2',
       [id]
     );
-    // A backup restore lost the last entry; a referent's phone still holds it.
-    await db.query('DELETE FROM vss_dossier_entries WHERE "dossierId" = $1 AND "seq" = $2', [
+    const [erase, exported] = lost; // the depositor's erase-request, and a referent's export record before it
+    await db.query('DELETE FROM vss_dossier_entries WHERE "dossierId" = $1 AND "seq" >= $2', [
       id,
-      last.seq,
+      exported.seq,
     ]);
     expect((await columns()).held).toBe(false);
-    await vss.restoreDossier('root', dossier, [last.entry.toString('base64')]);
+    // A backup restore lost both; a referent's phone still holds them. The referent's own entry holds nothing.
+    await vss.restoreDossier('root', dossier, [exported.entry.toString('base64')]);
+    takeLogged('warn', /^\[VSS\] a dossier of .*: 1 lost entries handed back$/);
+    expect((await columns()).held).toBe(false);
+    // The depositor's erase-request may have outlived a lost cancel: its erase waits for the depositor.
+    await vss.restoreDossier('root', dossier, [erase.entry.toString('base64')]);
     takeLogged('warn', /^\[VSS\] a dossier of .*: 1 lost entries handed back$/);
     expect((await columns()).held).toBe(true);
     // Nothing handed back, nothing held: a hand-back that adds nothing leaves the flag as it was.
     await db.query('UPDATE vss_dossiers SET "held" = false WHERE "id" = $1', [id]);
-    await vss.restoreDossier('root', dossier, [last.entry.toString('base64')]);
+    await vss.restoreDossier('root', dossier, [erase.entry.toString('base64')]);
     expect((await columns()).held).toBe(false);
   });
 
@@ -270,14 +287,112 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     const day = new Date(noon(before).getTime() - 7 * 86_400_000);
     expect(await life.sweepOnce(day)).toMatchObject({ erased: 0 });
     expect(await exists(dossier)).toBe(true);
+    const readers: { device: Buffer }[] = await db.query(
+      'SELECT "device" FROM vss_dossier_readers WHERE "dossierId" = $1 ORDER BY "device"',
+      [Buffer.from(dossier, 'hex')]
+    );
+    expect(readers.length).toBeGreaterThan(0);
     expect(await life.sweepOnce(noon(due))).toMatchObject({ erased: 1 });
     expect(await exists(dossier)).toBe(false);
+    // The tombstone is written by the same statement as the delete: the id and a week, and one row per
+    // reader device that has not yet confirmed. No content.
+    const tombs = await db.query(
+      'SELECT "dossierId", "week"::text AS "week" FROM vss_dossier_tombstones'
+    );
+    expect(tombs).toEqual([{ dossierId: Buffer.from(dossier, 'hex'), week: weekOf(noon(due)) }]);
+    const owed: { device: Buffer }[] = await db.query(
+      'SELECT "device" FROM vss_dossier_tombstone_devices ORDER BY "device"'
+    );
+    expect(owed.map((r) => r.device.toString('hex'))).toEqual(
+      readers.map((r) => r.device.toString('hex'))
+    );
+    await db.query('DELETE FROM vss_dossier_tombstones');
     const rows = await db.query(
       `SELECT (SELECT count(*) FROM vss_dossier_entries) AS e, (SELECT count(*) FROM vss_dossier_readers) AS r`
     );
     expect([Number(rows[0].e), Number(rows[0].r)]).toEqual([0, 0]);
     // The same run again finds nothing: idempotent from state.
     expect(await life.sweepOnce(noon(due))).toEqual({ erased: 0, reminded: 0 });
+  });
+
+  /** The accounts of the scheme's chain with a device in post, and one device of each. */
+  async function devicesByAccount(): Promise<Map<string, string>> {
+    const chain = VssChain.stored(
+      ID.replaceAll('-', ''),
+      (
+        await db.query(
+          'SELECT "entry" FROM vss_chain_entries WHERE "dispositifId" = $1 ORDER BY "seq"',
+          [ID]
+        )
+      ).map((r: { entry: Buffer }) => r.entry)
+    );
+    const found = new Map<string, string>();
+    for (const account of ['root', 'ana', 'bob', 'cleo']) {
+      const [device] = chain.devicesOf(account);
+      if (device) found.set(account, device);
+    }
+    return found;
+  }
+
+  it('keeps the opaque id of a destroyed dossier only until every reader device confirmed it', async () => {
+    const devices = await devicesByAccount();
+    const [[first, one], [second, two]] = [...devices.entries()];
+    const gone = await seed(50, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
+    for (const device of [one, two]) {
+      await db.query('INSERT INTO vss_dossier_readers ("dossierId", "device") VALUES ($1, $2)', [
+        Buffer.from(gone, 'hex'),
+        Buffer.from(device, 'hex'),
+      ]);
+    }
+    expect(await life.sweepOnce()).toMatchObject({ erased: 1 });
+    const tombstones = async () => (await db.query('SELECT 1 FROM vss_dossier_tombstones')).length;
+    expect(await tombstones()).toBe(1);
+    // Each device is told, by an answer, of the dossiers it has not yet confirmed.
+    expect(await vss.listDestroyed(first, ID, one)).toEqual({ destroyed: [gone] });
+    expect(await vss.listDestroyed(second, ID, two)).toEqual({ destroyed: [gone] });
+    // A read of it answers 410 to a device that owes the confirmation, and 404 to anybody else.
+    await expect(vss.referentRead(first, gone)).rejects.toMatchObject({
+      status: 410,
+      response: { code: 'destroyed' },
+    });
+    await expect(vss.referentRead('nobody', gone)).rejects.toMatchObject({ status: 404 });
+    // An ack for another account's device is refused, and changes nothing.
+    await expect(vss.ackDestroyed(first, ID, two, [gone])).rejects.toMatchObject({
+      response: { code: 'not-your-device' },
+    });
+    takeLogged('warn', '[VSS] refused: not-your-device');
+    expect(await vss.listDestroyed(second, ID, two)).toEqual({ destroyed: [gone] });
+    // One ack: the tombstone survives, for the other device.
+    await vss.ackDestroyed(first, ID, one, [gone]);
+    expect(await tombstones()).toBe(1);
+    expect(await vss.listDestroyed(first, ID, one)).toEqual({ destroyed: [] });
+    expect(await vss.listDestroyed(second, ID, two)).toEqual({ destroyed: [gone] });
+    // The last ack deletes it, and an ack retried after that answers the same.
+    await vss.ackDestroyed(second, ID, two, [gone]);
+    expect(await tombstones()).toBe(0);
+    await expect(vss.ackDestroyed(second, ID, two, [gone])).resolves.toEqual({});
+    await expect(vss.referentRead(first, gone)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('releases a device that left the chain: its removal is the proof, no confirmation is owed', async () => {
+    const devices = await devicesByAccount();
+    const [, one] = [...devices.entries()][0];
+    const gone = await seed(51, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
+    const departed = Buffer.alloc(32, 7);
+    for (const device of [Buffer.from(one, 'hex'), departed]) {
+      await db.query('INSERT INTO vss_dossier_readers ("dossierId", "device") VALUES ($1, $2)', [
+        Buffer.from(gone, 'hex'),
+        device,
+      ]);
+    }
+    expect(await life.sweepOnce()).toMatchObject({ erased: 1 });
+    const pending = () =>
+      db.query('SELECT "device" FROM vss_dossier_tombstone_devices ORDER BY "device"');
+    expect(await pending()).toHaveLength(2);
+    // Any write of the chain judges the devices still in post: the departed one is released.
+    await vss.restoreChain('root', ID, []);
+    expect(await pending()).toEqual([{ device: Buffer.from(one, 'hex') }]);
+    await db.query('DELETE FROM vss_dossier_tombstones');
   });
 
   /** A dossier row in a given state, with an entry and a reader so the cascade has something to take. */
@@ -472,6 +587,15 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     ]);
     expect(await life.sweepOnce()).toMatchObject({ erased: 1 });
     expect(await exists(held)).toBe(false);
+    // A hold keeps an erase, never the retention: a closed dossier past its destruction week goes.
+    const retained = await seed(26, {
+      state: 'closed',
+      closedWeek: weeksFrom(-400),
+      destroyWeek: weeksFrom(-1),
+      held: true,
+    });
+    expect(await life.sweepOnce()).toMatchObject({ erased: 1 });
+    expect(await exists(retained)).toBe(false);
     const late = await seed(24, { state: 'taken', eraseDueWeek: weeksFrom(-1) });
     const result = await sweepWithRaceOn(async () => {
       await db.query('UPDATE vss_dossiers SET "held" = true WHERE "id" = $1', [

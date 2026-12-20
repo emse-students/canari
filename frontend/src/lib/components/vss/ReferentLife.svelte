@@ -33,8 +33,9 @@
 
   const view = $derived(dossier.view?.case ?? null);
   const erase = $derived(view ? eraseText(view, dossier.weeks) : null);
-  // Null until the document has loaded: a closure never guesses the years, so Close waits for it.
-  const closing = $derived(document?.retentionYears ?? null);
+  // The retention the dossier was FILED under, served with its log: a closure never guesses the years,
+  // so Close waits for it, and never for the (possibly lost) document.
+  const closing = $derived(dossier.filedYears);
   const mine = $derived(referentSession.account);
   const canTake = $derived(
     view !== null &&

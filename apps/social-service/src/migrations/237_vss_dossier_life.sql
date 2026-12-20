@@ -10,11 +10,10 @@
 --                    none is pending (a cancel clears it).
 --   "filedRetentionYears", "filedEraseDelayDays"  the numbers of the form the dossier was FILED under, read
 --                    ONCE at deposit: the depositor's gestures (erase, withdraw, close) must never depend on a
---                    document the referents publish and a backup may lose. NULL only for a dossier filed before
---                    this migration, which the service reads from the document as before.
---   "held"           set when a referent hands entries back after a restore; the sweep keeps a held dossier,
---                    and the depositor's next entry clears it. Durable state, no clock: a lost erase-cancel
---                    must never let the sweep delete a dossier somebody kept.
+--                    document the referents publish and a backup may lose.
+--   "held"           set when a restore handed back a depositor's erase-request or erase-cancel (the erase
+--                    state may then be stale); the sweep keeps a held dossier's ERASE (never its
+--                    retention) until the depositor's next entry clears it. Durable state, no clock.
 --   "reminded"       whether the one reminder for a dossier left "received" was already sent. Durable,
 --                    so it never repeats.
 -- WEEKS ONLY, as everything VSS: no timestamp beside a report would pair it with a person's traffic.
@@ -24,10 +23,11 @@
 -- one reminder at the next sweep). Idempotent for CD.
 --
 -- ROLLBACK. An older image never reads the columns:
---   ALTER TABLE vss_dossiers DROP CONSTRAINT IF EXISTS vss_dossiers_state_check;
 --   ALTER TABLE vss_dossiers DROP COLUMN IF EXISTS "held";
 --   ALTER TABLE vss_dossiers DROP COLUMN IF EXISTS "filedEraseDelayDays";
 --   ALTER TABLE vss_dossiers DROP COLUMN IF EXISTS "filedRetentionYears";
+--   DROP TABLE IF EXISTS vss_dossier_tombstone_devices;
+--   DROP TABLE IF EXISTS vss_dossier_tombstones;
 --   ALTER TABLE vss_dossiers DROP COLUMN IF EXISTS "reminded";
 --   ALTER TABLE vss_dossiers DROP COLUMN IF EXISTS "eraseDueWeek";
 --   ALTER TABLE vss_dossiers DROP COLUMN IF EXISTS "destroyWeek";
@@ -45,19 +45,28 @@ ALTER TABLE vss_dossiers ADD COLUMN IF NOT EXISTS "retentionYears" integer;
 ALTER TABLE vss_dossiers ADD COLUMN IF NOT EXISTS "destroyWeek" date;
 ALTER TABLE vss_dossiers ADD COLUMN IF NOT EXISTS "eraseDueWeek" date;
 ALTER TABLE vss_dossiers ADD COLUMN IF NOT EXISTS "reminded" boolean NOT NULL DEFAULT false;
-ALTER TABLE vss_dossiers ADD COLUMN IF NOT EXISTS "filedRetentionYears" integer;
-ALTER TABLE vss_dossiers ADD COLUMN IF NOT EXISTS "filedEraseDelayDays" integer;
+-- NOT NULL with the defaults: every dossier filed before this migration was filed under a form that
+-- carried no numbers, so the defaults ARE its numbers (the owner's 5 years and 14 days).
+ALTER TABLE vss_dossiers ADD COLUMN IF NOT EXISTS "filedRetentionYears" integer NOT NULL DEFAULT 5;
+ALTER TABLE vss_dossiers ADD COLUMN IF NOT EXISTS "filedEraseDelayDays" integer NOT NULL DEFAULT 14;
 ALTER TABLE vss_dossiers ADD COLUMN IF NOT EXISTS "held" boolean NOT NULL DEFAULT false;
 
--- The four states and no other, added only when absent so a second run is a no-op.
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'vss_dossiers_state_check' AND conrelid = 'vss_dossiers'::regclass) THEN
-    ALTER TABLE vss_dossiers ADD CONSTRAINT vss_dossiers_state_check
-      CHECK ("state" IN ('received', 'taken', 'closed', 'withdrawn'));
-  END IF;
-END
-$$;
+-- The tombstones: the sweep writes one, in the SAME statement as the delete, so a phone is told by an
+-- ANSWER that a dossier was destroyed (and never concludes it from an absence: a restored server loses
+-- rows too). A tombstone is an opaque id and a week, NO content; one row per reader device says who has
+-- not yet confirmed. The tombstone goes when the last device confirmed, or left the chain.
+CREATE TABLE IF NOT EXISTS vss_dossier_tombstones (
+  "dossierId" bytea PRIMARY KEY,
+  "dispositifId" uuid NOT NULL REFERENCES vss_dispositifs ("id") ON DELETE CASCADE,
+  "week" date NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vss_dossier_tombstone_devices (
+  "dossierId" bytea NOT NULL REFERENCES vss_dossier_tombstones ("dossierId") ON DELETE CASCADE,
+  "device" bytea NOT NULL,
+  PRIMARY KEY ("dossierId", "device")
+);
+CREATE INDEX IF NOT EXISTS vss_dossier_tombstone_devices_device
+  ON vss_dossier_tombstone_devices ("device");
 
 -- What the sweep reads: only the dossiers with something pending, never the whole table.
 CREATE INDEX IF NOT EXISTS vss_dossiers_due

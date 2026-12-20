@@ -35,14 +35,15 @@ const dossier = {
   report: null,
 };
 
-function closeButton(filed: Partial<SchemeDocument> | null): HTMLButtonElement | undefined {
+function closeButton(filedYears: number | null): HTMLButtonElement | undefined {
   const target = document.createElement('div');
   document.body.appendChild(target);
   const app = mount(ReferentLife, {
     target,
     props: {
-      dossier: dossier as never,
-      document: filed === null ? null : ({ retentionYears: 6, ...filed } as SchemeDocument),
+      dossier: { ...dossier, filedYears } as never,
+      // The document may be lost: Close never waits for it.
+      document: null as SchemeDocument | null,
       nameOf: (account: string) => account,
       onfailure: () => undefined,
     },
@@ -55,11 +56,11 @@ function closeButton(filed: Partial<SchemeDocument> | null): HTMLButtonElement |
 }
 
 describe('closing a dossier from the referent space', () => {
-  it('waits for the document: no years are guessed', () => {
+  it('waits for the retention the dossier was filed under: no years are guessed', () => {
     expect(closeButton(null)?.disabled).toBe(true);
   });
 
-  it('is open once the document says how long a closed dossier is kept', () => {
-    expect(closeButton({})?.disabled).toBe(false);
+  it('is open once the server served it, with no document at all', () => {
+    expect(closeButton(6)?.disabled).toBe(false);
   });
 });

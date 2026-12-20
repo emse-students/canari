@@ -735,85 +735,30 @@ fn drop_files(memory: &Memory, id: &Bytes32) -> Result<(), String> {
     Ok(())
 }
 
-/// Forgets one dossier on this phone: run when the server answers that it is gone (404).
+/// Forgets the dossiers the server NAMED as destroyed (410, or the list of destroyed ids): each id's log
+/// and notes, by id and nothing else - never a scan, never an absence. The ids are the server's word, and
+/// the only thing it can make a phone delete is a file of its own name. Returns how many were named.
 #[tauri::command]
-pub(crate) async fn vss_referent_drop_dossier(
+pub(crate) async fn vss_referent_drop_dossiers(
     app: tauri::AppHandle,
-    dossier: String,
-) -> Result<(), String> {
-    blocking(move || {
-        log::debug!("[VSS] vss_referent_drop_dossier");
-        let id = referent::unhex::<32>(&dossier).map_err(code)?;
-        with_session(|s| {
-            let memory = memory_of(&app, &s.account)?;
-            drop_files(&memory, &id)
-        })
-    })
-    .await
-}
-
-/// Forgets every dossier of `dispositif` held here that the server no longer lists to this account
-/// (`keep` is the list, hex ids). A held log is judged this scheme's by replaying it under the chain
-/// held: one that does not replay is left alone, so another scheme's dossiers are never touched and
-/// a doubt keeps the file. Returns how many were dropped.
-#[tauri::command]
-pub(crate) async fn vss_referent_prune(
-    app: tauri::AppHandle,
-    dispositif: String,
-    keep: Vec<String>,
+    dossiers: Vec<String>,
 ) -> Result<usize, String> {
     blocking(move || {
-        log::debug!("[VSS] vss_referent_prune");
-        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
-        let keep: Vec<Bytes32> = keep
+        log::debug!("[VSS] vss_referent_drop_dossiers");
+        let ids: Vec<Bytes32> = dossiers
             .iter()
-            .map(|k| referent::unhex::<32>(k).map_err(code))
+            .map(|d| referent::unhex::<32>(d).map_err(code))
             .collect::<Result<_, _>>()?;
         with_session(|s| {
             let memory = memory_of(&app, &s.account)?;
-            let chain = held_chain(&memory, dispositif)?;
-            prune_files(&memory, &chain, &keep)
+            for id in &ids {
+                drop_files(&memory, id)?;
+            }
+            log::debug!("[VSS] forgot {} destroyed dossiers", ids.len());
+            Ok(ids.len())
         })
     })
     .await
-}
-
-/// The scan behind [`vss_referent_prune`]: only a file named `dossier-<64 hex>.bin`, absent from
-/// `keep`, and replaying under `chain`, is deleted.
-fn prune_files(memory: &Memory, chain: &Chain, keep: &[Bytes32]) -> Result<usize, String> {
-    let mut dropped = 0;
-    let listing = match std::fs::read_dir(&memory.dir) {
-        Ok(l) => l,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(format!("vss prune: {e}")),
-    };
-    for item in listing {
-        let name = item.map_err(|e| format!("vss prune: {e}"))?.file_name();
-        let Some(hex_id) = name
-            .to_str()
-            .and_then(|n| n.strip_prefix("dossier-"))
-            .and_then(|n| n.strip_suffix(".bin"))
-        else {
-            continue;
-        };
-        let Ok(id) = referent::unhex::<32>(hex_id) else {
-            continue;
-        };
-        if keep.contains(&id) {
-            continue;
-        }
-        let Ok(entries) = held(&memory.dossier(&id)) else {
-            log::debug!("[VSS] a held dossier could not be read: kept");
-            continue;
-        };
-        if Dossier::replay(chain, id, &entries).is_err() {
-            continue;
-        }
-        drop_files(memory, &id)?;
-        dropped += 1;
-    }
-    log::debug!("[VSS] pruned {dropped} dossiers no longer listed");
-    Ok(dropped)
 }
 
 /// Wipes this phone's VSS data for `account`: the key, then the memory. Run when the role ends, and
@@ -877,54 +822,29 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A chain of its own and one dossier filed on it, remembered under `memory`.
-    fn held_dossier(memory: &Memory, dispositif: DispositifId) -> (Chain, Bytes32) {
-        use mls_core::vss::chain::Exclusions;
-        use mls_core::vss::keys::FollowUpCode;
-        let keys = referent::device_keys(&[1u8; 32]).unwrap();
-        let genesis =
-            Chain::write_genesis(dispositif, "Test", true, "admin", "root", &keys, 1).unwrap();
-        let chain = Chain::replay(dispositif, &[genesis]).unwrap();
-        let depositor = FollowUpCode::generate().unwrap().derive().unwrap();
-        let (id, entry) =
-            Dossier::write_open(&chain, &depositor, [3u8; 32], &Exclusions::default(), b"a")
-                .unwrap();
+    /// Two files of a dossier under `memory`, named by its id.
+    fn held_dossier(memory: &Memory, n: u8) -> Bytes32 {
+        let id = [n; 32];
         std::fs::create_dir_all(&memory.dir).unwrap();
-        write_file(&memory.dossier(&id), &referent::pack(&[entry])).unwrap();
-        write_file(&memory.notes(&id), &referent::pack(&[vec![1u8]])).unwrap();
-        (chain, id)
+        write_file(&memory.dossier(&id), &referent::pack(&[vec![n]])).unwrap();
+        write_file(&memory.notes(&id), &referent::pack(&[vec![n]])).unwrap();
+        id
     }
 
     #[test]
     fn dropping_a_dossier_deletes_its_two_files_and_no_other() {
         let memory = Memory { dir: temp() };
-        let (_, gone) = held_dossier(&memory, [7u8; 16]);
-        let (_, kept) = held_dossier(&memory, [7u8; 16]);
+        let gone = held_dossier(&memory, 1);
+        let kept = held_dossier(&memory, 2);
+        std::fs::write(memory.dir.join("chain-x.bin"), b"keep").unwrap();
         drop_files(&memory, &gone).unwrap();
         assert!(!memory.dossier(&gone).exists());
         assert!(!memory.notes(&gone).exists());
         assert!(memory.dossier(&kept).exists());
         assert!(memory.notes(&kept).exists());
+        assert!(memory.dir.join("chain-x.bin").exists());
         // Dropping what is already gone is no error.
         drop_files(&memory, &gone).unwrap();
-        std::fs::remove_dir_all(&memory.dir).unwrap();
-    }
-
-    #[test]
-    fn pruning_drops_the_unlisted_dossiers_of_this_scheme_alone() {
-        let memory = Memory { dir: temp() };
-        let (chain, listed) = held_dossier(&memory, [7u8; 16]);
-        let (_, unlisted) = held_dossier(&memory, [7u8; 16]);
-        // Another scheme's dossier: it does not replay under this chain, so it is not ours to judge.
-        let (_, elsewhere) = held_dossier(&memory, [8u8; 16]);
-        std::fs::write(memory.dir.join("chain-x.bin"), b"keep").unwrap();
-        assert_eq!(prune_files(&memory, &chain, &[listed]).unwrap(), 1);
-        assert!(memory.dossier(&listed).exists());
-        assert!(!memory.dossier(&unlisted).exists());
-        assert!(!memory.notes(&unlisted).exists());
-        assert!(memory.dossier(&elsewhere).exists());
-        assert!(memory.notes(&elsewhere).exists());
-        assert!(memory.dir.join("chain-x.bin").exists());
         std::fs::remove_dir_all(&memory.dir).unwrap();
     }
 

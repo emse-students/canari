@@ -34,6 +34,7 @@ export function failureMessage(e: unknown): string {
   if (e instanceof ApiRefusalError) {
     if (e.code === 'full') return m.vss_error_full();
     if (e.code === 'taken') return m.vss_error_taken();
+    if (e.code === 'form') return m.vss_error_form();
     if (e.code === 'storage-full') return m.vss_error_storage_full();
     if (e.code === 'too-many-files') return m.vss_error_too_many_files();
     if (e.status === 429 || e.status >= 500) return m.vss_error_busy();

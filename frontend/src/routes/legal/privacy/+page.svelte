@@ -820,7 +820,9 @@
           fichier est fabriqué sur son téléphone, sans passer par notre serveur, et l'export est
           inscrit dans le dossier. Un effacement atteint la base de données en service, pas les
           sauvegardes, où la donnée peut subsister jusqu'à 14 jours, ni un PDF déjà exporté sur le
-          téléphone d'un référent.
+          téléphone d'un référent. Quand un dossier est détruit, le serveur ne garde de lui qu'un
+          identifiant opaque, sans aucun contenu, jusqu'à ce que chaque téléphone de référent ait
+          confirmé avoir supprimé sa copie ; il est alors effacé.
         </dd>
       </div>
       <div>

@@ -73,6 +73,17 @@ export class RestoreEntriesDto {
   entries: string[];
 }
 
+/** A referent device confirms it forgot the dossiers the server told it were destroyed. */
+export class AckDestroyedDto {
+  @Matches(HEX_32)
+  device: string;
+
+  @IsArray()
+  @ArrayMaxSize(256)
+  @Matches(HEX_32, { each: true })
+  dossiers: string[];
+}
+
 /** Asks what a deposit will cost, naming its entry by hash. */
 export class ChallengeDto {
   @Matches(HEX_32)

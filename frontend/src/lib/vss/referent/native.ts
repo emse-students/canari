@@ -281,10 +281,9 @@ export const writeNotesAct = (dispositif: string, dossier: string, action: Dossi
 /** Wipes this phone's VSS data for `account`: the key, then what it remembers. */
 export const forget = (account: string) => call<void>('vss_referent_forget', { account });
 
-/** Forgets one dossier on this phone: the server answered that it is gone. */
-export const dropDossier = (dossier: string) =>
-  call<void>('vss_referent_drop_dossier', { dossier });
-
-/** Forgets the held dossiers of a scheme the server no longer lists to this account. */
-export const pruneDossiers = (dispositif: string, keep: string[]) =>
-  call<number>('vss_referent_prune', { dispositif, keep });
+/**
+ * Forgets the dossiers the server NAMED as destroyed (a 410, or its list of destroyed ids): the log and
+ * the notes of each id. Never called on an absence, a 404 or a failure.
+ */
+export const dropDossiers = (dossiers: string[]) =>
+  call<number>('vss_referent_drop_dossiers', { dossiers });

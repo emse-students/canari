@@ -79,6 +79,24 @@ export function listDossiers(id: string): Promise<DossierRow[]> {
   return json(`dispositifs/${encodeURIComponent(id)}/dossiers`);
 }
 
+/**
+ * The dossiers of a scheme the server destroyed that this device has not yet confirmed: ids the server
+ * NAMES, the only proof a phone takes to forget one.
+ */
+export async function listDestroyed(id: string, device: string): Promise<string[]> {
+  Log.d('VSS', 'listing the destroyed dossiers');
+  const { destroyed } = await json<{ destroyed: string[] }>(
+    `dispositifs/${encodeURIComponent(id)}/destroyed?device=${encodeURIComponent(device)}`
+  );
+  return destroyed;
+}
+
+/** This device confirms it forgot dossiers, so the server can drop the id it kept for it. */
+export function ackDestroyed(id: string, device: string, dossiers: string[]): Promise<unknown> {
+  Log.d('VSS', 'confirming forgotten dossiers');
+  return json(`dispositifs/${encodeURIComponent(id)}/destroyed/ack`, post({ device, dossiers }));
+}
+
 /** A whole log, page after page, and the last page's other fields. */
 async function readPages<P extends { entries: string[]; length: number }>(
   path: string
@@ -93,16 +111,25 @@ async function readPages<P extends { entries: string[]; length: number }>(
 }
 
 /** A whole dossier log, page after page. */
-export async function readDossier(
-  dossier: string
-): Promise<{ dispositif: string; entries: string[]; life: LifeWeeks | null }> {
+export async function readDossier(dossier: string): Promise<{
+  dispositif: string;
+  entries: string[];
+  life: LifeWeeks | null;
+  filedRetentionYears: number | null;
+}> {
   const { last, entries } = await readPages<{
     dispositif: string;
     entries: string[];
     length: number;
     life?: LifeWeeks;
+    filedRetentionYears?: number;
   }>(`dossiers/${encodeURIComponent(dossier)}/entries`);
-  return { dispositif: last.dispositif, entries, life: last.life ?? null };
+  return {
+    dispositif: last.dispositif,
+    entries,
+    life: last.life ?? null,
+    filedRetentionYears: last.filedRetentionYears ?? null,
+  };
 }
 
 /**

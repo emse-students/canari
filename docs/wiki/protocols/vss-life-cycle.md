@@ -33,3 +33,12 @@ a single row; this page holds the nine entries and the rules around them. The pr
   the scheme never published is refused, and the depositor's later gestures never read a document, so a
   backup that lost one cannot block them. The chain head's document is not consulted. The dates served beside a
   log only DRAW a date on the phone: a server that lied about one could misdraw it, never make a phone act.
+
+## Destroyed dossiers and the phones
+
+The sweep's delete also writes a tombstone (an opaque id, a week, one pending row per reader device; no
+content). A read of a destroyed dossier answers 410 `destroyed` to an account with a pending device;
+`GET /vss/dispositifs/:id/destroyed?device=` lists a device's pending ids and
+`POST /vss/dispositifs/:id/destroyed/ack` (`{device, dossiers}`, idempotent) confirms them, after the
+phone deleted their files. The tombstone is deleted with its last pending row; a device leaving the
+chain loses its rows. A phone forgets ONLY what is named this way, never an absence or a 404.

@@ -3,7 +3,7 @@ import { Cron } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { VssActivityService } from './vss-activity';
 import { VssChain } from './vss-chain';
-import { type LifeRow, deletableIn, reminderDue } from './vss-life';
+import { type LifeRow, deletableIn, reminderDue, retentionRanOut } from './vss-life';
 import { weekOf } from './vss.service';
 
 /** Dossiers one pass looks at; a backlog is taken over several passes of the same run. */
@@ -65,9 +65,9 @@ export class VssLifeService {
     for (;;) {
       const rows: Candidate[] = await this.db.query(
         `SELECT "id", "state", "closedWeek"::text AS "closedWeek", "destroyWeek"::text AS "destroyWeek",
-                "eraseDueWeek"::text AS "eraseDueWeek"
+                "eraseDueWeek"::text AS "eraseDueWeek", "held"
            FROM vss_dossiers
-          WHERE "id" > $3 AND NOT "held"
+          WHERE "id" > $3
             AND (("eraseDueWeek" IS NOT NULL AND "eraseDueWeek" <= $1::date)
               OR ("destroyWeek" IS NOT NULL AND "destroyWeek" <= $1::date))
           ORDER BY "id" LIMIT $2`,
@@ -86,12 +86,22 @@ export class VssLifeService {
           const [{ n }]: { n: number }[] = await this.db.query(
             `WITH gone AS (
                DELETE FROM vss_dossiers
-                WHERE "id" = $1 AND "state" = $2 AND NOT "held"
+                WHERE "id" = $1 AND "state" = $2 AND (NOT "held" OR $5::boolean)
                   AND "eraseDueWeek" IS NOT DISTINCT FROM $3::date
                   AND "destroyWeek" IS NOT DISTINCT FROM $4::date
-                RETURNING "id")
+                RETURNING "id", "dispositifId"),
+             pending AS (
+               SELECT g."id", g."dispositifId", r."device"
+                 FROM gone g JOIN vss_dossier_readers r ON r."dossierId" = g."id"),
+             tomb AS (
+               INSERT INTO vss_dossier_tombstones ("dossierId", "dispositifId", "week")
+               SELECT DISTINCT "id", "dispositifId", $6::date FROM pending
+               ON CONFLICT DO NOTHING RETURNING 1),
+             owed AS (
+               INSERT INTO vss_dossier_tombstone_devices ("dossierId", "device")
+               SELECT "id", "device" FROM pending ON CONFLICT DO NOTHING RETURNING 1)
              SELECT count(*)::int AS n FROM gone`,
-            [row.id, row.state, row.eraseDueWeek, row.destroyWeek]
+            [row.id, row.state, row.eraseDueWeek, row.destroyWeek, retentionRanOut(row, week), week]
           );
           done += n;
         } catch (e) {

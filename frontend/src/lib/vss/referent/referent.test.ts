@@ -16,8 +16,7 @@ const native = vi.hoisted(() => ({
   writeTeamAct: vi.fn(),
   cardOf: vi.fn(),
   forget: vi.fn(),
-  dropDossier: vi.fn(),
-  pruneDossiers: vi.fn(),
+  dropDossiers: vi.fn(),
   lock: vi.fn(),
   unlock: vi.fn(),
 }));
@@ -26,6 +25,8 @@ const api = vi.hoisted(() => ({
   appendDossierEntry: vi.fn(),
   appendTeamEntry: vi.fn(),
   listDossiers: vi.fn(),
+  listDestroyed: vi.fn(),
+  ackDestroyed: vi.fn(),
   restoreTeamEntries: vi.fn(),
   restoreDossierEntries: vi.fn(),
   readNotes: vi.fn(),
@@ -842,33 +843,77 @@ describe("the referents' notes", () => {
   });
 });
 
-describe('an erased dossier does not stay on this phone', () => {
-  it('is forgotten when the server answers 404, and only then', async () => {
-    const open = new OpenDossier(new Team(SCHEME), 'd1');
-    api.readDossier.mockRejectedValueOnce(new ApiRefusalError(404, null, 'gone'));
-    await expect(open.sync()).rejects.toBeInstanceOf(ApiRefusalError);
-    expect(native.dropDossier).toHaveBeenCalledExactlyOnceWith('d1');
-    native.dropDossier.mockClear();
-    // A transport failure and a server error are no answer about the dossier: nothing is destroyed.
-    api.readDossier.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    await expect(open.sync()).rejects.toBeInstanceOf(TypeError);
-    api.readDossier.mockRejectedValueOnce(new ApiRefusalError(503, null, 'down'));
-    await expect(open.sync()).rejects.toBeInstanceOf(ApiRefusalError);
-    expect(native.dropDossier).not.toHaveBeenCalled();
+describe('a destroyed dossier does not stay on this phone', () => {
+  beforeEach(() => {
+    referentSession.account = 'root';
+    referentSession.device = 'dev1';
+    api.listDossiers.mockResolvedValue([]);
+    api.listDestroyed.mockResolvedValue([]);
   });
 
-  it('is forgotten when the list no longer holds it, the list being an answer', async () => {
+  it('is forgotten, then confirmed, when the server answers 410 for it', async () => {
+    const open = new OpenDossier(new Team(SCHEME), 'd1');
+    api.readDossier.mockRejectedValueOnce(new ApiRefusalError(410, 'destroyed', 'gone'));
+    await expect(open.sync()).rejects.toBeInstanceOf(ApiRefusalError);
+    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(['d1']);
+    expect(api.ackDestroyed).toHaveBeenCalledExactlyOnceWith(SCHEME, 'dev1', ['d1']);
+  });
+
+  it('is NEVER forgotten on a 404, a transport failure or a server error: only a 410 destroys', async () => {
+    const open = new OpenDossier(new Team(SCHEME), 'd1');
+    for (const failure of [
+      new ApiRefusalError(404, null, 'gone'),
+      new TypeError('Failed to fetch'),
+      new ApiRefusalError(503, null, 'down'),
+    ]) {
+      api.readDossier.mockRejectedValueOnce(failure);
+      await expect(open.sync()).rejects.toBe(failure);
+    }
+    expect(native.dropDossiers).not.toHaveBeenCalled();
+    expect(api.ackDestroyed).not.toHaveBeenCalled();
+  });
+
+  it('forgets exactly the ids the server names as destroyed, and nothing a list merely lacks', async () => {
     const desk = new Desk(new Team(SCHEME));
-    api.listDossiers.mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }]);
-    native.pruneDossiers.mockResolvedValueOnce(1);
+    // After a restore the list may be empty: held dossiers are not named, so none is touched.
     await desk.list();
-    expect(native.pruneDossiers).toHaveBeenCalledWith(dispositifHex(SCHEME), ['a', 'b']);
+    expect(native.dropDossiers).not.toHaveBeenCalled();
+    api.listDossiers.mockResolvedValueOnce([{ id: 'kept' }]);
+    api.listDestroyed.mockResolvedValueOnce(['x', 'y']);
+    await desk.list();
+    expect(api.listDestroyed).toHaveBeenLastCalledWith(SCHEME, 'dev1');
+    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(['x', 'y']);
+    expect(api.ackDestroyed).toHaveBeenCalledExactlyOnceWith(SCHEME, 'dev1', ['x', 'y']);
+  });
+
+  it('forgets nothing while the chain is mid-handover, or for another account than the open space', async () => {
+    const team = new Team(SCHEME);
+    const desk = new Desk(team);
+    api.listDestroyed.mockResolvedValue(['x']);
+    team.lost = true;
+    await desk.list();
+    referentSession.account = 'somebody-else';
+    team.lost = false;
+    await desk.list();
+    expect(native.dropDossiers).not.toHaveBeenCalled();
+  });
+
+  it('is no reason to stop the walk: a failure to forget is logged and the list still answers', async () => {
+    const desk = new Desk(new Team(SCHEME));
+    api.listDossiers.mockResolvedValueOnce([{ id: 'a' }]);
+    api.listDestroyed.mockResolvedValueOnce(['x']);
+    native.dropDossiers.mockRejectedValueOnce(new Error('locked'));
+    await expect(desk.list()).resolves.toBeUndefined();
+    expect(desk.rows).toEqual([{ id: 'a' }]);
+    expect(api.ackDestroyed).not.toHaveBeenCalled();
+    api.listDestroyed.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(desk.list()).resolves.toBeUndefined();
   });
 
   it('forgets nothing when the list could not be read', async () => {
     const desk = new Desk(new Team(SCHEME));
     api.listDossiers.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await expect(desk.list()).rejects.toBeInstanceOf(TypeError);
-    expect(native.pruneDossiers).not.toHaveBeenCalled();
+    expect(api.listDestroyed).not.toHaveBeenCalled();
   });
 });
