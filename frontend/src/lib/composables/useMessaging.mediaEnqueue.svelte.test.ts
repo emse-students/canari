@@ -884,3 +884,66 @@ describe('a send whose conversation left the map, and the orphan buffer', () => 
     warns.mockRestore();
   });
 });
+
+describe('a send into a row typed "Mes notes" needs its MLS tree to say so', () => {
+  function selfContext(tree: { leaves: string[]; held: boolean }) {
+    const ctx = withStorage(makeContext(), () => {});
+    ctx.conversations.set(CONVO, {
+      ...ctx.conversations.get(CONVO)!,
+      conversationType: 'self',
+    } as never);
+    (ctx as never as { storage: Record<string, unknown> }).storage.saveConversation = vi.fn(
+      async () => {}
+    );
+    const mls = {
+      getLocalGroups: () => (tree.held ? [CONVO] : []),
+      getGroupMemberIdentities: vi.fn(async () => tree.leaves),
+    };
+    (ctx as unknown as { ensureMls: () => unknown }).ensureMls = () => mls;
+    return ctx;
+  }
+  const quiet = () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+  };
+
+  it('refuses a text and a file when the tree holds anyone else, writes nothing, and saves the demotion', async () => {
+    quiet();
+    const messaging = await freshMessaging();
+    for (const files of [undefined, [entryOf(async () => new ArrayBuffer(3))]]) {
+      enqueueMock.mockClear();
+      const ctx = selfContext({ leaves: ['me:a', 'other:b'], held: true });
+      await messaging.handleSendChat(
+        ctx,
+        files ? '' : 'private words',
+        files ? { files } : undefined
+      );
+      expect(enqueueMock).not.toHaveBeenCalled();
+      expect(vi.mocked(ctx.setSendError)).toHaveBeenCalledWith(m.chat_send_error_generic());
+      expect(ctx.conversations.get(CONVO)!.messages).toHaveLength(0);
+      expect(ctx.conversations.get(CONVO)!.conversationType).toBe('group');
+      expect(
+        vi.mocked(
+          (ctx as never as { storage: { saveConversation: () => void } }).storage.saveConversation
+        )
+      ).toHaveBeenCalled();
+    }
+  });
+
+  it('refuses a text and a file into a group this device does not hold yet, without demoting it', async () => {
+    quiet();
+    const messaging = await freshMessaging();
+    for (const files of [undefined, [entryOf(async () => new ArrayBuffer(3))]]) {
+      enqueueMock.mockClear();
+      const ctx = selfContext({ leaves: ['me:a'], held: false });
+      await messaging.handleSendChat(
+        ctx,
+        files ? '' : 'private words',
+        files ? { files } : undefined
+      );
+      expect(enqueueMock).not.toHaveBeenCalled();
+      expect(ctx.conversations.get(CONVO)!.messages).toHaveLength(0);
+      expect(ctx.conversations.get(CONVO)!.conversationType).toBe('self');
+    }
+  });
+});

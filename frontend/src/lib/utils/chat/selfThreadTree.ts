@@ -1,4 +1,4 @@
-import { treeIsOnlyUser } from '$lib/mls-client/leafIdentity';
+import { deviceIdOfLeaf, treeIsOnlyUser } from '$lib/mls-client/leafIdentity';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { holdsGroupState } from './groupUsability';
 import { Log } from '$lib/utils/Log';
@@ -52,4 +52,28 @@ export async function selfTreeIsMine(
   userId: string
 ): Promise<boolean> {
   return (await selfTreeState(mls, groupId, userId)) === 'mine';
+}
+
+/**
+ * The device ids in the self thread's MLS tree (the device half of every leaf identity), for the note
+ * tombstones' compaction by proof (`compactNoteTombstones`): `null` unless the tree was READ and is the
+ * account's own, or when a leaf names no device. A tree that cannot be read compacts nothing.
+ *
+ * THE DEVICE ID IS THE ONE THE LAYER'S SNAPSHOTS CARRY: a leaf identity is `userId:deviceId`
+ * (`mls-core/src/state.rs`) with the id `mlsService.getDeviceId()`, which `sessionAuth` stores as the
+ * session's `myDeviceId`, the `d` of every snapshot. `selfThreadDevices.test.ts` pins the three together.
+ */
+export async function selfTreeDeviceIds(
+  mls: Pick<IMlsService, 'getGroupMemberIdentities' | 'getLocalGroups'>,
+  groupId: string,
+  userId: string
+): Promise<string[] | null> {
+  if ((await selfTreeState(mls, groupId, userId)) !== 'mine') return null;
+  try {
+    const ids = (await mls.getGroupMemberIdentities(groupId)).map(deviceIdOfLeaf);
+    return ids.every((d) => d !== '') ? [...new Set(ids)] : null;
+  } catch (e) {
+    Log.w('SELF', `${groupId.slice(0, 8)}... devices could not be listed: ${String(e)}`);
+    return null;
+  }
 }

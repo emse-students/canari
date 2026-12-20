@@ -258,7 +258,7 @@
   import { mergeAnnouncedMessage } from '$lib/utils/chat/salonEcho';
   import { forgetDeliveredSalonSend, sendCalendarPersonal } from '$lib/utils/chat/messaging';
   import { setPersonalCarrier } from '$lib/timetable/personalLayerSync';
-  import { selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
+  import { selfTreeDeviceIds, selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
   import { resealOwedElsewhere } from '$lib/utils/resealOwedLock';
   import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 
@@ -699,6 +699,10 @@
           }
           return outcome.key;
         },
+        // The devices of the self thread's MLS tree: the proof the note tombstones are compacted by. A
+        // tree that is not read, or not the account's own, answers null and compacts nothing.
+        treeDevices: (selfKey) =>
+          selfTreeDeviceIds(convCtx().ensureMls(), selfKey, globalSession.userId),
         send: sendCalendarPersonal,
       });
     });
