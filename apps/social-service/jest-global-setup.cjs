@@ -14,9 +14,12 @@
  * Production is unaffected: migration 087 installs `btree_gist` in `public`, so TypeORM's statement
  * is a no-op there.
  *
- * A no-op without `SOCIAL_IT_DATABASE_URL` (the unit run) and when the extensions already exist.
+ * It also pins `TZ=UTC` for every worker. The extension step is a no-op without `SOCIAL_IT_DATABASE_URL` (the unit run) and when the extensions already exist.
  */
 module.exports = async () => {
+  // Production runs the app and PostgreSQL in UTC and keeps instants as bare timestamps, which
+  // node-pg reads in the PROCESS zone: pin it, as chat-delivery-service does (`jest-utc.cjs`).
+  process.env.TZ = 'UTC';
   const url = process.env.SOCIAL_IT_DATABASE_URL;
   if (!url) return;
   const { Client } = require('pg');

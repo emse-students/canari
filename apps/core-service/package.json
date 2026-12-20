@@ -74,7 +74,8 @@
       "**/*.(t|j)s"
     ],
     "coverageDirectory": "../coverage",
-    "testEnvironment": "node"
+    "testEnvironment": "node",
+    "globalSetup": "<rootDir>/../jest-utc.cjs"
   },
   "overrides": {
     "cross-spawn": "^7.1.1",

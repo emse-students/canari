@@ -2328,6 +2328,8 @@ rate has found something.
 These are not faults of judgement - they are platform behaviours that will be mistaken for defects
 by anyone who has not met them.
 
+
+- **A BACKEND INTEGRATION SPEC RUNS IN UTC, WHATEVER THE WORKSTATION'S ZONE.** Production runs the app and PostgreSQL in UTC and its instant columns are bare `timestamp` (`baseline.sql`), which node-pg reads in the PROCESS zone; on a Paris machine a spec read a row exactly an hour off and the server rightly bounded a read mark ("mark past the newest message") while CI, in UTC, was green. Each service's jest `globalSetup` pins `TZ=UTC` (`jest-utc.cjs`, `jest-global-setup.cjs`); a spec never pins it itself.
 - **THE PHONE'S LINK TO GOOGLE FAILS `ESTABLISHED`, AND A PUSH ROW CANNOT TELL THAT FROM A SILENT
   APP.** On 2026-09-07 NOTIF-9 and NOTIF-11 recorded `FAIL` twice each with `notifiedInMs: null`
   over an app that had done nothing wrong. Every fact a check can reach said the phone was ready:
