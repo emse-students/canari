@@ -3772,9 +3772,9 @@ root bought them nothing - the four Bun services run as the image's `bun` user, 
 `node`, the two Rust binaries as `nobody` (65534), and the Rust stages install with
 `--no-install-recommends` (plus `make`, which cmake only recommends). `image-user.test.mjs`
 (`make test-ci-scripts`) fails a final stage left as root, a compose `user: root`, and an `apt-get
-install` with recommends. Two images stay root BY NAME in its allowlist, each with its reason, and
-the entry fails once its image gains a `USER`: the nginx frontend (port 80) and media-service
-(root-owned volumes) - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---one-miconnect-hardening-still-to-do-and-nginx-still-root-the-media-service-and-the-trixie-base-shipped-2026-12-20).
+install` with recommends. One image stays root BY NAME in its allowlist, with its reason, and
+the entry fails once it gains a `USER`: the nginx frontend (port 80). media-service moved to `USER bun` on 2026-12-20:
+its only mount is `media_meta`, read-only, and root-owned 755 directories stay readable by uid 1000 - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---one-miconnect-hardening-still-to-do-and-nginx-still-root-the-media-service-and-the-trixie-base-shipped-2026-12-20).
 
 ### The images production RUNS are scanned weekly, and each finding is one issue (2026-12-07)
 

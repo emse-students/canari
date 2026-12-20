@@ -7,7 +7,7 @@
 # Two sources, one image reference (or `dockerfile:<path>`, below) per line, sorted and unique:
 #
 #   1. THE RUNTIME BASE of every `infrastructure/local/Dockerfile.*` - the LAST `FROM`, the stage that
-#      ships. A builder stage (`rust:slim-bookworm`, the bun builder) never reaches an estate, so a
+#      ships. A builder stage (`rust:slim-trixie`, the bun builder) never reaches an estate, so a
 #      CVE in it is not one an estate carries.
 #      EXCEPT A SHIPPED STAGE THAT UPGRADES ITS BASE'S PACKAGES (`apk upgrade`, `apt-get upgrade`):
 #      its base is precisely what it does not run, and scanning that reference would report what the
