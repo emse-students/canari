@@ -2777,15 +2777,6 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
     padding-top: var(--safe-area-inset-top, 0px);
   }
 }
-/* Reduced transparency asked for: the glass is the solid block (the same preference that hides the backdrop). */
-@media (prefers-reduced-transparency: reduce) {
-  .phone-header.glass-surface {
-    background: var(--surface-elevated);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-
 @media (width >= 48rem) {
   /* No bottom bar here, so no reserve - but the scroller sits in a `--radius-panel` card, and its last
      row (8px corner) needs the card's 8px of padding to stay concentric with it. */

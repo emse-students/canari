@@ -126,8 +126,9 @@ safe-area inset as its `padding-top` (height `3.5rem + inset`) and the shell giv
 
 - **Which material is a table by platform**, `frontend/src/lib/mobile/topBarSurface.ts`: `TOP_BAR_SURFACE = {ios:
   'glass', android: 'glass'}`, everything else (website, desktop, a phone's browser) `solid`. No timer, no frame
-  sampling, no feature guess; **flipping Android to solid is that one line.** Reduced transparency makes the glass
-  solid in CSS (the same preference that hides the backdrop).
+  sampling, no feature guess; **flipping Android to solid is that one line.** Reduced transparency (and a WebView without
+  `backdrop-filter`) makes the glass solid through the ONE shared fallback block of `app.css` that turns the
+  `--glass-chrome-*` tokens opaque; the bar has no rule of its own for it.
 - **Glass** is `.glass-surface`: the `--glass-chrome-bg` / `--glass-chrome-blur` tokens of `.glass-chrome` (one
   recipe) without its pill border and shadow. The iOS tab bar is a native `UITabBar` (Liquid Glass, drawn by the
   plugin), so no CSS can share a recipe with it; the web glass tokens are the only shared set.

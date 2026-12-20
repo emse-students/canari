@@ -25,11 +25,16 @@ describe('decideTopBarSurface', () => {
 });
 
 describe('reduced transparency', () => {
-  // happy-dom has no `prefers-reduced-transparency`, so the one media rule is read, not rendered.
-  it('draws the glass bar as the solid block, without the blur', () => {
+  // happy-dom has no `prefers-reduced-transparency`, so the shared fallback block is read, not rendered.
+  // The top bar owns no second rule: `.glass-surface` reads the same tokens that block turns solid.
+  it('turns the shared glass tokens solid, and the glass bar reads exactly those tokens', () => {
     const css = readFileSync('src/app.css', 'utf8');
-    expect(css).toMatch(
-      /prefers-reduced-transparency: reduce\) \{\s*\.phone-header\.glass-surface \{\s*background: var\(--surface-elevated\);\s*-webkit-backdrop-filter: none;\s*backdrop-filter: none;/
-    );
+    const head = '@media (prefers-reduced-transparency: reduce) {\n  :root:root {';
+    const block = css.slice(css.indexOf(head), css.indexOf('\n}\n', css.indexOf(head)));
+    expect(block).toContain('--glass-chrome-bg: var(--cn-surface);');
+    expect(block).toContain('--glass-chrome-blur: none;');
+    const rule = css.match(/\.glass-surface \{([^}]*)\}/)![1];
+    expect(rule).toContain('background: var(--glass-chrome-bg);');
+    expect(rule).toContain('backdrop-filter: var(--glass-chrome-blur);');
   });
 });
