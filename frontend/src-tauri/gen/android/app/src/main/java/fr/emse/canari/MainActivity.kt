@@ -829,7 +829,6 @@ class MainActivity : TauriActivity() {
      * here with its cause.
      */
     private inner class AudioBridge {
-        @JavascriptInterface
         /**
          * The media volume as a fraction in [0, 1], or -1 when it cannot be read: what the page PULLS
          * when it attaches its device-volume bridge (`deviceVolumeBridge.ts`), so a cold start or a
