@@ -2714,7 +2714,7 @@ operation ([authentik](infrastructure/authentik.md#postgresql-16---18-2026-10-31
 | A lockfile as a carrier | a git or other-registry `source`, or a moved Tauri-runtime crate, in the App's lock commit | the refresh refuses a non-crates.io source before committing (`A34`, any spelling `A36`, `A36b`); the arming refuses one (`B24`, `B24b`, any spelling `B31`) and refuses a moved or added runtime crate (`B25`, `B25b`, any spelling `B31b`); the ceiling refuses runtime and breaking updates on the refresh branch |
 | A hostile title, branch, body or trailer | shell or option injection | no `${{ }}` of an untrusted string in any `run:`; the branch is matched against an anchored regex before use and the head is fetched as `refs/pull/<n>/head`; pull-request numbers must be digits; crate names must start with a letter and versions be full semver before they reach cargo or a regex; the title is stripped to printable characters and passed as ONE argument; the arming compares strings inside `jq`, never in the shell; nothing is `eval`ed |
 | An upstream crate | a malicious release Dependabot proposes | out of scope here, as for every Dependabot update: `CI passed`, the ceiling, and the fact that a merge does not deploy |
-| The job's credentials | the App token sits in the job while cargo reads Dependabot's manifests | `cargo metadata` and `cargo update` resolve and fetch, they run no build script; the token is minted with `contents: write` and `pull-requests: write` ONLY (`permission-contents` / `permission-pull-requests`, inputs read in the action's own `v3` `action.yml`; the ARMING token is not narrowed, because its minting step is shared by the four repos and arms everybody's pull requests), and the issue is written with `GITHUB_TOKEN` (`issues: write`), so the App needs no Issues permission |
+| The job's credentials | the App token sits in the job while cargo reads Dependabot's manifests | `cargo metadata` and `cargo update` resolve and fetch, they run no build script; the token is minted with `contents: write` and `pull-requests: write` ONLY (`permission-contents` / `permission-pull-requests`, inputs read in the action's own `v3` `action.yml`; the arming token is the one still unnarrowed, its file being owner-only: see "The App token is minted per step"), and the issue is written with `GITHUB_TOKEN` (`issues: write`), so the App needs no Issues permission |
 
 **Tests**, all offline: `tests/cargo-lock-refresh.test.sh` (a real git with a bare remote serving `refs/pull/<n>/head`, a fake `cargo`, and a STATEFUL fake `gh` whose pull requests and issues live in JSON, every `--jq` run by the real jq, commit identities derived from the commits the way GitHub derives them), `tests/arm-auto-merge-app.test.sh` (extracts the YAML's own `run:` text and runs it against API-shaped fixtures), `tests/ceiling.test.sh` (the shared trailer parser and the breaking predicate), and `tests/dependency-ceiling.test.sh` (the runtime and breaking refusals on a refresh branch, and their absence on Dependabot's own). `shape.mjs` cuts the `# canari-only:` region before comparing the four copies of `arm-auto-merge.yml`, so every edit outside it still forks.
 
@@ -4241,6 +4241,36 @@ exists (the lockfile refresh opens its own with the App token, which raises it).
 The file has no checkout, as before. For the sibling repositories (the workflow is shared through the
 `canari-only` markers that `tools/ecosystem-shape` cuts before comparing) the gate stays Canari's until
 they adopt it: [ecosystem-convergence](ecosystem-convergence.md).
+
+### The App token is minted per step, with the permissions that step needs (2026-12-20)
+
+`actions/create-github-app-token@v3` mints a token with EVERY permission the `canari-auto-merge`
+installation holds unless a `permission-<name>:` input narrows it (inputs read in the action's own
+`action.yml`). Every mint therefore names what it needs, and `app-token-permissions.test.mjs` (in
+`make test-ci-scripts` and `local-ci.sh`) fails on a mint that names none, so a new one cannot
+quietly inherit the whole installation. The installation itself should hold: contents, pull requests
+and checks write, metadata read, environments read (for the dev-environment check, #5041), and
+`workflows` write only if the arm step proves it needs it (see below).
+
+| Mint (file, job) | Why it mints | Inputs |
+| --- | --- | --- |
+| `release.yml` `bump` | pushes `release/vX.Y.Z` and the stable's tag | `permission-contents: write` |
+| `release.yml` `land` | one commit on `main` through the ruleset bypass | `permission-contents: write` |
+| `release.yml` `notes` | PATCHes the release body | `permission-contents: write` |
+| `scheduled.yml` arming-bypass | reads the four repositories' rulesets | `permission-contents: read` (+ `permission-environments: read` once #5041 merges, an owner-only PR) |
+| `scheduled.yml` cargo-lock-refresh | pushes the lock branch and opens its pull request | `permission-contents: write`, `permission-pull-requests: write` |
+| `arm-auto-merge.yml` arm step | arms and disarms merges, reads checks | OWNER-ONLY FILE, not narrowed yet: it should get `permission-pull-requests: write`, `permission-contents: write`, `permission-checks: read` (add `permission-workflows: write` only if merging a pull request that edits `.github/workflows/*` is refused without it; unmeasured). `PENDING_OWNER` in the test names it |
+
+**Why `bump`, `land` and `notes` carry no `workflows` scope.** GitHub refuses a push from an App
+without `workflows` only when a commit it NEWLY creates changes a path under `.github/workflows/`.
+(1) `bump` pushes the commit the release was cut at (already reachable from `main`, so not new) plus
+ONE bump commit built by `git add -u` after `bump-app-version.sh`, which writes manifests, version
+files and the changelog and names no workflow path (asserted by the test). The tag push creates no
+commit. (2) `land` commits what `land-release.sh` writes: the same script, or the folded changelog.
+(3) `notes` calls the releases API, which needs `contents: write` and no more. Evidence from history:
+no commit authored by the App touches `.github/` over its last 300. If a future bump ever edits a
+workflow file the push is refused loudly (a red `bump`), never silently; the fix is then to add the
+scope to THAT mint and a row above, not to widen the others.
 
 ### A fork's pull request is never armed; the approval status is what works (2026-12-17)
 
