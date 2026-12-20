@@ -116,6 +116,7 @@ import {
   parseClearedMarks,
   withSeedRaisedTo,
 } from '$lib/utils/chat/discussionsClearedFrame';
+import { CALENDAR_PERSONAL_EVENT } from '$lib/timetable/personalLayerFrame';
 import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
 import { recordNativeReadElsewhere } from '$lib/utils/nativeNotification';
 import {
@@ -859,6 +860,63 @@ async function applyDiscussionsCleared(
     }
   }
   log(`${tag} ${applied}/${marks.length} badge(s) cleared`);
+}
+
+/** A dropped snapshot is asked for again: the durable mark makes this device announce its own next. */
+async function markLost(userId: string): Promise<void> {
+  const { markPersonalLayerLost } = await import('$lib/timetable/personalLayerLost');
+  markPersonalLayerLost(userId);
+}
+
+/**
+ * Applies one `calendar_personal` frame: a snapshot of the Calendrier's personal layer sent by one of
+ * the account's own devices on its self thread. Refused unless it is the account's own frame on its
+ * self thread (a member of any other group must not write the layer). The merge, the sealed copy and
+ * the answer to a peer that lacked something are in `timetable/personalLayerSync.ts`.
+ *
+ * A frame that cannot be kept (a self row this device still types `group`, no device key, a copy it
+ * cannot examine) is consumed, so the drop is MARKED durably (`personalLayerLost.ts`) and this device
+ * announces its own snapshot at its next flush: the devices holding more answer.
+ */
+async function applyCalendarPersonal(
+  data: Record<string, unknown>,
+  ctx: SystemEventContext
+): Promise<void> {
+  const { conversations, convoKey, senderNorm, userId, log } = ctx;
+  const tag = `[CAL-PERSONAL] snapshot from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}...`;
+  log(`${tag} received`);
+  if (
+    senderNorm !== userId.toLowerCase() ||
+    conversations.get(convoKey)?.conversationType !== 'self'
+  ) {
+    console.error(`${tag} REFUSED: not this account's own frame on its self thread`);
+    // Another account's frame is nothing to ask again for; our own on a row not yet typed self is.
+    if (senderNorm === userId.toLowerCase()) await markLost(userId);
+    return;
+  }
+  const key = ctx.deviceKey();
+  if (!key) {
+    console.error(
+      `${tag} NOT KEPT: no device key in hand; this device asks again at its next announcement`
+    );
+    await markLost(userId);
+    return;
+  }
+  const { receivePersonalSnapshot } = await import('$lib/timetable/personalLayerSync');
+  // The device the delivery says sent the frame must be the snapshot's own: acknowledgements are credited to it.
+  const outcome = await receivePersonalSnapshot(
+    userId,
+    key,
+    convoKey,
+    data,
+    ctx.deliveryMeta?.senderDeviceId
+  );
+  if ('refused' in outcome) {
+    console.error(`${tag} REFUSED: ${outcome.refused}`);
+    return;
+  }
+  if (outcome.dropped > 0) console.error(`${tag} ${outcome.dropped} unreadable entry(ies) dropped`);
+  log(`${tag} merged=${outcome.merged} answered=${outcome.answered}`);
 }
 
 /**
@@ -2527,6 +2585,11 @@ export async function handleSystemEvent(
 
   if (event === DISCUSSIONS_CLEARED_EVENT) {
     await applyDiscussionsCleared(data, ctx);
+    return true;
+  }
+
+  if (event === CALENDAR_PERSONAL_EVENT) {
+    await applyCalendarPersonal(data, ctx);
     return true;
   }
 

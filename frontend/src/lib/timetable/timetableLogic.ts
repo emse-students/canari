@@ -7,6 +7,7 @@
  */
 import { intlLocale } from '$lib/utils/intlLocale';
 import type { LinkRead, TimetableEvent, TimetableLinkView } from './api';
+import { PAST_KEEP_DAYS, pastEdgeOf } from './personalLayer';
 
 const DAY_MS = 86_400_000;
 
@@ -18,6 +19,8 @@ export interface CalEvent {
   linkName: string;
   color: string;
   uid: string;
+  /** The occurrence key of the session: see `TimetableEvent.occ`. */
+  occ: string | null;
   title: string;
   allDay: boolean;
   start: Date;
@@ -122,6 +125,7 @@ export function toCalEvents(
         linkName: link.name,
         color: link.color,
         uid: e.uid,
+        occ: e.occ ?? null,
         title: e.title,
         allDay: e.allDay,
         start,
@@ -226,12 +230,14 @@ export function minutesOfDay(now: Date): number {
 }
 
 /**
- * The window one read asks for around `anchor`: 62 days back, 183 ahead (245, under the server's
+ * The window one read asks for around `anchor`: {@link PAST_KEEP_DAYS} (62) days back - the same edge
+ * the personal layer ages its entries at - and 183 ahead (245, under the server's
  * 400). Navigating outside it asks for a new one centred there.
  */
 export function readWindow(anchor: Date): { from: Date; to: Date } {
-  const day = startOfDay(anchor);
-  return { from: addDays(day, -62), to: addDays(day, 183) };
+  // ONE CONVENTION, UTC days, for both edges: `from` is the layer's age-out edge (`pastEdgeOf`).
+  const from = pastEdgeOf(anchor.getTime());
+  return { from: new Date(from), to: new Date(from + (PAST_KEEP_DAYS + 183) * 86_400_000) };
 }
 
 /** Whether `[from, to)` lies inside a read's window. */

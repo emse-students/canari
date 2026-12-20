@@ -18,7 +18,7 @@ function clear() {
   for (let t = toastStore.current; t; t = toastStore.current) dismissToast(t.id);
 }
 
-function deps(cancelled: OutgoingMessage | null = MESSAGE) {
+function deps(cancelled: OutgoingMessage | null | 'unreadable' = MESSAGE) {
   return {
     cancelSend: vi.fn(async () => cancelled),
     restore: vi.fn(),
@@ -42,6 +42,17 @@ describe('the "Envoye · Annuler" pill', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(d.cancelSend).toHaveBeenCalledWith('slot-1');
     expect(d.restore).toHaveBeenCalledWith(MESSAGE);
+  });
+
+  it('Annuler on an entry that could not be examined says so, never "too late"', async () => {
+    const d = deps('unreadable');
+    createUndoSendPill(d).announce('slot-1');
+    const action = toastStore.current!.action!;
+    dismissToast(toastStore.current!.id);
+    action.run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(d.restore).not.toHaveBeenCalled();
+    expect(toastStore.current?.message).toBe(m.mail_undo_send_unreadable());
   });
 
   it('Annuler on a REACTION cancels it: no composer reopens, the reader is told', async () => {

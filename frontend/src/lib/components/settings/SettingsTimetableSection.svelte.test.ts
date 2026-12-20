@@ -17,9 +17,19 @@ vi.mock('$lib/timetable/api', async (importOriginal) => ({
   ...api,
 }));
 vi.mock('$lib/stores/confirm.svelte', () => ({ showConfirm: vi.fn(async () => true) }));
+vi.mock('$lib/stores/toast.svelte', () => ({ showToast: vi.fn() }));
 
+import { showConfirm } from '$lib/stores/confirm.svelte';
+import { showToast } from '$lib/stores/toast.svelte';
 import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import { resetTimetableForTests } from '$lib/timetable/timetableStore.svelte';
+import { entryKey, sessionIdOf, valueOf } from '$lib/timetable/personalLayer';
+import {
+  editPersonalLayer,
+  loadPersisted,
+  resetPersonalLayerSyncForTests,
+  setPersonalCarrier,
+} from '$lib/timetable/personalLayerSync';
 import { m } from '$lib/paraglide/messages';
 import Section from './SettingsTimetableSection.svelte';
 
@@ -52,14 +62,37 @@ const link = {
 };
 const FICTIONAL = 'https://portail.emse.fr/ics/fictional-code-0000.ics';
 
+const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(3)));
+/** Real notes in the real sealed copy: the section's confirmation reads THAT, never a store it mocks. */
+async function seedNotes(count: number): Promise<string[]> {
+  const keys: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const key = entryKey('n', sessionIdOf('l1', `u${i}`, '')!);
+    expect((await editPersonalLayer(key, { at: '2026-12-21T08:00:00.000Z', t: 'n' })).ok).toBe(
+      true
+    );
+    keys.push(key);
+  }
+  return keys;
+}
+
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
+  resetPersonalLayerSyncForTests();
+  setPersonalCarrier({
+    deviceId: 'devA',
+    deviceKey: () => KEY,
+    findSelf: async () => null,
+    ensureSelf: async () => null,
+    send: async () => true,
+  });
   resetTimetableForTests();
   setCurrentUserId('u1');
   api.fetchTimetableAccount.mockResolvedValue({ enabled: true, links: [link] });
 });
 afterEach(() => {
+  resetPersonalLayerSyncForTests();
   if (component) unmount(component);
   component = null;
   document.body.innerHTML = '';
@@ -155,8 +188,71 @@ describe('a saved link', () => {
     api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
     const root = await render();
     root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    await vi.waitFor(() => expect(api.removeTimetableLink).toHaveBeenCalledWith('l1'));
+  });
+});
+
+describe('removing a link that carries notes', () => {
+  it('says, before anything is erased, that its notes go too, with the Calendrier off or not yet loaded', async () => {
+    await seedNotes(3);
+    api.removeTimetableLink.mockResolvedValue({ enabled: false, links: [] });
+    // The switch is off: the screen's own copy of the layer is never loaded, only the sealed one holds the notes.
+    api.fetchTimetableAccount.mockResolvedValue({ enabled: false, links: [link] });
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-remove-link="l1"]')?.click();
     await settle();
-    expect(api.removeTimetableLink).toHaveBeenCalledWith('l1');
+    expect(vi.mocked(showConfirm).mock.calls.at(-1)![0]).toContain(
+      m.timetable_remove_confirm_layer()
+    );
+  });
+
+  it('deletes exactly the notes it announced, once the member confirms', async () => {
+    const keys = await seedNotes(2);
+    api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    await settle();
+    expect(vi.mocked(showConfirm).mock.calls.at(-1)![0]).toContain(
+      m.timetable_remove_confirm_layer()
+    );
+    await vi.waitFor(async () => {
+      const layer = (await loadPersisted('u1', KEY)).layer;
+      for (const k of keys) expect(valueOf(layer, k)).toBeNull();
+    });
+  });
+
+  it('erases nothing when the member declines', async () => {
+    const keys = await seedNotes(3);
+    vi.mocked(showConfirm).mockResolvedValueOnce(false);
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    await settle();
+    expect(api.removeTimetableLink).not.toHaveBeenCalled();
+    const layer = (await loadPersisted('u1', KEY)).layer;
+    for (const k of keys) expect(valueOf(layer, k)).not.toBeNull();
+  });
+
+  it('says it even when the link has no note yet: the removal always writes the link floor', async () => {
+    api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    await settle();
+    expect(vi.mocked(showConfirm).mock.calls.at(-1)![0]).toContain(
+      m.timetable_remove_confirm_layer()
+    );
+  });
+
+  it('refuses the removal, visibly, when the notes cannot be read now', async () => {
+    resetPersonalLayerSyncForTests(); // no carrier: the sealed copy cannot be reached
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    await settle();
+    expect(showConfirm).not.toHaveBeenCalled();
+    expect(api.removeTimetableLink).not.toHaveBeenCalled();
+    expect(vi.mocked(showToast)).toHaveBeenCalledWith(
+      m.timetable_remove_blocked_unreadable(),
+      'error'
+    );
   });
 });
 

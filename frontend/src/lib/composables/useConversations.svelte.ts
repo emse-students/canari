@@ -145,6 +145,8 @@ import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalErr
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
 import { messageTime } from '$lib/utils/chat/messageTime';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
+import { selfTreeState } from '$lib/utils/chat/selfThreadTree';
+import { confirmSelfRow, confirmSelfRows } from '$lib/utils/chat/selfRowGuard';
 import {
   grantStanding,
   grantedNewcomersIn,
@@ -1911,6 +1913,10 @@ export function useConversations() {
         onArchiveReplaysSkipped: (ids) => oweArchiveReplays(gen, ctx, ids),
       });
       restored = true;
+      // A row typed "Mes notes" is kept only if its MLS tree says so (never from a stored or listed label).
+      await confirmSelfRows(conversations, ctx.ensureMls(), ctx.userId, {
+        persist: (key) => saveConversation(key, ctx),
+      });
     } finally {
       // A pass whose session ended speaks for nobody: the map is the next session's to mark, and
       // the client it would wake belongs to the account that left.
@@ -2469,6 +2475,11 @@ export function useConversations() {
       conversations.set(name, { ...convo, unreadCount: 0 });
       publishConversationRead(name, convo.lastMessageAt ?? 0);
     }
+    if (convo?.conversationType === 'self') {
+      void confirmSelfRow(conversations, name, ctx.ensureMls(), ctx.userId, {
+        persist: (key) => saveConversation(key, ctx),
+      });
+    }
     if (convo?.id) {
       void loadGroupMembers(convo.id, ctx);
       void verifyCurrentUserMembership(name, ctx);
@@ -2982,6 +2993,10 @@ export function useConversations() {
     // A row this tab already draws is simply opened: opening commits nothing.
     const held = findSelfConversation(conversations);
     if (held) {
+      // A row typed self is believed only when the group's own tree is this account's alone.
+      const state = await selfTreeState(ctx.ensureMls(), held[0], ctx.userId);
+      if (state === 'not_held') return { ok: false, reason: 'self-conversation-arriving' };
+      if (state !== 'mine') return { ok: false, reason: 'creation-failed' };
       if (!silent) {
         selectConversationWithCtx(held[0], ctx, 'tap');
         loadHistoryOf(held[0], ctx);

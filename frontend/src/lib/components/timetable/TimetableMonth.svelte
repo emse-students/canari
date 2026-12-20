@@ -9,6 +9,7 @@
   import { localizedWeekdays } from '$lib/calendar/monthGrid';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { subjectColor } from '$lib/timetable/subjectColor';
+  import { colourOverrides } from '$lib/timetable/personalLayerStore.svelte';
   import {
     eventsOnDay,
     formatTime,
@@ -68,7 +69,7 @@
               <Button
                 variant="bare"
                 class="tt-block min-w-0 truncate rounded-md px-1.5 py-0.5 text-left text-xs font-semibold"
-                style="--ev:{e.color};--subject:{subjectColor(e.title)}"
+                style="--ev:{e.color};--subject:{subjectColor(e.title, colourOverrides())}"
                 data-timetable-lesson
                 onclick={(ev: MouseEvent) => onOpen(e, ev.currentTarget as HTMLElement)}
                 onmouseenter={(ev: MouseEvent) => onHover?.(e, ev.currentTarget as HTMLElement)}

@@ -12,6 +12,7 @@ import {
 import { holdsGroupState } from './groupUsability';
 import { isGroupInCreation } from './groupsInCreation';
 import { Log } from '$lib/utils/Log';
+import { selfTreeState } from './selfThreadTree';
 import {
   GROUP_NAME_SKIP_TEXT,
   nameStatementDue,
@@ -779,7 +780,17 @@ export async function ensureConversationForServerGroup(
   // built while the server's `kind` could not be read (a Welcome whose group read failed), and every
   // group path below - the label repair, the name statements - would act on "Mes notes" as a group.
   if (known && group.kind === 'self') {
+    // THE SERVER'S LABEL IS NOT ENOUGH: a row becomes "Mes notes" only when the group's own MLS members
+    // are this account's alone. A group this device does not hold yet, or whose tree says otherwise,
+    // is left as it is.
     if (known[1].conversationType !== 'self') {
+      const state = await selfTreeState(mlsService, groupId, userId);
+      if (state !== 'mine') {
+        log(
+          `[DISCOVERY] ${groupIdShort(groupId)} is labelled self by the server but its tree does not confirm it (${state}) - not re-typed`
+        );
+        return 'existed';
+      }
       conversations.set(known[0], retaggedAsSelf(known[1]));
       log(
         `[DISCOVERY] ${groupIdShort(groupId)} held as ${known[1].conversationType ?? 'group'} - re-typed as the self conversation`
@@ -896,6 +907,16 @@ export async function ensureConversationForServerGroup(
   // `isGroup: false` with only this account on the roster, which the peer resolution below would
   // read as a 1:1 still waiting for its peer and skip on every sweep.
   if (group.kind === 'self') {
+    // No typed-self row from a label alone: a placeholder is drawn (and kept by a later Welcome) as
+    // "Mes notes" only for a group this device holds whose tree is this account's alone. An unheld one
+    // gets its row from its Welcome, which makes the same check.
+    const state = await selfTreeState(mlsService, groupId, userId);
+    if (state !== 'mine') {
+      log(
+        `[DISCOVERY] ${groupIdShort(groupId)} is labelled self by the server and not confirmed here (${state}) - no row yet`
+      );
+      return 'peer-unresolved';
+    }
     const joined = holdsGroupState(mlsService, groupId);
     conversations.set(
       groupId,

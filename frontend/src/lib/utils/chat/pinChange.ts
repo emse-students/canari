@@ -23,6 +23,7 @@ import { resealDeviceRecoveryCode } from '$lib/crypto/deviceRecoveryCode';
 import { resealMailPassword } from '$lib/mail/sealedMailPassword';
 import { resealMailLocalDrafts } from '$lib/mail/mailLocalDraft';
 import { resealMailLocalCopy } from '$lib/mail/mailLocalCopy';
+import { resealPersonalLayer } from '$lib/timetable/personalLayerSync';
 import { resealMailOutbox } from '$lib/mail/mailOutbox.svelte';
 import { resealAnswersDrafts } from '$lib/forms/answersDraft';
 import { getStorage, type IStorage, type SealedPayloadSwap, type SealedStore } from '$lib/db';
@@ -377,6 +378,12 @@ export async function moveRememberedMailPassword(
     await resealMailOutbox(userId, oldDeviceKeyB64, newDeviceKeyB64, log);
   } catch (e) {
     log(`[DEVICEKEY_CHANGE] ERROR: the owed mail sends were not re-sealed: ${String(e)}`);
+  }
+  // The Calendrier's personal layer (`timetable/personalLayerSync.ts`), same key.
+  try {
+    await resealPersonalLayer(userId, oldDeviceKeyB64, newDeviceKeyB64, log);
+  } catch (e) {
+    log(`[DEVICEKEY_CHANGE] ERROR: the personal calendar layer was not re-sealed: ${String(e)}`);
   }
   // And the form answers kept while being typed (`forms/answersDraft.ts`).
   try {

@@ -46,6 +46,7 @@ import {
   DISCUSSIONS_CLEARED_EVENT,
   type ClearedMark,
 } from '$lib/utils/chat/discussionsClearedFrame';
+import { CALENDAR_PERSONAL_EVENT } from '$lib/timetable/personalLayerFrame';
 import { appendLog } from '$lib/utils/sessionLog';
 import { GraineSealUnavailableError } from '$lib/utils/graine/sealUnavailable';
 import {
@@ -134,6 +135,12 @@ export interface SendMessageDeps {
   /** Moves a salon echo along (in flight, failed, settled) - see `salonEcho.ts`. */
   patchSalonEcho: (conversationKey: string, messageId: string, change: SalonEchoChange) => void;
   log: (msg: string) => void;
+  /**
+   * Confirms a row typed "Mes notes" from its MLS tree before the first write into it (a row typed by a
+   * stored or listed label alone must never take the member's private notes). Absent for a row that is
+   * not typed self; false refuses the send.
+   */
+  confirmSelf?: () => Promise<boolean>;
   /**
    * The server refused a salon post by the salon's write policy: the composer this device offered
    * was stale. Takes it away (`handleChannelWriteRefused`). Optional - a caller without a channel
@@ -1219,6 +1226,13 @@ export async function sendChatMessage(
     return { success: false };
   }
 
+  if (deps.confirmSelf && !(await deps.confirmSelf())) {
+    deps.log(
+      `[SEND] Abort: ${conversation.id.slice(0, 8)} is typed as Mes notes but its MLS tree does not confirm it`
+    );
+    return { success: false, error: m.chat_send_error_generic() };
+  }
+
   const messageId = opts?.messageId ?? crypto.randomUUID();
   const sentAt = Date.now();
 
@@ -1593,6 +1607,35 @@ export async function sendDiscussionsCleared(
     selfConversationId,
     encodeAppMessage(mkSystem(DISCUSSIONS_CLEARED_EVENT, JSON.stringify({ marks })))
   );
+}
+
+/**
+ * Enqueues one `calendar_personal` snapshot of the Calendrier's personal layer on the self thread
+ * ("Mes notes"), the only channel only this account's devices belong to. Silent and durable like every
+ * control event. A snapshot is the WHOLE layer, so the newest one supersedes every unsent one of the
+ * same thread (latest-wins, `queuedCalendarPersonal`): what an older one carried, the newer holds. The
+ * caller encodes and enqueues in ONE serialized step (`sendFresh` in `personalLayerSync.ts`), so the
+ * snapshot being queued now is the newest and no clock or counter is involved.
+ *
+ * @returns false when the queue could not take it (logged).
+ */
+export function sendCalendarPersonal(
+  selfConversationId: string,
+  snapshotJson: string
+): Promise<boolean> {
+  return enqueueControlEvent(
+    CALENDAR_PERSONAL_EVENT,
+    selfConversationId,
+    encodeAppMessage(mkSystem(CALENDAR_PERSONAL_EVENT, snapshotJson)),
+    // Always the newest: it is never "covered", and it supersedes every unsent snapshot of the thread.
+    { always: true, matches: isQueuedCalendarPersonal }
+  );
+}
+
+/** Whether a queued entry is a `calendar_personal` snapshot (every other entry is left alone). */
+function isQueuedCalendarPersonal(entry: OutboxEntry): boolean {
+  if (entry.kind !== 'control' || !entry.controlProto) return false;
+  return decodeAppMessage(entry.controlProto)?.system?.event === CALENDAR_PERSONAL_EVENT;
 }
 
 /**

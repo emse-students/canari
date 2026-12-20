@@ -256,7 +256,12 @@
   import { insertMessageOrdered } from '$lib/utils/chat/messageOrder';
   import { mergeRelayedBatch } from '$lib/utils/chat/messageMerge';
   import { mergeAnnouncedMessage } from '$lib/utils/chat/salonEcho';
-  import { forgetDeliveredSalonSend } from '$lib/utils/chat/messaging';
+  import { forgetDeliveredSalonSend, sendCalendarPersonal } from '$lib/utils/chat/messaging';
+  import {
+    onPersonalNotesLostToDeletion,
+    setPersonalCarrier,
+  } from '$lib/timetable/personalLayerSync';
+  import { selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
   import { resealOwedElsewhere } from '$lib/utils/resealOwedLock';
   import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 
@@ -662,6 +667,52 @@
       restartOffered = false;
       resealOwedInOtherTab = false;
     }
+  });
+  // THE CALENDRIER'S PERSONAL LAYER TRAVELS ON "MES NOTES" (`timetable/personalLayerSync.ts`): the
+  // carrier is how that module reaches the self thread, registered while a session is up and read at
+  // call time, so a conversation change never re-registers it. A bare announcement never creates the
+  // thread (`findSelf`); a change owed may (`ensureSelf`, silent, like "Tout marquer comme lu").
+  $effect(() => {
+    const deviceId = globalSession.myDeviceId;
+    // Read OUTSIDE untrack: a cold start has no device key before the session unlocks, and the carrier
+    // is registered again (and the screens reload the layer) when it arrives.
+    void globalSession.deviceKeyB64;
+    if (!globalSession.isLoggedIn || !globalSession.userId || !deviceId) return;
+    untrack(() => {
+      setPersonalCarrier({
+        deviceId,
+        deviceKey: () => globalSession.deviceKeyB64 || null,
+        // Only a thread whose MLS tree holds this account's devices alone counts as "Mes notes".
+        findSelf: async () => {
+          const key = findSelfConversation(globalConvs.conversations)?.[0] ?? null;
+          const accountId = globalSession.userId;
+          if (!key || !accountId) return null;
+          return (await selfTreeIsMine(convCtx().ensureMls(), key, accountId)) ? key : null;
+        },
+        ensureSelf: async () => {
+          const outcome = await globalConvs.openSelfConversation(convCtx(), { silent: true });
+          if (!outcome.ok || !outcome.key) {
+            // "Arriving" is an expected state (another device's Welcome is on its way): the change
+            // stays owed and the next flush asks again, with nothing to say each time.
+            if (!outcome.ok && outcome.reason === 'self-conversation-arriving') return null;
+            appendLog(
+              `[CAL-PERSONAL] no self thread to carry it (${outcome.ok ? 'no key' : outcome.reason})`
+            );
+            return null;
+          }
+          return outcome.key;
+        },
+        send: sendCalendarPersonal,
+      });
+    });
+    // A deletion made on another device won a tie against a note edit this device made (the deleting device never saw it): said, a deliberate delete is silent.
+    const offLost = onPersonalNotesLostToDeletion(() =>
+      showToast(m.timetable_layer_own_note_deleted(), 'info')
+    );
+    return () => {
+      offLost();
+      setPersonalCarrier(null);
+    };
   });
   // THE NOTEPAD MOVES INTO "MES NOTES" (`notepadMigration.ts`): once per signed-in account whose
   // conversations are all drawn, from the leader tab only (a follower neither creates nor posts on

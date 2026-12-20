@@ -54,6 +54,7 @@ import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 import type { Conversation } from '$lib/types';
 import { replaceMessageOrdered } from './messageOrder';
+import { CALENDAR_PERSONAL_EVENT } from '$lib/timetable/personalLayerFrame';
 import { deletedConversationStub } from './conversations';
 import { noteServerTime } from './serverClock';
 
@@ -104,6 +105,13 @@ export function toMirrorEntry(entry: OutboxEntry): OutboxMirrorEntry | null {
   // A text FAILED on 5xx waits for its author's Retry: the background sender must not send what the
   // bubble shows as failed.
   if (isServerFailureTerminal(entry)) return null;
+  // THE CALENDRIER'S PERSONAL LAYER NEVER LEAVES THE WEBVIEW IN PLAIN: the native mirror
+  // (`outbox_pending.ndjson`) holds the proto unsealed, and this frame carries the member's notes. It is
+  // sent by the foreground flush only, and the next opening announces again if it was not.
+  if (entry.kind === 'control' && entry.controlProto) {
+    const system = decodeAppMessage(entry.controlProto)?.system;
+    if (system?.event === CALENDAR_PERSONAL_EVENT) return null;
+  }
   // buildOutboxProto returns null for media (foreground upload only) and the verbatim proto for
   // text/reply and control (reaction/edit/delete/read). Control is mirrored now that C1/C2 make
   // background mls.bin writes safe - notably `delete`, so a retraction is not stuck behind an

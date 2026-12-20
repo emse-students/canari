@@ -223,7 +223,10 @@ describe('a creation that awaits', () => {
   // An MLS copy holding no group: the history a selection asks for stops at "not held here".
   const ctx = {
     storage: null,
-    ensureMls: () => ({ getLocalGroups: () => [] }),
+    ensureMls: () => ({
+      getLocalGroups: () => [CREATED],
+      getGroupMemberIdentities: async () => ['me:dev-1'],
+    }),
     userId: 'me',
     deviceKeyB64: 'k',
     log: vi.fn(),
@@ -367,13 +370,13 @@ describe('a creation that awaits', () => {
     expect(page.convs.selectedContact).toBe(CREATED);
   });
 
-  it('"Mes notes" already held opens once - one selection line, never a second from the page', () => {
+  it('"Mes notes" already held opens once - one selection line, never a second from the page', async () => {
     const convs = useConversations();
     convs.conversations.set(CREATED, {
       ...(row(CREATED) as object),
       conversationType: 'self',
     } as never);
-    void convs.openSelfConversation(ctx);
+    await convs.openSelfConversation(ctx);
     expect(convs.selectedContact).toBe(CREATED);
     expect(
       selectLines(log).filter((l: string) => l.startsWith(`[SELECT] ${CREATED.slice(0, 8)}`))

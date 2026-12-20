@@ -58,9 +58,25 @@ const DAY_MS = 86_400_000;
 /** The zone floating times and unknown zone names are read in: the schools' own. */
 const DEFAULT_ZONE = 'Europe/Paris';
 
+/**
+ * The version of the `occ` derivation below. A change to how an occurrence is keyed changes every
+ * session's identity at once; the personal layer reads this number and, when it differs from the one it
+ * last saw, deletes nothing for the next two successful reads (`personalLayerSync.ts`).
+ */
+export const OCC_VERSION = 1;
+
 /** One occurrence the window holds. Times are ISO instants, or `YYYY-MM-DD` for an all-day event. */
 export interface TimetableEvent {
   uid: string;
+  /**
+   * Which occurrence of `uid` this is, for the member's personal layer: `''` for an event that does not
+   * repeat (so a school moving it keeps the member's note), the occurrence's ORIGINAL instant for a
+   * series (`t<ms>`, or `d<date>` all-day), and the RECURRENCE-ID's for a moved occurrence. The identity
+   * `<link>|<uid>|<occ>` survives an ICS refresh (`personalLayer.ts`). `null` when the file gave no UID:
+   * a parser-made id is no identity, so such a lesson cannot carry a personal change. The derivation is
+   * versioned by {@link OCC_VERSION}.
+   */
+  occ: string | null;
   title: string;
   start: string;
   /** Exclusive for an all-day event (the ICS convention), an instant otherwise. */
@@ -782,9 +798,8 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
     return;
   }
   const zone = zoneOf(start, ctx.zoneFallback);
-  const uid =
-    first(props, 'UID')?.value.trim() ||
-    `${start.y}${start.mo}${start.d}-${ctx.result.events.length}`;
+  const givenUid = first(props, 'UID')?.value.trim() || '';
+  const uid = givenUid || `${start.y}${start.mo}${start.d}-${ctx.result.events.length}`;
   const isOverride = first(props, 'RECURRENCE-ID') !== undefined;
 
   // Length of one occurrence.
@@ -826,6 +841,18 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
     allDay: start.dateOnly,
   };
 
+  const ridProp = first(props, 'RECURRENCE-ID');
+  const ridLocal = ridProp ? parseLocal(ridProp.value, ridProp.params) : null;
+  /**
+   * The occurrence key the personal layer identifies a session by: the RECURRENCE-ID's for a moved
+   * occurrence, this occurrence's own original instant inside a series, `''` for a single event.
+   */
+  const occOf = (own: string): string | null => {
+    if (givenUid === '') return null;
+    if (isOverride) return ridLocal ? occurrenceKey(ctx, ridLocal, ctx.zoneFallback) : own;
+    return first(props, 'RRULE') || props.some((p) => p.name === 'RDATE') ? own : '';
+  };
+
   /**
    * Adds one occurrence when it meets the window; false once the occurrence cap is reached. `at` is
    * the time of day (and zone) of an RDATE of its own; the rule's occurrences take the start's.
@@ -840,7 +867,12 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
       const startMs = day * DAY_MS;
       const endMs = startMs + lengthDays * DAY_MS;
       if (endMs <= ctx.fromMs || startMs >= ctx.toMs) return true;
-      ctx.result.events.push({ ...base, start: isoDate(startMs), end: isoDate(endMs) });
+      ctx.result.events.push({
+        ...base,
+        occ: occOf(`d${f.y}-${f.mo}-${f.d}`),
+        start: isoDate(startMs),
+        end: isoDate(endMs),
+      });
       return true;
     }
     const timed = at !== undefined && !at.dateOnly ? at : start;
@@ -854,6 +886,7 @@ function expandEvent(raw: RawEvent, ctx: Ctx): void {
     if (startMs >= ctx.toMs) return true;
     ctx.result.events.push({
       ...base,
+      occ: occOf(`t${startMs}`),
       start: new Date(startMs).toISOString(),
       end: new Date(endMs).toISOString(),
     });

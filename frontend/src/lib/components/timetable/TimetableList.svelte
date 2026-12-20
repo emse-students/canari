@@ -3,9 +3,11 @@
    * THE LIST: lessons grouped by day, from `from` for `days` days (a week on a phone's strip, the
    * month or the window elsewhere). Days with nothing are left out; the whole being empty says so.
    */
+  import { StickyNote } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import Button from '$lib/components/ui/Button.svelte';
   import { subjectColor } from '$lib/timetable/subjectColor';
+  import { colourOverrides, noteOfEvent } from '$lib/timetable/personalLayerStore.svelte';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import {
     addDays,
@@ -58,7 +60,7 @@
               <Button
                 variant="bare"
                 class="tt-block flex w-full items-start gap-3 px-3 py-2.5 text-left"
-                style="--ev:{e.color};--subject:{subjectColor(e.title)}"
+                style="--ev:{e.color};--subject:{subjectColor(e.title, colourOverrides())}"
                 data-timetable-lesson
                 onclick={(ev: MouseEvent) => onOpen(e, ev.currentTarget as HTMLElement)}
               >
@@ -68,7 +70,17 @@
                     : `${formatTime(e.start)} - ${formatTime(e.end)}`}
                 </span>
                 <span class="min-w-0">
-                  <span class="text-text-main block truncate text-sm font-bold">{e.title}</span>
+                  <span class="text-text-main flex items-center gap-1 text-sm font-bold">
+                    <span class="truncate">{e.title}</span>
+                    {#if noteOfEvent(e)}
+                      <StickyNote
+                        size={13}
+                        class="text-text-muted shrink-0"
+                        aria-label={m.timetable_layer_note_marker()}
+                        data-note-marker
+                      />
+                    {/if}
+                  </span>
                   {#if e.room}<span class="text-text-muted block truncate text-xs">{e.room}</span
                     >{/if}
                 </span>

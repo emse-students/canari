@@ -128,3 +128,17 @@ export function deviceIdOfLeaf(identity: string): string {
   const colon = identity.indexOf(':');
   return colon === -1 ? '' : identity.slice(colon + 1);
 }
+
+/**
+ * Whether EVERY leaf of `leafIdentities` (a tree, `getGroupMemberIdentities`) belongs to `userId`, and
+ * the tree is not empty: the one fact that makes a group "the account's own". A conversation with
+ * oneself is decided from the MLS group's own members, never from a label the server attached.
+ */
+export function treeIsOnlyUser(leafIdentities: readonly string[], userId: string): boolean {
+  const wanted = canonicalUserId(userId);
+  return (
+    wanted !== '' &&
+    leafIdentities.length > 0 &&
+    leafIdentities.every((leaf) => canonicalUserOf(leaf) === wanted)
+  );
+}

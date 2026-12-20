@@ -33,6 +33,7 @@ function lesson(day: Date, h1: number, h2: number, title = 'Cours'): CalEvent {
     linkName: 'A',
     color: '#2f6fed',
     uid: title,
+    occ: '',
     title,
     allDay: false,
     start: new Date(day.getFullYear(), day.getMonth(), day.getDate(), h1),
@@ -129,6 +130,7 @@ describe('toCalEvents - "Mes liens"', () => {
       events: [
         {
           uid: '1',
+          occ: '',
           title: 'Algebre',
           start: '2026-11-09T08:00:00.000Z',
           end: '2026-11-09T09:00:00.000Z',
@@ -139,6 +141,7 @@ describe('toCalEvents - "Mes liens"', () => {
         },
         {
           uid: '2',
+          occ: '',
           title: 'Ferie',
           start: '2026-11-11',
           end: '2026-11-12',
@@ -156,6 +159,7 @@ describe('toCalEvents - "Mes liens"', () => {
       events: [
         {
           uid: '3',
+          occ: '',
           title: 'Sport',
           start: '2026-11-09T10:00:00.000Z',
           end: '2026-11-09T11:00:00.000Z',

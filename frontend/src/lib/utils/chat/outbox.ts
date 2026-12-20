@@ -726,12 +726,21 @@ export interface OutboxDeps {
  * An entry of which only the NEWEST per conversation needs to be sent - a read watermark, merged as
  * `max` on every receiver. See history-reconciliation, "The sender says only what is new".
  */
-export interface LatestWins {
-  /** What this entry carries; larger is newer. */
-  value: number;
-  /** What a queued entry carries when it is of the same kind, else null (it is left alone). */
-  valueOf: (queued: OutboxEntry) => number | null;
-}
+export type LatestWins =
+  | {
+      /** What this entry carries; larger is newer. */
+      value: number;
+      /** What a queued entry carries when it is of the same kind, else null (it is left alone). */
+      valueOf: (queued: OutboxEntry) => number | null;
+    }
+  | {
+      /**
+       * The entry being queued is ALWAYS the newest (its caller serialises the encode and the enqueue), so it
+       * is never covered by a queued one and supersedes every queued entry `matches` accepts.
+       */
+      always: true;
+      matches: (queued: OutboxEntry) => boolean;
+    };
 
 /** Options of {@link OutboxController.enqueue}. */
 export interface EnqueueOptions {
@@ -5889,6 +5898,10 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     for (const queued of snapshot) {
       if (queued.conversationId !== entry.conversationId || queued.id === entry.id) continue;
       if (cancelled.has(queued.id)) continue;
+      if ('always' in latestWins) {
+        if (latestWins.matches(queued)) siblings.push(queued);
+        continue;
+      }
       const value = latestWins.valueOf(queued);
       if (value === null) continue;
       if (value >= latestWins.value) return 'covered';
@@ -5937,7 +5950,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
           const found = supersededBy(entry, opts.latestWins, snapshot);
           if (found === 'covered') {
             log(
-              `[OUTBOX] ${entry.id.slice(0, 8)}… (${entry.kind}) not queued: an unsent entry for ${entry.conversationId.slice(0, 8)}… already carries ${opts.latestWins.value} or more`
+              `[OUTBOX] ${entry.id.slice(0, 8)}… (${entry.kind}) not queued: an unsent entry for ${entry.conversationId.slice(0, 8)}… already carries as much`
             );
             return;
           }

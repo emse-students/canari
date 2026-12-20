@@ -17,7 +17,7 @@ import type { OutgoingMessage } from '$lib/mail/mailTypes';
 /** What the pill needs from the screen and the outbox. */
 export interface UndoSendDeps {
   /** Takes a send back out of the outbox ({@link MailOutbox.cancelSend}); `null` when too late. */
-  cancelSend(slot: string): Promise<OutgoingMessage | null>;
+  cancelSend(slot: string): Promise<OutgoingMessage | null | 'unreadable'>;
   /** Reopens the composer with a taken-back message (the live screen only). */
   restore(message: OutgoingMessage): void;
 }
@@ -43,6 +43,10 @@ export function createUndoSendPill(deps: UndoSendDeps): UndoSendPill {
       return;
     }
     const message = await deps.cancelSend(slot);
+    if (message === 'unreadable') {
+      showToast(m.mail_undo_send_unreadable());
+      return;
+    }
     if (!message) {
       showToast(m.mail_undo_send_too_late());
       return;

@@ -36,6 +36,7 @@ import { isBlockedWith } from '$lib/users/blocks';
 import { dropGroupState } from './dropGroupState';
 import { logBestEffortGroupDeleteFailure } from './pendingGroupExits';
 import { holdsGroupState } from './groupUsability';
+import { selfTreeState, type SelfTreeState } from './selfThreadTree';
 import { markGroupInCreation } from './groupsInCreation';
 import { noteGroupsAudited } from './historyReconcile';
 import {
@@ -358,6 +359,8 @@ export async function createSelfConversation(
 ): Promise<ConversationOutcome> {
   const held = findSelfConversation(deps.conversations);
   if (held) {
+    const state = await selfTreeState(deps.mlsService, held[0], deps.userId);
+    if (state !== 'mine') return selfRefusal(state, held[0], deps);
     deps.log(`[SELF] self conversation ${held[0].slice(0, 8)}... already held - opened`);
     deps.selectConversation(held[0]);
     return { ok: true, key: held[0] };
@@ -366,12 +369,22 @@ export async function createSelfConversation(
   let replaceUnheld = false;
   for (;;) {
     try {
-      return await createOwnedGroup({ kind: 'self', replaceUnheld }, deps);
+      const created = await createOwnedGroup({ kind: 'self', replaceUnheld }, deps);
+      // A group this device just made is the account's alone by construction, but the check is cheap
+      // and is the one rule: every key returned for "Mes notes" was confirmed from its tree.
+      if (created.ok && created.key) {
+        const state = await selfTreeState(deps.mlsService, created.key, deps.userId);
+        if (state !== 'mine') return selfRefusal(state, created.key, deps);
+      }
+      return created;
     } catch (e) {
       // `createOwnedGroup` answers every other failure as a refusal; this one it hands back.
       if (!(e instanceof SelfConversationExistsError)) throw e;
       const short = e.groupId.slice(0, 8);
       if (holdsGroupState(deps.mlsService, e.groupId)) {
+        // The server's 409 names a group; only its MLS tree says it is the account's own.
+        const state = await selfTreeState(deps.mlsService, e.groupId, deps.userId);
+        if (state !== 'mine') return selfRefusal(state, e.groupId, deps);
         deps.log(`[SELF] the live self conversation ${short}... is held here - its row put right`);
         return openHeldSelfConversation(e.groupId, deps);
       }
@@ -387,6 +400,22 @@ export async function createSelfConversation(
       replaceUnheld = true;
     }
   }
+}
+
+/** The refusal for a group typed self that its MLS tree does not confirm: arriving, or a failure (logged by the check). */
+function selfRefusal(
+  state: SelfTreeState,
+  groupId: string,
+  deps: GroupCreationDeps
+): ConversationOutcome {
+  if (state === 'not_held') {
+    deps.log(`[SELF] ${groupId.slice(0, 8)}... not installed here yet - its Welcome brings it`);
+    return { ok: false, reason: 'self-conversation-arriving' };
+  }
+  deps.log(
+    `[SELF] ${groupId.slice(0, 8)}... is not confirmed as this account's own (${state}) - not used`
+  );
+  return { ok: false, reason: 'creation-failed' };
 }
 
 /**

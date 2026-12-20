@@ -326,7 +326,11 @@ type Outcome = { kind: 'done' } | { kind: 'refused'; failure: MailError } | { ki
 type Put = 'written' | 'erased' | 'failed';
 
 /** What a slot holds: an entry, nothing, or an entry that will not open (parked). */
-type Read = OutboxEntry | 'absent' | 'unopenable';
+/**
+ * What a slot holds. `unreadable` is its own state: the entry could not be EXAMINED now (no device key
+ * held), which says nothing about whether it is there - never "gone", so never "sent".
+ */
+type Read = OutboxEntry | 'absent' | 'unopenable' | 'unreadable';
 
 /** The Web Locks API, or `null` where the engine has none (one realm then - `deviceKeyGate.ts`). */
 function webLocks(): LockManager | null {
@@ -516,6 +520,11 @@ export class MailOutbox {
    */
   private async settledElsewhere(slot: string): Promise<SendOutcome> {
     const found = await this.read(slot);
+    if (found === 'unreadable') {
+      // The entry could not be examined: it is NOT known to be gone, so the composer is not told "sent".
+      Log.w('MAIL-OUTBOX', 'the send could not be examined (no device key) - it stays owed');
+      return { kind: 'queued', cause: this.lastWait ?? 'transport' };
+    }
     if (found === 'absent') {
       Log.i('MAIL-OUTBOX', 'the send was answered by another document - sent');
       return { kind: 'sent' };
@@ -534,7 +543,8 @@ export class MailOutbox {
    * "Annuler" on a send still inside its undo window: turns it into a DEVICE DRAFT and removes it
    * from the outbox, returning its message for the composer (content and attachments), or `null`
    * when it is TOO LATE (the window is over, an attempt was made, or another document already sent
-   * or held it) or the draft could not be written (the send then stays queued). A take-back never
+   * or held it) or the draft could not be written (the send then stays queued). `'unreadable'` is its own
+   * answer: the entry could not be examined now, so it is neither too late nor taken back. A take-back never
    * deletes the mail: the draft exists before the entry goes, so a screen that is gone, a throw or
    * a kill after this leaves it waiting as a draft of its composer's slot.
    *
@@ -542,10 +552,19 @@ export class MailOutbox {
    * is either still there with no attempt (taken back, so it never leaves) or it is not (it left, or
    * is leaving), so a send is never both cancelled and sent, never neither.
    */
-  async cancelSend(slot: string): Promise<OutgoingMessage | null> {
+  async cancelSend(slot: string): Promise<OutgoingMessage | null | 'unreadable'> {
     Log.d('MAIL-OUTBOX', 'cancelSend: asked to take a send back');
     return this.underLockValue(async () => {
       const entry = await this.read(slot);
+      if (entry === 'unreadable') {
+        // Not "too late": the entry could not be examined now (no device key, the cipher down), so nothing
+        // is known of it. The send stays queued and the member is told it could not be checked.
+        Log.w(
+          'MAIL-OUTBOX',
+          'cancelSend: the entry could not be examined now - the send stays queued'
+        );
+        return 'unreadable' as const;
+      }
       if (entry === 'absent' || entry === 'unopenable' || entry.kind !== 'send') {
         Log.i('MAIL-OUTBOX', 'cancelSend: too late - the entry is gone');
         return null;
@@ -677,7 +696,13 @@ export class MailOutbox {
     let cancelled = false;
     await this.underLock(async () => {
       const entry = await this.read(slot);
-      if (entry === 'absent' || entry === 'unopenable' || entry.kind !== 'act' || entry.held) {
+      if (
+        entry === 'absent' ||
+        entry === 'unopenable' ||
+        entry === 'unreadable' ||
+        entry.kind !== 'act' ||
+        entry.held
+      ) {
         Log.d(
           'MAIL-OUTBOX',
           'the action is no longer owed (replayed, held or gone): not cancelled'
@@ -703,7 +728,10 @@ export class MailOutbox {
   /** The message of a held send, for the composer ("Reprendre"); `null` when it is gone. */
   async message(slot: string): Promise<OutgoingMessage | null> {
     const entry = await this.read(slot);
-    return entry !== 'absent' && entry !== 'unopenable' && entry.kind === 'send'
+    return entry !== 'absent' &&
+      entry !== 'unopenable' &&
+      entry !== 'unreadable' &&
+      entry.kind === 'send'
       ? entry.message
       : null;
   }
@@ -714,7 +742,7 @@ export class MailOutbox {
    */
   async resend(slot: string): Promise<void> {
     const entry = await this.read(slot);
-    if (entry === 'absent' || entry === 'unopenable') return;
+    if (entry === 'absent' || entry === 'unopenable' || entry === 'unreadable') return;
     Log.i('MAIL-OUTBOX', `a held ${entry.kind} is owed again by the reader`);
     this.heldInMemory.delete(slot);
     const put = await this.put(slot, { ...entry, held: null }, true);
@@ -786,7 +814,7 @@ export class MailOutbox {
     for (const slot of this.slots()) {
       const raw = this.storage.getItem(ACCOUNT_KEY.mailOutbox(this.deps.userId, slot));
       const entry = await this.read(slot);
-      if (entry === 'absent') continue;
+      if (entry === 'absent' || entry === 'unreadable') continue;
       if (entry === 'unopenable') {
         if (raw !== null) unopenable.set(slot, raw);
         continue;
@@ -823,8 +851,9 @@ export class MailOutbox {
 
   private async read(slot: string): Promise<Read> {
     const key = this.deps.deviceKey();
-    if (!key) return 'absent';
+    if (!key) return 'unreadable';
     const found = await store.read(this.deps.userId, key, slot, '', this.storage);
+    if (found.state === 'unreadable') return 'unreadable';
     if (found.state !== 'kept') return found.state;
     if (!isEntry(found.value)) {
       Log.w('MAIL-OUTBOX', 'ERROR: an outbox entry is not one this build wrote - parked');
@@ -924,7 +953,7 @@ export class MailOutbox {
     const block = (entry: OutboxEntry) => touched(entry).forEach((key) => blocked.add(key));
     for (const slot of slots) {
       const entry = await this.read(slot);
-      if (entry === 'absent' || entry === 'unopenable') continue;
+      if (entry === 'absent' || entry === 'unopenable' || entry === 'unreadable') continue;
       if (entry.mailbox !== mailbox) {
         Log.d('MAIL-OUTBOX', 'drain: an item of another mailbox is left for it');
         continue;
