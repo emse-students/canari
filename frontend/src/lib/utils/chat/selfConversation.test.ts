@@ -103,7 +103,7 @@ describe('the row of "Mes notes"', () => {
 });
 
 describe('discovery of a self group the server lists', () => {
-  it('builds the self row without asking the roster for a peer', async () => {
+  it('builds the self row without asking the roster for a peer, once the tree confirms the group', async () => {
     const conversations = new Map<string, Conversation>();
     const getGroupUserMembers = vi.fn(async () => [{ userId: ME }]);
     const notifyConversationAvailable = vi.fn();
@@ -113,7 +113,8 @@ describe('discovery of a self group the server lists', () => {
         mlsService: {
           getGroupUserMembers,
           notifyConversationAvailable,
-          getLocalGroups: () => [],
+          getLocalGroups: () => [SELF_GROUP],
+          getGroupMemberIdentities: async () => [`${ME}:dev-1`],
         } as unknown as IMlsService,
         userId: ME,
         conversations,
@@ -127,9 +128,64 @@ describe('discovery of a self group the server lists', () => {
     expect(getGroupUserMembers).not.toHaveBeenCalled();
     expect(conversations.get(SELF_GROUP)).toMatchObject({
       conversationType: 'self',
-      lifecycle: 'pending',
+      lifecycle: 'active',
     });
     expect(conversations.get(SELF_GROUP)).not.toHaveProperty('directPeerId');
+  });
+
+  it('draws no "Mes notes" row for a label alone: a group not held yet, or whose tree holds anyone else', async () => {
+    for (const mls of [
+      { getLocalGroups: () => [] as string[] },
+      {
+        getLocalGroups: () => [SELF_GROUP],
+        getGroupMemberIdentities: async () => [`${ME}:dev-1`, 'someone-else:phone'],
+      },
+    ]) {
+      const conversations = new Map<string, Conversation>();
+      const outcome = await ensureConversationForServerGroup(
+        { groupId: SELF_GROUP, name: null, isGroup: false, kind: 'self' },
+        {
+          mlsService: {
+            ...mls,
+            getGroupUserMembers: vi.fn(async () => [{ userId: ME }]),
+            notifyConversationAvailable: vi.fn(),
+          } as unknown as IMlsService,
+          userId: ME,
+          conversations,
+          saveConversation: vi.fn(async () => {}),
+          owedExits: new Set<string>(),
+          log: vi.fn(),
+        }
+      );
+      expect(outcome).toBe('peer-unresolved');
+      expect(conversations.size).toBe(0);
+    }
+  });
+
+  it("does not re-type a row held as a group from the server label when its tree is not the account's alone", async () => {
+    const asGroup = buildConversationRow({
+      id: SELF_GROUP,
+      lifecycle: 'active',
+      identity: { conversationType: 'group', contactName: ME, displayName: ME },
+    });
+    const conversations = new Map<string, Conversation>([[SELF_GROUP, asGroup]]);
+    const saveConversation = vi.fn(async () => {});
+    await ensureConversationForServerGroup(
+      { groupId: SELF_GROUP, name: null, isGroup: false, kind: 'self' },
+      {
+        mlsService: {
+          getLocalGroups: () => [SELF_GROUP],
+          getGroupMemberIdentities: async () => [`${ME}:dev-1`, 'someone-else:phone'],
+        } as unknown as IMlsService,
+        userId: ME,
+        conversations,
+        saveConversation,
+        owedExits: new Set<string>(),
+        log: vi.fn(),
+      }
+    );
+    expect(conversations.get(SELF_GROUP)?.conversationType).toBe('group');
+    expect(saveConversation).not.toHaveBeenCalled();
   });
 
   it('a row this device holds under another type is re-typed as "Mes notes", its messages kept', async () => {
@@ -146,7 +202,10 @@ describe('discovery of a self group the server lists', () => {
     const outcome = await ensureConversationForServerGroup(
       { groupId: SELF_GROUP, name: null, isGroup: false, kind: 'self' },
       {
-        mlsService: { getLocalGroups: () => [SELF_GROUP] } as unknown as IMlsService,
+        mlsService: {
+          getLocalGroups: () => [SELF_GROUP],
+          getGroupMemberIdentities: async () => [`${ME}:dev-1`],
+        } as unknown as IMlsService,
         userId: ME,
         conversations,
         saveConversation,
@@ -194,6 +253,11 @@ describe('opening "Mes notes"', () => {
       fetchUserDevices: vi.fn(async () => []),
       getDeviceId: vi.fn(() => 'dev-1'),
       getLocalGroups: vi.fn(() => Array.from(local)),
+      // The group's own MLS members: this account's devices alone, unless a test says otherwise.
+      getGroupMemberIdentities: vi.fn(async (): Promise<string[]> => [
+        `${ME}:dev-1`,
+        `${ME}:dev-2`,
+      ]),
       deleteGroupOnServer: vi.fn(async () => {}),
     };
     const selectConversation = vi.fn();
@@ -227,8 +291,26 @@ describe('opening "Mes notes"', () => {
     expect(d.selectConversation).toHaveBeenCalledWith(SELF_GROUP);
   });
 
+  it('refuses the one it holds when its tree holds anyone else, and selects nothing', async () => {
+    const d = deps(new SvelteMap([[SELF_GROUP, selfRow()]]));
+    d.mlsService.createGroup(SELF_GROUP);
+    d.mlsService.getGroupMemberIdentities.mockResolvedValue([`${ME}:dev-1`, 'other:phone']);
+    expect(await createSelfConversation(d.args)).toEqual({ ok: false, reason: 'creation-failed' });
+    expect(d.selectConversation).not.toHaveBeenCalled();
+  });
+
+  it('a held row not installed here yet is arriving, not a failure', async () => {
+    const d = deps(new SvelteMap([[SELF_GROUP, selfRow()]]));
+    expect(await createSelfConversation(d.args)).toEqual({
+      ok: false,
+      reason: 'self-conversation-arriving',
+    });
+    expect(d.selectConversation).not.toHaveBeenCalled();
+  });
+
   it('opens the one it holds and creates nothing', async () => {
     const d = deps(new SvelteMap([[SELF_GROUP, selfRow()]]));
+    d.mlsService.createGroup(SELF_GROUP);
     expect(await createSelfConversation(d.args)).toEqual({ ok: true, key: SELF_GROUP });
     expect(d.mlsService.createRemoteGroup).not.toHaveBeenCalled();
     expect(d.selectConversation).toHaveBeenCalledWith(SELF_GROUP);
@@ -263,6 +345,18 @@ describe('opening "Mes notes"', () => {
     expect(d.mlsService.createGroup).not.toHaveBeenCalled();
     expect(d.conversations.get(SELF_GROUP)?.conversationType).toBe('self');
     expect(d.selectConversation).toHaveBeenCalledWith(SELF_GROUP);
+  });
+
+  it('the live one the server names is held here but its tree holds anyone else: its row is NOT re-tagged', async () => {
+    const d = deps();
+    d.mlsService.createGroup(SELF_GROUP);
+    d.mlsService.getGroupMemberIdentities.mockResolvedValue([`${ME}:dev-1`, 'other:phone']);
+    d.mlsService.createRemoteGroup.mockRejectedValueOnce(
+      new SelfConversationExistsError(SELF_GROUP, 0)
+    );
+    expect(await createSelfConversation(d.args)).toEqual({ ok: false, reason: 'creation-failed' });
+    expect(d.conversations.has(SELF_GROUP)).toBe(false);
+    expect(d.selectConversation).not.toHaveBeenCalled();
   });
 
   it('nobody holds the live one: the server is asked ONCE to replace it, and the new one opens', async () => {

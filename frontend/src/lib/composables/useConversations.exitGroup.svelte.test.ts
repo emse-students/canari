@@ -100,7 +100,7 @@ function makeCtx(storage: ReturnType<typeof makeExitStorage> | null = null) {
   const log = vi.fn();
   const mls = {
     dismissGroup: vi.fn().mockResolvedValue(undefined),
-    getLocalGroups: () => [GROUP_ID],
+    getLocalGroups: () => [GROUP_ID, 'self'],
     getDeviceId: () => 'dev-1',
     // "Mes notes" is believed only when the group's own tree is this account's alone.
     getGroupMemberIdentities: vi.fn(async () => ['u1:dev-1', 'u1:dev-2']),

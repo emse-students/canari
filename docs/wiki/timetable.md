@@ -56,16 +56,19 @@ merge rule, identity, purge and limits: [calendrier-personal-layer-in-mes-notes]
 
 - **Code**: `timetable/personalLayer.ts` (pure model: merge, bounds, snapshot, identity, orphans, `applyLayer`),
   `personalLayerSync.ts` (sealed copy under a Web Lock, carrier, send, receive, answer by the sender's claims, the purge job:
-  two successive reads, an `occ` version grace), `personalLayerLost.ts` (the content-free dropped-snapshot flag),
+  two reads on different days, entries stamped with their derivation version `o`), `personalLayerLost.ts` (the content-free dropped-snapshot flag),
   `utils/chat/selfThreadTree.ts` ("Mes notes" confirmed from the MLS tree), `personalLayerFrame.ts` (the event name),
   `personalLayerStore.svelte.ts` (the screens' reactive layer and gestures), the receiving branch `applyCalendarPersonal` in
   `mls-client/messagePipeline/systemMessageHandler.ts`, the carrier registered by `ChatBackgroundService.svelte`, the
   parser's `occ` (a session's occurrence key).
 - **Tests**: `personalLayer.test.ts` (merge permutations, bounds, snapshot, identity, hide filter, purge),
   `personalLayerSync.test.ts` (devices exchanging snapshots: no self thread, new device, concurrent edits, refusals, a
-  send-back storm that must end, an unreadable and an unopenable copy, the lost flag, the `occ` version grace),
+  send-back storm that must end, an unreadable and an unopenable copy, the lost flag, the distinct-day purge, the `o` gate, parked copies, age-out),
   `personalLayerStore.svelte.test.ts`, `systemMessageHandler.calendarPersonal.test.ts`, `icsParser.test.ts` (`occ`).
-- **Not built yet**: the UI (hide, note, own slot, "Cours masques", colour picker), waiting on the pinned-card change.
+- **Screens**: the page filters through `applyLayer(...).shown` (list, week, day, month); the lesson card and the phone sheet
+  show the note and the actions (hide, note field, delete an own slot); "Ajouter un creneau" sits in the page header
+  (`TimetableSlotForm`); the Calendrier settings hold "Cours masques" (list with titles from the layer) and a per-subject
+  colour picker (`SettingsTimetablePersonal`, token `subject-N` or `auto`) feeding `subjectColor`'s overrides.
 
 ## Security (P1, SSRF, and a stranger's file)
 

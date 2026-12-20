@@ -7,6 +7,7 @@
  */
 import { intlLocale } from '$lib/utils/intlLocale';
 import type { LinkRead, TimetableEvent, TimetableLinkView } from './api';
+import { PAST_KEEP_DAYS } from './personalLayer';
 
 const DAY_MS = 86_400_000;
 
@@ -229,12 +230,13 @@ export function minutesOfDay(now: Date): number {
 }
 
 /**
- * The window one read asks for around `anchor`: 62 days back, 183 ahead (245, under the server's
+ * The window one read asks for around `anchor`: {@link PAST_KEEP_DAYS} (62) days back - the same edge
+ * the personal layer ages its entries at - and 183 ahead (245, under the server's
  * 400). Navigating outside it asks for a new one centred there.
  */
 export function readWindow(anchor: Date): { from: Date; to: Date } {
   const day = startOfDay(anchor);
-  return { from: addDays(day, -62), to: addDays(day, 183) };
+  return { from: addDays(day, -PAST_KEEP_DAYS), to: addDays(day, 183) };
 }
 
 /** Whether `[from, to)` lies inside a read's window. */

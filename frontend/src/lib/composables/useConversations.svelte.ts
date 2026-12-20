@@ -145,7 +145,7 @@ import { MemberRemovalNotCommittedError } from '$lib/utils/chat/memberRemovalErr
 import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
 import { messageTime } from '$lib/utils/chat/messageTime';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
-import { selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
+import { selfTreeState } from '$lib/utils/chat/selfThreadTree';
 import {
   grantStanding,
   grantedNewcomersIn,
@@ -2984,9 +2984,9 @@ export function useConversations() {
     const held = findSelfConversation(conversations);
     if (held) {
       // A row typed self is believed only when the group's own tree is this account's alone.
-      if (!(await selfTreeIsMine(ctx.ensureMls(), held[0], ctx.userId))) {
-        return { ok: false, reason: 'creation-failed' };
-      }
+      const state = await selfTreeState(ctx.ensureMls(), held[0], ctx.userId);
+      if (state === 'not_held') return { ok: false, reason: 'self-conversation-arriving' };
+      if (state !== 'mine') return { ok: false, reason: 'creation-failed' };
       if (!silent) {
         selectConversationWithCtx(held[0], ctx, 'tap');
         loadHistoryOf(held[0], ctx);

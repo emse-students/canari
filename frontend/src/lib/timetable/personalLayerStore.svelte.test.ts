@@ -18,7 +18,11 @@ vi.mock('./api', () => api);
 import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import type { LinkRead, TimetableRead } from './api';
 import { entryKey, sessionIdOf, valueOf } from './personalLayer';
-import { resetPersonalLayerSyncForTests, setPersonalCarrier } from './personalLayerSync';
+import {
+  resetPersonalLayerSyncForTests,
+  setPersonalCarrier,
+  setPersonalClockForTests,
+} from './personalLayerSync';
 import {
   addOwnSlot,
   attachPersonalLayer,
@@ -48,6 +52,9 @@ import type { CalEvent } from './timetableLogic';
 
 const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(5)));
 const sent: string[] = [];
+/** The device clock the layer reads (a day matters to the purge): a test moves it, never the real one. */
+let clockMs = Date.parse('2026-12-19T10:00:00.000Z');
+const nextDay = () => (clockMs += 86_400_000);
 
 const lesson = (occ: string): CalEvent => ({
   key: occ,
@@ -73,6 +80,8 @@ beforeEach(async () => {
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   resetPersonalLayerSyncForTests();
+  clockMs = Date.parse('2026-12-19T10:00:00.000Z');
+  setPersonalClockForTests(() => clockMs);
   resetPersonalLayerStoreForTests();
   resetTimetableForTests();
   setCurrentUserId('u1');
@@ -127,6 +136,7 @@ describe('the gestures', () => {
     expect(colourOverrides()).toEqual({ maths: 4 });
     await setSubjectColour('maths', null);
     expect(subjectColourOf('maths')).toBeNull();
+    expect(colourOverrides()).toEqual({});
   });
 
   it('lists the hidden sessions with the title they carried, newest first, and not the ones shown again', async () => {
@@ -217,9 +227,15 @@ describe('the silent purge, through a read', () => {
   it('erases the note of a session two successive successful reads no longer have, not one', async () => {
     await noteOnVanishedSession();
     api.fetchTimetableEvents.mockResolvedValue(read());
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     // One read only records the absence (durable): a school feed that blinked loses nothing.
     expect(noteOf(gone)).toBe('old');
+    // A second opening the same day is the same sighting (a half-published file read twice).
+    await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    expect(noteOf(gone)).toBe('old');
+    // A read on a LATER day is a distinct fetch: the second sighting.
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     expect(noteOf(gone)).toBeNull();
     expect(valueOf(personalLayer(), entryKey('n', gone))).toBeNull();
@@ -228,13 +244,16 @@ describe('the silent purge, through a read', () => {
   it('forgets an absence the next read does not repeat', async () => {
     await noteOnVanishedSession();
     api.fetchTimetableEvents.mockResolvedValue(read());
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     // The session is back in the second read: the first sighting is wiped, and a third read alone keeps it.
     api.fetchTimetableEvents.mockResolvedValue(
       read({ events: [PRESENT, { ...PRESENT, uid: 'gone', occ: '' }] })
     );
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     api.fetchTimetableEvents.mockResolvedValue(read());
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     expect(noteOf(gone)).toBe('old');
   });
@@ -243,7 +262,9 @@ describe('the silent purge, through a read', () => {
     await noteOnVanishedSession();
     for (const over of [{ skipped: 1 }, { unsupported: 1 }, { events: [] }]) {
       api.fetchTimetableEvents.mockResolvedValue(read(over));
+      nextDay();
       await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+      nextDay();
       await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     }
     expect(noteOf(gone)).toBe('old');
@@ -252,11 +273,15 @@ describe('the silent purge, through a read', () => {
   it('keeps it after a failed read, a link that could not be read, or a truncated one', async () => {
     await noteOnVanishedSession();
     api.fetchTimetableEvents.mockRejectedValue(new Error('offline'));
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     api.fetchTimetableEvents.mockResolvedValue(read({ status: 'unreachable' }));
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     api.fetchTimetableEvents.mockResolvedValue(read({ truncated: true }));
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     expect(noteOf(gone)).toBe('old');
   });
@@ -267,7 +292,9 @@ describe('the silent purge, through a read', () => {
     setCurrentUserId('u1');
     api.fetchTimetableEvents.mockResolvedValue(read());
     // Twice: a guard-less purge would delete on the second read, so only the guard keeps it.
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     expect(noteOf(gone)).toBe('old');
   });
@@ -275,6 +302,7 @@ describe('the silent purge, through a read', () => {
   it("purges from the layer as it is NOW, not from the screen copy: a peer's newer note survives", async () => {
     await noteOnVanishedSession();
     api.fetchTimetableEvents.mockResolvedValue(read());
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     // A peer edits the same note (counter above ours) while this screen still holds the old one.
     const { receivePersonalSnapshot } = await import('./personalLayerSync');
@@ -286,10 +314,11 @@ describe('the silent purge, through a read', () => {
           k: entryKey('n', gone),
           r: 9,
           d: 'devZ',
-          v: { at: '2026-11-09T08:00:00.000Z', t: 'peer' },
+          v: { at: '2026-11-09T08:00:00.000Z', t: 'peer', o: 1 },
         },
       ],
     });
+    nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     // The purge was stamped from the merged layer (r = 10, above the peer's 9): a stale-screen stamp
     // (r = 3) would LOSE to the peer's entry and the two devices would differ for ever.

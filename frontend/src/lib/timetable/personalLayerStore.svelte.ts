@@ -9,6 +9,7 @@
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { Log } from '$lib/utils/Log';
 import type { TimetableRead } from './api';
+import { OCC_VERSION } from './icsParser';
 import { SUBJECT_PALETTE_SIZE } from './subjectColor';
 import {
   MAX_NOTE,
@@ -80,7 +81,8 @@ export function isHidden(sessionId: string): boolean {
 
 /** The colour token the member chose for a subject, or `null` (the automatic one applies). */
 export function subjectColourOf(subjectKey: string): string | null {
-  return valueOf<ColourValue>(personalLayer(), entryKey('c', subjectKey))?.c ?? null;
+  const token = valueOf<ColourValue>(personalLayer(), entryKey('c', subjectKey))?.c ?? null;
+  return token === 'auto' ? null : token;
 }
 
 /** The palette token of a slot (`subject-3` for 3): what the layer stores. */
@@ -159,7 +161,7 @@ const NOT_KEPT: LocalEdit = { ok: false, reason: 'invalid' };
 /** Hides ONE session (not its subject). */
 export async function hideSession(event: CalEvent): Promise<LocalEdit> {
   const s = sessionOf(event);
-  return s ? edit(entryKey('h', s.id), { at: s.at, t: event.title }) : NOT_KEPT;
+  return s ? edit(entryKey('h', s.id), { at: s.at, t: event.title, o: OCC_VERSION }) : NOT_KEPT;
 }
 
 /** Shows a hidden session again, from the "Cours masques" list. */
@@ -172,7 +174,10 @@ export async function setNote(event: CalEvent, text: string): Promise<LocalEdit>
   const s = sessionOf(event);
   if (!s) return NOT_KEPT;
   const t = text.trim();
-  return edit(entryKey('n', s.id), t === '' ? null : { at: s.at, t: t.slice(0, MAX_NOTE) });
+  return edit(
+    entryKey('n', s.id),
+    t === '' ? null : { at: s.at, t: t.slice(0, MAX_NOTE), o: OCC_VERSION }
+  );
 }
 
 /** Adds an own slot: private to the member, never sent to a school link. */

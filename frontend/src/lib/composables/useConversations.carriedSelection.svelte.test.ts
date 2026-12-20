@@ -224,7 +224,7 @@ describe('a creation that awaits', () => {
   const ctx = {
     storage: null,
     ensureMls: () => ({
-      getLocalGroups: () => [],
+      getLocalGroups: () => [CREATED],
       getGroupMemberIdentities: async () => ['me:dev-1'],
     }),
     userId: 'me',

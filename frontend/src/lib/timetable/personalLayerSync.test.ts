@@ -34,6 +34,7 @@ import {
   loadPersisted,
   onPersonalLayerChanged,
   purgeOrphanedEntries,
+  setPersonalClockForTests,
   receivePersonalSnapshot,
   resetPersonalLayerSyncForTests,
   setPersonalCarrier,
@@ -383,7 +384,7 @@ describe('a copy that cannot be read or opened now', () => {
       expect((await editPersonalLayer(NOTE, { at: AT, t: 'new on A' })).ok).toBe(true);
     });
     expect(a.storage[key]).not.toBe(sealedBefore);
-    const parked = Object.entries(a.storage).find(([k]) => k.endsWith(':parked'));
+    const parked = Object.entries(a.storage).find(([k]) => k.endsWith(':parked-1'));
     expect(parked?.[1]).toBe(sealedBefore);
   });
 
@@ -440,7 +441,7 @@ describe('the carrier arriving after the screen (cold start)', () => {
   });
 });
 
-describe('the identity derivation changing', () => {
+describe('the purge of an entry the school removed', () => {
   const read = (events: unknown[]) =>
     ({
       from: '2026-10-01T00:00:00.000Z',
@@ -458,39 +459,86 @@ describe('the identity derivation changing', () => {
     description: null,
     teacher: null,
   });
+  const known = new Set(['l1']);
+  const gone = read([E('other')]);
+  let day = Date.parse('2026-12-01T10:00:00Z');
+  beforeEach(() => {
+    day = Date.parse('2026-12-01T10:00:00Z');
+    setPersonalClockForTests(() => day);
+  });
+  afterEach(() => setPersonalClockForTests());
 
-  it('purges nothing for the reads that follow a change of the derivation version', async () => {
+  it('needs two reads made on different days', async () => {
     const a = makeDevice('devA');
-    await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'n' }));
-    // Pretend the identities were read under another derivation.
-    await as(a, async () => {
-      const held = await loadPersisted('me', KEY);
-      expect(held.occV).not.toBeNull();
-    });
-    const key = Object.keys(a.storage).find((k) => k.endsWith(':layer'))!;
-    expect(key).toBeTruthy();
-    const known = new Set(['l1']);
-    const gone = read([E('other')]);
-    // Two reads record then purge in the steady state ...
+    await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'n', o: 1 }));
     expect(await as(a, () => purgeOrphanedEntries(gone, known))).toBe(0);
+    expect(await as(a, () => purgeOrphanedEntries(gone, known))).toBe(0); // same day: still one sighting
+    day += 86_400_000;
     expect(await as(a, () => purgeOrphanedEntries(gone, known))).toBe(1);
   });
 
-  it('after a derivation change, skips the grace reads and only then needs two sightings', async () => {
+  it('never purges an entry stamped under another derivation version', async () => {
     const a = makeDevice('devA');
-    await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'n' }));
-    const known = new Set(['l1']);
-    const gone = read([E('other')]);
-    occ.v = 2; // a parser change: every identity may now differ
+    await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'n', o: 0 }));
+    for (let i = 0; i < 3; i += 1) {
+      expect(await as(a, () => purgeOrphanedEntries(gone, known))).toBe(0);
+      day += 86_400_000;
+    }
+    expect(await noteText(a)).toBe('n');
+  });
+});
+
+describe('a copy that will not open is parked, never over an earlier parked copy', () => {
+  const wrongKey = btoa(String.fromCharCode(...new Uint8Array(32).fill(9)));
+  const underWrongKey = async (a: Device) =>
+    as(a, async () => {
+      setPersonalCarrier({
+        deviceId: 'devA',
+        deviceKey: () => wrongKey,
+        findSelf: async () => 'self-1',
+        ensureSelf: async () => 'self-1',
+        send: async () => true,
+      });
+      return editPersonalLayer(NOTE, { at: AT, t: 'later' });
+    });
+
+  it('uses the next free slot and leaves the earlier one as it was', async () => {
+    const a = makeDevice('devA');
+    await as(a, () => editPersonalLayer(HIDE, { at: AT }));
+    const key = Object.keys(a.storage).find((k) => k.endsWith(':layer'))!;
+    const sealed = a.storage[key];
+    a.storage[key.replace(':layer', ':parked-1')] = 'EARLIER';
+    expect((await underWrongKey(a)).ok).toBe(true);
+    expect(a.storage[key.replace(':layer', ':parked-1')]).toBe('EARLIER');
+    expect(a.storage[key.replace(':layer', ':parked-2')]).toBe(sealed);
+  });
+
+  it('writes nothing over the copy once every slot is taken (unreadable)', async () => {
+    const a = makeDevice('devA');
+    await as(a, () => editPersonalLayer(HIDE, { at: AT }));
+    const key = Object.keys(a.storage).find((k) => k.endsWith(':layer'))!;
+    const sealed = a.storage[key];
+    for (const n of [1, 2, 3]) a.storage[key.replace(':layer', ':parked-' + n)] = 'P' + n;
+    expect(await underWrongKey(a)).toEqual({ ok: false, reason: 'not_kept' });
+    expect(a.storage[key]).toBe(sealed);
+  });
+});
+
+describe('the layer is bounded by age', () => {
+  it('drops what lies past the read window, live entries as tombstones alike', async () => {
+    const a = makeDevice('devA');
+    setPersonalClockForTests(() => Date.parse('2026-12-21T10:00:00Z'));
     try {
-      const results: number[] = [];
-      for (let i = 0; i < 5; i += 1) {
-        results.push(await as(a, () => purgeOrphanedEntries(gone, known)));
-      }
-      // change noticed, 2 grace reads, 1 sighting, then the purge
-      expect(results).toEqual([0, 0, 0, 0, 1]);
+      await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'now' }));
+      expect((await layerOf(a)).size).toBe(1);
+      setPersonalClockForTests(() => Date.parse('2027-06-21T10:00:00Z'));
+      const later = entryKey('n', sessionIdOf('l1', 'u1', 't2')!);
+      await as(a, () => editPersonalLayer(later, { at: '2027-06-22T08:00:00.000Z', t: 'new' }));
+      const layer = await layerOf(a);
+      expect(layer.size).toBe(1); // the old note aged out, the new one stays
+      expect(valueOf<NoteValue>(layer, later)?.t).toBe('new');
     } finally {
-      occ.v = 1;
+      setPersonalClockForTests();
     }
   });
 });

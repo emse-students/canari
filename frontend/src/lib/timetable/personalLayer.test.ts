@@ -10,7 +10,10 @@ import {
   MAX_NOTE,
   MAX_R,
   MAX_SNAPSHOT_CHARS,
-  MAX_TOMBSTONES,
+  PAST_KEEP_DAYS,
+  ageCutoff,
+  ageOut,
+  liveCount,
   applyLayer,
   beats,
   editLayer,
@@ -148,6 +151,27 @@ describe('the merge', () => {
     expect(entriesOf(xy)).toEqual(entriesOf(yx));
   });
 
+  it('never lets a build without the optional fields erase them: a hide with its title beats the same hide without', () => {
+    const k = entryKey('h', 's');
+    const plain: LayerEntry = { k, r: 2, d: 'devA', v: { at: AT } };
+    const titled: LayerEntry = { k, r: 2, d: 'devA', v: { at: AT, t: 'Maths', o: 1 } };
+    const ab = mergeEntries(mergeEntries(emptyLayer(), [plain]).layer, [titled]).layer;
+    const ba = mergeEntries(mergeEntries(emptyLayer(), [titled]).layer, [plain]).layer;
+    expect(entriesOf(ab)).toEqual(entriesOf(ba));
+    expect((ab.get(k)!.v as { t?: string }).t).toBe('Maths');
+  });
+
+  it('answers by the same tie-break as the merge: a claim with an equal counter but a lesser value is answered', () => {
+    const k = entryKey('n', 's');
+    const mine = mergeEntries(emptyLayer(), [{ k, r: 1, d: 'd', v: { at: AT, t: 'zzz' } }]).layer;
+    const theirs = parseSnapshot({ v: 1, e: [{ k, r: 1, d: 'd', v: { at: AT, t: 'aaa' } }] });
+    const same = parseSnapshot({ v: 1, e: [{ k, r: 1, d: 'd', v: { at: AT, t: 'zzz' } }] });
+    if (theirs.ok && same.ok) {
+      expect(holdsNewerThan(mine, theirs.claims)).toBe(true);
+      expect(holdsNewerThan(mine, same.claims)).toBe(false);
+    }
+  });
+
   it('counts an entry it cannot read as newer on the sender side, so nobody answers a storm', () => {
     const k = entryKey('h', 's1');
     const mine = edit(emptyLayer(), k, { at: AT }, 'devA');
@@ -190,48 +214,100 @@ describe('bounds', () => {
     expect(editLayer(layer, entryKey('c', 's0'), null, 'd').ok).toBe(true);
   });
 
-  it('forgets the oldest tombstones past their bound', () => {
-    let layer = emptyLayer();
-    for (let i = 0; i < MAX_TOMBSTONES + 20; i += 1) {
-      layer = edit(layer, entryKey('c', `s${i}`), { c: 'a' }, 'd');
-      layer = edit(layer, entryKey('c', `s${i}`), null, 'd');
-    }
-    expect([...layer.values()].filter((e) => e.v === null).length).toBe(MAX_TOMBSTONES);
+  it('leaves a tombstone anchored to the deleted session, and never tombstones a colour', () => {
+    const id = sessionIdOf('l1', 'u1', 't1')!;
+    let layer = edit(emptyLayer(), entryKey('h', id), { at: AT }, 'd');
+    layer = edit(layer, entryKey('h', id), null, 'd');
+    expect(layer.get(entryKey('h', id))).toMatchObject({ v: null, a: AT });
+    let colours = edit(emptyLayer(), entryKey('c', 'maths'), { c: 'subject-2' }, 'd');
+    colours = edit(colours, entryKey('c', 'maths'), null, 'd');
+    expect(colours.get(entryKey('c', 'maths'))!.v).toEqual({ c: 'auto' });
   });
 
-  it('keeps the encoded snapshot inside its ceiling by forgetting the OLDEST sessions first', () => {
+  it('ages out live entries AND tombstones of past sessions by the one rule, and keeps the future', () => {
+    const past = '2026-01-10T08:00:00.000Z';
+    const future = '2026-12-21T08:00:00.000Z';
+    let layer = edit(emptyLayer(), entryKey('h', 'old'), { at: past }, 'd');
+    layer = edit(layer, entryKey('n', 'old'), { at: past, t: 'x' }, 'd');
+    layer = edit(layer, entryKey('n', 'old'), null, 'd'); // a tombstone of a past session
+    layer = edit(layer, entryKey('n', 'soon'), { at: future, t: 'exam topics' }, 'd');
+    layer = edit(layer, entryKey('c', 'maths'), { c: 'subject-2' }, 'd');
+    const now = Date.parse('2026-12-19T10:00:00.000Z');
+    const out = ageOut(layer, ageCutoff(now));
+    expect(out.dropped.map((e) => e.k).sort()).toEqual([
+      entryKey('h', 'old'),
+      entryKey('n', 'old'),
+    ]);
+    expect([...out.layer.keys()].sort()).toEqual([entryKey('c', 'maths'), entryKey('n', 'soon')]);
+    // The cut-off is the past edge of what the Calendrier reads.
+    expect(ageCutoff(now)).toBe(Date.UTC(2026, 11, 19) - PAST_KEEP_DAYS * 86_400_000);
+  });
+
+  it('drops an old entry a stale peer brings back, by the same rule, at the next pass', () => {
+    const past = '2026-01-10T08:00:00.000Z';
+    const stale: LayerEntry = { k: entryKey('h', 'old'), r: 1, d: 'peer', v: { at: past } };
+    const merged = mergeEntries(emptyLayer(), [stale]).layer;
+    expect(merged.size).toBe(1);
+    const again = ageOut(merged, ageCutoff(Date.parse('2026-12-19T10:00:00.000Z')));
+    expect(again.layer.size).toBe(0);
+    expect(again.dropped).toHaveLength(1);
+  });
+
+  it('refuses a growing edit past the live cap, deleting nothing', () => {
     let layer = emptyLayer();
-    // More notes than the layer holds, one per day, each as long as allowed: past the count cap.
-    for (let i = 0; i < MAX_LIVE + 40; i += 1) {
-      const day = String(1 + (i % 28)).padStart(2, '0');
-      const month = String(1 + Math.floor(i / 28)).padStart(2, '0');
+    for (let i = 0; i < MAX_LIVE; i += 1)
+      layer = edit(layer, entryKey('h', `s${i}`), { at: AT }, 'd');
+    const before = entriesOf(layer);
+    expect(editLayer(layer, entryKey('h', 'one-more'), { at: AT }, 'd')).toEqual({
+      ok: false,
+      reason: 'full',
+    });
+    expect(entriesOf(layer)).toEqual(before);
+  });
+
+  it('refuses a growing edit past the size budget, and a FUTURE note is never forgotten to make room', () => {
+    let layer = emptyLayer();
+    let refused: unknown = null;
+    for (let i = 0; i < MAX_LIVE; i += 1) {
       const out = editLayer(
         layer,
         entryKey('n', `session-${i}`),
-        { at: `2027-${month}-${day}T08:00:00.000Z`, t: 'x'.repeat(MAX_NOTE) },
+        { at: '2026-12-21T08:00:00.000Z', t: 'x'.repeat(MAX_NOTE) },
         'd'
       );
-      expect(out.ok).toBe(true);
-      if (out.ok) layer = out.layer;
+      if (!out.ok) {
+        refused = out.reason;
+        break;
+      }
+      layer = out.layer;
     }
+    expect(refused).toBe('too_large');
     expect(encodeSnapshot(layer, 'd').length).toBeLessThanOrEqual(MAX_SNAPSHOT_CHARS);
-    // The newest session is kept, the earliest was forgotten (as a tombstone).
-    expect(layer.get(entryKey('n', `session-${MAX_LIVE + 39}`))!.v).not.toBeNull();
-    expect(layer.get(entryKey('n', 'session-0'))!.v).toBeNull();
+    // Every note that was kept is still there, live: nothing was evicted on the way.
+    expect(liveCount(layer)).toBe(layer.size);
+    expect(layer.get(entryKey('n', 'session-0'))!.v).not.toBeNull();
   });
 
-  it('survives a semester of hides: the oldest leave, the newest stay, size stays within budget', () => {
+  it('keeps a semester of hides: the past ages out, the live ones stay under the cap', () => {
+    // 150 sessions a day apart, hidden one by one: the first ones turn past, none is evicted.
+    const start = Date.UTC(2026, 8, 1);
     let layer = emptyLayer();
-    for (let i = 0; i < 400; i += 1) {
+    const now = Date.UTC(2026, 11, 19);
+    for (let i = 0; i < 150; i += 1) {
       const id = sessionIdOf('l1', `uid-${i}-${'u'.repeat(60)}`, `t${1_700_000_000_000 + i}`)!;
-      const at = new Date(Date.UTC(2026, 8, 1) + i * 3_600_000 * 6).toISOString();
-      const out = editLayer(layer, entryKey('h', id), { at }, 'd');
+      const at = new Date(start + i * 86_400_000).toISOString();
+      const aged = ageOut(layer, ageCutoff(now)).layer;
+      const out = editLayer(aged, entryKey('h', id), { at }, 'd');
       expect(out.ok).toBe(true);
       if (out.ok) layer = out.layer;
-      expect(encodeSnapshot(layer, 'd').length).toBeLessThanOrEqual(MAX_SNAPSHOT_CHARS);
     }
-    const newest = sessionIdOf('l1', `uid-399-${'u'.repeat(60)}`, `t${1_700_000_000_000 + 399}`)!;
-    expect(layer.get(entryKey('h', newest))!.v).not.toBeNull();
+    layer = ageOut(layer, ageCutoff(now)).layer;
+    expect(layer.size).toBeLessThan(150);
+    expect(
+      [...layer.values()].every(
+        (e) => Date.parse(e.v ? (e.v as { at: string }).at : e.a!) >= ageCutoff(now)
+      )
+    ).toBe(true);
   });
 
   it('never refuses an edit that does not grow the layer, even when it is over its budget', () => {
@@ -405,11 +481,12 @@ describe('the orphan purge', () => {
   const gone = sessionIdOf('l1', 'gone', 't1')!;
   const layerOf = (...ids: string[]): Layer =>
     ids.reduce(
-      (l, id) => edit(l, entryKey('n', id), { at: AT, t: 'note' }, 'd'),
+      (l, id) => edit(l, entryKey('n', id), { at: AT, t: 'note', o: OCC }, 'd'),
       emptyLayer() as Layer
     );
+  const OCC = 1;
   const purge = (layer: Layer, reads: LinkRead[], known = new Set(['l1'])) =>
-    orphanKeys(layer, reads, { from: FROM, to: TO }, sessionIdsOfRead(reads), known);
+    orphanKeys(layer, reads, { from: FROM, to: TO }, sessionIdsOfRead(reads), known, OCC);
 
   it('purges a note of a session the successful read no longer has, and only that one', () => {
     expect(purge(layerOf(present, gone), [read()])).toEqual([entryKey('n', gone)]);
@@ -422,8 +499,13 @@ describe('the orphan purge', () => {
   });
 
   it('purges nothing whose anchor lies outside the window or within its safety margin', () => {
-    const early = { at: '2026-10-03T08:00:00.000Z' };
-    const out = edit(emptyLayer(), entryKey('h', gone), { at: '2025-01-01T08:00:00.000Z' }, 'd');
+    const early = { at: '2026-10-03T08:00:00.000Z', o: OCC };
+    const out = edit(
+      emptyLayer(),
+      entryKey('h', gone),
+      { at: '2025-01-01T08:00:00.000Z', o: OCC },
+      'd'
+    );
     expect(purge(out, [read()])).toEqual([]);
     expect(purge(edit(emptyLayer(), entryKey('h', gone), early, 'd'), [read()])).toEqual([]);
   });
@@ -443,6 +525,13 @@ describe('the orphan purge', () => {
     expect(purge(layerOf(gone), [read({ skipped: undefined, unsupported: undefined })])).toEqual(
       []
     );
+  });
+
+  it('never purges on a read an entry written under another occurrence derivation (or none)', () => {
+    const other = edit(emptyLayer(), entryKey('n', gone), { at: AT, t: 'n', o: 0 }, 'd');
+    const none = edit(emptyLayer(), entryKey('n', gone), { at: AT, t: 'n' }, 'd');
+    expect(purge(other, [read()])).toEqual([]);
+    expect(purge(none, [read()])).toEqual([]);
   });
 
   it('never matches by title or time: a session that changed uid is an orphan, not carried over', () => {

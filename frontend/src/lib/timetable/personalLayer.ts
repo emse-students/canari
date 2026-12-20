@@ -14,12 +14,14 @@
  * causally later edit always wins (it started from a higher `r`); two edits made without seeing each
  * other keep the one of the greater device id. No wall clock arbitrates anything.
  *
- * A DELETION IS AN ENTRY (`v: null`, a tombstone), or it would not converge. Tombstones are bounded
- * ({@link MAX_TOMBSTONES}); a tombstone forgotten by the bound can let a stale snapshot bring an entry
- * back, which the orphan purge ({@link orphanKeys}) heals for sessions, and which is the accepted cost
- * for a hide that the member undid long ago.
+ * A DELETION IS AN ENTRY (`v: null`, a tombstone), or it would not converge. It carries the DATE of the
+ * session it deleted (`a`). THE LAYER IS BOUNDED BY AGE, NEVER BY EVICTION: an entry or a tombstone whose
+ * session date lies before the cut-off ({@link ageCutoff}, the past edge of what the Calendrier reads)
+ * is dropped by the same rule on every device, so nothing needs a count cap, and an old entry a stale
+ * snapshot brings back is dropped again at the next pass. A future note or hide is never forgotten to
+ * make room: a growing edit past the budget is REFUSED, visibly, instead.
  *
- * Pure: no DOM, no storage, no network, no clock.
+ * Pure: no DOM, no storage, no network. The only date is the `nowMs` a caller passes to {@link ageCutoff}.
  */
 import type { LinkRead } from './api';
 import type { CalEvent } from './timetableLogic';
@@ -28,9 +30,9 @@ import type { CalEvent } from './timetableLogic';
 export const LAYER_FORMAT = 1;
 
 /** Live entries kept at most, all kinds together. */
-export const MAX_LIVE = 300;
-/** Tombstones kept at most (the lowest `r` leave first). They count in the budget below. */
-export const MAX_TOMBSTONES = 100;
+export const MAX_LIVE = 500;
+/** Days before today a session still counts: older entries and tombstones are dropped ({@link ageCutoff}). */
+export const PAST_KEEP_DAYS = 62;
 /** The encoded snapshot's ceiling in characters: it travels as ONE frame. */
 export const MAX_SNAPSHOT_CHARS = 120_000;
 /** A note's text and an own slot's title, in characters. */
@@ -51,6 +53,8 @@ export type EntryKind = 'h' | 'n' | 's' | 'c';
 /** A hidden session. `at` is the session's start when it was hidden: it anchors the orphan purge. */
 export interface HideValue {
   at: string;
+  /** The `occ` derivation version the session id was made under (`OCC_VERSION`): only such an entry may be purged. */
+  o?: number;
   /** The session's title when it was hidden, so "Cours masques" can name it. Optional: an older build drops it. */
   t?: string;
 }
@@ -58,6 +62,8 @@ export interface HideValue {
 export interface NoteValue {
   at: string;
   t: string;
+  /** As {@link HideValue.o}. */
+  o?: number;
 }
 /** An own slot: private, never sent to a school link. `s` and `e` are ISO instants or dates. */
 export interface SlotValue {
@@ -79,6 +85,8 @@ export interface LayerEntry {
   r: number;
   d: string;
   v: EntryValue | null;
+  /** A tombstone's anchor: the date of the session it deleted, so it ages out like the entry did. */
+  a?: string;
 }
 
 /** The whole layer: entries by key. */
@@ -126,6 +134,11 @@ export function kindOf(key: string): EntryKind | null {
     : null;
 }
 
+/** The optional `o` of a hide or a note, when it is a small whole number. */
+function occOf(o: unknown): { o?: number } {
+  return typeof o === 'number' && Number.isInteger(o) && o >= 0 && o <= 1000 ? { o } : {};
+}
+
 /** A value narrowed to the shape of `kind`, or `null` when it is not that shape. Clips, never guesses. */
 export function parseValue(kind: EntryKind, raw: unknown): EntryValue | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -133,12 +146,16 @@ export function parseValue(kind: EntryKind, raw: unknown): EntryValue | null {
   switch (kind) {
     case 'h':
       if (!isIso(v.at)) return null;
-      return typeof v.t === 'string' && v.t.trim() !== ''
-        ? { at: v.at, t: clip(v.t.trim(), MAX_SLOT_TITLE) }
-        : { at: v.at };
+      return {
+        at: v.at,
+        ...(typeof v.t === 'string' && v.t.trim() !== ''
+          ? { t: clip(v.t.trim(), MAX_SLOT_TITLE) }
+          : {}),
+        ...occOf(v.o),
+      };
     case 'n':
       return isIso(v.at) && typeof v.t === 'string' && v.t.trim() !== ''
-        ? { at: v.at, t: clip(v.t, MAX_NOTE) }
+        ? { at: v.at, t: clip(v.t, MAX_NOTE), ...occOf(v.o) }
         : null;
     case 's':
       return typeof v.t === 'string' && isIso(v.s) && isIso(v.e) && typeof v.ad === 'boolean'
@@ -149,20 +166,39 @@ export function parseValue(kind: EntryKind, raw: unknown): EntryValue | null {
   }
 }
 
-/** A value as a string that orders the same on every device: the last tie-break of {@link beats}. */
-function valueKey(v: EntryValue | null): string {
-  return v === null ? '' : JSON.stringify(v);
+/**
+ * What orders two entries of the SAME counter and device (a restored backup, two tabs, a build that
+ * stored the value differently): the value's own fields first, then how many OPTIONAL fields it carries
+ * (an optional field - a hide's title, `o`, a tombstone's anchor - never makes an entry lose to one that
+ * lacks it), then the complete text. A string that orders the same on every device.
+ */
+export function tieKey(e: LayerEntry): string {
+  const v = e.v as unknown as Record<string, unknown> | null;
+  const kind = kindOf(e.k);
+  let core = '';
+  if (v !== null) {
+    core =
+      kind === 'h'
+        ? JSON.stringify({ at: v.at })
+        : kind === 'n'
+          ? JSON.stringify({ at: v.at, t: v.t })
+          : JSON.stringify(v);
+  }
+  const rich =
+    (kind === 'h' && v?.t !== undefined ? 1 : 0) +
+    (v?.o !== undefined ? 1 : 0) +
+    (e.a !== undefined ? 1 : 0);
+  return `${core}\u0000${rich}\u0000${JSON.stringify(e.v)}${e.a ?? ''}`;
 }
 
 /**
- * Whether `a` beats `b`: the higher counter, then the greater device id, then (for the same counter on
- * the same device, a restored backup or two tabs) the greater value, so the order is TOTAL on distinct
- * entries and two devices never keep different values for one (key, r, d).
+ * Whether `a` beats `b`: the higher counter, then the greater device id, then {@link tieKey}, so the
+ * order is TOTAL on distinct entries and two devices never keep different values for one (key, r, d).
  */
 export function beats(a: LayerEntry, b: LayerEntry): boolean {
   if (a.r !== b.r) return a.r > b.r;
   if (a.d !== b.d) return a.d > b.d;
-  return valueKey(a.v) > valueKey(b.v);
+  return tieKey(a) > tieKey(b);
 }
 
 /** The entries of `layer`, tombstones included, in key order (the deterministic order of a snapshot). */
@@ -190,18 +226,6 @@ export function valueOf<T extends EntryValue>(layer: Layer, key: string): T | nu
   return entry && entry.v !== null ? (entry.v as T) : null;
 }
 
-/** Keeps the layer inside its bounds: the oldest tombstones go first, then nothing else is dropped. */
-function bounded(map: Map<string, LayerEntry>): Layer {
-  const tombs = [...map.values()].filter((e) => e.v === null);
-  if (tombs.length > MAX_TOMBSTONES) {
-    tombs
-      .sort((x, y) => x.r - y.r || (x.k < y.k ? -1 : 1))
-      .slice(0, tombs.length - MAX_TOMBSTONES)
-      .forEach((e) => map.delete(e.k));
-  }
-  return map;
-}
-
 /** How many live entries a layer holds. */
 export function liveCount(layer: Layer): number {
   let n = 0;
@@ -211,7 +235,7 @@ export function liveCount(layer: Layer): number {
 
 /** What {@link editLayer} came to. */
 export type EditOutcome =
-  | { ok: true; layer: Layer; entry: LayerEntry; evicted: number }
+  | { ok: true; layer: Layer; entry: LayerEntry }
   | { ok: false; reason: 'full' | 'too_large' | 'invalid' };
 
 /** The encoded size of a layer, in characters. */
@@ -219,16 +243,59 @@ function sizeOf(layer: Layer): number {
   return encodeSnapshot(layer, '').length;
 }
 
+/** The date a live entry is anchored to (its session's start), or a tombstone's `a`; `null` for a colour. */
+export function anchorOf(e: LayerEntry): string | null {
+  if (e.v === null) return e.a ?? null;
+  switch (kindOf(e.k)) {
+    case 'h':
+    case 'n':
+      return (e.v as HideValue | NoteValue).at;
+    case 's':
+      return (e.v as SlotValue).s;
+    default:
+      return null;
+  }
+}
+
+/** The instant before which a session is past for good: the start of today (UTC) minus {@link PAST_KEEP_DAYS}. */
+export function ageCutoff(nowMs: number): number {
+  const day = 86_400_000;
+  return Math.floor(nowMs / day) * day - PAST_KEEP_DAYS * day;
+}
+
+/**
+ * Drops every entry - live or tombstone - whose session lies before `cutoffMs`. THE ONE RULE that bounds
+ * the layer, applied the same way on every device, so it needs no count cap and no tombstone limit; an
+ * entry a peer's stale snapshot brings back is dropped again by the next pass. `dropped` is what left,
+ * for the caller to log: nothing leaves without a line.
+ */
+export function ageOut(layer: Layer, cutoffMs: number): { layer: Layer; dropped: LayerEntry[] } {
+  const kept = new Map<string, LayerEntry>();
+  const dropped: LayerEntry[] = [];
+  for (const e of layer.values()) {
+    const anchor = anchorOf(e);
+    const ms = anchor === null ? Number.NaN : Date.parse(anchor);
+    if (!Number.isNaN(ms) && ms < cutoffMs) dropped.push(e);
+    else kept.set(e.k, e);
+  }
+  return dropped.length === 0 ? { layer, dropped } : { layer: kept, dropped };
+}
+
+/** Whether two layers hold the same entries. */
+export function layersEqual(a: Layer, b: Layer): boolean {
+  return a === b || JSON.stringify(entriesOf(a)) === JSON.stringify(entriesOf(b));
+}
+
 /**
  * One local edit: `value` written to `key` (or `null`: deleted), stamped above everything this device
- * had seen for that entry and with this device's id. The stored value is the PARSED one (clipped).
+ * had seen for that entry and with this device's id. The stored value is the PARSED one (clipped). A
+ * deletion leaves a tombstone anchored to the deleted session's date; a subject colour is never deleted
+ * (going back to the automatic colour is the value `auto`), so it needs no tombstone.
  *
  * BOUNDS. An edit that does not GROW the encoded layer (a deletion, a shorter note, a purge) is never
- * refused, even when a merged layer is over the budget: otherwise it could never be made smaller. An
- * edit that grows it past a bound first makes room, deterministically: the live hides and notes whose
- * session starts EARLIEST (`at`, then key) leave, as ordinary tombstones, until it fits - a semester
- * of hides never fills the layer, it only forgets the oldest sessions first. When nothing of that
- * kind is left to forget, the write is REFUSED (`full`, `too_large`), never truncated.
+ * refused, even when a merged layer is over the budget. An edit that grows it past the live-entry cap or
+ * the size budget is REFUSED (`full`, `too_large`): nothing is forgotten to make room, because what is
+ * forgotten is the member's own text. What is past ages out on its own ({@link ageOut}).
  */
 export function editLayer(
   layer: Layer,
@@ -240,43 +307,34 @@ export function editLayer(
   if (kind === null || key.length > MAX_KEY || deviceId === '' || deviceId.length > MAX_PART) {
     return { ok: false, reason: 'invalid' };
   }
-  const stored = value === null ? null : parseValue(kind, value);
+  let stored = value === null ? null : parseValue(kind, value);
   if (value !== null && stored === null) return { ok: false, reason: 'invalid' };
+  if (stored === null && kind === 'c') stored = { c: 'auto' };
   const held = layer.get(key);
+  let anchor: string | undefined;
+  if (stored === null) {
+    // Deleting what is not there is nothing to say; deleting what is already deleted is done.
+    if (!held) return { ok: false, reason: 'invalid' };
+    if (held.v === null) return { ok: true, layer, entry: held };
+    anchor = anchorOf(held) ?? undefined;
+  }
   const r = (held?.r ?? 0) + 1;
   if (r > MAX_R) return { ok: false, reason: 'invalid' };
-  const entry: LayerEntry = { k: key, r, d: deviceId, v: stored };
-  const before = sizeOf(layer);
-  let next = new Map(layer);
+  const entry: LayerEntry = {
+    k: key,
+    r,
+    d: deviceId,
+    v: stored,
+    ...(anchor !== undefined ? { a: anchor } : {}),
+  };
+  const next = new Map(layer);
   next.set(key, entry);
-  let evicted = 0;
-  const growing = value !== null && held?.v == null;
-  const over = (m: Map<string, LayerEntry>) =>
-    (growing && liveCount(m) > MAX_LIVE) ||
-    sizeOf(bounded(new Map(m))) > Math.max(MAX_SNAPSHOT_CHARS, before);
-  while (over(next)) {
-    const oldest = oldestEvictable(next, key);
-    if (!oldest) {
-      return { ok: false, reason: liveCount(next) > MAX_LIVE ? 'full' : 'too_large' };
-    }
-    const gone = next.get(oldest)!;
-    next.set(oldest, { k: oldest, r: gone.r + 1, d: deviceId, v: null });
-    evicted += 1;
-    if (gone.r + 1 > MAX_R) return { ok: false, reason: 'invalid' };
+  const growing = stored !== null && held?.v == null;
+  if (growing && liveCount(next) > MAX_LIVE) return { ok: false, reason: 'full' };
+  if (sizeOf(next) > Math.max(MAX_SNAPSHOT_CHARS, sizeOf(layer))) {
+    return { ok: false, reason: 'too_large' };
   }
-  return { ok: true, layer: bounded(next), entry, evicted };
-}
-
-/** The live hide or note of the earliest session, other than `except`: the first to be forgotten. */
-function oldestEvictable(map: ReadonlyMap<string, LayerEntry>, except: string): string | null {
-  let best: { k: string; at: string } | null = null;
-  for (const e of map.values()) {
-    const kind = kindOf(e.k);
-    if (e.v === null || e.k === except || (kind !== 'h' && kind !== 'n')) continue;
-    const at = (e.v as HideValue | NoteValue).at;
-    if (best === null || at < best.at || (at === best.at && e.k < best.k)) best = { k: e.k, at };
-  }
-  return best?.k ?? null;
+  return { ok: true, layer: next, entry };
 }
 
 /** What a merge came to: the merged layer, and whether it differs from the local one. */
@@ -301,7 +359,7 @@ export function mergeEntries(local: Layer, incoming: readonly LayerEntry[]): Mer
       changed = true;
     }
   }
-  return changed ? { layer: bounded(next), changed } : { layer: local, changed: false };
+  return changed ? { layer: next, changed } : { layer: local, changed: false };
 }
 
 /**
@@ -313,6 +371,8 @@ export interface Claim {
   k: string;
   r: number;
   d: string;
+  /** {@link tieKey} of the entry, when this build could read it (an unreadable entry has none and is never answered). */
+  x?: string;
 }
 
 /**
@@ -326,7 +386,16 @@ export function holdsNewerThan(local: Layer, claims: readonly Claim[]): boolean 
   for (const entry of local.values()) {
     const other = theirs.get(entry.k);
     if (!other) return true;
-    if (entry.r !== other.r ? entry.r > other.r : entry.d > other.d) return true;
+    if (entry.r !== other.r) {
+      if (entry.r > other.r) return true;
+      continue;
+    }
+    if (entry.d !== other.d) {
+      if (entry.d > other.d) return true;
+      continue;
+    }
+    // The same tie-break as {@link beats}, so the two rules can never disagree about who is newer.
+    if (other.x !== undefined && tieKey(entry) > other.x) return true;
   }
   return false;
 }
@@ -363,10 +432,15 @@ export function parseSnapshot(
   for (const item of raw.e as unknown[]) {
     const e = item as Partial<LayerEntry> | null;
     const key = typeof e?.k === 'string' && e.k.length <= MAX_KEY ? e.k : null;
-    if (key !== null) {
-      const r = typeof e?.r === 'number' && e.r >= 1 ? e.r : Infinity;
-      claims.push({ k: key, r: r > MAX_R ? Infinity : r, d: typeof e?.d === 'string' ? e.d : '' });
-    }
+    const claim: Claim | null =
+      key === null
+        ? null
+        : {
+            k: key,
+            r: typeof e?.r === 'number' && e.r >= 1 && e.r <= MAX_R ? e.r : Infinity,
+            d: typeof e?.d === 'string' ? e.d : '',
+          };
+    if (claim) claims.push(claim);
     const kind = key !== null ? kindOf(key) : null;
     const ok =
       e !== null &&
@@ -387,7 +461,15 @@ export function parseSnapshot(
       dropped += 1;
       continue;
     }
-    entries.push({ k: key as string, r: e.r as number, d: e.d as string, v });
+    const entry: LayerEntry = {
+      k: key as string,
+      r: e.r as number,
+      d: e.d as string,
+      v,
+      ...(v === null && isIso((e as { a?: unknown }).a) ? { a: (e as { a: string }).a } : {}),
+    };
+    if (claim) claim.x = tieKey(entry);
+    entries.push(entry);
   }
   return { ok: true, entries, claims, dropped };
 }
@@ -409,13 +491,15 @@ const PURGE_MARGIN_MS = 7 * 86_400_000;
  * Never by title or time.
  *
  * @param sessionIds the session ids of every event of the read, per link
+ * @param occVersion the `occ` derivation this build reads under: an entry stamped with another is skipped
  */
 export function orphanKeys(
   layer: Layer,
   reads: readonly LinkRead[],
   window: { from: string; to: string },
   sessionIds: ReadonlyMap<string, ReadonlySet<string>>,
-  knownLinkIds: ReadonlySet<string>
+  knownLinkIds: ReadonlySet<string>,
+  occVersion: number
 ): string[] {
   const from = new Date(window.from).getTime() + PURGE_MARGIN_MS;
   const to = new Date(window.to).getTime() - PURGE_MARGIN_MS;
@@ -440,6 +524,9 @@ export function orphanKeys(
         continue;
       }
       if (!readable.has(linkId)) continue;
+      // An entry made under another derivation of the occurrence key may name a session that this
+      // build would spell differently: it is never purged on the strength of a read (it ages out).
+      if (value.o !== occVersion) continue;
       const at = new Date(value.at).getTime();
       if (Number.isNaN(at) || at < from || at >= to) continue;
       if (!sessionIds.get(linkId)?.has(id)) out.push(entryKey(kind, id));

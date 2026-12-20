@@ -13,11 +13,11 @@ the answer rule compares the sender's claims so two builds cannot answer each ot
 layer is never refused and a semester of hides makes room by forgetting the oldest sessions, an unreadable sealed copy is
 never read as empty or written over, and an unopenable one restarts empty and asks its peers.
 
+**UI built in the same PR:** hide or show from the pinned card and the phone sheet, a note field, "Cours masques" and the
+subject colour picker in the Calendrier settings, "Ajouter un creneau", Paraglide fr and en, `applyLayer` in every view.
+The layer is bounded by age (a growing edit past a bound is refused with a message, nothing is evicted).
+
 **Remaining:**
-- **The UI**, after the pinned-card change of the desktop click has merged (it rewrites the same components): hide or show
-  from the pinned card and the phone sheet, a note field under the lesson, "Cours masques" and the subject colour picker in
-  the Calendrier settings, "Ajouter un creneau", Paraglide fr and en in the "tu" voice, and `applyLayer` applied in the views.
-  The subject colours themselves come with the 1.12.1 automatic colours (this layer stores the override by subject key).
 - **Adversarial review of the MLS-touching part** (`canari-deep-reviewer`): the handler branch, the carrier, the snapshot rules.
 - **Reading owed - two devices:** a hide, a note and an own slot made on the Mi 9T appear on the iPhone and the web, a device
   added afterwards receives the layer from its first opening, and a note on a session the school removed disappears silently

@@ -689,6 +689,9 @@
         ensureSelf: async () => {
           const outcome = await globalConvs.openSelfConversation(convCtx(), { silent: true });
           if (!outcome.ok || !outcome.key) {
+            // "Arriving" is an expected state (another device's Welcome is on its way): the change
+            // stays owed and the next flush asks again, with nothing to say each time.
+            if (!outcome.ok && outcome.reason === 'self-conversation-arriving') return null;
             appendLog(
               `[CAL-PERSONAL] no self thread to carry it (${outcome.ok ? 'no key' : outcome.reason})`
             );

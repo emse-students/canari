@@ -37,11 +37,13 @@ read them). The one channel only the member's own devices belong to is "Mes note
 **Why a snapshot and not a delta.** A device that joins the self group later cannot read the epochs before it
 (MLS), and a replay of the log is not applied (decision 6 of the 2026-12-17 page). A delta stream would leave a new phone
 empty for ever. A snapshot is the whole layer, so ANY one frame brings a device up to date, and losing a frame costs
-nothing once the next arrives. The layer is bounded to fit ONE frame: at most 300 live entries, 100 tombstones, notes of
-240 characters, titles of 80, and an encoded snapshot of at most 120 000 characters. **An edit that grows the layer past
-a bound first makes room: the live hides and notes of the EARLIEST sessions leave, as ordinary tombstones, until it fits**,
-so a semester of hiding other groups' sessions one by one never fills it (the sessions that are over are the ones
-forgotten). Only when nothing of that kind is left is the edit refused (`full`, `too_large`), never truncated. **An edit
+nothing once the next arrives. The layer is bounded to fit ONE frame: at most 500 live entries, notes of
+240 characters, titles of 80, and an encoded snapshot of at most 120 000 characters. **The layer is bounded by AGE, not by eviction:** every entry, live or tombstone, is anchored to a session date (a hide or
+a note to its session, an own slot to its start, a tombstone to the date of the session it deleted, `a`) and anything
+anchored before the read window's past edge (`PAST_KEEP_DAYS`, 62 days) is dropped by the same rule on every device, with a
+logged batch, so no tombstone count cap exists and no deletion can come back. **A growing edit past a bound is REFUSED**
+(`full`, `too_large`, a visible message), never made room for by forgetting a future note or hide. Subject colours are
+never tombstoned (a reset stores `auto`), so they have no anchor and never age. **An edit
 that does not grow the layer (a deletion, a shorter note, a purge) is never refused**, even over a merged layer larger than
 the budget: otherwise it could never be made smaller. A counter is capped at 1 000 000 (an edit past it is `invalid`),
 and a parsed entry past it is a claim this build cannot honour (below).
@@ -61,9 +63,15 @@ the same set of frames hold the same layer, in any order, with repeats (proved b
   clock, would let a phone with a wrong date silently win for ever.
 - **Two entries with the same counter AND device id but different values** (a build that stored it differently) settle on
   the value's canonical text, so they cannot stay split.
-- **A deletion is an entry** (a tombstone), or it would not converge. Tombstones are bounded (100, the lowest `r` leave
-  first); a tombstone forgotten that way can let a stale snapshot bring a hide the member undid long ago back. For a
-  session the orphan purge heals it; for a still-existing session it is the accepted cost of a bound.
+- **A deletion is an entry** (a tombstone), or it would not converge. Tombstones are not capped: they age out
+  with their session's date like any entry, so a stale snapshot cannot bring back what only a count cap forgot.
+- **Ties between entries of the same counter and device** settle on `tieKey`: the core value fields first, then how many
+  optional fields the entry carries (`t`, `o`, `a`), then the full text, so a build that does not write an optional
+  field never wins over one that does and erases it.
+- **Entries carry the derivation version `o`** they were written under; the purge never makes an entry a candidate on a read
+  made under another version. A purge needs two reads of the entry as absent made on DIFFERENT days (durable state, no timer).
+- **The sealed copy is rewritten under the Web Lock only for the read-modify-write** (never across the carrier's
+  `ensureSelf`/`send`); an edit made while a send is pending keeps the layer dirty and is sent next.
 
 ## Convergence: who sends what, and why it ends
 
@@ -147,9 +155,15 @@ expired session and erased by a sign-out someone chose and by the account's dele
   nothing about what the copy holds, so it is never read as empty, never cached and never written over: an edit is
   refused (`not_kept`), a received snapshot is dropped and the drop is MARKED (a content-free flag, below).
 - **A copy that will not OPEN** (a PIN change whose re-seal failed, a damaged entry) has a deterministic exit, so the layer
-  is not frozen for ever: the old text is moved aside under its own slot (`parked`, kept, never read again), the layer
+  is not frozen for ever: the old text is moved aside under its own slot (`parked-1..3`, the first free slot, kept, never read again, an earlier parked copy never overwritten; with all three taken the copy stays and the layer is unreadable), the layer
   starts EMPTY, and the device announces so the peers restore what they hold. A sole device keeps the old text in the
-  parked entry.
+  parked entry. A copy that OPENS but is in a format this build does not write is never parked: it is left untouched and the
+  layer is unreadable here.
+- **"Mes notes" is decided from the MLS group's own members, not from the server's label,** at the Welcome, at creation
+  (a held group, the already-exists answer and a fresh group alike), at discovery of a listed group (a known row is never
+  re-typed, and no placeholder is made, unless the tree is only the user) and before any frame is sent or answered. A
+  group not yet held is "arriving" (silent); a foreign tree or an unreadable one warns.
+- **`discussions_cleared` has no recovery frame** (its existing known limit): it does not mark the layer lost.
 - **A snapshot that could not be kept** (no device key, a copy it could not examine, a self row not yet typed self) is
   consumed once by the pipeline and would never be sent again. A content-free flag (`personalLayerLost`, plain
   `localStorage`, erased with the account) records it, and the next flush announces this device's snapshot and clears it.

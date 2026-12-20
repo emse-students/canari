@@ -437,7 +437,10 @@ describe('setupMessageHandler (MLS inbound + channel events)', () => {
       const deps = baseDeps({ conversations: createTestConversations(initial), ...overrides });
       const mls = deps.mlsService as any;
       mls.getGroupMeta = vi.fn().mockResolvedValue(meta);
-      if (tree) mls.getGroupMemberIdentities = vi.fn().mockResolvedValue(tree);
+      if (tree) {
+        mls.getGroupMemberIdentities = vi.fn().mockResolvedValue(tree);
+        mls.getLocalGroups = vi.fn().mockReturnValue([dmGroup]);
+      }
       mls.processWelcome = vi.fn().mockResolvedValue(dmGroup);
       mls.getDeviceId = vi.fn().mockReturnValue('dev-x');
       setupMessageHandler(deps as any);
