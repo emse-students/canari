@@ -1,0 +1,3 @@
+### Added - the commit gate can refuse an entry no member made, behind a switch that ships off
+
+An external commit into a group conversation by someone holding no leaf is now refused `403 EXTERNAL_ENTRY_NOT_ADMITTED` before the epoch moves (nothing is left behind) when `platform_config.admission_gate_mode` reads `refuse`; it ships at `count`, today's behaviour. The gate reads only a base an accepted commit wrote (`mls_group_info.writtenBy`), under that row's lock in the advance's transaction, and an honest client reads the code as "ask a member" ([admission-fix-forward](docs/wiki/protocols/admission-fix-forward.md#slice-5---the-re-arm-built-behind-its-switch-2026-12-20)).

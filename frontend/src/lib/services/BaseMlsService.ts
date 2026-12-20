@@ -452,6 +452,17 @@ function isSeatClaimOvertaken(e: unknown): boolean {
 }
 
 /**
+ * Whether a failed external-commit submission is the server's 403 `EXTERNAL_ENTRY_NOT_ADMITTED`: the
+ * commit gate read the served tree as holding no leaf of this user and refused the entry before the
+ * epoch moved (slice 5 of the admission fix-forward). Typed, read off the status and code.
+ */
+function isExternalEntryNotAdmitted(e: unknown): boolean {
+  return (
+    e instanceof ApiRefusalError && e.status === 403 && e.code === 'EXTERNAL_ENTRY_NOT_ADMITTED'
+  );
+}
+
+/**
  * Answers a definitive refusal `e` of `groupId`'s commit staged on `baseEpoch`: `true` when it was a
  * `409 SEAT_CLAIM_OVERTAKEN` the commit transaction may rebuild from (the stage is cleared through
  * `clear`, and `attempt` is below the bound), `false` for any other refusal, left to the caller. On
@@ -11041,12 +11052,15 @@ export abstract class BaseMlsService implements IMlsService {
             // never saw acknowledged, its base is now stale and a holder's republish is what fixes it.
             const rateLimited = e instanceof ApiRefusalError && e.status === 429;
             const overtaken = isSeatClaimOvertaken(e);
+            const notAdmitted = isExternalEntryNotAdmitted(e);
             await dropGroupState(this, joined.groupId, {
               reason: rateLimited
                 ? 'the commit gate refused it under the rate limit'
-                : overtaken
-                  ? 'an unrelated eviction overtook its seat claim'
-                  : 'the commit gate could not be reached',
+                : notAdmitted
+                  ? 'the commit gate refused an entry no member made'
+                  : overtaken
+                    ? 'an unrelated eviction overtook its seat claim'
+                    : 'the commit gate could not be reached',
               // Built in memory during this very call and never checkpointed: there is nothing
               // durable to undo, and a save here would cost one per failed attempt.
               checkpoint: 'never-persisted',
@@ -11060,6 +11074,16 @@ export abstract class BaseMlsService implements IMlsService {
                 reason: 'rate_limited',
                 retryAfterMs: commitRateLimitRemainingMs(),
               };
+            }
+            // A 403 EXTERNAL_ENTRY_NOT_ADMITTED IS AN ANSWER, THE SAME ONE THE SERVED TREE GIVES:
+            // this account holds no leaf, so a member's Add is its door. Nothing advanced and
+            // nothing is retried - building the commit again would be refused the same - so the
+            // caller reads the slice-3 outcome and asks a member (`askAMemberToReAddUs`).
+            if (notAdmitted) {
+              console.warn(
+                `[MLS] externalJoin for ${short}... REFUSED by the commit gate (EXTERNAL_ENTRY_NOT_ADMITTED, base ${gi.baseEpoch}) - no leaf of this account in the tree, a member's Add is the door; not retried`
+              );
+              return { joined: false, reason: 'no_leaf_of_user' };
             }
             // A 409 SEAT_CLAIM_OVERTAKEN IS AN ANSWER: nothing advanced, and the next attempt asks
             // for a fresh claim at once. Each refusal proves an eviction landed in between, and the

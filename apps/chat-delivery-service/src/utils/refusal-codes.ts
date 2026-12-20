@@ -157,6 +157,13 @@ export const RefusalCode = {
    * (`1.8.6`) sends one, so a refusal is a bug of ours or a forged call.
    */
   GROUP_NAME_REFUSED: 'GROUP_NAME_REFUSED',
+  /**
+   * 403 - an EXTERNAL commit into a group conversation by a user whose seat the stored base holds no
+   * leaf of: an entry no member made, refused by the commit gate when `admission_gate_mode` is
+   * `refuse` (slice 5 of the admission fix-forward). Nothing advanced and nothing was written. An
+   * honest client reads it as "ask a member" (`no_leaf_of_user`) and never builds the commit again.
+   */
+  EXTERNAL_ENTRY_NOT_ADMITTED: 'EXTERNAL_ENTRY_NOT_ADMITTED',
 } as const;
 
 /** A stable refusal code of this service. */

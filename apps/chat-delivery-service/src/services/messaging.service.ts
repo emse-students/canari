@@ -30,6 +30,7 @@ import {
 } from 'typeorm';
 import * as crypto from 'crypto';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
+import { readAdmissionGateMode } from '../utils/admission-gate-mode';
 import { describeFcmFailure, fcmErrorCode, isTerminalPushTokenError } from '../utils/fcm-errors';
 import Redis from 'ioredis';
 import {
@@ -70,7 +71,7 @@ import { WAKE_ONLY_DATA_KEY } from '../utils/wake-only-push';
 import { UNTRACED_DATA_KEY } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
-import { MlsGroupInfo } from '../entities/mls-group-info.entity';
+import { MlsGroupInfo, type GroupInfoWriter } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { resolveUserDisplayName, resolveUserDisplayNamesBatch } from '../utils/display-name';
 import { activeRevocationWhere } from '../utils/revocation';
@@ -1119,6 +1120,12 @@ export interface PullPage {
 }
 
 /** An accepted external commit's admission reading, counted after the lock is released. */
+/** The server's reading of an external commit's standing, see {@link MessagingService.readServerAdmission}. */
+type ServerAdmissionReading = {
+  reading: 'exempt' | 'holds-leaf' | 'no-leaf' | 'unread';
+  why: string;
+};
+
 type ServerAdmissionCount = {
   groupId: string;
   committer: string;
@@ -3275,15 +3282,11 @@ export class MessagingService {
         };
       }
 
-      // THE ORDERING POINT READS THE ADMISSION RULE'S ONE FACT - AND, DISARMED, REFUSES NOTHING.
-      // Slice 4 of the admission fix-forward (docs/wiki/protocols/admission-fix-forward.md): a
-      // refusal a member makes cannot be lifted without splitting the group, because the server has
-      // already moved the epoch past it; the only place a refusal leaves NOTHING behind is here,
-      // before the advance. Read under the lock, on the base this row holds at `baseEpoch` - the
-      // tree the entrant was served and every member judges. Counted after the ACCEPT below.
-      const serverAdmission = frame.external
-        ? await this.readServerAdmission(group, committer, deviceId, baseEpoch, traceId)
-        : null;
+      // THE ORDERING POINT'S READING OF THE ADMISSION RULE (slices 4 and 5 of the admission
+      // fix-forward, docs/wiki/protocols/admission-fix-forward.md): taken INSIDE the advance's
+      // transaction below, under the base row's lock, so nothing can replace the base between the
+      // reading and the advance. Set there; counted after the ACCEPT, or refused before it.
+      let serverAdmission = null as ServerAdmissionReading | null;
 
       // ADVANCE THE EPOCH AND PUBLISH ITS BASE IN ONE TRANSACTION.
       //
@@ -3548,6 +3551,38 @@ export class MessagingService {
           // THE SEAT GENERATION THE NEW EPOCH BEGINS AT, read under the seat lock every removal moves
           // it under - so it is stable here. The base's own (`epochSeatGeneration` before this
           // write) orders every departure since against this commit ({@link enrolAdmittedPeople}).
+          // THE ADMISSION RULE'S ONE FACT, READ UNDER THE BASE ROW'S LOCK (slice 5, prerequisite B):
+          // the base this transaction is about to replace with its own, so the reading and the
+          // replacement see one row. A no-leaf reading is refused here when the switch is armed -
+          // before the epoch moves, so the refusal leaves nothing behind (the rollback takes every
+          // write above with it).
+          if (frame.external) {
+            serverAdmission = await this.readServerAdmission(
+              m,
+              group,
+              committer,
+              deviceId,
+              baseEpoch,
+              traceId
+            );
+            if (serverAdmission.reading === 'no-leaf') {
+              const mode = await readAdmissionGateMode(m, this.logger);
+              if (mode === 'refuse') {
+                this.logger.warn(
+                  `[ADMISSION_GATE][${traceId}] REFUSED group=${groupId} ` +
+                    `entrant=${entrantEntryKey(committer, deviceId)} baseEpoch=${baseEpoch} - ` +
+                    `an entry no member made, refused before the epoch moved`
+                );
+                throw new ForbiddenException(
+                  refusalBody(
+                    RefusalCode.EXTERNAL_ENTRY_NOT_ADMITTED,
+                    'this commit is not accepted: ask a member to add you',
+                    { error: 'external_entry_not_admitted' }
+                  )
+                );
+              }
+            }
+          }
           const seatGenerations = await this.readSeatGenerations(m, groupId);
           const advance = await m
             .getRepository(Group)
@@ -3557,7 +3592,7 @@ export class MessagingService {
             );
           if ((advance.affected ?? 0) !== 1) throw new EpochAdvanceLost('epoch_moved');
           if (newBase) {
-            const published = await this.putGroupInfo(groupId, newBase, baseEpoch + 1, m);
+            const published = await this.putGroupInfo(groupId, newBase, baseEpoch + 1, m, 'commit');
             if (!published.stored) {
               // Under the commit lock, with the epoch advanced to `baseEpoch + 1` in this very
               // transaction, nothing may already own that epoch's base: a refresh is held to
@@ -4555,7 +4590,8 @@ export class MessagingService {
     groupId: string,
     groupInfo: string,
     baseEpoch: number,
-    manager?: EntityManager
+    manager?: EntityManager,
+    writtenBy: GroupInfoWriter = 'refresh'
   ): Promise<{ stored: boolean }> {
     // `manager` is passed by {@link validateCommit} ONLY, to write the base inside the very
     // transaction that advances the epoch it describes. Absent, this runs on its own connection,
@@ -4597,7 +4633,7 @@ export class MessagingService {
       const inserted = await repo
         .createQueryBuilder()
         .insert()
-        .values({ groupId, groupInfo, baseEpoch })
+        .values({ groupId, groupInfo, baseEpoch, writtenBy })
         .orIgnore()
         .execute();
       // REPORTED, NOT ASSUMED. `orIgnore` makes a lost race silent, and this branch used to answer
@@ -4616,7 +4652,7 @@ export class MessagingService {
     const advanced = await repo
       .createQueryBuilder()
       .update()
-      .set({ groupInfo, baseEpoch, updatedAt: () => 'now()' })
+      .set({ groupInfo, baseEpoch, writtenBy, updatedAt: () => 'now()' })
       .where('"groupId" = :groupId AND "baseEpoch" < :baseEpoch', {
         groupId,
         baseEpoch,
@@ -4880,28 +4916,43 @@ export class MessagingService {
    * - `unread`: no base is stored at `baseEpoch`, its tree does not parse, or the read itself threw -
    *   the server cannot say, and `why` says which, rather than guessing either way.
    *
-   * DISARMED: this decides nothing and NEVER THROWS - a failed read is logged at ERROR and read as
-   * `unread`, so the commit goes on exactly as before; only the count reads it. The `unread` WARN is
-   * said once, by {@link countServerAdmission}, and only for a commit the gate accepted.
+   * Called INSIDE the advance's transaction, with the base row locked (slice 5, prerequisite B), and
+   * on a base only when an accepted commit wrote it (`writtenBy = 'commit'`, prerequisite A) -
+   * any other base reads `unread`. It decides nothing itself: the caller refuses a `no-leaf`
+   * reading when `admission_gate_mode` is `refuse`, and an `unread` one is never refused. A failed
+   * read is logged at ERROR and read as `unread`. The `unread` WARN is said once, by
+   * {@link countServerAdmission}, and only for a commit the gate accepted.
    *
    * Not shared with {@link assertExternalRemoveIsOwnPriorLeaf}'s read of the same row: that check
-   * runs before the lock and refuses, this one runs under it and never does.
+   * runs before the lock and answers the Remove, this one answers the standing.
    */
   private async readServerAdmission(
+    manager: EntityManager,
     group: Pick<Group, 'id' | 'isGroup' | 'distributionWorkspaceId' | 'distributionChannelId'>,
     committer: string,
     deviceId: string,
     baseEpoch: number,
     traceId: string
-  ): Promise<{ reading: 'exempt' | 'holds-leaf' | 'no-leaf' | 'unread'; why: string }> {
+  ): Promise<ServerAdmissionReading> {
     if (!group.isGroup || distributionScopeOf(group) !== null)
       return { reading: 'exempt', why: '' };
     try {
-      const base = await this.groupInfoRepo.findOne({ where: { groupId: group.id } });
+      const base = await manager.getRepository(MlsGroupInfo).findOne({
+        where: { groupId: group.id },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!base || base.baseEpoch !== baseEpoch) {
         return {
           reading: 'unread',
           why: `no base at the commit's epoch ${baseEpoch} (stored=${base ? base.baseEpoch : 'none'})`,
+        };
+      }
+      // PROVENANCE (prerequisite A): only a base an accepted commit stored in its own transaction
+      // is one the gate can vouch for. A refresh route's, or a row older than the column, is not.
+      if (base.writtenBy !== 'commit') {
+        return {
+          reading: 'unread',
+          why: `the base at epoch ${baseEpoch} was not written by an accepted commit (writtenBy=${String(base.writtenBy)})`,
         };
       }
       const holds = groupInfoHoldsUser(base.groupInfo, committer);
@@ -4918,7 +4969,7 @@ export class MessagingService {
       this.logger.error(
         `[ADMISSION_GATE][${traceId}] the reading FAILED group=${group.id} ` +
           `entrant=${entrantEntryKey(committer, deviceId)} baseEpoch=${baseEpoch} - read as ` +
-          `unread, the commit goes on: ` +
+          `unread, never refused: ` +
           String(e).replace(/\s+/g, ' ').slice(0, 160)
       );
       return { reading: 'unread', why: 'the read threw' };
@@ -4952,8 +5003,8 @@ export class MessagingService {
       // An entry no member made (or one the server could not read), merged by every member: WARN,
       // like the members' own line - once per accepted commit.
       this.logger.warn(
-        `[ADMISSION_GATE][${count.traceId}] ${first ? 'counted' : 'repeat'} ${said} - the rule is ` +
-          `disarmed, so the commit was accepted`
+        `[ADMISSION_GATE][${count.traceId}] ${first ? 'counted' : 'repeat'} ${said} - the commit was ` +
+          `accepted (a no-leaf reading refuses only when admission_gate_mode is refuse, an unread one never)`
       );
     } catch (e) {
       this.logger.error(

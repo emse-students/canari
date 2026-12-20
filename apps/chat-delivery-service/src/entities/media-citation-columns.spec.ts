@@ -108,6 +108,7 @@ const CANNOT_HOLD_A_MEDIA_ID = new Set<string>([
   'mls_commit_log.senderDeviceId',
   'mls_group_info.groupId',
   'mls_group_info.groupInfo',
+  'mls_group_info.writtenBy',
   'pin_reset_attempt.attempt',
   'pin_reset_attempt.state',
   'pin_reset_attempt.userId',
