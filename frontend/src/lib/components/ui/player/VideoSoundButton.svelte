@@ -79,8 +79,8 @@
     ...markers
   }: Props = $props();
 
-  /** The glyph also shows a device at volume 0 as muted; the `muted` prop stays the reader's answer. */
-  const shownMuted = $derived(muted || videoSound.deviceVolume === 0);
+  /** The glyph also shows a device at volume 0 as muted; the `muted` prop (app-wide or one local video's) stays the reader's answer, so only the device half of `effectiveMuted` is read. */
+  const shownMuted = $derived(muted || videoSound.deviceSilent);
   const glyphSize = $derived(rail ? 26 : quiet ? 18 : glass ? 16 : 20);
   const shadow = $derived(rail || quiet ? 'drop-shadow-md' : 'drop-shadow');
   /** Mounted after the first paint: SSR and a test with no `matchMedia` answer "no hover". */

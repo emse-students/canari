@@ -219,12 +219,16 @@ export const videoSound = {
   get deviceVolume(): number | null {
     return deviceVolume;
   },
+  /** True while the device reports volume 0: the part of {@link videoSound.effectiveMuted} a LOCAL-scope video shares. */
+  get deviceSilent(): boolean {
+    return deviceVolume === 0;
+  },
   /**
    * What the speaker glyph shows: muted by the reader's answer OR by a device at volume 0. Display
    * only - the element's `muted` and the stored choice stay the reader's ({@link videoSound.muted}).
    */
   get effectiveMuted(): boolean {
-    return muted || deviceVolume === 0;
+    return muted || videoSound.deviceSilent;
   },
   /**
    * The native producer's reading. A non-finite value is ignored (logged); a valid one is clamped.

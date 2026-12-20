@@ -11,14 +11,18 @@ import fr.emse.canari.volume.DeviceVolume
 
 /**
  * TELLS THE PAGE THE PHONE'S MEDIA VOLUME (owner, 2026-11-09): a WebView cannot read it, and the
- * video speaker shows a struck glyph at volume 0 (`videoSound.effectiveMuted`). Started at
- * `onResume` (which also sends the current value, so the page knows it at once) and stopped at
- * `onPause`; the system's volume-changed broadcast keeps it current between the two.
+ * video speaker shows a struck glyph at volume 0 (`videoSound.effectiveMuted`). THE PAGE PULLS the
+ * current value when it attaches (`canariAudio.mediaVolume()`, [read]), so the order of the shell
+ * and the page never matters; this watch only PUSHES CHANGES, between `onResume` and `onPause`, from
+ * the system's volume-changed broadcast, and re-tells once at each resume for a change made while away.
  */
 class DeviceVolumeWatch(private val context: Context, private val webView: () -> WebView?) {
     private var receiver: BroadcastReceiver? = null
 
-    /** Registers the listener (once) and sends the current volume. */
+    /** Whether the last volume told to the page was 0: the log line is written at a crossing only. */
+    private var lastWasSilent: Boolean? = null
+
+    /** Registers the listener (once). */
     fun start() {
         if (receiver != null) return
         Log.d(TAG, "start: watching the media volume")
@@ -38,9 +42,10 @@ class DeviceVolumeWatch(private val context: Context, private val webView: () ->
             }
             receiver = registered
         } catch (e: Exception) {
-            Log.w(TAG, "start: the volume listener was not registered, the page shows the reader's answer only: ${e.javaClass.simpleName}")
+            Log.w(TAG, "start: the volume listener was not registered, the page keeps its last value: ${e.javaClass.simpleName}")
             return
         }
+        // A change made while the app was away: told if a page is there, else the page's pull covers it.
         tell()
     }
 
@@ -62,20 +67,16 @@ class DeviceVolumeWatch(private val context: Context, private val webView: () ->
             Log.d(TAG, "tell: no page is attached, nothing sent")
             return
         }
-        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        if (audio == null) {
-            Log.w(TAG, "tell: no audio service, nothing sent")
-            return
-        }
-        val fraction = DeviceVolume.fraction(
-            audio.getStreamVolume(AudioManager.STREAM_MUSIC),
-            audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        )
+        val fraction = read(context)
         if (fraction == null) {
-            Log.w(TAG, "tell: the music stream reports no maximum, nothing sent")
+            Log.w(TAG, "tell: the music volume could not be read, nothing sent")
             return
         }
-        Log.d(TAG, "tell: media volume ${(fraction * 100).toInt()}%") // log-safe: a percentage
+        val silent = fraction == 0.0
+        if (silent != lastWasSilent) {
+            Log.d(TAG, "tell: media volume ${if (silent) "reached 0" else "is above 0"}") // log-safe: a boolean
+            lastWasSilent = silent
+        }
         view.post {
             try {
                 view.evaluateJavascript(DeviceVolume.script(fraction), null)
@@ -85,10 +86,31 @@ class DeviceVolumeWatch(private val context: Context, private val webView: () ->
         }
     }
 
-    private companion object {
-        const val TAG = "DeviceVolumeWatch"
+    companion object {
+        private const val TAG = "DeviceVolumeWatch"
         /** The system's own (hidden) volume-changed action and its stream extra. */
-        const val ACTION = "android.media.VOLUME_CHANGED_ACTION"
-        const val EXTRA_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+        private const val ACTION = "android.media.VOLUME_CHANGED_ACTION"
+        private const val EXTRA_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
+
+        /**
+         * The music stream's volume as a fraction, or null when it cannot be read (logged). The ONE
+         * reader: the page's pull at attach and this watch's pushes answer the same question.
+         */
+        fun read(context: Context): Double? {
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (audio == null) {
+                Log.w(TAG, "read: no audio service")
+                return null
+            }
+            return try {
+                DeviceVolume.fraction(
+                    audio.getStreamVolume(AudioManager.STREAM_MUSIC),
+                    audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "read: the music volume threw: ${e.javaClass.simpleName}")
+                null
+            }
+        }
     }
 }

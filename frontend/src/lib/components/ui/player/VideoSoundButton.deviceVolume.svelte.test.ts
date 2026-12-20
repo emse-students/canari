@@ -29,3 +29,21 @@ describe('VideoSoundButton at device volume 0', () => {
     expect(document.querySelector('[data-video-sound="on"]')).not.toBeNull();
   });
 });
+
+describe('VideoFeedbackGlyph at device volume 0', () => {
+  it('a "sound on" tap pops the struck speaker while the device is silent', async () => {
+    const { default: Glyph } = await import('./VideoFeedbackGlyph.svelte');
+    instance = mount(Glyph, {
+      target: document.body,
+      props: { feedback: { kind: 'sound-on', n: 1 } },
+    });
+    flushSync();
+    const pop = document.querySelector('[data-video-glyph]');
+    expect(pop?.querySelector('.text-accent'), 'bright speaker with sound').not.toBeNull();
+    videoSound.setDeviceVolume(0);
+    flushSync();
+    const struck = document.querySelector('[data-video-glyph]');
+    expect(struck, 'the pop is still shown, the tap never looks dead').not.toBeNull();
+    expect(struck?.querySelector('.text-accent')).toBeNull();
+  });
+});
