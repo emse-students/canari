@@ -7,6 +7,7 @@
   import { ensureMyAssociations, retryFailedMyAssociationsProbe } from '$lib/associations/api';
   import { followAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
   import { installedStaleBuildRecovery } from '$lib/utils/staleBuild';
+  import { unloadPromptAllowed } from '$lib/navigation/unloadPrompt';
   import { afterNavigate, beforeNavigate, goto, onNavigate, preloadData } from '$app/navigation';
   import {
     onArrivedAtEntry,
@@ -261,12 +262,18 @@
         from &&
         from.url.origin === to.url.origin &&
         from.url.pathname + from.url.search === to.url.pathname + to.url.search
-      ) &&
-      installedStaleBuildRecovery()?.takeNavigationReload()
+      )
     ) {
-      cancel();
-      window.location.assign(to.url.href);
-      return;
+      // THE ONE UNLOAD-PROMPT GATE (`unloadPrompt.ts`, `unloadPrompt.callSites.test.ts`): a departure
+      // that prompts are suppressed for (a sign-out) is never held by this load. A reader with unsaved
+      // work still gets the ONE prompt: `assign` raises `beforeunload`, which only the gate's own
+      // listener answers.
+      if (!unloadPromptAllowed()) return;
+      if (installedStaleBuildRecovery()?.takeNavigationReload()) {
+        cancel();
+        window.location.assign(to.url.href);
+        return;
+      }
     }
     // The entry being left keeps its offset for a Back to it (`lib/navigation/navigationMemory.ts`,
     // which ignores a shallow navigation of any type itself).
