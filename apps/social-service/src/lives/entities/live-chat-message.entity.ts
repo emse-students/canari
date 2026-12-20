@@ -78,6 +78,13 @@ export class LiveChatMessage {
   @Column({ type: 'uuid', nullable: true })
   replayPostId: string | null;
 
+  /**
+   * Consent recorded AT WRITE TIME: the line was sent while the switch was on by a client that drew the
+   * notice. Only such a line is kept with the replay (migration 238).
+   */
+  @Column({ type: 'boolean', default: false })
+  replayConsent: boolean;
+
   /** Where the line sits on the replay's time line, ms from its first segment; NULL with `replayPostId`. */
   @Column({ type: 'integer', nullable: true })
   atMs: number | null;

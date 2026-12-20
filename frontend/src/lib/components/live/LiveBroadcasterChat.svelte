@@ -77,6 +77,7 @@
       deps: chatDeps,
     });
     s.setKey(keyHex);
+    s.setReplayNotice(replayChatKept);
     session = s;
     fetchLimits().then(
       (limits) => {
@@ -106,6 +107,11 @@
       // keys this component on the live id), the screen must not keep it.
       onViewers?.(null);
     };
+  });
+
+  // The notice drawn is the consent sent: a change of the prop reaches the session the same tick.
+  $effect(() => {
+    session?.setReplayNotice(replayChatKept);
   });
 
   function send(text: string): Promise<LiveChatSendFailure | null> {

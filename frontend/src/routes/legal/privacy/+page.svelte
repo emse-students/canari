@@ -290,25 +290,27 @@
           image d'aperçu), son titre comme texte, et reçoit commentaires et réactions comme une
           publication. Les réactions du direct ne sont pas rediffusées : elles sont supprimées quand
           la rediffusion est publiée. <strong>Chat conservé avec la rediffusion :</strong> lorsque l'app
-          l'indique sous la zone de saisie du chat (« Vos messages peuvent être conservés avec la rediffusion
-          »), vos messages encore affichés à la fin du direct sont conservés avec la rediffusion, toujours
-          chiffrés avec la clé du direct, avec leur place dans la vidéo, et supprimés avec elle (au plus
-          3 jours, jamais plus), quelle que soit la cause de la suppression. Les messages masqués, ceux
-          d'un spectateur retiré et ceux antérieurs à la première image ne sont pas conservés. Vous pouvez
-          retirer vous-même un de vos messages de la rediffusion à tout moment, et la suppression de votre
-          compte supprime vos messages. Sans cette indication, le chat n'est pas rediffusé : il est supprimé
-          quand la rediffusion est publiée. Elle ne peut être ni republiée ni repartagée dans un fil ;
-          ceux qui peuvent la voir peuvent l'enregistrer sur leur appareil, comme un CanaReel. Aucune
-          notification ne l'annonce, et la regarder ne prend pas de place de spectateur. Un direct coupé
-          par la modération ou arrêté par la suppression du compte n'en laisse pas, et la suppression
-          du compte de la personne qui diffusait met fin à ses rediffusions, y compris celles d'une association.
-          Si l'Éditeur désactive les rediffusions, un direct lancé ensuite n'est pas enregistré. Avant
-          votre premier direct, et de nouveau quand elles changent, vous acceptez les règles de publication
-          : la version acceptée et sa date sont conservées. Pour limiter les abus, le serveur garde aussi
-          l'heure de chacun de vos démarrages pendant une heure. Les journaux techniques notent les débuts
-          et fins de direct, les coupures et les retraits de spectateurs, avec le début de l'identifiant
-          du compte concerné, et, comme pour toute requête, le serveur web journalise l'adresse IP de
-          chaque lecture.
+          l'indique sous la zone de saisie du chat (« Tes messages sont conservés avec la rediffusion
+          »), les messages que vous envoyez pendant que cette indication est affichée sont conservés avec
+          la rediffusion (c'est enregistré pour chaque message au moment de l'envoi, jamais déduit ensuite
+          : un message écrit avant l'indication, ou depuis une version de l'app qui ne l'affiche pas,
+          est supprimé à la publication), toujours chiffrés avec la clé du direct, avec leur place dans
+          la vidéo, et supprimés avec elle (au plus 3 jours, jamais plus), quelle que soit la cause de
+          la suppression. Les messages masqués, ceux d'un spectateur retiré et ceux antérieurs à la première
+          image ne sont pas conservés. Vous pouvez retirer vous-même un de vos messages de la rediffusion
+          à tout moment, et la suppression de votre compte supprime vos messages. Sans cette indication,
+          le chat n'est pas rediffusé : il est supprimé quand la rediffusion est publiée. Elle ne peut
+          être ni republiée ni repartagée dans un fil ; ceux qui peuvent la voir peuvent l'enregistrer
+          sur leur appareil, comme un CanaReel. Aucune notification ne l'annonce, et la regarder ne prend
+          pas de place de spectateur. Un direct coupé par la modération ou arrêté par la suppression du
+          compte n'en laisse pas, et la suppression du compte de la personne qui diffusait met fin à ses
+          rediffusions, y compris celles d'une association. Si l'Éditeur désactive les rediffusions, un
+          direct lancé ensuite n'est pas enregistré. Avant votre premier direct, et de nouveau quand elles
+          changent, vous acceptez les règles de publication : la version acceptée et sa date sont conservées.
+          Pour limiter les abus, le serveur garde aussi l'heure de chacun de vos démarrages pendant une
+          heure. Les journaux techniques notent les débuts et fins de direct, les coupures et les retraits
+          de spectateurs, avec le début de l'identifiant du compte concerné, et, comme pour toute requête,
+          le serveur web journalise l'adresse IP de chaque lecture.
         </dd>
       </div>
       <div>

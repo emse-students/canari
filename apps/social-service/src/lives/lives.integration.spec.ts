@@ -1776,8 +1776,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     const line = async (liveId: string, who: string, ageMs: number, hidden = false) => {
       const id = (
         await q(
-          `INSERT INTO live_chat_messages ("liveId", seq, "authorId", "clientId", sealed, "hiddenAt", "mentionedUserIds", "createdAt")
-           VALUES ($1, $2, $3, gen_random_uuid(), $4, $5, ARRAY[$6]::text[], now() - $7 * interval '1 millisecond')
+          `INSERT INTO live_chat_messages ("liveId", seq, "authorId", "clientId", sealed, "hiddenAt", "mentionedUserIds", "createdAt", "replayConsent")
+           VALUES ($1, $2, $3, gen_random_uuid(), $4, $5, ARRAY[$6]::text[], now() - $7 * interval '1 millisecond', true)
            RETURNING id`,
           [
             liveId,
@@ -1920,6 +1920,56 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       await expect(lives.replay(BOB, ended.id)).resolves.toMatchObject({ chatKept: true });
       delete process.env.LIVE_REPLAY_CHAT_ENABLED;
       await expect(lives.replay(BOB, ended.id)).resolves.toMatchObject({ chatKept: false });
+    });
+
+    it('CONSENT IS PER LINE, RECORDED AT THE SEND: a line typed with the switch off, without the notice flag, or by a client that loaded before the flip is deleted at publication even when the switch is on by then; only a flagged line sent with the switch on is kept', async () => {
+      const chat = new LiveChatService(
+        ds,
+        { isUserMuted: async () => false } as unknown as ModerationService,
+        lives,
+        notifications
+      );
+      const live = await longLive();
+      await lives.ingest(ALICE, live.id, 0, segment(0));
+      await lives.ingest(ALICE, live.id, 1, segment(1));
+      await q(
+        `UPDATE live_segments SET "createdAt" = now() - interval '50 seconds' WHERE "liveId" = $1 AND "index" = 0`,
+        [live.id]
+      );
+      let n = 9000;
+      const send = async (who: string, replayNotice?: boolean) => {
+        await lives.mayWatch(who, live.id);
+        const clientId = `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+        const sealedText = Buffer.from('iv+ciphertext+tag of consent'.padEnd(40)).toString(
+          'base64'
+        );
+        const view = (await chat.post(who, live.id, {
+          clientId,
+          sealed: sealedText,
+          ...(replayNotice === undefined ? {} : { replayNotice }),
+        })) as { id: string };
+        return view.id;
+      };
+      // Switch OFF: even a client that says it drew the notice (a stale cache) records no consent.
+      const typedBeforeFlip = await send(BOB, true);
+      process.env.LIVE_REPLAY_CHAT_ENABLED = 'true';
+      const oldClient = await send(CAROL); // no flag: a client that never draws the notice
+      const flagged = await send(EVE, true);
+      const consent = async (id: string) =>
+        (await q(`SELECT "replayConsent" FROM live_chat_messages WHERE id = $1`, [id]))[0]
+          .replayConsent;
+      expect([
+        await consent(typedBeforeFlip),
+        await consent(oldClient),
+        await consent(flagged),
+      ]).toEqual([false, false, true]);
+      // Age the lines so they sit after the first segment, then publish with the switch ON.
+      await q(
+        `UPDATE live_chat_messages SET "createdAt" = now() - interval '20 seconds' WHERE "liveId" = $1`,
+        [live.id]
+      );
+      await lives.end(ALICE, live.id);
+      expect((await rows(live.id)).map((r) => r.id)).toEqual([flagged]);
     });
 
     it('the database refuses a half-placed line (a replay post with no place, or a place with no replay)', async () => {

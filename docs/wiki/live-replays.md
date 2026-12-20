@@ -902,7 +902,13 @@ rows C19 and C20 and the readings come first, [backlog](backlog.d/lives-replay-c
   `"atMs"` places the line on the replay's time line. Both NULL together or both set (the check). The cascade is the
   lifetime rule: whatever deletes the replay post (hourly expiry, the organiser's switch, moderation, the broadcaster's
   erasure) deletes its chat in the same statement.
-- **At publication** (`keepChatWithReplay`, same transaction as the post): hidden lines, lines older than the first
+- **Consent is per line, recorded at the send** (charter principle 1): `LiveChatService.post` writes
+  `"replayConsent" = (switch on NOW) AND (body.replayNotice === true)`; the client sends `replayNotice: true` only when its
+  composer draws the notice (`LiveChatSession.setReplayNotice`, fed by the live answer's `replayChatKept`). The switch at
+  publication decides nothing alone: a line typed before a flip, by an old client, or by a viewer who loaded the live before
+  the flip has no consent and is deleted.
+- **At publication** (`keepChatWithReplay`, same transaction as the post; a conflict with another run's post skips it,
+  that run did it): lines without consent, hidden lines, lines older than the first
   stored segment and a removed viewer's lines are deleted; the others get `replayPostId`, `atMs` (from the first
   segment's database clock, as the segments are placed) and an empty `mentionedUserIds`. Lines stay sealed under the live key.
 - **`GET /api/lives/:id/replay/chat?from=<seq>`**: the replay's own gate (`openReplay`, shared with `replay`), `no-store`,
@@ -911,10 +917,11 @@ rows C19 and C20 and the readings come first, [backlog](backlog.d/lives-replay-c
 - **`DELETE /api/lives/:id/replay/chat/:messageId`**: the author deletes their own kept line; idempotent, always 204.
 - Tests: `lives.integration.spec.ts` "the chat kept with a replay" (switch off, switch on, paging and blocks, the author's delete,
   the cascade, the check, the switch told on the live answer and the replay page).
+- **A hide of a kept line (the bureau, after the end) DELETES the row** instead of tombstoning it: nothing stays kept that nobody can see.
 - **The switch reaches the client from the server's own answers, never a probe**: `replayChatKept` on `GET /api/lives/:id`
   and on the start answer (EVERY live, because the composer line is drawn on every live, owner 2026-11-20), `chatKept` on
   each replay page. Off, the client draws no notice and asks for no chat.
-- **Client.** `LiveChatPanel` draws the fixed line "Vos messages peuvent être conservés avec la rediffusion" under the
+- **Client.** `LiveChatPanel` draws the fixed line "Tes messages sont conservés avec la rediffusion" under the
   composer (`live_chat_replay_notice`) on the viewer and the broadcaster screens. `ReplayPane` loads the lines once
   the first replay page named the key (`loadReplayChat`, `replayChat.ts`: every page, each line opened with
   `openLiveChatMessage`, a line that does not open dropped and logged, paging ended by proof) and draws, through

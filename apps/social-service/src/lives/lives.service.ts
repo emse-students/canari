@@ -116,7 +116,7 @@ export interface LiveView {
   keepsReplay?: boolean;
   /**
    * Whether the chat of a live is kept with its replay (`LIVE_REPLAY_CHAT_ENABLED`): told to EVERY
-   * reader of EVERY live, because the fixed line under the composer ("Vos messages peuvent être
+   * reader of EVERY live, because the fixed line under the composer ("Tes messages sont
    * conservés avec la rediffusion", owner 2026-11-20) is drawn on every live whether or not it keeps a
    * replay. The switch is the server's one fact; the client never probes for it.
    */
@@ -3008,14 +3008,9 @@ export class LivesService implements OnModuleDestroy {
         const keepChat = isReplayChatKept();
         if (!keepChat)
           await tx.query(`DELETE FROM live_chat_messages WHERE "liveId" = $1`, [liveId]);
-        const replayPostId =
-          post?.id ??
-          (
-            (await tx.query(`SELECT id FROM posts WHERE "liveId" = $1 AND kind = 'replay'`, [
-              liveId,
-            ])) as { id: string }[]
-          )[0]?.id;
-        if (keepChat && replayPostId) await this.keepChatWithReplay(tx, liveId, replayPostId);
+        // A post inserted by another run (the conflict below) means THAT run's transaction handled the chat
+        // too, by this same code: there is no second path to take here.
+        if (keepChat && post) await this.keepChatWithReplay(tx, liveId, post.id);
         await tx.query(`DELETE FROM live_reaction_bursts WHERE "liveId" = $1`, [liveId]);
         if (post) {
           this.logger.log(
@@ -3040,12 +3035,16 @@ export class LivesService implements OnModuleDestroy {
 
   /**
    * Hangs a live's chat on its replay post, in the publication's transaction (docs/wiki/live-replays.md,
-   * "The chat is kept with the replay"). Kept: the lines still standing (not hidden), written at or
+   * "The chat is kept with the replay"). CONSENT IS PER LINE, RECORDED AT WRITE TIME: only a line whose
+   * author's client drew the notice (`replayConsent`, set by `LiveChatService.post` when the switch was on
+   * AND the client said so) is kept; a line typed before the switch was flipped, by an older client, or by a
+   * viewer who loaded the live before the flip is deleted here as it always was. Kept: those lines still
+   * standing (not hidden), written at or
    * after the first stored segment, of an author the broadcaster did not remove; each gets its place
    * on the replay's time line (`atMs`, the same base as a segment's) and loses its mention addressees
    * (they served a one-minute notice window, and a kept line must hold no account but its author). Deleted now, not kept: the
    * hidden lines (nothing to show), the lines before the first segment (before any picture), and a
-   * removed viewer's lines. Reactions are not kept.
+   * removed viewer's lines, and every line with no consent. Reactions are not kept.
    */
   private async keepChatWithReplay(
     tx: EntityManager,
@@ -3055,7 +3054,7 @@ export class LivesService implements OnModuleDestroy {
     const [, erased] = (await tx.query(
       `DELETE FROM live_chat_messages m
         WHERE m."liveId" = $1 AND m."replayPostId" IS NULL
-          AND (m.sealed IS NULL
+          AND (m.sealed IS NULL OR NOT m."replayConsent"
                OR m."createdAt" < (SELECT min(s."createdAt") FROM live_segments s WHERE s."liveId" = $1)
                OR EXISTS (SELECT 1 FROM live_removed_viewers r
                            WHERE r."liveId" = $1 AND r."viewerId" = m."authorId"))`,
@@ -3071,7 +3070,7 @@ export class LivesService implements OnModuleDestroy {
       [liveId, replayPostId]
     )) as [unknown, number];
     this.logger.log(
-      `[LIVE_REPLAY] ${liveId}: chat kept with replay ${replayPostId} - ${kept} line(s) kept, ${erased} dropped (hidden, before the picture, or a removed viewer's)`
+      `[LIVE_REPLAY] ${liveId}: chat kept with replay ${replayPostId} - ${kept} line(s) kept, ${erased} dropped (no consent, hidden, before the picture, or a removed viewer's)`
     );
   }
 
@@ -3080,7 +3079,7 @@ export class LivesService implements OnModuleDestroy {
    * The replay's OWN gate ({@link openReplay}) - a viewer who cannot read the replay learns nothing,
    * the same neutral 404 - then the chat's rules: withheld from a reader the live's read grid
    * withholds it from (the page is empty), a reader's blocked authors are left out in SQL, a removed
-   * viewer's lines too, a hidden line is gone (its row is erased by the hide). The lines stay SEALED
+   * viewer's lines too, a hidden line is gone (the hide of a kept line deletes its row). The lines stay SEALED
    * under the live key the replay route already returned: this server reads none of them. Ordered by
    * the live's `seq`; `from` is the last `seq` read, `nextFrom` the cursor of the next page or null.
    */

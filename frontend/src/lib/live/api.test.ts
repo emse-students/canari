@@ -631,6 +631,13 @@ describe('the chat routes (WP-L6)', () => {
       body: JSON.stringify({ clientId: CLIENT, sealed: 'c2VhbGVk', mentions: [CARA] }),
     });
 
+    // The consent proof rides only when the client drew the notice.
+    apiFetch.mockResolvedValueOnce(json(201, { id: 'm3', seq: 3 }));
+    await postLiveMessage(LIVE, CLIENT, 'c2VhbGVk', [], true);
+    expect(apiFetch.mock.lastCall![1].body).toBe(
+      JSON.stringify({ clientId: CLIENT, sealed: 'c2VhbGVk', replayNotice: true })
+    );
+
     apiFetch.mockResolvedValueOnce(json(201, { burstId: CLIENT, seq: 3 }));
     await postLiveReactions(LIVE, CLIENT, { like: 2 });
     expect(apiFetch).toHaveBeenLastCalledWith(`https://social.test/api/lives/${LIVE}/reactions`, {

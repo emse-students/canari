@@ -43,7 +43,7 @@ author's delete), privacy page and register C19 together. `LIVE_REPLAY_CHAT_ENAB
 Delete this entry when that reading passes. Reactions are not replayed (not asked again).
 
 **Decided (owner, 2026-11-20, [decisions](../decisions/owner-decisions-of-2026-11-20.md)):** a fixed line
-under the composer on every live, "Vos messages peuvent être conservés avec la rediffusion", plus the
+under the composer on every live, "Tes messages sont conservés avec la rediffusion", plus the
 author deleting their own line from the replay; ONE switch (Rediffusion off deletes the chat and the
 reactions too); reactions replay as anonymous sums per window.
 

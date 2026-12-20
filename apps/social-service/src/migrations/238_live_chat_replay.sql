@@ -9,7 +9,11 @@
 -- `live_chat_messages."atMs"`: where the line sits on the replay's time line, in ms from its first
 -- segment, written once at publication. Both are NULL together or set together (the CHECK).
 --
--- ADDITIVE: two nullable columns (a catalogue change, no rewrite), a foreign key and a check added NOT
+-- `live_chat_messages."replayConsent"`: CONSENT PER LINE, written at the send (the switch was on AND the
+-- sending client drew the notice); only such a line is kept at publication. NOT NULL DEFAULT false is a
+-- catalogue-only change (a constant default, no table rewrite).
+--
+-- ADDITIVE: three columns (two nullable, one with a constant default) (a catalogue change, no rewrite), a foreign key and a check added NOT
 -- VALID then validated (no existing row has a value, so neither can fail; the scan takes a lock that
 -- blocks neither reads nor writes), one index. No row is read or written. Idempotent for CD.
 --
@@ -17,6 +21,7 @@
 --   ALTER TABLE live_chat_messages DROP CONSTRAINT IF EXISTS live_chat_messages_replay_fk;
 --   ALTER TABLE live_chat_messages DROP CONSTRAINT IF EXISTS live_chat_messages_replay_shape;
 --   DROP INDEX IF EXISTS live_chat_messages_replay_idx;
+--   ALTER TABLE live_chat_messages DROP COLUMN IF EXISTS "replayConsent";
 --   ALTER TABLE live_chat_messages DROP COLUMN IF EXISTS "atMs";
 --   ALTER TABLE live_chat_messages DROP COLUMN IF EXISTS "replayPostId";
 -- (lines kept by this release would then be deleted by the older image's publication, never kept longer.)
@@ -27,6 +32,7 @@ BEGIN;
 
 ALTER TABLE live_chat_messages ADD COLUMN IF NOT EXISTS "replayPostId" uuid NULL;
 ALTER TABLE live_chat_messages ADD COLUMN IF NOT EXISTS "atMs" integer NULL;
+ALTER TABLE live_chat_messages ADD COLUMN IF NOT EXISTS "replayConsent" boolean NOT NULL DEFAULT false;
 
 ALTER TABLE live_chat_messages DROP CONSTRAINT IF EXISTS live_chat_messages_replay_fk;
 ALTER TABLE live_chat_messages ADD CONSTRAINT live_chat_messages_replay_fk

@@ -414,14 +414,22 @@ export async function postLiveMessage(
   liveId: string,
   clientId: string,
   sealed: string,
-  mentions: readonly string[] = []
+  mentions: readonly string[] = [],
+  replayNotice = false
 ): Promise<LiveChatMessageWire | LiveChatTombstoneWire> {
   console.debug(`[LIVE_CHAT] send ${clientId} on ${liveId}: ${sealed.length} b64 chars`);
   return liveJson(`${livePath(liveId)}/messages`, 'Live message', {
     method: 'POST',
     // `mentions` are CANDIDATES (the `@[id]` tokens of the text): the server narrows them to the live's
     // audience and tells those people, once. Omitted when there are none, as an older server expects.
-    body: JSON.stringify({ clientId, sealed, ...(mentions.length > 0 ? { mentions } : {}) }),
+    // `replayNotice` is the proof this client drew "your messages are kept with the replay" under the
+    // composer: the server keeps a line with the replay only when it says so (consent per line).
+    body: JSON.stringify({
+      clientId,
+      sealed,
+      ...(mentions.length > 0 ? { mentions } : {}),
+      ...(replayNotice ? { replayNotice: true } : {}),
+    }),
   });
 }
 

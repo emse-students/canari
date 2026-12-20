@@ -7241,7 +7241,7 @@
   ],
   "live_chat_label": "Live chat",
   "live_chat_placeholder": "Comment...",
-  "live_chat_replay_notice": "Your messages may be kept with the replay",
+  "live_chat_replay_notice": "Your messages are kept with the replay",
   "live_chat_input_label": "Message to the live",
   "live_chat_send": "Send",
   "live_chat_pending": "Sending...",
