@@ -1182,7 +1182,7 @@
     // and a refresh that lands on a blocking answer afterwards is not lost: `PlatformGateOverlay`
     // is mounted in the root layout and derives from this same store, so it raises itself over
     // whatever the session has reached. The gate is the overlay; this call is the shortcut.
-    void refreshAppVersionCheck();
+    void refreshAppVersionCheck({ reuseAnswer: true });
     if (shouldBlockSessionUnlock(isGlobalAdmin())) {
       appendLog('[platform] MLS unlock blocked (maintenance or minimum version gate)');
       return false;

@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import {
   buildAppVersionCheckResult,
   fetchServerAppVersionOnce,
@@ -48,6 +49,13 @@ function saveRetentionRead(read: { days: ServedRetention['days']; readAt: number
 
 let lastCheck = $state<AppVersionCheckResult | null>(null);
 let inflight: Promise<AppVersionCheckResult> | null = null;
+/**
+ * Whether the LAST refresh of this process ended on a live answer. It is what lets a reader that
+ * only needs an answer ({@link RefreshOptions.reuseAnswer}) take the one already here instead of
+ * asking again; it is cleared by nothing but a refresh that failed, because every event that could
+ * have changed the answer (a return to the app, a reconnect) already forces a refresh of its own.
+ */
+let liveAnswered = false;
 /** The checkpoint-skip mode of the last LIVE answer this process obtained; see {@link serverCheckpointSkipMode}. */
 let liveCheckpointSkipMode: CheckpointSkipMode = 'off';
 /** The call-answer mode of the last LIVE answer this process obtained; see {@link serverCallAnswerUnlockMode}. */
@@ -436,12 +444,30 @@ export function shouldBlockSessionUnlock(isGlobalAdmin: boolean): boolean {
   return isMaintenanceBlockingCurrentUser(isGlobalAdmin);
 }
 
+/** What a caller of {@link refreshAppVersionCheck} may ask for. */
+export interface RefreshOptions {
+  /**
+   * Settle with the live answer this process already holds instead of asking again. For a READER
+   * that needs a verdict (a login page booting, an unlock) and not a new fact: the events that
+   * can change the answer (return to the app, reconnect, an admin's save) force their own refresh,
+   * so a reader never needs to ask on their behalf. Falls through to a request when no live answer
+   * is held (none yet, or the last refresh failed). Never a clock: nothing here ages.
+   */
+  reuseAnswer?: boolean;
+}
+
 /**
  * Calls `GET /api/version` and updates {@link getAppVersionCheck}.
  * Dedupes concurrent calls; retries on failure; uses cached metadata for instant UI.
  */
-export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
+export async function refreshAppVersionCheck(
+  opts: RefreshOptions = {}
+): Promise<AppVersionCheckResult> {
   if (inflight) return inflight;
+  if (opts.reuseAnswer && liveAnswered && lastCheck) {
+    Log.d('VERSION', 'a live answer is held - reused, no request');
+    return lastCheck;
+  }
   // Only THIS refresh's live answer may say `wake` (see serverPushMode): a failure or an offline
   // start below leaves `full`, never the value of an earlier answer.
   livePushMode = 'full';
@@ -480,6 +506,7 @@ export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
         }
       }
 
+      liveAnswered = live !== null;
       lastCheck = buildAppVersionCheckResult(serverInfo);
       return lastCheck;
     } catch (e) {
@@ -488,6 +515,7 @@ export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
       console.warn(
         `[VERSION] /api/version unreachable, falling back to cached metadata: ${String(e)}`
       );
+      liveAnswered = false;
       const fallback = buildAppVersionCheckResult(loadCachedServerInfo());
       if (!fallback.upToDate || fallback.belowMinVersion || fallback.maintenance.enabled) {
         lastCheck = fallback;

@@ -69,6 +69,26 @@ that secret. What authentik refuses is measured by `infrastructure/authentik/tes
   the verifier), never received through the browser, so the replay a `nonce` guards against has no
   path here. The client keeps that id_token only as the sign-out's `id_token_hint`.
 
+### How many `GET /api/version` a boot and a return cost (2026-12-20)
+
+One production day measured ~6 reads per client (2 906 for 491). Three rules now bound it, none a clock:
+
+- **One read per return to the app.** `watchVersionReturns` (`stores/versionReturn.ts`, mounted by the
+  root layout) latches that the app LEFT (blur, hidden page, background edge) and the first return
+  signal after it asks; `focus`, `visibilitychange` and the shell's edge of one return are one read.
+  The login page no longer asks on its own copies of those signals.
+- **A reader asks for the answer, not for a new one.** `refreshAppVersionCheck({ reuseAnswer: true })`
+  (login mount and init, the unlock, the privacy page) settles with the live answer the process holds,
+  and asks only when it holds none (none yet, or the last read failed). Events that can change the
+  answer (a return, a reconnect, an admin save, a login press, the About page) stay forced.
+- **An unchanged answer is a 304.** The server marks it `Cache-Control: no-cache` (it was never
+  stored, `no-store`) and the client reads with `cache: 'no-cache'`; Express's weak ETag matches while
+  the body does (no clock field in it), and a flipped maintenance switch is a new ETag and a full 200
+  (`version.controller.http.spec.ts`).
+
+Tests: `appVersionCheck.requestCount.test.ts` (a boot with four readers is one request),
+`versionReturn.test.ts` (one read per return).
+
 ### The press is not the first thing that happens, and the button must say so
 
 `handleLogin` does not go straight to `startOidcLogin`. It first awaits
