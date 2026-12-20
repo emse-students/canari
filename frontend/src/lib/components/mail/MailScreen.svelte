@@ -18,7 +18,7 @@
    * then is owed (`mailOutbox.svelte.ts`) and said once. The outbox's owed and refused sends are listed
    * above the conversations: a refused one is taken back into the composer, or deleted.
    */
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import {
     Archive,
     CircleSlash,
@@ -142,6 +142,8 @@
    * (or Escape) empties it and gives the title back.
    */
   let searchOpen = $state(untrack(() => client.store.searchText !== ''));
+  /** Whether the field takes the focus as it mounts: only when the reader opened it (never a remount or the end of a selection). */
+  let focusSearchOnOpen = $state(false);
   /** The ids a "Plus d'actions" or "Déplacer vers" sheet acts on, and whether they are flagged. */
   let sheet = $state<{
     kind: 'more' | 'move';
@@ -363,6 +365,9 @@
     Log.d('MAIL-UI', 'a view is picked: the search and the filter start over');
     // Explicit: unsubmitted text leaves the store's '' unchanged, so the sync effect would not fire.
     search = '';
+    // A folder switch gives the title back, like the close button.
+    searchOpen = false;
+    focusSearchOnOpen = false;
     void openView(next, '', 'all');
   }
 
@@ -457,7 +462,10 @@
   function focusSearch() {
     if (!searchOpen) {
       Log.d('MAIL-UI', 'the header becomes the search field');
+      focusSearchOnOpen = true;
       searchOpen = true;
+      // The field has taken the focus once it is drawn; a later redraw (a selection ending) must not.
+      void tick().then(() => (focusSearchOnOpen = false));
       return;
     }
     document.getElementById('mail-search')?.focus();
@@ -480,7 +488,10 @@
   function closeSearch() {
     Log.d('MAIL-UI', 'the search field is closed');
     searchOpen = false;
-    if (store.searchText !== '' || search !== '') onQuery('', filter);
+    focusSearchOnOpen = false;
+    // Typed but never submitted: the list holds no search, so nothing is listed again.
+    if (store.searchText !== '') onQuery('', filter);
+    else search = '';
   }
 
   /**
@@ -1137,7 +1148,7 @@
             placeholder={m.mail_search_placeholder()}
             id="mail-search"
             class="!p-0"
-            focusOnOpen
+            focusOnOpen={focusSearchOnOpen}
             oninput={clearedSearch}
             onclear={clearedSearch}
             onkeydown={(e: KeyboardEvent) => {
