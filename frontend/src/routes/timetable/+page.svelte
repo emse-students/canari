@@ -25,11 +25,11 @@
   import TimetableLinksMenu from '$lib/components/timetable/TimetableLinksMenu.svelte';
   import { linkStatusText } from '$lib/timetable/api';
   import {
+    activateTimetable,
     ensureTimetableWindow,
     loadTimetableAccount,
     openTimetable,
     patchLink,
-    switchTimetable,
     timetableAccount,
     timetableFromCache,
     timetableRead,
@@ -150,8 +150,7 @@
 
   async function activate(): Promise<void> {
     try {
-      await switchTimetable(true);
-      await openTimetable(anchor);
+      await activateTimetable(anchor);
     } catch (err) {
       Log.w('timetable', `activation failed: ${String(err)}`);
       showToast(timetableErrorText(err), 'error');
