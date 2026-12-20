@@ -872,6 +872,18 @@ export async function getAssociation(id: string): Promise<Association> {
   return request<Association>(`/api/associations/${encodeURIComponent(id)}`);
 }
 
+/**
+ * One association out of the SHARED, CACHED catalogue ({@link listAssociations}), or `null` when it
+ * is not in it (deleted). For a screen that shows MANY associations by id (a feed of live cards):
+ * the catalogue is one request for all of them, where {@link getAssociation} is one distinct address
+ * per association.
+ */
+export async function getAssociationFromCatalogue(id: string): Promise<Association | null> {
+  const found = (await listAssociations()).find((a) => a.id === id) ?? null;
+  if (!found) console.warn(`[ASSOCIATIONS] ${id.slice(0, 8)} is not in the catalogue`);
+  return found;
+}
+
 export async function getAssociationBySlug(slug: string): Promise<Association> {
   return request<Association>(`/api/associations/slug/${encodeURIComponent(slug)}`);
 }

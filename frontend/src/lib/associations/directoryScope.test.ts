@@ -113,3 +113,21 @@ describe('writes that change the directory drop it', () => {
     expect(paths()).toEqual(['/api/associations?scope=directory']);
   });
 });
+
+describe('getAssociationFromCatalogue - a feed of cards reads ONE catalogue', () => {
+  it('serves N associations by id from one request, and null for an absent one', async () => {
+    request.mockImplementation(async () =>
+      ok([
+        { id: 'a1', name: 'A' },
+        { id: 'a2', name: 'B' },
+        { id: 'a3', name: 'C' },
+      ])
+    );
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { getAssociationFromCatalogue } = await freshApi();
+    const got = await Promise.all(['a1', 'a2', 'a3'].map((id) => getAssociationFromCatalogue(id)));
+    expect(got.map((a) => a?.name)).toEqual(['A', 'B', 'C']);
+    expect(await getAssociationFromCatalogue('gone')).toBeNull();
+    expect(paths()).toEqual(['/api/associations?scope=all']);
+  });
+});

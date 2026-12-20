@@ -5,13 +5,13 @@
    * for the feed's LIVE card and the viewer's top bar, so the two never name a live differently.
    *
    * A live row carries ids only (`GET /api/lives`), so the name is resolved here: the member's from
-   * the display-name cache (one batched profile fetch), the association's from its record. The
+   * the display-name cache (one batched profile fetch), the association's from the cached catalogue (ONE read for every card of the feed, never one per live). The
    * resolved name is handed back through `onName` for the caller's accessible label.
    */
   import { untrack } from 'svelte';
   import Avatar from '$lib/components/shared/Avatar.svelte';
   import AssociationAvatar from '$lib/components/shared/AssociationAvatar.svelte';
-  import { getAssociation } from '$lib/associations/api';
+  import { getAssociationFromCatalogue } from '$lib/associations/api';
   import { getUserDisplayNameSync, resolveUserDisplayName } from '$lib/utils/users/displayName';
   import type { LiveListItem } from '$lib/live/types';
   import { m } from '$lib/paraglide/messages';
@@ -44,11 +44,11 @@
     logoUrl = null;
     if (asso) {
       name = m.live_association_unknown();
-      getAssociation(asso).then(
-        (a) => {
-          if (!current) return;
-          name = a.name;
-          logoUrl = a.logoUrl;
+      getAssociationFromCatalogue(asso).then(
+        (found) => {
+          if (!current || !found) return;
+          name = found.name;
+          logoUrl = found.logoUrl;
         },
         (e: unknown) => {
           console.warn(`[LIVE] association ${asso} of a live could not be read (${String(e)})`);

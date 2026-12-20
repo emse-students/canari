@@ -1556,18 +1556,6 @@ export class ChannelService {
     return res.json();
   }
 
-  async getRolePermissions(roleId: string): Promise<{
-    roleId: string;
-    roleName: string;
-    permissions: string[];
-  }> {
-    const res = await this.fetchWithAuth(
-      `${this.baseUrl}/api/channels/roles/${encodeURIComponent(roleId)}/permissions`
-    );
-    await this.handleError(res);
-    return res.json();
-  }
-
   /**
    * Grants or revokes ONE permission on a role, and returns the role's whole list as the server
    * holds it AFTERWARDS.
