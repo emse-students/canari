@@ -107,6 +107,11 @@ maybe('the unread count of a salon at mentions, against PostgreSQL (migration 20
     });
     await ds.initialize();
     await ds.synchronize();
+    // Production's column is timestamptz (migration 093); synchronize() makes it a bare timestamp,
+    // which node-pg reads in the HOST's zone while PostgreSQL wrote it in its own. On any non-UTC
+    // machine the read mark then landed an offset past the newest message and the service
+    // (rightly) bounded it. Same type as production, so the instant round-trips on any host.
+    await ds.query(`ALTER TABLE channel_messages ALTER COLUMN "createdAt" TYPE timestamptz`);
     for (const sql of migrations) await ds.query(sql);
     // Applied twice: the CD step may repeat a file.
     await ds.query(migrations[1]);
