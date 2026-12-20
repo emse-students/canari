@@ -959,6 +959,8 @@ describe('a send into a row typed "Mes notes" needs its MLS tree to say so', () 
     const ctx = selfContext({ leaves: [], held: true, unreadable: true });
     await messaging.handleSendChat(ctx, 'private words');
     expect(enqueueMock).not.toHaveBeenCalled();
+    // Held but its tree throws: the screen says it cannot be read now, not that it is arriving.
+    expect(vi.mocked(ctx.setSendError)).toHaveBeenCalledWith(m.conversation_self_unreadable());
     expect(ctx.conversations.get(CONVO)!.conversationType).toBe('self');
     expect(
       vi.mocked(

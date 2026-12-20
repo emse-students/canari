@@ -128,7 +128,13 @@
     // The confirmation says what else goes: the notes and hides of this link (never erased silently).
     // Read from the sealed copy, so it is true with the Calendrier off or just opened; the same list is what goes.
     const announced = await announceLinkEntries(id);
-    const owed = announced && announced.length > 0 ? ` ${m.timetable_remove_confirm_layer()}` : '';
+    // A sealed copy that cannot be read announces nothing and would leave a dead link with no floor: refused, visibly.
+    if (announced === null) {
+      showToast(m.timetable_remove_blocked_unreadable(), 'error');
+      return;
+    }
+    // The removal always writes the link's floor (a note another device wrote on it is dropped when it syncs).
+    const owed = ` ${m.timetable_remove_confirm_layer()}`;
     const ok = await showConfirm(
       `${m.timetable_remove_confirm_title()} ${m.timetable_remove_confirm_body()}${owed}`,
       {

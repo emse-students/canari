@@ -257,8 +257,11 @@
   import { mergeRelayedBatch } from '$lib/utils/chat/messageMerge';
   import { mergeAnnouncedMessage } from '$lib/utils/chat/salonEcho';
   import { forgetDeliveredSalonSend, sendCalendarPersonal } from '$lib/utils/chat/messaging';
-  import { setPersonalCarrier } from '$lib/timetable/personalLayerSync';
-  import { selfTreeDeviceIds, selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
+  import {
+    onPersonalNotesLostToDeletion,
+    setPersonalCarrier,
+  } from '$lib/timetable/personalLayerSync';
+  import { selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
   import { resealOwedElsewhere } from '$lib/utils/resealOwedLock';
   import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
 
@@ -699,24 +702,17 @@
           }
           return outcome.key;
         },
-        // The devices of the self thread's MLS tree: with the devices ever seen, what a floor is released
-        // by. A tree that is not read, or not the account's own, answers null and releases nothing.
-        treeDevices: (selfKey) =>
-          selfTreeDeviceIds(convCtx().ensureMls(), selfKey, globalSession.userId),
-        // The known devices the server PROVES can never publish again (owner revoked, install retired):
-        // the only absent devices that stop holding a floor back. Unreachable: none.
-        revoked: async (ids) => {
-          const mls = convCtx().ensureMls();
-          if (!mls) return [];
-          const answers = await Promise.all(
-            ids.map(async (id) => ((await mls.isDeviceRevoked(globalSession.userId, id)) ? id : ''))
-          );
-          return answers.filter((id) => id !== '');
-        },
         send: sendCalendarPersonal,
       });
     });
-    return () => setPersonalCarrier(null);
+    // A deletion made on another device removed a note this device wrote and had not told yet: said once.
+    const offLost = onPersonalNotesLostToDeletion(() =>
+      showToast(m.timetable_layer_own_note_deleted(), 'info')
+    );
+    return () => {
+      offLost();
+      setPersonalCarrier(null);
+    };
   });
   // THE NOTEPAD MOVES INTO "MES NOTES" (`notepadMigration.ts`): once per signed-in account whose
   // conversations are all drawn, from the leader tab only (a follower neither creates nor posts on

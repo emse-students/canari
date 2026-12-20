@@ -2211,9 +2211,14 @@ export function useMessaging() {
    * echo along. One place, so the composer, a forward and a retry cannot disagree on either.
    */
   /** {@link confirmSelfRow} for a write: a group not held yet is refused too, and a demotion is saved. */
-  function confirmSelfStrict(ctx: MessagingContext, key: string): Promise<boolean> {
+  function confirmSelfStrict(
+    ctx: MessagingContext,
+    key: string,
+    onRefused?: (why: 'not_held' | 'unreadable' | 'foreign') => void
+  ): Promise<boolean> {
     return confirmSelfRow(ctx.conversations, key, ctx.ensureMls(), ctx.userId, {
       strict: true,
+      onRefused,
       persist: async (k) => {
         const row = ctx.conversations.get(k);
         if (row && ctx.storage) {
@@ -4295,14 +4300,22 @@ export function useMessaging() {
 
     // A row typed "Mes notes" takes a text OR a file only when its MLS tree says so (nothing is claimed yet).
     const sentTo = ctx.selectedContact;
-    if (convo.conversationType === 'self' && !(await confirmSelfStrict(ctx, sentTo))) {
+    const selfRefusal: { why: 'not_held' | 'unreadable' | 'foreign' } = { why: 'foreign' };
+    if (
+      convo.conversationType === 'self' &&
+      !(await confirmSelfStrict(ctx, sentTo, (why) => {
+        selfRefusal.why = why;
+      }))
+    ) {
       ctx.log('[SEND] Abort: the row is typed Mes notes but its MLS tree does not confirm it.');
-      // A row still typed self was not demoted: its group is not held yet (or not readable yet), which
-      // passes by itself - say that; a demoted row is a real refusal.
+      // Say what is true: the group is still arriving from another device (nothing to do), or it is held
+      // but its tree throws (not readable on this device now), or the tree is not the account's own.
       sayOnScreen(
-        ctx.conversations.get(sentTo)?.conversationType === 'self'
+        selfRefusal.why === 'not_held'
           ? m.conversation_self_arriving()
-          : m.chat_send_error_generic()
+          : selfRefusal.why === 'unreadable'
+            ? m.conversation_self_unreadable()
+            : m.chat_send_error_generic()
       );
       return false;
     }

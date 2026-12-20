@@ -14,6 +14,8 @@ export interface ConfirmSelfOptions {
    * Welcome installs later), but not demoted. Absent: a group not held yet is left as it is.
    */
   strict?: boolean;
+  /** Told WHY a row was refused, so the screen can say what is true (still arriving, not readable, or not the account's own). */
+  onRefused?: (why: 'not_held' | 'unreadable' | 'foreign') => void;
   /** Saves the demoted row, so the next restore does not rebuild "Mes notes" from the stored label. */
   persist?: (key: string) => Promise<void>;
 }
@@ -38,14 +40,19 @@ export async function confirmSelfRow(
   if (!row || row.conversationType !== 'self') return true;
   const state = await selfTreeState(mls, row.id, userId);
   if (state === 'mine') return true;
-  if (state === 'not_held') return opts.strict !== true;
+  if (state === 'not_held') {
+    if (opts.strict === true) opts.onRefused?.('not_held');
+    return opts.strict !== true;
+  }
   if (state === 'unreadable') {
+    opts.onRefused?.('unreadable');
     Log.d(
       'SELF',
       `${id.slice(0, 8)}... its MLS tree cannot be read now: refused for now, not re-typed`
     );
     return false;
   }
+  opts.onRefused?.('foreign');
   const now = conversations.get(id);
   if (now && now.conversationType === 'self') {
     conversations.set(id, retypedAsGroup(now));

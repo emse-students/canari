@@ -17,8 +17,10 @@ vi.mock('$lib/timetable/api', async (importOriginal) => ({
   ...api,
 }));
 vi.mock('$lib/stores/confirm.svelte', () => ({ showConfirm: vi.fn(async () => true) }));
+vi.mock('$lib/stores/toast.svelte', () => ({ showToast: vi.fn() }));
 
 import { showConfirm } from '$lib/stores/confirm.svelte';
+import { showToast } from '$lib/stores/toast.svelte';
 import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import { resetTimetableForTests } from '$lib/timetable/timetableStore.svelte';
 import { entryKey, sessionIdOf, valueOf } from '$lib/timetable/personalLayer';
@@ -231,13 +233,26 @@ describe('removing a link that carries notes', () => {
     for (const k of keys) expect(valueOf(layer, k)).not.toBeNull();
   });
 
-  it('does not mention notes when the link has none', async () => {
+  it('says it even when the link has no note yet: the removal always writes the link floor', async () => {
     api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
     const root = await render();
     root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
     await settle();
-    expect(vi.mocked(showConfirm).mock.calls.at(-1)![0]).not.toContain(
+    expect(vi.mocked(showConfirm).mock.calls.at(-1)![0]).toContain(
       m.timetable_remove_confirm_layer()
+    );
+  });
+
+  it('refuses the removal, visibly, when the notes cannot be read now', async () => {
+    resetPersonalLayerSyncForTests(); // no carrier: the sealed copy cannot be reached
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    await settle();
+    expect(showConfirm).not.toHaveBeenCalled();
+    expect(api.removeTimetableLink).not.toHaveBeenCalled();
+    expect(vi.mocked(showToast)).toHaveBeenCalledWith(
+      m.timetable_remove_blocked_unreadable(),
+      'error'
     );
   });
 });

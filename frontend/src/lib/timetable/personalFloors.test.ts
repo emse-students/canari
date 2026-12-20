@@ -1,21 +1,18 @@
-/** The floors' own rules: the hash, the join, the retired memory, the acknowledgements and the release. */
+/** The floors' own rules: the hash, the join, the cap and the one reason a floor is answered. */
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_RETIRED,
-  covers,
-  floorOwedTo,
+  LINK_FLOOR,
+  MAX_FLOORS,
+  capFloors,
+  floorsAhead,
   floorsOf,
   hashKey,
   isHash,
   joinFloors,
-  recordFloorAcks,
-  registerDevices,
-  releasable,
-  retire,
-  type SenderCover,
+  linkIdOfKey,
+  linkRemoved,
+  refuses,
 } from './personalFloors';
-
-const none: SenderCover = { floors: {}, liveNotes: new Map() };
 
 describe('the key hash', () => {
   it('is 16 lowercase hex characters, stable, and different for different keys', () => {
@@ -45,64 +42,46 @@ describe('floors as data', () => {
   it('reads only well-formed floors and counts the rest', () => {
     const out = floorsOf(
       { aaaaaaaaaaaaaaaa: 3, bad: 2, bbbbbbbbbbbbbbbb: 0, cccccccccccccccc: 1.5 },
-      10,
       100
     );
     expect(out.floors).toEqual({ aaaaaaaaaaaaaaaa: 3 });
     expect(out.dropped).toBe(3);
-    expect(floorsOf([1, 2], 10, 100).floors).toEqual({});
+    expect(floorsOf([1, 2], 100).floors).toEqual({});
   });
 
-  it('retires first in first out past its cap and never forgets a counter it holds', () => {
-    const batch: Record<string, number> = {};
-    for (let i = 0; i < MAX_RETIRED + 5; i++) batch[i.toString(16).padStart(16, '0')] = 1;
-    const retired = retire({}, batch);
-    expect(Object.keys(retired)).toHaveLength(MAX_RETIRED);
-    expect(retired['0000000000000000']).toBeUndefined();
-    expect(retire({ aaaaaaaaaaaaaaaa: 5 }, { aaaaaaaaaaaaaaaa: 2 }).aaaaaaaaaaaaaaaa).toBe(5);
-  });
-});
-
-describe('acknowledging and releasing', () => {
-  const H = 'aaaaaaaaaaaaaaaa';
-  const held = { [H]: 2 };
-
-  it('a sender acknowledges a floor by carrying it, or by writing the note past it', () => {
-    expect(covers({ floors: { [H]: 2 }, liveNotes: new Map() }, H, 2)).toBe(true);
-    expect(covers({ floors: { [H]: 1 }, liveNotes: new Map() }, H, 2)).toBe(false);
-    expect(covers({ floors: {}, liveNotes: new Map([[H, 3]]) }, H, 2)).toBe(true);
-    expect(covers({ floors: {}, liveNotes: new Map([[H, 2]]) }, H, 2)).toBe(false); // a live copy AT the floor is the stale one
+  it('holds to the cap by keeping the highest counters, and says how many left', () => {
+    const f = { aaaaaaaaaaaaaaaa: 1, bbbbbbbbbbbbbbbb: 5, cccccccccccccccc: 3 };
+    expect(capFloors(f, 3)).toEqual({ floors: f, dropped: 0 });
+    expect(capFloors(f, 2)).toEqual({
+      floors: { bbbbbbbbbbbbbbbb: 5, cccccccccccccccc: 3 },
+      dropped: 1,
+    });
   });
 
-  it('records an ack once, registers the sender, and forgets acks of a floor no longer held', () => {
-    const first = recordFloorAcks({}, [], held, { floors: held, liveNotes: new Map() }, 'devB');
-    expect(first.known).toEqual(['devB']);
-    expect(first.acks[H]).toEqual([0]);
-    const again = recordFloorAcks(
-      first.acks,
-      first.known,
-      held,
-      { floors: held, liveNotes: new Map() },
-      'devB'
+  it('is 5000 floors of about 24 characters: the cap sits inside the size it was computed for', () => {
+    const f: Record<string, number> = {};
+    for (let i = 0; i < MAX_FLOORS; i++) f[i.toString(16).padStart(16, '0')] = 1000 + i;
+    const size = JSON.stringify(f).length;
+    expect(size).toBeGreaterThan(100_000);
+    expect(size).toBeLessThan(130_000);
+  });
+
+  it('answers a floor only to a peer that lacks it or holds it lower', () => {
+    expect(floorsAhead({ aaaaaaaaaaaaaaaa: 2 }, {})).toBe(true);
+    expect(floorsAhead({ aaaaaaaaaaaaaaaa: 2 }, { aaaaaaaaaaaaaaaa: 1 })).toBe(true);
+    expect(floorsAhead({ aaaaaaaaaaaaaaaa: 2 }, { aaaaaaaaaaaaaaaa: 2, bbbbbbbbbbbbbbbb: 9 })).toBe(
+      false
     );
-    expect(again.acks).toBe(first.acks);
-    const pruned = recordFloorAcks(first.acks, first.known, {}, none, 'devB');
-    expect(pruned.acks).toEqual({});
+    expect(floorsAhead({}, { aaaaaaaaaaaaaaaa: 2 })).toBe(false);
   });
 
-  it('releases only when every known device but this one acknowledged, and never with the tree unread', () => {
-    const known = ['devA', 'devB', 'devC'];
-    expect(releasable(held, { [H]: [1] }, known, 'devA', true)).toEqual([]);
-    expect(releasable(held, { [H]: [1, 2] }, known, 'devA', true)).toEqual([H]);
-    expect(releasable(held, { [H]: [1, 2] }, known, 'devA', false)).toEqual([]);
-    // A blanked slot (a device proven gone) no longer holds it back.
-    expect(releasable(held, { [H]: [1] }, ['devA', 'devB', ''], 'devA', true)).toEqual([H]);
-  });
-
-  it('owes a floor to a sender that never acknowledged it, and to nobody that did', () => {
-    const known = registerDevices([], ['devA', 'devB']);
-    expect(floorOwedTo(held, {}, known, 'devB')).toBe(true);
-    expect(floorOwedTo(held, { [H]: [1] }, known, 'devB')).toBe(false);
-    expect(floorOwedTo({}, {}, known, 'devB')).toBe(false);
+  it('refuses a note at or below its floor, and a hide or note of a removed link at any counter', () => {
+    const floors = { [hashKey('n:l1|u|o')]: 3, [hashKey('L:l2')]: LINK_FLOOR };
+    expect(refuses(floors, 'n:l1|u|o', 3)).toBe(true);
+    expect(refuses(floors, 'n:l1|u|o', 4)).toBe(false);
+    expect(refuses(floors, 'h:l2|u|o', 500)).toBe(true);
+    expect(refuses(floors, 's:own1', 1)).toBe(false);
+    expect(linkRemoved(floors, 'n:l2|x|y')).toBe(true);
+    expect(linkIdOfKey('c:subject')).toBeNull();
   });
 });

@@ -19,7 +19,7 @@
  * `a`) are dropped by the same rule on every device once that date lies before the cut-off
  * ({@link ageCutoff}), and an old one a stale snapshot brings back is dropped again at the next pass.
  * A NOTE NEVER AGES (owner, 2026-12-20), so it has NO tombstone: deleting it writes a FLOOR
- * ({@link FloorBook}, `personalFloors.ts`) that refuses every entry of that key at or below the deleted
+ * (`personalFloors.ts`) that refuses every entry of that key at or below the deleted
  * counter, for ever on the device and on the wire until every device ever seen has acknowledged it. A growing
  * edit past the budget is REFUSED, visibly, instead of forgetting anything.
  *
@@ -27,15 +27,13 @@
  */
 import type { LinkRead } from './api';
 import {
-  EMPTY_BOOK,
   MAX_FLOORS,
-  MAX_INCOMING_FLOORS,
+  capFloors,
   floorsOf,
   hashKey,
   joinFloors,
   noteCoverR,
   refuses,
-  type FloorBook,
   type Floors,
 } from './personalFloors';
 import type { CalEvent } from './timetableLogic';
@@ -331,7 +329,7 @@ export function editLayer(
   /** The age-out edge ({@link ageCutoff}): a hide or own slot before it is refused (`past`), never made and dropped silently. */
   cutoffMs?: number,
   /** What the device refuses already: a note's edit starts above its floor, a note's deletion adds one. */
-  book: FloorBook = EMPTY_BOOK
+  floors: Floors = {}
 ): EditOutcome {
   const kind = kindOf(key);
   if (kind === null || key.length > MAX_KEY || deviceId === '' || deviceId.length > MAX_PART) {
@@ -356,14 +354,14 @@ export function editLayer(
     // A NOTE IS DELETED BY A FLOOR, never a tombstone: nothing is left in the layer to bring it back.
     if (!held) return { ok: false, reason: 'invalid' };
     const h = hashKey(key);
-    const at = Math.max(held.r, noteCoverR(book, key)) + 1;
+    const at = Math.max(held.r, noteCoverR(floors, key)) + 1;
     if (at > MAX_R) return { ok: false, reason: 'invalid' };
-    if (book.floors[h] === undefined && Object.keys(book.floors).length >= MAX_FLOORS) {
+    if (floors[h] === undefined && Object.keys(floors).length >= MAX_FLOORS) {
       return { ok: false, reason: 'floors_full' };
     }
     const without = new Map(layer);
     without.delete(key);
-    return { ok: true, layer: without, entry: null, floors: { ...book.floors, [h]: at } };
+    return { ok: true, layer: without, entry: null, floors: { ...floors, [h]: at } };
   }
   let anchor: string | undefined;
   if (stored === null) {
@@ -372,7 +370,7 @@ export function editLayer(
     if (held.v === null) return { ok: true, layer, entry: held };
     anchor = anchorOf(held) ?? undefined;
   }
-  const r = Math.max(held?.r ?? 0, kind === 'n' ? noteCoverR(book, key) : 0) + 1;
+  const r = Math.max(held?.r ?? 0, kind === 'n' ? noteCoverR(floors, key) : 0) + 1;
   if (r > MAX_R) return { ok: false, reason: 'invalid' };
   const entry: LayerEntry = {
     k: key,
@@ -391,52 +389,29 @@ export function editLayer(
   return { ok: true, layer: next, entry };
 }
 
-/** What a merge came to: the merged layer, and whether it differs from the local one. */
-export interface MergeResult {
-  layer: Layer;
-  changed: boolean;
-}
-
-/**
- * Merges received entries into `local`: per key, the entry that {@link beats} the other stays. The
- * same set of entries gives the same layer in any order, and merging twice changes nothing. Entries
- * are NOT bounded here beyond the tombstone bound: a peer's layer is taken whole, since refusing a
- * peer's entry would make two devices differ for ever.
- */
-export function mergeEntries(local: Layer, incoming: readonly LayerEntry[]): MergeResult {
-  const next = new Map(local);
-  let changed = false;
-  for (const entry of incoming) {
-    const held = next.get(entry.k);
-    if (!held || beats(entry, held)) {
-      next.set(entry.k, entry);
-      changed = true;
-    }
-  }
-  return changed ? { layer: next, changed } : { layer: local, changed: false };
-}
-
 /** What {@link mergeState} came to. */
 export interface StateMerge {
   layer: Layer;
-  /** The published floors after the merge. */
+  /** The floors after the merge. */
   floors: Floors;
   /** The layer or the floors differ from the local ones. */
   changed: boolean;
-  /** A floor this device had neither published nor retired reached it: the news that is acknowledged by publishing. */
-  learnedFloor: boolean;
+  /** The live local entries a floor of this merge removed: the caller tells the member when one is its own unsent edit. */
+  removed: LayerEntry[];
+  /** How many floors past {@link MAX_FLOORS} the join had to leave out (the lowest counters): an error to log, never silent. */
+  floorsDropped: number;
 }
 
 /**
- * {@link mergeEntries} UNDER THE FLOORS. A floor of the sender (`incomingFloors`, or a note tombstone an
- * older build wrote, read as one) joins ours when it is above both our floor and our retired one - that
- * is {@link StateMerge.learnedFloor}; one already retired is stale news and is neither adopted nor
- * answered, which is what ends an exchange. Every local entry the book then refuses is dropped, and an
- * incoming entry it refuses is never taken. The merge stays commutative, associative and idempotent.
+ * Merges a snapshot into `local` UNDER THE FLOORS: per key the entry that {@link beats} the other stays,
+ * a floor of the sender (`incomingFloors`, or a note tombstone an older build wrote, read as one) joins
+ * ours by the higher counter and is held to {@link MAX_FLOORS} keeping the highest, every local entry the
+ * floors then refuse is dropped, and an incoming entry they refuse is never taken. The same set of
+ * snapshots gives the same layer in any order, and merging twice changes nothing.
  */
 export function mergeState(
   local: Layer,
-  book: FloorBook,
+  floors: Floors,
   incoming: readonly LayerEntry[],
   incomingFloors: Floors
 ): StateMerge {
@@ -447,23 +422,20 @@ export function mergeState(
       wire[h] = Math.max(wire[h] ?? 0, e.r);
     }
   }
-  const news: Record<string, number> = {};
-  for (const [h, r] of Object.entries(wire)) {
-    if (r > Math.max(book.floors[h] ?? 0, book.retired[h] ?? 0)) news[h] = r;
-  }
-  const joined = joinFloors(book.floors, news);
-  const next: FloorBook = { floors: joined.floors, retired: book.retired };
+  const joined = joinFloors(floors, wire);
+  const capped = capFloors(joined.floors, MAX_FLOORS);
   const layer = new Map(local);
-  let layerChanged = false;
+  const removed: LayerEntry[] = [];
   for (const e of local.values()) {
-    if (refuses(next, e.k, e.r)) {
+    if (refuses(capped.floors, e.k, e.r)) {
       layer.delete(e.k);
-      layerChanged = true;
+      if (e.v !== null) removed.push(e);
     }
   }
+  let layerChanged = removed.length > 0 || layer.size !== local.size;
   for (const entry of incoming) {
     if (entry.v === null && kindOf(entry.k) === 'n') continue;
-    if (refuses(next, entry.k, entry.r)) continue;
+    if (refuses(capped.floors, entry.k, entry.r)) continue;
     const held = layer.get(entry.k);
     if (!held || beats(entry, held)) {
       layer.set(entry.k, entry);
@@ -472,9 +444,10 @@ export function mergeState(
   }
   return {
     layer: layerChanged ? layer : local,
-    floors: joined.floors,
-    changed: layerChanged || joined.raised.length > 0,
-    learnedFloor: joined.raised.length > 0,
+    floors: capped.floors,
+    changed: layerChanged || capped.floors !== floors,
+    removed,
+    floorsDropped: capped.dropped,
   };
 }
 
@@ -598,7 +571,7 @@ export function parseSnapshot(
     if (claim) claim.x = tieKey(entry);
     entries.push(entry);
   }
-  const wired = floorsOf(raw.f, MAX_INCOMING_FLOORS, MAX_R);
+  const wired = floorsOf(raw.f, MAX_R);
   return { ok: true, entries, claims, floors: wired.floors, dropped: dropped + wired.dropped };
 }
 

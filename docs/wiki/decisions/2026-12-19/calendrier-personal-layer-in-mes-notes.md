@@ -32,7 +32,7 @@ read them). The one channel only the member's own devices belong to is "Mes note
 ## The snapshot frame
 
 `calendar_personal` is a silent, durable control event on the self thread (`utils/chat/messaging.ts`
-`sendCalendarPersonal`). Its data is a FULL SNAPSHOT: `{ v: 1, d: <device id>, e: [entry...], f?: { <key hash>: <r> } }`, entries in key order, the published floors (below) in `f`. The snapshot's `d` is credited with the acknowledgements, so it must be present and, when the delivery names the sending device, equal to it (a mismatch is refused).
+`sendCalendarPersonal`). Its data is a FULL SNAPSHOT: `{ v: 1, d: <device id>, e: [entry...], f?: { <key hash>: <r> } }`, entries in key order, the floors (below) in `f`. The snapshot's `d` must be present and, when the delivery names the sending device (the MLS-verified leaf), equal to it: a mismatch is refused.
 
 **Why a snapshot and not a delta.** A device that joins the self group later cannot read the epochs before it
 (MLS), and a replay of the log is not applied (decision 6 of the 2026-12-17 page). A delta stream would leave a new phone
@@ -74,51 +74,48 @@ the same set of frames hold the same layer, in any order, with repeats (proved b
 - **Two entries with the same counter AND device id but different values** (a build that stored it differently) settle on
   the value's canonical text, so they cannot stay split.
 - **A deletion is an entry** (a tombstone), or it would not converge. Hide and slot tombstones age out with their
-  session's date. **A deleted NOTE is a floor, never a tombstone** (lead, 2026-12-20, reversible; `personalFloors.ts`).
-  A floor is `hash(note key) -> r`: every entry of that key at or below `r` is refused on merge (whoever sends it, whenever)
-  and dropped locally; deleting writes the deleted counter plus one; an edit of the key starts above its floor, so a
-  re-created note wins; the floors are a join (higher counter), so any order of exchange gives the same set. A removed LINK
-  is a floor on the pseudo key `L:<linkId>` (link ids are never reused): a note or hide another device wrote on it and syncs
-  late is dropped on arrival instead of living for ever on an unknown link. A note tombstone an older build sent is read as a
-  floor.
-  - **The invariant:** once any device deleted key K at counter r, no device ever accepts a live K at r' <= r again. The
-    floor travels with the data, so it does NOT depend on who is in the tree: re-admission of a device is a Remove then an
-    Add (the stale-device kick), the device keeps its sealed layer, and its stale answer is refused by every device that
-    still holds the floor.
-  - **Published, then released by proof.** A floor rides every snapshot (`f`) until EVERY known device but the holder has
-    acknowledged it. The known devices (`known`, sealed with the layer) are every id this device ever saw publish OR sit in
-    the self thread's tree, not the current tree. A device acknowledges a floor by publishing a snapshot that carries it (or
-    a live note above it). A tree that could not be read releases nothing. A released floor moves to `retired` (local, never
-    sent, first in first out, 4 000): a stale snapshot still carrying it is refused and is NOT news, which is what ends every
-    exchange.
-  - **It terminates.** A device sends only after a local edit, after LEARNING something (a floor above both its published and
-    retired ones), or when the sender lacks entries it holds, or holds a floor the sender never acknowledged. Every send makes
-    the receiver's state grow in a finite lattice (entries by counter, floors by counter, acks, known devices) or is not made;
-    an answer is built from the state BEFORE the release, so the floor the others wait to see is never withheld, and an
-    answer is never owed for a floor the sender acknowledged and no longer carries (it released it). Measured by the
-    round-trip tests: a deletion costs **2 sends with two devices and 3 with three**, then silence, also when every snapshot is
-    delivered twice and in reverse order.
-  - **E, the known set, shrinks only on proof.** A phone that is wiped, reset, retired or revoked is banned by the server
-    (`isDeviceRevoked`, denylisted for ten years; a retired id enrols under a fresh one), and the carrier asks it for the known
-    devices outside the tree: a banned id is blanked and stops holding floors back. **A record the server merely FORGOT does
-    not prove the id is gone**: the 90-day cleanup deletes the footprint of a phone that was offline, and that phone comes back
-    under the SAME id (`resolveDeviceId` hands the stored id back, a reinstall restores it from the native copy) with its
-    layer; so the id is released only by a ban, not by a missing record. Sign-out leaves the id known (no `bye` frame is sent:
-    the sign-out wipe cannot publish); it holds floors back until the id signs in again and acknowledges, or is banned.
-  - **The cap and what it means.** At most **2 000 floors are published** (about 24 characters each, about 48 KB, apart from the
-    layer's 120 000 characters and from MAX_LIVE; a peer's snapshot may carry up to 4 000, taken whole). At the cap a note
-    deletion is REFUSED, visibly (`floors_full`, a Paraglide message in French and English), never silent and never made room
-    for. A floor is released at once in the ordinary case (every device acknowledges within one exchange), so the cap is
-    reached only by a dead, unbanned device (an uninstalled phone) plus 2 000 deleted notes since: at one deleted note a day,
-    about five and a half years, and a device that ever signs in again, or an owner revocation, frees them all.
-  - **The accepted residual:** the hash is 64 bits (FNV-1a); a collision between two note keys would make one's floor refuse
-    the other's entries at or below its counter. At 2 000 floors the chance is about 1e-13; a test pins that a floor never
-    refuses a different key, and that is all it can pin. A device that was never seen publishing nor in a tree this device
-    read, holding a note, can resurrect it only if every device that held the floor released it; any device still holding the
-    floor refuses and answers it.
-  - **An edit made offline while the delete happened elsewhere** is last-writer-wins on (counter, device): the delete wins the
-    exact tie (the floor refuses a counter at or below it), a later edit wins and survives. A note written offline with no floor
-    is never dropped.
+  session's date. **A deleted NOTE is a floor, never a tombstone, and FLOORS ARE NEVER RELEASED** (lead, 2026-12-20,
+  reversible; `personalFloors.ts`). A floor is `hash(note key) -> r`: every entry of that key at or below `r` is refused on
+  merge (whoever sends it, whenever) and dropped locally; deleting writes the deleted counter plus one; an edit of the key
+  starts above its floor, so a re-created note wins. The floors are a grow-only set joined by the higher counter, so any order
+  of exchange gives the same set. A removed LINK is a floor on the pseudo key `L:<linkId>` at the highest counter (link ids are
+  never reused): a note or hide another device wrote on it and syncs late is dropped on arrival. A note tombstone an older
+  build sent is read as a floor.
+  - **Why no release.** An earlier design published a floor until every known device had acknowledged it, then retired it. A
+    deep review refuted it three ways: a device that ARRIVES after the release (a new enrolment, a sealed copy that would not
+    open and restarted empty) writes r=1 on the released key and every releaser silently refuses it, so the layer forks for
+    good; a floor learned after a peer released it can never be released in turn and costs a frame on every publication of
+    that peer; and the proof needs the device list, the tree, a revocation call and a retired memory, a machine with four
+    parts to get wrong. A grow-only set has none of that.
+  - **The invariant:** once any device deleted key K at counter r, no device ever accepts a live K at r' <= r again. The floor
+    travels with every snapshot, so it does NOT depend on who is in the tree, on which device deleted, or on who arrives later.
+  - **It terminates.** A device answers a snapshot only when the sender lacks something it holds: an entry the sender claims
+    lower, or a floor the sender lacks or holds lower. An answer makes the receiver's state grow in a finite lattice (entries by
+    counter, floors by counter), and a device that has nothing the peer lacks says nothing. Measured by the round-trip tests: a
+    deletion is **ONE send** with two or three devices and nobody answers it, also when every snapshot is delivered twice and in
+    reverse order; the states (layer and floors) are asserted equal at the end. A device that arrives late (fresh and empty)
+    and writes on a deleted key costs 13 sends in the four-device test (two announcements and the answers of every device that
+    held more), then silence, and ends equal to everyone.
+  - **The cap and what it means.** At most **5000 floors**, about 24 characters each (a 16-character hash, quotes, colon, comma
+    and a counter of up to 7 digits), so about **120 000 characters**: the size of the layer's own budget, a snapshot never
+    exceeding about twice the layer's. They sit OUTSIDE MAX_LIVE and the layer's 120 000 characters. **The cap is held in two
+    places.** A local deletion past it is REFUSED (`floors_full`, a Paraglide message in French and English that says the
+    truth and the way out: keep the note, or empty its text instead of deleting it). A JOIN past it (a peer's snapshot) keeps
+    the highest counters and writes an ERROR line that accuses ("N floors past the cap ... deleted notes may come back"), never
+    silently; a removed link's floor outranks every note's. **The arithmetic:** 5000 deletions is 13.7 years at one deleted
+    note a day, 2.7 years at five a day, and a student deletes a few notes a week, so decades; the cap exists to bound a
+    hostile or runaway sender, not to be met.
+  - **The accepted residual: the hash.** 64 bits (FNV-1a); a collision between two note keys would make one's floor refuse the
+    other's entries at or below its counter. At 5000 floors the chance is about 7e-13; a test pins that a floor never refuses a
+    different key, and that is all it can pin.
+  - **The accepted residual: last-writer-wins on a delete (principle 2, the essential is never lost).** A delete beats an older
+    or TIED edit: the floor refuses a counter at or below it, and floors carry no causal history (no per-device vector, which
+    would grow with every device that ever existed and is exactly what made the release machinery fragile). So an edit made
+    offline on another device, or a note a fresh device wrote on a key that was deleted before it arrived, is dropped when the
+    floor reaches it. **It is never silent:** a device that learns a floor which removes a note IT wrote shows one notice ("Une
+    note de ton calendrier a été supprimée depuis un autre appareil", with a log line); nothing tells a deliberate delete on
+    another device from an unseen one, so it is told for both, and it is true for both. A later edit (a higher counter) wins and
+    survives.
 - **Ties between entries of the same counter and device** settle on `tieKey`: the core value fields first, then how many
   optional fields the entry carries (`t`, `o`, `a`), then the full text, so a build that does not write an optional
   field never wins over one that does and erases it.
@@ -136,8 +133,9 @@ skipped, at least one event) are what make that rare. No server change.
   action whose confirmation says that its notes and hidden lessons go too, and they are deleted as part of it
   (`forgetLinkEntries`); re-adding the link is a new link. **The count is read from the SEALED copy before the member confirms**
   (`linkEntryKeys`), not from the screen's copy (empty while the Calendrier is off or not yet loaded), and the same list is what
-  goes; a copy that cannot be read announces nothing and deletes nothing. The link itself becomes a floor, so a note another device
-  wrote on it is dropped when it syncs.
+  goes. A copy that cannot be read REFUSES the removal, with a visible message, instead of half doing it (a dead link with no
+  floor). The clause about the notes is shown whenever the removal will write the link's floor, which is always. The link itself
+  becomes a floor, so a note another device wrote on it is dropped when it syncs.
 - **The sealed copy is rewritten under the Web Lock only for the read-modify-write** (never across the carrier's
   `ensureSelf`/`send`); an edit made while a send is pending keeps the layer dirty and is sent next.
 

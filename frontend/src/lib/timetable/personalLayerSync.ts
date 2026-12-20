@@ -58,23 +58,14 @@ import {
   type LayerEntry,
 } from './personalLayer';
 import {
+  LINK_FLOOR,
   MAX_FLOORS,
-  MAX_RETIRED,
-  floorOwedTo,
+  floorsAhead,
   floorsOf,
   hashKey,
-  isHash,
   linkFloorKey,
   linkIdOfKey,
-  recordFloorAcks,
-  registerDevices,
-  releasable,
-  retire,
-  type FloorAcks,
-  type FloorBook,
   type Floors,
-  type KnownDevices,
-  type SenderCover,
 } from './personalFloors';
 import { CALENDAR_PERSONAL_EVENT } from './personalLayerFrame';
 import {
@@ -123,21 +114,9 @@ export interface Persisted {
    * about what the copy holds.
    */
   status: 'ok' | 'unreadable';
-  /** The floors this device still PUBLISHES (a deleted note, a removed link), until every known device acknowledged them. */
+  /** The floors this device holds (a deleted note, a removed link): a grow-only set, never released ({@link Floors}). */
   floors: Floors;
-  /** The floors it released: kept locally, never sent, so a stale snapshot that carries one is not news. */
-  retired: Floors;
-  /** Every device id ever seen publishing or in the self thread's tree; a slot is never reused. */
-  known: KnownDevices;
-  /** Which known devices (by slot) acknowledged each published floor. */
-  floorAcks: FloorAcks;
 }
-
-/** What a device refuses, as the pure model reads it. */
-const bookOf = (p: Pick<Persisted, 'floors' | 'retired'>): FloorBook => ({
-  floors: p.floors,
-  retired: p.retired,
-});
 
 /** How this device reaches "Mes notes". Registered by the chat host once a session is up. */
 export interface PersonalCarrier {
@@ -153,18 +132,6 @@ export interface PersonalCarrier {
   ensureSelf(): Promise<string | null>;
   /** The confirmed self thread's key when this device already holds it, else `null`. Creates nothing. */
   findSelf(): Promise<string | null>;
-  /**
-   * The device ids in the self thread's MLS tree (this one included), or `null` when the tree cannot be
-   * read or is not confirmed as the account's own: floors are released only against a tree that was read.
-   */
-  treeDevices?(selfKey: string): Promise<string[] | null>;
-  /**
-   * Which of `ids` the server PROVES can never publish again: a device the owner revoked or the install
-   * retired is denylisted (`isDeviceRevoked`), and a retired id enrols under a fresh one. An id the
-   * server merely forgot (the 90-day cleanup) proves nothing: that phone may come back with its layer.
-   * An unreachable server answers none.
-   */
-  revoked?(ids: string[]): Promise<string[]>;
   /** Enqueues one snapshot on the self thread; false when the queue could not take it. */
   send(selfKey: string, snapshotJson: string): Promise<boolean>;
 }
@@ -173,6 +140,19 @@ let carrier: PersonalCarrier | null = null;
 // A plain Set: a registry of listeners, not state a screen reads.
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a registry
 const listeners = new Set<(userId: string) => void>();
+
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a registry
+const noticeListeners = new Set<(count: number) => void>();
+
+/**
+ * Tells `listener` when a deletion made on another device removed notes this device wrote and had not
+ * told yet (their edit may never have been seen): the host shows one notice. A delete beats an older or
+ * tied edit: the floors carry no causal history (accepted, the decision page says why).
+ */
+export function onPersonalNotesLostToDeletion(listener: (count: number) => void): () => void {
+  noticeListeners.add(listener);
+  return () => noticeListeners.delete(listener);
+}
 
 /** Registers (or, with `null`, drops) the way to reach "Mes notes", tells the screens, then flushes. */
 export function setPersonalCarrier(next: PersonalCarrier | null): void {
@@ -233,9 +213,6 @@ interface Stored {
   announcedIn: string | null;
   absent?: Record<string, string>;
   floors?: Record<string, number>;
-  retired?: Record<string, number>;
-  known?: string[];
-  floorAcks?: Record<string, number[]>;
 }
 
 function isStored(raw: unknown): raw is Stored {
@@ -279,9 +256,6 @@ const EMPTY = (): Persisted => ({
   announcedIn: null,
   absent: {},
   floors: {},
-  retired: {},
-  known: [],
-  floorAcks: {},
   status: 'ok',
 });
 const UNREADABLE = (): Persisted => ({ ...EMPTY(), status: 'unreadable' });
@@ -368,36 +342,18 @@ async function openPersisted(userId: string, deviceKey: string): Promise<Persist
       if (typeof day === 'string') absent[k] = day;
     }
   }
-  const floors = floorsOf(found.value.floors, MAX_FLOORS * 2, MAX_R).floors;
-  const retired = floorsOf(found.value.retired, MAX_RETIRED, MAX_R).floors;
+  const floors = floorsOf(found.value.floors, MAX_R).floors;
   // An entry the copy holds that a floor of its own refuses (or a note tombstone an earlier build wrote) is
   // read through the same merge a snapshot goes through: it cannot sit in the layer against its floor.
-  const merged = mergeState(emptyLayer(), { floors, retired }, entries, {});
-  const known = Array.isArray(found.value.known)
-    ? found.value.known.filter((d): d is string => typeof d === 'string')
-    : [];
+  const merged = mergeState(emptyLayer(), floors, entries, {});
   return {
     layer: merged.layer,
     dirty: found.value.dirty,
     announcedIn: found.value.announcedIn ?? null,
     absent,
     floors: merged.floors,
-    retired,
-    known,
-    floorAcks: floorAcksOf(found.value.floorAcks, known.length),
     status: 'ok',
   };
-}
-
-/** The acks of a stored copy, whatever shape a damaged one has: only lists of valid slots, only for a hash. */
-function floorAcksOf(raw: unknown, slots: number): FloorAcks {
-  const out: Record<string, number[]> = {};
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-  for (const [h, v] of Object.entries(raw)) {
-    if (!isHash(h) || !Array.isArray(v)) continue;
-    out[h] = v.filter((n): n is number => Number.isInteger(n) && n >= 0 && n < slots);
-  }
-  return out;
 }
 
 async function persist(userId: string, deviceKey: string, p: Persisted): Promise<SealedWrite> {
@@ -409,9 +365,6 @@ async function persist(userId: string, deviceKey: string, p: Persisted): Promise
     announcedIn: p.announcedIn,
     absent: p.absent,
     floors: p.floors,
-    retired: p.retired,
-    known: [...p.known],
-    floorAcks: p.floorAcks as Record<string, number[]>,
   };
   const outcome = await store.write(userId, deviceKey, SLOT, SLOT, body);
   if (outcome === 'written') {
@@ -491,7 +444,7 @@ export function editPersonalLayer(key: string, value: EntryValue | null): Promis
     const loaded = await loadPersisted(userId, deviceKey);
     if (loaded.status !== 'ok') return { ok: false, reason: 'not_kept' };
     const { held } = agedHeld(loaded, 'edit');
-    const edit = editLayer(held.layer, key, value, c.deviceId, ageCutoff(clock()), bookOf(held));
+    const edit = editLayer(held.layer, key, value, c.deviceId, ageCutoff(clock()), held.floors);
     if (!edit.ok) return edit;
     // A no-op (the automatic colour of a subject with no override, an already-deleted entry): nothing to keep or tell.
     if (edit.layer === held.layer) return { ok: true, layer: edit.layer };
@@ -520,66 +473,6 @@ function foldedAnnounce(): boolean {
 }
 /** An announcement a failed flush could not make: asked again by the next flush. */
 let owedAnnounce = false;
-
-/**
- * The known devices that are neither in the self thread's tree nor this one and that the server PROVES
- * can never publish again ({@link PersonalCarrier.revoked}): asked only while a floor is waiting for an
- * acknowledgement, and never when the tree was not read (nothing is released then anyway).
- */
-async function provenGone(
-  c: PersonalCarrier,
-  p: Persisted,
-  tree: readonly string[] | null
-): Promise<ReadonlySet<string>> {
-  if (!c.revoked || tree === null || Object.keys(p.floors).length === 0) return new Set();
-  const absent = p.known.filter((id) => id !== '' && id !== c.deviceId && !tree.includes(id));
-  if (absent.length === 0) return new Set();
-  try {
-    return new Set(await c.revoked(absent));
-  } catch (e) {
-    Log.w('timetable', `personal layer: the devices proven gone could not be asked: ${String(e)}`);
-    return new Set();
-  }
-}
-
-/**
- * The step that runs AFTER a snapshot (or an answer) was built from `p`: the tree's devices join the known
- * ones, a known device proven gone is blanked, and every floor all the others have acknowledged is released
- * to `retired`. Built from the state BEFORE the release, a snapshot always carried the floor, so the
- * acknowledgement the other side waits for is never withheld.
- */
-function settleFloors(
-  p: Persisted,
-  tree: readonly string[] | null,
-  gone: ReadonlySet<string>,
-  selfDevice: string
-): Persisted {
-  let known = registerDevices(p.known, tree ?? []);
-  if (gone.size > 0) {
-    const kept = known.map((id) => (gone.has(id) && !tree?.includes(id) ? '' : id));
-    if (kept.some((id, i) => id !== known[i])) {
-      Log.i('timetable', 'personal layer: a device proven gone no longer holds a floor back');
-      known = kept;
-    }
-  }
-  const released = releasable(p.floors, p.floorAcks, known, selfDevice, tree !== null);
-  if (released.length === 0) {
-    return known === p.known ? p : { ...p, known: [...known] };
-  }
-  const floors: Record<string, number> = { ...p.floors };
-  const floorAcks: Record<string, readonly number[]> = { ...p.floorAcks };
-  const moved: Record<string, number> = {};
-  for (const h of released) {
-    moved[h] = floors[h];
-    delete floors[h];
-    delete floorAcks[h];
-  }
-  Log.d(
-    'timetable',
-    `personal layer: ${released.length} floors acknowledged by every known device, no longer published`
-  );
-  return { ...p, floors, floorAcks, known: [...known], retired: retire(p.retired, moved) };
-}
 
 /**
  * Tells the other devices what is owed, and announces this device's snapshot once per self thread (and
@@ -649,13 +542,6 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
   }
   if (!held.dirty && !lost && held.announcedIn === selfKey) return;
   const json = encodeSnapshot(held.layer, c.deviceId, held.floors);
-  let devices: string[] | null = null;
-  try {
-    devices = (await c.treeDevices?.(selfKey)) ?? null;
-  } catch (e) {
-    Log.w('timetable', `personal layer: the self thread's devices could not be read: ${String(e)}`);
-  }
-  const gone = await provenGone(c, held, devices);
   let sent = false;
   try {
     sent = await c.send(selfKey, json);
@@ -668,10 +554,8 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
     const now = await loadPersisted(userId, deviceKey);
     if (now.status !== 'ok') return true;
     const same = encodeSnapshot(now.layer, c.deviceId, now.floors) === json;
-    // The snapshot is out: a floor every known device has acknowledged stops being published.
-    const settled = settleFloors(now, devices, gone, c.deviceId);
     await persist(userId, deviceKey, {
-      ...settled,
+      ...now,
       dirty: same ? false : now.dirty,
       announcedIn: selfKey,
     });
@@ -707,28 +591,15 @@ export async function receivePersonalSnapshot(
   const parsed = parseSnapshot(data);
   if (!parsed.ok) return { refused: 'a snapshot format this build does not read' };
   const sender = typeof (data as { d?: unknown }).d === 'string' ? (data as { d: string }).d : '';
-  // A snapshot is credited (acknowledged, counted among the known devices) to the device that sent it,
-  // so it must name one, and the one the delivery names when it names one.
+  // A snapshot names the device that wrote it, and the one the delivery names when it names one.
   if (sender === '') return { refused: 'a snapshot that names no device' };
   if (leafDevice !== undefined && leafDevice !== '' && leafDevice !== sender) {
     return { refused: 'a snapshot whose device is not the one that sent the frame' };
   }
-  // The tree is read BEFORE the lock (it is the network side): it decides which floors are released.
-  let devices: string[] | null = null;
-  try {
-    devices = (await carrier?.treeDevices?.(selfKey)) ?? null;
-  } catch (e) {
-    Log.w('timetable', `personal layer: the self thread's devices could not be read: ${String(e)}`);
-  }
-  const before = await loadPersisted(userId, deviceKey);
-  const gone =
-    carrier && before.status === 'ok'
-      ? await provenGone(carrier, before, devices)
-      : new Set<string>();
   // 1. Merge and keep, under the lock.
   const step = await rmw(
     async (): Promise<
-      { refused: string } | { held: Persisted; changed: boolean; answerJson: string | null }
+      { refused: string } | { held: Persisted; changed: boolean; answer: boolean }
     > => {
       const held = await loadPersisted(userId, deviceKey);
       if (held.status !== 'ok') {
@@ -737,57 +608,53 @@ export async function receivePersonalSnapshot(
           refused: 'the layer kept here cannot be examined now; it will be asked for again',
         };
       }
-      const selfDevice = carrier?.deviceId ?? '';
-      const merge = mergeState(held.layer, bookOf(held), parsed.entries, parsed.floors);
+      const merge = mergeState(held.layer, held.floors, parsed.entries, parsed.floors);
+      if (merge.floorsDropped > 0) {
+        console.error(
+          `[CAL-PERSONAL] ${merge.floorsDropped} floors past the cap of ${MAX_FLOORS} were left out of a join (the lowest counters): deleted notes may come back`
+        );
+      }
       // What is past is dropped the same way on every device: a stale peer bringing it back changes nothing.
-      const { held: aged0 } = agedHeld(
+      const { held: aged } = agedHeld(
         { ...held, layer: merge.layer, floors: merge.floors },
         'received'
       );
-      const acks = recordFloorAcks(
-        held.floorAcks,
-        held.known,
-        aged0.floors,
-        coverOf(parsed),
-        sender
-      );
-      const known = registerDevices(acks.known, devices ?? []);
-      const merged: Persisted = { ...aged0, floorAcks: acks.acks, known: [...known] };
-      // AN ANSWER is owed when the sender lacks entries, when this device has just LEARNED a floor (its
-      // acknowledgement is the publication of its own snapshot), or when it holds a floor the sender has
-      // never acknowledged. A floor the sender acknowledged and no longer carries was RELEASED by it:
-      // never owed again. It is built from the state BEFORE any release below, so it still carries the
-      // floor the others wait to see.
-      const answer =
-        holdsNewerThan(merged.layer, parsed.claims) ||
-        merge.learnedFloor ||
-        floorOwedTo(merged.floors, merged.floorAcks, merged.known, sender);
-      const answerJson = answer ? encodeSnapshot(merged.layer, selfDevice, merged.floors) : null;
-      const settled = settleFloors(merged, devices, gone, selfDevice);
-      const layerChanged = !layersEqual(settled.layer, held.layer);
-      if (
-        layerChanged ||
-        settled.floors !== held.floors ||
-        settled.retired !== held.retired ||
-        settled.floorAcks !== held.floorAcks ||
-        settled.known.join('\u0000') !== held.known.join('\u0000')
-      ) {
-        await persist(userId, deviceKey, settled);
+      // A note THIS device wrote, removed by a floor that came from another device: that delete may not
+      // have seen the edit (the floors carry no causal history, so last-writer-wins by counter: a delete
+      // beats an older or tied edit). Said to the member, never silent. It is also told for a note the
+      // member deleted elsewhere on purpose (nothing tells the two apart): true either way.
+      const own = carrier?.deviceId ?? '';
+      const lostOwn = merge.removed.filter((e) => e.d === own && kindOf(e.k) === 'n');
+      if (lostOwn.length > 0) {
+        Log.i(
+          'timetable',
+          `personal layer: ${lostOwn.length} note(s) this device wrote were removed by a deletion made elsewhere`
+        );
+        for (const l of noticeListeners) l(lostOwn.length);
       }
+      // AN ANSWER is owed only when the sender lacks something this device holds: an entry it claims
+      // lower, or a floor it lacks. Floors only grow, so the exchange ends.
+      const answer =
+        holdsNewerThan(aged.layer, parsed.claims) || floorsAhead(aged.floors, coverOf(parsed));
+      const layerChanged = !layersEqual(aged.layer, held.layer);
+      if (layerChanged || aged.floors !== held.floors) await persist(userId, deviceKey, aged);
       if (layerChanged) notify(userId);
-      return { held: settled, changed: layerChanged, answerJson };
+      return { held: aged, changed: layerChanged, answer };
     }
   );
   if ('refused' in step) return step;
   // 2. Answer, with no lock held.
   let answered = false;
   const c = carrier;
-  if (step.answerJson !== null && c) {
+  if (step.answer && c) {
     try {
       // Only a thread confirmed from its MLS members is answered on.
       const confirmed = await c.findSelf();
       if (confirmed === selfKey) {
-        answered = await c.send(selfKey, step.answerJson);
+        answered = await c.send(
+          selfKey,
+          encodeSnapshot(step.held.layer, c.deviceId, step.held.floors)
+        );
       } else {
         Log.w(
           'timetable',
@@ -797,7 +664,7 @@ export async function receivePersonalSnapshot(
     } catch (e) {
       Log.w('timetable', `personal layer: the answer was not sent: ${String(e)}`);
     }
-  } else if (step.answerJson !== null) {
+  } else if (step.answer) {
     Log.w('timetable', 'personal layer: holding newer than a peer but no carrier to answer with');
   }
   if (answered && step.held.announcedIn !== selfKey) {
@@ -809,17 +676,16 @@ export async function receivePersonalSnapshot(
   return { merged: step.changed, answered, dropped: parsed.dropped };
 }
 
-/** What a parsed snapshot says about the keys of floors: its floors (a note tombstone counts as one) and its live notes. */
-function coverOf(parsed: { entries: readonly LayerEntry[]; floors: Floors }): SenderCover {
+/** The floors a parsed snapshot carries, a note tombstone an older build wrote counting as one. */
+function coverOf(parsed: { entries: readonly LayerEntry[]; floors: Floors }): Floors {
   const floors: Record<string, number> = { ...parsed.floors };
-  const liveNotes = new Map<string, number>();
   for (const e of parsed.entries) {
-    if (kindOf(e.k) !== 'n') continue;
-    const h = hashKey(e.k);
-    if (e.v === null) floors[h] = Math.max(floors[h] ?? 0, e.r);
-    else liveNotes.set(h, Math.max(liveNotes.get(h) ?? 0, e.r));
+    if (e.v === null && kindOf(e.k) === 'n') {
+      const h = hashKey(e.k);
+      floors[h] = Math.max(floors[h] ?? 0, e.r);
+    }
   }
-  return { floors, liveNotes };
+  return floors;
 }
 
 /**
@@ -878,17 +744,22 @@ export function purgeOrphanedEntries(
       if (!doomed.includes(k)) absent[k] = held.absent[k] ?? identityOf(k);
     let layer = held.layer;
     let floors = held.floors;
+    let purged = 0;
     for (const key of doomed) {
-      const edit = editLayer(layer, key, null, c.deviceId, undefined, {
-        floors,
-        retired: held.retired,
-      });
+      const edit = editLayer(layer, key, null, c.deviceId, undefined, floors);
       if (edit.ok) {
         layer = edit.layer;
         floors = edit.floors ?? floors;
+        purged += 1;
+      } else {
+        // A purge the floors' cap refuses is not a purge: it stays a candidate, and it is said.
+        console.error(
+          `[CAL-PERSONAL] a note of a vanished session could not be deleted (${edit.reason}): it stays`
+        );
+        absent[key] = held.absent[key] ?? identityOf(key);
       }
     }
-    const changed = doomed.length > 0;
+    const changed = purged > 0;
     const sameAbsent = JSON.stringify(absent) === JSON.stringify(held.absent);
     if (!changed && sameAbsent && held === loaded) return 0;
     await persist(userId, deviceKey, {
@@ -899,11 +770,11 @@ export function purgeOrphanedEntries(
       absent,
     });
     if (changed) {
-      Log.d('timetable', `personal layer: ${doomed.length} entries of vanished sessions purged`);
+      Log.d('timetable', `personal layer: ${purged} entries of vanished sessions purged`);
       notify(userId);
       void flushPersonalLayer();
     }
-    return doomed.length;
+    return purged;
   });
 }
 
@@ -967,7 +838,7 @@ export function forgetLinkEntries(
       );
     }
     const h = hashKey(linkFloorKey(linkId));
-    const floors = { ...loaded.floors, [h]: Math.max(loaded.floors[h] ?? 0, 1) };
+    const floors = { ...loaded.floors, [h]: LINK_FLOOR };
     if (
       (await persist(userId, deviceKey, { ...loaded, layer, floors, dirty: true })) !== 'written'
     ) {
@@ -995,6 +866,7 @@ export function resetPersonalLayerSyncForTests(): void {
   cache = null;
   carrier = null;
   listeners.clear();
+  noticeListeners.clear();
   chain = Promise.resolve();
   flushing = null;
   flushAgain = null;
