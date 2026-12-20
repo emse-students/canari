@@ -158,9 +158,6 @@ for (const p of [
   'frontend/src-tauri/build.rs',
   'frontend/src-tauri/tauri.conf.json',
   'frontend/src-tauri/tauri.ios.conf.json',
-  // The crate's own Rust: its iOS-gated blocks are compiled by no host build (review of #5078).
-  'frontend/src-tauri/src/lib.rs',
-  'frontend/src-tauri/src/commands/mail_faces.rs',
 ]) {
   check(hit(p), `triggers on ${p}`, `does NOT trigger on ${p}`);
 }
@@ -173,6 +170,55 @@ for (const p of [
   'docs/wiki/cicd.md',
 ]) {
   check(!hit(p), `skips on ${p}`, `triggers on ${p} - a macOS runner for nothing Apple`);
+}
+
+console.log('the iOS-only Rust rule (owner, 2026-12-20), run against a scratch repository:');
+{
+  const { mkdtempSync, writeFileSync, mkdirSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { spawnSync } = await import('node:child_process');
+  const repo = mkdtempSync(resolve(tmpdir(), 'ios-scope-'));
+  const git = (...a) => spawnSync('git', a, { cwd: repo, encoding: 'utf8' });
+  git('init', '-q');
+  git('config', 'user.email', 't@example.org');
+  git('config', 'user.name', 't');
+  git('config', 'commit.gpgsign', 'false');
+  const src = resolve(repo, 'frontend/src-tauri/src');
+  mkdirSync(src, { recursive: true });
+  mkdirSync(resolve(repo, '.github/workflows'), { recursive: true });
+  writeFileSync(resolve(repo, '.github/workflows/ci.yml'), 'name: ci\n');
+  writeFileSync(resolve(src, 'gone.rs'), '#[cfg(target_os = "ios")]\nfn a() {}\n');
+  writeFileSync(resolve(src, 'plain.rs'), 'fn a() {}\n');
+  writeFileSync(resolve(src, 'ios.rs'), 'fn a() {}\n');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD').stdout.trim();
+  const scope = (name) => {
+    const r = spawnSync('bash', [resolve(repoRoot, '.github/scripts/ci-scopes.sh'), base, 'HEAD'], {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...process.env, CI_WORKFLOW: '.github/workflows/ci.yml' },
+    });
+    return { status: r.status, out: r.stdout, err: r.stderr };
+  };
+  // 1. an .rs file with a target_os = "ios" block triggers the job
+  writeFileSync(resolve(src, 'ios.rs'), 'fn a() {}\n#[cfg(target_os = "ios")]\nfn b() {}\n');
+  git('commit', '-qam', 'ios block');
+  let r = scope();
+  check(r.status === 0 && /ios_app=true/.test(r.out), 'an .rs file with a target_os = "ios" block triggers', `does not trigger on an iOS-only Rust file: ${r.err}`);
+  // 2. an .rs file without one does not
+  git('reset', '-q', '--hard', base);
+  writeFileSync(resolve(src, 'plain.rs'), 'fn a() {}\nfn c() {}\n');
+  git('commit', '-qam', 'plain');
+  r = scope();
+  check(r.status === 0 && /ios_app=false/.test(r.out), 'an .rs file without one does not trigger', `triggers on ordinary Rust: ${r.out}`);
+  // 3. a deleted .rs file does not crash the scope (and decides nothing)
+  git('reset', '-q', '--hard', base);
+  git('rm', '-q', 'frontend/src-tauri/src/gone.rs');
+  git('commit', '-qm', 'delete');
+  r = scope();
+  check(r.status === 0 && /ios_app=false/.test(r.out), 'a deleted .rs file does not crash the scope', `the scope failed on a deleted file: status ${r.status} ${r.err}`);
+  rmSync(repo, { recursive: true, force: true });
 }
 
 if (failures > 0) {
