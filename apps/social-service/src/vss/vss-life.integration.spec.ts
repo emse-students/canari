@@ -496,7 +496,7 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
   const notice = (device: Buffer, id: Buffer) =>
     db.query(
       `INSERT INTO vss_dossier_revocations ("dossierId", "dispositifId", "device", "generation")
-       VALUES ($1, $2, $3, pg_current_xact_id()::text::bigint)`,
+       VALUES ($1, $2, $3, nextval('vss_forget_generation'))`,
       [id, ID, device]
     );
 
@@ -870,19 +870,28 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     );
     // A real entry of the chain removes ana right after the sweep has read the chain. Under the scheme
     // lock the removal WAITS for the sweep to commit (so the rows it wrote are released by it); without
-    // it the removal would commit first and the sweep would still write a row for the gone device. The
-    // pause only gives an unlocked removal the time to commit; nothing asserts on it.
+    // it the removal would commit first and the sweep would still write a row for the gone device.
     const [, , removal] = story.find(([kind]) => kind === 'remove')!;
     let removed: Promise<unknown> | undefined;
-    // The first read of the chain while the sweep runs is the sweep's own.
+    // The first read of the chain while the sweep runs is the sweep's own. The removal is then PROVEN
+    // blocked: a third connection polls (bounded by iterations) until a backend waits on a lock for the
+    // scheme row. Without the sweep's FOR SHARE it never blocks, and the poll fails the sweep.
     spySql(async (sql, _params, run) => {
       const out = await run();
       if (!removed && sql.includes('FROM vss_chain_entries')) {
         removed = vss.appendChain('root', ID, { entry: base64(removal) });
-        await Promise.race([
-          removed.catch(() => undefined),
-          new Promise((r) => setTimeout(r, 1500)),
-        ]);
+        removed.catch(() => undefined);
+        let blocked = false;
+        for (let i = 0; i < 400 && !blocked; i++) {
+          const { rows } = await admin.query(
+            `SELECT 1 FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock'
+                AND query LIKE '%FROM vss_dispositifs%FOR UPDATE%'`
+          );
+          blocked = rows.length > 0;
+          if (!blocked) await new Promise((r) => setTimeout(r, 25));
+        }
+        if (!blocked) throw new Error('the chain removal never waited for the scheme lock');
       }
       return out;
     });

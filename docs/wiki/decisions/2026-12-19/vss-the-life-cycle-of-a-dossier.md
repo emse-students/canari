@@ -115,7 +115,7 @@ consent.
   can always confirm (the confirmation is capped at one page); the cursor only moves forward, so the
   loop ends even when a confirmation fails, and it stops at the first page that could not be forgotten.
 - **A confirmation is bound to what was listed (sixth review).** Every pending row and every notice carries a
-  `generation`: the id of the transaction that wrote it (a logical counter, never a clock; it is on both tables
+  `generation`: the next value of the sequence `vss_forget_generation` (a logical counter, never a clock, and a dump carries it, which a transaction id would not across a restore; it is on both tables
   because a tombstone's device rows are written once by the sweep, but one device can hold a pending row AND a
   notice for the same dossier, and the list names one generation per dossier, the newest). The list returns
   `{id, generation}`, the ack takes the same pairs and deletes only rows of that generation or older, and answers

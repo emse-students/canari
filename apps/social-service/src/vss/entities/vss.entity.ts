@@ -166,7 +166,7 @@ export class VssDossierTombstoneDeviceRow {
   @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_tombstone_devices_pkey' })
   device: Buffer;
 
-  /** Id of the writing transaction (bigint, read back as a string): binds a confirmation to a notice. */
+  /** From the sequence vss_forget_generation (bigint, read back as a string): binds a confirmation to a notice. */
   @Column({ type: 'bigint' })
   generation: string;
 }
@@ -191,7 +191,7 @@ export class VssDossierRevocationRow {
   @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_revocations_pkey' })
   device: Buffer;
 
-  /** Id of the writing transaction (bigint, read back as a string): binds a confirmation to a notice. */
+  /** From the sequence vss_forget_generation (bigint, read back as a string): binds a confirmation to a notice. */
   @Column({ type: 'bigint' })
   generation: string;
 }

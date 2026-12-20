@@ -911,14 +911,14 @@ export class VssService {
     // A device removed from the readers is TOLD, by a notice written in this same transaction (a read of
     // the dossier answers it a plain 404, which says nothing); one re-added loses its notice. Only a
     // device STILL IN POST is told: one gone from the chain will never ask, and its removal already
-    // released everything it owed. The generation is the transaction id (a logical counter, never a
-    // clock): a notice written after another was deleted always carries a larger one, which is what
-    // binds a confirmation to the notice the device was actually told.
+    // released everything it owed. The generation comes from a sequence (a logical counter, never a
+    // clock, and carried through a dump and restore): a notice written after another was deleted always
+    // carries a larger one, which is what binds a confirmation to the notice the device was told.
     await m.query(
       `WITH gone AS (
          DELETE FROM vss_dossier_readers WHERE "dossierId" = $1 AND NOT ("device" = ANY($2)) RETURNING "device")
        INSERT INTO vss_dossier_revocations ("dossierId", "dispositifId", "device", "generation")
-       SELECT $1, (SELECT "dispositifId" FROM vss_dossiers WHERE "id" = $1), "device", pg_current_xact_id()::text::bigint
+       SELECT $1, (SELECT "dispositifId" FROM vss_dossiers WHERE "id" = $1), "device", nextval('vss_forget_generation')
          FROM gone WHERE "device" = ANY($3)
        ON CONFLICT DO NOTHING`,
       [id, readers, chain.inPost().map(bytes)]

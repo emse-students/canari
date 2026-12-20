@@ -134,7 +134,7 @@ export class VssLifeService {
            ON CONFLICT DO NOTHING RETURNING 1),
          owed AS (
            INSERT INTO vss_dossier_tombstone_devices ("dossierId", "device", "generation")
-           SELECT "id", "device", pg_current_xact_id()::text::bigint FROM pending ON CONFLICT DO NOTHING RETURNING 1)
+           SELECT "id", "device", nextval('vss_forget_generation') FROM pending ON CONFLICT DO NOTHING RETURNING 1)
          SELECT count(*)::int AS n FROM gone`,
         [
           row.id,
