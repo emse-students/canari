@@ -46,7 +46,7 @@ const LAST_EVENT_KEY = 'refresh_token_last_event';
  * device's own sign-out, or it was saved and is GONE (the OS cleared the store, or the write was
  * lost) - the one cause that is a defect.
  */
-export type MissingCredentialCause = 'never-written' | 'signed-out' | 'lost';
+export type MissingCredentialCause = 'never-written' | 'signed-out' | 'lost' | 'unreadable';
 
 /** Header the credential is sent in. Must match `REFRESH_HEADER` on the server. */
 export const REFRESH_HEADER = 'X-Canari-Refresh';
@@ -122,18 +122,93 @@ function apiCanIssueThirdPartyCookie(): boolean {
   return new URL(coreUrl(), window.location.href).protocol === 'https:';
 }
 
-/** Opens the store. Isolated so the three accessors below cannot drift on its options. */
-async function openStore() {
+/**
+ * What the native side says the credential file holds (`native_credential_probe`,
+ * `src-tauri/src/commands/native_credential.rs`). THE PLUGIN'S OWN LOAD CANNOT BE TRUSTED FOR THIS: it
+ * swallows a failed read into an empty map, which is the same answer as "signed out" (see
+ * {@link NativeCredentialUnreadableError}).
+ */
+export type NativeCredentialProbe =
+  | { state: 'absent'; lastEvent: string | null }
+  | { state: 'present'; token: string }
+  | { state: 'unreadable'; kind: string; errno: number | null }
+  | { state: 'corrupt' };
+
+/**
+ * The credential file could not be read NOW - which is NOT evidence about the session.
+ *
+ * On iOS the file is under Data Protection (complete until first user authentication): a process a
+ * push launches after a reboot and before the first unlock cannot read it. `tauri-plugin-store` turns
+ * that failure into an empty store cached for the process, and an empty store looks exactly like a
+ * sign-out - so a guard acting on it ended a live session, and the sign-out's `save()` on the cached
+ * empty map overwrote the valid file after the unlock. Every reader therefore treats this as "no
+ * answer": nothing is sent, no verdict is reached, no latch is set, and the next read (the next
+ * resume or process) asks again. Every writer refuses.
+ */
+export class NativeCredentialUnreadableError extends Error {
+  constructor(
+    readonly operation: string,
+    readonly detail: string
+  ) {
+    super(`the carried credential is not readable now (${operation}): ${detail}`);
+    this.name = 'NativeCredentialUnreadableError';
+  }
+}
+
+/** Asks the native side what the file holds, without touching the plugin store. */
+async function probeNativeCredential(): Promise<NativeCredentialProbe> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return await invoke<NativeCredentialProbe>('native_credential_probe');
+}
+
+/**
+ * Opens the plugin store ONLY once the file is proven readable, and proves the loaded map is the
+ * file's: the plugin caches a store for the life of the process, so one opened over an unreadable
+ * file would hold `{}` for good and let a later `save()` write it back over the real credential.
+ * Throws {@link NativeCredentialUnreadableError} (logged as an error) when that cannot be proven.
+ */
+async function openProvenStore(operation: string) {
+  const probe = await probeNativeCredential();
+  if (probe.state === 'unreadable') {
+    const detail = `${probe.kind} errno=${probe.errno ?? 'n/a'}`;
+    console.error(
+      `[NATIVE_REFRESH] ${operation} refused: the credential file is unreadable (${detail}) - the store is NOT opened, so no empty map can overwrite it`
+    );
+    throw new NativeCredentialUnreadableError(operation, detail);
+  }
   const { load } = await import('@tauri-apps/plugin-store');
   // `autoSave` is deliberately OFF: it debounces, and a debounced write is exactly the hazard
   // {@link writeNativeRefreshToken} exists to close. Every write here saves explicitly.
-  return await load(NATIVE_AUTH_STORE_FILE, { autoSave: false, defaults: {} });
+  const store = await load(NATIVE_AUTH_STORE_FILE, { autoSave: false, defaults: {} });
+  const held = (await store.get<string>(REFRESH_KEY)) ?? null;
+  const expected = probe.state === 'present' ? probe.token : null;
+  if (held !== expected) {
+    console.error(
+      `[NATIVE_REFRESH] ${operation} refused: the opened store disagrees with the file (file=${probe.state}) - it did not load, and saving it would overwrite the file`
+    );
+    throw new NativeCredentialUnreadableError(operation, 'the store did not load the file');
+  }
+  return store;
 }
 
-/** Reads the stored credential, or `null` when this device holds no session. */
+/**
+ * Reads the stored credential, or `null` when this device PROVABLY holds none (no file, or a file
+ * without one). Throws {@link NativeCredentialUnreadableError} when the file could not be read: that
+ * is not `null`.
+ */
 export async function readNativeRefreshToken(): Promise<string | null> {
-  const store = await openStore();
-  return (await store.get<string>(REFRESH_KEY)) ?? null;
+  const probe = await probeNativeCredential();
+  switch (probe.state) {
+    case 'present':
+      return probe.token;
+    case 'unreadable': {
+      const detail = `${probe.kind} errno=${probe.errno ?? 'n/a'}`;
+      console.warn(`[NATIVE_REFRESH] read: the credential file is unreadable (${detail})`);
+      throw new NativeCredentialUnreadableError('read', detail);
+    }
+    default:
+      return null;
+  }
 }
 
 /**
@@ -147,15 +222,19 @@ export async function readNativeRefreshToken(): Promise<string | null> {
  * therefore hand the next cold start a superseded token and lose the session for good.
  */
 export async function writeNativeRefreshToken(token: string): Promise<void> {
-  const store = await openStore();
+  const store = await openProvenStore('write');
   await store.set(REFRESH_KEY, token);
   await store.set(LAST_EVENT_KEY, 'written');
   await store.save();
 }
 
-/** Erases the credential. Used on logout, where the server has revoked the row anyway. */
+/**
+ * Erases the credential. Used on logout, where the server has revoked the row anyway. REFUSES (throws
+ * {@link NativeCredentialUnreadableError}) when the store is not proven loaded: a `save()` of an
+ * unloaded map would replace a valid file with an empty one.
+ */
 export async function clearNativeRefreshToken(): Promise<void> {
-  const store = await openStore();
+  const store = await openProvenStore('clear');
   await store.delete(REFRESH_KEY);
   await store.set(LAST_EVENT_KEY, 'cleared');
   await store.save();
@@ -163,15 +242,18 @@ export async function clearNativeRefreshToken(): Promise<void> {
 
 /**
  * Names why {@link readNativeRefreshToken} came back empty, from the last event this device recorded.
- * Called only when the read returned `null`; it never throws (an unreadable store is reported by the
- * read itself), and falls back to `never-written` when the marker cannot be read.
+ * Called only when the read returned `null`; it never throws, and says `unreadable` when the file
+ * cannot be read (which is not an empty store) and `never-written` when nothing can be learnt.
  */
 export async function whyNoNativeRefreshToken(): Promise<MissingCredentialCause> {
   try {
-    const store = await openStore();
-    const last = await store.get<string>(LAST_EVENT_KEY);
-    if (last === 'cleared') return 'signed-out';
-    if (last === 'written') return 'lost';
+    const probe = await probeNativeCredential();
+    if (probe.state === 'unreadable') return 'unreadable';
+    if (probe.state === 'corrupt') return 'lost';
+    if (probe.state === 'absent') {
+      if (probe.lastEvent === 'cleared') return 'signed-out';
+      if (probe.lastEvent === 'written') return 'lost';
+    }
     return 'never-written';
   } catch (e) {
     console.warn(`[NATIVE_REFRESH] the last-event marker could not be read (${String(e)})`);

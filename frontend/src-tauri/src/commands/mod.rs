@@ -27,6 +27,7 @@ pub mod mls;
 // One MLS state per account on a shared install: the slot, the parked states, the switch.
 pub mod mls_account_state;
 // The Android push service's warnings and errors, carried into the app log (2026-11-04).
+pub mod native_credential;
 pub mod native_push_log;
 pub mod notifications;
 // The native outbox mirror: the page writes its own lines, under the native writers' lock (2026-11-21).

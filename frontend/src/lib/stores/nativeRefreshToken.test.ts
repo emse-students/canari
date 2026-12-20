@@ -25,24 +25,45 @@ vi.mock('$lib/utils/apiUrl', () => ({ coreUrl: () => coreUrl() }));
 const deviceOs = vi.fn(() => 'ios');
 vi.mock('$lib/mls-client/mlsPlatform', () => ({ detectRuntimeDeviceOs: () => deviceOs() }));
 
-/** An in-memory stand-in for the plugin store, with a switch to make it unreadable. */
+/**
+ * An in-memory stand-in for the credential FILE (`storeData`) and for the two ways of reading it: the
+ * native probe (`native_credential_probe`, which reads the file itself and says unreadable), and the
+ * plugin store, which on a failed load holds an EMPTY map without saying so (`storeLoadsEmpty`).
+ */
 const storeData = new Map<string, unknown>();
 let storeBroken = false;
+let fileUnreadable = false;
+let storeLoadsEmpty = false;
+let saves = 0;
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: async (command: string) => {
+    if (command !== 'native_credential_probe') throw new Error(`unexpected command ${command}`);
+    if (fileUnreadable) return { state: 'unreadable', kind: 'PermissionDenied', errno: 1 };
+    const token = storeData.get('refresh_token');
+    if (typeof token === 'string') return { state: 'present', token };
+    return {
+      state: 'absent',
+      lastEvent: (storeData.get('refresh_token_last_event') as string) ?? null,
+    };
+  },
+}));
 vi.mock('@tauri-apps/plugin-store', () => ({
   load: async () => {
     if (storeBroken) throw new Error('store unavailable');
     return {
-      get: async (k: string) => storeData.get(k),
+      get: async (k: string) => (storeLoadsEmpty ? undefined : storeData.get(k)),
       set: async (k: string, v: unknown) => void storeData.set(k, v),
       delete: async (k: string) => void storeData.delete(k),
-      save: async () => {},
+      save: async () => void saves++,
     };
   },
 }));
 
 const {
+  NativeCredentialUnreadableError,
   clearNativeRefreshToken,
   onlyCarriedCredentialCanExist,
+  readNativeRefreshToken,
   usesBodyRefreshTransport,
   whyNoNativeRefreshToken,
   writeNativeRefreshToken,
@@ -154,6 +175,9 @@ describe('whyNoNativeRefreshToken - the cause of an empty credential store', () 
   afterEach(() => {
     storeData.clear();
     storeBroken = false;
+    fileUnreadable = false;
+    storeLoadsEmpty = false;
+    saves = 0;
   });
 
   it('says never-written on an install that has no record', async () => {
@@ -172,8 +196,67 @@ describe('whyNoNativeRefreshToken - the cause of an empty credential store', () 
     expect(await whyNoNativeRefreshToken()).toBe('lost');
   });
 
-  it('never throws on an unreadable store', async () => {
-    storeBroken = true;
-    expect(await whyNoNativeRefreshToken()).toBe('never-written');
+  it('says unreadable, never signed-out or never-written, when the file cannot be read', async () => {
+    await writeNativeRefreshToken('t');
+    fileUnreadable = true;
+    expect(await whyNoNativeRefreshToken()).toBe('unreadable');
+  });
+});
+
+// THE EMPTY STORE IS FALSE EVIDENCE (iOS, a push after a reboot and before the first unlock): the file
+// cannot be read, the plugin swallows that into an empty map cached for the process, and an empty
+// map reads exactly like a sign-out. Absent and unreadable are told apart AT THE SOURCE.
+describe('an unreadable credential file is not an empty one', () => {
+  afterEach(() => {
+    storeData.clear();
+    fileUnreadable = false;
+    storeLoadsEmpty = false;
+    saves = 0;
+  });
+
+  it('reads null only when the file is provably absent', async () => {
+    expect(await readNativeRefreshToken()).toBeNull();
+    storeData.set('refresh_token', 'tok');
+    expect(await readNativeRefreshToken()).toBe('tok');
+  });
+
+  it('throws a typed error instead of null when the file cannot be read', async () => {
+    storeData.set('refresh_token', 'tok');
+    fileUnreadable = true;
+    const err = await readNativeRefreshToken().catch((e) => e);
+    expect(err).toBeInstanceOf(NativeCredentialUnreadableError);
+  });
+
+  it('refuses to clear (no save of an unloaded map) and logs an error', async () => {
+    storeData.set('refresh_token', 'tok');
+    fileUnreadable = true;
+    storeLoadsEmpty = true; // what the plugin would hold after its swallowed failed load
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await expect(clearNativeRefreshToken()).rejects.toBeInstanceOf(NativeCredentialUnreadableError);
+
+    expect(saves).toBe(0);
+    expect(storeData.get('refresh_token')).toBe('tok');
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+
+  it('refuses to write while the file is unreadable', async () => {
+    fileUnreadable = true;
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(writeNativeRefreshToken('new')).rejects.toBeInstanceOf(
+      NativeCredentialUnreadableError
+    );
+    expect(saves).toBe(0);
+    vi.restoreAllMocks();
+  });
+
+  it('refuses when the opened store disagrees with a readable file (it did not load)', async () => {
+    storeData.set('refresh_token', 'tok');
+    storeLoadsEmpty = true; // the file reads, the plugin's own load did not
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(clearNativeRefreshToken()).rejects.toBeInstanceOf(NativeCredentialUnreadableError);
+    expect(saves).toBe(0);
+    vi.restoreAllMocks();
   });
 });
