@@ -4,20 +4,6 @@ target: 1.12.1
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
-### P2 - An iPhone on 1.10.0 still sends a refresh with no credential to production
-
-Found 2026-12-11 ([readings](../device-readings-1-10-1-prod.md)): over ~34 h of production core-service log,
-3 of the 92 `Refresh refused for the NATIVE app ... x-canari-refresh=absent` lines came from
-`client=1.10.0 origin=tauri://localhost`, a build that carries the signed-out fix
-(`recoverSessionWithoutSavedUser`, [sessions](../sessions.md#the-credential-a-client-carries-itself)), at about
-03:00 to 03:35 on two nights: probably a background or resume refresh by a session whose carried credential is
-gone, NOT the cold start the fix covers (a guess to confirm).
-
-**To do.** Name the client path that refreshes at resume or in the background without checking that a
-credential is held (compare `recoverSessionWithoutSavedUser` with the resume and push-wake paths), prove it with
-a unit test that fails without the guard, and re-count the line on the first production window after the fix
-(baseline 92 lines in 34 h, the rest web tabs and Android builds where a cookie can exist).
-
 ### P2 - An unclean kill of a browser inside ~30 s of a rotation signs the user out (KILL-2, 2026-10-25; design after the stable)
 
 A browser or app killed without a clean shutdown inside about 30 s of a refresh rotation (or of two close

@@ -618,6 +618,13 @@ infers the other's platform, and nothing is learnt by being refused.
   built against `webpki-roots` with no platform verifier, so it trusts the bundled Mozilla root set
   and nothing else - not the Android system store, not a user CA, not a network security config. A
   private certificate cannot be made to work on that client at all.
+- **The guard is in `_doRefresh`, the one place every refresh passes (2026-12-20).** Where only a carried
+  credential can exist (`onlyCarriedCredentialCanExist`, iOS) and the store is empty, nothing is sent: the
+  refresh ends as the server's 401 would have (dead credential latched, announced to a saved user, a
+  `SessionExpiredError`), logged `refresh✗not sent ... cause=`. `recoverSessionWithoutSavedUser` covers only
+  the cold start; a resume or push-wake `getToken` of a 1.10.0 iPhone reached the server with
+  `x-canari-refresh=absent` (3 of 92 lines in 34 h, 2026-12-11). To confirm: re-count that line on the first
+  production window after the fix; what remains is web tabs and Android, where a cookie can exist.
 - **The cookie is still SET for everyone**, including the clients that will drop it. It is unreadable
   by the page's own JavaScript, so it stays the better credential wherever it survives - and
   `tauri://localhost` is also macOS and a Linux desktop build, where nobody has measured whether it does.

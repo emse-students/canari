@@ -1695,6 +1695,27 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   const droppedBeforeSend = supersededBySignOut('request');
   if (droppedBeforeSend) throw droppedBeforeSend;
 
+  // THE ANSWER IS KNOWN WHEN NO COOKIE CAN EXIST AND NO CREDENTIAL IS CARRIED (iOS): the server could
+  // only refuse, and it did - `Refresh refused for the NATIVE app ... x-canari-refresh=absent` from a
+  // 1.10.0 iPhone at night (2026-12-11), a resume or push-wake `getToken` that reached here with the
+  // store empty, after a sign-out or a lost credential. This is the ONE place every refresh passes,
+  // so the guard lives here and not in each caller (`recoverSessionWithoutSavedUser` covers only the
+  // cold start). It ends as the server's 401 would have: dead credential, announced to a saved user
+  // (`notifySessionExpired` is gated on one), nothing sent.
+  if (bodyTransport && !carried && onlyCarriedCredentialCanExist()) {
+    awarn(
+      `refresh✗not sent - no cookie can carry this session and no credential is held (cause=${await missingCredentialCause()}): the server could only refuse`
+    );
+    _accessToken = null;
+    clearWsSessionCookie();
+    _refreshCredentialProvenDead = true;
+    _sessionEndedByDeviceRevocation = null;
+    setAvatarToken(null);
+    noteSessionAnswered(null);
+    notifySessionExpired();
+    throw new SessionExpiredError();
+  }
+
   // The refresh is the first call of every cold start, so it is also the app's primary
   // connectivity probe. A transport failure here means "no network"; an HTTP status - any status -
   // means the server answered and the session question is decided below. Keeping the two apart is
