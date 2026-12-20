@@ -124,10 +124,10 @@ export class FollowRequestsController {
   async statuses(@Headers('x-user-id') xUserId: string, @Body() body: { userIds?: unknown }) {
     const ids = body?.userIds;
     if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && id.length > 0)) {
-      throw new BadRequestException({ code: FOLLOW_STATUS_BATCH_INVALID });
+      throw new BadRequestException(refusalBody(400, FOLLOW_STATUS_BATCH_INVALID));
     }
     if (ids.length > FOLLOW_STATUS_BATCH_MAX) {
-      throw new BadRequestException({ code: FOLLOW_STATUS_BATCH_TOO_LARGE });
+      throw new BadRequestException(refusalBody(400, FOLLOW_STATUS_BATCH_TOO_LARGE));
     }
     return { statuses: await this.follows.userFollowStatuses(xUserId, ids as string[]) };
   }

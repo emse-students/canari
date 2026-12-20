@@ -1,3 +1,4 @@
+import { refusalBody } from '../common/refusal-body';
 import {
   BadRequestException,
   ConflictException,
@@ -256,10 +257,9 @@ export class ModerationService {
         this.logger.warn(
           `[REPORT] REFUSED reporter=${data.reporterId.slice(0, 8)} reported their own account (400 REPORT_SELF)`
         );
-        throw new BadRequestException({
-          code: 'REPORT_SELF',
-          message: 'You cannot report your own account.',
-        });
+        throw new BadRequestException(
+          refusalBody(400, 'REPORT_SELF', 'You cannot report your own account.')
+        );
       }
       // A report on a person is about that person: the subject, not a second id a client names.
       reportedUserId = data.contentId;
@@ -450,7 +450,7 @@ export class ModerationService {
     this.logger.debug(
       `[REPORT] ${contentType} ${sanitizeLog(contentId)} not reportable by ${short(reporterId)}: ${why}`
     );
-    return new NotFoundException({ code: 'CONTENT_NOT_FOUND', message: 'Content not found' });
+    return new NotFoundException(refusalBody(404, 'CONTENT_NOT_FOUND', 'Content not found'));
   }
 
   /**
@@ -474,10 +474,9 @@ export class ModerationService {
       this.logger.log(
         `Duplicate report refused: reporter=${short(data.reporterId)} content=${sanitizeLog(data.contentId)} existingStatus=${existing.status}`
       );
-      throw new ConflictException({
-        code: 'ALREADY_REPORTED',
-        message: 'You have already reported this content',
-      });
+      throw new ConflictException(
+        refusalBody(409, 'ALREADY_REPORTED', 'You have already reported this content')
+      );
     }
     const report = repo.create({
       reporterId: data.reporterId,
@@ -494,10 +493,9 @@ export class ModerationService {
         this.logger.log(
           `Duplicate report refused by the index: reporter=${short(data.reporterId)} content=${sanitizeLog(data.contentId)}`
         );
-        throw new ConflictException({
-          code: 'ALREADY_REPORTED',
-          message: 'You have already reported this content',
-        });
+        throw new ConflictException(
+          refusalBody(409, 'ALREADY_REPORTED', 'You have already reported this content')
+        );
       }
       throw e;
     }
@@ -532,7 +530,7 @@ export class ModerationService {
       this.logger.debug(
         `[REPORT] live ${sanitizeLog(liveId)} not reportable by ${sanitizeLog(reporterId)}: ${why}`
       );
-      return new NotFoundException({ code: 'LIVE_NOT_FOUND' });
+      return new NotFoundException(refusalBody(404, 'LIVE_NOT_FOUND'));
     };
     if (!UUID_RE.test(liveId)) throw refuse('not a live id');
     const rows: (StoredLiveKey & {
@@ -606,7 +604,7 @@ export class ModerationService {
       this.logger.error(
         '[REPORT] a live chat line cannot be kept: LIVE_REPORT_SIGNING_KEY is unset or too short'
       );
-      throw new ServiceUnavailableException({ code: 'LIVE_REPORT_SIGNING_UNAVAILABLE' });
+      throw new ServiceUnavailableException(refusalBody(503, 'LIVE_REPORT_SIGNING_UNAVAILABLE'));
     }
     const text = data.message;
     if (
@@ -614,14 +612,14 @@ export class ModerationService {
       text.length === 0 ||
       Buffer.byteLength(text, 'utf8') > LIVE_CHAT_REPORT_TEXT_MAX_BYTES
     ) {
-      throw new BadRequestException({ code: 'LIVE_CHAT_REPORT_MESSAGE_INVALID' });
+      throw new BadRequestException(refusalBody(400, 'LIVE_CHAT_REPORT_MESSAGE_INVALID'));
     }
     const messageId = data.contentId.toLowerCase();
     const notFound = (why: string) => {
       this.logger.debug(
         `[REPORT] chat line ${sanitizeLog(messageId)} not reportable by ${sanitizeLog(data.reporterId)}: ${why}`
       );
-      return new NotFoundException({ code: 'LIVE_NOT_FOUND' });
+      return new NotFoundException(refusalBody(404, 'LIVE_NOT_FOUND'));
     };
     if (!UUID_RE.test(messageId)) throw notFound('not a message id');
 
@@ -682,7 +680,7 @@ export class ModerationService {
           `[REPORT] chat line ${messageId} on ${liveId}: the reporter's text does not match the ` +
             `sealed line (${opened === null ? 'the line does not open' : 'another text'}) - refused`
         );
-        throw new BadRequestException({ code: 'LIVE_CHAT_REPORT_MISMATCH' });
+        throw new BadRequestException(refusalBody(400, 'LIVE_CHAT_REPORT_MISMATCH'));
       }
       const report = await this.insertReport(tx.getRepository(ContentReport), {
         ...data,

@@ -24,7 +24,14 @@ function sources(dir: string): string[] {
 
 /** Every `throw new XxxException('a sentence')` of `source`: a refusal told by its prose alone. */
 function proseThrows(source: string): string[] {
-  return [...source.matchAll(/throw new \w+Exception\(\s*(['"`][^'"`]*['"`])/g)].map((m) => m[1]);
+  // A no-argument built-in carries its generic reason phrase, no code; a project class (`ReviewCohortBoundaryException`) has its own.
+  const bare =
+    /(?:throw|return) new (?:BadRequest|Unauthorized|Forbidden|NotFound|Conflict|Gone|Unprocessable|InternalServerError|ServiceUnavailable|Http)Exception\(\s*(['"`][^'"`]*['"`]|)\s*\)/g;
+  const prose = /(?:throw|return) new \w+Exception\(\s*(['"`][^'"`]*['"`])/g;
+  const found = new Set<string>();
+  for (const m of source.matchAll(prose)) found.add(m[1]);
+  for (const m of source.matchAll(bare)) found.add(m[1] || '(no argument)');
+  return [...found];
 }
 
 describe('refusalBody', () => {
@@ -59,6 +66,9 @@ describe('refusals told by prose alone', () => {
     expect(proseThrows("throw new NotFoundException('Gone');")).toEqual(["'Gone'"]);
     expect(proseThrows('throw new NotFoundException(refusalBody(404, C, "m"));')).toEqual([]);
     expect(proseThrows('throw new ForbiddenException({ code: X });')).toEqual([]);
+    expect(proseThrows("return new NotFoundException('Gone');")).toEqual(["'Gone'"]);
+    expect(proseThrows('throw new NotFoundException();')).toEqual(['(no argument)']);
+    expect(proseThrows('return new ConflictException( );')).toEqual(['(no argument)']);
   });
 
   // The areas whose refusals are all coded. A new bare sentence here is a refusal no client can tell

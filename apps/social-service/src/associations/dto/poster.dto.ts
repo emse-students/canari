@@ -94,7 +94,7 @@ export class PosterEntryDto {
 /**
  * The most entries one write carries: each is three JSON leaves, and the edge WAF refuses a body of
  * more than 1000 ([request-body-ceiling](docs/wiki/infrastructure/request-body-ceiling.md)), so 333
- * entries is the largest body that always passes. The client sends a longer list in chunks
+ * entries is the largest body that always passes. Since 1.11.0 the client sends a longer list in chunks
  * (`chunkForLeafBudget`, 330 entries a chunk), each an idempotent write.
  */
 export const POSTER_ENTRIES_MAX = 333;

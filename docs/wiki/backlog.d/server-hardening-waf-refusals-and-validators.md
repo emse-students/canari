@@ -26,7 +26,7 @@ and `serverProse.test.ts`'s allowlist is empty.
 
 `request-body-leaves.spec.ts` (every NestJS app) fails above 1000 JSON leaves per body DTO and records,
 in `request-body-leaves.baseline.json`, what already existed the day it landed. Done 2026-12-17: the post,
-poll and calendar-event bodies (images, media, polls, poll options, both `reach`es); 2026-12-20: `SetPosterEntriesDto` (cap 333, the client already chunks at 330). **Left:**
+poll and calendar-event bodies (images, media, polls, poll options, both `reach`es); 2026-12-20: `SetPosterEntriesDto` (cap 333; the client chunks at 330 since 1.11.0, older builds already hit the WAF wall). **Left:**
 `CreateSpaceDto` (up to 1930 leaves; move the opening
 hours onto the availability `PUT`, which needs a client change); `UpdatePosterProjectDto.layout` (builds before
 1.10.1 still send the object, so it cannot be bounded until they are gone); the form bodies (`CreateFormDto`,

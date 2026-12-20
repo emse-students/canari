@@ -339,32 +339,30 @@ export class FollowsService {
       );
     if (!why?.person) {
       this.logger.debug(`[FOLLOW] ${short(followedUserId)} refused: not a person`);
-      throw new NotFoundException({
-        code: FOLLOW_CODES.targetNotFound,
-        message: 'No person with this id',
-      });
+      throw new NotFoundException(
+        refusalBody(404, FOLLOW_CODES.targetNotFound, 'No person with this id')
+      );
     }
     if (!why.unblocked) {
       this.logger.debug(
         `[FOLLOW] ${short(followerUserId)} -> ${short(followedUserId)} refused: a block stands`
       );
-      throw new ForbiddenException({ code: FOLLOW_CODES.blocked, message: 'A block stands' });
+      throw new ForbiddenException(refusalBody(403, FOLLOW_CODES.blocked, 'A block stands'));
     }
     if (!why.underPending) {
       this.logger.warn(
         `[FOLLOW] ${short(followerUserId)} refused: ${FOLLOW_PENDING_MAX} requests already unanswered`
       );
-      throw new ConflictException({
-        code: FOLLOW_CODES.pendingLimit,
-        message: 'Too many requests waiting for an answer',
-      });
+      throw new ConflictException(
+        refusalBody(409, FOLLOW_CODES.pendingLimit, 'Too many requests waiting for an answer')
+      );
     }
     if (!why.underDaily) {
       this.logger.warn(
         `[FOLLOW] ${short(followerUserId)} refused: ${FOLLOW_ASKS_PER_DAY} new people asked in a day`
       );
       throw new HttpException(
-        { code: FOLLOW_CODES.dailyLimit, message: 'Too many new requests today' },
+        refusalBody(429, FOLLOW_CODES.dailyLimit, 'Too many new requests today'),
         HttpStatus.TOO_MANY_REQUESTS
       );
     }
@@ -408,7 +406,7 @@ export class FollowsService {
     this.logger.warn(
       `[FOLLOW] ${short(followerUserId)} -> ${short(followedUserId)}: a block committed during the ask - request retracted`
     );
-    throw new ForbiddenException({ code: FOLLOW_CODES.blocked, message: 'A block stands' });
+    throw new ForbiddenException(refusalBody(403, FOLLOW_CODES.blocked, 'A block stands'));
   }
 
   /**
@@ -470,9 +468,9 @@ export class FollowsService {
       `[FOLLOW] ${short(followerUserId)} withdraw of ${short(followedUserId)}: nothing pending (now ${now ?? 'no row'})`
     );
     if (now === FOLLOW_ACCEPTED) {
-      throw new ConflictException({ code: FOLLOW_CODES.requestAnswered });
+      throw new ConflictException(refusalBody(409, FOLLOW_CODES.requestAnswered));
     }
-    throw new NotFoundException({ code: FOLLOW_CODES.requestNotFound });
+    throw new NotFoundException(refusalBody(404, FOLLOW_CODES.requestNotFound));
   }
   /**
    * Where the viewer stands with the given user: `accepted` (a follow), `pending` (a request not

@@ -21,12 +21,13 @@ export interface RefusalBody<Code extends string = string> {
  *
  * @param statusCode The HTTP status the exception carries (it must match, the exception class decides).
  * @param code A stable code, additive and never renamed.
- * @param message The dev-facing sentence kept for logs and for clients that predate the code.
+ * @param message The dev-facing sentence kept for logs and for clients that predate the code (the
+ *   code itself when omitted).
  */
 export function refusalBody<Code extends string>(
   statusCode: number,
   code: Code,
-  message: string
+  message: string = code
 ): RefusalBody<Code> {
   return { statusCode, code, message };
 }

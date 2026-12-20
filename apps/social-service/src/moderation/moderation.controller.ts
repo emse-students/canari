@@ -1,3 +1,4 @@
+import { refusalBody } from '../common/refusal-body';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import {
   Body,
@@ -53,10 +54,13 @@ export class ModerationController {
     // One predicate, shared with the post controls that give the same people the same reach.
     const canModerate = await this.assocService.isContentModerator(userId, { isGlobalAdmin });
     if (!canModerate) {
-      throw new ForbiddenException({
-        code: MODERATOR_REQUIRED,
-        message: 'MODERATE in a BDE or an institution, or global admin, required',
-      });
+      throw new ForbiddenException(
+        refusalBody(
+          403,
+          MODERATOR_REQUIRED,
+          'MODERATE in a BDE or an institution, or global admin, required'
+        )
+      );
     }
   }
 
