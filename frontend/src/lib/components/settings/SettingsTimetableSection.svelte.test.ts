@@ -17,7 +17,13 @@ vi.mock('$lib/timetable/api', async (importOriginal) => ({
   ...api,
 }));
 vi.mock('$lib/stores/confirm.svelte', () => ({ showConfirm: vi.fn(async () => true) }));
+const layer = vi.hoisted(() => ({ entries: 0 }));
+vi.mock('$lib/timetable/personalLayerStore.svelte', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/timetable/personalLayerStore.svelte')>()),
+  linkEntryCount: () => layer.entries,
+}));
 
+import { showConfirm } from '$lib/stores/confirm.svelte';
 import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import { resetTimetableForTests } from '$lib/timetable/timetableStore.svelte';
 import { m } from '$lib/paraglide/messages';
@@ -157,6 +163,41 @@ describe('a saved link', () => {
     root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
     await settle();
     expect(api.removeTimetableLink).toHaveBeenCalledWith('l1');
+  });
+});
+
+describe('removing a link that carries notes', () => {
+  it('says, before anything is erased, that its notes and hidden lessons go too', async () => {
+    layer.entries = 3;
+    api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    await settle();
+    expect(vi.mocked(showConfirm).mock.calls.at(-1)![0]).toContain(
+      m.timetable_remove_confirm_layer()
+    );
+    layer.entries = 0;
+  });
+
+  it('erases nothing when the member declines', async () => {
+    layer.entries = 3;
+    vi.mocked(showConfirm).mockResolvedValueOnce(false);
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    await settle();
+    expect(api.removeTimetableLink).not.toHaveBeenCalled();
+    layer.entries = 0;
+  });
+
+  it('does not mention notes when the link has none', async () => {
+    layer.entries = 0;
+    api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
+    const root = await render();
+    root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
+    await settle();
+    expect(vi.mocked(showConfirm).mock.calls.at(-1)![0]).not.toContain(
+      m.timetable_remove_confirm_layer()
+    );
   });
 });
 

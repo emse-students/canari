@@ -7,7 +7,7 @@
  */
 import { intlLocale } from '$lib/utils/intlLocale';
 import type { LinkRead, TimetableEvent, TimetableLinkView } from './api';
-import { pastEdgeOf } from './personalLayer';
+import { PAST_KEEP_DAYS, pastEdgeOf } from './personalLayer';
 
 const DAY_MS = 86_400_000;
 
@@ -235,8 +235,9 @@ export function minutesOfDay(now: Date): number {
  * 400). Navigating outside it asks for a new one centred there.
  */
 export function readWindow(anchor: Date): { from: Date; to: Date } {
-  const day = startOfDay(anchor);
-  return { from: new Date(pastEdgeOf(anchor.getTime())), to: addDays(day, 183) };
+  // ONE CONVENTION, UTC days, for both edges: `from` is the layer's age-out edge (`pastEdgeOf`).
+  const from = pastEdgeOf(anchor.getTime());
+  return { from: new Date(from), to: new Date(from + (PAST_KEEP_DAYS + 183) * 86_400_000) };
 }
 
 /** Whether `[from, to)` lies inside a read's window. */

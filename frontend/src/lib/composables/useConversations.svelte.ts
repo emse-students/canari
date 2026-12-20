@@ -1914,7 +1914,9 @@ export function useConversations() {
       });
       restored = true;
       // A row typed "Mes notes" is kept only if its MLS tree says so (never from a stored or listed label).
-      await confirmSelfRows(conversations, mlsService, ctx.userId);
+      await confirmSelfRows(conversations, ctx.ensureMls(), ctx.userId, {
+        persist: (key) => saveConversation(key, ctx),
+      });
     } finally {
       // A pass whose session ended speaks for nobody: the map is the next session's to mark, and
       // the client it would wake belongs to the account that left.
@@ -2474,7 +2476,9 @@ export function useConversations() {
       publishConversationRead(name, convo.lastMessageAt ?? 0);
     }
     if (convo?.conversationType === 'self') {
-      void confirmSelfRow(conversations, name, ctx.ensureMls(), ctx.userId);
+      void confirmSelfRow(conversations, name, ctx.ensureMls(), ctx.userId, {
+        persist: (key) => saveConversation(key, ctx),
+      });
     }
     if (convo?.id) {
       void loadGroupMembers(convo.id, ctx);

@@ -43,6 +43,27 @@ describe('a row typed Mes notes is kept only when its MLS tree says so', () => {
     expect(map.get('g-1')?.conversationType).toBe('self');
   });
 
+  it('refuses a write into a group not held yet (strict) without demoting it', async () => {
+    const map = new Map([['g-1', row('g-1', 'self')]]);
+    expect(await confirmSelfRow(map, 'g-1', mls(['other:x'], []), 'me', { strict: true })).toBe(
+      false
+    );
+    expect(map.get('g-1')?.conversationType).toBe('self');
+  });
+
+  it('saves the demotion, and says it in one informational line (the tree warned already)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const map = new Map([['g-1', row('g-1', 'self')]]);
+    const persist = vi.fn(async () => {});
+    await confirmSelfRow(map, 'g-1', mls(['other:b']), 'me', { persist });
+    expect(persist).toHaveBeenCalledExactlyOnceWith('g-1');
+    expect(warn).toHaveBeenCalledTimes(1); // the tree check only
+    // The demoted row is no longer self: a second pass reads nothing and saves nothing.
+    await confirmSelfRow(map, 'g-1', mls(['other:b']), 'me', { persist });
+    expect(persist).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
   it('never touches a row that is not typed self', async () => {
     const map = new Map([['g-1', row('g-1', 'group')]]);
     const m = mls(['me:a', 'other:b']);

@@ -188,6 +188,7 @@ import { forgetSalonRemovals, wasSalonRowRemoved } from '$lib/utils/chat/salonRe
 import {
   findDirectConversationByPeer,
   resolveConversationListPresentation,
+  toConversationMeta,
 } from '$lib/utils/chat/conversations';
 import { yieldToMainThread } from '$lib/utils/scheduling/yieldToMainThread';
 import { beginBulkUiFlushBench, finishBulkUiFlushBench } from '$lib/mls-client/catchupBenchmark';
@@ -2209,6 +2210,19 @@ export function useMessaging() {
    * What `sendChatMessage` needs from this composable: the echo writer and the one that moves a salon
    * echo along. One place, so the composer, a forward and a retry cannot disagree on either.
    */
+  /** {@link confirmSelfRow} for a write: a group not held yet is refused too, and a demotion is saved. */
+  function confirmSelfStrict(ctx: MessagingContext, key: string): Promise<boolean> {
+    return confirmSelfRow(ctx.conversations, key, ctx.ensureMls(), ctx.userId, {
+      strict: true,
+      persist: async (k) => {
+        const row = ctx.conversations.get(k);
+        if (row && ctx.storage) {
+          await ctx.storage.saveConversation(toConversationMeta(k, row, ctx.userId));
+        }
+      },
+    });
+  }
+
   function makeSendDeps(ctx: MessagingContext, convo: Conversation): SendMessageDeps {
     return {
       userId: ctx.userId,
@@ -2221,8 +2235,7 @@ export function useMessaging() {
       onChannelWriteRefused: ctx.onChannelWriteRefused,
       ...(convo.conversationType === 'self'
         ? {
-            confirmSelf: () =>
-              confirmSelfRow(ctx.conversations, convo.id, ctx.ensureMls(), ctx.userId),
+            confirmSelf: () => confirmSelfStrict(ctx, convo.id),
           }
         : {}),
     };
@@ -4278,6 +4291,13 @@ export function useMessaging() {
     if (!convo) {
       ctx.log(`[SEND] Abort: no conversation found for "${ctx.selectedContact}".`);
       return;
+    }
+
+    // A row typed "Mes notes" takes a text OR a file only when its MLS tree says so (nothing is claimed yet).
+    if (convo.conversationType === 'self' && !(await confirmSelfStrict(ctx, ctx.selectedContact))) {
+      ctx.log('[SEND] Abort: the row is typed Mes notes but its MLS tree does not confirm it.');
+      sayOnScreen(m.chat_send_error_generic());
+      return false;
     }
 
     const sentFrom = ctx.selectedContact;

@@ -13,7 +13,6 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
 import { parseOffThread } from './icsParseClient';
-import { contentId } from './fetchIdentity';
 import type { ParseJobResult } from './icsParseJob';
 import type { TimetableEvent } from './icsParser';
 
@@ -51,8 +50,6 @@ export interface LinkRead {
   status: LinkReadStatus;
   events: TimetableEvent[];
   truncated: boolean;
-  /** The identity of the file this read parsed ({@link contentId}); absent when no file was read. */
-  fetchId?: string;
   /** VEVENTs the parse could not read, and rule parts it did not understand: a read with any is partial. */
   skipped?: number;
   unsupported?: number;
@@ -163,7 +160,6 @@ function readFeed(feed: Feed, parsedByLink: Map<string, ParseJobResult['parsed']
     status: 'ok',
     events: parsed.events,
     truncated: parsed.truncated,
-    fetchId: contentId(feed.ics),
     skipped: parsed.skipped,
     unsupported: parsed.unsupported,
   };

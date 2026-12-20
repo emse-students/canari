@@ -40,15 +40,18 @@ empty for ever. A snapshot is the whole layer, so ANY one frame brings a device 
 nothing once the next arrives. The layer is bounded to fit ONE frame: at most 500 live entries, notes of
 240 characters, titles of 80, and an encoded snapshot of at most 120 000 characters. **The layer is bounded by AGE, not by eviction, and A NOTE NEVER AGES** (owner, 2026-12-20, "Garder les notes";
 [principe 2](../../../principes.md), the essential is never lost): a note stays until the member deletes it, months later
-included, and its tombstone stays too, so a lagging device cannot bring a deleted note back. Hides and own slots are
+included, and its tombstone is not aged by a clock either but COMPACTED BY PROOF (below), so a lagging device cannot bring a
+deleted note back and the account has no invisible lifetime quota of deletions. Hides and own slots are
 anchored to a session date (a hide to its session, an own slot to its start, a tombstone to the date of the session it
 deleted, `a`) and anything anchored before the past edge (`pastEdgeOf`: the start of the UTC day minus `PAST_KEEP_DAYS`,
 62 days, the ONE definition the read window's `from`, the age-out and the refusal below all use) is dropped by the same
-rule on every device, with a logged batch. Notes and their tombstones count in the budget.
+rule on every device, with a logged batch. Live notes and not-yet-proven note tombstones count in the budget.
 **A hide or an own slot BEFORE that edge is refused when it is made** (`past`, a visible message; the hide button is greyed
 and the slot form's days start at the edge), because the layer would otherwise show it and then drop it on every device
-without a word. A hide or note whose session the school MOVED by more than a day follows the lesson (`movedAnchors`, applied
-by the purge job), so a lesson moved far never ages out from under its entry. **A growing edit past a bound is REFUSED**
+without a word. A hide's date is the lesson's time WHEN IT WAS HIDDEN, never rewritten afterwards: the layer makes no machine
+edit to a user's key (a stored move would race a human edit under last-writer-wins and could bring a deleted note back). A
+lesson the school later moves far away keeps its hide until the original date ages out (accepted: rare, and the hide
+matches by session id, not date). **A growing edit past a bound is REFUSED**
 (`full`, `too_large`, a visible message), never made room for by forgetting a future note or hide. Subject colours are
 never tombstoned (a reset stores `auto`), so they have no anchor and never age. **An edit
 that does not grow the layer (a deletion, a shorter note, a purge) is never refused**, even over a merged layer larger than
@@ -70,17 +73,27 @@ the same set of frames hold the same layer, in any order, with repeats (proved b
   clock, would let a phone with a wrong date silently win for ever.
 - **Two entries with the same counter AND device id but different values** (a build that stored it differently) settle on
   the value's canonical text, so they cannot stay split.
-- **A deletion is an entry** (a tombstone), or it would not converge. Tombstones are not capped: they age out
-  with their session's date like any entry, so a stale snapshot cannot bring back what only a count cap forgot.
+- **A deletion is an entry** (a tombstone), or it would not converge. Hide and slot tombstones age out with their
+  session's date. **A note tombstone is compacted by proof** (decision of the lead, 2026-12-20, reversible): it is dropped
+  once EVERY device currently in the self thread's MLS tree (this one excepted) has published a snapshot that carries it or
+  a higher counter for the key; a device that left the tree no longer counts; a tree that could not be read compacts
+  nothing. A device that LEARNS a note tombstone publishes its own snapshot (the acknowledgement; an exchange ends when
+  nobody learns anything), and each receiver records who carried what (`acked`, sealed with the layer). A device that never
+  publishes while in the tree keeps its notes' tombstones alive until it leaves the tree, the safe side.
 - **Ties between entries of the same counter and device** settle on `tieKey`: the core value fields first, then how many
   optional fields the entry carries (`t`, `o`, `a`), then the full text, so a build that does not write an optional
   field never wins over one that does and erases it.
 - **Entries carry the derivation version `o`** they were written under; the purge never makes an entry a candidate on a read
-  made under another version. A purge needs two reads of the entry as absent made on DIFFERENT STATES OF THE FILE: each link read carries `fetchId`
-(a hash of the relayed file's text, `fetchIdentity.ts`), `absent` holds the identity of the first sighting, and a second
-sighting counts only under another identity. The same half-published file read twice - across midnight, across days - is
-ONE sighting (a clock would count two); a school file that never changes again keeps the entry until its next change, the
-slow and safe side. No server change.
+  made under another version. A purge needs two reads of the entry as absent that SAY something different: the identity is a hash of the link's lessons
+(uid, occurrence, start) within a week of the entry's date (`readIdentity`), NEVER the bytes of the file (a generated export
+stamps every fetch) and never the window the screen asked for. `absent` holds the identity of the first sighting, and a second
+sighting counts only under another identity. The same half-published export read twice - across midnight, across days - is
+ONE sighting; a school file that never changes again keeps the entry until its next change, the slow and safe side. No
+server change.
+- **A note leaves for two reasons only: the member deletes it, or the school removes the lesson** (the two-identity proof
+  above). **An entry of a link the account no longer has is never purged on an absence**: removing a link is an explicit
+  action whose confirmation says that its notes and hidden lessons go too, and they are deleted as part of it
+  (`forgetLinkEntries`); re-adding the link is a new link.
 - **The sealed copy is rewritten under the Web Lock only for the read-modify-write** (never across the carrier's
   `ensureSelf`/`send`); an edit made while a send is pending keeps the layer dirty and is sent next.
 

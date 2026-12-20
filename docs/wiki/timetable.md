@@ -56,7 +56,7 @@ merge rule, identity, purge and limits: [calendrier-personal-layer-in-mes-notes]
 
 - **Code**: `timetable/personalLayer.ts` (pure model: merge, bounds, snapshot, identity, orphans, `applyLayer`),
   `personalLayerSync.ts` (sealed copy under a Web Lock, carrier, send, receive, answer by the sender's claims, the purge job:
-  two reads of different states of the file (`fetchId`), entries stamped with their derivation version `o`), `personalLayerLost.ts` (the content-free dropped-snapshot flag),
+  two reads that say something different around the lesson (`readIdentity`), entries stamped with their derivation version `o`), `personalLayerLost.ts` (the content-free dropped-snapshot flag),
   `utils/chat/selfThreadTree.ts` ("Mes notes" confirmed from the MLS tree), `personalLayerFrame.ts` (the event name),
   `personalLayerStore.svelte.ts` (the screens' reactive layer and gestures), the receiving branch `applyCalendarPersonal` in
   `mls-client/messagePipeline/systemMessageHandler.ts`, the carrier registered by `ChatBackgroundService.svelte`, the

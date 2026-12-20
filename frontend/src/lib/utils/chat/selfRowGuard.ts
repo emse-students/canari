@@ -6,32 +6,51 @@ import { selfTreeState } from './selfThreadTree';
 
 type TreeReader = Pick<IMlsService, 'getGroupMemberIdentities' | 'getLocalGroups'>;
 
+/** How {@link confirmSelfRow} behaves at one call site. */
+export interface ConfirmSelfOptions {
+  /**
+   * A WRITE is about to go into the row: a group this device does not hold yet (`not_held`) is refused too
+   * (nothing can be sent into it, and a legacy server-labelled row must not take a foreign group that a
+   * Welcome installs later), but not demoted. Absent: a group not held yet is left as it is.
+   */
+  strict?: boolean;
+  /** Saves the demoted row, so the next restore does not rebuild "Mes notes" from the stored label. */
+  persist?: (key: string) => Promise<void>;
+}
+
 /**
  * Whether the row `id`, if typed "Mes notes", is confirmed by its MLS tree; a row typed self whose tree is
- * foreign or unreadable is RE-TYPED as a group at once (the discovery re-types it back only from a tree
- * that is the account's alone), so a stored or listed label can never draw an ordinary group as the
- * member's private notes. A group this device does not hold yet (`not_held`) has no state to send into and
- * is left as it is; the check runs again at every send and selection.
+ * foreign or unreadable is RE-TYPED as a group at once and the demotion is SAVED (the discovery re-types
+ * it back only from a tree that is the account's alone), so a stored or listed label can never draw an
+ * ordinary group as the member's private notes. `selfTreeState` has already warned about the tree; the
+ * demotion itself is one informational line.
  *
- * @returns false when the row was refused (and demoted), true otherwise (not a self row, mine, not held)
+ * @returns false when the row was refused (demoted, or with `strict` not held yet), true otherwise
  */
 export async function confirmSelfRow(
   conversations: Map<string, Conversation>,
   id: string,
   mls: TreeReader,
-  userId: string
+  userId: string,
+  opts: ConfirmSelfOptions = {}
 ): Promise<boolean> {
   const row = conversations.get(id);
   if (!row || row.conversationType !== 'self') return true;
   const state = await selfTreeState(mls, row.id, userId);
-  if (state === 'mine' || state === 'not_held') return true;
+  if (state === 'mine') return true;
+  if (state === 'not_held') return opts.strict !== true;
   const now = conversations.get(id);
   if (now && now.conversationType === 'self') {
     conversations.set(id, retypedAsGroup(now));
-    Log.w(
+    Log.i(
       'SELF',
-      `${id.slice(0, 8)}... was typed as the account's own conversation but its tree says ${state}: drawn as an ordinary group`
+      `${id.slice(0, 8)}... typed as the account's own conversation is now drawn as a group (${state})`
     );
+    try {
+      await opts.persist?.(id);
+    } catch (e) {
+      Log.w('SELF', `the demoted row of ${id.slice(0, 8)}... could not be saved: ${String(e)}`);
+    }
   }
   return false;
 }
@@ -40,9 +59,10 @@ export async function confirmSelfRow(
 export async function confirmSelfRows(
   conversations: Map<string, Conversation>,
   mls: TreeReader,
-  userId: string
+  userId: string,
+  opts: ConfirmSelfOptions = {}
 ): Promise<void> {
   for (const [id, row] of conversations) {
-    if (row.conversationType === 'self') await confirmSelfRow(conversations, id, mls, userId);
+    if (row.conversationType === 'self') await confirmSelfRow(conversations, id, mls, userId, opts);
   }
 }

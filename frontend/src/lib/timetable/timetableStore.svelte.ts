@@ -25,7 +25,11 @@ import {
   type TimetableRead,
 } from './api';
 import { addDays, readWindow, windowCovers } from './timetableLogic';
-import { attachPersonalLayer, purgeOrphans } from './personalLayerStore.svelte';
+import {
+  attachPersonalLayer,
+  forgetPersonalLinkEntries,
+  purgeOrphans,
+} from './personalLayerStore.svelte';
 
 /** The snapshot is skipped above this size: a calendar of a few hundred KB is the realistic ceiling. */
 const MAX_SNAPSHOT_CHARS = 900_000;
@@ -285,6 +289,10 @@ export async function patchLink(
 /** Removes a link and its lessons from what is shown. */
 export async function dropLink(id: string): Promise<void> {
   adoptAccount(await removeTimetableLink(id));
+  // The confirmation said so: the link's notes and hides go with it (never from an absence).
+  await forgetPersonalLinkEntries(id).catch((e: unknown) =>
+    Log.w('timetable', `the removed link's notes could not be deleted: ${String(e)}`)
+  );
   if (read) read = { ...read, links: read.links.filter((l) => l.linkId !== id) };
   writeSnapshot();
 }

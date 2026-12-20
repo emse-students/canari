@@ -14,12 +14,14 @@
  * causally later edit always wins (it started from a higher `r`); two edits made without seeing each
  * other keep the one of the greater device id. No wall clock arbitrates anything.
  *
- * A DELETION IS AN ENTRY (`v: null`, a tombstone), or it would not converge. It carries the DATE of the
- * session it deleted (`a`). THE LAYER IS BOUNDED BY AGE, NEVER BY EVICTION: an entry or a tombstone whose
- * session date lies before the cut-off ({@link ageCutoff}, the past edge of what the Calendrier reads)
- * is dropped by the same rule on every device, so nothing needs a count cap, and an old entry a stale
- * snapshot brings back is dropped again at the next pass. A future note or hide is never forgotten to
- * make room: a growing edit past the budget is REFUSED, visibly, instead.
+ * A DELETION IS AN ENTRY (`v: null`, a tombstone), or it would not converge. THE LAYER IS BOUNDED, NEVER BY
+ * EVICTION. A hide, an own slot and their tombstones (which carry the DATE of the session they deleted,
+ * `a`) are dropped by the same rule on every device once that date lies before the cut-off
+ * ({@link ageCutoff}), and an old one a stale snapshot brings back is dropped again at the next pass.
+ * A NOTE NEVER AGES (owner, 2026-12-20), so its tombstone cannot age by a clock either: it is COMPACTED BY
+ * PROOF ({@link compactNoteTombstones}) - dropped once every device currently in the "Mes notes" MLS tree
+ * has published a snapshot carrying it (or a higher counter), after which nothing can bring the note
+ * back. A growing edit past the budget is REFUSED, visibly, instead of forgetting anything.
  *
  * Pure: no DOM, no storage, no network. The only date is the `nowMs` a caller passes to {@link ageCutoff}.
  */
@@ -244,7 +246,7 @@ function sizeOf(layer: Layer): number {
   return encodeSnapshot(layer, '').length;
 }
 
-/** The date a live entry is anchored to (its session's start), or a tombstone's `a`; `null` for a colour. */
+/** The date a live entry is anchored to (its session's start), or a tombstone's `a`; `null` for a colour or a note. */
 export function anchorOf(e: LayerEntry): string | null {
   // A NOTE NEVER AGES (owner, 2026-12-20, "Garder les notes"; principle 2, the essential is never lost): it
   // stays until the member deletes it, and its tombstone stays so a lagging device cannot bring it back.
@@ -301,7 +303,7 @@ export function layersEqual(a: Layer, b: Layer): boolean {
  * BOUNDS. An edit that does not GROW the encoded layer (a deletion, a shorter note, a purge) is never
  * refused, even when a merged layer is over the budget. An edit that grows it past the live-entry cap or
  * the size budget is REFUSED (`full`, `too_large`): nothing is forgotten to make room, because what is
- * forgotten is the member's own text. What is past ages out on its own ({@link ageOut}).
+ * forgotten is the member's own text. What is past (hides, slots) ages out on its own ({@link ageOut}); note tombstones are compacted by proof.
  */
 export function editLayer(
   layer: Layer,
@@ -494,7 +496,7 @@ export function parseSnapshot(
 }
 
 /** How far inside a read's window an entry must lie to be purged: a session moved a little stays safe. */
-const PURGE_MARGIN_MS = 7 * 86_400_000;
+export const PURGE_MARGIN_MS = 7 * 86_400_000;
 
 /**
  * The keys that LOOK orphaned in this read: their session no longer exists. A candidate, never yet a
@@ -506,8 +508,7 @@ const PURGE_MARGIN_MS = 7 * 86_400_000;
  * truncated, with NO event skipped or unsupported (a partial parse proves nothing) and AT LEAST ONE event
  * (a link that drops to zero events is a failure to look into, not a school that cancelled everything);
  * the read's window covers its anchor `at` with a margin ({@link PURGE_MARGIN_MS}); and no event of the
- * read carries its session id. An entry of a link that is no longer the account's is a candidate too.
- * Never by title or time.
+ * read carries its session id. Never by title or time, and never for a link the account no longer has.
  *
  * @param sessionIds the session ids of every event of the read, per link
  * @param occVersion the `occ` derivation this build reads under: an entry stamped with another is skipped
@@ -538,10 +539,9 @@ export function orphanKeys(
   for (const kind of ['h', 'n'] as const) {
     for (const { id, value } of liveOf<HideValue | NoteValue>(layer, kind)) {
       const linkId = decodeURIComponent(id.split('|')[0] ?? '');
-      if (!knownLinkIds.has(linkId)) {
-        out.push(entryKey(kind, id));
-        continue;
-      }
+      // An entry of a link the account no longer has is NEVER a candidate on an absence: a link's notes
+      // and hides go only when the member removes that link, as part of that action (`keysOfLink`).
+      if (!knownLinkIds.has(linkId)) continue;
       if (!readable.has(linkId)) continue;
       // An entry made under another derivation of the occurrence key may name a session that this
       // build would spell differently: it is never purged on the strength of a read (it ages out).
@@ -554,6 +554,86 @@ export function orphanKeys(
   return out;
 }
 
+/** The keys of every hide and note of `linkId`: what removing that link, by the member, takes with it. */
+export function keysOfLink(layer: Layer, linkId: string): string[] {
+  const out: string[] = [];
+  for (const kind of ['h', 'n'] as const) {
+    for (const { id } of liveOf<HideValue | NoteValue>(layer, kind)) {
+      if (decodeURIComponent(id.split('|')[0] ?? '') === linkId) out.push(entryKey(kind, id));
+    }
+  }
+  return out;
+}
+
+/**
+ * Which devices have PUBLISHED each note tombstone: key to the device ids whose snapshot carried that
+ * tombstone or a higher counter for the key. Durable (sealed with the layer); only note tombstones.
+ */
+export type Acked = Record<string, string[]>;
+
+/**
+ * Records that device `from` published a snapshot whose `claims` are given: for every note tombstone of
+ * `layer` the snapshot carries (the same counter, device and tie-break, or a higher counter), `from`
+ * has acknowledged it. Pure; returns `acked` itself when nothing changed.
+ */
+export function recordAcks(
+  acked: Acked,
+  layer: Layer,
+  claims: readonly Claim[],
+  from: string
+): Acked {
+  if (from === '') return acked;
+  const theirs = new Map(claims.map((c) => [c.k, c]));
+  let next: Acked | null = null;
+  for (const e of layer.values()) {
+    if (e.v !== null || kindOf(e.k) !== 'n') continue;
+    const c = theirs.get(e.k);
+    if (!c) continue;
+    const carries =
+      c.r > e.r || (c.r === e.r && c.d === e.d && (c.x === undefined || c.x === tieKey(e)));
+    if (!carries || acked[e.k]?.includes(from)) continue;
+    next ??= { ...acked };
+    next[e.k] = [...(next[e.k] ?? []), from];
+  }
+  return next ?? acked;
+}
+
+/**
+ * COMPACTION BY PROOF of the note tombstones: one is dropped once EVERY device currently in the self
+ * thread's MLS tree (other than this one) has acknowledged it ({@link recordAcks}); a device that left
+ * the tree no longer counts. Nothing can bring the note back then: every device that could hold it live
+ * has published a snapshot holding its deletion. `treeDevices` null (the tree not read, not confirmed)
+ * compacts nothing. Acks of keys that are no longer a note tombstone are forgotten.
+ */
+export function compactNoteTombstones(
+  layer: Layer,
+  acked: Acked,
+  treeDevices: readonly string[] | null,
+  selfDevice: string
+): { layer: Layer; acked: Acked; dropped: string[] } {
+  const tombstones = new Set<string>();
+  for (const e of layer.values()) if (e.v === null && kindOf(e.k) === 'n') tombstones.add(e.k);
+  const keptAcks: Acked = {};
+  for (const k of Object.keys(acked)) if (tombstones.has(k)) keptAcks[k] = acked[k];
+  const dropped: string[] = [];
+  if (treeDevices !== null) {
+    const others = treeDevices.filter((d) => d !== selfDevice);
+    for (const k of tombstones) {
+      if (others.every((d) => keptAcks[k]?.includes(d))) dropped.push(k);
+    }
+  }
+  if (dropped.length === 0) {
+    const same = Object.keys(keptAcks).length === Object.keys(acked).length;
+    return { layer, acked: same ? acked : keptAcks, dropped };
+  }
+  const next = new Map(layer);
+  for (const k of dropped) {
+    next.delete(k);
+    delete keptAcks[k];
+  }
+  return { layer: next, acked: keptAcks, dropped };
+}
+
 /** The session ids of every event of a read, per link, for {@link orphanKeys}. */
 export function sessionIdsOfRead(reads: readonly LinkRead[]): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>();
@@ -564,42 +644,6 @@ export function sessionIdsOfRead(reads: readonly LinkRead[]): Map<string, Set<st
       if (id !== null) ids.add(id);
     }
     out.set(read.linkId, ids);
-  }
-  return out;
-}
-
-/**
- * The hides and notes whose session the school MOVED: a session this read lists, under the same id, at an
- * hour more than a day from the one the entry is anchored to. The entry's anchor follows the lesson (the
- * age-out and the purge window read it), so a lesson moved far never ages out from under its note or hide.
- * Only a link read whole (status ok, not truncated, nothing skipped) is believed.
- */
-export function movedAnchors(
-  layer: Layer,
-  reads: readonly LinkRead[]
-): { key: string; value: HideValue | NoteValue }[] {
-  const starts = new Map<string, Map<string, number>>();
-  for (const read of reads) {
-    if (read.status !== 'ok' || read.truncated || (read.skipped ?? 1) !== 0) continue;
-    const byId = new Map<string, number>();
-    for (const ev of read.events) {
-      const id = sessionIdOf(read.linkId, ev.uid, ev.occ ?? null);
-      const at = Date.parse(ev.start);
-      if (id !== null && !Number.isNaN(at)) byId.set(id, at);
-    }
-    starts.set(read.linkId, byId);
-  }
-  const out: { key: string; value: HideValue | NoteValue }[] = [];
-  for (const kind of ['h', 'n'] as const) {
-    for (const { id, value } of liveOf<HideValue | NoteValue>(layer, kind)) {
-      const linkId = decodeURIComponent(id.split('|')[0] ?? '');
-      const now = starts.get(linkId)?.get(id);
-      const was = Date.parse(value.at);
-      if (now === undefined || Number.isNaN(was)) continue;
-      if (Math.abs(now - was) > 86_400_000) {
-        out.push({ key: entryKey(kind, id), value: { ...value, at: new Date(now).toISOString() } });
-      }
-    }
   }
   return out;
 }

@@ -29,6 +29,7 @@
   } from '$lib/timetable/timetableStore.svelte';
   import { LINK_PALETTE, isEmsePortalLink } from '$lib/timetable/timetableLogic';
   import { showConfirm } from '$lib/stores/confirm.svelte';
+  import { linkEntryCount } from '$lib/timetable/personalLayerStore.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
 
@@ -124,8 +125,10 @@
   }
 
   async function remove(id: string): Promise<void> {
+    // The confirmation says what else goes: the notes and hides of this link (never erased silently).
+    const owed = linkEntryCount(id) > 0 ? ` ${m.timetable_remove_confirm_layer()}` : '';
     const ok = await showConfirm(
-      `${m.timetable_remove_confirm_title()} ${m.timetable_remove_confirm_body()}`,
+      `${m.timetable_remove_confirm_title()} ${m.timetable_remove_confirm_body()}${owed}`,
       {
         confirmLabel: m.timetable_remove_confirm_yes(),
         danger: true,

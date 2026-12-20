@@ -44,6 +44,7 @@ import {
   subjectColourOf,
 } from './personalLayerStore.svelte';
 import {
+  dropLink,
   loadTimetableAccount,
   openTimetable,
   resetTimetableForTests,
@@ -86,6 +87,7 @@ beforeEach(async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   resetPersonalLayerSyncForTests();
   clockMs = Date.parse('2026-12-19T10:00:00.000Z');
+  fileId = 1;
   setPersonalClockForTests(() => clockMs);
   resetPersonalLayerStoreForTests();
   resetTimetableForTests();
@@ -209,9 +211,9 @@ describe('the silent purge, through a read', () => {
         truncated: false,
         skipped: 0,
         unsupported: 0,
-        events: [PRESENT],
-        get fetchId() {
-          return `F${fileId}`;
+        // What else the export says changes with `fileId`: a different state of the school's file.
+        get events() {
+          return [PRESENT, { ...PRESENT, uid: `state-${fileId}` }];
         },
         ...over,
       },
@@ -248,6 +250,37 @@ describe('the silent purge, through a read', () => {
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     expect(noteOf(gone)).toBeNull();
     expect(valueOf(personalLayer(), entryKey('n', gone))).toBeNull();
+  });
+
+  it('keeps a note while its lesson is still in the read, however many different reads pass', async () => {
+    await noteOnVanishedSession();
+    for (let i = 0; i < 4; i += 1) {
+      api.fetchTimetableEvents.mockResolvedValue(
+        read({
+          events: [PRESENT, { ...PRESENT, uid: 'gone', occ: '' }, { ...PRESENT, uid: `s${i}` }],
+        })
+      );
+      nextDay();
+      await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    }
+    expect(noteOf(gone)).toBe('old');
+  });
+
+  it('removing the link deletes its notes with it, and an absence never does', async () => {
+    await noteOnVanishedSession();
+    // The account no longer lists the link: reads say nothing about it, however often.
+    api.fetchTimetableAccount.mockResolvedValue({ enabled: true, links: [] });
+    await loadTimetableAccount();
+    for (let i = 0; i < 3; i += 1) {
+      api.fetchTimetableEvents.mockResolvedValue({ from: read().from, to: read().to, links: [] });
+      nextDay();
+      await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
+    }
+    expect(noteOf(gone)).toBe('old');
+    // The member removes the link on purpose: the notes go with it.
+    api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
+    await dropLink('l1');
+    expect(noteOf(gone)).toBeNull();
   });
 
   it('forgets an absence the next read does not repeat', async () => {

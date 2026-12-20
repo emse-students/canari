@@ -15,6 +15,7 @@ import {
   MAX_NOTE,
   emptyLayer,
   entryKey,
+  keysOfLink,
   liveOf,
   sessionIdOf,
   valueOf,
@@ -26,6 +27,7 @@ import {
 import {
   editPersonalLayer,
   flushPersonalLayer,
+  forgetLinkEntries,
   loadPersisted,
   personalDeviceKey,
   purgeOrphanedEntries,
@@ -218,6 +220,18 @@ export async function purgeOrphans(
     if (userId) await reload(userId);
   }
   return purged;
+}
+
+/** How many notes and hides the layer holds on `linkId`: what removing the link would take with it. */
+export function linkEntryCount(linkId: string): number {
+  return keysOfLink(personalLayer(), linkId).length;
+}
+
+/** The member removed `linkId`: its notes and hides are deleted with it (see `forgetLinkEntries`). */
+export async function forgetPersonalLinkEntries(linkId: string): Promise<void> {
+  const n = await forgetLinkEntries(linkId);
+  const userId = currentUserId();
+  if (n > 0 && userId) await reload(userId);
 }
 
 /** For tests. */

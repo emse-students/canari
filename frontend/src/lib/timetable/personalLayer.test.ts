@@ -15,7 +15,10 @@ import {
   ageOut,
   liveCount,
   valueOf,
-  movedAnchors,
+  keysOfLink,
+  compactNoteTombstones,
+  recordAcks,
+  tieKey,
   pastEdgeOf,
   applyLayer,
   beats,
@@ -521,11 +524,11 @@ describe('the orphan purge', () => {
     expect(purge(edit(emptyLayer(), entryKey('h', gone), early, 'd'), [read()])).toEqual([]);
   });
 
-  it("purges the entries of a link that is no longer the account's, read or not", () => {
+  it("never makes an entry of a link that is no longer the account's a candidate: its notes go only when the member removes the link", () => {
     const lost = sessionIdOf('l9', 'x', '')!;
-    expect(purge(layerOf(lost), [read()])).toEqual([entryKey('n', lost)]);
-    // ...but never when the link is known and merely unread.
-    expect(purge(layerOf(lost), [read()], new Set(['l1', 'l9']))).toEqual([]);
+    expect(purge(layerOf(lost), [read()])).toEqual([]);
+    expect(keysOfLink(layerOf(lost), 'l9')).toEqual([entryKey('n', lost)]);
+    expect(keysOfLink(layerOf(lost), 'l1')).toEqual([]);
   });
 
   it('purges nothing after a read that parsed nothing whole: skipped or unsupported events, or no event at all', () => {
@@ -593,33 +596,53 @@ describe('edits past the age-out edge, and no-op colours', () => {
   });
 });
 
-describe('a moved lesson keeps its entry anchored to it', () => {
-  it('follows a session the school moved by more than a day, and ignores a small shift', () => {
-    const id = sessionIdOf('l1', 'u1', 't1')!;
-    let layer = edit(
-      emptyLayer(),
-      entryKey('n', id),
-      { at: '2026-11-09T08:00:00.000Z', t: 'x' },
-      'd'
+describe('compacting the note tombstones by proof', () => {
+  const claimOf = (layer: Layer, key: string, over: Partial<{ r: number; d: string }> = {}) => {
+    const e = layer.get(key)!;
+    return { k: key, r: e.r, d: e.d, x: tieKey(e), ...over };
+  };
+  const K = entryKey('n', 'a');
+  const deleted = (): Layer => {
+    const live = edit(emptyLayer(), K, { at: AT, t: 'x' }, 'me');
+    return edit(live, K, null, 'me');
+  };
+
+  it('keeps a tombstone while one device of the tree has not acknowledged it, drops it once all have', () => {
+    const layer = deleted();
+    let acked = recordAcks({}, layer, [claimOf(layer, K)], 'devB');
+    expect(compactNoteTombstones(layer, acked, ['me', 'devB', 'devC'], 'me').dropped).toEqual([]);
+    acked = recordAcks(acked, layer, [claimOf(layer, K)], 'devC');
+    const out = compactNoteTombstones(layer, acked, ['me', 'devB', 'devC'], 'me');
+    expect(out.dropped).toEqual([K]);
+    expect(out.layer.has(K)).toBe(false);
+    expect(out.acked[K]).toBeUndefined();
+  });
+
+  it('counts a higher counter for the key as an acknowledgement, and a live older copy as none', () => {
+    const layer = deleted();
+    const higher = recordAcks({}, layer, [claimOf(layer, K, { r: layer.get(K)!.r + 1 })], 'devB');
+    expect(higher[K]).toEqual(['devB']);
+    const older = recordAcks({}, layer, [claimOf(layer, K, { r: layer.get(K)!.r - 1 })], 'devB');
+    expect(older[K]).toBeUndefined();
+  });
+
+  it('a device that left the tree no longer blocks, and an unread tree compacts nothing', () => {
+    const layer = deleted();
+    const acked = recordAcks({}, layer, [claimOf(layer, K)], 'devB');
+    expect(compactNoteTombstones(layer, acked, ['me', 'devB', 'devC'], 'me').dropped).toEqual([]);
+    expect(compactNoteTombstones(layer, acked, ['me', 'devB'], 'me').dropped).toEqual([K]); // devC left
+    expect(compactNoteTombstones(layer, acked, null, 'me').dropped).toEqual([]);
+  });
+
+  it('never touches a live note, a hide tombstone or a note kept by an unproven device', () => {
+    const live = edit(emptyLayer(), K, { at: AT, t: 'x' }, 'me');
+    expect(compactNoteTombstones(live, {}, ['me'], 'me').layer).toBe(live);
+    const hide = edit(
+      edit(emptyLayer(), entryKey('h', 'a'), { at: AT }, 'me'),
+      entryKey('h', 'a'),
+      null,
+      'me'
     );
-    const ev = (start: string) =>
-      ({ uid: 'u1', occ: 't1', start }) as unknown as LinkRead['events'][number];
-    const read = (start: string): LinkRead[] => [
-      {
-        linkId: 'l1',
-        status: 'ok',
-        truncated: false,
-        skipped: 0,
-        unsupported: 0,
-        events: [ev(start)],
-      },
-    ];
-    expect(movedAnchors(layer, read('2026-11-09T09:00:00.000Z'))).toEqual([]);
-    const moved = movedAnchors(layer, read('2026-12-15T08:00:00.000Z'));
-    expect(moved).toHaveLength(1);
-    expect(moved[0].value.at).toBe('2026-12-15T08:00:00.000Z');
-    expect(
-      movedAnchors(layer, [{ ...read('2026-12-15T08:00:00.000Z')[0], truncated: true }])
-    ).toEqual([]);
+    expect(compactNoteTombstones(hide, {}, ['me'], 'me').dropped).toEqual([]);
   });
 });

@@ -36,6 +36,7 @@ import {
   purgeOrphanedEntries,
   setPersonalClockForTests,
   receivePersonalSnapshot,
+  forgetLinkEntries,
   resetPersonalLayerSyncForTests,
   setPersonalCarrier,
 } from './personalLayerSync';
@@ -442,21 +443,11 @@ describe('the carrier arriving after the screen (cold start)', () => {
 });
 
 describe('the purge of an entry the school removed', () => {
-  const read = (events: unknown[], fetchId: string) =>
+  const read = (events: unknown[]) =>
     ({
       from: '2026-10-01T00:00:00.000Z',
       to: '2027-06-01T00:00:00.000Z',
-      links: [
-        {
-          linkId: 'l1',
-          status: 'ok',
-          truncated: false,
-          skipped: 0,
-          unsupported: 0,
-          fetchId,
-          events,
-        },
-      ],
+      links: [{ linkId: 'l1', status: 'ok', truncated: false, skipped: 0, unsupported: 0, events }],
     }) as any;
   const E = (uid: string) => ({
     uid,
@@ -470,7 +461,8 @@ describe('the purge of an entry the school removed', () => {
     teacher: null,
   });
   const known = new Set(['l1']);
-  const gone = (fetchId: string) => read([E('other')], fetchId);
+  /** A read that lacks the session; `state` names what ELSE the export says that day (a lesson that changed). */
+  const gone = (state: string) => read([E('other'), E(`lesson-${state}`)]);
   let now = Date.parse('2026-12-01T10:00:00Z');
   beforeEach(() => {
     now = Date.parse('2026-12-01T10:00:00Z');
@@ -485,7 +477,7 @@ describe('the purge of an entry the school removed', () => {
     expect(await as(a, () => purgeOrphanedEntries(gone('F2'), known))).toBe(1);
   });
 
-  it('purges nothing when the same file is read twice, across midnight and across days', async () => {
+  it('purges nothing when the same lessons are read twice, across midnight and across days (stamps never count)', async () => {
     const a = makeDevice('devA');
     await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'n', o: 1 }));
     expect(await as(a, () => purgeOrphanedEntries(gone('F1'), known))).toBe(0);
@@ -582,8 +574,15 @@ describe('the lock is held only around the sealed copy, never across the network
   it('lets an edit complete while a send is pending, and sends it next', async () => {
     const a = makeDevice('devA');
     await as(a, async () => {
-      let release: (ok: boolean) => void = () => {};
       const sent: string[] = [];
+      let release: (ok: boolean) => void = () => {};
+      const pending = new Promise<boolean>((r) => {
+        release = r;
+      });
+      let sendStarted: () => void = () => {};
+      const started = new Promise<void>((r) => {
+        sendStarted = r;
+      });
       let first = true;
       setPersonalCarrier({
         deviceId: 'devA',
@@ -594,29 +593,117 @@ describe('the lock is held only around the sealed copy, never across the network
           sent.push(json);
           if (!first) return Promise.resolve(true);
           first = false;
-          return new Promise<boolean>((r) => {
-            release = r;
-          });
+          sendStarted();
+          return pending;
         },
       });
       await editPersonalLayer(HIDE, { at: AT }); // starts a flush whose send stays pending
-      await vi.waitFor(() => expect(sent).toHaveLength(1));
-      // A second edit must not wait for the pending send.
-      let done = false;
-      const second = editPersonalLayer(NOTE, { at: AT, t: 'while sending' }).then((r) => {
-        done = true;
-        return r;
-      });
-      await vi.waitFor(() => expect(done).toBe(true)); // finished with the send still pending
-      expect((await second).ok).toBe(true);
+      await started; // the send is now awaiting `pending`
+      // If the lock were held across the send this would never settle: the race below would hang
+      // (a failing test), where a free lock lets the edit win at once. `pending` only resolves on release.
+      const winner = await Promise.race([
+        editPersonalLayer(NOTE, { at: AT, t: 'while sending' }).then(() => 'edit'),
+        pending.then(() => 'send'),
+      ]);
+      expect(winner).toBe('edit');
       release(true);
       await flushPersonalLayer();
       // The first snapshot did not cover the note: the layer stays owed and goes out again.
       expect(sent.length).toBeGreaterThanOrEqual(2);
       expect(sent[sent.length - 1]).toContain('while sending');
-      const held = await loadPersisted('me', KEY);
-      expect(held.dirty).toBe(false);
+      expect((await loadPersisted('me', KEY)).dirty).toBe(false);
     });
+  });
+});
+
+describe('note tombstones are compacted once every device of the tree has published them', () => {
+  const tree = (...ids: string[]) => ({ treeDevices: async () => ids });
+  const frame = (d: string, e: unknown[]) => ({ v: 1, d, e });
+
+  async function asWithTree<T>(dev: Device, devices: string[], job: () => Promise<T>): Promise<T> {
+    return as(dev, async () => {
+      setPersonalCarrier({
+        deviceId: dev.id,
+        deviceKey: () => KEY,
+        findSelf: async () => dev.self,
+        ensureSelf: async () => dev.self,
+        send: async (_k, json) => (dev.sent.push(json), true),
+        ...tree(...devices),
+      });
+      return job();
+    });
+  }
+
+  it('keeps the tombstone until each other device has published it, a device leaving unblocks it', async () => {
+    const a = makeDevice('devA');
+    await asWithTree(a, ['devA', 'devB', 'devC'], async () => {
+      await editPersonalLayer(NOTE, { at: AT, t: 'n' });
+      await editPersonalLayer(NOTE, null);
+    });
+    const mine = (await layerOf(a)).get(NOTE)!;
+    expect(mine.v).toBeNull();
+    const ack = (d: string) => frame(d, [{ k: NOTE, r: mine.r, d: mine.d, v: null }]);
+    await asWithTree(a, ['devA', 'devB', 'devC'], () =>
+      receivePersonalSnapshot('me', KEY, 'self-1', ack('devB'))
+    );
+    expect((await layerOf(a)).has(NOTE)).toBe(true); // devC has not acknowledged
+    await asWithTree(a, ['devA', 'devB', 'devC'], () =>
+      receivePersonalSnapshot('me', KEY, 'self-1', ack('devC'))
+    );
+    expect((await layerOf(a)).has(NOTE)).toBe(false); // every device of the tree has
+  });
+
+  it('a device that left the tree no longer counts', async () => {
+    const a = makeDevice('devA');
+    await asWithTree(a, ['devA', 'devB', 'devC'], async () => {
+      await editPersonalLayer(NOTE, { at: AT, t: 'n' });
+      await editPersonalLayer(NOTE, null);
+    });
+    const mine = (await layerOf(a)).get(NOTE)!;
+    // devB acknowledges while devC has left the tree.
+    await asWithTree(a, ['devA', 'devB'], () =>
+      receivePersonalSnapshot(
+        'me',
+        KEY,
+        'self-1',
+        frame('devB', [{ k: NOTE, r: mine.r, d: mine.d, v: null }])
+      )
+    );
+    expect((await layerOf(a)).has(NOTE)).toBe(false);
+  });
+
+  it('acknowledges a tombstone it learns by publishing its own snapshot, once', async () => {
+    const a = makeDevice('devA');
+    const b = makeDevice('devB');
+    await asWithTree(a, ['devA', 'devB'], async () => {
+      await editPersonalLayer(NOTE, { at: AT, t: 'n' });
+      await editPersonalLayer(NOTE, null);
+    });
+    const last = a.sent.splice(0).pop()!; // the snapshot that carries the deletion
+    b.sent.length = 0;
+    await asWithTree(b, ['devA', 'devB'], () =>
+      receivePersonalSnapshot('me', KEY, 'self-1', JSON.parse(last))
+    );
+    expect(b.sent.length).toBe(1); // b learned the deletion and published it
+    // The sender is in the tree and carried it: nothing is left to prove, b compacted it at once.
+    expect((await layerOf(b)).has(NOTE)).toBe(false);
+  });
+});
+
+describe('removing a link deletes its notes and hides, as the one explicit way', () => {
+  it('deletes the entries of that link only, and they reach the other devices as deletions', async () => {
+    const a = makeDevice('devA');
+    const other = entryKey('n', sessionIdOf('l2', 'u9', 't9')!);
+    await as(a, async () => {
+      await editPersonalLayer(NOTE, { at: AT, t: 'on l1' });
+      await editPersonalLayer(HIDE, { at: AT });
+      await editPersonalLayer(other, { at: AT, t: 'on l2' });
+      expect(await forgetLinkEntries('l1')).toBe(2);
+    });
+    const layer = await layerOf(a);
+    expect(layer.get(NOTE)?.v).toBeNull();
+    expect(layer.get(HIDE)?.v).toBeNull();
+    expect(valueOf<NoteValue>(layer, other)?.t).toBe('on l2');
   });
 });
 

@@ -33,6 +33,7 @@ import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { Log } from '$lib/utils/Log';
 import { sealedDraftStore, type SealedWrite } from '$lib/utils/sealedDraftStore';
 import { OCC_VERSION } from './icsParser';
+import { readIdentity } from './fetchIdentity';
 import type { TimetableRead } from './api';
 import {
   LAYER_FORMAT,
@@ -43,10 +44,15 @@ import {
   encodeSnapshot,
   entriesOf,
   holdsNewerThan,
+  kindOf,
   layersEqual,
-  movedAnchors,
+  compactNoteTombstones,
+  keysOfLink,
+  recordAcks,
+  type Acked,
   mergeEntries,
   orphanKeys,
+  PURGE_MARGIN_MS,
   parseSnapshot,
   sessionIdsOfRead,
   type EntryValue,
@@ -74,13 +80,12 @@ const store = sealedDraftStore({
   unopenable: 'park',
 });
 
-/** The clock the age-out and the purge's day read; a test replaces it (nothing asserts a wall clock). */
+/** The clock the age-out and the refusal of a past edit read; a test replaces it (nothing asserts a wall clock). */
 let clock: () => number = () => Date.now();
 /** For tests: the clock the layer reads, or the real one with no argument. */
 export function setPersonalClockForTests(next?: () => number): void {
   clock = next ?? (() => Date.now());
 }
-/** The UTC day (`YYYY-MM-DD`) the clock is in. */
 
 /** What this device keeps: the layer and what it knows of its own sync. */
 export interface Persisted {
@@ -91,8 +96,8 @@ export interface Persisted {
   announcedIn: string | null;
   /**
    * Keys that looked orphaned in an earlier good read, each with the identity of the FILE it was missing
-   * from ({@link contentId}): a key is deleted only when it still looks so in a read of a DIFFERENT file
-   * state (the same half-published file read twice is one sighting, not two). Durable state, no clock.
+   * from ({@link readIdentity}): a key is deleted only when it still looks so in a read that says something
+   * DIFFERENT around its lesson (the same half-published export read twice is one sighting). No clock.
    */
   absent: Record<string, string>;
   /**
@@ -101,6 +106,8 @@ export interface Persisted {
    * about what the copy holds.
    */
   status: 'ok' | 'unreadable';
+  /** The devices that published each note tombstone, for its compaction by proof ({@link Acked}). */
+  acked: Acked;
 }
 
 /** How this device reaches "Mes notes". Registered by the chat host once a session is up. */
@@ -117,6 +124,12 @@ export interface PersonalCarrier {
   ensureSelf(): Promise<string | null>;
   /** The confirmed self thread's key when this device already holds it, else `null`. Creates nothing. */
   findSelf(): Promise<string | null>;
+  /**
+   * The device ids in the self thread's MLS tree (this one included), or `null` when the tree cannot be
+   * read or is not confirmed as the account's own: the note tombstones are compacted only against a tree
+   * that was read ({@link compactNoteTombstones}).
+   */
+  treeDevices?(selfKey: string): Promise<string[] | null>;
   /** Enqueues one snapshot on the self thread; false when the queue could not take it. */
   send(selfKey: string, snapshotJson: string): Promise<boolean>;
 }
@@ -184,6 +197,7 @@ interface Stored {
   dirty: boolean;
   announcedIn: string | null;
   absent?: Record<string, string>;
+  acked?: Acked;
 }
 
 function isStored(raw: unknown): raw is Stored {
@@ -226,6 +240,7 @@ const EMPTY = (): Persisted => ({
   dirty: false,
   announcedIn: null,
   absent: {},
+  acked: {},
   status: 'ok',
 });
 const UNREADABLE = (): Persisted => ({ ...EMPTY(), status: 'unreadable' });
@@ -242,7 +257,8 @@ export async function loadPersisted(userId: string, deviceKey: string): Promise<
   }
   const held = await openPersisted(userId, deviceKey);
   // Aged in memory at every read (logged once per batch): an entry a stale copy brought back is never shown.
-  if (held.status === 'ok') held.layer = agedHeld(held, 'read').held.layer;
+  // A pure reader persists nothing, so the same sealed text must not log its drops again at every cache miss.
+  if (held.status === 'ok') held.layer = agedHeld(held, 'read', rawOf(userId)).held.layer;
   cache = held.status === 'ok' ? { userId, deviceKey, raw: rawOf(userId), held } : null;
   return held;
 }
@@ -316,8 +332,19 @@ async function openPersisted(userId: string, deviceKey: string): Promise<Persist
     dirty: found.value.dirty,
     announcedIn: found.value.announcedIn ?? null,
     absent,
+    acked: ackedOf(found.value.acked),
     status: 'ok',
   };
+}
+
+/** The acks of a stored copy, whatever shape a damaged one has: only string lists of strings are kept. */
+function ackedOf(raw: unknown): Acked {
+  const out: Acked = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (Array.isArray(v)) out[k] = v.filter((d): d is string => typeof d === 'string');
+  }
+  return out;
 }
 
 async function persist(userId: string, deviceKey: string, p: Persisted): Promise<SealedWrite> {
@@ -328,6 +355,7 @@ async function persist(userId: string, deviceKey: string, p: Persisted): Promise
     dirty: p.dirty,
     announcedIn: p.announcedIn,
     absent: p.absent,
+    acked: p.acked,
   };
   const outcome = await store.write(userId, deviceKey, SLOT, SLOT, body);
   if (outcome === 'written') {
@@ -339,15 +367,27 @@ async function persist(userId: string, deviceKey: string, p: Persisted): Promise
   return outcome;
 }
 
+/** The sealed text whose age-out drops were last logged by a pure read. */
+let lastAgeLogged: string | null | undefined;
+
 /**
- * Drops from `held` every entry and tombstone whose session is past ({@link ageOut}) and says so: a
+ * Drops from `held` every hide, slot and tombstone of them whose session is past ({@link ageOut}) and says so: a
  * batch that leaves is one log line, never silent. THE SAME RULE runs on every device, which is why a
  * stale snapshot that brings an old entry back only makes the next pass drop it again.
  */
-function agedHeld(held: Persisted, why: string): { held: Persisted; dropped: number } {
+function agedHeld(
+  held: Persisted,
+  why: string,
+  onceFor?: string | null
+): { held: Persisted; dropped: number } {
   const cutoff = ageCutoff(clock());
   const out = ageOut(held.layer, cutoff);
   if (out.dropped.length === 0) return { held, dropped: 0 };
+  if (onceFor !== undefined) {
+    if (lastAgeLogged === onceFor)
+      return { held: { ...held, layer: out.layer }, dropped: out.dropped.length };
+    lastAgeLogged = onceFor;
+  }
   const live = out.dropped.filter((e) => e.v !== null).length;
   Log.d(
     'timetable',
@@ -356,9 +396,16 @@ function agedHeld(held: Persisted, why: string): { held: Persisted; dropped: num
   return { held: { ...held, layer: out.layer }, dropped: out.dropped.length };
 }
 
-/** The first day (`YYYY-MM-DD`) a hide or an own slot may be on: the age-out edge. */
+/** The first UTC day (`YYYY-MM-DD`) a hide or an own all-day slot may be on: the age-out edge. */
 export function ageEdgeDay(): string {
   return new Date(ageCutoff(clock())).toISOString().slice(0, 10);
+}
+
+/** The age-out edge as the device's own wall time (`YYYY-MM-DDTHH:mm`), for a timed slot's earliest start. */
+export function ageEdgeLocal(): string {
+  const d = new Date(ageCutoff(clock()));
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
 /** Whether a lesson that starts at `start` is before the age-out edge: a hide or an own slot there is refused. */
@@ -478,6 +525,12 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
   }
   if (!held.dirty && !lost && held.announcedIn === selfKey) return;
   const json = encodeSnapshot(held.layer, c.deviceId);
+  let devices: string[] | null = null;
+  try {
+    devices = (await c.treeDevices?.(selfKey)) ?? null;
+  } catch (e) {
+    Log.w('timetable', `personal layer: the self thread's devices could not be read: ${String(e)}`);
+  }
   let sent = false;
   try {
     sent = await c.send(selfKey, json);
@@ -490,8 +543,12 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
     const now = await loadPersisted(userId, deviceKey);
     if (now.status !== 'ok') return true;
     const same = encodeSnapshot(now.layer, c.deviceId) === json;
+    // Alone in the tree (or every other device already acknowledged): the tombstones owe nothing more.
+    const compacted = compactNoteTombstones(now.layer, now.acked, devices, c.deviceId);
     await persist(userId, deviceKey, {
       ...now,
+      layer: compacted.layer,
+      acked: compacted.acked,
       dirty: same ? false : now.dirty,
       announcedIn: selfKey,
     });
@@ -524,6 +581,14 @@ export async function receivePersonalSnapshot(
 ): Promise<{ merged: boolean; answered: boolean; dropped: number } | { refused: string }> {
   const parsed = parseSnapshot(data);
   if (!parsed.ok) return { refused: 'a snapshot format this build does not read' };
+  const sender = typeof (data as { d?: unknown }).d === 'string' ? (data as { d: string }).d : '';
+  // The tree is read BEFORE the lock (it is the network side): it decides which tombstones are proven.
+  let devices: string[] | null = null;
+  try {
+    devices = (await carrier?.treeDevices?.(selfKey)) ?? null;
+  } catch (e) {
+    Log.w('timetable', `personal layer: the self thread's devices could not be read: ${String(e)}`);
+  }
   // 1. Merge and keep, under the lock.
   const step = await rmw(
     async (): Promise<
@@ -538,14 +603,31 @@ export async function receivePersonalSnapshot(
       }
       const merge = mergeEntries(held.layer, parsed.entries);
       // What is past is dropped the same way on every device: a stale peer bringing it back changes nothing.
-      const { held: aged } = agedHeld({ ...held, layer: merge.layer }, 'received');
+      const { held: aged0 } = agedHeld({ ...held, layer: merge.layer }, 'received');
+      // A NOTE TOMBSTONE THIS DEVICE LEARNS is acknowledged by publishing its own snapshot (the proof the
+      // others compact by); one it already held is not (an exchange ends when nobody learns anything).
+      let learnedTombstone = false;
+      for (const e of aged0.layer.values()) {
+        if (e.v !== null || kindOf(e.k) !== 'n') continue;
+        const was = held.layer.get(e.k);
+        if (!was || was.r !== e.r || was.d !== e.d) learnedTombstone = true;
+      }
+      const acked = recordAcks(aged0.acked, aged0.layer, parsed.claims, sender);
+      const compacted = compactNoteTombstones(aged0.layer, acked, devices, carrier?.deviceId ?? '');
+      if (compacted.dropped.length > 0) {
+        Log.d(
+          'timetable',
+          `personal layer: ${compacted.dropped.length} note tombstones acknowledged by every device, compacted`
+        );
+      }
+      const aged: Persisted = { ...aged0, layer: compacted.layer, acked: compacted.acked };
       const changed = !layersEqual(aged.layer, held.layer);
-      if (changed) await persist(userId, deviceKey, aged);
+      if (changed || aged.acked !== held.acked) await persist(userId, deviceKey, aged);
       if (changed) notify(userId);
       return {
         held: aged,
         changed,
-        answer: holdsNewerThan(aged.layer, parsed.claims),
+        answer: holdsNewerThan(aged.layer, parsed.claims) || learnedTombstone,
       };
     }
   );
@@ -584,12 +666,15 @@ export async function receivePersonalSnapshot(
  * Deletes, silently, the hides and notes whose session the school removed, from the layer as it is
  * NOW (merged with whatever peers sent while the screen was open, never the screen's older copy).
  *
- * A key is deleted only when it looks orphaned in a read made on a LATER DAY than the first sighting
- * ({@link Persisted.absent}): the first read only records it, any read that does not list it forgets it.
- * Two openings seconds apart during a half-published file are one sighting; the durable day is the proof
- * of a second, distinct fetch, with no timer. An entry written under another derivation of the occurrence
- * key is never a candidate ({@link orphanKeys}). See that function for what makes a single read a
- * candidate at all.
+ * A key is deleted only when it looks orphaned in a read that SAYS something different around its lesson
+ * than the read of the first sighting ({@link Persisted.absent} holds that identity, {@link readIdentity}:
+ * the lessons within a week of the entry's date, never the bytes of the file, which a generated export
+ * changes on every fetch): the first read only records it, any read that does not list it forgets it. The
+ * same half-published export read twice, whatever the hour or the day, is ONE sighting; what the school
+ * published, not a clock, is the proof of a second one. A school file that never changes again keeps the
+ * entry until its next change (the slow, safe side). An entry written under another derivation of the
+ * occurrence key, and an entry of a link the account no longer has, are never candidates
+ * ({@link orphanKeys}); a removed link's notes go only when the member removes it ({@link forgetLinkEntries}).
  *
  * @returns how many entries were deleted
  */
@@ -604,20 +689,7 @@ export function purgeOrphanedEntries(
     if (!userId || !c || !deviceKey) return 0;
     const loaded = await loadPersisted(userId, deviceKey);
     if (loaded.status !== 'ok') return 0;
-    const { held: aged } = agedHeld(loaded, 'purge');
-    // A session the school moved far keeps its entry anchored to the lesson as it is now.
-    let movedLayer = aged.layer;
-    let moved = 0;
-    for (const mv of movedAnchors(aged.layer, read.links)) {
-      const e = editLayer(movedLayer, mv.key, mv.value, c.deviceId);
-      if (e.ok) {
-        movedLayer = e.layer;
-        moved += 1;
-      }
-    }
-    if (moved > 0)
-      Log.d('timetable', `personal layer: ${moved} entries followed their moved lesson`);
-    const held = moved > 0 ? { ...aged, layer: movedLayer } : aged;
+    const { held } = agedHeld(loaded, 'purge');
     const candidates = orphanKeys(
       held.layer,
       read.links,
@@ -626,13 +698,16 @@ export function purgeOrphanedEntries(
       knownLinkIds,
       OCC_VERSION
     );
-    // THE IDENTITY OF WHAT EACH CANDIDATE WAS NOT FOUND IN: its link's file ({@link contentId}); for an entry
-    // of a link the account no longer has, the files of the whole read. No clock: a second sighting counts
-    // only when the school's export is a DIFFERENT state of the file than the one the first looked at.
-    const readId = read.links.map((l) => l.fetchId ?? '').join(',');
+    // THE IDENTITY OF WHAT EACH CANDIDATE WAS NOT FOUND IN: the lessons of its link within a week of its
+    // date (every read that can make it a candidate covers that span, so the identity does not depend on
+    // the window the screen happened to ask for). No clock, no bytes.
     const identityOf = (key: string): string => {
       const linkId = decodeURIComponent(key.slice(2).split('|')[0] ?? '');
-      return read.links.find((l) => l.linkId === linkId)?.fetchId ?? `unlinked:${readId}`;
+      const at = Date.parse((held.layer.get(key)?.v as { at?: string } | null)?.at ?? '');
+      const events = read.links.find((l) => l.linkId === linkId)?.events ?? [];
+      return readIdentity(
+        events.filter((e) => Math.abs(Date.parse(e.start) - at) <= PURGE_MARGIN_MS)
+      );
     };
     const doomed = candidates.filter((k) => {
       const first = held.absent[k];
@@ -646,7 +721,7 @@ export function purgeOrphanedEntries(
       const edit = editLayer(layer, key, null, c.deviceId);
       if (edit.ok) layer = edit.layer;
     }
-    const changed = doomed.length > 0 || moved > 0;
+    const changed = doomed.length > 0;
     const sameAbsent = JSON.stringify(absent) === JSON.stringify(held.absent);
     if (!changed && sameAbsent && held === loaded) return 0;
     await persist(userId, deviceKey, { ...held, layer, dirty: held.dirty || changed, absent });
@@ -656,6 +731,45 @@ export function purgeOrphanedEntries(
       void flushPersonalLayer();
     }
     return doomed.length;
+  });
+}
+
+/**
+ * The member REMOVES a link: its hides and notes go with it, as ordinary deletions (so they reach the
+ * other devices). THE ONLY WAY an entry of a link leaves because of the link - an absence never does
+ * (`orphanKeys`) - and the caller has said so in its confirmation. Re-adding the link is a new link.
+ *
+ * @returns how many entries were deleted
+ */
+export function forgetLinkEntries(linkId: string): Promise<number> {
+  return rmw(async () => {
+    const userId = currentUserId();
+    const c = carrier;
+    const deviceKey = c?.deviceKey() ?? null;
+    if (!userId || !c || !deviceKey) return 0;
+    const loaded = await loadPersisted(userId, deviceKey);
+    if (loaded.status !== 'ok') return 0;
+    let layer = loaded.layer;
+    let n = 0;
+    for (const key of keysOfLink(layer, linkId)) {
+      const edit = editLayer(layer, key, null, c.deviceId);
+      if (edit.ok) {
+        layer = edit.layer;
+        n += 1;
+      } else {
+        Log.w(
+          'timetable',
+          `personal layer: an entry of the removed link could not be deleted (${edit.reason})`
+        );
+      }
+    }
+    if (n === 0) return 0;
+    if ((await persist(userId, deviceKey, { ...loaded, layer, dirty: true })) !== 'written')
+      return 0;
+    Log.i('timetable', `personal layer: ${n} entries of a removed link deleted with it`);
+    notify(userId);
+    void flushPersonalLayer();
+    return n;
   });
 }
 
@@ -678,5 +792,6 @@ export function resetPersonalLayerSyncForTests(): void {
   flushing = null;
   flushAgain = null;
   owedAnnounce = false;
+  lastAgeLogged = undefined;
   clock = () => Date.now();
 }
