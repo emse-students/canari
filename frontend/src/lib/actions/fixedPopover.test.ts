@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { parse } from 'svelte/compiler';
 import { relativeTo, sourceFiles } from '../../test/sourceTree';
 import { bindFixedPopover, computeFixedPopoverPosition } from './fixedPopover';
 import { initKeyboardViewport } from '$lib/stores/keyboardViewport.svelte';
@@ -479,54 +480,70 @@ describe('every panel bound to this action', () => {
  * elsewhere in the file does not excuse it), and it needs both the rectangle read and the `fixed`
  * placement, so a `fixed` header or a rectangle read for a gesture is not an offender.
  *
- * WHAT IT SEES: a `fixed` utility with any responsive or state variant (`sm:fixed`), `class:fixed`,
- * an inline `position: fixed`, on an element or a component tag, with its attributes read whole
- * (quotes and `{...}` expressions with `>` or `<` inside do not end the tag early).
+ * It reads each file with the real Svelte parser (`svelte/compiler`, modern AST) and walks every
+ * element and component node, so there is no text matching on markup at all.
+ * WHAT IT SEES: on an element or a component tag, a `fixed` utility with any variant prefix
+ * (`sm:fixed`) in `class="..."`, `class:fixed`, or `position: fixed` in `style="..."`, placed by
+ * `style:left|top|right|bottom` or `style="left: ..."`, and `use:portal` / `use:portalWhile` on THAT node.
  * WHAT IT CANNOT SEE: a class built in the script, `fixed` coming from a `<style>` rule or a wrapper
  * component, a placement written by an action other than `bindFixedPopover` (covered above) and a
  * rectangle measured in another file. Those are the cases a review reads, not this scan.
  */
-function openingTags(source: string): string[] {
-  // The script and style blocks are code, not markup: a `a<b` in them is not a tag.
-  const text = source.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '');
-  const tags: string[] = [];
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] !== '<' || !/[a-zA-Z]/.test(text[i + 1] ?? '')) continue;
-    let quote = '';
-    let depth = 0;
-    let j = i + 1;
-    for (; j < text.length; j++) {
-      const c = text[j];
-      if (quote) {
-        if (c === quote) quote = '';
-      } else if (c === '"' || c === "'" || c === '`') quote = c;
-      else if (c === '{') depth++;
-      else if (c === '}') depth--;
-      else if (c === '>' && depth <= 0) break;
-    }
-    tags.push(text.slice(i, j + 1));
-    i = j;
-  }
-  return tags;
+interface MarkupNode {
+  type: string;
+  start: number;
+  end: number;
+  name?: string;
+  attributes?: MarkupNode[];
+  [key: string]: unknown;
 }
 
-/** Is this opening tag a `fixed` element placed by an explicit left, top, right or bottom? */
-function isFixedPlaced(tag: string): boolean {
+/** Every element or component node of a component's markup (the script and style are not walked). */
+function markupNodes(source: string): MarkupNode[] {
+  const { fragment } = parse(source, { modern: true });
+  const found: MarkupNode[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (!value || typeof value !== 'object') return;
+    const node = value as MarkupNode;
+    if (Array.isArray(node.attributes)) found.push(node);
+    for (const child of Object.values(node)) walk(child);
+  };
+  walk(fragment);
+  return found;
+}
+
+/** Is this node `fixed` and placed by an explicit left, top, right or bottom, with no portal on it? */
+function isUnportalledFixedCard(source: string, node: MarkupNode): boolean {
+  const attributes = node.attributes ?? [];
+  const text = (attribute: MarkupNode): string => source.slice(attribute.start, attribute.end);
+  const named = (type: string, name: string): boolean =>
+    attributes.some((a) => a.type === type && a.name === name);
   const fixed =
-    /(?<![\w-])(?:[a-z0-9-]+:)*fixed(?![\w-])/.test(tag) || /position\s*:\s*fixed/.test(tag);
-  const placed =
-    /style:(?:left|top|right|bottom)\b/.test(tag) ||
-    /style\s*=\s*(?:"[^"]*|'[^']*|\{[^}]*)\b(?:left|top|right|bottom)\s*:/.test(tag);
-  return fixed && placed;
+    named('ClassDirective', 'fixed') ||
+    attributes.some(
+      (a) =>
+        (a.type === 'Attribute' &&
+          a.name === 'class' &&
+          /(?<![\w-])(?:[a-z0-9-]+:)*fixed(?![\w-])/.test(text(a))) ||
+        (a.type === 'Attribute' && a.name === 'style' && /position\s*:\s*fixed/.test(text(a)))
+    );
+  const placed = attributes.some(
+    (a) =>
+      (a.type === 'StyleDirective' && /^(left|top|right|bottom)$/.test(a.name ?? '')) ||
+      (a.type === 'Attribute' &&
+        a.name === 'style' &&
+        /\b(left|top|right|bottom)\s*:/.test(text(a)))
+  );
+  const portalled = named('UseDirective', 'portal') || named('UseDirective', 'portalWhile');
+  return fixed && placed && !portalled;
 }
 
 /** The files (path, text) that place a `fixed` element from a measured rectangle without portalling it. */
 function unportalledFixedCards(files: { path: string; text: string }[]): string[] {
   return files
     .filter(({ text }) => text.includes('getBoundingClientRect'))
-    .filter(({ text }) =>
-      openingTags(text).some((tag) => isFixedPlaced(tag) && !/use:portal|portalWhile/.test(tag))
-    )
+    .filter(({ text }) => markupNodes(text).some((node) => isUnportalledFixedCard(text, node)))
     .map(({ path }) => path);
 }
 
@@ -572,7 +589,15 @@ describe('every fixed card placed from a measured rectangle', () => {
       // Code in a script block is not markup.
       [`<script>for (let i=0;i<n;i++) {}</script><div class="fixed"></div>`]: false,
     };
-    const files = Object.keys(cases).map((markup, i) => ({ path: `f${i}`, text: rect + markup }));
+    // A component has ONE script: a fixture with its own gets the rectangle read inside it.
+    const withRect = (markup: string): string =>
+      markup.includes('<script>')
+        ? markup.replace('<script>', '<script>a.getBoundingClientRect();')
+        : rect + markup;
+    const files = Object.keys(cases).map((markup, i) => ({
+      path: `f${i}`,
+      text: withRect(markup),
+    }));
     const caught = unportalledFixedCards(files);
     expect(files.map(({ path }) => [path, caught.includes(path)])).toEqual(
       Object.values(cases).map((expected, i) => [`f${i}`, expected])
