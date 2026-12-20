@@ -131,6 +131,18 @@ async function readPages<P extends { entries: string[]; length: number }>(
   }
 }
 
+/**
+ * Whether THIS device still reads a dossier, asked of the server alone (a read answers for any device of
+ * the account). Resolves when it does; throws the refusal otherwise: 404, or 410 'destroyed' when the
+ * device still owes the confirmation of a destroyed one.
+ */
+export async function probeReader(id: string, dossier: string, device: string): Promise<void> {
+  Log.d('VSS', 'probing whether this device still reads a dossier');
+  await json(
+    `dispositifs/${encodeURIComponent(id)}/dossiers/${encodeURIComponent(dossier)}/reader?device=${encodeURIComponent(device)}`
+  );
+}
+
 /** A whole dossier log, page after page. */
 export async function readDossier(dossier: string): Promise<{
   dispositif: string;

@@ -522,6 +522,46 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     expect(await db.query('SELECT 1 FROM vss_dossier_revocations')).toEqual([]);
   });
 
+  it('says whether THIS device reads a dossier, for that device only: 200, 410 destroyed, 404, and a refusal for another account', async () => {
+    const devices = await devicesByAccount();
+    const ana = devices.get('ana')!;
+    const root = devices.get('root')!;
+    const open = await seed(60, { state: 'taken' });
+    await db.query('INSERT INTO vss_dossier_readers ("dossierId", "device") VALUES ($1, $2)', [
+      Buffer.from(open, 'hex'),
+      Buffer.from(ana, 'hex'),
+    ]);
+    // Reads for ana's device only: root's device is no reader of it, whatever the account's other devices do.
+    await expect(vss.readerProbe('ana', ID, open as never, ana as never)).resolves.toEqual({});
+    await expect(vss.readerProbe('root', ID, open as never, root as never)).rejects.toMatchObject({
+      status: 404,
+    });
+    // A destroyed one the device still owes the confirmation of.
+    const gone = Buffer.alloc(32, 0x44);
+    await db.query(
+      'INSERT INTO vss_dossier_tombstones ("dossierId", "dispositifId", "week") VALUES ($1, $2, $3)',
+      [gone, ID, weeksFrom(0)]
+    );
+    await db.query(
+      'INSERT INTO vss_dossier_tombstone_devices ("dossierId", "device", "generation") VALUES ($1, $2, 1)',
+      [gone, Buffer.from(ana, 'hex')]
+    );
+    await expect(
+      vss.readerProbe('ana', ID, gone.toString('hex') as never, ana as never)
+    ).rejects.toMatchObject({ status: 410, response: { code: 'destroyed' } });
+    // Unknown dossier, or the device is no reader: 404.
+    await expect(
+      vss.readerProbe('ana', ID, Buffer.alloc(32, 0x45).toString('hex') as never, ana as never)
+    ).rejects.toMatchObject({ status: 404 });
+    // Another account's device is refused, like the ack: nothing is learned about it.
+    await expect(vss.readerProbe('root', ID, open as never, ana as never)).rejects.toMatchObject({
+      response: { code: 'not-your-device' },
+    });
+    takeLogged('warn', '[VSS] refused: not-your-device');
+    await db.query('DELETE FROM vss_dossier_tombstones');
+    await db.query('DELETE FROM vss_dossiers WHERE "id" = $1', [Buffer.from(open, 'hex')]);
+  });
+
   it('confirms nothing for a dossier re-added after the list, so the phone keeps it', async () => {
     const [[account, device]] = [...(await devicesByAccount()).entries()];
     const id = Buffer.alloc(32, 0x43);

@@ -79,7 +79,9 @@ CREATE INDEX IF NOT EXISTS vss_dossier_tombstone_devices_device
 -- "generation" (here and on the pending rows above) comes from this sequence at every insert, a logical
 -- counter and never a clock: a row written after another was deleted carries a larger one, so a
 -- confirmation naming the generation it was told can never delete a newer row. A SEQUENCE, not a
--- transaction id: pg_dump carries its value, so it keeps rising across a backup restore.
+-- transaction id (a dump carries its value; a transaction counter restarts in a fresh cluster). Restoring
+-- an OLDER dump rewinds it: a notice written after that dump could meet a stale confirmation under a
+-- reused value, and the result is a drop the newer notice asked for as well (same dossier, same device).
 CREATE SEQUENCE IF NOT EXISTS vss_forget_generation;
 CREATE TABLE IF NOT EXISTS vss_dossier_revocations (
   "dossierId" bytea NOT NULL,

@@ -40,6 +40,7 @@ import {
   DESTROYED_PAGE,
   listDestroyed,
   listDossiers,
+  probeReader,
   readDossier,
   readNotes,
   restoreDossierEntries,
@@ -786,9 +787,12 @@ async function forgetPage(team: Team, listed: Forgotten[]): Promise<boolean> {
 
 /**
  * Settles what an earlier walk left in the ledger (a confirmation whose answer was lost, a drop that
- * failed): each id was once named by the server, so it is dropped unless the server still lets this
- * device read it (re-added since: kept, and taken off the ledger). An answer that says nothing (a
- * transport failure, a 5xx) leaves it for the next walk.
+ * failed): each id was once named by the server, so it is dropped unless the server still lets THIS device
+ * read it (re-added since: kept, and taken off the ledger). The probe is per device on purpose: a read
+ * answers for any device of the account, and a sibling device still reading the dossier says nothing
+ * about this one. A 404 is a valid drop HERE ONLY, because the id sits in the ledger: the server named it
+ * to this device and the device is no longer a reader. Anything else (a transport failure, a 5xx, another
+ * code) leaves the entry for the next walk.
  */
 async function settleLedger(team: Team): Promise<void> {
   const left = await forgetLedger(team.hex, []);
@@ -798,11 +802,17 @@ async function settleLedger(team: Team): Promise<void> {
   const releasing: string[] = [];
   for (const id of left) {
     try {
-      await readDossier(id);
+      await probeReader(team.id, id, referentSession.device!);
       releasing.push(id);
     } catch (e) {
-      if (e instanceof ApiRefusalError && (e.status === 404 || e.status === 410)) dropping.push(id);
-      else Log.w('VSS', `could not settle a dossier of the forget ledger: ${String(e)}`);
+      if (
+        e instanceof ApiRefusalError &&
+        (e.status === 404 || (e.status === 410 && e.code === 'destroyed'))
+      ) {
+        dropping.push(id);
+      } else {
+        Log.w('VSS', `could not settle a dossier of the forget ledger: ${String(e)}`);
+      }
     }
   }
   if (dropping.length + releasing.length > 0) await dropDossiers(team.hex, dropping, releasing);

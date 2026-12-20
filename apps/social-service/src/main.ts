@@ -11,6 +11,7 @@ import { drainOnSigterm } from './drain-on-sigterm';
 import { createUnpackJsonBody } from './packed-body';
 import { PACKED_ROUTES } from './packed-routes';
 import { ChannelService } from './channels/channel.service';
+import { GalleryNoticesService } from './gallery-notices/gallery-notices.service';
 
 async function bootstrap() {
   // A bad SERVICE_ACCOUNT_USER_ID entry stops the boot HERE, before anything is served
@@ -46,9 +47,11 @@ async function bootstrap() {
   await app.listen(Number(process.env.PORT || 3014));
   // A release retires this replica with SIGTERM once its successor is healthy; see the module.
   // The salon fan-outs run after their answer: the exit waits for them (ChannelService.settleFanouts).
-  drainOnSigterm(app.getHttpServer(), undefined, process, () =>
-    app.get(ChannelService, { strict: false }).settleFanouts()
-  );
+  // The gallery notice's pushes run after its answer too (GalleryNoticesService.settle).
+  drainOnSigterm(app.getHttpServer(), undefined, process, async () => {
+    await app.get(ChannelService, { strict: false }).settleFanouts();
+    await app.get(GalleryNoticesService, { strict: false }).settle();
+  });
 }
 
 void bootstrap().catch((err) => {

@@ -59,6 +59,7 @@ export type PushContentKey =
   | 'social_booking_removed'
   | 'social_booking_new'
   | 'social_quiet_activity'
+  | 'social_gallery_new_photos'
   | 'social_booking_open'
   | 'social_event_open'
   | 'form_opening_soon'
@@ -1316,6 +1317,22 @@ export function quietActivityContent(): PushContent {
     arg: '',
     legacyTitle: 'Nouvelle activité',
     legacyBody: "Ouvrez l'app pour la voir.",
+  };
+}
+
+/**
+ * MIGALLERY HAS NEW PHOTOS OF THE READER (N1, docs/wiki/migallery-notices.md). A FIXED sentence, in the
+ * same class as {@link quietActivityContent}: no actor, no count, no fragment, because a lock screen,
+ * FCM and APNs all see the payload and it names nobody's photo. The counts MiGallery sends are validated
+ * and never stored or logged per person; the tap target names no album or photo.
+ */
+export function galleryNewPhotosContent(): PushContent {
+  return {
+    key: 'social_gallery_new_photos',
+    actorName: '',
+    arg: '',
+    legacyTitle: 'Nouvelles photos de toi',
+    legacyBody: 'Ouvre Canari pour les retrouver sur MiGallery.',
   };
 }
 

@@ -23,6 +23,7 @@ export const NOTIFICATION_CATEGORIES = [
   'moderation',
   'booking_managers',
   'referent_activity',
+  'gallery',
 ] as const;
 
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
@@ -38,6 +39,7 @@ export const OPT_IN_CATEGORIES: readonly NotificationCategory[] = [
   'suggestions',
   'booking_managers',
   'referent_activity',
+  'gallery',
 ];
 
 /**
@@ -48,6 +50,7 @@ export const OPT_IN_CATEGORIES: readonly NotificationCategory[] = [
 export const PUSH_ONLY_CATEGORIES: readonly NotificationCategory[] = [
   'booking_managers',
   'referent_activity',
+  'gallery',
 ];
 
 /**

@@ -209,6 +209,8 @@
     <string name="notif_social_booking_new_body">Retrouvez-la dans Réservations</string>
     <string name="notif_social_quiet_activity_title">Nouvelle activité</string>
     <string name="notif_social_quiet_activity_body">Ouvrez l\'app pour la voir.</string>
+    <string name="notif_social_gallery_new_photos_title">Nouvelles photos de toi</string>
+    <string name="notif_social_gallery_new_photos_body">Ouvre Canari pour les retrouver sur MiGallery.</string>
     <string name="notif_form_opening_soon_title">Formulaire bientôt ouvert</string>
     <string name="notif_form_opening_soon_body">Un formulaire que vous suivez ouvre dans 5 minutes !</string>
     <string name="notif_form_open_title">Formulaire ouvert !</string>

@@ -25,8 +25,9 @@ Decisions that hold (owner, 2026-11-07): no separate MiGallery app, its notifica
 notice is OFF by default (opt-in); it is sent ONLY to devices on content-free push (wake); no "announce this album"
 action, ever; the handoff covers only the sites Canari opens that sign in through MiConnect.
 
-**Still to build: the notification path (N1, N2, C1) and the tap route.** Nothing of it exists in the code
-(no receiver, no `gallery` category, no `/ecosystem/[site]` route).
+**Still to build: N2, C1 and the tap route.** N1 (the receiver, the `gallery` category, the receipts, migration 240) is
+BUILT and switched off ([migallery-notices](../migallery-notices.md)); there is still no `/ecosystem/[site]` route, so the
+push opens the notification list for now.
 
 - **MiGallery side (N2, repo `../MiGallery`)**: ledger `face_notice_ledger (user_id, asset_id)` (batch = visible matches
   minus ledger, keyed by asset because the engine re-decides faces), a batch closes at the first ingestion tick whose

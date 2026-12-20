@@ -89,6 +89,17 @@ export class VssController {
     );
   }
 
+  /** Whether THIS device still reads a dossier: 200, 410 destroyed (it owes the confirmation) or 404. */
+  @Get('dispositifs/:id/dossiers/:dossier/reader')
+  reader(
+    @Headers('x-user-id') userId: string,
+    @Param('id') id: string,
+    @Param('dossier') dossier: string,
+    @Query('device') device: string
+  ) {
+    return this.vss.readerProbe(userId, id, hex32OrNotFound(dossier), hex32OrNotFound(device));
+  }
+
   /** A device confirms it forgot dossiers; idempotent. */
   @Post('dispositifs/:id/destroyed/ack')
   @HttpCode(200)

@@ -145,6 +145,18 @@ describe('SettingsNotificationsSection', () => {
     expect(api.saveDisabledCategories).toHaveBeenLastCalledWith([], [], ['booking_managers']);
   });
 
+  it('draws the MiGallery photos notice as ONE push switch, off by default (N1)', async () => {
+    await render();
+    const push = document.querySelector<HTMLInputElement>(
+      '[data-category-push="gallery"] input[type="checkbox"]'
+    )!;
+    expect(push.checked).toBe(false);
+    expect(switchOf('gallery')).toBeNull();
+    push.click();
+    await settle();
+    expect(api.saveDisabledCategories).toHaveBeenLastCalledWith([], [], ['gallery']);
+  });
+
   it('never draws the referents activity switch: it lives on their own page (owner, 2026-12-19)', async () => {
     await render();
     expect(SWITCHED_ELSEWHERE_CATEGORIES).toContain('referent_activity');

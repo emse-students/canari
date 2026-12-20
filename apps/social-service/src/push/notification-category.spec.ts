@@ -94,7 +94,9 @@ describe('notification categories, as social-service reads them', () => {
     expect(inApp).toContain('"disabledCategories" ?');
     expect(inApp).not.toContain('"enabledCategories"');
     const push = pushCategoryOffSql('u', `'suggestions'`);
-    expect(push).toContain(`IN ('suggestions', 'booking_managers', 'referent_activity')`);
+    expect(push).toContain(
+      `IN ('suggestions', 'booking_managers', 'referent_activity', 'gallery')`
+    );
     expect(push).toContain('"enabledCategories" ?');
     expect(push).toContain('"disabledCategories" ?');
   });

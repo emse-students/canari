@@ -68,6 +68,7 @@ maybe('the disabled categories merge (PostgreSQL)', () => {
     expect(await pushOff('u1')).toEqual([
       'booking_managers',
       'forms',
+      'gallery',
       'posts',
       'referent_activity',
       'suggestions',
@@ -78,6 +79,7 @@ maybe('the disabled categories merge (PostgreSQL)', () => {
     expect(await readSwitchesStrict(ds.manager, 'nobody')).toEqual({ disabled: [], enabled: [] });
     expect(await pushOff('nobody')).toEqual([
       'booking_managers',
+      'gallery',
       'referent_activity',
       'suggestions',
     ]);
@@ -89,8 +91,9 @@ maybe('the disabled categories merge (PostgreSQL)', () => {
       'u0',
       [],
       [],
-      ['booking_managers', 'referent_activity', 'suggestions']
+      ['booking_managers', 'gallery', 'referent_activity', 'suggestions']
     );
+    // Every opt-in push turned on (the MiGallery photos notice, `gallery`, is one of them): none is off.
     expect(await pushOff('u0')).toEqual([]);
     // "Suggestions dans l'app" off: one gesture, and no push either.
     await writeDisabledCategories(
@@ -98,7 +101,7 @@ maybe('the disabled categories merge (PostgreSQL)', () => {
       'u0',
       ['suggestions'],
       [],
-      ['booking_managers', 'referent_activity', 'suggestions']
+      ['booking_managers', 'gallery', 'referent_activity', 'suggestions']
     );
     expect(await pushOff('u0')).toEqual(['suggestions']);
   });

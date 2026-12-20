@@ -66,6 +66,7 @@ import {
 } from '../utils/push-delivery-records';
 import { categoryOfDataPush, pushKindOf } from './push-category';
 import { appVersionAtLeast, MIN_APP_VERSION_DATA_KEY } from '../utils/app-version';
+import { WAKE_ONLY_DATA_KEY } from '../utils/wake-only-push';
 import { UNTRACED_DATA_KEY } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
@@ -9958,8 +9959,10 @@ export class MessagingService {
     const {
       [MIN_APP_VERSION_DATA_KEY]: minAppVersion,
       [UNTRACED_DATA_KEY]: untracedFlag,
+      [WAKE_ONLY_DATA_KEY]: wakeOnlyFlag,
       ...data
     } = rawData;
+    const wakeOnly = wakeOnlyFlag === 'true';
     // AN UNTRACED PUSH IS DATED NOWHERE HERE (utils/untraced-push.ts): what a working send would log
     // is not said, and a failure names its code and never the account.
     const untraced = untracedFlag === 'true';
@@ -10050,6 +10053,15 @@ export class MessagingService {
         }
         // Not woken, and not a failure: the registration went, or the cap took the new envelope.
         if (refusal) continue;
+        // A WAKE-ONLY push never leaves as the full push: a device with no envelope is skipped, said
+        // once per device (the estate is not in wake mode, or the binary cannot fetch an envelope).
+        if (wakeOnly && !envelopes.get(pt.deviceId)) {
+          this.logger.log(
+            `[SOCIAL_PUSH][${traceId}] wake-only push kind=${pushKindOf(data)} not sent to ` +
+              `device=${pt.deviceId} platform=${pt.platform}: no content-free wake available`
+          );
+          continue;
+        }
         // ONE HALF PER TOKEN, BECAUSE THE PLATFORM IS KNOWN HERE - the duplication `sendFcmForQueued`
         // stopped for its own pushes. Every token used to receive the data map AND an APNs payload the
         // same fields are spread into, so an inlined ciphertext travelled twice in one message and

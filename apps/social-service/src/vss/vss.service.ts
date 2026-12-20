@@ -912,8 +912,10 @@ export class VssService {
     // the dossier answers it a plain 404, which says nothing); one re-added loses its notice. Only a
     // device STILL IN POST is told: one gone from the chain will never ask, and its removal already
     // released everything it owed. The generation comes from a sequence (a logical counter, never a
-    // clock, and carried through a dump and restore): a notice written after another was deleted always
-    // carries a larger one, which is what binds a confirmation to the notice the device was told.
+    // clock): a notice written after another was deleted always carries a larger one, which is what
+    // binds a confirmation to the notice the device was told. Restoring an OLDER dump rewinds the
+    // sequence; the residual window (a notice written after the dump, then met by a stale confirmation
+    // under a reused value) ends in a drop the newer notice asked for too, so it is accepted.
     await m.query(
       `WITH gone AS (
          DELETE FROM vss_dossier_readers WHERE "dossierId" = $1 AND NOT ("device" = ANY($2)) RETURNING "device")
@@ -1097,6 +1099,36 @@ export class VssService {
         destroyed: rows.map((r) => ({ id: r.dossierId.toString('hex'), generation: r.generation })),
       };
     });
+  }
+
+  /**
+   * Whether ONE device of the account still reads a dossier, for the phone that must settle a forget
+   * ledger after a lost answer: a read answers for ANY device of the account, which says nothing about
+   * this one. 200 when the device is among the dossier's readers; 410 destroyed when it still owes the
+   * confirmation of a destroyed one; 404 otherwise (revoked, never a reader, or gone). The device must be
+   * the account's own in-post device (the refusal of the ack), so nothing is learned about another's.
+   * Under the scheme lock like every other reader of these rows.
+   */
+  async readerProbe(account: string, id: string, dossierId: Hex, device: Hex) {
+    return this.guarded('readerProbe', () =>
+      this.db.transaction(async (m) => {
+        const mine = await this.ownDevice(m, account, id, device, 'FOR SHARE');
+        const target = bytes(dossierId);
+        const [reads] = await m.query(
+          `SELECT 1 FROM vss_dossier_readers r JOIN vss_dossiers d ON d."id" = r."dossierId"
+            WHERE r."dossierId" = $1 AND r."device" = $2 AND d."dispositifId" = $3`,
+          [target, mine, id]
+        );
+        if (reads) return {};
+        const [owed] = await m.query(
+          `SELECT 1 FROM vss_dossier_tombstone_devices d JOIN vss_dossier_tombstones t ON t."dossierId" = d."dossierId"
+            WHERE d."dossierId" = $1 AND d."device" = $2 AND t."dispositifId" = $3`,
+          [target, mine, id]
+        );
+        if (owed) throw new GoneException({ code: 'destroyed' });
+        throw new NotFoundException();
+      })
+    );
   }
 
   /**

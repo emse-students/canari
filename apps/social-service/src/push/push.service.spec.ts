@@ -29,4 +29,19 @@ describe('PushService failure line', () => {
       '[PUSH] notify failed for user=user-1: TypeError: fetch failed'
     );
   });
+
+  it('returns what chat-delivery did, and null for anything that is not an answer', async () => {
+    process.env.INTERNAL_SECRET = 'secret';
+    const service = new PushService();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+    fetchSpy.mockResolvedValueOnce(Response.json({ sent: 2, failed: 1 }));
+    await expect(service.notify('u', 't', 'b')).resolves.toEqual({ sent: 2, failed: 1 });
+    fetchSpy.mockResolvedValueOnce(new Response('no', { status: 500 }));
+    await expect(service.notify('u', 't', 'b')).resolves.toBeNull();
+    fetchSpy.mockResolvedValueOnce(Response.json({ other: 1 }));
+    await expect(service.notify('u', 't', 'b')).resolves.toBeNull();
+    fetchSpy.mockRejectedValueOnce(new TypeError('fetch failed'));
+    await expect(service.notify('u', 't', 'b')).resolves.toBeNull();
+  });
 });

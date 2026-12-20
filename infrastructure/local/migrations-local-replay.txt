@@ -346,3 +346,4 @@ replay apps/social-service/src/migrations/236_minesweeper_medal_prefs.sql SET ti
 replay apps/social-service/src/migrations/237_vss_dossier_life.sql SET timeout, transaction wrapper, ADD COLUMN IF NOT EXISTS, CREATE TABLE, CREATE INDEX, CREATE SEQUENCE
 skip apps/social-service/src/migrations/238_live_chat_replay.sql ALTER TABLE live_chat_messages is not schema-only
 skip apps/social-service/src/migrations/239_vss_dossier_state_check.sql DO $$ is not schema-only
+replay apps/social-service/src/migrations/240_external_notice_receipts.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX

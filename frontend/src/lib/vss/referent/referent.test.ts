@@ -23,6 +23,7 @@ const native = vi.hoisted(() => ({
 }));
 const api = vi.hoisted(() => ({
   readDossier: vi.fn(),
+  probeReader: vi.fn(),
   appendDossierEntry: vi.fn(),
   appendTeamEntry: vi.fn(),
   listDossiers: vi.fn(),
@@ -939,22 +940,41 @@ describe('a destroyed dossier does not stay on this phone', () => {
 
   it('retries a failed drop from the ledger, first: dropped when gone, kept when it is read again', async () => {
     // A drop failed after the confirmation: the ledger still holds both.
-    native.forgetLedger.mockResolvedValue(['gone', 'back']);
-    api.readDossier.mockImplementation(async (id: string) => {
+    native.forgetLedger.mockResolvedValue(['gone', 'back', 'destroyed']);
+    api.probeReader.mockImplementation(async (_s: string, id: string) => {
       if (id === 'gone') throw new ApiRefusalError(404, null, 'gone');
-      return { entries: [], length: 0 };
+      if (id === 'destroyed') throw new ApiRefusalError(410, 'destroyed', 'gone');
     });
     await new Desk(team()).list();
-    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(hex(), ['gone'], ['back']);
-    // Nothing is asked of the server's list before the ledger was settled.
-    expect(api.readDossier.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(
+      hex(),
+      ['gone', 'destroyed'],
+      ['back']
+    );
+    // The probe is asked for THIS device, before anything is asked of the server's list.
+    expect(api.probeReader).toHaveBeenCalledWith(SCHEME, 'gone', 'dev1');
+    expect(api.probeReader.mock.invocationCallOrder[0]).toBeLessThan(
       api.listDestroyed.mock.invocationCallOrder[0]
     );
+    expect(api.readDossier).not.toHaveBeenCalled();
   });
 
-  it('leaves the ledger alone when a read says nothing (down, offline)', async () => {
+  it('drops a dossier this device was revoked from although a sibling device of the account still reads it', async () => {
+    // The lost-response case with two devices of one account: a full read would answer 200 through the
+    // sibling, so only the per-device probe (404 for THIS device) may decide.
     native.forgetLedger.mockResolvedValue(['x']);
-    api.readDossier.mockRejectedValue(new TypeError('Failed to fetch'));
+    api.readDossier.mockResolvedValue({ entries: [], length: 0 });
+    api.probeReader.mockRejectedValue(new ApiRefusalError(404, null, 'not a reader'));
+    await new Desk(team()).list();
+    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(hex(), ['x'], []);
+  });
+
+  it('leaves the ledger alone unless the probe itself answers: down, offline, another code', async () => {
+    native.forgetLedger.mockResolvedValue(['x', 'y', 'z']);
+    api.probeReader
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new ApiRefusalError(503, null, 'down'))
+      .mockRejectedValueOnce(new ApiRefusalError(410, 'something-else', 'gone'));
     await new Desk(team()).list();
     expect(native.dropDossiers).not.toHaveBeenCalled();
   });
