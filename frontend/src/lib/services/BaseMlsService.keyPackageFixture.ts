@@ -16,6 +16,7 @@ export const keyPackageWaitFields = () => ({
   keyPackageRoundsActive: 0,
   keyPackageRoundsSettled: 0,
   lastKeyPackageRoundFailure: null as { settled: number; error: unknown } | null,
+  deviceLimitRefusal: null as unknown,
   keyPackageRoundWaiters: [] as Array<(tornDown: boolean) => void>,
   currentDeviceKeyB64: 'device-key',
   awaitOwnKeyPackagePublished: proto.awaitOwnKeyPackagePublished,

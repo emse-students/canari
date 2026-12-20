@@ -259,6 +259,28 @@ export class MarkNotificationsReadDto {
 }
 
 /**
+ * MIRRORED BY `POSTS_BY_IDS_MAX` in `frontend/src/lib/posts/api.ts`, which chunks to it: a request
+ * over the cap is refused whole.
+ */
+export const POSTS_BY_IDS_MAX = 50;
+
+/**
+ * The body of `POST /posts/by-ids`: the posts a screen of previews (shared-post bubbles, campus-trend
+ * rows) needs, in ONE request instead of one `GET /posts/:id` each.
+ */
+export class PostsByIdsDto {
+  @IsArray()
+  @ArrayMaxSize(POSTS_BY_IDS_MAX)
+  @IsUUID('all', { each: true })
+  ids!: string[];
+
+  /** The client draws a live replay, as `GET /posts/:id?withReplays=true` says. */
+  @IsOptional()
+  @IsBoolean()
+  withReplays?: boolean;
+}
+
+/**
  * The publish queue's withdrawal of a post it queued (`POST /posts/:id/withdraw`): the media it
  * uploaded for it, which social-service deletes unless a live row cites them.
  */

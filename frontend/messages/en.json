@@ -8237,6 +8237,8 @@
   "mail_thread_count": "{count} messages",
   "mail_unread": "Unread",
   "mail_search_placeholder": "Search mail",
+  "mail_search_open": "Search mail",
+  "mail_search_close": "Close search",
   "mail_filter_all": "All",
   "mail_filter_unread": "Unread",
   "mail_filter_flagged": "Flagged",

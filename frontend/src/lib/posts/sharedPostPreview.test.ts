@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const getPost = vi.fn();
+const getPostsByIds = vi.fn();
 vi.mock('$lib/posts/api', () => ({
   getPost: (id: string) => getPost(id),
+  getPostsByIds: (ids: string[]) => getPostsByIds(ids),
   isReel: (p: { kind?: string }) => p.kind === 'reel',
 }));
 let viewer: string | null = 'viewer-1';
@@ -33,6 +35,7 @@ function post(over: Record<string, unknown> = {}) {
 beforeEach(() => {
   viewer = 'viewer-1';
   getPost.mockReset();
+  getPostsByIds.mockReset();
   clearSharedPostPreviews();
 });
 
@@ -169,5 +172,49 @@ describe('fetchSharedPostPreview', () => {
     expect(await fetchSharedPostPreview('not-a-post')).toEqual({ state: 'unavailable' });
     expect(await fetchSharedPostPreview('..')).toEqual({ state: 'unavailable' });
     expect(getPost).not.toHaveBeenCalled();
+  });
+});
+
+describe('fetchSharedPostPreview - the previews of one screen are ONE request', () => {
+  it('reads three bubbles asked together with one batch and no single read', async () => {
+    getPostsByIds.mockResolvedValue({
+      [P1]: { post: post({ id: P1 }) },
+      [P2]: { post: post({ id: P2 }) },
+      [P3]: { post: post({ id: P3 }) },
+    });
+    const answers = await Promise.all([P1, P2, P3].map((id) => fetchSharedPostPreview(id)));
+    expect(answers.map((a) => a.state)).toEqual(['ready', 'ready', 'ready']);
+    expect(getPostsByIds).toHaveBeenCalledTimes(1);
+    expect(getPostsByIds).toHaveBeenCalledWith([P1, P2, P3]);
+    expect(getPost).not.toHaveBeenCalled();
+  });
+
+  it('keeps a lone read as the single GET', async () => {
+    getPost.mockResolvedValue(post());
+    await fetchSharedPostPreview(P1);
+    expect(getPostsByIds).not.toHaveBeenCalled();
+    expect(getPost).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps a per-post verdict to unavailable, beside a post that is ready', async () => {
+    getPostsByIds.mockResolvedValue({ [P1]: { post: post() }, [P2]: { status: 404 } });
+    const [a, b] = await Promise.all([fetchSharedPostPreview(P1), fetchSharedPostPreview(P2)]);
+    expect(a.state).toBe('ready');
+    expect(b).toEqual({ state: 'unavailable' });
+  });
+
+  it('answers failed for every card when the batch fails, without one read per post', async () => {
+    getPostsByIds.mockRejectedValue(new TypeError('offline'));
+    const answers = await Promise.all([P1, P2].map((id) => fetchSharedPostPreview(id)));
+    expect(answers.map((a) => a.state)).toEqual(['failed', 'failed']);
+    expect(getPost).not.toHaveBeenCalled();
+  });
+
+  it('falls back to the single read of each post on a server older than the route', async () => {
+    getPostsByIds.mockResolvedValue(null);
+    getPost.mockImplementation((id: string) => Promise.resolve(post({ id })));
+    const answers = await Promise.all([P1, P2].map((id) => fetchSharedPostPreview(id)));
+    expect(answers.map((a) => a.state)).toEqual(['ready', 'ready']);
+    expect(getPost).toHaveBeenCalledTimes(2);
   });
 });

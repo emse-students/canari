@@ -34,7 +34,7 @@ vi.mock('$lib/utils/users/displayName', () => ({
   resolveUserDisplayName: async () => 'Ada',
 }));
 vi.mock('$lib/associations/api', () => ({
-  getAssociation: vi.fn(),
+  getAssociationFromCatalogue: vi.fn(),
   ensureContentModerator: vi.fn(async () => false),
 }));
 vi.mock('$lib/stores/userState.svelte', async (orig) => ({

@@ -45,6 +45,7 @@ import {
   UpdatePostDto,
   WithdrawPostDto,
   MarkNotificationsReadDto,
+  PostsByIdsDto,
 } from './dto/post.dto';
 import { ModerationActReasonDto } from '../moderation/dto/moderation.dto';
 import { composeActReason } from '../moderation/moderation-notice';
@@ -396,6 +397,30 @@ export class PostsController {
       xGlobalAdmin === 'true'
     );
     return { linkedPost };
+  }
+
+  /**
+   * `POST /posts/by-ids` - the posts of MANY ids in ONE request, each answered exactly as
+   * `GET /posts/:postId` would (`{ post }`, or `{ status }` for a post this reader may not see).
+   *
+   * WHY: a screen of shared-post bubbles or campus-trend rows read one post each, one distinct
+   * address per post, which the host's crawl protection counts one by one. Same guards, same
+   * per-post verdict (`getByIds` asks `getById`), so it discloses nothing the single read did not.
+   * A path of its own: no `:postId` route matches `by-ids` on POST. Old clients keep the single read.
+   */
+  @UseGuards(NginxAuthGuard, FeedAudienceGuard)
+  @HttpPost('by-ids')
+  async getPostsByIds(
+    @Body() body: PostsByIdsDto,
+    @Headers('x-global-admin') xGlobalAdmin?: string,
+    @Headers('x-user-id') userId?: string
+  ) {
+    const results = await this.service.getByIds(body.ids, {
+      viewerId: userId,
+      isGlobalAdmin: xGlobalAdmin === 'true',
+      withReplays: body.withReplays === true,
+    });
+    return { results };
   }
 
   /**

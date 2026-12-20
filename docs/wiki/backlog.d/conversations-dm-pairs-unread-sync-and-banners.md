@@ -1,15 +1,25 @@
-## P2 - Conversations: DM pairs and banners
+## P2 - Conversations: DM pairs (designed, unbuilt while the measure stays 0)
 
-target: 1.12.1
+target: 1.12.4
 
 ### P2 - a crossed 1:1 pair: what the 1.6.11 fix left (owner's decision of 2026-11-12)
 
 A device folds only into the lowest group id and decides nothing otherwise ([history-reconciliation](../protocols/history-reconciliation.md#a-crossed-11-pair-the-lower-id-is-never-deleted-2026-11-12)). Left, in order:
 
-1. **The cross-creator race**: both people start a DM with each other at the same instant. The 2026-12-09 server rule (`409 DIRECT_CONVERSATION_EXISTS`, [chat-delivery](../services/chat-delivery-conversations.md#one-live-11-per-creator-and-peer)) is scoped to the caller's own groups, so it does not close this. Test: two concurrent creations for one pair end on one group id. Measure before building.
-2. **One thread for the pairs that already exist (b).** Both rows and both MLS groups kept, shown as one thread keyed to the lowest id; sends go to the survivor, nothing is moved, no client deletes the other group (its end is proven by the server, never by a clock). Every reader by conversation id becomes alias-aware.
+1. **The cross-creator race**: both people start a DM with each other at the same instant. The 2026-12-09 server rule (`409 DIRECT_CONVERSATION_EXISTS`, [chat-delivery](../services/chat-delivery-conversations.md#one-live-11-per-creator-and-peer)) is scoped to the caller's own groups, so it does not close this; the window is the time between the creator's row and the peer's seat, which no server answer can hand back. **Measured 2026-12-20: 0 crossed pairs (below), so not built**. Test when built: two concurrent creations for one pair end on one group id.
+2. **One thread for the pairs that already exist (b).** DESIGNED 2026-12-20, NOT BUILT: [the design](../protocols/history-reconciliation.md#the-design-of-the-one-thread-2026-12-20-not-built) (a message carries its source group id; one pure alias map, lowest id wins; the 43 reader files migrated in six groups, each a slice with tests; a source-reading guard). The first slice is the pure map plus the presentation group.
 3. **Accepted until then:** two rows for one person when both peers' recency keeps the higher id; in a mixed pair, the new client keeping the lower id while an old one keeps the higher still loses both (closes when the floors pass 1.6.11).
-4. **One rig reading on dev:** a crossed pair, both peers rebooted with opposite recencies, ends with the lower group alive and no `absent-conversation` refusal.
+
+### The production measure is TAKEN, and the decision it carries (2026-12-20)
+
+Taken read-only by the lead on 2026-12-20, over live `dm_groups` (`isGroup = false`, `kind = 'conversation'`, `deletedAt IS NULL`): 457 live 1:1 groups (456 with two members, 1 with another member count), 456 distinct pairs, **0 pairs holding two or more live rows** (also 0 on 2026-12-09).
+
+**Decision, a reversible default taken by the lead (2026-12-20):** the cross-creator race and the one-thread build stay DESIGNED and UNBUILT while the count stays 0, so the entry leaves 1.12.1 (target moved). **Re-measure at each stable**; a count above 0 retargets the first slice (the pure map plus the presentation group) to the next version. The single group with another member count is the locked-out pair below.
+
+### What no code closes
+
+- **One rig reading on dev**, after the first thread slice: a crossed pair, both peers rebooted with opposite recencies, ends with the lower group alive, one thread on each side and no `absent-conversation` refusal (the design page lists the full reading).
+- **The server feed of the groups ended since the last session** is its own entry now: [conversations-ended-groups-feed-for-banners](conversations-ended-groups-feed-for-banners.md).
 
 ### P2 - One 1:1 per person: the one locked-out pair, the unseated-creator rows and the duplicates
 
@@ -17,15 +27,7 @@ A device folds only into the lowest group id and decides nothing otherwise ([his
 
 The duplicate-start fix is in ([chat-delivery](../services/chat-delivery-conversations.md#one-live-11-per-creator-and-peer)). Still owed:
 
-- **Duplicates already in production** are untouched on purpose (the server rule is a lock, not a unique index). Measure with one `GROUP BY` over live `dm_groups` (`isGroup = false`, `kind = 'conversation'`, grouped by unordered pair) how many pairs hold two live rows (0 on 2026-12-09), then decide per the repair conditions of the 2026-11-18 decisions.
-- **One locked-out pair** (measured 2026-12-09): a row whose creator is seated and peer is NOT; that creator starting again answers `409` toward a room the peer is not in. Recommended: ignore, in the server count and the client lookup, a group whose peer holds no seat, so a new start creates a seated room.
+- **Duplicates already in production** (0 on 2026-12-20) are untouched on purpose (the server rule is a lock, not a unique index). Measure with one `GROUP BY` over live `dm_groups` (`isGroup = false`, `kind = 'conversation'`, grouped by unordered pair) how many pairs hold two live rows (0 on 2026-12-09 and 2026-12-20), then decide per the repair conditions of the 2026-11-18 decisions.
+- **One locked-out pair** (measured 2026-12-09; the lone 1:1 with another member count in the 2026-12-20 measure above is this case): a row whose creator is seated and peer is NOT; that creator starting again answers `409` toward a room the peer is not in. Recommended: ignore, in the server count and the client lookup, a group whose peer holds no seat, so a new start creates a seated room.
 - **228 unseated-creator rows** will produce a second thread when that creator starts again; measure first, then consider opening the peer-seated existing group instead.
 - **Known limit**: if the first start hangs, later taps join it until reload (single-flight, no timer); out of scope.
-
-### P3 - A banner of a conversation gone before the app could watch it stays until swiped away
-
-A banner goes with its conversation through the page's watcher (`endedConversations.ts`), which only sees a conversation that was in the list and then ended while the app ran. Two cases keep their banner until swiped (a stale notice is the safer error, principle 2): a conversation already `removed` or absent at boot, and a first DM from a new correspondent deleted before it was ever stored.
-
-**Checked 2026-12-17:** `GET mls/users/:userId/groups` returns live groups only, so no positive signal exists today; it is a new server read ([decision](../decisions/2026-12-17/one-1to1-per-person-locked-out-pair-needs-a-measure.md)).
-
-**What would lift it:** a positive server signal at the catch-up (the deleted or excluded groups since the last session, not the absence of a row in a list incomplete at boot), consumed once per catch-up. Test: a closed-app deletion followed by a boot that takes the banner down, and a Welcome re-admission that does not.

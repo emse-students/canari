@@ -33,17 +33,51 @@ import type { CommitInvitation } from './commitSubmission';
 
 /** Why the commit did not land, which decides what is owed. */
 export type LostInvitationCause =
-  /** Another commit took its epoch (`epoch_mismatch`, or the log at its base): re-planned. */
+  /** Another commit took its epoch, or the gate refused a state that can flip: re-planned. */
   | 'race'
   /**
-   * The gate refused it for any other reason - a business refusal in a 200 body (`departed`,
-   * `welcome_target_not_member`, ...) or a 4xx: the same invitation would meet the same answer, so
-   * it is not re-planned and the member is told.
+   * The gate refused it for a reason about the commit itself, or a 4xx: the same invitation would
+   * meet the same answer, so it is not re-planned and the member is told. A refusal of a state that
+   * can change ({@link STATE_DEPENDENT_REFUSAL_REASONS}) is a `race`, not this.
    */
   | 'refused';
 
 /** The one reason a lost commit is a RACE: the gate's typed refusal, never the shape of its answer. */
-export const RACE_REFUSAL_REASON = 'epoch_mismatch';
+const RACE_REFUSAL_REASON = 'epoch_mismatch';
+
+/**
+ * The gate's top-level refusals (`messaging.service.ts`) that answer a STATE that can change, or an
+ * ask already answered, not the commit's own bytes: a Welcome target whose seat went
+ * (`welcome_target_not_member`) or whose device was revoked since (`welcome_target_unknown`), and
+ * an admit whose seat already holds the answer (`admit_redundant`). The same invitation made again
+ * may meet a different answer, so a lost commit refused for one of them is re-planned like a race:
+ * the re-plan re-reads the tree, the roster and the key packages, and concludes `already-in-tree`
+ * (completed) for the person who is in. When a person LEFT meanwhile, the re-plan aborts the WHOLE
+ * invitation with `removed-meanwhile` and tells the member; it does not drop that one person.
+ *
+ * Typed by the gate's `reason` field, never read from a message, and listing ONLY reasons the gate
+ * sends as a commit answer. Not here: `admit_refused` (names the people to drop, handled apart),
+ * `committer_not_on_roster` (about the commit itself), and the per-admit reasons (`no_key_package`,
+ * `departed`, `revoked`, `unresolved_identity`) and `awaiting_admission` (sent only by the push
+ * door, never by the door a settlement resubmits through), which never reach a settlement.
+ */
+const STATE_DEPENDENT_REFUSAL_REASONS: ReadonlySet<string> = new Set([
+  'welcome_target_unknown',
+  'welcome_target_not_member',
+  'admit_redundant',
+]);
+
+/**
+ * What a lost commit's recorded refusal `reason` owes: a re-plan (`race`: an epoch race, or a refusal
+ * of a state that can flip, {@link STATE_DEPENDENT_REFUSAL_REASONS}) or a word to the member
+ * (`refused`: the same invitation would meet the same answer). An absent reason is final.
+ */
+export function lostInvitationCauseOf(reason: string | undefined): LostInvitationCause {
+  return reason === RACE_REFUSAL_REASON ||
+    (reason !== undefined && STATE_DEPENDENT_REFUSAL_REASONS.has(reason))
+    ? 'race'
+    : 'refused';
+}
 
 /** One lost invitation, owed a re-plan (or a word) - see the module doc. */
 export interface OwedInvitation {

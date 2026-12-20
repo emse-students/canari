@@ -2090,6 +2090,51 @@ server (no member device has undelivered frames for it, nobody has posted in it 
 survivor), never by a clock. The cost is an alias-aware reader everywhere a conversation is read by
 id. What is left: [backlog](../backlog.d/conversations-dm-pairs-unread-sync-and-banners.md#p2---a-crossed-11-pair-what-the-1611-fix-left-owners-decision-of-2026-11-12).
 
+##### The design of the one thread (2026-12-20, not built)
+
+Written so the build can be cut in slices; nothing below exists in code.
+
+- **A message carries its source group id.** In-memory `ChatMessage` rows carry no conversation id today
+  (the store key is the pair `(conversationId, id)`, but a row in `conversations.get(id).messages` is
+  implicit in its container). A thread merges two containers, so every row gets `groupId` when it is mapped
+  from storage or merged live, and every write that follows a row (reaction, edit, delete, pin, read mark,
+  retry) addresses `message.groupId`, never the thread's key.
+- **One pure alias map, computed from the metas** (`dmThreads.ts`): input the live DM metas of one account
+  (`isGroup = false`, not `self`, grouped by lower-cased peer), output `Map<groupId, threadKey>` where the
+  thread key is the LOWEST id by `isPreferredDirectGroup`. Pure, deterministic and the same on every device
+  and for both peers, because the lowest id is the one fact they all hold. Recomputed when a row appears,
+  ends or is re-keyed; never persisted. `threadKeyOf(id)` is the identity for any id outside a pair.
+- **Sends go to the survivor** (the thread key). A frame for either group lands on ITS OWN row, as today.
+  Nothing is moved and no client deletes the other group; its end stays proven by the server.
+- **The thread view is derived.** Messages of the thread = the union of its members' rows ordered by the
+  server key (`readOrderKey`); unread = the sum of the members' derived counts; the preview and recency =
+  the newest member's.
+- **Readers migrate in groups, each its own slice with tests** (the 43 files that read a conversation by id,
+  from a `conversations.get(` / `getConversation(` / `conversations.has(` scan, 2026-12-20):
+  1. *Presentation and selection*: `Sidebar.svelte`, `MainChatPage.svelte`, `unreadTotal.ts`,
+     `openConversationFromId.ts`, `followPendingChatOpening.svelte.ts`, `landingPreview.ts`,
+     `useConversations.svelte.ts`, `ChatBackgroundService.svelte`.
+  2. *Read state and counts*: `tabReadRelay.ts`, `salonUnread.ts`, `deviceNotices.svelte.ts`,
+     `fcmMemoryMerge.ts`, `selfRowGuard.ts` (marks stay per group, the thread reads the sum).
+  3. *Inbound frames* (each keeps its own row, so mostly asserted unchanged): `setupMessageHandler.ts`,
+     `systemMessageHandler.ts`, `channelEventHandler.ts`, `reactionFrame.ts`, `catchupWrites.ts`,
+     `historySystemEvents.ts`, `history.ts`, `callSystemMessages.ts`.
+  4. *Writers by message*: `useMessaging.svelte.ts`, `outbox.ts`, `outboxMirror.ts`, `pendingMutationStore.ts`,
+     `actions.ts`, `groupActions.ts`, `salonEcho.ts`.
+  5. *Lifecycle*: `conversations.ts`, `serverGroupConversation.ts`, `groupCreation.ts`, `eviction.ts`,
+     `recovery.ts`, `removalNotice.ts`, `joinAnswers.ts`, `nameStatementAnswer.ts`, `admissionState.ts`,
+     `lostInvitationReplanner.ts`, `useChannelWorkspaces.svelte.ts`, `sessionAuth.ts`.
+  6. *Storage* (read only by id, asserted unchanged): `db/sqlite.ts`, `db/indexeddb.ts`, `db/types.ts`.
+- **A guard against a reader being forgotten**: `frontend/src/lib/utils/chat/conversationReaders.test.ts`, a
+  source-reading test over `frontend/src` (tests excluded) that finds every `conversations.get(`,
+  `getConversation(` and `conversations.has(` call AND every iteration over the map (`.values()`, `.entries()`,
+  `.keys()`, `for ... of conversations`), and fails on a site absent from its allowlist,
+  `frontend/src/lib/utils/chat/conversationReaders.allowlist.json` (file, count, slice group). A slice moves its
+  files from "declared" to "migrated"; a new reader fails until it is listed.
+- **The rig reading it needs, on dev**: a crossed pair made on purpose, both peers rebooted with opposite
+  recencies, ends with ONE thread on each side, both groups alive, sends landing in the lower group, a message
+  sent into the higher group by an old client still shown, and no `absent-conversation` refusal.
+
 #### A stored message is keyed by its conversation (review of #2936; the key itself, 2026-11-24)
 
 A stored message is the pair `(conversationId, id)` - the primary key of SQLite's `messages` since
