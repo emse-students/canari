@@ -11,6 +11,7 @@ import { BaseMlsService } from './BaseMlsService';
 import type { ExternalJoinOutcome } from '$lib/mls-client/IMlsService';
 import {
   DeliveryDeadlineError,
+  DeviceLimitReachedError,
   DeviceRevokedError,
   KEY_PACKAGE_ROUND_DEADLINE_MS,
 } from '$lib/mls-client/mlsDeliveryApi';
@@ -217,6 +218,46 @@ describe('a join waits on the PUBLISHED FACT, not on a round', () => {
       reason: 'key_package_round_failed',
     });
     expect(ctx.joinByExternalCommit).not.toHaveBeenCalled();
+  });
+
+  it('a second join after a device-limit refusal mints nothing', async () => {
+    const ctx = makeCtx();
+    ctx.server.answer = ABSENT;
+    ctx.generateKeyPackageImpl = vi.fn().mockRejectedValue(new DeviceLimitReachedError(15));
+
+    // The first join starts the round, which the server refuses for the account's limit.
+    expect(await externalJoin(ctx, 'g')).toEqual({
+      joined: false,
+      reason: 'key_package_round_failed',
+    });
+    expect(ctx.generateKeyPackageImpl).toHaveBeenCalledTimes(1);
+
+    // The refusal is terminal: the second join must not mint, persist, be refused and forget again.
+    expect(await externalJoin(ctx, 'g2')).toEqual({
+      joined: false,
+      reason: 'key_package_round_failed',
+    });
+    expect(ctx.generateKeyPackageImpl).toHaveBeenCalledTimes(1);
+    expect(ctx.joinByExternalCommit).not.toHaveBeenCalled();
+  });
+
+  it('a registration that succeeds lifts the device-limit refusal', async () => {
+    const ctx = makeCtx();
+    ctx.server.answer = ABSENT;
+    ctx.generateKeyPackageImpl = vi
+      .fn()
+      .mockRejectedValueOnce(new DeviceLimitReachedError(15))
+      .mockImplementation(async () => {
+        ctx.server.answer = PUBLISHED;
+        return KP;
+      });
+
+    await externalJoin(ctx, 'g');
+    // The user deleted a device: a later round (the boot one) registers.
+    await ctx.generateKeyPackage('k');
+    ctx.server.answer = ABSENT;
+    expect(await externalJoin(ctx, 'g2')).toEqual({ joined: true });
+    expect(ctx.generateKeyPackageImpl).toHaveBeenCalledTimes(3);
   });
 
   it('a round that succeeded but left the fact absent is unverified, never a second round', async () => {

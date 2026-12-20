@@ -63,6 +63,7 @@ import {
   isTerminalWelcomeRefusal,
   whyWelcomeUndeliverable,
   type RefusedAdmit,
+  DeviceLimitReachedError,
   type WelcomeAddressability,
   ADD_LOCK_WAIT_BOUND_MS,
   boundAddLockWait,
@@ -1008,6 +1009,14 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** The most recent failed round and the settle count it ended at, for the joins it concerns. */
   private lastKeyPackageRoundFailure: { settled: number; error: unknown } | null = null;
+
+  /**
+   * The device-limit refusal of the latest round, until a round succeeds. `DeviceLimitReachedError`
+   * is TERMINAL (the server refuses a 16th device identically every time), so the join gate reads
+   * this instead of starting a round it knows will be refused: each such round minted, persisted
+   * and forgot fifty bundles (two checkpoints of the whole state per `[READD]`, bench iPhone 12).
+   */
+  private deviceLimitRefusal: DeviceLimitReachedError | null = null;
 
   /**
    * Joins parked until a key package round settles (see {@link awaitOwnKeyPackagePublished}). An
@@ -5664,6 +5673,15 @@ export abstract class BaseMlsService implements IMlsService {
     this.keyPackageRoundsSettled++;
     if (error !== undefined) {
       this.lastKeyPackageRoundFailure = { settled: this.keyPackageRoundsSettled, error };
+      if (error instanceof DeviceLimitReachedError) {
+        console.warn(
+          '[MLS] key package round refused for the account device limit: later joins mint nothing until a registration succeeds'
+        );
+        this.deviceLimitRefusal = error;
+      }
+    } else if (this.deviceLimitRefusal !== null) {
+      console.log('[MLS] a key package round succeeded: the device-limit refusal is lifted');
+      this.deviceLimitRefusal = null;
     }
     this.wakeKeyPackageRoundWaiters(false);
   }
@@ -5777,6 +5795,15 @@ export abstract class BaseMlsService implements IMlsService {
             : `our own round succeeded and the server still does not hold the package (${publication})`
         );
         return 'unverified';
+      }
+      if (this.deviceLimitRefusal) {
+        // A TERMINAL FACT CARRIED TO WHERE THE DECISION IS MADE: the server refused this device for
+        // the account's limit and nothing but a registration lifts it, so a new round would only
+        // mint, persist, be refused and forget again.
+        console.warn(
+          `[MLS] externalJoin ${short}... not attempted - this device was refused for the account device limit (${this.deviceLimitRefusal.max ?? 'unknown'}); no round is started until a registration succeeds`
+        );
+        return 'round_failed';
       }
       console.warn(
         `[MLS] externalJoin ${short}... finds NO KeyPackage published for this device (${publication}) and no round running - starting the round, the only thing that can make it true`
