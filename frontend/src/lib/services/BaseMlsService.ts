@@ -5799,9 +5799,11 @@ export abstract class BaseMlsService implements IMlsService {
       if (this.deviceLimitRefusal) {
         // A TERMINAL FACT CARRIED TO WHERE THE DECISION IS MADE: the server refused this device for
         // the account's limit and nothing but a registration lifts it, so a new round would only
-        // mint, persist, be refused and forget again.
-        console.warn(
-          `[MLS] externalJoin ${short}... not attempted - this device was refused for the account device limit (${this.deviceLimitRefusal.max ?? 'unknown'}); no round is started until a registration succeeds`
+        // mint, persist, be refused and forget again. Said once per distinct refusal (the recovery
+        // cadence asks for every group every minute), debug after that.
+        this.reportOwnKeyPackageUnverified(
+          short,
+          `this device was refused for the account device limit (${this.deviceLimitRefusal.max ?? 'unknown'}); no round is started until a registration succeeds`
         );
         return 'round_failed';
       }
@@ -6777,7 +6779,29 @@ export abstract class BaseMlsService implements IMlsService {
     keyPackagesDeleted: number;
     oneTimeKeyPackagesDeleted: number;
   }> {
-    return this.delivery.deleteDevice(userId, deviceId, reason);
+    const result = await this.delivery.deleteDevice(userId, deviceId, reason);
+    this.liftDeviceLimitRefusalAfterDelete(deviceId);
+    return result;
+  }
+
+  /**
+   * A device deleted from THIS instance may be what the account's limit was waiting for: lift the
+   * refusal by starting ONE fresh round, whose success clears `deviceLimitRefusal` (and whose
+   * refusal sets it again). A deletion made from another device sends this one no frame
+   * (`device_revoked` goes to the deleted device only), so it lifts the refusal at the next
+   * connection's boot round. Best-effort, logged.
+   */
+  private liftDeviceLimitRefusalAfterDelete(deletedDeviceId: string): void {
+    if (this.deviceLimitRefusal === null || deletedDeviceId === this.deviceId) return;
+    console.log(
+      `[MLS] a device was deleted from this account while this one was refused for the device limit - starting one fresh key package round to lift it`
+    );
+    void this.generateKeyPackage(this.currentDeviceKeyB64, { fresh: true }).catch((e) =>
+      console.warn(
+        '[MLS] the key package round after a device deletion failed:',
+        sanitizeForLog(String(e))
+      )
+    );
   }
 
   // ── Shared MLS decrypt session (overridden on Web for the worker path) ─────

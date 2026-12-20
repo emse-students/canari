@@ -241,6 +241,59 @@ describe('a join waits on the PUBLISHED FACT, not on a round', () => {
     expect(ctx.joinByExternalCommit).not.toHaveBeenCalled();
   });
 
+  it('a successful deleteDevice lifts the refusal, and the next join publishes', async () => {
+    const ctx = makeCtx();
+    ctx.deviceId = 'this-device';
+    ctx.delivery.deleteDevice = vi.fn().mockResolvedValue({ status: 'device_deleted' });
+    ctx.server.answer = ABSENT;
+    ctx.generateKeyPackageImpl = vi
+      .fn()
+      .mockRejectedValueOnce(new DeviceLimitReachedError(15))
+      .mockImplementation(async () => {
+        ctx.server.answer = PUBLISHED;
+        return KP;
+      });
+
+    await externalJoin(ctx, 'g');
+    expect(ctx.deviceLimitRefusal).not.toBeNull();
+
+    // The user removes another device of the account in this tab: ONE fresh round lifts it.
+    await ctx.deleteDevice('u', 'other-device');
+    await settle();
+    expect(ctx.deviceLimitRefusal).toBeNull();
+    expect(ctx.generateKeyPackageImpl).toHaveBeenCalledTimes(2);
+
+    expect(await externalJoin(ctx, 'g2')).toEqual({ joined: true });
+  });
+
+  it('a failed deleteDevice lifts nothing and starts no round', async () => {
+    const ctx = makeCtx();
+    ctx.deviceId = 'this-device';
+    ctx.delivery.deleteDevice = vi.fn().mockRejectedValue(new Error('500'));
+    ctx.server.answer = ABSENT;
+    ctx.generateKeyPackageImpl = vi.fn().mockRejectedValue(new DeviceLimitReachedError(15));
+    await externalJoin(ctx, 'g');
+
+    await expect(ctx.deleteDevice('u', 'other-device')).rejects.toThrow('500');
+    expect(ctx.deviceLimitRefusal).not.toBeNull();
+    expect(ctx.generateKeyPackageImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('the refusal is warned once per refusal, not once per group', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = makeCtx();
+    ctx.server.answer = ABSENT;
+    ctx.generateKeyPackageImpl = vi.fn().mockRejectedValue(new DeviceLimitReachedError(15));
+    await externalJoin(ctx, 'g');
+    const limitWarns = () =>
+      warn.mock.calls.filter((c) => c.join(' ').includes('account device limit')).length;
+    await externalJoin(ctx, 'g2');
+    const afterSecond = limitWarns();
+    await externalJoin(ctx, 'g3');
+    await externalJoin(ctx, 'g4');
+    expect(limitWarns()).toBe(afterSecond);
+  });
+
   it('a registration that succeeds lifts the device-limit refusal', async () => {
     const ctx = makeCtx();
     ctx.server.answer = ABSENT;
