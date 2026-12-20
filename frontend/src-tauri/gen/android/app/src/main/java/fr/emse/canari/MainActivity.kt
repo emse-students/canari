@@ -432,6 +432,7 @@ class MainActivity : TauriActivity() {
         webView.addJavascriptInterface(AudioBridge(), "canariAudio")
         webView.addJavascriptInterface(DeviceLockBridge(), "canariDeviceLock")
         webView.addJavascriptInterface(WakeSessionBridge(), "canariWakes")
+        webView.addJavascriptInterface(ProcessExitBridge(), "canariProcessExit")
         webView.addJavascriptInterface(OrientationBridge(), "canariOrientation")
         webView.addJavascriptInterface(PrivacyScreenBridge(), "canariPrivacyScreen")
         webView.addJavascriptInterface(CameraBridge(), "canariCamera")
@@ -867,6 +868,16 @@ class MainActivity : TauriActivity() {
      * [HeldFrames.sessionProven] holds (the same session, in front, the phone unlocked). Every answer
      * is logged; a false one leaves the wake held for its replay.
      */
+    /**
+     * `window.canariProcessExit.take()`: the verdict on how the PREVIOUS process died, once per
+     * process (`CanariApplication.takePreviousProcessExitVerdict`), so the page's "ended while on
+     * screen" line accuses only a death in front. Empty when there is none.
+     */
+    private inner class ProcessExitBridge {
+        @JavascriptInterface
+        fun take(): String = (application as? CanariApplication)?.takePreviousProcessExitVerdict() ?: ""
+    }
+
     private inner class WakeSessionBridge {
         /**
          * The hold sequence at the FIRST `begin()` of a session ([HeldFrameWorker.holdSeq]): only wakes

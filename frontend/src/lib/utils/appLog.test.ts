@@ -860,6 +860,45 @@ describe('an unclean end is reported at the next boot', () => {
     );
   });
 
+  it('a session whose process the system ended in the BACKGROUND is not accused, and says why', async () => {
+    tauri();
+    appLog.installAppLogFlushTriggers();
+    appLog.captureConsoleLine('log', ['[Call] before the reclaim']);
+    await appLog.flushAppLog();
+    await nextProcess();
+
+    (window as unknown as { canariProcessExit: { take(): string } }).canariProcessExit = {
+      take: () => '{"inFront":false,"reason":"low-memory","importance":"cached"}',
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    await vi.waitFor(() =>
+      expect(info).toHaveBeenCalledWith(
+        expect.stringContaining('ended in the background (reason=low-memory importance=cached)')
+      )
+    );
+    expect(warn).not.toHaveBeenCalled();
+    delete (window as unknown as { canariProcessExit?: unknown }).canariProcessExit;
+  });
+
+  it('a death in FRONT, or no verdict at all, still accuses', async () => {
+    tauri();
+    appLog.installAppLogFlushTriggers();
+    await appLog.flushAppLog();
+    await nextProcess();
+
+    (window as unknown as { canariProcessExit: { take(): string } }).canariProcessExit = {
+      take: () => '{"inFront":true,"reason":"native-crash","importance":"foreground"}',
+    };
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    appLog.installAppLogFlushTriggers();
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('ended while on screen'))
+    );
+    delete (window as unknown as { canariProcessExit?: unknown }).canariProcessExit;
+  });
+
   it('a session that left the screen first is NOT reported - a background jetsam is normal', async () => {
     tauri();
     appLog.installAppLogFlushTriggers();

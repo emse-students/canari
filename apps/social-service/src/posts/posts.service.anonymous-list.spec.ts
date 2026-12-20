@@ -69,7 +69,11 @@ describe('PostsService feed queries mask an anonymous personal post', () => {
   }
 
   function makeService(query: jest.Mock, moderators: string[] = []) {
-    const postRepo = { manager: { query } };
+    // Every form is reachable here: this file is about the anonymous mask, not the form's own audience.
+    const formRepo = {
+      find: jest.fn((opts: { where: { id: string }[] }) => Promise.resolve(opts.where)),
+    };
+    const postRepo = { manager: { query, getRepository: () => formRepo } };
     const associations = {
       mayActOnAny: jest.fn(() => Promise.resolve(new Set<string>())),
       isContentModerator: jest.fn((userId: string) => Promise.resolve(moderators.includes(userId))),

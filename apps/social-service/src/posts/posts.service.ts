@@ -187,8 +187,13 @@ import { sameSideOfReviewCohort } from '../review-cohort';
 import { PINNED_FOR_VIEWER_IDS_SQL, pinnedForViewerSql, type PinSpace } from './space-pins';
 import { SpacePinsService } from './space-pins.service';
 import { SCHEDULED_EDIT_CANDIDATES_SQL, SCHEDULED_EDIT_LIMIT } from './scheduled-edit';
-import { assertFormNotDraft } from '../forms/form-status';
-import { assertAuthorManagesForm, assertFormOfAssociation } from '../forms/form-ownership';
+import { assertFormNotDraft, respondentFormWhere } from '../forms/form-status';
+import {
+  assertAuthorManagesForm,
+  assertFormOfAssociation,
+  managesForm,
+} from '../forms/form-ownership';
+import { Form } from '../forms/entities/form.entity';
 import {
   assertNoFormOnAnonymousPost,
   assertNoInlineFormsList,
@@ -1154,6 +1159,65 @@ export class PostsService {
     delete out.authorLastName;
   }
 
+  /**
+   * WITHHOLDS FROM A SERVED POST THE FORMS ITS READER MAY NOT READ (2026-12-19). `posts.forms` is a
+   * snapshot `[{id, title}]` written at attach time, so a form since turned back to a draft, deleted,
+   * or left in an archived association was still named to everyone, and every card then asked
+   * `GET /api/forms/summaries` about it and was told nothing (production iOS log: 55 `not readable by
+   * this reader`). The rule is `FormsService.readVerdict`'s, restated from its two parts: a form a
+   * respondent can reach (`respondentFormWhere`), or one the reader manages (`managesForm`). Batched
+   * per page and per DISTINCT form: two reads, plus one `mayAct` per unreachable form's association.
+   * Mutates `rows` in place, beside `commentIdentity.serveRows`.
+   */
+  private async serveReadableForms(
+    rows: { forms?: { id: string }[] | null; attachedFormId?: string | null }[],
+    viewer: { userId?: string; isGlobalAdmin: boolean }
+  ): Promise<void> {
+    const ids = [
+      ...new Set(
+        rows
+          .flatMap((r) => [...(r.forms ?? []).map((f) => f.id), r.attachedFormId ?? null])
+          .filter((id): id is string => !!id)
+      ),
+    ];
+    if (ids.length === 0) return;
+    const formRepo = this.postRepo.manager.getRepository(Form);
+    const reachable = new Set(
+      (
+        await formRepo.find({
+          select: { id: true },
+          where: ids.map((id) => respondentFormWhere(id)),
+        })
+      ).map((f) => f.id)
+    );
+    const unreachable = ids.filter((id) => !reachable.has(id));
+    if (unreachable.length === 0) return;
+    const hidden = new Set(unreachable);
+    if (viewer.userId) {
+      const stored = await formRepo.find({
+        select: { id: true, associationId: true, ownerId: true },
+        where: { id: In(unreachable) },
+      });
+      for (const form of stored) {
+        const manages = await managesForm(
+          form,
+          { userId: viewer.userId, isGlobalAdmin: viewer.isGlobalAdmin },
+          (userId, associationId, flag, opts) =>
+            this.associationsService.mayAct(userId, associationId, flag, opts)
+        );
+        if (manages) hidden.delete(form.id);
+      }
+    }
+    if (hidden.size === 0) return;
+    this.logger.debug(
+      `[POSTS] ${hidden.size} attached form(s) withheld from a page: the reader may not read them`
+    );
+    for (const r of rows) {
+      if (r.forms) r.forms = r.forms.filter((f) => !hidden.has(f.id));
+      if (r.attachedFormId && hidden.has(r.attachedFormId)) r.attachedFormId = null;
+    }
+  }
+
   /** Strip publisher identity and attach association display for API responses. */
   private shapeListRow(p: any, viewer: PostViewerContext): any {
     const capabilities = this.viewerCapabilities(p, viewer);
@@ -1898,6 +1962,10 @@ export class PostsService {
       isGlobalAdmin: viewerCtx.isGlobalAdmin,
       moderatedPostIds: viewerCtx.moderatedIds,
     });
+    await this.serveReadableForms(rawPosts, {
+      userId: viewer?.viewerUserId,
+      isGlobalAdmin: viewerCtx.isGlobalAdmin,
+    });
 
     const result = rawPosts.map((p: any) => {
       let row = p;
@@ -2492,6 +2560,10 @@ export class PostsService {
       viewerId: viewerUserId,
       isGlobalAdmin: viewerCtx.isGlobalAdmin,
       moderatedPostIds: viewerCtx.moderatedIds,
+    });
+    await this.serveReadableForms(rawPosts, {
+      userId: viewerUserId,
+      isGlobalAdmin: viewerCtx.isGlobalAdmin,
     });
 
     const result = rawPosts.map((p: any) => {
@@ -3279,6 +3351,10 @@ export class PostsService {
       isGlobalAdmin: viewerCtx.isGlobalAdmin,
       moderatedPostIds: viewerCtx.moderatedIds,
     });
+    await this.serveReadableForms([post], {
+      userId: viewerId,
+      isGlobalAdmin: viewerCtx.isGlobalAdmin,
+    });
     return this.stripBigIntForJson(this.shapeListRow(post, viewerCtx));
   }
 
@@ -3485,6 +3561,10 @@ export class PostsService {
         shaped.authorLastName = rows[0].lastName;
       }
     }
+    await this.serveReadableForms([shaped], {
+      userId: reader.viewerId,
+      isGlobalAdmin: reader.isGlobalAdmin === true,
+    });
     // A live replay's cover and the server's clock, as on a list row.
     if (shaped.kind === 'replay') return (await this.withReplayRowFacts([shaped]))[0];
     return shaped;

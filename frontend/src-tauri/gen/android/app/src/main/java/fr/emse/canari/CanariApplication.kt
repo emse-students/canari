@@ -197,6 +197,29 @@ class CanariApplication : Application() {
      * is durable state, compared for equality and written only after each line reached the in-app log;
      * every record read that is not in it is reported, oldest first. Nothing on an older Android, and never fatal.
      */
+    /** Set once the page took the previous process's verdict: a reload of the page in this live process has none to take. */
+    private val previousExitTaken = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * The verdict on the death of the PREVIOUS process, for the page's boot ([ProcessExitLine.verdictJson]),
+     * or `null`: before Android 11, no record, or already taken by this process's first page. ONE-SHOT BY
+     * STATE: the newest record is the previous process's only for the process's first page; a page
+     * reloaded in a live process would read an older death as its own.
+     */
+    internal fun takePreviousProcessExitVerdict(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        if (!previousExitTaken.compareAndSet(false, true)) return null
+        return try {
+            val manager = getSystemService(ActivityManager::class.java) ?: return null
+            manager.getHistoricalProcessExitReasons(packageName, 0, EXIT_HISTORY_READ)
+                .firstOrNull { it.processName == packageName }
+                ?.let { ProcessExitLine.verdictJson(ProcessExitLine.Exit(it.reason, it.importance, it.status, it.timestamp, it.pid)) }
+        } catch (e: Exception) {
+            FcmLog.e(TAG, "takePreviousProcessExitVerdict: exception: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
     internal fun reportPreviousProcessExit() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             Log.d(TAG, "reportPreviousProcessExit: before Android 11, no exit record to read")
