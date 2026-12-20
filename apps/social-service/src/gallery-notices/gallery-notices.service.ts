@@ -190,13 +190,17 @@ export class GalleryNoticesService implements OnApplicationBootstrap {
       return;
     }
     const run = (async () => {
-      do {
-        this.again = false;
-        await this.drain();
-      } while (this.again);
-    })().finally(() => {
-      this.running = null;
-    });
+      try {
+        do {
+          this.again = false;
+          await this.drain();
+        } while (this.again);
+      } finally {
+        // SYNCHRONOUSLY after the last check of `again`: no kick can land between the loop's exit
+        // and this line, so a kick either sets `again` before the check or finds no drain running.
+        this.running = null;
+      }
+    })();
     this.running = run;
     this.track(run);
   }

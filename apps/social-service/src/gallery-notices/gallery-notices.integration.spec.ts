@@ -19,8 +19,11 @@ import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { parseGalleryNoticeBody } from './gallery-notice-body';
+import { NOTIFICATIONS_TARGET } from '../push/push-target';
+import { WAKE_ONLY_DATA_KEY } from '../push/push.service';
 import {
   GALLERY_PUSH_GIVE_UP_MIN_ATTEMPTS,
+  GALLERY_PUSH_RETRY_SECONDS,
   GalleryNoticesService,
 } from './gallery-notices.service';
 
@@ -67,7 +70,10 @@ maybe('the MiGallery notice receipt and outbox against PostgreSQL (migration 240
       url: URL,
       entities: [],
       synchronize: false,
-      extra: { options: `-c search_path=${schema},public`, application_name: schema },
+      extra: {
+        options: `-c search_path=${schema},public -c lock_timeout=2000`,
+        application_name: schema,
+      },
     });
     await ds.initialize();
     await q(`CREATE TABLE users (id varchar(255) PRIMARY KEY)`);
@@ -171,6 +177,28 @@ maybe('the MiGallery notice receipt and outbox against PostgreSQL (migration 240
       expect(await service.claimPage(10, [])).toHaveLength(3);
     });
 
+    it('skips a row another transaction holds locked instead of waiting for it', async () => {
+      await insertRows(3);
+      const other = new Client({ connectionString: URL });
+      await other.connect();
+      try {
+        await other.query(`SET search_path = ${schema},public`);
+        await other.query('BEGIN');
+        await other.query(
+          `SELECT 1 FROM external_notice_outbox WHERE "userId" = 'user-001' FOR UPDATE`
+        );
+        // The spec's pool has a short lock_timeout: a claim that WAITS fails fast, never hangs.
+        const rows = await service.claimPage(10, []);
+        expect(rows.map((r) => r.userId).sort((a, b) => a.localeCompare(b))).toEqual([
+          'user-002',
+          'user-003',
+        ]);
+      } finally {
+        await other.query('ROLLBACK');
+        await other.end();
+      }
+    });
+
     it('a claimed row is not claimable again until its lease expires', async () => {
       await insertRows(2);
       expect(await service.claimPage(10, [])).toHaveLength(2);
@@ -194,15 +222,23 @@ maybe('the MiGallery notice receipt and outbox against PostgreSQL (migration 240
 
     it('a kick during a running drain does not start a second one, it asks for one more pass', async () => {
       let release: (v: unknown) => void = () => undefined;
-      push.mockImplementation(() => new Promise((r) => (release = r)));
+      let pushStarted: () => void = () => undefined;
+      const started = new Promise<void>((r) => (pushStarted = r));
+      push.mockImplementation(() => {
+        pushStarted();
+        return new Promise((r) => (release = r));
+      });
       const claim = jest.spyOn(service, 'claimPage');
       await service.accept(batchOf(KEY_A, ['u-a']));
-      await new Promise((r) => setTimeout(r, 50));
+      await started; // the first drain is parked inside its first push
       service.kick();
       service.kick();
-      await service.accept(batchOf(KEY_B, ['u-b']));
-      await new Promise((r) => setTimeout(r, 50));
-      // One drain, parked inside its first push: one claim, one push in flight.
+      await q(
+        `INSERT INTO external_notice_outbox (source, "idempotencyKey", "userId") VALUES ('migallery', $1, 'u-b')`,
+        [KEY_B]
+      );
+      service.kick();
+      // One drain, one claim, one push in flight, whatever the number of kicks.
       expect(claim).toHaveBeenCalledTimes(1);
       expect(push).toHaveBeenCalledTimes(1);
       push.mockResolvedValue({ sent: 1, failed: 0 });
@@ -213,6 +249,57 @@ maybe('the MiGallery notice receipt and outbox against PostgreSQL (migration 240
         'u-a',
         'u-b',
       ]);
+    });
+
+    it('a row that arrives after a pass found nothing is picked up by the run-again flag, not the poll', async () => {
+      const original = service.claimPage.bind(service);
+      let calls = 0;
+      jest.spyOn(service, 'claimPage').mockImplementation(async (limit, tried) => {
+        calls++;
+        if (calls === 1) {
+          // The pass finds nothing; before it returns, a batch lands and kicks.
+          const empty = await original(limit, tried);
+          await q(
+            `INSERT INTO external_notice_outbox (source, "idempotencyKey", "userId") VALUES ('migallery', $1, 'u-a')`,
+            [KEY_A]
+          );
+          service.kick();
+          return empty;
+        }
+        return original(limit, tried);
+      });
+      service.kick();
+      await service.settle();
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(await outbox()).toEqual([]);
+    });
+
+    it('delays a failed row by at most the retry delay, and by about that much', async () => {
+      push.mockResolvedValue(null);
+      await service.accept(batchOf(KEY_A, ['u-a']));
+      await service.settle();
+      const [{ secs }] = await q(
+        `SELECT extract(epoch FROM ("claimedUntil" - now()))::float AS secs FROM external_notice_outbox`
+      );
+      expect(secs).toBeLessThanOrEqual(GALLERY_PUSH_RETRY_SECONDS);
+      expect(secs).toBeGreaterThan(GALLERY_PUSH_RETRY_SECONDS - 30);
+    });
+
+    it('counts a rejected push as a failure to retry, not as sent', async () => {
+      push.mockRejectedValue(new Error('boom'));
+      await service.accept(batchOf(KEY_A, ['u-a']));
+      await service.settle();
+      expect(await outbox()).toEqual([expect.objectContaining({ userId: 'u-a', attempts: 1 })]);
+    });
+
+    it('sends the neutral, wake-only push that opens the notification list', async () => {
+      await service.accept(batchOf(KEY_A, ['u-a']));
+      await service.settle();
+      const [user, content, data] = push.mock.calls[0];
+      expect(user).toBe('u-a');
+      expect(content.key).toBe('social_gallery_new_photos');
+      expect(data).toEqual({ target: NOTIFICATIONS_TARGET, [WAKE_ONLY_DATA_KEY]: 'true' });
+      expect(JSON.stringify([content, data])).not.toMatch(/toConfirm|newPhotos|photo[A-Z]/);
     });
 
     it('a row survives a ten-minute outage and is delivered once chat-delivery is back', async () => {
@@ -295,13 +382,29 @@ maybe('the MiGallery notice receipt and outbox against PostgreSQL (migration 240
     });
   });
 
-  it('purges receipts and outbox rows past the retention', async () => {
+  it('purges receipts and outbox rows past the retention, keeping the recent ones', async () => {
     await q(
       `INSERT INTO external_notice_receipts (source, "idempotencyKey", "recipientCount", "createdAt")
-             VALUES ('migallery', $1, 1, now() - interval '91 days'), ('migallery', $2, 1, now())`,
+       VALUES ('migallery', $1, 1, now() - interval '91 days'), ('migallery', $2, 1, now())`,
+      [KEY_A, KEY_B]
+    );
+    await q(
+      `INSERT INTO external_notice_outbox (source, "idempotencyKey", "userId", "createdAt")
+       VALUES ('migallery', $1, 'old', now() - interval '91 days'), ('migallery', $2, 'new', now())`,
       [KEY_A, KEY_B]
     );
     expect(await service.purgeReceipts()).toBe(1);
     expect(await receipts()).toBe(1);
+    expect((await outbox()).map((r) => r.userId)).toEqual(['new']);
+  });
+
+  it('logs a purge that fails, and answers 0', async () => {
+    await q('ALTER TABLE external_notice_receipts RENAME TO external_notice_receipts_gone');
+    try {
+      expect(await service.purgeReceipts()).toBe(0);
+    } finally {
+      await q('ALTER TABLE external_notice_receipts_gone RENAME TO external_notice_receipts');
+    }
+    takeLogged('error', '[GALLERY_NOTICE] receipt purge failed: QueryFailedError');
   });
 });
