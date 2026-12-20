@@ -138,6 +138,13 @@ export class VssDossierTombstoneRow {
   @Column({ type: 'uuid' })
   dispositifId: string;
 
+  @ManyToOne(() => VssDispositifRow, { onDelete: 'CASCADE' })
+  @JoinColumn({
+    name: 'dispositifId',
+    foreignKeyConstraintName: 'vss_dossier_tombstones_dispositifId_fkey',
+  })
+  dispositif?: VssDispositifRow;
+
   @Column({ type: 'date' })
   week: string;
 }
@@ -148,6 +155,14 @@ export class VssDossierTombstoneDeviceRow {
   @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_tombstone_devices_pkey' })
   dossierId: Buffer;
 
+  @ManyToOne(() => VssDossierTombstoneRow, { onDelete: 'CASCADE' })
+  @JoinColumn({
+    name: 'dossierId',
+    foreignKeyConstraintName: 'vss_dossier_tombstone_devices_dossierId_fkey',
+  })
+  tombstone?: VssDossierTombstoneRow;
+
+  @Index('vss_dossier_tombstone_devices_device')
   @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_tombstone_devices_pkey' })
   device: Buffer;
 }
