@@ -3774,7 +3774,7 @@ root bought them nothing - the four Bun services run as the image's `bun` user, 
 (`make test-ci-scripts`) fails a final stage left as root, a compose `user: root`, and an `apt-get
 install` with recommends. Two images stay root BY NAME in its allowlist, each with its reason, and
 the entry fails once its image gains a `USER`: the nginx frontend (port 80) and media-service
-(root-owned volumes) - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---two-service-images-still-run-as-root-the-nginx-frontend-and-media-service-trivy-ds-0002-2026-10-23-narrowed-2026-11-11).
+(root-owned volumes) - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---one-miconnect-hardening-still-to-do-and-nginx-still-root-the-media-service-and-the-trixie-base-shipped-2026-12-20).
 
 ### The images production RUNS are scanned weekly, and each finding is one issue (2026-12-07)
 
