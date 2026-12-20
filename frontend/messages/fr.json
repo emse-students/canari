@@ -7637,6 +7637,8 @@
   "settings_notif_suggestions_push_label": "Notifications push de suggestions",
   "settings_notif_suggestions_push_desc": "Une publication qui fait réagir ton espace, sur ton téléphone, une fois par jour au plus. Désactivé par défaut.",
   "settings_notif_booking_managers_label": "Nouvelles réservations sur mes espaces",
+  "settings_notif_gallery_label": "Nouvelles photos de toi sur MiGallery",
+  "settings_notif_gallery_desc": "Une notification quand MiGallery a de nouvelles photos où tu apparais. Elle ne dit rien des photos : ouvre Canari pour les retrouver. Reçue uniquement sur un téléphone en notifications sans contenu (pas sur le web ni l'ordinateur). Désactivé par défaut.",
   "settings_notif_booking_managers_desc": "Pour celles et ceux qui gèrent un espace de réservation : une notification, avec le nom de la personne, le lieu et l'horaire, quand quelqu'un réserve un de tes espaces. Désactivé par défaut.",
   "profile_public_default_name": "Membre Canari",
   "profile_birthday_takes_effect": "Seuls le jour et le mois comptent. Une date enregistrée ne peut plus changer pendant 30 jours.",

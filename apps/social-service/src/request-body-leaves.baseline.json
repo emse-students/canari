@@ -61,6 +61,7 @@
     "ChannelsController.updateWorkspaceMemberRole",
     "ChannelsController.votePoll",
     "FollowRequestsController.statuses",
+    "GalleryNoticesController.receive",
     "InternalAlumniDuplicatesController.found",
     "InternalChannelReadController.read",
     "InternalChannelReadController.reader",

@@ -418,7 +418,9 @@ class NotificationService: UNNotificationServiceExtension {
       "social_live_reinstated", "social_admin_profile_correction", "social_admin_report",
       "social_admin_alumni_duplicate", "social_community_nickname_report",
       // The neutral "new activity" (owner, 2026-12-19): fixed sentences, nothing variable.
-      "social_quiet_activity":
+      "social_quiet_activity",
+      // MiGallery has new photos of the reader (N1, opt-in): fixed sentences, nothing variable.
+      "social_gallery_new_photos":
       let stem = String(key.dropFirst("social_".count))
       composed = (
         Self.localized("notif.social.\(stem).title", locale: locale),
