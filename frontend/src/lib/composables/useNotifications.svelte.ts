@@ -32,6 +32,8 @@ import {
 import { reactionCollapseKey, reactionNotificationKey } from '$lib/utils/chat/reactionNotification';
 import { stableNotifId } from '$lib/utils/stableNotifId';
 import { isTauriRuntime } from '$lib/utils/openExternal';
+import { invoke } from '@tauri-apps/api/core';
+import { bannerFaceAttachments } from '$lib/mail/mailBannerFace';
 import { appendLog } from '$lib/utils/sessionLog';
 import { Log } from '$lib/utils/Log';
 import { CANARI_NOTIFICATION_ICON_SRC } from '$lib/utils/systemActor';
@@ -1060,12 +1062,18 @@ export function useNotifications() {
     body: string;
     /** The web banner's icon: the sender's Canari face (mail D13). Ignored by the Tauri plugin. */
     icon?: string;
+    /**
+     * The Canari member who sent it, when this page already holds that answer (D13): on iOS their
+     * mirrored face rides as the banner's attachment. Never looked up here; ignored elsewhere (the
+     * plugin's `attachments` is iOS only).
+     */
+    faceMember?: string;
     open: () => void;
   }): Promise<boolean> {
     if (isTauriRuntime()) {
       if (!(await isPermissionGranted())) return false;
       routeNotificationTapTo(notice.notifId, notice.open);
-      await sendNotification({
+      const banner = {
         id: notice.notifId,
         title: notice.title,
         body: notice.body,
@@ -1074,7 +1082,26 @@ export function useNotifications() {
         icon: NOTIFICATION_ICON,
         // iOS banner sounds are bundle file names (the plugin maps this to UNNotificationSound(named:)).
         ...(isIosTauriRuntime() ? { sound: 'canari_gazouillis_mail.wav' } : {}),
-      });
+      };
+      const attachments = await bannerFaceAttachments(notice.faceMember);
+      if (!attachments) {
+        await sendNotification(banner);
+        return true;
+      }
+      try {
+        // The plugin's JS `sendNotification` RETURNS void whether or not the native side refuses
+        // (the refusal is a rejection of the underlying invoke it never awaits), so a plain retry
+        // behind it is dead code. The same command, awaited here, is what can be refused: a face
+        // the system cannot read as an image throws in `makeAttachments` and takes the whole request.
+        await invoke('plugin:notification|notify', { options: { ...banner, attachments } });
+      } catch (err) {
+        // A defect of the copy, not an expected path: said at warn, and the mail posts plain.
+        Log.w(
+          'NOTIF',
+          `ERROR: a mail banner with a face was refused (${String(err)}) - posted without it`
+        );
+        await sendNotification(banner);
+      }
       return true;
     }
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;

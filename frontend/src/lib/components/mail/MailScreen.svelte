@@ -190,13 +190,6 @@
     }
   }
 
-  // The phone has no header on /mail, so the status strip takes the mail surface (see app.css).
-  $effect(() => {
-    if (wide) return;
-    document.documentElement.setAttribute('data-mail-phone', '');
-    return () => document.documentElement.removeAttribute('data-mail-phone');
-  });
-
   // The open Mail tab: the live list follows the watch while this is mounted.
   onMount(() => {
     // A mailbox visit re-asks the senders that showed no Canari face: a member may have joined since.

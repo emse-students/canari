@@ -3,6 +3,7 @@
  * is decided by the signed chain and each dossier's own log, which this phone judges again
  * (`native.ts`). The chain itself is read on the public route, as every depositor reads it.
  */
+import type { LifeWeeks } from '../lifecycle';
 import { apiFetch, type ApiFetchOptions } from '$lib/utils/apiFetch';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { socialUrl } from '$lib/utils/apiUrl';
@@ -25,6 +26,8 @@ export interface DossierRow {
   length: number;
   /** The ISO week of its last entry: no finer time is kept. */
   week: string;
+  /** Where the server's columns say it stands: it only draws a badge, the phone judges the log. */
+  state?: 'received' | 'taken' | 'closed' | 'withdrawn';
 }
 
 /** What an administrator gives to create a scheme. */
@@ -76,6 +79,45 @@ export function listDossiers(id: string): Promise<DossierRow[]> {
   return json(`dispositifs/${encodeURIComponent(id)}/dossiers`);
 }
 
+/** The most ids the server lists or accepts at once: a device pages through the rest. */
+export const DESTROYED_PAGE = 256;
+
+/** A dossier to forget, with the generation of the notice it was listed under (what a confirmation names). */
+export interface Forgotten {
+  id: string;
+  generation: string;
+}
+
+/**
+ * The dossiers of a scheme this device must forget (destroyed, or removed from its readers), one page: the
+ * ids the server NAMES, each with the generation it was listed under.
+ */
+export async function listDestroyed(id: string, device: string, after = ''): Promise<Forgotten[]> {
+  Log.d('VSS', 'listing the dossiers to forget');
+  const cursor = after ? `&after=${encodeURIComponent(after)}` : '';
+  const { destroyed } = await json<{ destroyed: Forgotten[] }>(
+    `dispositifs/${encodeURIComponent(id)}/destroyed?device=${encodeURIComponent(device)}${cursor}`
+  );
+  return destroyed;
+}
+
+/**
+ * This device confirms what it was listed. The server answers WHICH of them it really settled (a notice
+ * written after the list is untouched): only those may be dropped.
+ */
+export async function ackDestroyed(
+  id: string,
+  device: string,
+  dossiers: Forgotten[]
+): Promise<string[]> {
+  Log.d('VSS', 'confirming forgotten dossiers');
+  const { confirmed } = await json<{ confirmed: string[] }>(
+    `dispositifs/${encodeURIComponent(id)}/destroyed/ack`,
+    post({ device, dossiers })
+  );
+  return confirmed;
+}
+
 /** A whole log, page after page, and the last page's other fields. */
 async function readPages<P extends { entries: string[]; length: number }>(
   path: string
@@ -89,16 +131,38 @@ async function readPages<P extends { entries: string[]; length: number }>(
   }
 }
 
+/**
+ * Whether THIS device still reads a dossier, asked of the server alone (a read answers for any device of
+ * the account). Resolves when it does; throws the refusal otherwise: 404, or 410 'destroyed' when the
+ * device still owes the confirmation of a destroyed one.
+ */
+export async function probeReader(id: string, dossier: string, device: string): Promise<void> {
+  Log.d('VSS', 'probing whether this device still reads a dossier');
+  await json(
+    `dispositifs/${encodeURIComponent(id)}/dossiers/${encodeURIComponent(dossier)}/reader?device=${encodeURIComponent(device)}`
+  );
+}
+
 /** A whole dossier log, page after page. */
-export async function readDossier(
-  dossier: string
-): Promise<{ dispositif: string; entries: string[] }> {
+export async function readDossier(dossier: string): Promise<{
+  dispositif: string;
+  entries: string[];
+  life: LifeWeeks | null;
+  filedRetentionYears: number | null;
+}> {
   const { last, entries } = await readPages<{
     dispositif: string;
     entries: string[];
     length: number;
+    life?: LifeWeeks;
+    filedRetentionYears?: number;
   }>(`dossiers/${encodeURIComponent(dossier)}/entries`);
-  return { dispositif: last.dispositif, entries };
+  return {
+    dispositif: last.dispositif,
+    entries,
+    life: last.life ?? null,
+    filedRetentionYears: last.filedRetentionYears ?? null,
+  };
 }
 
 /**

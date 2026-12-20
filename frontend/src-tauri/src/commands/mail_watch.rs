@@ -195,17 +195,39 @@ pub(crate) fn erase_vault(dir: &Path, user_id: &str) -> Result<(), String> {
 }
 
 /// Erases everything the watcher keeps natively for `user_id`: its cursor, the list of the notices
-/// the page shows, and the sealed password ([`erase_vault`]). Idempotent.
+/// the page shows, the sealed password ([`erase_vault`]) and the sealed map of the senders who are
+/// Canari members ([`super::mail_faces::erase_faces_of`]). Idempotent.
 pub(crate) fn forget(dir: &Path, user_id: &str) -> Result<(), String> {
+    log::debug!("[MailWatch] forget: the account's native mail state");
     let cursor = cursor_path(dir, user_id)?;
     let shown = watch_path(dir, user_id, WatchFile::PageShown)?;
-    erase_vault(dir, user_id)?;
-    remove_all(&[
-        shown.with_extension("json.tmp"),
-        shown,
-        cursor.with_extension("json.tmp"),
-        cursor,
-    ])
+    // Each erasure on its own: one that fails is said and never spares the rest (a cursor left
+    // behind because the map could not go is a defect of its own).
+    let mut first: Option<String> = None;
+    let mut note = |what: &str, r: Result<(), String>| {
+        if let Err(e) = r {
+            log::error!("[MailWatch] forget: {what} was not erased: {e}");
+            first.get_or_insert(e);
+        }
+    };
+    note("the sealed password", erase_vault(dir, user_id));
+    note(
+        "the faces map",
+        super::mail_faces::erase_faces_of(dir, user_id).map(|_| ()),
+    );
+    note(
+        "the cursor and the shown list",
+        remove_all(&[
+            shown.with_extension("json.tmp"),
+            shown,
+            cursor.with_extension("json.tmp"),
+            cursor,
+        ]),
+    );
+    match first {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 fn data_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -268,8 +290,16 @@ pub(crate) fn mail_watch_shown_write(
 /// D8, the switch turned off, the account's local wipe: the native mail watch state goes.
 #[tauri::command]
 pub(crate) fn mail_watch_forget(app: tauri::AppHandle, user_id: String) -> Result<(), String> {
-    forget(&data_dir(&app)?, &user_id)
-        .inspect_err(|e| log::warn!("[MailWatch] not forgotten: {e}"))?;
+    let dir = data_dir(&app)?;
+    // iOS: the faces the page mirrored for the banner leave with the map (they are senders' only).
+    #[cfg(target_os = "ios")]
+    {
+        let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+        if let Err(e) = super::mail_faces::erase_mirrored_faces(&dir, &cache, None) {
+            log::error!("[MailWatch] forget: the mirrored faces were not erased: {e}");
+        }
+    }
+    forget(&dir, &user_id).inspect_err(|e| log::warn!("[MailWatch] not forgotten: {e}"))?;
     log::info!("[MailWatch] native mail watch state erased");
     Ok(())
 }

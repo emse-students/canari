@@ -136,6 +136,29 @@ describe('postMailNotices', () => {
     expect(plugin.sendNotification).not.toHaveBeenCalled();
   });
 
+  it('on Android, the notice names the member ONLY when the page already holds the answer', async () => {
+    runtime.android = true;
+    runtime.tauri = true;
+    const postMessage = vi.fn();
+    (window as unknown as { canariMail: unknown }).canariMail = { postMessage };
+    faces.members.set('prof@emse.fr', 'member-prof');
+    await postMailNotices('u1', [
+      mail(),
+      mail({ id: '11516', conversationId: '-11516', from: { address: 'x@emse.fr', name: 'X' } }),
+    ]);
+    expect(JSON.parse(postMessage.mock.calls[0][0]).memberId).toBe('member-prof');
+    expect(JSON.parse(postMessage.mock.calls[1][0])).not.toHaveProperty('memberId');
+    expect(faces.asked).toEqual([]);
+  });
+
+  it('on iOS and the desktop, the banner carries the member for its attachment, never a lookup', async () => {
+    runtime.tauri = true;
+    faces.members.set('prof@emse.fr', 'member-prof');
+    await postMailNotices('u1', [mail()]);
+    expect(builder.raised[0]).toMatchObject({ faceMember: 'member-prof' });
+    expect(faces.asked).toEqual([]);
+  });
+
   it(`beyond ${MAX_SINGLE_NOTICES} mails, ONE summary says how many and opens the inbox`, async () => {
     const flood = Array.from({ length: MAX_SINGLE_NOTICES + 1 }, (_, i) =>
       mail({ id: String(200 + i), conversationId: `-${200 + i}` })

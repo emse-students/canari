@@ -94,36 +94,10 @@ Owner feedback 2026-12-08 (flat fields, scrollable suggestions, one header) ship
 
 Not built on purpose: collapsing a signature in the reader (no trustworthy marker, charter 2), see the decision page.
 
-### P3 - the new-mail notification shows the sender's Canari face on the phones and the desktop
+### P3 - the new-mail notification's Canari face: built, two phone readings owed
 
+_2026-12-20: built with the owner's design "Liste sur le telephone" (a sealed on-device address-to-member map, NO network call from the background watcher; the server door of #5070 stays shelved). The mechanism, the privacy and the limits are in [mail-client](../mail-client.md#the-new-mail-notice-draws-the-senders-face-on-android-2026-12-20); the register (C33) and the privacy policy say what the device keeps. What remains is what a build cannot show:_
 
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.10.0 when 1.9.0 was cut to a weekly size (owner, 2026-12-05): every P3 of 1.9.0 goes to 1.10.0._
-
-D13 ([mail-client](../mail-client.md#d13---a-senders-canari-face-lead-2026-11-30)) shows a member
-sender's face in the Mail tab and on the WEB banner only. The rest is native:
-
-- **Android** posts every mail notice natively (`MailWatchBridge.kt`), from the page and from the
-  page-less `NativeMailWatcher`. The chat notifications already draw a face from the mirrored
-  `files/avatar_<id>.jpg` (`avatarMirror.ts`, `write_avatar_mirror`). The page can hand the bridge
-  the sender's member id with each `notify` op, and the native watcher could read an address -> member
-  map the page writes beside its cursor - **no network call from the native watcher** (a face is not
-  worth a request with no page alive). Its large icon falls back to none when the file is missing.
-- **iOS and the desktop** post through the notification plugin, whose `icon` is a bundled resource
-  name, not a URL: a face there needs the plugin's `attachments` (a local file), i.e. the mirror on
-  those platforms too.
-
-**Analysis of 2026-12-17 (nothing built).** Android's page-posted notice (`notify` op) could carry the member id, but the page only
-posts while the app is on screen on another tab; the case that matters is the NATIVE watcher in the background, which has no
-page. It needs (a) an address-to-member map the page writes for the native side - a durable-rule native cache, sealed under the
-install's key through `native_cache.rs` and joined to `nativeCacheSeal.test.ts`, never a plain file; (b) the notification
-builder reading `files/avatar_<id>.jpg` for the notice's large icon (the FCM service's circle crop and decode bound are private to
-its companion object, to be extracted first); (c) the iOS and desktop `attachments` of the notification plugin, which the plugin
-documents for iOS only. None can be compiled or seen without a phone, and (a) puts a list of which school addresses belong to
-members on the device at rest, which wants the owner's yes first.
-
-Held back from D13's pull request on purpose: `MailWatchBridge.kt` and its tests were being changed by
-another pull request that day.
+- **Mi 9T (Android), the reading:** with the Mail switch on and the password remembered, draw a Canari member's face in the Mail tab (inbox or a conversation) so the photo is mirrored, leave the app (home, screen off), have that member send a mail to the mailbox: the notification's large icon is their circle-cropped face. PASS also needs: a mail from a sender never drawn in the Mail tab shows NO icon (and no request leaves the phone for it), and after blocking that member in Canari the next notice from them shows no icon. Logcat tag `MailWatchBridge` says `no face: ...` once per reason.
+- **iPhone 12, the reading:** with the app open on another tab, the same member's mail raises a banner whose thumbnail is their face (an attachment, not a circle); a stranger's mail raises the plain banner. A refused attachment must still raise the banner (warn `a mail banner with a face was refused` in the in-app log).
+- **Not built, said:** the desktop. The plugin's desktop path ignores `attachments`, so a desktop banner has no face (the web's does).

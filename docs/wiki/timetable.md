@@ -15,8 +15,8 @@ and shows no association event. Decisions: [calendrier-ics](decisions/2026-12-18
   under its OWN secret `TIMETABLE_KEY_ENCRYPTION_SECRET`, and follows the account. Account erasure deletes both tables.
 - **The server is a fetch relay, it does not parse.** `GET /api/timetable/feeds` fetches each link on
   demand (SSRF guard, size cap, content-type and `BEGIN:VCALENDAR` checks) and answers
-  `{ links: [{ linkId, status, ics }] }` with the RAW file. It keeps nothing: no cache, no table of
-  events, no parse. A link that does not open yields a per-link status and the others still answer.
+  `{ links: [{ linkId, status, ics }] }` with the RAW file. It keeps no lesson: no cache, no table of
+  events, no parse (the member's personal layer is elsewhere: [below](#the-personal-layer-2026-12-19)). A link that does not open yields a per-link status and the others still answer.
   A HIDDEN link is not read at all (the client would drop it, and the read costs the school's host).
   The answer is bounded in total: `MAX_RELAY_BYTES` = 2 MiB of file text across the links (a year of
   lessons is a few hundred KB, so eight ordinary links fit), taken in link order, the rest answered
@@ -32,8 +32,43 @@ and shows no association event. Decisions: [calendrier-ics](decisions/2026-12-18
   with the account) for instant and offline display; every opening re-reads. There is no refresh button.
 - **Views**: desktop Semaine (default), Mois, Liste; phone Jour (default, 7-day strip, swipe) and Liste.
   "Mes liens" shows or hides each link, remembered on the account.
+- **A lesson on a desktop**: hovering shows a card beside it (`TimetableHoverCard`, portalled to the body
+  because a backdrop ancestor would offset a `fixed` card); a CLICK pins it (interactive, focused, with the
+  description) until a press elsewhere, Escape or a click on another lesson. A phone opens a bottom sheet.
+  No side panel. The "your link, we keep nothing" sentence is not on any lesson; `timetable_privacy` on the
+  settings page says it. [Decision](decisions/2026-12-19/calendrier-pinned-card-and-subject-colours.md).
+- **Blocks**: the title wraps over the lines the height allows, then time/room, then teacher
+  (`blockLayout.ts`). Tinted by subject (`subjectColor.ts`, eight `--color-subject-N` tokens; the link's
+  colour is the left edge); an override record plugs in for the later per-subject editing.
+- **Header**: links and settings are icon buttons in the title row (`PageHeader inlineActions`).
 - **Details** (room, description, teacher) are shown only when the ICS provides them: room from LOCATION,
   teacher only from ORGANIZER CN or ATTENDEE ROLE=CHAIR, never invented.
+
+## The personal layer (2026-12-19)
+
+**What the server keeps, exactly (amended 2026-12-19, it used to read "nothing").** About the LESSONS: still nothing (the
+relay above caches no event). About the links: what it kept (name, colour, hidden, the URL sealed under the server secret).
+About the member's PERSONAL LAYER - hidden sessions, notes, own slots, subject colours: **nothing in any table**. The layer is
+kept on each device sealed under the device key and travels between the member's devices only as MLS ciphertext, in
+snapshot frames `calendar_personal` on the account's own "Mes notes" thread, like "Tout marquer comme lu"; the delivery
+service holds ciphertext it cannot read, as for any message. No new key, no new endpoint, no migration. Decision,
+merge rule, identity, purge and limits: [calendrier-personal-layer-in-mes-notes](decisions/2026-12-19/calendrier-personal-layer-in-mes-notes.md).
+
+- **Code**: `timetable/personalLayer.ts` (pure model: merge, bounds, snapshot, identity, orphans, `applyLayer`),
+  `personalLayerSync.ts` (sealed copy under a Web Lock, carrier, send, receive, answer by the sender's claims, the purge job:
+  two reads that say something different around the lesson (`readIdentity`), entries stamped with their derivation version `o`), `personalLayerLost.ts` (the content-free dropped-snapshot flag),
+  `utils/chat/selfThreadTree.ts` ("Mes notes" confirmed from the MLS tree), `personalFloors.ts` (the floors: deleted notes and removed links, never released), `personalLayerFrame.ts` (the event name),
+  `personalLayerStore.svelte.ts` (the screens' reactive layer and gestures), the receiving branch `applyCalendarPersonal` in
+  `mls-client/messagePipeline/systemMessageHandler.ts`, the carrier registered by `ChatBackgroundService.svelte`, the
+  parser's `occ` (a session's occurrence key).
+- **Tests**: `personalLayer.test.ts` (merge permutations, bounds, snapshot, identity, hide filter, purge),
+  `personalLayerSync.test.ts` (devices exchanging snapshots: no self thread, new device, concurrent edits, refusals, a
+  send-back storm that must end, an unreadable and an unopenable copy, the lost flag, the distinct-file purge, notes that never age, the `past` refusal, the `o` gate, parked copies, age-out),
+  `personalLayerStore.svelte.test.ts`, `systemMessageHandler.calendarPersonal.test.ts`, `icsParser.test.ts` (`occ`).
+- **Screens**: the page filters through `applyLayer(...).shown` (list, week, day, month); the lesson card and the phone sheet
+  show the note and the actions (hide, note field, delete an own slot); "Ajouter un creneau" sits in the page header
+  (`TimetableSlotForm`); the Calendrier settings hold "Cours masques" (list with titles from the layer) and a per-subject
+  colour picker (`SettingsTimetablePersonal`, token `subject-N` or `auto`) feeding `subjectColor`'s overrides.
 
 ## Security (P1, SSRF, and a stranger's file)
 
@@ -82,6 +117,20 @@ Device (`icsParser.ts`), all bounds numbers in the file and proven by counting, 
 - Supported: unfolding, TZID, all-day, DTEND/DURATION, RRULE (DAILY/WEEKLY/MONTHLY/YEARLY, INTERVAL, COUNT,
   UNTIL, BYDAY with ordinals, BYMONTHDAY, BYMONTH, BYSETPOS), EXDATE, RDATE, RECURRENCE-ID overrides,
   CANCELLED. Unsupported rules are counted, not guessed.
+
+## The feed card
+
+Owner, 2026-12-19 ("comme la carte mail"): `CalendarActivationCard` in the feed, right after the school
+mail card, the Alumni-link pattern on `FeedPromptCard`: one line, "Ton emploi du temps dans Canari",
+and "Activer". Shown only while the account is KNOWN (`timetableAccount()`) and the section is OFF, so
+it leaves by itself once the section is on. Dismissed means gone from durable state: the help
+`prompt-calendar-activation` in the account's server-side `help_seen` (on the three help-id lists).
+The account is known because AppSidebar's `watchTimetableTab` loads it on `/posts`; until then the card
+stays hidden. "Activer" runs `activateTimetable` in `timetableStore.svelte.ts`, the SAME function as the
+page's own "Le Calendrier est désactivé - Activer" button (the page passes an anchor and so reads at
+once; the card passes `null`, the page it lands on reads on mount). It lands on `/timetable`, which
+offers "Ajouter un lien", one more hop to `/settings/timetable`, where the link is pasted; a refusal is
+written on the card (and logged), never swallowed. Test: `CalendarActivationCard.svelte.test.ts`.
 
 ## The secret
 

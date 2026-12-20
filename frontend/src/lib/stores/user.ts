@@ -1,6 +1,7 @@
 import { apiFetch } from '$lib/utils/apiFetch';
+import { createBatchGate, releaseAfter, type BatchRound } from '$lib/utils/batchGate';
 import type { Campus, CursusEntry, Post } from '$lib/profile/miconnectProfile';
-import { forgetReaderCaches, SharedCache } from '$lib/utils/sharedCache';
+import { forgetReaderCaches, registerPerReaderCache, SharedCache } from '$lib/utils/sharedCache';
 import { setCurrentUserId, setGlobalAdmin, setFeedAudience } from '$lib/stores/userState.svelte';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { refusalOrigin, type ResponseOrigin } from '$lib/utils/apiJson';
@@ -12,6 +13,7 @@ import { forgetStoredFeeds } from '$lib/posts/feedStoreEpoch';
 import { endPeerNames } from '$lib/utils/users/peerNameDirectory';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
+import { forgetMailFacesMirror } from '$lib/mail/mailFacesMirror';
 import { forgetConversationPins } from '$lib/stores/pinStore.svelte';
 import { clearConversationAnchors } from '$lib/utils/chat/scrollAnchors';
 import { currentUserId as signedInUserId } from '$lib/stores/userState.svelte';
@@ -159,6 +161,8 @@ export function clearUserLocally(options: { keepOwedMail?: boolean } = {}): void
     forgetConversationPins(leaving);
     // The device's copy of its group names (sealed names, slice B) leaves with the account.
     void forgetGroupNameMirror(leaving);
+    // And the sealed map of which mail senders are members (Android's new-mail notice).
+    void forgetMailFacesMirror(leaving);
   }
   // And the words it last searched (`search/recentSearches.ts`): a search is the member's own. By
   // prefix, like the notification copies above, so a sign-out that never saw the bound account
@@ -331,11 +335,19 @@ const PROFILE_BATCH_MAX = 100;
  */
 const profileIdsAnswered = new Set<string>();
 
-/** Callers waiting on the batch being assembled for the next microtask, keyed by id. */
-let pendingProfileBatch: Map<
-  string,
-  { resolve: (p: UserProfile) => void; reject: (e: unknown) => void }[]
-> | null = null;
+type ProfileWaiter = { resolve: (p: UserProfile) => void; reject: (e: unknown) => void };
+
+/**
+ * The one gate every profile read goes through: ids asked in one turn travel together, ids asked
+ * while a round is out leave together when it lands ({@link createBatchGate}).
+ */
+const profileGate = createBatchGate<ProfileWaiter>({
+  name: 'users/batch',
+  flush: (batch, round) => flushProfileBatch(batch, round),
+  onFlushFailure: (waiter, e) => waiter.reject(e),
+});
+// A reader change frees the gate and aborts the bodies still being read (their callers reject, uncached).
+registerPerReaderCache(() => profileGate.reset());
 
 /**
  * Issues one request per chunk of `ids` and settles every waiting caller from its answer.
@@ -346,13 +358,15 @@ let pendingProfileBatch: Map<
  * id in the chunk with what actually went wrong, which is not an answer and is not cached.
  */
 async function flushProfileBatch(
-  batch: Map<string, { resolve: (p: UserProfile) => void; reject: (e: unknown) => void }[]>
+  batch: Map<string, ProfileWaiter[]>,
+  round: BatchRound
 ): Promise<void> {
   const ids = [...batch.keys()];
   const chunks: string[][] = [];
   for (let i = 0; i < ids.length; i += PROFILE_BATCH_MAX) {
     chunks.push(ids.slice(i, i + PROFILE_BATCH_MAX));
   }
+  const headSeen = releaseAfter(round, chunks.length);
   // In parallel: a second chunk is a second request, never a second round trip waiting on the first.
   await Promise.all(
     chunks.map(async (chunk) => {
@@ -361,9 +375,16 @@ async function flushProfileBatch(
         `[USER] profile batch: ${chunk.length} id(s), ${again} asked again after the cache expired`
       );
       try {
-        const res = await apiFetch(
-          `${coreUrl()}/api/users/batch?ids=${chunk.map(encodeURIComponent).join(',')}`
-        );
+        let res: Response;
+        try {
+          res = await apiFetch(
+            `${coreUrl()}/api/users/batch?ids=${chunk.map(encodeURIComponent).join(',')}`,
+            { signal: round.signal }
+          );
+        } finally {
+          // The head is in (or the request failed): the gate is free, the body is read outside it.
+          headSeen();
+        }
         if (!res.ok) throw new UserProfileFetchError(res.status, await refusalOrigin(res));
         const { users, deleted, malformed } = (await res.json()) as {
           users: UserProfile[];
@@ -422,17 +443,7 @@ async function flushProfileBatch(
  */
 function enqueueProfileFetch(userId: string): Promise<UserProfile> {
   return new Promise<UserProfile>((resolve, reject) => {
-    if (!pendingProfileBatch) {
-      const batch = new Map<string, { resolve: typeof resolve; reject: typeof reject }[]>();
-      pendingProfileBatch = batch;
-      queueMicrotask(() => {
-        pendingProfileBatch = null;
-        void flushProfileBatch(batch);
-      });
-    }
-    const waiters = pendingProfileBatch.get(userId);
-    if (waiters) waiters.push({ resolve, reject });
-    else pendingProfileBatch.set(userId, [{ resolve, reject }]);
+    profileGate.enqueue(userId, { resolve, reject });
   });
 }
 
@@ -455,7 +466,10 @@ export function fetchUserProfile(userId: string): Promise<UserProfile> {
   // failure to ASK is evicted.
   profileCache.set(userId, { promise, expiresAt: now + 30_000 });
   promise.catch((e) => {
-    if (!isAbsentUserError(e)) profileCache.delete(userId);
+    // Only the entry THIS call wrote: a later fetch may already have replaced it.
+    if (!isAbsentUserError(e) && profileCache.get(userId)?.promise === promise) {
+      profileCache.delete(userId);
+    }
   });
   return promise;
 }

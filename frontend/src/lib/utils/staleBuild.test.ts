@@ -199,3 +199,26 @@ describe('createStaleBuildRecovery', () => {
     vi.restoreAllMocks();
   });
 });
+
+describe('the navigation after a failed lazy load on a stale build', () => {
+  it('is a document load, once per served build, even after the reader declined the reload', async () => {
+    const d = deps({ confirmReload: vi.fn(async () => false) });
+    const recovery = createStaleBuildRecovery(d);
+    expect(recovery.takeNavigationReload()).toBe(false);
+    await recovery.onPreloadError(new Error('chunk gone'));
+    expect(d.reload).not.toHaveBeenCalled();
+    expect(recovery.takeNavigationReload()).toBe(true);
+    // Recorded BEFORE the load, like an accepted reload: a cached shell cannot be forced twice.
+    expect(d.storage?.getItem(STALE_BUILD_RELOADED_FOR_KEY)).toBe('new');
+    expect(recovery.takeNavigationReload()).toBe(false);
+  });
+
+  it('is never forced when the build is the served one or the served build is unknown', async () => {
+    const same = createStaleBuildRecovery(deps({ fetchFn: versionFetch('old') }));
+    await same.onPreloadError(new Error('transport'));
+    expect(same.takeNavigationReload()).toBe(false);
+    const unknown = createStaleBuildRecovery(deps({ fetchFn: versionFetch(new Error('offline')) }));
+    await unknown.onPreloadError(new Error('transport'));
+    expect(unknown.takeNavigationReload()).toBe(false);
+  });
+});

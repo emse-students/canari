@@ -81,23 +81,22 @@ const press = async (key: string, init: KeyboardEventInit = {}) => {
 };
 
 describe('the keys of the game', () => {
-  it('Z flags and A digs the cell under the mouse, in dig mode and in flag mode', async () => {
-    for (const flagPrimary of ['0', '1']) {
+  // One mount per case, so each case has its own budget and the work under load is one game, not two
+  // (a test that mounted the whole modal twice sat at ~1 s alone and crossed 5 s on a loaded CI shard).
+  it.each(['0', '1'])(
+    'Z flags and A digs the cell under the mouse, with flagPrimary=%s',
+    async (flagPrimary) => {
       localStorage.setItem('canari.minesweeper.flagPrimary', flagPrimary);
       const target = await startedGame();
       hover(target);
       await press('z');
-      expect(hasFlag(target), `flag, flagPrimary=${flagPrimary}`).toBe(true);
+      expect(hasFlag(target), 'flag').toBe(true);
       await press('z');
-      expect(hasFlag(target), `unflag, flagPrimary=${flagPrimary}`).toBe(false);
+      expect(hasFlag(target), 'unflag').toBe(false);
       await press('A');
-      expect(isRevealed(target), `dig, flagPrimary=${flagPrimary}`).toBe(true);
-      while (mounted.length) mounted.pop()!();
-      document.body.innerHTML = '';
-      vi.restoreAllMocks();
-      vi.spyOn(console, 'debug').mockImplementation(() => {});
+      expect(isRevealed(target), 'dig').toBe(true);
     }
-  });
+  );
 
   it('the first key of a game digs, even Z, as a right click does', async () => {
     localStorage.setItem('canari.minesweeper.unranked', '1');

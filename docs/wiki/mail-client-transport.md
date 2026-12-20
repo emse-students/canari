@@ -292,6 +292,10 @@ origin 403, the account cap closed 4006 and its place given back, an account ope
 closing with 4001, a text frame closing with 4003, the upstream closing with 4000, an idle connection
 closing with 4004, a refused connect 502.
 
+### The relay token is asked at every open (2026-12-19)
+
+*(Production web log, 1.11.1: 112 `could not open wss://.../api/mail/relay (close code 1006)` with `not_sent (unreachable)`.)* The relay answers 401 BEFORE the upgrade when no valid ACCESS token reaches it (cookie `canari_ws_token`, else `?token=`), and a browser reads any refused upgrade as a bare 1006. The cookie is written only when the session refreshes (`setWsSessionCookie`), and `getToken()` refreshes on demand, so a tab that only watched mail refreshed nothing: its watcher retried against a lapsed cookie, at the ladder's 5 minute cap, until some other request in the browser refreshed it. `platformTransport` (`connect.ts`) now asks `getToken()` at EVERY open and puts the result in the query, as the chat socket does; no token (a dead session) is a typed `unreachable` raised before any socket exists. Tests: `connect.test.ts`. A closed relay socket's `ended` line now carries `aliveMs`, so a cut at a hop's idle bound is told from a reset ([entry](backlog.d/p2-web-mail-relay-cut-mid-session.md)). Several tabs each running a wait is by design: the live list takes no Web Lock.
+
 ### The bound chain
 
 *(2026-12-16, production web log: every `WaitSetRequest` was cut at exactly 60 s, `1006`, `http-ended`, and the retry ladder climbed to 5 minutes, so a new mail was seen late.)* One ordering, from one constant (`HOP_IDLE_FLOOR_S` in `mailWatcher.ts`), asserted by `mailWatcher.test.ts` and, on the relay side, by `const` assertions in `mail_relay.rs`:

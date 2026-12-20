@@ -9,8 +9,8 @@
    * with no refresh button: the last read this device kept shows at once and offline, replaced when
    * the fresh one lands.
    */
-  import { onMount } from 'svelte';
-  import { ChevronLeft, ChevronRight, Settings } from '@lucide/svelte';
+  import { onMount, untrack } from 'svelte';
+  import { ChevronLeft, ChevronRight, Plus, Settings } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import Button from '$lib/components/ui/Button.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
@@ -23,13 +23,16 @@
   import TimetableEventSheet from '$lib/components/timetable/TimetableEventSheet.svelte';
   import TimetableHoverCard from '$lib/components/timetable/TimetableHoverCard.svelte';
   import TimetableLinksMenu from '$lib/components/timetable/TimetableLinksMenu.svelte';
+  import TimetableSlotForm from '$lib/components/timetable/TimetableSlotForm.svelte';
+  import { applyLayer } from '$lib/timetable/personalLayer';
+  import { personalLayer } from '$lib/timetable/personalLayerStore.svelte';
   import { linkStatusText } from '$lib/timetable/api';
   import {
+    activateTimetable,
     ensureTimetableWindow,
     loadTimetableAccount,
     openTimetable,
     patchLink,
-    switchTimetable,
     timetableAccount,
     timetableFromCache,
     timetableRead,
@@ -65,9 +68,13 @@
   let anchor = $state(startOfDay(new Date()));
   /** The view the person chose, or null: then the device's default (Semaine on a desktop, Jour on a phone). */
   let chosen = $state<View | null>(null);
+  /** The lesson whose bottom sheet is open (a phone only). */
   let selected = $state<CalEvent | null>(null);
   let hovered = $state<CalEvent | null>(null);
   let hoverEl = $state<HTMLElement | null>(null);
+  /** The lesson whose card a desktop click pinned beside it, and the lesson button it sits by. */
+  let pinned = $state<CalEvent | null>(null);
+  let pinnedEl = $state<HTMLElement | null>(null);
 
   const allowed = $derived<View[]>(desktop ? ['week', 'month', 'list'] : ['day', 'list']);
   const view = $derived<View>(
@@ -77,7 +84,15 @@
   const account = $derived(timetableAccount());
   const read = $derived(timetableRead());
   const status = $derived(timetableStatus());
-  const events = $derived(account && read ? toCalEvents(read.links, account.links) : []);
+  const schoolEvents = $derived(account && read ? toCalEvents(read.links, account.links) : []);
+  /**
+   * THE PERSONAL LAYER OVER THE LESSONS (`applyLayer`): a hidden session leaves every view, the member's
+   * own slots join them. Every view below draws from this one list.
+   */
+  const events = $derived(
+    applyLayer(schoolEvents, personalLayer(), 'var(--color-accent)').shown.map((a) => a.event)
+  );
+  let addingSlot = $state(false);
   const problems = $derived(
     read && account
       ? read.links
@@ -146,8 +161,7 @@
 
   async function activate(): Promise<void> {
     try {
-      await switchTimetable(true);
-      await openTimetable(anchor);
+      await activateTimetable(anchor);
     } catch (err) {
       Log.w('timetable', `activation failed: ${String(err)}`);
       showToast(timetableErrorText(err), 'error');
@@ -162,17 +176,83 @@
     }
   }
 
-  function open(event: CalEvent): void {
-    Log.d('timetable', 'lesson opened');
+  /**
+   * A click on a lesson. A desktop PINS the hover card beside it (a click on another lesson moves the
+   * pin); a phone opens the bottom sheet. Owner, 2026-12-19, "Le clic fige la carte".
+   */
+  function open(event: CalEvent, el: HTMLElement): void {
     hovered = null;
+    if (desktop) {
+      Log.d(
+        'timetable',
+        `lesson card pinned (moved: ${pinned !== null && pinned.key !== event.key})`
+      );
+      pinned = event;
+      pinnedEl = el;
+      return;
+    }
+    Log.d('timetable', 'lesson sheet opened');
     selected = event;
   }
 
+  /** Releases the pin; `refocus` hands the focus back to the lesson it belonged to (Escape). */
+  function unpin(why: string, refocus = false): void {
+    if (!pinned) return;
+    Log.d('timetable', `lesson card unpinned (${why})`);
+    const el = pinnedEl;
+    pinned = null;
+    pinnedEl = null;
+    if (refocus && el?.isConnected) {
+      el.focus();
+      // Focus alone is a hover (the lesson's onfocus): the tooltip must not replace the closed card.
+      hovered = null;
+      hoverEl = null;
+    }
+  }
+
   function hover(event: CalEvent | null, el: HTMLElement | null): void {
-    // A desktop pointer only: a phone's tap opens the sheet directly.
-    hovered = selected ? null : event;
+    // A desktop pointer only: a phone's tap opens the sheet directly, and a pinned card stays put.
+    hovered = selected || pinned ? null : event;
     hoverEl = el;
   }
+
+  function onWindowKeydown(e: KeyboardEvent): void {
+    if (e.key === 'Escape' && pinned) unpin('escape', true);
+  }
+
+  /** A press anywhere but the card or a lesson (a lesson moves the pin by itself) lets it go. */
+  function onWindowPointerdown(e: PointerEvent): void {
+    if (!pinned) return;
+    const target = e.target as Element | null;
+    if (target?.closest('[data-timetable-hover-card], [data-timetable-lesson]')) return;
+    unpin('click elsewhere');
+  }
+
+  // What the pin was beside no longer exists once the view, the day shown or the device changes.
+  $effect(() => {
+    void view;
+    void anchor;
+    void desktop;
+    untrack(() => unpin('view changed'));
+  });
+  $effect(() => {
+    if (desktop) selected = null;
+  });
+  // A lesson the member just hid (or an own slot just deleted) leaves its sheet with it.
+  $effect(() => {
+    const shown = events;
+    untrack(() => {
+      if (selected && !shown.some((e) => e.key === selected!.key)) selected = null;
+    });
+  });
+  // A pinned lesson that left the grid (its link hidden in "Mes liens", a fresh read without it) has
+  // no lesson to sit beside any more.
+  $effect(() => {
+    const shown = events;
+    untrack(() => {
+      if (pinned && !shown.some((e) => e.key === pinned!.key)) unpin('lesson left the grid');
+    });
+  });
 
   const readTime = $derived(
     timetableReadAt()
@@ -197,8 +277,22 @@
 </script>
 
 <PageContainer width="grid">
-  <PageHeader title={m.timetable_page_title()}>
+  <PageHeader title={m.timetable_page_title()} inlineActions>
     {#snippet actions()}
+      {#if account?.enabled && account.links.length > 0}
+        <TimetableLinksMenu links={account.links} asSheet={!desktop} onToggle={toggleLink} />
+      {/if}
+      {#if account?.enabled}
+        <Button
+          variant="ghost"
+          icon
+          aria-label={m.timetable_add_slot()}
+          onclick={() => (addingSlot = true)}
+          data-timetable-add-slot
+        >
+          <Plus size={18} />
+        </Button>
+      {/if}
       <Button
         variant="ghost"
         icon
@@ -232,28 +326,29 @@
       <Button class="mt-4" href="/settings/timetable">{m.timetable_empty_action()}</Button>
     </div>
   {:else}
-    <div class="mb-3 flex flex-wrap items-center gap-2" data-timetable-toolbar>
-      <h2 class="text-text-main mr-auto text-lg font-bold capitalize">{title}</h2>
-      <Button
-        variant="secondary"
-        size="compact"
-        icon
-        aria-label={m.timetable_prev()}
-        onclick={() => step(-1)}
-      >
-        <ChevronLeft size={16} />
-      </Button>
-      <Button variant="secondary" size="compact" onclick={goToday}>{m.timetable_today()}</Button>
-      <Button
-        variant="secondary"
-        size="compact"
-        icon
-        aria-label={m.timetable_next()}
-        onclick={() => step(1)}
-      >
-        <ChevronRight size={16} />
-      </Button>
-      <TimetableLinksMenu links={account.links} asSheet={!desktop} onToggle={toggleLink} />
+    <div class="mb-3 flex items-center gap-2" data-timetable-toolbar>
+      <h2 class="text-text-main min-w-0 flex-1 text-lg font-bold capitalize">{title}</h2>
+      <div class="flex shrink-0 items-center gap-2" data-timetable-stepper>
+        <Button
+          variant="secondary"
+          size="compact"
+          icon
+          aria-label={m.timetable_prev()}
+          onclick={() => step(-1)}
+        >
+          <ChevronLeft size={16} />
+        </Button>
+        <Button variant="secondary" size="compact" onclick={goToday}>{m.timetable_today()}</Button>
+        <Button
+          variant="secondary"
+          size="compact"
+          icon
+          aria-label={m.timetable_next()}
+          onclick={() => step(1)}
+        >
+          <ChevronRight size={16} />
+        </Button>
+      </div>
     </div>
     <div class="mb-3">
       <SegmentedControl
@@ -307,5 +402,14 @@
   {/if}
 </PageContainer>
 
-{#if desktop}<TimetableHoverCard event={hovered} anchor={hoverEl} />{/if}
-<TimetableEventSheet event={selected} {desktop} onClose={() => (selected = null)} />
+<svelte:window onkeydown={onWindowKeydown} onpointerdown={onWindowPointerdown} />
+
+{#if desktop}
+  {#if pinned}
+    <TimetableHoverCard event={pinned} anchor={pinnedEl} pinned />
+  {:else}
+    <TimetableHoverCard event={hovered} anchor={hoverEl} />
+  {/if}
+{/if}
+<TimetableEventSheet event={selected} onClose={() => (selected = null)} />
+<TimetableSlotForm open={addingSlot} day={anchor} onClose={() => (addingSlot = false)} />

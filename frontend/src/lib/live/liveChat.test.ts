@@ -202,6 +202,19 @@ describe('writing', () => {
     expect(lines).toHaveLength(1);
   });
 
+  it('every send carries the replay-notice proof exactly while the composer draws the notice, a retry included', async () => {
+    const s = session();
+    await s.send('no notice');
+    expect(deps.postMessage.mock.calls[0][4]).toBe(false);
+    s.onKey(KEY, { replayChatKept: true });
+    await s.send('with notice');
+    expect(deps.postMessage.mock.calls[1][4]).toBe(true);
+    // A later open that says the switch is off withdraws it again.
+    s.onKey(KEY, { replayChatKept: false });
+    await s.send('off again');
+    expect(deps.postMessage.mock.calls[2][4]).toBe(false);
+  });
+
   it('a poll that brings my message before the answer replaces the pending line', async () => {
     let answer!: () => void;
     deps.postMessage.mockImplementation(

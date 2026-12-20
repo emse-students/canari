@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** The timetable's views: the week's hourly grid (now-line, overlap columns), the classic month, the phone's day, and the side/bottom sheets. */
+/** The timetable's views: the week's hourly grid (now-line, overlap columns), the classic month, the phone's day, the phone's bottom sheet and the desktop hover card. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
 import type { CalEvent } from '$lib/timetable/timetableLogic';
@@ -9,6 +9,7 @@ import TimetableMonth from './TimetableMonth.svelte';
 import TimetableDayView from './TimetableDayView.svelte';
 import TimetableEventSheet from './TimetableEventSheet.svelte';
 import TimetableList from './TimetableList.svelte';
+import TimetableHoverCard from './TimetableHoverCard.svelte';
 
 let component: ReturnType<typeof mount> | null = null;
 afterEach(() => {
@@ -29,6 +30,7 @@ const lesson = (
   linkName: 'EDT',
   color: '#2f6fed',
   uid: title,
+  occ: '',
   title,
   allDay: false,
   start: new Date(2026, 10, 9, h1),
@@ -174,6 +176,69 @@ describe('the phone day', () => {
   });
 });
 
+describe('a lesson block', () => {
+  const long =
+    "Cours PROCEDES POUR L'ENERGIE - un intitule long qui doit passer sur plusieurs lignes";
+
+  it('a tall block wraps the title and shows the time, room and teacher', () => {
+    const root = render(TimetableTimeGrid, {
+      days: week,
+      events: [lesson(long, 8, 10, { room: 'F-204', teacher: 'Anne Dupont' })],
+      now: NOW,
+      onOpen: () => {},
+    });
+    const title = root.querySelector<HTMLElement>('[data-block-title]')!;
+    expect(title.dataset.titleLines).toBe('4');
+    expect(root.querySelector('[data-block-meta]')!.textContent).toContain('F-204');
+    expect(root.querySelector('[data-block-teacher]')!.textContent).toContain('Anne Dupont');
+  });
+
+  it('follows a change of the reader type scale', async () => {
+    document.documentElement.style.setProperty('--type-scale', '1');
+    const root = render(TimetableTimeGrid, {
+      days: week,
+      events: [lesson(long, 8, 10, { room: 'F-204', teacher: 'Anne Dupont' })],
+      now: NOW,
+      onOpen: () => {},
+    });
+    const lines = () => root.querySelector<HTMLElement>('[data-block-title]')!.dataset.titleLines;
+    expect(lines()).toBe('4');
+    document.documentElement.style.setProperty('--type-scale', '1.5');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
+    document.documentElement.style.removeProperty('--type-scale');
+    expect(lines()).toBe('2');
+  });
+
+  it('a short block keeps one title line and drops the rest', () => {
+    const root = render(TimetableTimeGrid, {
+      days: week,
+      events: [lesson(long, 9, 9, { room: 'F-204', teacher: 'Anne Dupont' })],
+      now: NOW,
+      onOpen: () => {},
+    });
+    const title = root.querySelector<HTMLElement>('[data-block-title]')!;
+    expect(title.dataset.titleLines).toBe('1');
+    expect(root.querySelector('[data-block-meta]')).toBeNull();
+    expect(root.querySelector('[data-block-teacher]')).toBeNull();
+  });
+
+  it('is tinted by its subject, whatever the kind of session', () => {
+    const root = render(TimetableTimeGrid, {
+      days: week,
+      events: [lesson('Cours Algebre', 9, 10), lesson('TD ALGEBRE - X', 14, 15)],
+      now: NOW,
+      onOpen: () => {},
+    });
+    const styles = [...root.querySelectorAll<HTMLElement>('[data-timetable-lesson]')].map(
+      (b) => b.getAttribute('style')!.match(/--subject:([^;]+)/)![1]
+    );
+    expect(styles).toHaveLength(2);
+    expect(styles[0]).toBe(styles[1]);
+    expect(styles[0]).toMatch(/--color-subject-/);
+  });
+});
+
 describe('the lesson sheet', () => {
   const full = lesson('Algebre', 9, 10, {
     room: 'F-204',
@@ -181,36 +246,87 @@ describe('the lesson sheet', () => {
     description: 'Chapitre 4',
   });
 
-  it('is a SIDE sheet on a desktop, with the room, teacher and description the link gave', async () => {
-    render(TimetableEventSheet, { event: full, desktop: true, onClose: () => {} });
+  it('is a BOTTOM sheet, with the room, teacher and description the link gave', async () => {
+    render(TimetableEventSheet, { event: full, onClose: () => {} });
     await tick();
-    const side = document.querySelector('[data-timetable-side-sheet]')!;
-    expect(side).not.toBeNull();
-    expect(document.querySelector('[data-timetable-bottom-sheet]')).toBeNull();
-    expect(side.textContent).toContain('F-204');
-    expect(side.textContent).toContain('Anne Dupont');
-    expect(side.textContent).toContain('Chapitre 4');
+    const sheet = document.querySelector('[data-timetable-bottom-sheet]')!;
+    expect(sheet).not.toBeNull();
+    expect(sheet.textContent).toContain('F-204');
+    expect(sheet.textContent).toContain('Anne Dupont');
+    expect(sheet.textContent).toContain('Chapitre 4');
+    // The sentence "Ces informations viennent de ton lien..." is gone from every detail (owner, 2026-12-19).
+    expect(sheet.textContent).not.toContain('ton lien');
   });
 
-  it('is a BOTTOM sheet on a phone, and shows nothing the link did not give', async () => {
+  it('shows nothing the link did not give', async () => {
     render(TimetableEventSheet, {
       event: lesson('Sans details', 9, 10),
-      desktop: false,
       onClose: () => {},
     });
     await tick();
     expect(document.querySelector('[data-timetable-bottom-sheet]')).not.toBeNull();
-    expect(document.querySelector('[data-timetable-side-sheet]')).toBeNull();
     expect(document.querySelector('[data-detail-room]')).toBeNull();
     expect(document.querySelector('[data-detail-teacher]')).toBeNull();
     expect(document.querySelector('[data-detail-description]')).toBeNull();
   });
+});
 
-  it('closes on Escape on a desktop', async () => {
-    const onClose = vi.fn();
-    render(TimetableEventSheet, { event: full, desktop: true, onClose });
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    expect(onClose).toHaveBeenCalledOnce();
+describe('the hover card', () => {
+  const full = lesson('Algebre', 9, 10, { room: 'F-204', description: 'Chapitre 4' });
+
+  /** A glass ancestor: `will-change: transform` makes it the containing block of any `fixed` child. */
+  function mountInGlass(props: { event: CalEvent; pinned?: boolean }): HTMLElement {
+    const glass = document.createElement('div');
+    glass.style.willChange = 'transform';
+    document.body.appendChild(glass);
+    const anchor = document.createElement('button');
+    anchor.getBoundingClientRect = () =>
+      ({ left: 100, right: 200, top: 50, bottom: 80 }) as DOMRect;
+    glass.appendChild(anchor);
+    component = mount(TimetableHoverCard, { target: glass, props: { anchor, ...props } });
+    flushSync();
+    return glass;
+  }
+
+  it('is portalled to the body, out of any ancestor that would become its containing block', () => {
+    const glass = mountInGlass({ event: full });
+    const hoverCard = document.querySelector<HTMLElement>('[data-timetable-hover-card]')!;
+    expect(hoverCard.parentElement).toBe(document.body);
+    expect(glass.contains(hoverCard)).toBe(false);
+  });
+
+  it('is a tooltip the pointer passes through, until pinned', () => {
+    mountInGlass({ event: full });
+    const hoverCard = document.querySelector<HTMLElement>('[data-timetable-hover-card]')!;
+    expect(hoverCard.getAttribute('role')).toBe('tooltip');
+    expect(hoverCard.className).toContain('pointer-events-none');
+    expect(hoverCard.textContent).not.toContain('Chapitre 4');
+  });
+
+  it('is a focused, interactive dialog when pinned', () => {
+    mountInGlass({ event: full, pinned: true });
+    const hoverCard = document.querySelector<HTMLElement>('[data-timetable-hover-card]')!;
+    expect(hoverCard.getAttribute('role')).toBe('dialog');
+    expect(hoverCard.className).not.toContain('pointer-events-none');
+    expect(document.activeElement).toBe(hoverCard);
+    expect(hoverCard.textContent).toContain('Chapitre 4');
+  });
+
+  it('follows the lesson when the page scrolls, and when it moves to another lesson', async () => {
+    const glass = mountInGlass({ event: full });
+    const hoverCard = () => document.querySelector<HTMLElement>('[data-timetable-hover-card]')!;
+    const anchor = glass.querySelector('button')!;
+    expect(hoverCard().style.top).toBe('50px');
+    anchor.getBoundingClientRect = () =>
+      ({ left: 100, right: 200, top: 20, bottom: 50 }) as DOMRect;
+    window.dispatchEvent(new Event('scroll'));
+    await tick();
+    expect(hoverCard().style.top).toBe('20px');
+  });
+
+  it('never carries the "ton lien" sentence', () => {
+    mountInGlass({ event: full, pinned: true });
+    expect(document.body.textContent).not.toContain('ton lien');
   });
 });
 

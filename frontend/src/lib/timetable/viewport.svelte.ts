@@ -1,6 +1,6 @@
 /**
  * Whether the window is wide enough for the desktop shape of the timetable (week grid, month grid,
- * side sheet). Held as STATE and followed by its `change` event, since a bare `matchMedia` read
+ * pinned lesson card). Held as STATE and followed by its `change` event, since a bare `matchMedia` read
  * answers once and never updates.
  */
 const DESKTOP_QUERY = '(min-width: 48rem)';

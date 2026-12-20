@@ -31,7 +31,7 @@ reason, no history (the changelog and git keep that).
 - [MLS protocol](protocols/mls-protocol.md), [recovery ladder](protocols/mls-recovery-ladder.md), [desync prevention](protocols/mls-desync-prevention.md), [key-package pool](protocols/key-package-pool.md), [availability with no holder](protocols/mls-availability-no-holder.md), [admission](protocols/admission-fix-forward.md)
 - [channel encryption (Graine)](protocols/channel-encryption.md), [Graine state machine](protocols/mls-graine-state-machine.md), [DM versus community](protocols/dm-vs-community-encryption.md), [Graine removal](protocols/graine-removal-tracker.md), [sealed names](protocols/sealed-names.md), [slice E1 design](protocols/sealed-names-slice-e1-design.md), [slice E1 protocol](protocols/sealed-names-slice-e1-protocol.md)
 - [history reconciliation](protocols/history-reconciliation.md), [history answers](protocols/history-answer-addressing.md)
-- [VSS dossiers](protocols/vss-dossiers.md), [the anonymous path and costs](protocols/vss-dossiers-anonymous-path.md), [referent devices](protocols/vss-referent-devices.md), [attachments](protocols/vss-attachments.md), [the referents' notes](protocols/vss-notes.md) - how a dossier is sealed end to end to named referents only
+- [VSS dossiers](protocols/vss-dossiers.md), [the life cycle entries](protocols/vss-life-cycle.md), [the anonymous path and costs](protocols/vss-dossiers-anonymous-path.md), [referent devices](protocols/vss-referent-devices.md), [attachments](protocols/vss-attachments.md), [the referents' notes](protocols/vss-notes.md) - how a dossier is sealed end to end to named referents only
 - [content-free push](protocols/content-free-push.md), [WP-W4 envelope wakes](protocols/content-free-push-wp-w4.md), [WebSocket protocol](protocols/websocket-protocol.md), [API surface](protocols/api-surface.md)
 
 ## Frontend
@@ -44,7 +44,7 @@ reason, no history (the changelog and git keep that).
 
 ## Product areas
 
-- People and access: [profiles and access](profiles-and-access.md), [association permissions](association-permissions.md), [sessions](sessions.md), [visitor sign-in](visitor-sign-in.md), [anonymous surface](anonymous-surface.md), [spaces and audiences](spaces-and-audiences-reform.md), [account erasure](account-erasure.md), [account restore](account-restore.md)
+- People and access: [profiles and access](profiles-and-access.md), [association permissions](association-permissions.md), [sessions](sessions.md), [MiGallery notices](migallery-notices.md), [visitor sign-in](visitor-sign-in.md), [anonymous surface](anonymous-surface.md), [spaces and audiences](spaces-and-audiences-reform.md), [account erasure](account-erasure.md), [account restore](account-restore.md)
 - Moderation: [moderation and blocking](moderation-and-blocking.md), [moderation authority](moderation-authority.md), [read-receipt privacy](read-receipt-privacy.md), [retention settings](retention-settings.md)
 - Money: [cotisations](cotisations.md), [Lydia API](lydia-api.md), [Lydia flow](lydia-contract-flux.md), [public paid forms](public-paid-forms-chantier.md), [Stripe archive](stripe-archive.md), [Cercle link](cercle-link.md)
 - Mail: [mail client](mail-client.md), [transport](mail-client-transport.md), [thread](mail-thread.md), [reactions](mail-reactions.md)

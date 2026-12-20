@@ -585,6 +585,7 @@ services:
       # repository and its API is reached with this key; without it that seam behaves differently
       # here than in production, silently.
       CERCLE_API_KEY: ${CERCLE_API_KEY:-}
+      MIGALLERY_NOTICE_KEY: ${MIGALLERY_NOTICE_KEY:-}
     depends_on:
       postgres:
         condition: service_started

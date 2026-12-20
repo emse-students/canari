@@ -244,11 +244,76 @@ URL's token: [sessions](sessions.md#the-avatar-token)).
 holds (a sender the inbox or a conversation has drawn): **a new mail asks the server nothing**. The
 watcher runs whether or not the Mail tab is on screen, and a lookup per arrival would hand the server
 the senders as the mail lands - a second, continuous flow the face does not need. A sender the page
-has not drawn yet gets the plain banner. The Tauri plugin (iOS, desktop) takes a bundled resource,
-not a URL, and Android's are posted natively, the page-less watcher included: neither shows a face
-yet, and no network call is added to the native watcher. The native half - reading the mirrored
-`avatar_<id>` files the chat notifications already use, from an address -> member map the page hands
-the watcher - is [a follow-up](backlog.d/mail-client-for-the-school-mailbox.md#p3---the-new-mail-notification-shows-the-senders-canari-face-on-the-phones-and-the-desktop).
+has not drawn yet gets the plain banner. The phones and the desktop are the next section.
+
+### The new-mail notice draws the sender's face on Android (2026-12-20)
+
+**Owner, 2026-12-20, "Liste sur le telephone"** (charter 1: no new flow to the server; the shelved
+server door of #5070 stays shelved). The native watcher posts a notice with no page alive, so its
+face comes from two things already on the device and NOTHING else - **no network call, ever, for a
+face**:
+
+1. **A sealed address-to-member map.** The page writes down the members its Mail screen ALREADY
+   learned through the one sender lookup above (`mailSenderFaces.svelte.ts` -> `mailFacesMirror.ts`
+   -> `mail_faces_remember`): no new lookup, no bulk directory fetch. Rust keeps it in
+   `mail_watch/mail_faces_<account>.bin`, SEALED under the install's native cache key
+   (`commands/mail_faces.rs`, `Purpose::MailFaces`, joined to `nativeCacheSeal.test.ts`), the owner
+   inside the seal; **bounded by 500 addresses and 30 days** (a clock only as a bound on how long the
+   device keeps a fact about a third party; the expired entries are dropped from the FILE at the
+   watcher's read that met one, at every write and **at launch (iOS files) and at the first Mail write of a process (maps)**, never only hidden,
+   and the iOS faces too). A lookup that answers "no member" for an
+   address REMOVES it (a block made on another device, a member who left); "cannot tell" changes
+   nothing. **What reaches the map, exactly:** the page asks again about the senders it holds as
+   members each time a Mail screen opens and each time the app returns to the foreground
+   (`revalidateHeldMailSenders`), so a block made elsewhere reaches the map the next time the app
+   is opened - never earlier: the background watcher reads the map as last written, and makes no
+   request to check. A sender that flips to "no member" leaves the map and, on iOS, loses its face
+   file; one still a member refreshes the map's instant.
+   **Only while the new-mail notification switch is ON (owner decision, 2026-12-20):** the Android
+   map and the iOS face files are not written with it off, since nothing reads them and their names
+   or entries would be a list of who wrote to the mailbox. (Android's `avatar_<id>.jpg` files are the
+   chat push's existing mirror of every face drawn, Mail tab included, and are not gated: the claim
+   is about the map.) The check runs when
+   each write happens, so the switch-off erase is not undone by the next Mail visit. **One deleter:** Kotlin never deletes the file, it calls the JNI `nativeMailFacesErase`
+   into Rust, which erases under the same lock as the page's writes, so a write in flight cannot
+   bring a map back after it. Only members the reader may see: the answers are the
+   server's, which already leave out a block either way, and **a block changed on the device erases
+   the file at once** (the screen asks again and restates what it may still show). It is erased with
+   the account's native mail state (`MailWatchVault.eraseFaces`, Rust `forget`: the switch off, D8,
+   the account's deletion and local wipe, and the native end of a closed mailbox), at a chosen sign-out and at the account's erasure
+   (`forgetMailFacesMirror`). Register C33 and the privacy policy say what, where and how long.
+2. **The mirrored face file.** `files/avatar_<id>.jpg`, written by `avatarMirror.ts` when the page
+   DREW that member (the chat pushes read the same file). A shared helper, `AvatarIcon.kt`, owns the
+   file name, the bounded decode and the circle crop - extracted from the FCM service's companion so
+   the two notifications cannot drift; its pure rules (`avatar/AvatarIconRules.kt`) run on a JVM.
+
+`NativeMailWatcher.postNotices` asks Rust ONCE per batch for the members behind the senders
+(`MailFaces.memberIdsOf`, JNI `nativeMailFacesOf`), and `MailWatchBridge.post` draws the large icon.
+A sender the map does not hold, or a member whose file is not mirrored, gets NO icon - the plain
+notice - said at debug once per reason per process. The page's own `notify` op (the app on screen on
+another tab) carries the member id the page already holds.
+
+**iOS.** The plugin's `icon` is a bundled resource name; its `attachments` take a local file
+(documented for iOS). The page asks `mail_notice_face`, which COPIES the mirrored file (the system
+MOVES what it is given, and reads the type from the extension, so the copy is named for the sniffed
+type: jpeg, png or gif; a webp has none) and the banner attaches it as a thumbnail - only for a
+member the page already holds, never a lookup. **On iOS `avatarMirror.ts` mirrors ONLY the faces of members the Mail screen
+matched to a sender** (`mailSenderMembers.ts`; Android mirrors every face, for the chat push), so a
+chat face is not kept unsealed on the phone; those files (`files/avatar_*`, pruned at 30 days) and
+the banner copies go with the map's erasure events (`erase_mirrored_faces`). **The file names are
+keyed:** `avatar_<hex>`, an HKDF-SHA256 of the member id under the install's cache key
+(`keyed_face_stem`, purpose `mail-face-name`), so the directory listing is not the list; the banner
+path (`mail_notice_face`) resolves the same name. **A store that began before an erase never lands
+after it:** the page captures an erase generation before it reads the bytes and re-checks it (and
+the membership and the switch) immediately before the call, and Rust refuses a store older than its
+last erase, under the same lock as the erase (`store_mirrored_face`). The banner goes through
+the plugin's `notify` command awaited directly: the plugin's JS `sendNotification` returns void and
+never rejects, so a face the system refuses (it throws in `makeAttachments` and takes the whole
+request) is only catchable on that call; it is then posted plain, said at warn. **Desktop: not supported** - the plugin's desktop path does not use `attachments`, so a desktop
+banner has no face (the web's still does, from its `icon`).
+
+**What a build cannot show.** All of this compiles and is unit tested; what a phone DRAWS is a reading
+(`Reading owed - ` entry in the backlog file).
 
 **The key, and what a rotation costs.** The digest is written ONLY by a full MiConnect sign-in (the
 OIDC callback, `parseProfileClaims`), never by a session refresh, and a member stays signed in for
@@ -514,7 +579,7 @@ Owner feedback on the Mail tab, from the Mi 9T:
 
 ### Review follow-ups (2026-12-08)
 
-"Tout marquer comme lu" shows only when a whole folder is listed (no query, a folder open, something unread: `canMarkFolderRead`). The action takes the same `actTurn` as `act` and `decide`, waits for the outbox to drain and is refused (`behind-owed-actions`) if it still owes, so it never overtakes an older queued `unread`. A failed read restores only the rows it changed, and a live `reloadListed` mid-flight keeps the rows the optimistic read cleared (`clearedByFolderRead`). The Delete key ignores key repeat and an open compose; the row menu traps Tab. On the phone the status strip above `/mail` takes the mail surface (`data-mail-phone`, app.css).
+"Tout marquer comme lu" shows only when a whole folder is listed (no query, a folder open, something unread: `canMarkFolderRead`). The action takes the same `actTurn` as `act` and `decide`, waits for the outbox to drain and is refused (`behind-owed-actions`) if it still owes, so it never overtakes an older queued `unread`. A failed read restores only the rows it changed, and a live `reloadListed` mid-flight keeps the rows the optimistic read cleared (`clearedByFolderRead`). The Delete key ignores key repeat and an open compose; the row menu traps Tab. On the phone `/mail` wears the same top bar as every tab: the phone header owns the status strip, one surface ([section-backdrops](frontend/section-backdrops.md#the-top-bar-one-surface-glass-or-solid)).
 
 ## The search belongs to the list, and a new list starts clean (owner, 2026-12-08)
 

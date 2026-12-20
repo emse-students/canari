@@ -259,6 +259,8 @@ export class LiveChatSession {
   private stopped = false;
   /** The server withholds the chat from me (a named reader, owner 2026-11-04). */
   private chatWithheld = false;
+  /** The composer draws the replay notice: every send then says so (the server's consent per line). */
+  private replayNotice = false;
 
   constructor(opts: LiveChatSessionOptions) {
     this.opts = opts;
@@ -301,9 +303,16 @@ export class LiveChatSession {
    * The player's hook (`LivePlayerChatHook.onKey`): the key its open fetched, and whether that open
    * said the chat is withheld from me - so no chat is drawn before the first poll answers.
    */
-  onKey(keyHex: string, opened: { chatWithheld?: boolean } = {}): void {
+  onKey(keyHex: string, opened: { chatWithheld?: boolean; replayChatKept?: boolean } = {}): void {
     this.setKey(keyHex);
     this.setWithheld(opened.chatWithheld === true);
+    this.setReplayNotice(opened.replayChatKept === true);
+  }
+
+  /** Whether the composer draws the replay notice: exactly what the next sends carry as consent. */
+  setReplayNotice(drawn: boolean): void {
+    this.replayNotice = drawn;
+    console.debug(`[LIVE_CHAT] ${this.liveId}: replay notice ${drawn ? 'drawn' : 'not drawn'}`);
   }
 
   /** The server's numbers (`GET /api/lives/limits`): the longest message and a burst's taps. */
@@ -501,7 +510,8 @@ export class LiveChatSession {
         this.liveId,
         clientId,
         sealed,
-        extractMentionUserIds(text)
+        extractMentionUserIds(text),
+        this.replayNotice
       );
       this.sealedByClientId.delete(clientId);
       if (isTombstone(stored)) {

@@ -332,6 +332,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/box-cleanup.test.sh
 	@bash .github/scripts/tests/workflow-expressions.test.sh
 	@bun .github/scripts/tests/action-pins.test.mjs
+	@bun .github/scripts/tests/app-token-permissions.test.mjs
 	@bun .github/scripts/tests/image-digest-pins.test.mjs
 	@bun .github/scripts/tests/ecosystem-shape-vendored.test.mjs
 	@bun .github/scripts/tests/secret-levels.test.mjs
@@ -384,6 +385,8 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/dependency-ceiling.test.sh
 	@bash .github/scripts/tests/mls-forward-compat.test.sh
 	@bash .github/scripts/tests/android-scope.test.sh
+	@bash .github/scripts/tests/visual-scope.test.sh
+	@bash .github/scripts/tests/visual-diff-pictures.test.sh
 	@bun .github/scripts/tests/changes-outputs.test.mjs
 	@bun .github/scripts/tests/ci-passed-gate.test.mjs
 	@bash .github/scripts/tests/ci-base.test.sh
@@ -474,6 +477,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun tools/test-inventory/lib.test.mjs
 	@bun test tools/store-listings
 	@bun test tools/store-screenshots
+	@bun test tools/demo-screenshots
 	@bun test tools/call-audio-fidelity
 	@bun test tools/video-av-sync
 	@bun test tools/sfu-e2ee-probe

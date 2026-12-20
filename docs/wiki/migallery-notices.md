@@ -1,0 +1,68 @@
+# MiGallery notices: "you have new photos" (N1, Canari's side)
+
+MiGallery tells Canari that a person has new photos of them; Canari sends that person ONE neutral push, only if they turned it on. This page is the contract from Canari's side. The plan, the decisions and the MiGallery half (N2) are in the [backlog entry](backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md); the sign-in handoff that the tap will use is in [sessions](sessions.md#the-sign-in-handoff-to-the-miconnect-sites-2026-11-08).
+
+Charter: principle 1 (the messages and photos are the person's own: the push says nothing of them), principle 3 (opt-in, off by default, never "announce this album").
+
+**BUILT, SWITCHED OFF.** The route answers 404 until `MIGALLERY_NOTICE_KEY` is set. **The owner's C1 step (register rows G2-G3, the privacy policy, MiGallery's `/cgu`, the DPIA rows) must precede any switch-on**; that text is the owner's and is not written here.
+
+## The route
+
+`POST /api/external/gallery/notices`, served by social-service (`src/gallery-notices/`) through ONE exact-path nginx location in `Dockerfile.frontend` (the rest of `/api/external` goes to core-service). No session, only `x-api-key: <MIGALLERY_NOTICE_KEY>`, compared in constant time (both sides hashed first). Its own key, never the shared `EXTERNAL_API_KEY`. Throttled per client address (60 a minute; a 429 is retried by MiGallery).
+
+Body, nothing else anywhere (an extra field is refused, the global whitelist pipe is bypassed on purpose):
+
+```json
+{ "idempotencyKey": "<uuid v4, same on every retry>", "kind": "gallery_new_photos",
+  "recipients": [ { "sub": "<MiGallery id_user>", "newPhotos": 3, "toConfirm": 0 } ] }
+```
+
+`sub` is the MiConnect OIDC subject, which IS the Canari user id (`findOrCreateFromOidc` uses `userinfo.sub` as the primary key; it is also the `sub` of the handoff token), so it maps straight onto `users.id` with no table in between. A sub Canari does not know is counted (a total in the log, never the value) and gets nothing.
+
+**Size.** The contract is 200 recipients per request (MiGallery splits a larger batch, one key each). The ceiling is 300: 300 x 3 fields + the envelope is 903 JSON leaves, under the 1000 the shared host's WAF refuses ([request-body-ceiling](infrastructure/request-body-ceiling.md)); above it the route answers 413 and nginx caps the body at 256 KB.
+
+## Answers, and what MiGallery does with each
+
+| Answer | When | MiGallery |
+| --- | --- | --- |
+| 200 `{status:"accepted"}` | first time the key is seen | deletes the batch |
+| 200 `{status:"duplicate"}` | the key was already seen; nothing sent | deletes the batch |
+| 404 | **no key configured here** (switched off): the route is absent | blocked, no loss |
+| 401 | a key is configured and the caller's is missing or wrong | blocked, no loss |
+| 400 | invalid body (below) | dropped for good |
+| 413 | more than 300 recipients | dropped for good |
+| 429 / 5xx | throttled, or the receipt could not be written | retried with the same key |
+
+An unconfigured key answers **404**, not 401: an estate that has not switched the notice on looks exactly like an estate without the route, and a prober learns nothing. The key is checked BEFORE the body, so a wrong key with a bad body is 401.
+
+**Invalid (400):** not an object; a field beyond `idempotencyKey`, `kind`, `recipients` (or beyond `sub`, `newPhotos`, `toConfirm` in a recipient); a key that is not a uuid v4; a `kind` other than `gallery_new_photos`; no recipient; an empty or over-255 `sub`; a duplicate `sub` in the batch; `newPhotos` not an integer >= 1; `toConfirm` not an integer >= 0. **Not refused: an unsorted list.** "Sorted by sub" is MiGallery's own determinism and its collation is not in the contract; dropping a batch for good over an order this side does not need would lose notices for nothing. 422 is not used.
+
+## Idempotence and retention
+
+Table `external_notice_receipts (source, "idempotencyKey")`, primary key on the pair (migration 240, additive). One statement, `INSERT ... ON CONFLICT DO NOTHING RETURNING`, decides the send BEFORE any push: no row back means "already seen" (200, nothing sent). Idempotence comes from this row, never a clock. The receipt and the outbox commit together, so nothing is lost between them (below).
+
+**The 200 is truthful (one transaction).** The receipt, the users read, the opt-in read and one `external_notice_outbox` row per person to notify are written in ONE transaction. Any failure rolls the receipt back and answers 5xx, so MiGallery retries on a clean slate; a 200 means every push is durably owed. Crash or deploy after the commit: nothing is lost, the outbox is drained at boot and every minute. **The worker is single-flight per process** (a kick during a drain only asks for one more pass), **claims in one short statement** (`FOR UPDATE SKIP LOCKED`, `attempts + 1` and a 120 s lease written before the push), **pushes outside any transaction** (no pooled connection or row lock is held across the network), then settles in a second short transaction: rows chat-delivery answered for are deleted, a failed row waits for its lease (one retry a minute at most; a second drain or replica burns no attempt before that). A row is eligible only when its lease has expired, so a crash mid-push repeats at most one courtesy push after the lease: delivery is at-least-once per row (the push layer has no dedup key).
+
+**Give-up is by AGE, not by a count of passes:** a row is exhausted only when it is older than 1 hour AND has been attempted at least 3 times, so a deploy or a chat-delivery outage of minutes or tens of minutes never kills it. It is then ACCUSED at error ("GIVEN UP") and kept until the 90-day purge. A notice hours late is worse than none.
+
+**Erasure.** An outbox row holds an account id, so it is erased WITH the account: `external_notice_outbox.userId` is classified `delete` in `account-erasure.ts` and its statement runs in the social erasure (`account-erasure.coverage.spec.ts` gates it; the integration spec runs the statement on a real row). A receipt holds no person (source, batch key, count) and is classified as such. The register rows for the notice (C1) are the owner's and must name the outbox and its erasure.
+
+Receipts are kept 90 days (daily purge in `GalleryNoticesService`), three times MiGallery's 30-day horizon for a parked batch. A row holds the source, the key and the recipient count: no person.
+
+## The push
+
+New opt-in category `gallery` (chat-delivery `push-category.ts` and its frontend mirror, pinned by `categories.contract.test.ts`): OFF until the account turns the push on in Settings, notifications; push only, nothing in the bell. Content key `social_gallery_new_photos`, floored at 1.12.1.
+
+- **Content-free.** The sentence is FIXED, composed on the device from the key ("Nouvelles photos de toi" / "Open Canari to find them on MiGallery."): no count, no album, no photo, no name. The counts MiGallery sends are validated and then dropped, never stored or logged per person; a lock screen, FCM and APNs see nothing of them. (The brief asked for counts as an example; the fixed sentence is the stricter reading of principle 1 and 3, and a count can be added later without a contract change.)
+- **Wake only.** The push carries `wakeOnly: true`; chat-delivery (`utils/wake-only-push.ts`) sends it only as the content-free envelope wake, and SKIPS (logged) a device that would be sent the full push: estate not in `push_mode = wake`, or a binary that cannot fetch an envelope. Never the content in its place.
+- **Off the request path.** The answer returns once the transaction commits; the worker sends from the outbox, ten at a time, each in its own try. The log says what chat-delivery really did: `N woken a device, M had no device to wake (wake-only skip or no token), K failed and kept for retry`, so the skip rate is visible at the source. A SIGTERM waits for the running drain (`settle`).
+- **Who receives it.** Only an Android or iOS device whose binary declares `wakeVersion >= 2` **while the estate's `platform_config.push_mode` is `wake`** (default `full`; it has never been `wake` on production, [content-free-push](protocols/content-free-push.md)). Push tokens exist for Android and iOS only: the web app and the desktop build have none and never receive it, and a phone on `full` mode or an older binary is skipped, logged, never sent the full push. Until `push_mode` is switched to `wake`, nobody receives this notice; the Settings text says plainly that only phones on content-free notifications get it. The switch is drawn for everyone because the account choice is shared by all its devices.
+- **Tap.** Until the `/ecosystem/migallery?dest=/mes-photos` route exists (the remaining part of N1 in the backlog entry), the tap opens the notification list.
+
+## Switch
+
+`MIGALLERY_NOTICE_KEY` (GitHub secret `MIGALLERY_NOTICE_KEY`, dev `DEV_MIGALLERY_NOTICE_KEY`; [MIGRATION](../../infrastructure/MIGRATION.md)). Unset is OFF on both estates and locally. There is no second flag: the opt-in category is the per-person switch.
+
+## Checks
+
+`gallery-notices.spec.ts` (key, body, controller: every answer class, no sub in a log line) and `gallery-notices.integration.spec.ts` against real PostgreSQL (a failing outbox insert rolls the receipt back, concurrent claims are disjoint, the claim and insert SQL with empty and non-empty lists, the lease, single-flight, a ten-minute outage survived, give-up only past the age bound, boot drain, purge); chat-delivery `messaging.push-envelope.spec.ts` (wake-only never sent full, flag never stored); `push-category.spec.ts` and the frontend contract test (the category). Phone reading, owed once switched on: a batch gives ONE push per phone, none with the category off.

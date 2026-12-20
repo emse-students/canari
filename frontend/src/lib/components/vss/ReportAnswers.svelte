@@ -2,14 +2,12 @@
   import { onMount } from 'svelte';
   import { Paperclip } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import { answerText, commentText, otherText } from '$lib/forms/answerText';
   import type { Selections } from '$lib/forms/fillAnswers';
-  import { questionItemsOf } from '$lib/forms/formBlocks';
   import { m } from '$lib/paraglide/messages';
   import { downloadDecryptedFile } from '$lib/utils/fileDownload';
   import { Log } from '$lib/utils/Log';
+  import { answeredLines } from '$lib/vss/answeredLines';
   import {
-    isAttachmentRef,
     openAttachment,
     savedName,
     type AttachmentRef,
@@ -33,25 +31,7 @@
 
   let { document, answers, source, resume }: Props = $props();
 
-  const lines = $derived(
-    questionItemsOf(document.questions)
-      .map((item) => {
-        const answer = answers[item.id];
-        const file = item.type === 'file' && isAttachmentRef(answer) ? answer : null;
-        return {
-          id: item.id,
-          label: item.label,
-          file,
-          // A file answer this build cannot read says nothing rather than a staged id or a key.
-          text:
-            item.type === 'file'
-              ? ''
-              : answerText(answer, item, undefined, null, otherText(answers, item.id)),
-          comment: commentText(answers, item.id),
-        };
-      })
-      .filter(({ text, comment, file }) => text || comment || file)
-  );
+  const lines = $derived(answeredLines(document, answers));
 
   /** The files whose chunks are all on the server, by id; null until the server answered. */
   let whole = $state<Set<string> | null>(null);

@@ -5,6 +5,8 @@ import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion'
 import { Log } from '$lib/utils/Log';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { normalizeMailAddress } from './eligibility';
+import { forgetMailFacesMirror } from './mailFacesMirror';
+import { bumpMailMirrorGeneration } from './mailSenderMembers';
 
 /**
  * THE NEW-MAIL WATCHER'S HIGH-WATER MARK - WHAT MAKES "ALREADY NOTIFIED" A DURABLE FACT
@@ -108,6 +110,9 @@ export function platformCursorStore(): MailCursorStore {
  */
 export async function forgetNativeMailWatch(userId: string): Promise<void> {
   if (!isTauriRuntime()) return;
+  // A new erase generation AT ONCE: every mirrored-face store already in flight is stale from this
+  // line on, so none can land after the erase below (`mailSenderMembers.ts`).
+  bumpMailMirrorGeneration();
   if (isAndroidTauriRuntime()) {
     // ONE ordered op (review of #4213, P3-2): the copy erased, the native runs stopped and joined,
     // THEN the cursor - so a run cannot write it back, and no second, unordered deleter races an arm.
@@ -133,6 +138,9 @@ export async function forgetNativeMailWatch(userId: string): Promise<void> {
     // watcher's chain interleaves with the take-down and the erasure (`mailShownNotices.ts`).
     const { forgetShownMailNotices } = await import('./mailShownNotices');
     await forgetShownMailNotices(userId, forget);
+    // The faces mirrored for the banner go with the cursor (the switch off, D8, the local wipe): the
+    // map of Android is erased by its native forget above, this is iOS's share of the same event.
+    await forgetMailFacesMirror(userId);
     return;
   }
   await forget();

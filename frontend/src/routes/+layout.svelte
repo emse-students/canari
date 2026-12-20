@@ -6,6 +6,8 @@
   import { pageScrollPaddingClass } from '$lib/components/layout/pageScrollPadding';
   import { ensureMyAssociations, retryFailedMyAssociationsProbe } from '$lib/associations/api';
   import { followAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
+  import { installedStaleBuildRecovery } from '$lib/utils/staleBuild';
+  import { unloadPromptAllowed } from '$lib/navigation/unloadPrompt';
   import { afterNavigate, beforeNavigate, goto, onNavigate, preloadData } from '$app/navigation';
   import {
     onArrivedAtEntry,
@@ -35,6 +37,7 @@
   import { screenCover } from '$lib/actions/coversScreen.svelte';
   import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
   import { watchPendingSaveOutcome } from '$lib/utils/pendingSaveOutcome';
+  import { watchLongTasks } from '$lib/utils/longTaskWatch';
   import {
     askCallChannelDndIfOwed,
     DND_REGRANT_TOAST_MS,
@@ -247,7 +250,32 @@
     syncNativeGround('boot-gate');
   });
 
-  beforeNavigate(({ from, to, shallow, type }) => {
+  beforeNavigate(({ from, to, shallow, type, cancel }) => {
+    // A tab left behind by a deploy (a lazy module failed and the server serves another build) loads
+    // the new build with this very navigation, once per build (`staleBuild.takeNavigationReload`).
+    // Only a link or a goto that changes the page: a hash-only link stays on this document, so it
+    // must not spend the once-per-build guard, and Back/Forward (`popstate`) is left to Kit.
+    if (
+      to &&
+      !shallow &&
+      (type === 'link' || type === 'goto') &&
+      !(
+        from &&
+        from.url.origin === to.url.origin &&
+        from.url.pathname + from.url.search === to.url.pathname + to.url.search
+      )
+    ) {
+      // THE ONE UNLOAD-PROMPT GATE (`unloadPrompt.ts`, `unloadPrompt.callSites.test.ts`): a departure
+      // that prompts are suppressed for (a sign-out) is never held by this load. A reader with unsaved
+      // work still gets the ONE prompt: `assign` raises `beforeunload`, which only the gate's own
+      // listener answers.
+      if (!unloadPromptAllowed()) return;
+      if (installedStaleBuildRecovery()?.takeNavigationReload()) {
+        cancel();
+        window.location.assign(to.url.href);
+        return;
+      }
+    }
     // The entry being left keeps its offset for a Back to it (`lib/navigation/navigationMemory.ts`,
     // which ignores a shallow navigation of any type itself).
     onLeavingEntry({ type, shallow, from, to }, pageScrollWrap?.scrollTop ?? 0, pageScrollWrap);
@@ -278,6 +306,8 @@
     const disposeKeyboardMedia = installKeyboardMediaDispatcher();
     // What became of a save the OS killed the app behind (the picker outlived the process), told once.
     const disposePendingSaveOutcome = watchPendingSaveOutcome();
+    // Every main-thread stall of 250 ms or more is said with its start, so a log names the phase it fell in.
+    const stopLongTaskWatch = watchLongTasks();
     // A stored transcript lives and dies with its message, so the erasure watches every message write
     // from the START of the app, not from the first transcript block that mounts (null while the
     // feature is not compiled in: nothing was ever stored, and none of it is in the build).
@@ -358,6 +388,7 @@
       disposePressedClickGuard();
       disposeKeyboardMedia();
       disposePendingSaveOutcome();
+      stopLongTaskWatch();
       stopOwedDmMarkDrain();
       stopDeletedAccountGuards();
       disposeDynamicType();

@@ -170,6 +170,8 @@ A conversation whose only members are the account's own devices, end-to-end (cha
   - another holder means `self-conversation-arriving`;
   - none means one more request with `replaceUnheld`.
 
+  **Only the MLS tree makes a group the account's own** ([tree check](chat-self-conversation-tree-check.md)).
+
   The notes are believed only from the answer's own `kind: 'self'` (`SelfConversationUnsupportedError`, [legacy-compatibility](../../legacy-compatibility.md)).
 - **Loss notice** (`SelfConversationLossNotice.svelte`): while a single device holds the notes, the top says losing it loses
   them and links the `.canari` backup. A holder is an active device with `selfConversationVersion >= SELF_CONVERSATION_VERSION`

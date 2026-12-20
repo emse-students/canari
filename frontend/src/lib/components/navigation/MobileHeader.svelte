@@ -13,8 +13,15 @@
   import { m } from '$lib/paraglide/messages';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
   import { phoneHeaderControls } from './phoneHeaderControls';
+  import { topBarSurface } from '$lib/mobile/topBarSurface';
 
-  // While mounted, `app.css` paints the status strip above the header with its surface (U8).
+  /** Glass or solid, decided once per platform (`topBarSurface.ts`); the status strip follows it in CSS. */
+  const surface = topBarSurface();
+
+  // While mounted, `app.css` folds the status strip INTO the header (one surface, `.phone-header`), so the
+  // header owns the safe-area inset, and the section backdrop runs under both. An effect, not markup: the
+  // shell above this component is the node that must change, and the effect flushes in the same task as
+  // the mount, before the next paint, so no frame draws the old layout.
   $effect(() => {
     document.documentElement.setAttribute('data-phone-header', '');
     return () => document.documentElement.removeAttribute('data-phone-header');
@@ -62,8 +69,11 @@
 <header
   data-swipe-nav-ignore
   data-guide-chrome
-  class="border-cn-border z-20 flex h-14 shrink-0 items-center justify-between
- border-b bg-(--surface-elevated) px-3 md:hidden"
+  data-top-bar={surface}
+  class="phone-header border-cn-border z-20 flex shrink-0 items-center justify-between border-b px-3 md:hidden {surface ===
+  'glass'
+    ? 'glass-surface'
+    : ''}"
 >
   <a
     href={resolve('/posts')}

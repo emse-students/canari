@@ -490,6 +490,25 @@ describe('LoudnessAudio - the wiring', () => {
     warn.mockRestore();
   });
 
+  it('the WebKit stream sentence is said for the FIRST stream of the session, the rest counted', () => {
+    const { mount } = setup({ webkit: true });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const handles = [mount(LOUD, true), mount(LOUD, true), mount(LOUD, true)];
+    for (const { video } of handles) video.unmuteAndPlay();
+    const lines = warn.mock.calls.flat().map(String);
+    expect(lines.filter((l) => l.includes('stream on WebKit'))).toHaveLength(1);
+    expect(lines.filter((l) => l.includes('FALLBACK: a WebKit stream'))).toHaveLength(1);
+    for (const { handle } of handles) handle.destroy();
+    warn.mockRestore();
+  });
+
+  it('a later WebKit stream that ends DIFFERENTLY from the first is said again', () => {
+    const { audio } = setup({ webkit: true });
+    expect(audio.firstWebKitOutcome('ignores-volume')).toBe(true);
+    expect(audio.firstWebKitOutcome('ignores-volume')).toBe(false);
+    expect(audio.firstWebKitOutcome('applied')).toBe(true);
+  });
+
   it('a blob on WebKit IS routed', () => {
     const { contexts, mount } = setup({ webkit: true });
     const { video, handle } = mount(LOUD, false);

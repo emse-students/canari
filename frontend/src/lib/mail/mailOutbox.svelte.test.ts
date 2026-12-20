@@ -849,6 +849,17 @@ describe('the undo window of a send (a not-before time on the durable entry)', (
     expect(mailOutboxKeys(USER)).toEqual([]);
   });
 
+  it('an entry that cannot be examined now is neither "too late" nor taken back: it stays queued', async () => {
+    const server = fakeServer();
+    const { box, state } = outbox(server);
+    const outcome = await box.send(message(), { undoWindowMs: 5000 });
+    if (outcome.kind !== 'undoable') throw new Error('expected undoable');
+    state.key = null; // the device key is not held now
+    expect(await box.cancelSend(outcome.slot)).toBe('unreadable');
+    state.key = KEY_A;
+    expect(mailOutboxKeys(USER)).toHaveLength(1); // still queued, untouched
+  });
+
   it('a clock that jumped BACKWARDS never holds a send: it is due, and cannot be taken back', async () => {
     const server = fakeServer();
     const { c, now } = clock();
@@ -1054,8 +1065,8 @@ describe('the undo window of a send (a not-before time on the durable entry)', (
     const { box, state } = outbox(server, { now });
     const outcome = await box.send(message(), { undoWindowMs: 5000 });
     if (outcome.kind !== 'undoable') throw new Error('expected undoable');
-    state.key = null;
-    expect(await box.cancelSend(outcome.slot)).toBeNull();
+    state.key = null; // no device key: the entry cannot be examined, let alone taken back
+    expect(await box.cancelSend(outcome.slot)).toBe('unreadable');
     expect(mailOutboxKeys(USER)).toHaveLength(1);
     state.key = KEY_A;
     c.t += 5000;

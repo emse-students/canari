@@ -118,9 +118,11 @@ export function relayTransport(
       let opened = false;
       let closedByUs = false;
       let ended = false;
+      let openedAt = 0;
 
       ws.onopen = () => {
         opened = true;
+        openedAt = Date.now();
         Log.d('MAIL-RELAY', 'open');
         resolve({
           send(bytes) {
@@ -161,7 +163,10 @@ export function relayTransport(
         if (ended) return;
         ended = true;
         const end = relayEnd(event.code, closedByUs);
-        if (end.kind === 'failed' || end.kind === 'refused') Log.w('MAIL-RELAY', 'ended', end);
+        // `aliveMs` tells a cut at a hop's idle bound (a round number) from a reset or a refusal (near 0).
+        const aliveMs = Date.now() - openedAt;
+        if (end.kind === 'failed' || end.kind === 'refused')
+          Log.w('MAIL-RELAY', 'ended', { ...end, aliveMs });
         else Log.d('MAIL-RELAY', 'ended', end);
         handlers.onEnd(end);
       };

@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="19/12/2026"
+  updated="20/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -151,27 +151,46 @@
           cache la photo). C'est le prix de ces photos, que nous avons choisi de payer et que nous
           vous disons ici : les adresses extérieures à l'École ne sont jamais envoyées pour cette
           photo Canari, et l'arrivée d'un nouveau mail n'envoie rien (sa notification ne montre une
-          photo que si l'application connaît déjà l'expéditeur). Pour un expéditeur extérieur à
-          l'École (jamais pour une adresse etu.emse.fr ou emse.fr), l'application affiche sa photo
-          Gravatar s'il en a une (réglage « Photos Gravatar des expéditeurs », activé par défaut,
-          que vous pouvez couper) : votre appareil envoie au serveur de Canari, avec votre
-          connexion, une empreinte (SHA-256) de l'adresse de l'expéditeur, jamais l'adresse
-          elle-même, et c'est le serveur de Canari qui la demande à Gravatar (section 4). Le serveur
-          apprend donc, au moment de la demande, l'empreinte des expéditeurs extérieurs affichés sur
-          votre écran ; il ne l'inscrit dans aucun journal et garde 24 heures en mémoire la réponse
-          de Gravatar pour chaque empreinte, sans la rattacher à vous. Vous pouvez y ouvrir
-          n'importe quelle boîte de l'École dont vous avez le mot de passe (la vôtre, ou une boîte
-          partagée ou d'association) en tapant son adresse. Votre mot de passe n'est conservé que si
-          vous cochez « Se souvenir », et seulement sur votre appareil, chiffré avec la clé de cet
-          appareil, avec l'adresse de la boîte qu'il ouvre ; il est effacé à la déconnexion. Sur
-          iPhone, si vous activez « Notifications de nouveaux mails » avec le mot de passe retenu,
-          Canari retient seulement que cet appareil le demande, et lui envoie toutes les dix minutes
-          une notification silencieuse qui ne contient rien d'autre que son type : c'est votre
-          iPhone qui consulte alors votre boîte et affiche ce qui est nouveau ; le serveur n'apprend
-          ni votre adresse, ni vos mails, ni leur nombre. Ce choix est effacé quand vous désactivez
-          la fonction, à la déconnexion et à la suppression du compte. Les images distantes d'un
-          mail ne sont chargées que si vous le demandez pour ce mail, pour qu'aucun expéditeur ne
-          sache quand et où vous l'avez lu (principe 3, votre attention n'est pas à vendre).
+          photo que si l'application connaît déjà l'expéditeur). Pour que cette photo figure aussi
+          dans la notification d'un mail reçu application fermée, votre appareil Android garde,
+          chiffrée avec la clé de cette installation, la liste des adresses de l'École dont
+          l'application a déjà appris, sur votre écran, qu'elles sont celles de membres de Canari
+          que vous pouvez voir, avec l'identifiant du membre : 500 adresses au plus, aucune plus
+          vieille que 30 jours (une adresse plus ancienne est retirée du fichier lui-même, pas
+          seulement masquée, et une adresse dont le serveur répond ensuite qu'elle n'est plus celle
+          d'un membre en est retirée aussi). Cette liste ne quitte jamais l'appareil et ne déclenche
+          aucune demande au serveur ; elle est effacée dès qu'un blocage change, à la déconnexion,
+          quand vous coupez les notifications de mail et à la suppression du compte. Sur iPhone, il
+          n'y a pas de liste : seules les photos des expéditeurs que l'application a reconnus comme
+          membres sont gardées, non chiffrées, dans le stockage de l'application, sous un nom
+          brouillé par la clé de cette installation (le nom du fichier ne révèle pas qui est
+          l'expéditeur), pas plus de 30 jours, et une copie est jointe à la notification ; elles
+          sont effacées aux mêmes moments que la liste Android. Ni la liste Android ni les photos
+          iPhone ne sont gardées tant que les notifications de nouveaux mails sont coupées. Sur
+          Android, les fichiers de photos eux-mêmes (ceux qui servent déjà aux notifications de
+          discussion) sont écrits pour toute photo affichée par l'application, y compris dans
+          l'onglet Mail, que ce réglage soit coupé ou non. Sur ordinateur, aucune photo n'y est
+          ajoutée. Pour un expéditeur extérieur à l'École (jamais pour une adresse etu.emse.fr ou
+          emse.fr), l'application affiche sa photo Gravatar s'il en a une (réglage « Photos Gravatar
+          des expéditeurs », activé par défaut, que vous pouvez couper) : votre appareil envoie au
+          serveur de Canari, avec votre connexion, une empreinte (SHA-256) de l'adresse de
+          l'expéditeur, jamais l'adresse elle-même, et c'est le serveur de Canari qui la demande à
+          Gravatar (section 4). Le serveur apprend donc, au moment de la demande, l'empreinte des
+          expéditeurs extérieurs affichés sur votre écran ; il ne l'inscrit dans aucun journal et
+          garde 24 heures en mémoire la réponse de Gravatar pour chaque empreinte, sans la rattacher
+          à vous. Vous pouvez y ouvrir n'importe quelle boîte de l'École dont vous avez le mot de
+          passe (la vôtre, ou une boîte partagée ou d'association) en tapant son adresse. Votre mot
+          de passe n'est conservé que si vous cochez « Se souvenir », et seulement sur votre
+          appareil, chiffré avec la clé de cet appareil, avec l'adresse de la boîte qu'il ouvre ; il
+          est effacé à la déconnexion. Sur iPhone, si vous activez « Notifications de nouveaux mails
+          » avec le mot de passe retenu, Canari retient seulement que cet appareil le demande, et
+          lui envoie toutes les dix minutes une notification silencieuse qui ne contient rien
+          d'autre que son type : c'est votre iPhone qui consulte alors votre boîte et affiche ce qui
+          est nouveau ; le serveur n'apprend ni votre adresse, ni vos mails, ni leur nombre. Ce
+          choix est effacé quand vous désactivez la fonction, à la déconnexion et à la suppression
+          du compte. Les images distantes d'un mail ne sont chargées que si vous le demandez pour ce
+          mail, pour qu'aucun expéditeur ne sache quand et où vous l'avez lu (principe 3, votre
+          attention n'est pas à vendre).
         </dd>
       </div>
       <div>
@@ -283,13 +302,24 @@
           donné. Les messages du chat sont chiffrés avec la même clé ; leur auteur est connu du
           serveur et son nom est affiché aux autres spectateurs. Les réactions (cœur, rire, bravo,
           feu, poussin) ne sont pas chiffrées : le serveur enregistre qui réagit et compte les
-          réactions. <strong>Rediffusion :</strong> un direct d'au moins 30 secondes devient une publication
-          de rediffusion, visible par le même public que le direct pendant la durée indiquée en section
-          6, avec le temps qu'il lui reste ; elle garde au plus les 3 dernières heures de la vidéo (les
-          mêmes segments chiffrés, avec la clé du direct et sa dernière image d'aperçu), son titre comme
-          texte, et reçoit commentaires et réactions comme une publication. Le chat et les réactions du
-          direct ne sont pas rediffusés : ils sont supprimés quand la rediffusion est publiée. Elle ne
-          peut être ni republiée ni repartagée dans un fil ; ceux qui peuvent la voir peuvent l'enregistrer
+          réactions. <strong>Rediffusion :</strong> un direct d'au moins 30 secondes devient une
+          publication de rediffusion, visible par le même public que le direct pendant la durée
+          indiquée en section 6, avec le temps qu'il lui reste ; elle garde au plus les 3 dernières
+          heures de la vidéo (les mêmes segments chiffrés, avec la clé du direct et sa dernière
+          image d'aperçu), son titre comme texte, et reçoit commentaires et réactions comme une
+          publication. Les réactions du direct ne sont pas rediffusées : elles sont supprimées quand
+          la rediffusion est publiée. <strong>Chat conservé avec la rediffusion :</strong> lorsque l'app
+          l'indique sous la zone de saisie du chat (« Tes messages sont conservés avec la rediffusion
+          »), les messages que vous envoyez pendant que cette indication est affichée sont conservés avec
+          la rediffusion (c'est enregistré pour chaque message au moment de l'envoi, jamais déduit ensuite
+          : un message écrit avant l'indication, ou depuis une version de l'app qui ne l'affiche pas,
+          est supprimé à la publication), toujours chiffrés avec la clé du direct, avec leur place dans
+          la vidéo, et supprimés avec elle (au plus 3 jours, jamais plus), quelle que soit la cause de
+          la suppression. Les messages masqués, ceux d'un spectateur retiré et ceux antérieurs à la première
+          image ne sont pas conservés. Vous pouvez retirer vous-même un de vos messages de la rediffusion
+          à tout moment, et la suppression de votre compte supprime vos messages. Sans cette indication,
+          le chat n'est pas rediffusé : il est supprimé quand la rediffusion est publiée. Elle ne peut
+          être ni republiée ni repartagée dans un fil ; ceux qui peuvent la voir peuvent l'enregistrer
           sur leur appareil, comme un CanaReel. Aucune notification ne l'annonce, et la regarder ne prend
           pas de place de spectateur. Un direct coupé par la modération ou arrêté par la suppression du
           compte n'en laisse pas, et la suppression du compte de la personne qui diffusait met fin à ses
@@ -806,7 +836,23 @@
           l'heure et l'adresse de la page dans son journal (section 6) : nous demandons à l'École de
           ne plus le faire pour ces pages avant l'ouverture d'un dispositif réel. Le réseau d'où
           vous écrivez peut aussi garder votre adresse. La version web est servie par notre serveur
-          ; l'application installée est plus sûre, et la page le dit.
+          ; l'application installée est plus sûre, et la page le dit. L'état de votre dossier (reçu,
+          pris en charge, clos, retiré) est écrit dans le dossier lui-même, que les référents et
+          vous lisez ; le serveur n'en garde que ce qui lui sert à agir, par semaine : son état, la
+          semaine de clôture et la semaine de destruction prévue. Un dossier clos ou retiré est
+          détruit par la machine cinq ans après sa clôture ou son retrait, et le dispositif peut
+          fixer une autre durée, que vous voyez ; les référents ne peuvent que la prolonger, par une
+          décision inscrite dans le dossier. Vous pouvez retirer votre signalement (les référents
+          n'agissent plus, rien n'est effacé) ou demander l'effacement du dossier, qui a lieu au
+          bout de quatorze jours, ou du délai que fixe le dispositif, et que vous pouvez annuler
+          pendant ce délai, depuis n'importe quel appareil, avec votre code. Un référent ne peut
+          exporter votre dossier en PDF qu'avec votre consentement, valable pour un seul export ; le
+          fichier est fabriqué sur son téléphone, sans passer par notre serveur, et l'export est
+          inscrit dans le dossier. Un effacement atteint la base de données en service, pas les
+          sauvegardes, où la donnée peut subsister jusqu'à 14 jours, ni un PDF déjà exporté sur le
+          téléphone d'un référent. Quand un dossier est détruit, le serveur ne garde de lui qu'un
+          identifiant opaque, sans aucun contenu, jusqu'à ce que chaque téléphone de référent ait
+          confirmé avoir supprimé sa copie ; il est alors effacé.
         </dd>
       </div>
       <div>
@@ -1219,18 +1265,19 @@
             <td>
               L'image d'aperçu est remplacée environ toutes les 16 secondes, et la précédente est
               conservée jusqu'au remplacement suivant : une image d'aperçu vit donc environ 32
-              secondes. Avec une rediffusion, le chat et les réactions sont supprimés quand elle est
-              publiée, peu après la fin du direct, et la vidéo et la dernière image d'aperçu sont
-              gardées avec elle (ligne précédente), tout comme la fiche du direct (titre, personne
-              qui diffuse, association, heures) et la liste des spectateurs retirés, jusqu'à la
-              suppression de la rediffusion. Un direct sans rediffusion est entièrement supprimé à
-              sa fin (par vous, après 60 secondes sans vidéo, par une coupure de la modération ou à
-              la suppression de votre compte). Après une coupure, la vidéo est supprimée aussitôt ;
-              après la suppression du compte, dans les 30 secondes ; à une autre fin, elle l'est une
-              fois que les derniers spectateurs ont fini de la recevoir, en principe dans la minute.
-              Une suppression qui échoue est reprise toutes les 30 secondes. Un segment mis en cache
-              par notre serveur web ou par l'appareil d'un spectateur : deux minutes au plus après
-              sa dernière lecture
+              secondes. Avec une rediffusion, les réactions sont supprimées quand elle est publiée,
+              peu après la fin du direct (le chat aussi, sauf s'il est conservé avec la rediffusion
+              : il est alors supprimé avec elle, section Directs), et la vidéo et la dernière image
+              d'aperçu sont gardées avec elle (ligne précédente), tout comme la fiche du direct
+              (titre, personne qui diffuse, association, heures) et la liste des spectateurs
+              retirés, jusqu'à la suppression de la rediffusion. Un direct sans rediffusion est
+              entièrement supprimé à sa fin (par vous, après 60 secondes sans vidéo, par une coupure
+              de la modération ou à la suppression de votre compte). Après une coupure, la vidéo est
+              supprimée aussitôt ; après la suppression du compte, dans les 30 secondes ; à une
+              autre fin, elle l'est une fois que les derniers spectateurs ont fini de la recevoir,
+              en principe dans la minute. Une suppression qui échoue est reprise toutes les 30
+              secondes. Un segment mis en cache par notre serveur web ou par l'appareil d'un
+              spectateur : deux minutes au plus après sa dernière lecture
             </td>
           </tr>
           <tr>
@@ -1408,8 +1455,10 @@
           <tr>
             <td>Dossiers de signalement (violences sexistes et sexuelles)</td>
             <td>
-              Fixée avec les référents avant l'ouverture d'un dispositif réel ; aucun dossier
-              n'existe pour l'instant
+              Cinq ans après la clôture ou le retrait du dossier, durée que chaque dispositif peut
+              modifier et que les référents peuvent seulement prolonger, par une décision inscrite
+              dans le dossier ; quatorze jours après une demande d'effacement, délai que chaque
+              dispositif peut modifier et que la personne peut annuler
             </td>
           </tr>
           <tr>

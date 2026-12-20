@@ -62,3 +62,49 @@ association page, forms, settings, games (minesweeper, CanaQuiz list).
 
 Add `get<AppType>('/api/path', () => value)` to the right `routes/` file; `:name` segments are
 parameters. Keep everything obviously fictional (Fictif / Exemple) and deterministic.
+
+## Before and after on a pull request
+
+The job pair `visual-shoot` / `visual-comment` of `ci.yml` (no fifth visible workflow) runs when the
+`visual` scope of `ci-scopes.sh` is true: a non-test file of `frontend/src`, `static`, `messages`, the
+build config, `frontend/demo` or `tools/demo-screenshots` changed. A docs-only or backend-only pull
+request skips both. **Neither is a need of `CI passed`** (`ci-passed-gate.test.mjs` lists them as the
+only advisory jobs): a difference informs the reviewer, never blocks. A crash of the tool goes red on
+the job and is said in the comment.
+
+- `visual-shoot` (`contents: read`, runs the pull request's code): builds the demo of the base commit
+  and of the merge commit, shoots both with THE PULL REQUEST'S shooter (`tools/demo-screenshots`,
+  so a change of the shooter never reads as a change of the interface), 10 screens x light/dark x
+  phone/desktop = 40 pictures a side, compares pixel for pixel with NO tolerance, uploads an artifact.
+  A base from before the demo existed is said ("la base n'a pas encore le mode démo"), not failed.
+- `visual-comment` (`contents: write`, `pull-requests: write`, never for a fork): runs only code of the
+  BASE commit, treats the artifact as data (a picture name must be `<screen>-<theme>-<viewport>.png` of a
+  screen the base knows, under 2 MiB), publishes the differing pictures and updates ONE comment found by a
+  hidden marker. A fork's token is read-only and its code never gets a write token: a fork reads the
+  artifact and the job summary.
+- **Where the pictures live**: the branch `ci-screenshots` of this repository (`pr-<n>/<run>/{before,after}/`),
+  served by raw.githubusercontent.com, which renders in the comment of a public repository. The branch
+  holds ONE amended commit, so it never grows a history; each run replaces its pull request's directory
+  and removes those of MERGED or CLOSED pull requests (an unreadable state keeps them) (no `closed` trigger, which would run the whole suite
+  on every close). **Rejected: a hosted preview or image service** (owner, 2026-12-16: no hosted site).
+  **Rejected: the workflow artifact alone**: it cannot be embedded in a comment, needs a login and expires.
+  **Rejected: base64 in the comment**: a comment is capped at 65,536 characters, one picture is far more.
+  **Rejected: release assets**: they fill the release list (`gh release list` is the shipped version).
+- **Why the pixels are stable** (fixed at the source): the clock is the demo's; the time zone is
+  Europe/Paris and the locale fr-FR by DevTools; reduced motion is on and every CSS animation is off; the
+  rasteriser is software with no sub-pixel text or hinting and one colour profile (`RASTER_FLAGS` in
+  `session.mjs`); the shot is taken once several consecutive frames are byte-identical (6, more for the busiest
+  screens); fonts are awaited; the per-place "seen" markers are cleared so the unread dot never depends on
+  screen order; a Chrome launch that never answers a screenshot is retried whole. the open conversation is clicked with a REAL pointer (`realClick`: trusted `Input.dispatchMouseEvent`, a move with a delta, then press and release), because the app marks a conversation read only for an attended, focused window and a script's `click()` is neither (the unread badge of its row flickered between shoots; 10 shoots in a row are byte-identical in all four combinations), and the shot waits for the PROOF (`proof`: the row's badge is gone) instead of counting frames; a screen waits for text that proves it is drawn; a screen whose
+  data no fixture answers ("[DEMO] unhandled request") fails the shoot by name instead of being compared.
+- Run it by hand: `cd frontend && bun run demo:build`, then
+  `bun tools/demo-screenshots/shoot.mjs --build frontend/build --out shots/after`, the same on a checkout
+  of the base into `shots/before`, then `bun tools/demo-screenshots/compare.mjs --before shots/before --after shots/after --out visual`.
+
+### The language is pinned, and the proofs come from the catalogue (2026-12-17)
+
+The shooter writes `PARAGLIDE_LOCALE=fr` into the profile before the page runs (`session.mjs`). Paraglide reads localStorage, then the browser's language, and the CDP locale override does not reach `navigator.language`: a Linux runner's Chrome answered English, so agenda, mail and settings (the three screens whose proof is a UI label; the others wait for fixture data) timed out on BOTH sides while a French Windows machine passed. Each such proof is now read from `messages/fr.json` by key (`fr('calendar_heading')` in `screens.mjs`), so renaming a heading renames the proof and a deleted key fails `screens.test.mjs`. The PIN gate can also draw after the page text is already in the DOM (it overlays it): the shooter unlocks it and opens the screen again rather than photographing it.
+
+### The demo states a server time, or a read can never stick (2026-12-20)
+
+The visual diff failed at random (about one `chat-open light desktop` in twenty, on main's own build too) with `timed out waiting for proof of chat-open`. Measured: the click landed while the boot restore still ran; opening cleared the badge in memory, the read mark could not move because `serverTimeSeen` was 0 (`serverMarkCeiling`: nothing known, nothing moved - the demo has no server to state a time), and the restore's `publishBootCount` then derived the count again from marks that never moved ("read point: own") and put the badge back for good. `seedDemoSession` now has the demo's server state its instant (`noteServerTime`), as every frame and history page of a real account does; `session.test.ts` pins it.

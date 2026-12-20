@@ -93,7 +93,7 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     } else if (kind === 'open') {
       await vss.deposit(ID, await paid(words[1]));
       opened.push({ id: words[0], entry: words[1] });
-    } else if (kind === 'spare') {
+    } else if (kind === 'spare' || kind === 'unpublished') {
       return;
     } else if (kind === 'idle') {
       idle.push(words);
@@ -135,6 +135,9 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     const blobs = readFileSync(join(__dirname, '../migrations/233_vss_dossier_blobs.sql'), 'utf8');
     await db.query(blobs);
     await db.query(blobs);
+    const life = readFileSync(join(__dirname, '../migrations/237_vss_dossier_life.sql'), 'utf8');
+    await db.query(life);
+    await db.query(life);
     vss = new VssService(
       db,
       {
@@ -181,7 +184,14 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     expect(await refusal(vss.referentRead('bob', 'f'.repeat(64)))).toEqual([404, undefined]);
     expect(await refusal(vss.referentAppend('bob', quiet.id, 'AAAA'))).toEqual([404, undefined]);
     const read = await vss.referentRead('ana', quiet.id);
-    expect(read).toEqual({ dispositif: ID, entries: [base64(quiet.entry)], length: 1 });
+    expect(read).toEqual({
+      dispositif: ID,
+      entries: [base64(quiet.entry)],
+      length: 1,
+      // The weeks the server keeps are served beside the log: a dossier never closed has none.
+      life: { closedWeek: null, destroyWeek: null, eraseDueWeek: null },
+      filedRetentionYears: 5,
+    });
   });
 
   it('names the account a report names to its readers alone, by the same refusal as the dossier', async () => {
@@ -343,6 +353,15 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     filed = 59;
     await racing.deposit(ID, deposit);
     expect(filed).toBe(60);
+  });
+
+  it('refuses a report filed under a form the scheme never published, and keeps nothing', async () => {
+    const [, entry] = story.find(([kind]) => kind === 'unpublished')!;
+    const before = await db.query('SELECT count(*)::int AS n FROM vss_dossiers');
+    filed = 0;
+    expect(await refusal(vss.deposit(ID, await paid(entry)))).toEqual([400, 'form']);
+    const after = await db.query('SELECT count(*)::int AS n FROM vss_dossiers');
+    expect(after[0].n).toBe(before[0].n);
   });
 
   it('refuses a price paid before the flood', async () => {

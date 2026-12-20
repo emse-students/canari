@@ -335,6 +335,9 @@ describe('ReplayPlayer', () => {
         durationMs: 20_000,
         expiresAt: '2026-11-12T10:00:00.000Z',
         serverNow: '2026-11-09T10:00:00.000Z',
+        // The page named neither: the chat is not kept, and the key is the page's own.
+        chatKept: false,
+        key: 'k'.repeat(64),
       },
     ]);
     expect(source.duration).toBe(20);

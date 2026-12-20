@@ -792,3 +792,59 @@ describe('parseIcsEvents - recurrence details', () => {
     }
   });
 });
+
+describe('parseIcsEvents - the occurrence key a personal note hangs on', () => {
+  const w = window('2026-11-01T00:00:00Z', '2026-12-01T00:00:00Z');
+
+  it('is empty for an event that does not repeat, so a school moving it keeps the note', () => {
+    const at = (start: string) =>
+      parseIcsEvents(wrap(ev('UID:one', `DTSTART:${start}`, 'SUMMARY:Conf')), w).events[0];
+    expect(at('20261109T080000Z').occ).toBe('');
+    expect(at('20261110T150000Z').occ).toBe('');
+  });
+
+  it('is null for an event the file gave no UID, so a made-up uid is never a session identity', () => {
+    const e = parseIcsEvents(wrap(ev('DTSTART:20261109T080000Z', 'SUMMARY:Conf')), w).events[0];
+    expect(e.uid).not.toBe('');
+    expect(e.occ).toBeNull();
+    const series = parseIcsEvents(
+      wrap(ev('DTSTART:20261102T080000Z', 'RRULE:FREQ=WEEKLY;COUNT=2', 'SUMMARY:M')),
+      w
+    ).events;
+    expect(series.map((x) => x.occ)).toEqual([null, null]);
+  });
+
+  it('is the original instant of each occurrence of a series, distinct per occurrence', () => {
+    const ics = wrap(
+      ev('UID:ser', 'DTSTART:20261102T080000Z', 'RRULE:FREQ=WEEKLY;COUNT=3', 'SUMMARY:Maths')
+    );
+    const occs = parseIcsEvents(ics, w).events.map((e) => e.occ);
+    expect(occs).toEqual([
+      `t${Date.UTC(2026, 10, 2, 8)}`,
+      `t${Date.UTC(2026, 10, 9, 8)}`,
+      `t${Date.UTC(2026, 10, 16, 8)}`,
+    ]);
+  });
+
+  it('keeps the RECURRENCE-ID of a moved occurrence, so moving one session keeps its note', () => {
+    const series = ev(
+      'UID:ser',
+      'DTSTART:20261102T080000Z',
+      'RRULE:FREQ=WEEKLY;COUNT=3',
+      'SUMMARY:Maths'
+    );
+    const moved = ev(
+      'UID:ser',
+      'RECURRENCE-ID:20261109T080000Z',
+      'DTSTART:20261111T140000Z',
+      'SUMMARY:Maths (deplace)'
+    );
+    const before = parseIcsEvents(wrap(series), w).events.find(
+      (e) => e.start === '2026-11-09T08:00:00.000Z'
+    )!;
+    const after = parseIcsEvents(wrap(series, moved), w).events.find(
+      (e) => e.start === '2026-11-11T14:00:00.000Z'
+    )!;
+    expect(after.occ).toBe(before.occ);
+  });
+});

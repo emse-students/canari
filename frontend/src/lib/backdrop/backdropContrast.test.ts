@@ -82,6 +82,33 @@ function themeTokens(theme: 'light' | 'dark') {
   };
 }
 
+/** The glass fill's strength in a theme: `--glass-chrome-bg: color-mix(... NN% ...)`, the dark block overriding the light. */
+function glassFillPct(theme: 'light' | 'dark'): number {
+  const value =
+    declarations(THEME_SELECTOR[theme]).get('--glass-chrome-bg') ??
+    declarations(THEME_SELECTOR.light).get('--glass-chrome-bg');
+  return Number(value!.match(/(\d+)%/)![1]) / 100;
+}
+
+/** The glass blur's `saturate(NNN%)` factor, from `--glass-chrome-blur` (one declaration for both themes). */
+function glassSaturation(): number {
+  const value = declarations(THEME_SELECTOR.light).get('--glass-chrome-blur');
+  return Number(value!.match(/saturate\((\d+)%\)/)![1]) / 100;
+}
+
+/** CSS `saturate(s)` on a colour (the filter matrix of the spec), clamped: the backdrop the glass shows is boosted. */
+function saturate([r, g, b]: Rgb, s: number): Rgb {
+  const m: Rgb[] = [
+    [0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s],
+    [0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s],
+    [0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s],
+  ];
+  return m.map((row) => Math.min(1, Math.max(0, row[0] * r + row[1] * g + row[2] * b))) as Rgb;
+}
+
+/** The lowest glass-top-bar ratio the page quotes (wiki and PR); a drop below it fails here, not only below 4.5. */
+const GLASS_BAR_FLOOR = 5.3;
+
 const measured: string[] = [];
 
 describe.each(['light', 'dark'] as const)('contrast over the backdrops, %s', (theme) => {
@@ -105,7 +132,15 @@ describe.each(['light', 'dark'] as const)('contrast over the backdrops, %s', (th
     const groundWithStroke = over(ground, ink, t.patternPct);
     const cardOver = (surface: Rgb) => over(groundWithStroke, surface, t.surfacePct);
 
+    // The glass top bar (`.glass-surface` + `--glass-chrome-bg`, over the backdrop that now starts under
+    // the status bar): the translucent fill over the worst PHONE ground (the backdrop boosted by the glass's own saturate), for what the header draws.
+    const glassPct = glassFillPct(theme);
+    // The header is phone-only and a phone draws the tint alone (no stroke), so: two blob peaks, no pattern.
+    const glassOver = over(saturate(ground, glassSaturation()), t.surface, glassPct);
+
     const cases = {
+      'main (icons, brand) on the glass top bar': ratio(t.main, glassOver),
+      'muted (icons) on the glass top bar': ratio(t.muted, glassOver),
       'muted on bare ground under two blobs': ratio(t.muted, ground),
       'main on bare ground under two blobs': ratio(t.main, ground),
       'muted on a translucent card over blobs and stroke': ratio(t.muted, cardOver(t.surface)),
@@ -117,6 +152,15 @@ describe.each(['light', 'dark'] as const)('contrast over the backdrops, %s', (th
         cardOver(t.surface)
       ),
     };
+    for (const name of [
+      'main (icons, brand) on the glass top bar',
+      'muted (icons) on the glass top bar',
+    ]) {
+      expect(
+        cases[name as keyof typeof cases],
+        `${theme} ${section}: ${name}`
+      ).toBeGreaterThanOrEqual(GLASS_BAR_FLOOR);
+    }
     for (const [name, value] of Object.entries(cases)) {
       measured.push(`${theme} ${section} ${name}: ${value.toFixed(2)}`);
       expect(value, `${theme} ${section}: ${name}`).toBeGreaterThanOrEqual(4.5);
@@ -128,5 +172,5 @@ it('reports every ratio when CONTRAST_REPORT names a file', () => {
   // A way to READ the numbers (the wiki page quotes them), not an assertion: the checks are above.
   const out = process.env.CONTRAST_REPORT;
   if (out) writeFileSync(out, measured.join('\n'));
-  expect(measured.length).toBe(2 * BACKDROP_SECTIONS.length * 7);
+  expect(measured.length).toBe(2 * BACKDROP_SECTIONS.length * 9);
 });

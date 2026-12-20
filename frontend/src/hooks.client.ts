@@ -15,7 +15,7 @@ import { processAppLinks } from '$lib/mobile/appLinkRouter';
 import { isIosTauriRuntime } from '$lib/utils/appVersion';
 import { m } from '$lib/paraglide/messages';
 import { showConfirm } from '$lib/stores/confirm.svelte';
-import { createStaleBuildRecovery } from '$lib/utils/staleBuild';
+import { createStaleBuildRecovery, installStaleBuildRecovery } from '$lib/utils/staleBuild';
 import { installBootBenchDevTools, markBoot } from '$lib/mls-client/bootBenchmark';
 import { prefetchMlsWasmAtBoot } from '$lib/mls-client/wasmPrefetch';
 import { describeDeepLink } from '$lib/utils/logSanitize';
@@ -121,6 +121,7 @@ if (!isTauriRuntime()) {
       }),
     reload: () => window.location.reload(),
   });
+  installStaleBuildRecovery(staleBuildRecovery);
   window.addEventListener('vite:preloadError', (event) => {
     const payload = (event as Event & { payload?: unknown }).payload;
     // Typed at the throw: the record tells the crash report and the error page that a route's code

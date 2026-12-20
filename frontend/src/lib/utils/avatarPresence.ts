@@ -2,6 +2,7 @@ import { apiFetch } from '$lib/utils/apiFetch';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
 import { registerPerReaderCache } from '$lib/utils/sharedCache';
+import { createBatchGate, releaseAfter, type BatchRound } from '$lib/utils/batchGate';
 
 /**
  * Whether a user has a profile photo, asked for a whole list at once - so a face without one is
@@ -53,18 +54,36 @@ const asking = new Map<string, Promise<boolean | null>>();
  */
 let readerGeneration = 0;
 
+/**
+ * Per id, how many times its presence was forgotten. A round already out when `forgetAvatarPresence`
+ * ran asked BEFORE the change, so its answer is handed to its waiters but never written over the
+ * fresher state.
+ */
+const forgotten = new Map<string, number>();
+
 registerPerReaderCache(() => {
   known.clear();
   versions.clear();
   asking.clear();
   readerGeneration++;
+  presenceGate.reset();
 });
 
 /** Mirrors `MAX_PROFILE_BATCH` in `apps/core-service/src/users/users.controller.ts`. */
 const PRESENCE_BATCH_MAX = 100;
 
 type Waiter = (hasPhoto: boolean | null) => void;
-let pendingBatch: Map<string, Waiter[]> | null = null;
+
+/**
+ * The one gate every presence read goes through: ids asked in one turn travel together, ids asked
+ * while a round is out leave together when it lands (owner web log 1.12.0: nine requests in one
+ * boot; {@link createBatchGate}). A round never throws: every waiter gets `null` ("nobody could say").
+ */
+const presenceGate = createBatchGate<Waiter>({
+  name: 'avatar-presence',
+  flush: (batch, round) => flushPresenceBatch(batch, round),
+  onFlushFailure: (waiter) => waiter(null),
+});
 
 /**
  * What this session ALREADY knows of `userId`'s photo, with no request: `true`, `false`, or
@@ -84,6 +103,7 @@ export function forgetAvatarPresence(userId: string): void {
   known.delete(userId);
   versions.delete(userId);
   asking.delete(userId);
+  forgotten.set(userId, (forgotten.get(userId) ?? 0) + 1);
 }
 
 /**
@@ -108,6 +128,7 @@ export function forgetAvatarVersion(userId: string): void {
   );
   versions.delete(userId);
   known.delete(userId);
+  forgotten.set(userId, (forgotten.get(userId) ?? 0) + 1);
 }
 
 /**
@@ -131,37 +152,31 @@ export function avatarPhotoPresence(userId: string): Promise<boolean | null> {
   return answer;
 }
 
-/** Registers `userId` in the batch that leaves on the next microtask. */
+/** Registers `userId` in the batch that leaves next. */
 function enqueuePresence(userId: string): Promise<boolean | null> {
-  return new Promise<boolean | null>((resolve) => {
-    if (!pendingBatch) {
-      const batch = new Map<string, Waiter[]>();
-      pendingBatch = batch;
-      queueMicrotask(() => {
-        pendingBatch = null;
-        void flushPresenceBatch(batch);
-      });
-    }
-    const waiters = pendingBatch.get(userId);
-    if (waiters) waiters.push(resolve);
-    else pendingBatch.set(userId, [resolve]);
-  });
+  return new Promise<boolean | null>((resolve) => presenceGate.enqueue(userId, resolve));
 }
 
 /** One request per chunk of the batch; every waiter is settled, whatever happened. */
-async function flushPresenceBatch(batch: Map<string, Waiter[]>): Promise<void> {
+async function flushPresenceBatch(batch: Map<string, Waiter[]>, round: BatchRound): Promise<void> {
   const generation = readerGeneration;
   const ids = [...batch.keys()];
+  const forgottenAtSend = new Map(ids.map((id) => [id, forgotten.get(id) ?? 0]));
   const chunks: string[][] = [];
   for (let i = 0; i < ids.length; i += PRESENCE_BATCH_MAX) {
     chunks.push(ids.slice(i, i + PRESENCE_BATCH_MAX));
   }
+  const headSeen = releaseAfter(round, chunks.length);
   await Promise.all(
     chunks.map(async (chunk) => {
-      const answer = await askPresence(chunk);
+      const answer = await askPresence(chunk, round.signal, headSeen);
       for (const id of chunk) {
         const hasPhoto = answer === null ? null : answer.present.has(id);
-        if (hasPhoto !== null && generation === readerGeneration) {
+        if (
+          hasPhoto !== null &&
+          generation === readerGeneration &&
+          (forgotten.get(id) ?? 0) === forgottenAtSend.get(id)
+        ) {
           known.set(id, hasPhoto);
           // The version is replaced or removed with every answer: a photo changed or withdrawn
           // since the last one must not keep the old URL.
@@ -182,11 +197,22 @@ interface PresenceAnswer {
 }
 
 /** The ids of `chunk` that have a photo (and their versions), or `null` when the answer is not one. Never throws. */
-async function askPresence(chunk: string[]): Promise<PresenceAnswer | null> {
+async function askPresence(
+  chunk: string[],
+  signal: AbortSignal,
+  headSeen: () => void
+): Promise<PresenceAnswer | null> {
   try {
-    const res = await apiFetch(
-      `${coreUrl()}/api/users/avatar-presence?ids=${chunk.map(encodeURIComponent).join(',')}`
-    );
+    let res: Response;
+    try {
+      res = await apiFetch(
+        `${coreUrl()}/api/users/avatar-presence?ids=${chunk.map(encodeURIComponent).join(',')}`,
+        { signal }
+      );
+    } finally {
+      // The head is in (or the request failed): the gate is free, the body is read outside it.
+      headSeen();
+    }
     if (!res.ok) {
       // A server before this route routes it as a profile id and answers 404; nothing to learn.
       Log.d(

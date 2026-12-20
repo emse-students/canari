@@ -5,9 +5,13 @@
    * (`layoutDay`), a line for now, and a strip of all-day lessons above. The phone has no hourly
    * WEEK (owner, 2026-12-18): this component is given one day there.
    */
+  import { StickyNote } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import Button from '$lib/components/ui/Button.svelte';
+  import { blockLayout, readTypeScale } from '$lib/timetable/blockLayout';
   import { intlLocale } from '$lib/utils/intlLocale';
+  import { subjectColor } from '$lib/timetable/subjectColor';
+  import { colourOverrides, noteOfEvent } from '$lib/timetable/personalLayerStore.svelte';
   import {
     eventsOnDay,
     formatTime,
@@ -59,9 +63,26 @@
     new Intl.DateTimeFormat(intlLocale(), { weekday: 'short' }).format(d).replace(/\.$/, '');
   const hourLabel = (h: number): string => formatTime(new Date(2000, 0, 1, h, 0));
 
+  /** A block's height in rem, from its minutes. */
+  function blockHeight(p: PlacedEvent): number {
+    return ((p.endMin - p.startMin) / 60) * HOUR_REM;
+  }
+
+  /** What a block shows for its height: the title over the lines it has, then the time and teacher. */
+  let typeScale = $state(readTypeScale());
+  // `--type-scale` is published on the root's inline style (Dynamic Type, the text-size setting): follow it.
+  $effect(() => {
+    const observer = new MutationObserver(() => (typeScale = readTypeScale()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
+    return () => observer.disconnect();
+  });
+  function layoutOf(p: PlacedEvent) {
+    return blockLayout(blockHeight(p), Boolean(p.event.teacher), typeScale);
+  }
+
   function blockStyle(p: PlacedEvent): string {
     const top = ((p.startMin - bounds.first * 60) / 60) * HOUR_REM;
-    const height = ((p.endMin - p.startMin) / 60) * HOUR_REM;
+    const height = blockHeight(p);
     const width = 100 / p.columns;
     return `top:${top}rem;height:${height}rem;left:${p.column * width}%;width:${width}%`;
   }
@@ -102,7 +123,8 @@
             <Button
               variant="bare"
               class="tt-block min-w-0 truncate rounded-lg px-2 py-0.5 text-left text-xs font-semibold"
-              style="--ev:{e.color}"
+              style="--ev:{e.color};--subject:{subjectColor(e.title, colourOverrides())}"
+              data-timetable-lesson
               onclick={(ev: MouseEvent) => onOpen(e, ev.currentTarget as HTMLElement)}
             >
               {e.title}
@@ -141,20 +163,48 @@
             <Button
               variant="bare"
               class="tt-block flex h-full w-full min-w-0 flex-col overflow-hidden rounded-lg px-2 py-1 text-left"
-              style="--ev:{p.event.color}"
+              style="--ev:{p.event.color};--subject:{subjectColor(
+                p.event.title,
+                colourOverrides()
+              )}"
               aria-label="{p.event.title}, {formatTime(p.event.start)}"
+              data-timetable-lesson
               onclick={(ev: MouseEvent) => onOpen(p.event, ev.currentTarget as HTMLElement)}
               onmouseenter={(ev: MouseEvent) => onHover?.(p.event, ev.currentTarget as HTMLElement)}
               onmouseleave={() => onHover?.(null, null)}
               onfocus={(ev: FocusEvent) => onHover?.(p.event, ev.currentTarget as HTMLElement)}
               onblur={() => onHover?.(null, null)}
             >
-              <span class="text-text-main truncate text-xs leading-tight font-bold">
+              {@const look = layoutOf(p)}
+              <span
+                class="text-text-main overflow-hidden text-xs leading-tight font-bold wrap-anywhere"
+                style="display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:{look.titleLines}"
+                data-title-lines={look.titleLines}
+                data-block-title
+              >
                 {p.event.title}
               </span>
-              <span class="text-text-muted text-2xs truncate">
-                {formatTime(p.event.start)}{p.event.room ? ` · ${p.event.room}` : ''}
-              </span>
+              {#if look.showMeta}
+                <span
+                  class="text-text-muted text-2xs flex items-center gap-1 truncate"
+                  data-block-meta
+                >
+                  {formatTime(p.event.start)}{p.event.room ? ` · ${p.event.room}` : ''}
+                  {#if noteOfEvent(p.event)}
+                    <StickyNote
+                      size={11}
+                      class="shrink-0"
+                      aria-label={m.timetable_layer_note_marker()}
+                      data-note-marker
+                    />
+                  {/if}
+                </span>
+              {/if}
+              {#if look.showTeacher}
+                <span class="text-text-muted text-2xs truncate" data-block-teacher>
+                  {p.event.teacher}
+                </span>
+              {/if}
             </Button>
           </div>
         {/each}
@@ -175,13 +225,18 @@
 </div>
 
 <style>
-  /* A lesson block: the link's colour as a thick edge and a faint tint, so the text keeps the
-     theme's own contrast in both themes. */
+  /* A lesson block: the SUBJECT's colour as a faint tint (`--subject`, `timetable/subjectColor.ts`;
+     the link's own colour when a block has none) and the LINK's colour as the thick edge, so the
+     text keeps the theme's own contrast in both themes. */
   :global(.tt-block) {
-    background: color-mix(in srgb, var(--ev) 18%, var(--color-cn-surface));
+    background: color-mix(in srgb, var(--subject, var(--ev)) 18%, var(--color-cn-surface));
     border-left: 0.25rem solid var(--ev);
   }
+  /* HOVER IS AN OUTLINE, NOT A DARKER TINT: at 28 % the muted text on a light subject colour fell to
+     about 4.0:1; the tint stays at 18 % (>= 4.5:1 on every slot, both themes) and the edge says "this
+     one". */
   :global(.tt-block:hover) {
-    background: color-mix(in srgb, var(--ev) 28%, var(--color-cn-surface));
+    box-shadow: inset 0 0 0 0.125rem
+      color-mix(in srgb, var(--subject, var(--ev)) 70%, var(--color-text-main));
   }
 </style>

@@ -154,15 +154,45 @@ admit the newcomer.
 
 ## Life of a dossier
 
-- **Retention**: closed dossiers are destroyed N years after closure (N fixed with the referents; 5
-  proposed), extendable per dossier by a referents' decision recorded in the dossier. Destruction is
-  done by the machine, from the dossier's state.
+**Built (slice 4, 2026-12-19, [decision](decisions/2026-12-19/vss-the-life-cycle-of-a-dossier.md)).**
+Where a dossier stands is read from its SIGNED log, by the core on every phone and by the server's second
+copy of the same rules in the same transaction; the server keeps only the weeks it needs to act
+(`vss_dossiers`: `state`, `closedWeek`, `retentionYears`, `destroyWeek`, `eraseDueWeek`, `reminded`,
+[protocol](protocols/vss-dossiers.md)).
+
+- **States**: received, taken in charge (by a referent), closed, withdrawn. A referent takes charge,
+  closes (the retention in years goes in the entry), reopens, or extends the retention (only upward,
+  never past 30 years); the depositor withdraws. Messages are never refused by a state: a person must be
+  able to write to the referents whatever the state, and a withdrawn dossier stays readable.
+- **Retention**: a closed OR WITHDRAWN dossier is destroyed N years after its closure or its withdrawal,
+  N being the `retentionYears` (default 5, 1 to 30) of the form version the dossier was FILED under (never
+  the scheme's later one), changeable per scheme and extendable per dossier by an entry recorded in it. A
+  closure can only keep a dossier longer than that form promised: the server refuses a shorter one. The
+  destruction week is the first Monday on or after the end of the closure (or withdrawal) week plus N
+  calendar years: deadlines are rounded LATER, never sooner. A dossier left `received` for ever is not
+  destroyed (the reminder is the answer). The machine destroys from the dossier's durable state alone
+  ([the sweep](#the-sweep-and-the-reminder)).
 - **Withdraw and erase are two gestures** (a depositor may be pressured to erase): WITHDRAW is
-  immediate (the referents stop acting); ERASE takes effect after a delay (14 days proposed),
-  cancellable from any device or with the code, and the referents are told so they can write in the
-  chat first.
-- **Leaving Canari**: an export (PDF) only with the depositor's explicit consent, asked in the chat;
-  consent and export are recorded in the dossier.
+  immediate (the referents stop acting) and erases nothing; ERASE takes effect after the scheme's
+  `eraseDelayDays` (default 14, 1 to 365), is announced in the acknowledgement and on the erase button,
+  and is cancellable from any device with the code. The referents see an erase request in the talk so
+  they can write to the person first. An erase may be asked from any state, a closed dossier included.
+- **Leaving Canari**: an export (PDF) only with the depositor's explicit consent (a `consent` entry,
+  given from the follow-up page, one consent for ONE export, withdrawable). The PDF is drawn ON THE
+  REFERENT'S PHONE (`exportPdf.ts`), attachments listed and never included, a neutral file name; the
+  referent's phone then appends an `export-record` entry (refused without an open consent), which closes
+  that consent.
+
+### The sweep and the reminder
+
+`VssLifeScheduler` runs the sweep daily (`@Cron('15 4 * * *')`). A dossier is deleted only when an
+ALLOWLIST of durable state says so (`deletableIn`): its erase is due, or it is closed and its destruction
+week is past. The candidates are read loosely, re-judged by that predicate, and deleted by a
+compare-and-delete in one statement (a cancel racing the sweep wins). Each dossier is its own
+`try/catch`; an error is logged by CODE only, with no dossier, scheme or path in the line, and the sweep
+goes on. The same sweep sends ONE neutral push to the scheme's root for a dossier still `received` two
+weeks after it was opened, setting `reminded` in the same transaction, through the existing
+`referent_activity` path: at most once, whatever the retries.
 
 ## Referents' side
 
@@ -224,8 +254,9 @@ The screens, the door, joining face to face, the handover walk, and how an act i
 
 ## Open
 
-- **Numbers owed by the referents**: retention after closure, erase delay, the answer delay stated
-  in the acknowledgement, the form's questions, the emergency resources list. None blocks the demo.
+- **Numbers owed by the referents**: the answer delay stated in the acknowledgement, the form's
+  questions, the emergency resources list. None blocks the demo. (Retention and erase delay are decided
+  and changeable per scheme: 5 years, 14 days.)
 
 ## Slices (planned)
 
@@ -237,6 +268,6 @@ The screens, the door, joining face to face, the handover walk, and how an act i
    **3b**: the private tags (the notes log), the CHECK of a signed report, the neutral notifications,
    attachments, no preview in the app switcher, the deleted colleague's notice, and handing back the
    entries a restored server lost.
-4. Life cycle: the states (received, taken in charge, closed, withdrawn) and the one reminder they
+4. (BUILT, 2026-12-19) Life cycle: the states (received, taken in charge, closed, withdrawn) and the one reminder they
    decide, retention, deferred erase, consented export. The states moved here from 3 (2026-12-18): the
    protocol already carried them with the life cycle, and the reminder is read from them.

@@ -100,8 +100,10 @@ function makeCtx(storage: ReturnType<typeof makeExitStorage> | null = null) {
   const log = vi.fn();
   const mls = {
     dismissGroup: vi.fn().mockResolvedValue(undefined),
-    getLocalGroups: () => [GROUP_ID],
+    getLocalGroups: () => [GROUP_ID, 'self'],
     getDeviceId: () => 'dev-1',
+    // "Mes notes" is believed only when the group's own tree is this account's alone.
+    getGroupMemberIdentities: vi.fn(async () => ['u1:dev-1', 'u1:dev-2']),
   };
   return {
     log,
@@ -471,6 +473,23 @@ describe('openSelfConversation', () => {
 
     await convs.openSelfConversation(ctx);
     expect(convs.selectedContact).toBe('self');
+  });
+
+  it('refuses a held row typed self whose MLS tree holds anyone else, and selects nothing', async () => {
+    const convs = useConversations();
+    convs.conversations.set('self', {
+      ...conversation(),
+      name: 'self',
+      conversationType: 'self',
+    } as Conversation);
+    const { ctx, mls } = makeCtx();
+    mls.getGroupMemberIdentities.mockResolvedValue(['u1:dev-1', 'someone-else:phone']);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const out = await convs.openSelfConversation(ctx, { silent: true });
+    expect(out.ok).toBe(false);
+    await convs.openSelfConversation(ctx);
+    expect(convs.selectedContact).toBeNull();
   });
 });
 

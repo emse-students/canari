@@ -7,8 +7,23 @@ import {
   sameDeviceIdentity,
   treeHoldsDevice,
   treeHoldsUser,
+  treeIsOnlyUser,
   userIdOfLeaf,
 } from './leafIdentity';
+
+describe("treeIsOnlyUser - what makes a group the account's own", () => {
+  it("is true when every leaf is this account's devices, whatever the case", () => {
+    expect(treeIsOnlyUser(['Bob:web-1', 'bob:phone'], 'BOB')).toBe(true);
+  });
+  it("is false as soon as one leaf is someone else's, or the tree is empty", () => {
+    expect(treeIsOnlyUser(['bob:web-1', 'alice:phone'], 'bob')).toBe(false);
+    expect(treeIsOnlyUser([], 'bob')).toBe(false);
+    expect(treeIsOnlyUser(['bob:web-1'], '')).toBe(false);
+  });
+  it("does not take a user id that merely starts with the account's for the account", () => {
+    expect(treeIsOnlyUser(['bobby:web-1'], 'bob')).toBe(false);
+  });
+});
 
 describe('leafIdentity - one colon at most, as Rust binds it', () => {
   it('splits a well-formed identity, the user half lower-cased', () => {

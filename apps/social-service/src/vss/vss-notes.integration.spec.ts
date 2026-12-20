@@ -74,7 +74,11 @@ maybe('the referents notes against PostgreSQL (migration 234)', () => {
       extra: { options: `-c search_path=${schema},public` },
     });
     await db.initialize();
-    for (const file of ['222_vss_dossiers.sql', '234_vss_dossier_notes.sql']) {
+    for (const file of [
+      '222_vss_dossiers.sql',
+      '234_vss_dossier_notes.sql',
+      '237_vss_dossier_life.sql',
+    ]) {
       const migration = readFileSync(join(__dirname, '../migrations', file), 'utf8');
       await db.query(migration);
       await db.query(migration); // idempotent: a second run is a no-op
@@ -90,8 +94,15 @@ maybe('the referents notes against PostgreSQL (migration 234)', () => {
     );
     const { id } = await vss.create('admin', { name: 'Test', root: 'root', demonstration: true });
     await db.query('UPDATE vss_dispositifs SET "id" = $1 WHERE "id" = $2', [ID, id]);
-    for (const [, account, entry] of lines('chain')) {
-      await vss.appendChain(account, ID, { entry: base64(entry) });
+    // The story publishes the form the report is filed under: a `document` line goes with the next entry.
+    let document: string | undefined;
+    for (const [kind, account, entry] of story.filter(([k]) => k === 'chain' || k === 'document')) {
+      if (kind === 'document') {
+        document = account;
+        continue;
+      }
+      await vss.appendChain(account, ID, { entry: base64(entry), document });
+      document = undefined;
     }
     const { challenge, bits } = await vss.challenge(ID, sha256(Buffer.from(opening, 'hex')));
     let nonce = 0n;

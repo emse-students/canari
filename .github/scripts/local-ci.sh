@@ -78,6 +78,8 @@ security                           split     the lockfile guards at push; CodeQL
 dependency-audit                   ci-only   a verdict on the advisory databases, not on the commit; ~5 min per tree
 mls-forward-compat                 ci-only   mls-forward-compat.sh: a WASM build
 test-miconnect-blueprints          ci-only   a full Authentik pair in Docker, two parallel legs
+visual-shoot                       ci-only   advisory: builds the demo and shoots 40 screens of the base and the head (a browser)
+visual-comment                     ci-only   advisory: posts the before/after pictures on the pull request
 upstream-monitor-freshness         ci-only   a push to main only; reads GitHub
 ci-passed                          ci-only   the aggregation of the jobs above
 '
@@ -601,6 +603,7 @@ mode_ci_definition() {
   bun "$t/ios-compile-job.test.mjs"
   bun "$t/ci-passed-gate.test.mjs"
   bun "$t/action-pins.test.mjs"
+  bun "$t/app-token-permissions.test.mjs"
   bun "$t/image-digest-pins.test.mjs"
   bun "$t/secret-levels.test.mjs"
   bun "$t/codeql-category.test.mjs"

@@ -251,6 +251,7 @@ async function postOne(userId: string, notice: MailNotice): Promise<void> {
       body: notice.body,
       publicTitle: notice.publicTitle,
       link: notice.link,
+      ...(notice.senderMember ? { memberId: notice.senderMember } : {}),
     });
     return;
   }
@@ -294,6 +295,7 @@ async function raise(
     title,
     body: notice.body,
     icon: notice.senderMember ? avatarUrl(notice.senderMember) : undefined,
+    faceMember: notice.senderMember ?? undefined,
     open: () => openMailRoute(notice),
   });
   if (!raised) Log.i('MAIL-WATCH', `${tag} not notified - notifications are not allowed`);

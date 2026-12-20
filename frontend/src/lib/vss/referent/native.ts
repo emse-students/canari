@@ -11,6 +11,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { Log } from '$lib/utils/Log';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { VssError, type VssRefusalCode } from '../engine';
+import type { CaseView, SealedText } from '../lifecycle';
 
 /** A device as the team list shows it. */
 interface TeamDevice {
@@ -107,8 +108,10 @@ export interface DossierView {
   untoldFaults: number[];
   arrivals: { seq: number; account: string }[];
   forked: boolean;
-  /** The report, then the messages; `text` null when it does not open here. */
-  texts: { seq: number; account: string | null; text: string | null }[];
+  /** The report, then the messages and the texts of consents and exports; `text` null when it does not open here. */
+  texts: SealedText[];
+  /** Where the dossier stands, judged from its signed log. */
+  case: CaseView;
 }
 
 /** What a log owes from this phone: a new key, a faulty seal told, a newcomer's keys. */
@@ -160,7 +163,13 @@ export type DossierAct =
   | { kind: 'message'; text: string }
   | { kind: 'admit'; device: string }
   | { kind: 'rekey' }
-  | { kind: 'seal-fault'; generation: number };
+  | { kind: 'seal-fault'; generation: number }
+  | { kind: 'take-charge' }
+  | { kind: 'close'; years: number }
+  | { kind: 'reopen' }
+  | { kind: 'extend-retention'; years: number }
+  /** One export of the dossier, written once it was made; `text` says what it covers. */
+  | { kind: 'export-record'; text: string };
 
 /** The native side's own refusals, beside the core's (`VssError::code`). */
 const NATIVE_CODES: ReadonlySet<string> = new Set([
@@ -271,3 +280,17 @@ export const writeNotesAct = (dispositif: string, dossier: string, action: Dossi
 
 /** Wipes this phone's VSS data for `account`: the key, then what it remembers. */
 export const forget = (account: string) => call<void>('vss_referent_forget', { account });
+
+/**
+ * Notes `note` in the scheme's forget ledger (durably, BEFORE the confirmation that may settle them) and
+ * answers the whole ledger: the dossiers a confirmation may have settled and this phone has not yet dropped.
+ */
+export const forgetLedger = (dispositif: string, note: string[]) =>
+  call<string[]>('vss_referent_forget_ledger', { dispositif, note });
+
+/**
+ * Drops the log and the notes of `dropping` (the ids the server CONFIRMED it settled, or a read answered
+ * gone), and takes them and `releasing` (kept: not settled) off the ledger once the files are gone.
+ */
+export const dropDossiers = (dispositif: string, dropping: string[], releasing: string[]) =>
+  call<number>('vss_referent_drop_dossiers', { dispositif, dropping, releasing });
