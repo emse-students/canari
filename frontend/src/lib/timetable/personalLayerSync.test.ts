@@ -663,7 +663,8 @@ describe('the lock is held only around the sealed copy, never across the network
         { v: 1, d: 'devB', e: [] },
         'devB'
       );
-      await new Promise((r) => setTimeout(r, 20));
+      // Several turns of the event loop (zero-delay), enough for any send that was going to start.
+      for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 0));
       // The answer has NOT reached the carrier before the pending one: an older snapshot can never
       // be enqueued after (and so supersede) a newer one.
       expect(sent).toHaveLength(1);

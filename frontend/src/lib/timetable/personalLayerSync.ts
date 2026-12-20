@@ -225,7 +225,10 @@ function sendFresh(
     return { sent: await c.send(selfKey, json), json, size: now.layer.size };
   };
   const run = sendChain.then(step, step);
-  sendChain = run.catch(() => undefined);
+  // The caller gets the rejection; the chain only has to go on.
+  sendChain = run.catch((e: unknown) =>
+    Log.w('timetable', `a personal layer send failed: ${String(e)}`)
+  );
   return run;
 }
 
