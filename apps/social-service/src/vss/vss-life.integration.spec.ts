@@ -122,6 +122,8 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     const week = weekOf(new Date());
     const refusals: unknown[] = [];
     const badForms: unknown[] = [];
+    const filedRows: unknown[] = [];
+    const heldAfter: unknown[] = [];
     const checks: { words: string[]; row: Awaited<ReturnType<typeof columns>> }[] = [];
     for (const [kind, ...words] of story) {
       if (kind === 'chain') {
@@ -141,7 +143,7 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
         });
         dossier = words[0];
         // The numbers of the form it was filed under are on the row from the deposit...
-        expect(await columns()).toMatchObject({ filedRetentionYears: 6, filedEraseDelayDays: 21 });
+        filedRows.push(await columns());
         // ...so the depositor's gestures never read a document: the form is GONE from here on, and
         // every erase, withdrawal and closure below still works, by the row.
         await db.query('DELETE FROM vss_documents WHERE "dispositifId" = $1', [ID]);
@@ -190,7 +192,7 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
           token: words[1],
           entry: base64(words[2]),
         });
-        expect((await columns()).held).toBe(false);
+        heldAfter.push((await columns()).held);
       } else if (kind === 'expect') {
         checks.push({ words, row: await columns() });
       }
@@ -199,6 +201,11 @@ maybe('the life of a dossier against PostgreSQL (migration 237)', () => {
     const retention = expect.objectContaining({ response: { code: 'retention' } });
     expect(refusals).toEqual([retention, retention]);
     expect(badForms).toEqual([expect.objectContaining({ response: { code: 'form-numbers' } })]);
+    expect(filedRows).toEqual([
+      expect.objectContaining({ filedRetentionYears: 6, filedEraseDelayDays: 21 }),
+    ]);
+    expect(heldAfter.length).toBeGreaterThan(0);
+    expect(heldAfter.every((held) => held === false)).toBe(true);
     expect(checks).toHaveLength(11);
     for (const { words, row } of checks) {
       const [state, years, erase, destroy] = words;
