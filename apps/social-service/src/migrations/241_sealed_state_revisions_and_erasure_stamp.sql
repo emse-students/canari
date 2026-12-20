@@ -24,7 +24,7 @@
 
 SET lock_timeout = '5s';
 
-ALTER TABLE channel_workspaces ADD COLUMN IF NOT EXISTS "plainRevState" bigint NOT NULL DEFAULT 0;
-ALTER TABLE channel_workspaces ADD COLUMN IF NOT EXISTS "plainRevRoles" bigint NOT NULL DEFAULT 0;
-ALTER TABLE channels ADD COLUMN IF NOT EXISTS "plainRev" bigint NOT NULL DEFAULT 0;
+ALTER TABLE channel_workspaces ADD COLUMN IF NOT EXISTS "plainRevState" bigint NOT NULL DEFAULT '0';
+ALTER TABLE channel_workspaces ADD COLUMN IF NOT EXISTS "plainRevRoles" bigint NOT NULL DEFAULT '0';
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS "plainRev" bigint NOT NULL DEFAULT '0';
 ALTER TABLE sealed_state_records ADD COLUMN IF NOT EXISTS "minterErasedAt" timestamp;
