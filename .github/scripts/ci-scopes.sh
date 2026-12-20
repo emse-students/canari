@@ -71,7 +71,9 @@ has_ios_only_rust() {
   while IFS= read -r f; do
     [[ "$f" =~ ^frontend/src-tauri/src/.*\.rs$ ]] || continue
     git cat-file -e "$HEAD_REF:$f" 2>/dev/null || continue
-    if git show "$HEAD_REF:$f" 2>/dev/null | grep -qE 'target_os = "ios"|cfg\((any\()?ios[,)]'; then
+    # `>/dev/null`, not `grep -q`: an early-exiting reader fails the pipeline under pipefail
+    # (SIGPIPE on `git show`) once a file outgrows the pipe buffer - a false "no iOS code".
+    if git show "$HEAD_REF:$f" 2>/dev/null | grep -E 'target_os = "ios"|cfg\((any\()?ios[,)]' >/dev/null; then
       echo "ios-only Rust changed: $f" >&2
       return 0
     fi
