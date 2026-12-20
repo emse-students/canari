@@ -1,3 +1,4 @@
+import { refusalBody } from '../common/refusal-body';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import {
   Body,
@@ -26,6 +27,7 @@ import { composeActReason } from './moderation-notice';
 import { MODERATOR_REQUIRED } from '../spaces/bde-moderation';
 import { mayRemoveAsModerator, type CommentViewer } from '../posts/comment-identity';
 import { RouteParams } from '../common/route-params';
+import { commentNotFoundBody } from '../common/refusal-codes';
 
 /**
  * Moderation endpoints: content reporting (all authenticated users)
@@ -52,10 +54,13 @@ export class ModerationController {
     // One predicate, shared with the post controls that give the same people the same reach.
     const canModerate = await this.assocService.isContentModerator(userId, { isGlobalAdmin });
     if (!canModerate) {
-      throw new ForbiddenException({
-        code: MODERATOR_REQUIRED,
-        message: 'MODERATE in a BDE or an institution, or global admin, required',
-      });
+      throw new ForbiddenException(
+        refusalBody(
+          403,
+          MODERATOR_REQUIRED,
+          'MODERATE in a BDE or an institution, or global admin, required'
+        )
+      );
     }
   }
 
@@ -276,7 +281,7 @@ export class ModerationController {
     // A comment is judged by the post it sits under AND by who publishes it (`mayModerateComment`,
     // owner 2026-11-03) - never by its replies; a missing one stays the service's 404.
     const postId = await this.service.findPostIdForComment(commentId);
-    if (!postId) throw new NotFoundException('Comment not found');
+    if (!postId) throw new NotFoundException(commentNotFoundBody());
     if (
       !(await this.assocService.mayModerateComment(userId, postId, commentId, { isGlobalAdmin }))
     ) {

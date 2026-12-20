@@ -106,6 +106,18 @@ A post with a future `scheduledAt` is readable by id only by its author and a gl
   FOLLOW_PENDING_LIMIT`), `FOLLOW_ASKS_PER_DAY` = 50 newly told people (`429 FOLLOW_DAILY_LIMIT`),
   `FOLLOW_ASKS_PER_MINUTE` = 30 per caller. The caps are counts, so each ask is ONE transaction that
   first takes a transaction-scoped advisory lock keyed by the asker.
+- **Every refusal of the follow and moderation routes carries a code** (2026-12-20; `FOLLOW_CODES` in
+  `follows/follows.service.ts`, `common/refusal-codes.ts`): `FOLLOW_SELF` (400), `FOLLOW_NOT_FOUND` (an
+  unfollow with no follow), `FOLLOW_REQUEST_NOT_FOUND` (accept, refuse or withdraw with no request),
+  `FOLLOWER_NOT_FOUND`, `FOLLOW_ASSOCIATION_NOT_FOUND` (404), `FOLLOW_CHANGED` (409, retryable),
+  `ACCOUNT_RESTRICTED` (403, a muted account: follow, post, react, repost, republish),
+  `COMMENT_NOT_FOUND`, `REPORT_NOT_FOUND`, `MODERATION_RECORD_NOT_FOUND`. The body is built by
+  `refusalBody(status, code, message)` (`common/refusal-body.ts`) and REPEATS `statusCode`: the client
+  reads WHO refused from the body of a 404 or 403 that decides a destructive step (`refusalOrigin`), and
+  a `{ code, message }` body without it would be read as the edge's. `refusal-body.spec.ts` fails on a
+  bare `throw new XxxException('sentence')` anywhere under `follows/` or `moderation/`. The client words
+  `FOLLOW_CHANGED` and `ACCOUNT_RESTRICTED` (`describeFollowRefusal`); the others are states a screen
+  handles by status or ignores.
 - A request re-reads the block after its insert and deletes its row if one landed meanwhile.
 - Told once per pair from durable state: the first `follow_request` and first `follow_accepted` claim a
   `user_follow_notices` row (never a clock); a claim whose notice is never sent is released.

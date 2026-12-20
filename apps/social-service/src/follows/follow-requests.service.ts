@@ -9,7 +9,8 @@ import { FOLLOW_REQUESTS_TARGET, NOTIFICATIONS_TARGET } from '../push/push-targe
 import { dropFeedPagesOfReader } from './follow-feed-cache';
 import { FOLLOW_ACCEPTED, FOLLOW_PENDING, type FollowStatus } from './follow-status';
 import type { FollowNoticeKind } from './entities/user-follow-notice.entity';
-import { FollowsService, short } from './follows.service';
+import { FOLLOW_CODES, FollowsService, short } from './follows.service';
+import { refusalBody } from '../common/refusal-body';
 import { LiveListSignal } from '../lives/live-list-signal';
 import { resetBellOnNewFollowSql } from './account-bells.service';
 import { decodeFollowCursor, encodeFollowCursor } from './follow-cursor';
@@ -218,7 +219,9 @@ export class FollowRequestsService {
       this.logger.debug(
         `[FOLLOW-REQ] ${short(userId)} accept of ${short(followerUserId)}: no pending request`
       );
-      throw new NotFoundException('Follow request not found');
+      throw new NotFoundException(
+        refusalBody(404, FOLLOW_CODES.requestNotFound, 'Follow request not found')
+      );
     }
     this.logger.log(`[FOLLOW-REQ] ${short(userId)} accepted ${short(followerUserId)}`);
     // The follow exists from this write: the new follower's pages were computed without it.
@@ -244,7 +247,9 @@ export class FollowRequestsService {
       this.logger.debug(
         `[FOLLOW-REQ] ${short(userId)} refusal of ${short(followerUserId)}: no pending request`
       );
-      throw new NotFoundException('Follow request not found');
+      throw new NotFoundException(
+        refusalBody(404, FOLLOW_CODES.requestNotFound, 'Follow request not found')
+      );
     }
     this.logger.log(`[FOLLOW-REQ] ${short(userId)} refused ${short(followerUserId)}`);
     await this.dropRequestNotification(userId, followerUserId);
@@ -295,7 +300,9 @@ export class FollowRequestsService {
       this.logger.debug(
         `[FOLLOW-REQ] ${short(userId)} removal of ${short(followerUserId)}: not a follower`
       );
-      throw new NotFoundException('Follower not found');
+      throw new NotFoundException(
+        refusalBody(404, FOLLOW_CODES.followerNotFound, 'Follower not found')
+      );
     }
     this.logger.log(`[FOLLOW-REQ] ${short(userId)} removed follower ${short(followerUserId)}`);
     // The removed follower's Suivis page is cached with their id in its key: drop the keyspace, as

@@ -21,6 +21,10 @@ export const FOLLOW_BLOCKED = 'FOLLOW_BLOCKED';
 export const FOLLOW_PENDING_LIMIT = 'FOLLOW_PENDING_LIMIT';
 /** The asker has asked 50 new people in the last day (429). */
 export const FOLLOW_DAILY_LIMIT = 'FOLLOW_DAILY_LIMIT';
+/** The pair changed under the write (409): nothing was recorded, the same ask may be retried. */
+export const FOLLOW_CHANGED = 'FOLLOW_CHANGED';
+/** The account is muted (403): it may not follow, post or react. Social-service `ACCOUNT_RESTRICTED`. */
+export const ACCOUNT_RESTRICTED = 'ACCOUNT_RESTRICTED';
 
 /**
  * One person in a follow list. `createdAt` is when they asked (the inbox, the sent list) or when

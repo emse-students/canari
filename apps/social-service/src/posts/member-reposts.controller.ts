@@ -14,6 +14,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { mutedRefusalBody } from '../common/refusal-codes';
 import { Throttle } from '@nestjs/throttler';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throttler.guard';
@@ -90,7 +91,7 @@ export class MemberRepostsController {
   @Throttle({ default: { limit: MEMBER_REPOST_WRITES_PER_MINUTE, ttl: 60_000 } })
   async repost(@Headers('x-user-id') xUserId: string, @Param('postId') postId: string) {
     if (await this.moderation.isUserMuted(xUserId)) {
-      throw new ForbiddenException('Your account has been restricted. You cannot post or react.');
+      throw new ForbiddenException(mutedRefusalBody());
     }
     return this.reposts.repost(postId, xUserId);
   }

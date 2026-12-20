@@ -7299,6 +7299,8 @@
   "refusal_follow_target_not_found": "This account does not exist or cannot be followed.",
   "refusal_follow_pending_limit": "Too many of your requests are still waiting for an answer. Cancel a few to send more.",
   "refusal_follow_daily_limit": "You have sent a lot of requests today. Try again tomorrow.",
+  "refusal_follow_changed": "The request changed while it was being sent. Try again.",
+  "refusal_account_restricted": "Your account is restricted: you cannot post or react.",
   "notif_follow_request_text": "asked to follow you.",
   "notif_follow_accepted_text": "accepted your follow request.",
   "notif_booking_cancelled_text": "cancelled a booking",

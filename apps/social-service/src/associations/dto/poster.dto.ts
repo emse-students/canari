@@ -91,10 +91,18 @@ export class PosterEntryDto {
   zoneId?: string | null;
 }
 
+/**
+ * The most entries one write carries: each is three JSON leaves, and the edge WAF refuses a body of
+ * more than 1000 ([request-body-ceiling](docs/wiki/infrastructure/request-body-ceiling.md)), so 333
+ * entries is the largest body that always passes. Since 1.11.0 the client sends a longer list in chunks
+ * (`chunkForLeafBudget`, 330 entries a chunk), each an idempotent write.
+ */
+export const POSTER_ENTRIES_MAX = 333;
+
 /** Several switches at once - one toggle, or "mark every new association as seen". */
 export class SetPosterEntriesDto {
   @IsArray()
-  @ArrayMaxSize(500)
+  @ArrayMaxSize(POSTER_ENTRIES_MAX)
   @ValidateNested({ each: true })
   @Type(() => PosterEntryDto)
   entries: PosterEntryDto[];

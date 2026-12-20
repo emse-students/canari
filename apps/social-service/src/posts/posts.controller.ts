@@ -21,7 +21,8 @@ import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throt
 import { PostsService } from './posts.service';
 import { assertCreateKindShape } from './reel-rules';
 import { resolveListFeed } from './list-feed';
-import { MUTED_REFUSAL_MESSAGE, PostInteractionsService } from './post-interactions.service';
+import { PostInteractionsService } from './post-interactions.service';
+import { mutedRefusalBody } from '../common/refusal-codes';
 import { PostNotificationsService, bellPageLimit } from './post-notifications.service';
 import { postPageLimit } from './post-page';
 import { CLIENT_VERSION_HEADER, clientVersionOf } from '../common/client-version';
@@ -78,7 +79,7 @@ export class PostsController {
   /** Throws 403 if the given user is currently muted. */
   private async assertNotMuted(userId: string): Promise<void> {
     const muted = await this.moderationService.isUserMuted(userId);
-    if (muted) throw new ForbiddenException(MUTED_REFUSAL_MESSAGE);
+    if (muted) throw new ForbiddenException(mutedRefusalBody());
   }
 
   /** Returns the health status of the post service. */

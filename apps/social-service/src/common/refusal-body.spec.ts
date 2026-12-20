@@ -1,0 +1,82 @@
+import { ConflictException, NotFoundException } from '@nestjs/common';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { refusalBody } from './refusal-body';
+import {
+  ACCOUNT_RESTRICTED,
+  COMMENT_NOT_FOUND,
+  MODERATION_RECORD_NOT_FOUND,
+  REPORT_NOT_FOUND,
+  commentNotFoundBody,
+  moderationRecordNotFoundBody,
+  mutedRefusalBody,
+  reportNotFoundBody,
+} from './refusal-codes';
+
+/** The source files under `dir` that are not specs. */
+function sources(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return sources(path);
+    return name.endsWith('.ts') && !name.endsWith('.spec.ts') ? [path] : [];
+  });
+}
+
+/** Every `throw new XxxException('a sentence')` of `source`: a refusal told by its prose alone. */
+function proseThrows(source: string): string[] {
+  // A no-argument built-in carries its generic reason phrase, no code; a project class (`ReviewCohortBoundaryException`) has its own.
+  const bare =
+    /(?:throw|return) new (?:BadRequest|Unauthorized|Forbidden|NotFound|Conflict|Gone|Unprocessable|InternalServerError|ServiceUnavailable|Http)Exception\(\s*(['"`][^'"`]*['"`]|)\s*\)/g;
+  const prose = /(?:throw|return) new \w+Exception\(\s*(['"`][^'"`]*['"`])/g;
+  const found = new Set<string>();
+  for (const m of source.matchAll(prose)) found.add(m[1]);
+  for (const m of source.matchAll(bare)) found.add(m[1] || '(no argument)');
+  return [...found];
+}
+
+describe('refusalBody', () => {
+  it('repeats the status, so the client still reads the answer as the gateway', () => {
+    expect(refusalBody(404, 'X', 'sentence')).toEqual({
+      statusCode: 404,
+      code: 'X',
+      message: 'sentence',
+    });
+  });
+
+  it('is the response of the exception it is thrown in, status and code together', () => {
+    const e = new ConflictException(refusalBody(409, 'FOLLOW_CHANGED', 'changed'));
+    expect(e.getStatus()).toBe(409);
+    expect(e.getResponse()).toMatchObject({ statusCode: 409, code: 'FOLLOW_CHANGED' });
+  });
+
+  it('names the shared refusals by code, each with the status its exception class carries', () => {
+    expect(mutedRefusalBody()).toMatchObject({ statusCode: 403, code: ACCOUNT_RESTRICTED });
+    expect(commentNotFoundBody()).toMatchObject({ statusCode: 404, code: COMMENT_NOT_FOUND });
+    expect(reportNotFoundBody()).toMatchObject({ statusCode: 404, code: REPORT_NOT_FOUND });
+    expect(moderationRecordNotFoundBody()).toMatchObject({
+      statusCode: 404,
+      code: MODERATION_RECORD_NOT_FOUND,
+    });
+    expect(new NotFoundException(commentNotFoundBody()).getStatus()).toBe(404);
+  });
+});
+
+describe('refusals told by prose alone', () => {
+  it('control: the scan finds a bare sentence and ignores a coded body', () => {
+    expect(proseThrows("throw new NotFoundException('Gone');")).toEqual(["'Gone'"]);
+    expect(proseThrows('throw new NotFoundException(refusalBody(404, C, "m"));')).toEqual([]);
+    expect(proseThrows('throw new ForbiddenException({ code: X });')).toEqual([]);
+    expect(proseThrows("return new NotFoundException('Gone');")).toEqual(["'Gone'"]);
+    expect(proseThrows('throw new NotFoundException();')).toEqual(['(no argument)']);
+    expect(proseThrows('return new ConflictException( );')).toEqual(['(no argument)']);
+  });
+
+  // The areas whose refusals are all coded. A new bare sentence here is a refusal no client can tell
+  // from another; give it a code (`refusal-codes.ts`, `FOLLOW_CODES`) and build it with `refusalBody`.
+  it.each(['follows', 'moderation'])('%s throws no bare sentence', (area) => {
+    const offenders = sources(join(__dirname, '..', area)).flatMap((file) =>
+      proseThrows(readFileSync(file, 'utf8')).map((sentence) => `${file}: ${sentence}`)
+    );
+    expect(offenders).toEqual([]);
+  });
+});

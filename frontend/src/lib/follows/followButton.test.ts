@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { m } from '$lib/paraglide/messages';
 import {
+  ACCOUNT_RESTRICTED,
   FOLLOW_BLOCKED,
+  FOLLOW_CHANGED,
   FOLLOW_DAILY_LIMIT,
   FOLLOW_PENDING_LIMIT,
   FOLLOW_TARGET_NOT_FOUND,
@@ -41,6 +43,8 @@ describe('the follow button', () => {
     );
     expect(describeFollowRefusal(FOLLOW_PENDING_LIMIT)).toBe(m.refusal_follow_pending_limit());
     expect(describeFollowRefusal(FOLLOW_DAILY_LIMIT)).toBe(m.refusal_follow_daily_limit());
+    expect(describeFollowRefusal(FOLLOW_CHANGED)).toBe(m.refusal_follow_changed());
+    expect(describeFollowRefusal(ACCOUNT_RESTRICTED)).toBe(m.refusal_account_restricted());
     expect(describeFollowRefusal(null)).toBe(m.profile_follow_error());
     expect(describeFollowRefusal('SOMETHING_ELSE')).toBe(m.profile_follow_error());
   });
