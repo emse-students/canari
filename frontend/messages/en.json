@@ -7637,7 +7637,7 @@
   "settings_notif_suggestions_push_desc": "A post your space is reacting to, on your phone, once a day at most. Off by default.",
   "settings_notif_booking_managers_label": "New bookings on my spaces",
   "settings_notif_gallery_label": "New photos of you on MiGallery",
-  "settings_notif_gallery_desc": "A notification when MiGallery has new photos you appear in. It says nothing about the photos: open Canari to find them. Off by default.",
+  "settings_notif_gallery_desc": "A notification when MiGallery has new photos you appear in. It says nothing about the photos: open Canari to find them. Received only on a phone using content-free notifications (not on the web or desktop). Off by default.",
   "settings_notif_booking_managers_desc": "For people who manage a booking space: a notification with the booker's name, the place and the time when someone books one of your spaces. Off by default.",
   "profile_public_default_name": "Canari member",
   "profile_birthday_takes_effect": "Only the day and month count. A saved date cannot change for 30 days.",

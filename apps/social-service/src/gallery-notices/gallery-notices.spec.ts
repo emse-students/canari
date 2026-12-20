@@ -9,7 +9,7 @@ import {
 import { assertGalleryNoticeKey } from './gallery-notice-key';
 import { GALLERY_NOTICE_MAX_RECIPIENTS, parseGalleryNoticeBody } from './gallery-notice-body';
 import { GalleryNoticesController } from './gallery-notices.controller';
-import { GalleryNoticesService } from './gallery-notices.service';
+import { GALLERY_PUSH_MAX_ATTEMPTS, GalleryNoticesService } from './gallery-notices.service';
 
 const KEY = '3b1c7f0e-8f3a-4c52-9d3e-5f0a6c1d2e47';
 const body = (over: Record<string, unknown> = {}) => ({
@@ -134,103 +134,209 @@ describe('parseGalleryNoticeBody', () => {
   });
 });
 
+/** A faithful in-memory stand-in for the three tables, with a transaction that really rolls back. */
+function fakeDb() {
+  const state = {
+    receipts: new Set<string>(),
+    outbox: [] as { key: string; userId: string; attempts: number; exhausted: boolean }[],
+    users: new Set<string>(),
+    optedIn: new Set<string>(),
+    failOn: null as null | string,
+  };
+  const query = jest.fn(async (sql: string, params: unknown[] = []): Promise<unknown[]> => {
+    if (state.failOn && sql.includes(state.failOn)) throw new Error(`${state.failOn} failed`);
+    if (sql.includes('INSERT INTO external_notice_receipts')) {
+      const key = params[1] as string;
+      if (state.receipts.has(key)) return [];
+      state.receipts.add(key);
+      return [{ '?column?': 1 }];
+    }
+    if (sql.includes('FROM users')) {
+      return (params[0] as string[]).filter((u) => state.users.has(u)).map((id) => ({ id }));
+    }
+    if (sql.includes('notification_preference')) {
+      return (params[0] as string[])
+        .filter((u) => state.optedIn.has(u))
+        .map((userId) => ({ userId }));
+    }
+    if (sql.includes('INSERT INTO external_notice_outbox')) {
+      for (const userId of params[2] as string[]) {
+        state.outbox.push({ key: params[1] as string, userId, attempts: 0, exhausted: false });
+      }
+      return [];
+    }
+    if (sql.includes('FROM external_notice_outbox') && sql.includes('FOR UPDATE SKIP LOCKED')) {
+      const tried = params[2] as string[];
+      return state.outbox
+        .filter((r) => !r.exhausted && !tried.includes(`${r.key}|${r.userId}`))
+        .slice(0, params[1] as number)
+        .map((r) => ({ idempotencyKey: r.key, userId: r.userId, attempts: r.attempts }));
+    }
+    if (sql.includes('DELETE FROM external_notice_outbox WHERE source')) {
+      state.outbox = state.outbox.filter((r) => !(r.key === params[1] && r.userId === params[2]));
+      return [];
+    }
+    if (sql.includes('UPDATE external_notice_outbox')) {
+      const row = state.outbox.find((r) => r.key === params[1] && r.userId === params[2])!;
+      row.attempts = params[3] as number;
+      row.exhausted = params[4] as boolean;
+      return [];
+    }
+    if (sql.includes('DELETE FROM external_notice_receipts')) return [{}, {}];
+    if (sql.includes('DELETE FROM external_notice_outbox')) return [];
+    throw new Error(`unexpected query: ${sql}`);
+  });
+  const transaction = async <T>(work: (em: { query: typeof query }) => Promise<T>): Promise<T> => {
+    const snapshot = {
+      receipts: new Set(state.receipts),
+      outbox: state.outbox.map((r) => ({ ...r })),
+    };
+    try {
+      return await work({ query });
+    } catch (e) {
+      state.receipts = snapshot.receipts;
+      state.outbox = snapshot.outbox;
+      throw e;
+    }
+  };
+  return { state, query, transaction, manager: { query } };
+}
+
 describe('GalleryNoticesService', () => {
-  let query: jest.Mock;
-  let notifyContent: jest.Mock;
+  let db: ReturnType<typeof fakeDb>;
+  let notifyContentOutcome: jest.Mock;
   let service: GalleryNoticesService;
   const batch = parseGalleryNoticeBody(body());
-
-  /** query() answers in the order the service asks: receipt, known users, opt-in rows. */
-  const answers = (receipt: unknown[], users: unknown[], optedIn: unknown[]) => {
-    query.mockImplementation((sql: string) => {
-      if (sql.includes('external_notice_receipts')) return Promise.resolve(receipt);
-      if (sql.includes('FROM users')) return Promise.resolve(users);
-      if (sql.includes('notification_preference')) return Promise.resolve(optedIn);
-      return Promise.reject(new Error(`unexpected query: ${sql}`));
-    });
-  };
+  const pushed = { sent: 1, failed: 0 };
 
   beforeEach(() => {
-    query = jest.fn();
-    notifyContent = jest.fn().mockResolvedValue(undefined);
-    const db = { query, manager: { query } };
-    service = new GalleryNoticesService(db as never, { notifyContent } as never);
+    db = fakeDb();
+    db.state.users = new Set(['sub-a', 'sub-b']);
+    db.state.optedIn = new Set(['sub-a']);
+    notifyContentOutcome = jest.fn().mockResolvedValue(pushed);
+    service = new GalleryNoticesService(db as never, { notifyContentOutcome } as never);
   });
 
-  it('writes the receipt first, then sends one wake-only push per opted-in person', async () => {
-    answers([{ '?column?': 1 }], [{ id: 'sub-a' }, { id: 'sub-b' }], [{ userId: 'sub-a' }]);
+  it('records receipt and outbox together, then sends one wake-only push per opted-in person', async () => {
     const out = await service.accept(batch);
     await service.settle();
     expect(out).toEqual({ status: 'accepted', recipients: 2, unknown: 0, optedOut: 1, queued: 1 });
-    expect(query.mock.calls[0][0]).toContain('ON CONFLICT');
-    expect(notifyContent).toHaveBeenCalledTimes(1);
-    const [user, content, data] = notifyContent.mock.calls[0];
+    expect(notifyContentOutcome).toHaveBeenCalledTimes(1);
+    const [user, content, data] = notifyContentOutcome.mock.calls[0];
     expect(user).toBe('sub-a');
     expect(content.key).toBe('social_gallery_new_photos');
     expect(data).toEqual({ target: 'notifications', wakeOnly: 'true' });
     expect(JSON.stringify([content, data])).not.toMatch(/\b3\b|toConfirm|photo[A-Z]/);
+    expect(db.state.outbox).toEqual([]);
+    expect(db.state.receipts.size).toBe(1);
   });
 
-  it('answers a seen key as a duplicate and sends nothing, reading nobody', async () => {
-    answers([], [], []);
+  it('answers a seen key as a duplicate and queues nothing', async () => {
+    await service.accept(batch);
+    await service.settle();
+    notifyContentOutcome.mockClear();
     const out = await service.accept(batch);
     await service.settle();
     expect(out.status).toBe('duplicate');
-    expect(notifyContent).not.toHaveBeenCalled();
-    expect(query).toHaveBeenCalledTimes(1);
+    expect(notifyContentOutcome).not.toHaveBeenCalled();
   });
 
-  it('counts an unknown sub, and notifies nobody for it', async () => {
-    answers([{}], [{ id: 'sub-a' }], [{ userId: 'sub-a' }]);
+  it('counts an unknown sub, and queues nobody for it', async () => {
+    db.state.users = new Set(['sub-a']);
     const out = await service.accept(batch);
     await service.settle();
-    expect(out.unknown).toBe(1);
-    expect(out.queued).toBe(1);
-    expect(notifyContent.mock.calls.map((c) => c[0])).toEqual(['sub-a']);
+    expect(out).toMatchObject({ unknown: 1, queued: 1 });
+    expect(notifyContentOutcome.mock.calls.map((c) => c[0])).toEqual(['sub-a']);
   });
 
-  it('sends nothing to a person who did not opt in', async () => {
-    answers([{}], [{ id: 'sub-a' }, { id: 'sub-b' }], []);
+  it('queues nobody who did not opt in', async () => {
+    db.state.optedIn = new Set();
     const out = await service.accept(batch);
     await service.settle();
     expect(out).toMatchObject({ optedOut: 2, queued: 0 });
-    expect(notifyContent).not.toHaveBeenCalled();
+    expect(notifyContentOutcome).not.toHaveBeenCalled();
   });
 
-  it('throws when the receipt cannot be written, so the caller is answered 5xx and retries', async () => {
-    query.mockRejectedValue(new Error('db down'));
-    await expect(service.accept(batch)).rejects.toThrow('db down');
-    expect(notifyContent).not.toHaveBeenCalled();
+  it.each(['FROM users', 'notification_preference', 'INSERT INTO external_notice_outbox'])(
+    'a failing "%s" step throws (5xx) and leaves NO receipt, so the retry starts clean',
+    async (step) => {
+      db.state.failOn = step;
+      await expect(service.accept(batch)).rejects.toThrow();
+      expect(db.state.receipts.size).toBe(0);
+      expect(db.state.outbox).toEqual([]);
+      expect(notifyContentOutcome).not.toHaveBeenCalled();
+      // The retry with the same key, once the fault is gone, is accepted, not "duplicate".
+      db.state.failOn = null;
+      await expect(service.accept(batch)).resolves.toMatchObject({ status: 'accepted', queued: 1 });
+      await service.settle();
+      expect(notifyContentOutcome).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('a crash after the commit loses nothing: the next boot drains the rows', async () => {
+    // The process dies before any push: no drain ran, the rows are committed.
+    notifyContentOutcome.mockImplementation(() => new Promise(() => undefined));
+    void service.accept(batch);
+    await new Promise((r) => setImmediate(r));
+    expect(db.state.outbox).toHaveLength(1);
+    const rebooted = new GalleryNoticesService(
+      db as never,
+      {
+        notifyContentOutcome: jest.fn().mockResolvedValue(pushed),
+      } as never
+    );
+    rebooted.onApplicationBootstrap();
+    await rebooted.settle();
+    expect(db.state.outbox).toEqual([]);
   });
 
-  it('tells nobody, and says so at error, when the opt-in read fails after the receipt', async () => {
-    const error = jest.spyOn(Logger.prototype, 'error');
-    query.mockImplementation((sql: string) => {
-      if (sql.includes('external_notice_receipts')) return Promise.resolve([{}]);
-      if (sql.includes('FROM users')) return Promise.resolve([{ id: 'sub-a' }]);
-      return Promise.reject(new Error('read failed'));
-    });
-    const out = await service.accept(batch);
-    expect(out.queued).toBe(0);
-    expect(error).toHaveBeenCalled();
-    expect(notifyContent).not.toHaveBeenCalled();
-  });
-
-  it('isolates a failed push from the others and logs it', async () => {
-    const warn = jest.spyOn(Logger.prototype, 'warn');
-    answers([{}], [{ id: 'sub-a' }, { id: 'sub-b' }], [{ userId: 'sub-a' }, { userId: 'sub-b' }]);
-    notifyContent.mockRejectedValueOnce(new Error('boom'));
+  it('keeps a row whose push fails, counts the attempt, and retries it at the next drain', async () => {
+    notifyContentOutcome.mockResolvedValueOnce(null);
     await service.accept(batch);
     await service.settle();
-    expect(notifyContent).toHaveBeenCalledTimes(2);
-    expect(warn.mock.calls.flat().join('\n')).toContain('1 of 2 push(es) failed');
+    expect(db.state.outbox).toEqual([expect.objectContaining({ userId: 'sub-a', attempts: 1 })]);
+    await service.drain();
+    expect(db.state.outbox).toEqual([]);
+    expect(notifyContentOutcome).toHaveBeenCalledTimes(2);
   });
 
-  it('purges receipts older than the retention, logging a failure', async () => {
-    query.mockResolvedValueOnce([{}, {}]);
+  it('treats a rejected push and "every device failed" as failures to retry, never as sent', async () => {
+    notifyContentOutcome.mockRejectedValueOnce(new Error('boom'));
+    await service.accept(batch);
+    await service.settle();
+    expect(db.state.outbox[0].attempts).toBe(1);
+    notifyContentOutcome.mockResolvedValueOnce({ sent: 0, failed: 2 });
+    await service.drain();
+    expect(db.state.outbox[0].attempts).toBe(2);
+  });
+
+  it('gives a row up after the bound, accused at error, and stops retrying it', async () => {
+    const error = jest.spyOn(Logger.prototype, 'error');
+    notifyContentOutcome.mockResolvedValue(null);
+    await service.accept(batch);
+    await service.settle();
+    for (let i = 1; i < GALLERY_PUSH_MAX_ATTEMPTS; i++) await service.drain();
+    expect(db.state.outbox).toEqual([
+      expect.objectContaining({ attempts: GALLERY_PUSH_MAX_ATTEMPTS, exhausted: true }),
+    ]);
+    expect(error.mock.calls.flat().join('\n')).toContain('GIVEN UP');
+    notifyContentOutcome.mockClear();
+    await service.drain();
+    expect(notifyContentOutcome).not.toHaveBeenCalled();
+  });
+
+  it('deletes a row chat-delivery answered for with no device (final: a retry cannot create one) and says so', async () => {
+    const log = jest.spyOn(Logger.prototype, 'log');
+    notifyContentOutcome.mockResolvedValue({ sent: 0, failed: 0 });
+    await service.accept(batch);
+    await service.settle();
+    expect(db.state.outbox).toEqual([]);
+    expect(log.mock.calls.flat().join('\n')).toContain('1 had no device to wake');
+  });
+
+  it('purges receipts and old outbox rows, logging a failure', async () => {
     expect(await service.purgeReceipts()).toBe(2);
-    expect(query.mock.calls[0][1]).toEqual([90]);
-    query.mockRejectedValueOnce(new Error('x'));
+    db.query.mockRejectedValueOnce(new Error('x'));
     expect(await service.purgeReceipts()).toBe(0);
   });
 });
