@@ -23,7 +23,7 @@ function sources(dir: string): string[] {
 }
 
 /** Every `throw new XxxException('a sentence')` of `source`: a refusal told by its prose alone. */
-export function proseThrows(source: string): string[] {
+function proseThrows(source: string): string[] {
   return [...source.matchAll(/throw new \w+Exception\(\s*(['"`][^'"`]*['"`])/g)].map((m) => m[1]);
 }
 
