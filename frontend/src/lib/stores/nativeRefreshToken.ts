@@ -128,7 +128,7 @@ function apiCanIssueThirdPartyCookie(): boolean {
  * swallows a failed read into an empty map, which is the same answer as "signed out" (see
  * {@link NativeCredentialUnreadableError}).
  */
-export type NativeCredentialProbe =
+type NativeCredentialProbe =
   | { state: 'absent'; lastEvent: string | null }
   | { state: 'present'; token: string }
   | { state: 'unreadable'; kind: string; errno: number | null }
