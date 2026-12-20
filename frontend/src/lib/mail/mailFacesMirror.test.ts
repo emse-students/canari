@@ -1,0 +1,75 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const invoke = vi.hoisted(() => vi.fn());
+const runtime = vi.hoisted(() => ({ android: true }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke }));
+vi.mock('$lib/utils/appVersion', () => ({ isAndroidTauriRuntime: () => runtime.android }));
+
+import { Log } from '$lib/utils/Log';
+import { forgetMailFacesMirror, mirrorMailFaces } from './mailFacesMirror';
+
+beforeEach(() => {
+  invoke.mockReset();
+  invoke.mockResolvedValue({ outcome: 'stored', held: 1 });
+  runtime.android = true;
+});
+
+describe('mirrorMailFaces', () => {
+  it("hands the native notice the members the lookup found, under the reader's id", async () => {
+    await mirrorMailFaces('u1', { 'bob@etu.emse.fr': 'member-bob' });
+    expect(invoke).toHaveBeenCalledWith('mail_faces_remember', {
+      userId: 'u1',
+      faces: { 'bob@etu.emse.fr': 'member-bob' },
+    });
+  });
+
+  it('writes nothing off Android, for no reader, or with nothing found', async () => {
+    runtime.android = false;
+    await mirrorMailFaces('u1', { 'a@etu.emse.fr': 'm' });
+    runtime.android = true;
+    await mirrorMailFaces(null, { 'a@etu.emse.fr': 'm' });
+    await mirrorMailFaces('u1', {});
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('says a refused write and a missing key, and never throws', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    invoke.mockResolvedValueOnce({ outcome: 'noKey' });
+    await mirrorMailFaces('u1', { 'a@etu.emse.fr': 'm' });
+    invoke.mockRejectedValueOnce(new Error('disk'));
+    await expect(mirrorMailFaces('u1', { 'a@etu.emse.fr': 'm' })).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('an erasure lands after every write sent before it', async () => {
+    const order: string[] = [];
+    invoke.mockImplementation(async (cmd: string) => {
+      await new Promise((r) => setTimeout(r, cmd === 'mail_faces_remember' ? 5 : 0));
+      order.push(cmd);
+      return cmd === 'mail_faces_forget' ? true : { outcome: 'stored', held: 1 };
+    });
+    void mirrorMailFaces('u1', { 'a@etu.emse.fr': 'm' });
+    await forgetMailFacesMirror('u1');
+    expect(order).toEqual(['mail_faces_remember', 'mail_faces_forget']);
+  });
+});
+
+describe('forgetMailFacesMirror', () => {
+  it("erases the leaving account's map", async () => {
+    invoke.mockResolvedValue(true);
+    await forgetMailFacesMirror('u1');
+    expect(invoke).toHaveBeenCalledWith('mail_faces_forget', { userId: 'u1' });
+  });
+
+  it('is nothing off Android or for nobody, and says a refused erasure', async () => {
+    runtime.android = false;
+    await forgetMailFacesMirror('u1');
+    runtime.android = true;
+    await forgetMailFacesMirror(null);
+    expect(invoke).not.toHaveBeenCalled();
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    invoke.mockRejectedValue(new Error('locked'));
+    await forgetMailFacesMirror('u1');
+    expect(warn).toHaveBeenCalledWith('MAIL-FACE', expect.stringContaining('NOT erased'));
+  });
+});

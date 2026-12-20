@@ -3,10 +3,12 @@ import { onBlocksChanged } from '$lib/users/blocks';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { coreUrl } from '$lib/utils/apiUrl';
+import { currentUserId } from '$lib/stores/userState.svelte';
 import { Log } from '$lib/utils/Log';
 import { registerPerReaderCache } from '$lib/utils/sharedCache';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
+import { forgetMailFacesMirror, mirrorMailFaces } from './mailFacesMirror';
 
 /**
  * WHICH SCHOOL-MAIL SENDERS ARE CANARI MEMBERS, so the Mail tab draws their Canari face
@@ -38,6 +40,9 @@ import { mailClassOf, normalizeMailAddress } from './eligibility';
  *   mail class) or a 429 coded `MAIL_SENDERS_DAILY_CAP` says no sender of this reader gets a face
  *   from here on, so nothing more is asked until the reader changes - a block changed here does not
  *   lift it. A 429 with no code is the per-minute throttle: no answer, asked again at the next draw.
+ * - THE NATIVE NOTICE'S MAP IS FED FROM THESE SAME ANSWERS (Android, `mailFacesMirror.ts`): the
+ *   members a lookup found are written down sealed for the background watcher's notice, which asks
+ *   the network nothing; a block changed here erases it.
  * - `unknown: true` (the Mail switch is off on the server, or the estate has no digest key) is
  *   "cannot tell" (`false`): those senders keep the initials, and no Gravatar is asked for them.
  */
@@ -99,6 +104,8 @@ registerPerReaderCache(() => {
 onBlocksChanged(() => {
   Log.d('MAIL-FACE', 'blocks changed here - every sender is asked again');
   forgetMailSenderFaces();
+  // The native notice's map was written under the old blocks: erased, restated as faces are asked again.
+  void forgetMailFacesMirror(currentUserId());
 });
 
 /** The epoch a sender deferred offline waits on, read by the drawing effect itself. */
@@ -211,14 +218,21 @@ async function askOnce(chunk: string[]): Promise<void> {
     }
     const senders = body.senders ?? {};
     let matched = 0;
+    const members: Record<string, string> = {};
     for (const a of chunk) {
       // An own property only: an address the server did not name is no member, whatever a
       // prototype would answer for it.
       const id = Object.hasOwn(senders, a) ? senders[a] : undefined;
       const member = typeof id === 'string' && id.length > 0 ? id : null;
-      if (member) matched++;
+      if (member) {
+        matched++;
+        members[a] = member;
+      }
       answers.set(a, member);
     }
+    // The members this lookup found are written down for the native new-mail notice (Android),
+    // from this answer alone: no second lookup (`mailFacesMirror.ts`).
+    void mirrorMailFaces(currentUserId(), members);
     Log.d(
       'MAIL-FACE',
       `${chunk.length} sender(s) looked up, ${matched} member(s), ${chunk.length - matched} not`

@@ -277,6 +277,12 @@ data class MailNotice(
     /** What the lock screen shows when the reader hides sensitive content (the OS setting). */
     val publicTitle: String,
     val link: String,
+    /**
+     * The Canari member who sent it, when the page or the sealed map ([fr.emse.canari.MailFaces]) KNOWS
+     * the sender's address is one (D13): the notice's large icon is their mirrored face. `null` for
+     * everyone else - an unknown sender draws no icon, and nothing is asked to find out.
+     */
+    val memberId: String? = null,
 )
 
 /** Why a notice the page handed over is refused (logged; nothing is posted). */
@@ -287,14 +293,22 @@ enum class MailNoticeRefusal { ITEM_ID, TEXT, LINK }
  * `ACTION_VIEW` intent to the app, so only `fr.emse.canari://mail` and `fr.emse.canari://mail/<id>`
  * pass - never another host or scheme, whatever the page sends.
  */
-fun mailNoticeOf(itemId: Long, title: String, body: String, publicTitle: String, link: String): Result<MailNotice> {
+fun mailNoticeOf(
+    itemId: Long,
+    title: String,
+    body: String,
+    publicTitle: String,
+    link: String,
+    memberId: String? = null,
+): Result<MailNotice> {
     if (itemId < 0 || itemId > Int.MAX_VALUE) return Result.failure(MailNoticeError(MailNoticeRefusal.ITEM_ID))
     if (title.isBlank() || publicTitle.isBlank()) return Result.failure(MailNoticeError(MailNoticeRefusal.TEXT))
     val linkOk = link == MAIL_LINK_PREFIX ||
         (link.startsWith("$MAIL_LINK_PREFIX/") && link.length > MAIL_LINK_PREFIX.length + 1 &&
             link.substring(MAIL_LINK_PREFIX.length + 1).none { it == '/' || it == '?' || it == '#' || it.isWhitespace() })
     if (!linkOk) return Result.failure(MailNoticeError(MailNoticeRefusal.LINK))
-    return Result.success(MailNotice(itemId.toInt(), title, body, publicTitle, link))
+    // A member id that is not an allowed one is no face, never a refused notice: the mail still shows.
+    return Result.success(MailNotice(itemId.toInt(), title, body, publicTitle, link, faceMemberIdOrNull(memberId)))
 }
 
 /** A refused notice, typed by its [refusal]. */

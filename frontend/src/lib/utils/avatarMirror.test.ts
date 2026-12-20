@@ -9,8 +9,9 @@ import { fileURLToPath } from 'node:url';
  */
 const invoke = vi.fn();
 let android = true;
+let ios = false;
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
-vi.mock('$lib/utils/appVersion', () => ({ isAndroidTauriRuntime: () => android }));
+vi.mock('$lib/utils/appVersion', () => ({ isMobileTauriRuntime: () => android || ios }));
 
 const { mirrorAvatarToNative, forgetMirroredAvatars } = await import('./avatarMirror');
 
@@ -18,15 +19,17 @@ const here = dirname(fileURLToPath(import.meta.url));
 const TAURI = resolve(here, '../../../src-tauri');
 const rust = readFileSync(join(TAURI, 'src/commands/notifications.rs'), 'utf8');
 const libRs = readFileSync(join(TAURI, 'src/lib.rs'), 'utf8');
-const kotlin = readFileSync(
-  join(TAURI, 'gen/android/app/src/main/java/fr/emse/canari/CanariFirebaseMessagingService.kt'),
-  'utf8'
-);
+const KOTLIN_DIR = join(TAURI, 'gen/android/app/src/main/java/fr/emse/canari');
+const kotlin = readFileSync(join(KOTLIN_DIR, 'CanariFirebaseMessagingService.kt'), 'utf8');
+// The face's file name is spelled in the shared icon helper, which the chat push and the mail notice read.
+const avatarRulesKt = readFileSync(join(KOTLIN_DIR, 'avatar/AvatarIconRules.kt'), 'utf8');
+const avatarIconKt = readFileSync(join(KOTLIN_DIR, 'AvatarIcon.kt'), 'utf8');
 const avatarSvelte = readFileSync(join(here, '../components/shared/Avatar.svelte'), 'utf8');
 
 beforeEach(() => {
   invoke.mockReset();
   android = true;
+  ios = false;
   forgetMirroredAvatars();
 });
 
@@ -89,6 +92,17 @@ describe('mirrorAvatarToNative', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it('mirrors on iOS too: the new-mail banner attaches the file', async () => {
+    android = false;
+    ios = true;
+    invoke.mockResolvedValue(undefined);
+    await mirrorAvatarToNative('user-1', JPEG());
+    expect(invoke).toHaveBeenCalledWith('store_avatar_mirror', {
+      userId: 'user-1',
+      dataB64: '/9j/4AAQ',
+    });
+  });
+
   it('says so when the native side refuses, and never throws', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     invoke.mockRejectedValue(new Error('3 bytes that are not an image'));
@@ -107,8 +121,14 @@ describe('the three halves agree', () => {
 
   it('spells the file name the Kotlin reader reads', () => {
     // Kotlin: every char outside [a-zA-Z0-9_-] becomes `_`, the first 40 are kept, `avatar_` + `.jpg`.
-    expect(kotlin).toContain('val safeId = userId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(40)');
-    expect(kotlin).toContain('File(filesDir, "avatar_$safeId.jpg")');
+    expect(avatarRulesKt).toContain(
+      'val safeId = userId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(40)'
+    );
+    expect(avatarRulesKt).toContain('return "avatar_$safeId"');
+    expect(avatarIconKt).toContain('File(filesDir, "${avatarFileStem(userId)}.jpg")');
+    // ...and the chat push reads the file through that one helper, not a second spelling.
+    expect(kotlin).toContain('AvatarIcon.cacheFile(filesDir, userId)');
+    expect(kotlin).not.toContain('"avatar_$safeId');
     expect(rust).toContain("if c.is_ascii_alphanumeric() || c == '_' || c == '-' {");
     expect(rust).toContain('.take(40)');
     expect(rust).toContain('format!("avatar_{safe}")');

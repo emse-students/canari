@@ -11,6 +11,7 @@ import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { bindGroupTreeReader } from '$lib/utils/chat/groupTreeMembers';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
+import { forgetMailFacesMirror } from '$lib/mail/mailFacesMirror';
 import { forgetSeenPosts } from '$lib/posts/seenPosts.svelte';
 import { forgetMailSwipeSetting } from '$lib/mail/mailSwipeSetting.svelte';
 import { forgetMailPreviewLines } from '$lib/mail/mailListDensity.svelte';
@@ -863,6 +864,8 @@ async function eraseAccountRecordsLocally(
   forgetConversationNicknames(userIdToReset);
   forgetConversationPins(userIdToReset);
   void forgetGroupNameMirror(userIdToReset);
+  // The sealed map of which mail senders are members (Android's new-mail notice) leaves too.
+  void forgetMailFacesMirror(userIdToReset);
   void forgetSeenPosts(userIdToReset);
   forgetMailSwipeSetting(userIdToReset);
   forgetMailPreviewLines(userIdToReset);

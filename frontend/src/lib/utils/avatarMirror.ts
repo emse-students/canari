@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
+import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
 
@@ -34,7 +34,8 @@ async function digestOf(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * Hands a face the app has just drawn to the Android notification's avatar cache.
+ * Hands a face the app has just drawn to the notification's avatar cache (Android's notifications,
+ * and iOS's new-mail banner).
  *
  * ONE CACHE, ONE READER. The FCM service draws a notification's face from
  * `files/avatar_<id>.jpg` before it asks the network, and until this existed only the service
@@ -49,7 +50,9 @@ async function digestOf(bytes: Uint8Array): Promise<string> {
  * an `Array.from` of every byte on the main thread: 50 faces of 7.5 KB took 360-440 ms of main
  * thread as an array and 130-150 ms as base64 (Mi 9T, 2026-10-13).
  *
- * Android only: the iOS extension reads an app-group container this does not write. Best-effort,
+ * Phones only (Android, and iOS - where the file is what the new-mail banner attaches,
+ * `mail_notice_face`): the iOS NOTIFICATION EXTENSION reads an app-group container this does not
+ * write, so a chat banner there draws no mirrored face. Best-effort,
  * and the failure is a real answer rather than a swallowed one: it costs the notification a
  * request, which is exactly what it cost before, never the face on screen.
  *
@@ -57,7 +60,7 @@ async function digestOf(bytes: Uint8Array): Promise<string> {
  * @param blob the bytes the `<img>` is about to draw.
  */
 export async function mirrorAvatarToNative(userId: string, blob: Blob): Promise<void> {
-  if (!userId.trim() || !isAndroidTauriRuntime()) return;
+  if (!userId.trim() || !isMobileTauriRuntime()) return;
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let digest: string;
   try {

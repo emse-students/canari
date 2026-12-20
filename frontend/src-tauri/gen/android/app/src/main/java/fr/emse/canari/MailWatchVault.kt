@@ -270,6 +270,16 @@ object MailWatchVault {
         Log.i(TAG, "the account's cursor is erased")
     }
 
+    /**
+     * Erases [userId]'s sealed faces map (every account's for `null`): the senders-who-are-members list
+     * the notice's large icon reads ([MailFaces]). Called by [NativeMailWatcher.forget] with the
+     * cursor, once the runs are joined, so it goes with the switch off, D8, the account's wipe and a
+     * Canari sign-out. Idempotent.
+     */
+    fun eraseFaces(context: Context, userId: String?) {
+        MailFaces.erase(dir(context), userId)
+    }
+
     private fun existingKey(): SecretKey? {
         val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
         return ks.getKey(KEY_ALIAS, null) as? SecretKey

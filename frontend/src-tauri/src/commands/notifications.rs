@@ -833,7 +833,7 @@ pub(crate) fn end_conversation_notifications(group_id: String, reason: String) -
 /// `avatarMirror.test.ts` holds the Kotlin spelling and this one together.
 ///
 /// Compiled where its reader exists (Android) and under test - the same `cfg` as the two below.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn avatar_cache_stem(user_id: &str) -> String {
     let safe: String = user_id
         .chars()
@@ -852,7 +852,7 @@ pub(crate) fn avatar_cache_stem(user_id: &str) -> String {
 /// Whether `bytes` open like one of the image formats the avatar route serves. A body the WebView
 /// read as `ok` is not proof of a picture - a proxy's HTML page is `200` too - and a file that is
 /// not one would sit in the notification's cache for a day being refused by its decoder.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 fn looks_like_an_image(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xFF, 0xD8, 0xFF])
         || bytes.starts_with(&[0x89, b'P', b'N', b'G'])
@@ -875,7 +875,7 @@ fn looks_like_an_image(bytes: &[u8]) -> bool {
 /// carried: a cross-origin `fetch` cannot read it without an `Access-Control-Expose-Headers`
 /// nobody sends, and the reader would have nothing to compare it with before asking the network,
 /// which is the one thing it must not need.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) fn write_avatar_mirror(
     data_dir: &std::path::Path,
     user_id: &str,
@@ -906,34 +906,35 @@ pub(crate) fn write_avatar_mirror(
 
 /// The most bytes one face may carry. The WebView sends thumbnails of a few KB (7.5 KB measured on
 /// the Mi 9T); this is a bound on what a broken caller can make the app write, not a size target.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 const AVATAR_MAX_BYTES: usize = 1024 * 1024;
 
 /// The bytes of one face from the base64 the WebView sends (`crate::ipc_base64`); an undecodable or
 /// oversized string is refused by name rather than written as an empty or truncated file.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 fn decode_avatar_b64(data_b64: &str) -> Result<Vec<u8>, String> {
     crate::ipc_base64::decode_bounded(data_b64, AVATAR_MAX_BYTES)
         .map_err(|refusal| format!("{} chars refused: {refusal:?}", data_b64.len()))
 }
 
-/// Hands the bytes of a face the WebView has just drawn to the notification's cache (Android).
+/// Hands the bytes of a face the WebView has just drawn to the notification's cache (Android; and
+/// on iOS to the same file, which the new-mail banner attaches - [`mail_notice_face`]).
 ///
 /// `data_b64` is the image as ONE base64 string. **NOT a raw invoke body**: the first version read
 /// `tauri::ipc::Request` and the Mi 9T refused every call with "the body is not raw bytes" -
 /// Android's IPC delivers its arguments as JSON, whatever the caller passed. And NOT a number array
 /// (`Vec<u8>`, the shape this took until 2026-10-13): JSON spells each byte as up to four
 /// characters, and the WebView builds and serialises one number per byte on its main thread - 50
-/// faces of 7.5 KB cost 360-440 ms there as an array, 130-150 ms as base64 (Mi 9T). Off Android it
-/// refuses: the iOS extension reads its own app-group container, which this does not write, and the
-/// caller checks the platform before it calls.
+/// faces of 7.5 KB cost 360-440 ms there as an array, 130-150 ms as base64 (Mi 9T). Off a phone it
+/// refuses, and the caller checks the platform before it calls. (The iOS extension reads its own
+/// app-group container, which this does not write: on iOS the file serves the page's mail banner.)
 #[tauri::command]
 pub(crate) fn store_avatar_mirror(
     app: tauri::AppHandle,
     user_id: String,
     data_b64: String,
 ) -> Result<(), String> {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         use tauri::Manager;
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -946,17 +947,123 @@ pub(crate) fn store_avatar_mirror(
                 );
             })
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let _ = (app, data_b64);
-        log::warn!("[AVATAR_MIRROR] refused off Android for {user_id}: no reader here");
-        Err("android only".into())
+        log::warn!("[AVATAR_MIRROR] refused off a phone for {user_id}: no reader here");
+        Err("phones only".into())
+    }
+}
+
+/// The attachment a new-mail banner carries on iOS: the sender's face from the mirror
+/// (`files/avatar_<id>.jpg`, written by [`store_avatar_mirror`] when the page drew it), COPIED to a
+/// file of its own under the cache directory, as a `file://` URL - or `None` when no face is mirrored.
+///
+/// **WHY A COPY.** `UNNotificationAttachment` MOVES the file it is given into the system's own store,
+/// so handing it the mirror would delete the mirror; and its type is read from the EXTENSION, so the
+/// copy is named for what the bytes ARE (sniffed: jpeg, png or gif - a webp has no iOS attachment
+/// type and gets none). A copy the system never took (the post failed) is swept after an hour.
+///
+/// NO NETWORK: only a face the page already mirrored. The plugin's `attachments` is iOS only; the
+/// desktop notification path ignores it, so this answers `None` there.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn notice_face_copy(
+    data_dir: &std::path::Path,
+    cache_dir: &std::path::Path,
+    user_id: &str,
+    now: std::time::SystemTime,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let stem = avatar_cache_stem(user_id);
+    let source = data_dir.join("files").join(format!("{stem}.jpg"));
+    let bytes = match std::fs::read(&source) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            log::debug!("[AVATAR_MIRROR] {stem}: no mirrored face for the banner");
+            return Ok(None);
+        }
+        Err(e) => return Err(format!("read {}: {e}", source.display())),
+    };
+    let ext = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "jpg"
+    } else if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        "png"
+    } else if bytes.starts_with(b"GIF8") {
+        "gif"
+    } else {
+        log::debug!("[AVATAR_MIRROR] {stem}: a format iOS cannot attach - no banner face");
+        return Ok(None);
+    };
+    let dir = cache_dir.join("notice_faces");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    sweep_notice_faces(&dir, now);
+    // A process-wide counter, not the clock: two banners in one tick must not share a file, and the
+    // system MOVES the one it takes.
+    static COPIES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let unique = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let target = dir.join(format!("{stem}-{unique}.{ext}"));
+    std::fs::write(&target, &bytes).map_err(|e| format!("write {}: {e}", target.display()))?;
+    log::debug!(
+        "[AVATAR_MIRROR] {stem}: a banner copy of {} bytes",
+        bytes.len()
+    );
+    Ok(Some(target))
+}
+
+/// Removes the banner copies older than an hour: the ones the system never took.
+#[cfg(any(target_os = "ios", test))]
+fn sweep_notice_faces(dir: &std::path::Path, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(3600));
+        if old {
+            if let Err(e) = std::fs::remove_file(entry.path()) {
+                log::warn!("[AVATAR_MIRROR] an old banner copy was not removed: {e}");
+            }
+        }
+    }
+}
+
+/// The page's ask on iOS: the `file://` URL of `user_id`'s banner copy ([`notice_face_copy`]), or
+/// `None`. Off iOS it answers `None` without touching the disk.
+#[tauri::command]
+pub(crate) fn mail_notice_face(
+    app: tauri::AppHandle,
+    user_id: String,
+) -> Result<Option<String>, String> {
+    #[cfg(target_os = "ios")]
+    {
+        use tauri::Manager;
+        log::debug!("[AVATAR_MIRROR] mail_notice_face");
+        let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+        let copy = notice_face_copy(
+            &data_dir,
+            &cache_dir,
+            &user_id,
+            std::time::SystemTime::now(),
+        )
+        .inspect_err(|e| log::warn!("[AVATAR_MIRROR] no banner face: {e}"))?;
+        Ok(copy
+            .and_then(|p| tauri::Url::from_file_path(p).ok())
+            .map(String::from))
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (app, user_id);
+        Ok(None)
     }
 }
 
 #[cfg(test)]
 mod avatar_mirror_tests {
-    use super::{avatar_cache_stem, decode_avatar_b64, write_avatar_mirror};
+    use super::{avatar_cache_stem, decode_avatar_b64, notice_face_copy, write_avatar_mirror};
 
     #[test]
     fn decodes_the_base64_the_webview_sends_and_refuses_anything_else() {
@@ -1000,6 +1107,61 @@ mod avatar_mirror_tests {
         );
         assert!(!dir.join("files/avatar_u1.absent").exists());
         assert!(!dir.join("files/avatar_u1.jpg.part").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_banner_copy_is_a_file_of_its_own_named_for_what_the_bytes_are() {
+        let dir = temp_dir("banner");
+        let (data, cache) = (dir.join("data"), dir.join("cache"));
+        let now = std::time::SystemTime::now();
+        assert_eq!(
+            notice_face_copy(&data, &cache, "u1", now).unwrap(),
+            None,
+            "no mirrored face, no copy"
+        );
+        write_avatar_mirror(&data, "u1", JPEG).unwrap();
+        let copy = notice_face_copy(&data, &cache, "u1", now).unwrap().unwrap();
+        assert_eq!(copy.extension().and_then(|e| e.to_str()), Some("jpg"));
+        assert_eq!(std::fs::read(&copy).unwrap(), JPEG);
+        assert!(
+            data.join("files/avatar_u1.jpg").exists(),
+            "the system moves what it is given: the mirror is never the attachment"
+        );
+        let again = notice_face_copy(
+            &data,
+            &cache,
+            "u1",
+            now + std::time::Duration::from_nanos(1),
+        )
+        .unwrap()
+        .unwrap();
+        assert_ne!(copy, again, "each banner has its own file");
+        // A png is a png, a webp is no attachment.
+        write_avatar_mirror(&data, "u2", &[0x89, b'P', b'N', b'G', 1, 2]).unwrap();
+        let png = notice_face_copy(&data, &cache, "u2", now).unwrap().unwrap();
+        assert_eq!(png.extension().and_then(|e| e.to_str()), Some("png"));
+        let mut webp = b"RIFF".to_vec();
+        webp.extend([0, 0, 0, 0]);
+        webp.extend(b"WEBP");
+        write_avatar_mirror(&data, "u3", &webp).unwrap();
+        assert_eq!(notice_face_copy(&data, &cache, "u3", now).unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_banner_copy_the_system_never_took_is_swept_after_an_hour() {
+        let dir = temp_dir("sweep");
+        let (data, cache) = (dir.join("data"), dir.join("cache"));
+        write_avatar_mirror(&data, "u1", JPEG).unwrap();
+        let now = std::time::SystemTime::now();
+        let old = notice_face_copy(&data, &cache, "u1", now).unwrap().unwrap();
+        let later = now + std::time::Duration::from_secs(3601);
+        let fresh = notice_face_copy(&data, &cache, "u1", later)
+            .unwrap()
+            .unwrap();
+        assert!(!old.exists(), "swept");
+        assert!(fresh.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -28,6 +28,15 @@ const fcm = readFileSync(
   resolve(ANDROID, 'app/src/main/java/fr/emse/canari/CanariFirebaseMessagingService.kt'),
   'utf8'
 );
+// The decode bound and the circle crop live in ONE helper, shared by the chat push and the mail notice.
+const avatarIcon = readFileSync(
+  resolve(ANDROID, 'app/src/main/java/fr/emse/canari/AvatarIcon.kt'),
+  'utf8'
+);
+const avatarRules = readFileSync(
+  resolve(ANDROID, 'app/src/main/java/fr/emse/canari/avatar/AvatarIconRules.kt'),
+  'utf8'
+);
 const manifest = readFileSync(resolve(ANDROID, 'app/src/main/AndroidManifest.xml'), 'utf8');
 const extraction = readFileSync(
   resolve(ANDROID, 'app/src/main/res/xml/data_extraction_rules.xml'),
@@ -40,11 +49,11 @@ describe("Google Play's release recommendations, the actionable ones", () => {
     // core-service, through /api/mls/push/avatar, and no hop carries a size parameter. The two
     // decodes used to run at whatever the owner uploaded, in the FCM service process, where
     // running out of memory loses the notification rather than softening its icon.
-    expect(fcm).toContain('inJustDecodeBounds = true');
-    expect(fcm).toContain('inSampleSize = sample');
+    expect(avatarIcon).toContain('inJustDecodeBounds = true');
+    expect(avatarIcon).toContain('inSampleSize = sample');
     // Powers of two only, and the loop must stop at or ABOVE the target: crossing below it would
     // upscale in circleCrop, which is the one direction that shows.
-    expect(fcm).toMatch(/while \(shortest \/ \(sample \* 2\) >= target\) sample \*= 2/);
+    expect(avatarRules).toMatch(/while \(shortest \/ \(sample \* 2\) >= target\) sample \*= 2/);
   });
 
   it('hands options to every BitmapFactory call, with no second copy of the logic', () => {
@@ -58,16 +67,23 @@ describe("Google Play's release recommendations, the actionable ones", () => {
     // avatar chain moved into the companion object so a WebSocket frame could reach the one
     // notification builder. What this counts is that there is still exactly ONE of it.
     expect(fcm.match(/fun (Context\.)?decodeSampled\(/g)).toHaveLength(1);
+    // ...and the push's one is only a hand-off to the shared helper, which holds the logic once.
+    expect(fcm).toContain('AvatarIcon.decodeSampled(target, quiet, decode)');
+    expect(avatarIcon.match(/fun decodeSampled\(/g)).toHaveLength(1);
+    for (const call of avatarIcon.match(/BitmapFactory\.decode\w+\([^\n]*/g) ?? []) {
+      expect(call).toMatch(/,\s*it\)/);
+    }
   });
 
   it('sizes the notification icon from the platform, not from the source image', () => {
     // The framework scales a large icon to notification_large_icon_width; asking it is the fact
     // that spares us decoding an avatar at upload resolution to discover how big it was.
-    expect(fcm).toContain('android.R.dimen.notification_large_icon_width');
+    expect(avatarIcon).toContain('android.R.dimen.notification_large_icon_width');
     // circleCrop's output is the target, where it used to be the source's own shortest edge -
     // a second ARGB_8888 allocation that carried the full resolution one step further.
     expect(fcm).toMatch(/private fun circleCrop\(src: Bitmap, target: Int\)/);
-    expect(fcm).toContain('Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888)');
+    expect(avatarIcon).toMatch(/fun circleCrop\(src: Bitmap, target: Int\)/);
+    expect(avatarIcon).toContain('Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888)');
   });
 
   it('shrinks resources in release, which is what makes the R8 flag mean something', () => {

@@ -195,11 +195,14 @@ pub(crate) fn erase_vault(dir: &Path, user_id: &str) -> Result<(), String> {
 }
 
 /// Erases everything the watcher keeps natively for `user_id`: its cursor, the list of the notices
-/// the page shows, and the sealed password ([`erase_vault`]). Idempotent.
+/// the page shows, the sealed password ([`erase_vault`]) and the sealed map of the senders who are
+/// Canari members ([`super::mail_faces::erase_faces_of`]). Idempotent.
 pub(crate) fn forget(dir: &Path, user_id: &str) -> Result<(), String> {
+    log::debug!("[MailWatch] forget: the account's native mail state");
     let cursor = cursor_path(dir, user_id)?;
     let shown = watch_path(dir, user_id, WatchFile::PageShown)?;
     erase_vault(dir, user_id)?;
+    super::mail_faces::erase_faces_of(dir, user_id)?;
     remove_all(&[
         shown.with_extension("json.tmp"),
         shown,

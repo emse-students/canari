@@ -22,6 +22,19 @@ vi.mock('$lib/stores/connectivity.svelte', () => ({
     onReconnect: () => () => undefined,
   },
 }));
+const mirror = vi.hoisted(() => ({
+  remembered: [] as Array<[string | null, Record<string, string>]>,
+  forgotten: [] as Array<string | null>,
+}));
+vi.mock('./mailFacesMirror', () => ({
+  mirrorMailFaces: async (userId: string | null, faces: Record<string, string>) => {
+    mirror.remembered.push([userId, faces]);
+  },
+  forgetMailFacesMirror: async (userId: string | null) => {
+    mirror.forgotten.push(userId);
+  },
+}));
+vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'reader-1' }));
 const hooks = vi.hoisted(() => ({
   blocks: [] as Array<() => void>,
   reader: [] as Array<() => void>,
@@ -63,6 +76,8 @@ beforeEach(() => {
   net.calls = [];
   net.answer = () => json({});
   link.offline = false;
+  mirror.remembered = [];
+  mirror.forgotten = [];
 });
 
 describe('mailSenderFaces', () => {
@@ -113,6 +128,30 @@ describe('mailSenderFaces', () => {
     wantCanariSender('prof@emse.fr');
     await tick();
     expect(net.calls).toHaveLength(1);
+  });
+
+  it('writes down, for the native notice, ONLY the members this lookup found - from the answer alone', async () => {
+    net.answer = () => json({ 'jane@etu.emse.fr': 'u1' });
+    await askCanariSenders(['jane@etu.emse.fr', 'nobody@etu.emse.fr']);
+    expect(net.calls).toEqual([['jane@etu.emse.fr', 'nobody@etu.emse.fr']]);
+    expect(mirror.remembered).toEqual([['reader-1', { 'jane@etu.emse.fr': 'u1' }]]);
+  });
+
+  it('writes nothing down for a refusal, a "cannot tell" or a failed ask', async () => {
+    net.answer = () => new Response('', { status: 500 });
+    await askCanariSenders(['a@etu.emse.fr']);
+    net.answer = () =>
+      new Response(JSON.stringify({ senders: {}, unknown: true }), { status: 200 });
+    await askCanariSenders(['b@etu.emse.fr']);
+    expect(mirror.remembered.every(([, faces]) => Object.keys(faces).length === 0)).toBe(true);
+  });
+
+  it("a block changed here erases the native notice's map, and the screen asks again", async () => {
+    net.answer = () => json({ 'jane@etu.emse.fr': 'u1' });
+    await askCanariSenders(['jane@etu.emse.fr']);
+    for (const l of hooks.blocks) l();
+    expect(mirror.forgotten).toEqual(['reader-1']);
+    expect(canariSenderOf('jane@etu.emse.fr')).toBeUndefined();
   });
 
   it('splits a long read into chunks of the server bound', async () => {

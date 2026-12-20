@@ -81,8 +81,8 @@ use crate::commands::native_push_log::take_native_push_log;
 use crate::commands::notification_delivery_state::notification_delivery_state;
 use crate::commands::notifications::{
     cancel_conversation_notifications, claim_message_announcement, end_conversation_notifications,
-    list_delivered_notices, notify_native_message, record_read_elsewhere, remove_delivered_notices,
-    store_avatar_mirror,
+    list_delivered_notices, mail_notice_face, notify_native_message, record_read_elsewhere,
+    remove_delivered_notices, store_avatar_mirror,
 };
 use crate::commands::nse_outcomes::take_nse_outcomes;
 use crate::commands::outbox_mirror::{read_outbox_mirror, store_outbox_mirror};
@@ -556,6 +556,44 @@ pub extern "system" fn Java_fr_emse_canari_CanariFirebaseMessagingService_native
     });
     env.new_string(&claimed)
         .unwrap_or_else(|_| env.new_string(r#"{"claimed":[],"held":0}"#).unwrap())
+}
+
+/// The member ids of the senders of a batch of new mails, from the sealed map the page wrote
+/// (`commands::mail_faces`): `dataDir` holds `mail_watch/mail_faces_<userId>.bin`, `addressesJson` is
+/// a JSON array of the senders' addresses, `cacheKeyB64` the install's native cache key (empty: not
+/// read). Answers a JSON object `{address: memberId}` - `{}` for every absence, said in the log. NO
+/// NETWORK: the Android native mail watcher's only way to a face.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_fr_emse_canari_MailFaces_nativeMailFacesOf<'a>(
+    mut env: jni::JNIEnv<'a>,
+    _this: jni::objects::JObject<'a>,
+    data_dir: jni::objects::JString<'a>,
+    user_id: jni::objects::JString<'a>,
+    addresses_json: jni::objects::JString<'a>,
+    cache_key_b64: jni::objects::JString<'a>,
+) -> jni::objects::JString<'a> {
+    let answer = (|| -> Option<String> {
+        let dir: String = env.get_string(&data_dir).ok()?.into();
+        let user: String = env.get_string(&user_id).ok()?.into();
+        let addresses: String = env.get_string(&addresses_json).ok()?.into();
+        let key_b64: String = env.get_string(&cache_key_b64).ok()?.into();
+        let key = crate::native_cache::platform_key(&key_b64);
+        let now = commands::mail_faces::now_secs();
+        Some(commands::mail_faces::faces_answer(
+            std::path::Path::new(&dir),
+            &user,
+            key.as_ref(),
+            &addresses,
+            now,
+        ))
+    })()
+    .unwrap_or_else(|| {
+        log::error!("[MAIL_FACES] jni-arguments");
+        "{}".to_string()
+    });
+    env.new_string(&answer)
+        .unwrap_or_else(|_| env.new_string("{}").unwrap())
 }
 
 /// The title of a push for an UNNAMED group, from its members' first names as the app draws it
@@ -2141,6 +2179,8 @@ pub fn run() {
             commands::mail_watch::mail_watch_cursor_write,
             commands::mail_watch::mail_watch_forget,
             commands::mail_watch::mail_watch_vault_erase,
+            commands::mail_faces::mail_faces_remember,
+            commands::mail_faces::mail_faces_forget,
             notify_native_message,
             record_read_elsewhere,
             cancel_conversation_notifications,
@@ -2149,6 +2189,7 @@ pub fn run() {
             claim_message_announcement,
             end_conversation_notifications,
             store_avatar_mirror,
+            mail_notice_face,
             store_display_names,
             store_conversation_nicknames,
             forget_conversation_nicknames,

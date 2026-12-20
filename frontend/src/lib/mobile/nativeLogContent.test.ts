@@ -408,11 +408,11 @@ const REVIEWED_GROUPS: [string, string[]][] = [
   [
     'a counter, a size, a position, a pixel measure or a duration',
     [
+      '2x AvatarIcon.kt|bounds.outHeight',
+      '2x AvatarIcon.kt|bounds.outWidth',
       '3x CallForegroundService.kt|wanted',
       '2x MlsBackgroundWorker.kt|streak',
       'CanariFirebaseMessagingService.kt|(now - absent.lastModified()) / 1_000',
-      '2x CanariFirebaseMessagingService.kt|bounds.outHeight',
-      '2x CanariFirebaseMessagingService.kt|bounds.outWidth',
       'CanariFirebaseMessagingService.kt|commitPayload.take(16)',
       'CanariFirebaseMessagingService.kt|file.exists()',
       'CanariFirebaseMessagingService.kt|iso.take(40)',

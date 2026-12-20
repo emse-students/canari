@@ -4945,6 +4945,9 @@ only its own: [auth](modules/auth.md#the-seed-mirror-labels-each-entry-with-its-
 - **No key, nothing written**: a writer with no key writes nothing (the message is still on the
   server), a sealed file with no key is an error and never "empty", and a take with no key does not
   hand over (so never acks) a file holding sealed lines.
+- **The mail notice's faces map (Android, 2026-12-20)** is a third sealed purpose: `mail_watch/mail_faces_<account>.bin`, which
+  school addresses are Canari members, bounded by count and age, opened only by Rust for the native mail watcher
+  ([mail-client](../mail-client.md#the-new-mail-notice-draws-the-senders-face-on-android-2026-12-20)).
 - **Only Rust opens the mirror.** The Kotlin service, the NSE and `canari_push.mm` ask
   `graineSeedHeld` (1 / 0 / -1) and pass the key to `open_graine_push`; the seed never enters the
   JVM or Swift.

@@ -30,6 +30,8 @@ import fr.emse.canari.mail.claimMailOp
 import fr.emse.canari.mail.forgetMailOp
 import fr.emse.canari.mail.forgetTellsService
 import fr.emse.canari.mail.guardedMailOp
+import fr.emse.canari.mail.faceAddressesOf
+import fr.emse.canari.mail.faceMemberOf
 import fr.emse.canari.mail.mailSummaryOf
 import fr.emse.canari.mail.nativeNoticeOf
 import fr.emse.canari.mail.nativeNoticesPosted
@@ -289,6 +291,10 @@ object NativeMailWatcher {
             MailWatchVault.eraseCursor(app, userId)
             MailShownNotices.erase(app, userId)
         }
+        // The senders-who-are-members map goes with the cursor, and with EVERY account's when the
+        // forget does not know the leaving one: a sealed list of someone's correspondents outlives
+        // neither their sign-out nor their account.
+        if ((alsoCursor && userId != null) || userId == null) MailWatchVault.eraseFaces(app, userId)
         if (watch != null && stopWatch == null) {
             Log.i(TAG, "forget: the native run watches another account - left running")
             return
@@ -538,9 +544,12 @@ object NativeMailWatcher {
             return
         }
         Log.i(TAG, "${fresh.size} new mail notification(s) to post")
+        // The senders who are Canari members, from the sealed map the page wrote - ONE read for the
+        // batch, never a request (a face is not worth a network call with no page alive).
+        val faces = if (userId == null) emptyMap() else MailFaces.memberIdsOf(context, userId, faceAddressesOf(fresh))
         val notices = mutableListOf<MailNotice>()
         for (item in fresh) {
-            val notice = nativeNoticeOf(item, texts) ?: continue
+            val notice = nativeNoticeOf(item, texts, faceMemberOf(item.senderAddress, faces)) ?: continue
             notice.fold(onSuccess = { notices += it }, onFailure = { refused(it) })
         }
         if (userId == null) {
