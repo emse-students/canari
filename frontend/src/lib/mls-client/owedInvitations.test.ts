@@ -125,13 +125,16 @@ describe('owedInvitations', () => {
 describe('lostInvitationCauseOf', () => {
   it.each([
     'epoch_mismatch',
+    'welcome_target_unknown',
+    'welcome_target_not_member',
+    'admit_redundant',
+  ])('%s is re-planned', (reason) => expect(lostInvitationCauseOf(reason)).toBe('race'));
+  it.each([
+    'committer_not_on_roster',
+    'admit_refused',
     'awaiting_admission',
     'no_key_package',
-    'departed',
-    'welcome_target_not_member',
-  ])('%s is re-planned', (reason) => expect(lostInvitationCauseOf(reason)).toBe('race'));
-  it.each(['committer_not_on_roster', 'revoked', 'unresolved_identity', 'http_400', undefined])(
-    '%s is final',
-    (reason) => expect(lostInvitationCauseOf(reason)).toBe('refused')
-  );
+    'http_400',
+    undefined,
+  ])('%s is final', (reason) => expect(lostInvitationCauseOf(reason)).toBe('refused'));
 });

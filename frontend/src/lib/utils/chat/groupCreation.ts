@@ -1557,8 +1557,8 @@ export type LostInvitationOutcome =
    */
   | { kind: 'waiting'; on: 'add-lock' | 'tree-unconfirmed' | 'connection' }
   /**
-   * The gate refused the lost commit for something other than a race - `reason` is its token
-   * (`committer_not_member`, `welcome_target_not_member`, ...). Not re-planned: the same invitation
+   * The gate refused the lost commit for something other than a race or a state that can change -
+   * `reason` is its token (`committer_not_on_roster`, ...). Not re-planned: the same invitation
    * meets the same answer, so the member is told, never asked to invite again.
    */
   | { kind: 'refused'; reason: string | undefined }

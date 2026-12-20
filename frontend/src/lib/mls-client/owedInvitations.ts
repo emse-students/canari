@@ -46,20 +46,25 @@ export type LostInvitationCause =
 const RACE_REFUSAL_REASON = 'epoch_mismatch';
 
 /**
- * The gate's refusals that answer a STATE that can change later, not the commit's own bytes: a
- * person's seat still awaiting its admission, a device with no key package yet (or revoked since), a
- * member who departed, a Welcome target whose seat went. The same invitation made again may meet a
- * different answer, so a lost commit refused for one of them is re-planned like a race (the re-plan
- * re-reads the roster and the key packages, and honours who left meanwhile), never settled as final.
- * Typed by the gate's `reason` field, never read from a message. `admit_refused` is not here: it
- * names the people to drop and is handled apart; `committer_not_on_roster`, `revoked` and
- * `unresolved_identity` are about the commit itself and stay final.
+ * The gate's top-level refusals (`messaging.service.ts`) that answer a STATE that can change, or an
+ * ask already answered, not the commit's own bytes: a Welcome target whose seat went
+ * (`welcome_target_not_member`) or whose device was revoked since (`welcome_target_unknown`), and
+ * an admit whose seat already holds the answer (`admit_redundant`). The same invitation made again
+ * may meet a different answer, so a lost commit refused for one of them is re-planned like a race:
+ * the re-plan re-reads the tree, the roster and the key packages, and concludes `already-in-tree`
+ * (completed) for the person who is in. When a person LEFT meanwhile, the re-plan aborts the WHOLE
+ * invitation with `removed-meanwhile` and tells the member; it does not drop that one person.
+ *
+ * Typed by the gate's `reason` field, never read from a message, and listing ONLY reasons the gate
+ * sends as a commit answer. Not here: `admit_refused` (names the people to drop, handled apart),
+ * `committer_not_on_roster` (about the commit itself), and the per-admit reasons (`no_key_package`,
+ * `departed`, `revoked`, `unresolved_identity`) and `awaiting_admission` (sent only by the push
+ * door, never by the door a settlement resubmits through), which never reach a settlement.
  */
 const STATE_DEPENDENT_REFUSAL_REASONS: ReadonlySet<string> = new Set([
-  'awaiting_admission',
-  'no_key_package',
-  'departed',
+  'welcome_target_unknown',
   'welcome_target_not_member',
+  'admit_redundant',
 ]);
 
 /**

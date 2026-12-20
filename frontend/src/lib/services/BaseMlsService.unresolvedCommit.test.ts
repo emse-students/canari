@@ -1360,8 +1360,8 @@ describe('settleUnresolvedCommits - a kept invitation that did not land', () => 
   });
 
   // A REFUSAL OF A STATE THAT CAN FLIP IS RE-PLANNED, NOT SETTLED AS FINAL (ADM-3 review, 2026-10-26).
-  it.each(['awaiting_admission', 'no_key_package', 'departed', 'welcome_target_not_member'])(
-    'a commit refused `%s` - a state that can change - is re-planned as a race, not told as final',
+  it.each(['welcome_target_unknown', 'welcome_target_not_member', 'admit_redundant'])(
+    'a commit refused `%s` - a state that can change or an answered ask - is re-planned as a race, not told as final',
     async (reason) => {
       const c = ctx(submitting({ accepted: false, reason, currentEpoch: 5 }), {
         state: keptInvite(),
