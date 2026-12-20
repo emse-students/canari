@@ -52,7 +52,11 @@ import { readServerInstant, type ServerInstant } from './serverInstant';
 import { canonicalIdentity } from './leafIdentity';
 import { packWhenOverBudget } from '$lib/utils/jsonLeafBudget';
 import { RefusedRenewedToken, renewingOn401, resendAfter401 } from '$lib/utils/renewOn401';
-import { RefreshFailedError, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
+import {
+  RefreshFailedError,
+  SessionEndedByDeviceRevocationError,
+  SessionExpiredError,
+} from '$lib/stores/auth';
 import { DEVICE_REVOKED_BY_OWNER, REVIEW_COHORT_BOUNDARY_CODE } from '$lib/utils/refusalCodes';
 import { isUnavailableStatus } from '$lib/utils/unavailableAnswer';
 import { redactRequestText } from '$lib/utils/requestPath';
@@ -1808,6 +1812,17 @@ export class MlsDeliveryApi {
             : `[MLS] revocation check: the session ended by the revocation of ANOTHER device (${sanitizeForLog(e.revoked.deviceId)}) - not this one, not revoked`
         );
         return mine;
+      }
+      // A DEAD SESSION IS AN ANSWER OF THE AUTH LAYER, AND NOTHING WAS ASKED: the token was refused
+      // before any request left (web readings of 2026-12-04: the check met the credential a
+      // `device_revoked` frame had just ended). The auth layer signs the user out on it, and a
+      // revocation that names this device was handled above, so this is neither a transport failure
+      // nor an unexplained one. Classified by TYPE, said once at info.
+      if (e instanceof SessionExpiredError) {
+        console.info(
+          '[MLS] revocation check not asked: the session has ended, the auth layer signs out - not a proof of revocation'
+        );
+        return false;
       }
       console.warn(
         isTransportFailure(e)

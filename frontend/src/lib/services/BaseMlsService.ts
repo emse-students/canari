@@ -104,6 +104,7 @@ import { sealedFrameEpoch } from '$lib/mls-client/sealedFrameEpoch';
 import { fingerprintKeyPackage, type DatedKeyPackage } from '$lib/mls-client/keyPackages';
 import { noteOwnLeafRefreshed, refreshLeafIfDue } from '$lib/mls-client/leafRefresh';
 import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
+import { readerFrames } from '$lib/utils/svelteWarningAudit';
 import { UnpublishedBranchError } from '$lib/mls-client/publishedBranch';
 import {
   MlsStateUnreadableNowError,
@@ -4602,8 +4603,10 @@ export abstract class BaseMlsService implements IMlsService {
     if (this.socketRetired) {
       // AT A LEVEL THAT ACCUSES: the caller holds a client that was let go of, exactly as `connect`
       // says of a destroyed client - a pull from it would decrypt and ack for nobody.
+      // THE CALLER IS NAMED IN THE LINE (web readings of 2026-12-04 saw it without one): the stack
+      // at this point is the asker's, so the next log says who still holds the client.
       console.error(
-        `[PENDING] pull ${when} on a DESTROYED MLS client - its caller holds a client that was let go of; nothing pulled`
+        `[PENDING] pull ${when} on a DESTROYED MLS client - its caller holds a client that was let go of; nothing pulled. Asked by ${readerFrames(new Error().stack)}`
       );
       return false;
     }

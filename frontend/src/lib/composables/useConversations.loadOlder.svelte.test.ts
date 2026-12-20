@@ -10,6 +10,7 @@ import { mapStoredMessagesToChatMessages } from '$lib/utils/chat/messageUtils';
 import type { StoredMessage } from '$lib/db/types';
 import type { Conversation } from '$lib/types';
 import { ReactionsByConversation } from '$lib/utils/chat/reactionsByConversation';
+import { flushMacrotask } from '../../test/flush';
 
 // Same isolation reasoning as the other composable tests: the composable is reachable from the
 // global chat singleton's own module-scope instantiation, so importing it directly closes a cycle.
@@ -38,9 +39,31 @@ const stored = (id: string, timestamp: number): StoredMessage => ({
   serverTimestamp: timestamp,
 });
 
+/**
+ * Every `loadOlderMessages` settles what waits for its rows in the BACKGROUND (`settleLoadedRows`,
+ * fire-and-forget), through one `getPendingMutations` read. A test that closed the store right after
+ * the page returned raced that read: under load it ran against a closing connection and logged a
+ * `[PENDING] ... could not be read` error (the flake). This records each read so the test can wait
+ * for the thing itself, with no clock.
+ */
+function recordBackgroundReads(storage: IndexedDbStorage): Promise<unknown>[] {
+  const reads: Promise<unknown>[] = [];
+  const real = storage.getPendingMutations.bind(storage);
+  vi.spyOn(storage, 'getPendingMutations').mockImplementation((...args) => {
+    const read = real(...args);
+    reads.push(read);
+    return read;
+  });
+  return reads;
+}
+
+let dbSerial = 0;
+
 it('pages below the last stored page, not below a row injected far older than it', async () => {
-  const storage = new IndexedDbStorage(`load-older-${Date.now()}`);
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const storage = new IndexedDbStorage(`load-older-${dbSerial++}`);
   await storage.init();
+  const reads = recordBackgroundReads(storage);
   const rows = Array.from({ length: 120 }, (_, i) =>
     stored(`m-${String(i).padStart(3, '0')}`, T0 + i * 1000)
   );
@@ -74,12 +97,18 @@ it('pages below the last stored page, not below a row injected far older than it
   const held = new Set(convs.conversations.get(DM)!.messages.map((m) => m.id));
   expect(rows.filter((r) => !held.has(r.id)).map((r) => r.id)).toEqual([]);
   expect(held.has('injected')).toBe(true);
+  // Both pages started a background settle; let each finish (the read, then its continuation, a
+  // queue position) before the store closes under it.
+  expect(reads).toHaveLength(2);
+  await Promise.allSettled(reads);
+  await flushMacrotask();
   await storage.close();
+  expect(errors).not.toHaveBeenCalled();
 });
 
 describe('isMessageStored', () => {
   it('says null for a channel, and true or false from the store otherwise', async () => {
-    const storage = new IndexedDbStorage(`is-stored-${Date.now()}`);
+    const storage = new IndexedDbStorage(`is-stored-${dbSerial++}`);
     await storage.init();
     await storage.saveMessages([stored('present', T0)], KEY);
     const convs = useConversations();

@@ -8,17 +8,18 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 Svelte 5 warns `derived_inert` when a derived whose owner block is `INERT` (outro running) or destroyed is read from OUTSIDE that block (an async continuation, a callback, a parent reading a child's derived). It is not a read inside a teardown. Seen on the Pixel after salon sends (48 lines) and on web Firefox on opening a conversation or a profile (7 lines); not reproduced on desktop Chrome (2026-11-12). The in-app log keeps no stack, so the component is not named; the audit (`utils/svelteWarningAudit.ts`) now observes the in-app log wrapper, so the NEXT log carries the reading frames.
 
+**2026-12-20:** no log with the reading frames exists in the repo or the wiki yet, so the component stays unnamed and a test without a reproduction would prove nothing; it waits for the first log of a build carrying the audit.
+
 **Build:** name the component from the first log that carries the frames, then fix where it reads (most likely a value captured before an `await` and read after its block went). **Check:** a test that opens the view / sends and unmounts, with no `derived_inert` line.
 
 ### P3 - the console lines met during the web readings of 2026-12-04 that are neither expected nor necessary
 
-Each is the visible end of something upstream ("NOISE IS NEVER ACCEPTABLE"). Open:
+Each is the visible end of something upstream ("NOISE IS NEVER ACCEPTABLE"). The revocation-check line is fixed (typed `SessionExpiredError`, info, nothing asked). Open:
 
-1. **`[PENDING] pull ... on a DESTROYED MLS client`** (`BaseMlsService.ts:4342`): a caller holds a destroyed client; the caller is not yet found. Name it (stack at the line) and stop it pulling.
-2. **`[MLS] revocation check not answered - treated as NOT revoked: SessionExpiredError`** (`mlsDeliveryApi.ts:1668`, at `warn`): a fallback taken on the device a `device_revoked` frame just revoked; the check uses a token that died with the session, so the answer was already known. Needs a design pass: do not ask on an ended session.
-3. **`[RESET] CanariDBLog is still open elsewhere - delete deferred`** (`utils/indexedDbDelete.ts:35`): the wipe races its own log database. Needs a design pass: close the log DB before the delete.
+1. **`[PENDING] pull ... on a DESTROYED MLS client`** (`BaseMlsService.ts`): a caller holds a destroyed client. The line now carries the asker's frames (`readerFrames`); the next log names it, then stop it pulling. The login's catch-up (`initializeConnection`) and the Welcome pull (`recovery.ts`) were read and are not it.
+2. **`[CanariDBLog] is still open elsewhere - delete deferred`** (`utils/indexedDbDelete.ts:35`): NOT explained. Read 2026-12-20: `deviceReset` closes the log connection before the delete, and the log's own connection answers a `versionchange` delete with `end`, so a same-document holder cannot block it; the holder is another document without that handler (a tab or worker on an older build, plausible during a deploy). Closing earlier or awaiting the in-flight flush was tried and did not change a fake-indexeddb delete, so nothing was shipped. Needs a reading that names the other holder (tab count, build) before a fix.
 
-**Check:** a web reading of sign-out and a device revocation shows none of the three lines.
+**Check:** a web reading of sign-out and a device revocation shows none of the two lines.
 
 ### P3 - the small residuals the 1.8.3 and 1.8.4 reviews left, each with the test that closes it
 
