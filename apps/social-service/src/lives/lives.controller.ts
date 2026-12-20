@@ -26,6 +26,7 @@ import {
   LivesService,
   type LiveArrivalsBlock,
   type LiveManifest,
+  type LiveReplayChatPage,
   type LiveReplayPage,
 } from './lives.service';
 import { readBoundedBody } from './read-bounded-body';
@@ -53,7 +54,7 @@ function seqOf(value: string, field: string): number {
  * stable release reaches nothing here and every route is a 404), then a signed-in account - a live is
  * the network's (L2), never a signed-out visitor's.
  */
-@RouteParams({ id: 'uuid', userId: 'opaque', index: 'opaque' })
+@RouteParams({ id: 'uuid', userId: 'opaque', index: 'opaque', messageId: 'uuid' })
 @Controller('lives')
 @UseGuards(LiveEnabledGuard, NginxAuthGuard)
 export class LivesController {
@@ -295,6 +296,46 @@ export class LivesController {
       id,
       from === undefined ? 0 : indexOf(from, 'REPLAY_FROM'),
       { moderate: moderation === 'true', isGlobalAdmin: globalAdmin === 'true' }
+    );
+  }
+
+  /**
+   * One page of the chat kept WITH the replay (owner, 2026-12-17): lines sealed under the live key the
+   * replay route returned, each with its place on the time line. The replay's own gate; `no-store`.
+   */
+  @Get(':id/replay/chat')
+  @Header('Cache-Control', 'no-store')
+  async replayChat(
+    @Param('id') id: string,
+    @Headers('x-user-id') userId: string,
+    @Headers('x-global-admin') globalAdmin: string | undefined,
+    @Query('from') from?: string,
+    @Query('moderation') moderation?: string
+  ): Promise<LiveReplayChatPage> {
+    return this.lives.replayChat(
+      callerOf(userId),
+      id,
+      from === undefined ? 0 : indexOf(from, 'REPLAY_CHAT_FROM'),
+      { moderate: moderation === 'true', isGlobalAdmin: globalAdmin === 'true' }
+    );
+  }
+
+  /**
+   * The author deletes their own line from the replay. Idempotent, always 204: it never tells whether
+   * the line existed or was theirs.
+   */
+  @Delete(':id/replay/chat/:messageId')
+  @HttpCode(204)
+  @Header('Cache-Control', 'no-store')
+  async deleteReplayChatLine(
+    @Param('id') id: string,
+    @Param('messageId') messageId: string,
+    @Headers('x-user-id') userId: string
+  ): Promise<void> {
+    await this.lives.deleteOwnReplayChatLine(
+      callerOf(userId),
+      id.toLowerCase(),
+      messageId.toLowerCase()
     );
   }
 

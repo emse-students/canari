@@ -427,3 +427,16 @@ describe('LiveChatPanel report flag', () => {
     expect(target.querySelector('[data-live-chat-report]')).toBeNull();
   });
 });
+
+describe('the replay notice (owner, 2026-11-20)', () => {
+  it('draws the fixed line under the composer only when the server says the chat is kept', () => {
+    const on = render({ replayChatKept: true });
+    expect(on.target.querySelector('[data-live-chat-replay-notice]')?.textContent).toBe(
+      m.live_chat_replay_notice()
+    );
+    unmount(app!);
+    document.body.innerHTML = '';
+    const off = render({});
+    expect(off.target.querySelector('[data-live-chat-replay-notice]')).toBeNull();
+  });
+});

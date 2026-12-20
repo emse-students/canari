@@ -30,6 +30,8 @@
     canWrite: boolean;
     /** The server's longest message, or null before the limits arrived (the v1 bound applies). */
     maxChars: number | null;
+    /** The chat is kept with the replay (the server's switch): the fixed notice is drawn under the composer. */
+    replayChatKept?: boolean;
     /** The broadcaster or staff: every line gets a hide button. */
     canModerate?: boolean;
     /** The live's broadcaster: that account's lines carry the host badge. Absent: no badge. */
@@ -52,6 +54,7 @@
     canWrite,
     maxChars,
     canModerate = false,
+    replayChatKept = false,
     hostId = null,
     send,
     retry,
@@ -402,6 +405,11 @@
         <SendHorizontal size={18} />
       </Button>
     </form>
+    {#if replayChatKept}
+      <p class="text-xs text-white/70" data-live-chat-replay-notice>
+        {m.live_chat_replay_notice()}
+      </p>
+    {/if}
     {#if composerError !== null}
       <p id="live-chat-composer-error" class="text-banner-notice text-xs" role="alert">
         {composerError}

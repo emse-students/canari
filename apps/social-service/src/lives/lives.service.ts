@@ -89,6 +89,7 @@ import {
 } from './live-key-at-rest';
 import { closePosterKeyOutage, posterAgeMsSql, servedPoster } from './live-poster-key';
 import { readLiveReplaysMode } from './live-replays-mode';
+import { isReplayChatKept } from './live-enabled.guard';
 import { replayDurationMs } from './live-replay-duration';
 import { livePollAfterMs } from './live-poll-interval';
 import { readPostOpenVerdict } from '../posts/post-openable';
@@ -113,6 +114,13 @@ export interface LiveView {
    * own screens say so. A VIEWER is never told (owner, 2026-11-20), so the viewer's read omits it.
    */
   keepsReplay?: boolean;
+  /**
+   * Whether the chat of a live is kept with its replay (`LIVE_REPLAY_CHAT_ENABLED`): told to EVERY
+   * reader of EVERY live, because the fixed line under the composer ("Tes messages sont
+   * conservés avec la rediffusion", owner 2026-11-20) is drawn on every live whether or not it keeps a
+   * replay. The switch is the server's one fact; the client never probes for it.
+   */
+  replayChatKept: boolean;
 }
 
 /**
@@ -347,6 +355,14 @@ type IngestStep =
   | { kind: 'ended'; endedAt: Date | null; endReason: LiveEndReason }
   | { kind: 'reserved'; name: string };
 
+/** One page of the lines kept with a replay: sealed under the live key, placed on the time line. */
+export interface LiveReplayChatPage {
+  liveId: string;
+  lines: { id: string; clientId: string; authorId: string; sealed: string; atMs: number }[];
+  /** The `seq` to ask the next page from, or null at the end. */
+  nextFrom: number | null;
+}
+
 /** One segment of a replay: the manifest's fields, and its place on the replay's time line. */
 export interface LiveReplaySegment {
   index: number;
@@ -371,6 +387,8 @@ export interface LiveReplayPage {
   serverNow: Date;
   segments: LiveReplaySegment[];
   nextFrom: number | null;
+  /** The chat is kept with replays (`LIVE_REPLAY_CHAT_ENABLED`): the player asks for the kept lines only then. */
+  chatKept: boolean;
   /**
    * True when moderation hid this replay and the viewer is the broadcaster (or holds the replay for an
    * association): it opens READ-ONLY (decision 14). Absent otherwise.
@@ -914,30 +932,16 @@ export class LivesService implements OnModuleDestroy {
   }
 
   /**
-   * One page of a live's REPLAY for one viewer (docs/wiki/live-replays.md). NO SEAT: a replay is
-   * uncapped like a reel. The gate is the replay POST's own (`readPostOpenVerdict`, the one predicate
-   * every path that acts on a post asks): its audience - the live's, with the viewers the broadcaster
-   * removed taken out (`postVisibleToUserSql`), a platform admin widened only as the live widens them
-   * (a review account's, `adminSeesCohort`) - moderation, a block with a personal author. A replay
-   * past its `expiresAt` (database clock), absent, or refused for any reason is the same 404
-   * `LIVE_NOT_FOUND`, asked before anything else, so an id lifted from a link learns nothing.
-   *
-   * THE MODERATION READ (owner, 2026-11-15: "La moderation des lives doit avoir le meme regulateur
-   * que les posts"): `read.moderate` is the explicit intent a moderation screen sends. It opens the
-   * replay to whoever may read its post to moderate it - `AssociationsService.mayReadToModeratePost`, the post moderation
-   * scope: a platform admin, a BDE `MODERATE` holder within its governed spaces - past the viewer's
-   * gate, and serves the page a viewer gets. Anyone else sending it gets the ordinary gate. The read
-   * hands out the replay's key (docs/wiki/moderation-and-blocking.md).
-   *
-   * @param read.moderate the caller asks to judge this replay (the moderation preview).
-   * @param read.isGlobalAdmin the gateway's `x-global-admin`, as every moderation route reads it.
+   * THE REPLAY'S GATE, asked by every read of a replay (its pages, its chat): the replay post alive,
+   * then its own visibility verdict, then the moderation read for whoever moderates the post. Throws
+   * the one neutral 404 `LIVE_NOT_FOUND` for everything else. Returns the live's stored key columns
+   * with the post facts, and the verdict (a hidden replay served read-only to its own author).
    */
-  async replay(
+  private async openReplay(
     viewerId: string,
     liveId: string,
-    from = 0,
-    read: { moderate?: boolean; isGlobalAdmin?: boolean } = {}
-  ): Promise<LiveReplayPage> {
+    read: { moderate?: boolean; isGlobalAdmin?: boolean }
+  ) {
     const rows: (StoredLiveKey & {
       postId: string;
       authorId: string;
@@ -1011,6 +1015,35 @@ export class LivesService implements OnModuleDestroy {
         target: { kind: 'post', id: found.postId },
       });
     }
+    return { found, verdict };
+  }
+
+  /**
+   * One page of a live's REPLAY for one viewer (docs/wiki/live-replays.md). NO SEAT: a replay is
+   * uncapped like a reel. The gate is the replay POST's own (`readPostOpenVerdict`, the one predicate
+   * every path that acts on a post asks): its audience - the live's, with the viewers the broadcaster
+   * removed taken out (`postVisibleToUserSql`), a platform admin widened only as the live widens them
+   * (a review account's, `adminSeesCohort`) - moderation, a block with a personal author. A replay
+   * past its `expiresAt` (database clock), absent, or refused for any reason is the same 404
+   * `LIVE_NOT_FOUND`, asked before anything else, so an id lifted from a link learns nothing.
+   *
+   * THE MODERATION READ (owner, 2026-11-15: "La moderation des lives doit avoir le meme regulateur
+   * que les posts"): `read.moderate` is the explicit intent a moderation screen sends. It opens the
+   * replay to whoever may read its post to moderate it - `AssociationsService.mayReadToModeratePost`, the post moderation
+   * scope: a platform admin, a BDE `MODERATE` holder within its governed spaces - past the viewer's
+   * gate, and serves the page a viewer gets. Anyone else sending it gets the ordinary gate. The read
+   * hands out the replay's key (docs/wiki/moderation-and-blocking.md).
+   *
+   * @param read.moderate the caller asks to judge this replay (the moderation preview).
+   * @param read.isGlobalAdmin the gateway's `x-global-admin`, as every moderation route reads it.
+   */
+  async replay(
+    viewerId: string,
+    liveId: string,
+    from = 0,
+    read: { moderate?: boolean; isGlobalAdmin?: boolean } = {}
+  ): Promise<LiveReplayPage> {
+    const { found, verdict } = await this.openReplay(viewerId, liveId, read);
     const key = openLiveKeyOr503(liveId, found);
     const listed: { index: number; name: string; bytes: number; atMs: string }[] =
       await this.db.query(
@@ -1042,6 +1075,7 @@ export class LivesService implements OnModuleDestroy {
         atMs: Number(r.atMs),
       })),
       nextFrom: listed.length > LIVE_REPLAY_PAGE ? listed[LIVE_REPLAY_PAGE].index : null,
+      chatKept: isReplayChatKept(),
       ...(verdict.refusal === null && verdict.readOnly ? { hiddenReadOnly: true as const } : {}),
     };
   }
@@ -2966,9 +3000,18 @@ export class LivesService implements OnModuleDestroy {
           [liveId, live.broadcasterId, live.associationId, live.title ?? '', spanMs, liveReplayDays]
         );
         await tx.query(`UPDATE lives SET "replayPostedAt" = now() WHERE id = $1`, [liveId]);
-        await tx.query(`DELETE FROM live_chat_messages WHERE "liveId" = $1`, [liveId]);
-        await tx.query(`DELETE FROM live_reaction_bursts WHERE "liveId" = $1`, [liveId]);
         const post = inserted[0];
+        // THE CHAT IS KEPT WITH THE REPLAY (owner, 2026-12-17, "Garder comme la video"), behind
+        // `LIVE_REPLAY_CHAT_ENABLED`: every line still standing hangs on the replay post, `ON DELETE
+        // CASCADE` (migration 238), so the database deletes it in the statement that deletes the post -
+        // never longer than the replay. Switch off: the chat is deleted here, as it always was.
+        const keepChat = isReplayChatKept();
+        if (!keepChat)
+          await tx.query(`DELETE FROM live_chat_messages WHERE "liveId" = $1`, [liveId]);
+        // A post inserted by another run (the conflict below) means THAT run's transaction handled the chat
+        // too, by this same code: there is no second path to take here.
+        if (keepChat && post) await this.keepChatWithReplay(tx, liveId, post.id);
+        await tx.query(`DELETE FROM live_reaction_bursts WHERE "liveId" = $1`, [liveId]);
         if (post) {
           this.logger.log(
             `[LIVE_REPLAY] ${liveId} published as post ${post.id}, ${Math.round(spanMs / 1000)}s, expires ${new Date(post.expiresAt).toISOString()}`
@@ -2988,6 +3031,135 @@ export class LivesService implements OnModuleDestroy {
       });
     }
     return true;
+  }
+
+  /**
+   * Hangs a live's chat on its replay post, in the publication's transaction (docs/wiki/live-replays.md,
+   * "The chat is kept with the replay"). CONSENT IS PER LINE, RECORDED AT WRITE TIME: only a line whose
+   * author's client drew the notice (`replayConsent`, set by `LiveChatService.post` when the switch was on
+   * AND the client said so) is kept; a line typed before the switch was flipped, by an older client, or by a
+   * viewer who loaded the live before the flip is deleted here as it always was. Kept: those lines still
+   * standing (not hidden), written at or
+   * after the first stored segment, of an author the broadcaster did not remove; each gets its place
+   * on the replay's time line (`atMs`, the same base as a segment's) and loses its mention addressees
+   * (they served a one-minute notice window, and a kept line must hold no account but its author). Deleted now, not kept: the
+   * hidden lines (nothing to show), the lines before the first segment (before any picture), and a
+   * removed viewer's lines, and every line with no consent. Reactions are not kept.
+   */
+  private async keepChatWithReplay(
+    tx: EntityManager,
+    liveId: string,
+    replayPostId: string
+  ): Promise<void> {
+    const [, erased] = (await tx.query(
+      `DELETE FROM live_chat_messages m
+        WHERE m."liveId" = $1 AND m."replayPostId" IS NULL
+          AND (m.sealed IS NULL OR NOT m."replayConsent"
+               OR m."createdAt" < (SELECT min(s."createdAt") FROM live_segments s WHERE s."liveId" = $1)
+               OR EXISTS (SELECT 1 FROM live_removed_viewers r
+                           WHERE r."liveId" = $1 AND r."viewerId" = m."authorId"))`,
+      [liveId]
+    )) as [unknown, number];
+    const [, kept] = (await tx.query(
+      `UPDATE live_chat_messages m
+          SET "replayPostId" = $2,
+              "mentionedUserIds" = '{}',
+              "atMs" = (EXTRACT(EPOCH FROM (m."createdAt" - f."createdAt")) * 1000)::int
+         FROM (SELECT min(s."createdAt") AS "createdAt" FROM live_segments s WHERE s."liveId" = $1) f
+        WHERE m."liveId" = $1 AND m."replayPostId" IS NULL`,
+      [liveId, replayPostId]
+    )) as [unknown, number];
+    this.logger.log(
+      `[LIVE_REPLAY] ${liveId}: chat kept with replay ${replayPostId} - ${kept} line(s) kept, ${erased} dropped (no consent, hidden, before the picture, or a removed viewer's)`
+    );
+  }
+
+  /**
+   * One page of the lines kept with a live's replay, for one viewer (`GET /api/lives/:id/replay/chat`).
+   * The replay's OWN gate ({@link openReplay}) - a viewer who cannot read the replay learns nothing,
+   * the same neutral 404 - then the chat's rules: withheld from a reader the live's read grid
+   * withholds it from (the page is empty), a reader's blocked authors are left out in SQL, a removed
+   * viewer's lines too, a hidden line is gone (the hide of a kept line deletes its row). The lines stay SEALED
+   * under the live key the replay route already returned: this server reads none of them. Ordered by
+   * the live's `seq`; `from` is the last `seq` read, `nextFrom` the cursor of the next page or null.
+   */
+  async replayChat(
+    viewerId: string,
+    liveId: string,
+    from = 0,
+    read: { moderate?: boolean; isGlobalAdmin?: boolean } = {}
+  ): Promise<LiveReplayChatPage> {
+    if (!isReplayChatKept()) {
+      this.logger.debug(`[LIVE_REPLAY] ${liveId} chat route asked with the switch off: 404`);
+      throw new NotFoundException({ code: 'LIVE_NOT_FOUND' });
+    }
+    const { found } = await this.openReplay(viewerId, liveId, read);
+    const withheld = (
+      (await this.db.query(
+        `SELECT ${liveChatWithheldFromViewerSql('lives', '$2')} AS withheld FROM lives WHERE id = $1`,
+        [liveId, viewerId]
+      )) as { withheld: boolean }[]
+    )[0]?.withheld;
+    if (withheld === true) {
+      this.logger.debug(`[LIVE_REPLAY] ${liveId} chat withheld from ${short(viewerId)}`);
+      return { liveId, lines: [], nextFrom: null };
+    }
+    const blocked = await blockedUserIdsFor(this.db.manager, viewerId);
+    const rows: {
+      id: string;
+      seq: number;
+      clientId: string;
+      authorId: string;
+      sealed: Buffer;
+      atMs: number;
+    }[] = await this.db.query(
+      `SELECT m.id, m.seq, m."clientId", m."authorId", m.sealed, m."atMs"
+         FROM live_chat_messages m
+        WHERE m."replayPostId" = $1 AND m.seq > $2 AND m.sealed IS NOT NULL
+          AND NOT (m."authorId" = ANY($3::varchar[]))
+          AND NOT EXISTS (SELECT 1 FROM live_removed_viewers r
+                           WHERE r."liveId" = m."liveId" AND r."viewerId" = m."authorId")
+        ORDER BY m.seq ASC
+        LIMIT $4`,
+      [found.postId, from, [...blocked], LIVE_REPLAY_PAGE + 1]
+    );
+    const page = rows.slice(0, LIVE_REPLAY_PAGE);
+    this.logger.debug(
+      `[LIVE_REPLAY] ${liveId} chat from ${from} for ${short(viewerId)}: ${page.length} line(s)`
+    );
+    return {
+      liveId,
+      lines: page.map((r) => ({
+        id: r.id,
+        clientId: r.clientId,
+        authorId: r.authorId,
+        sealed: Buffer.from(r.sealed).toString('base64'),
+        atMs: r.atMs,
+      })),
+      nextFrom: rows.length > LIVE_REPLAY_PAGE ? page[page.length - 1].seq : null,
+    };
+  }
+
+  /**
+   * THE AUTHOR DELETES THEIR OWN LINE FROM THE REPLAY (owner, 2026-11-20 and 2026-12-17). Only the
+   * author, only a line kept with a replay, idempotent: a second call, or a line that is not theirs
+   * or does not exist, deletes nothing and answers the same. Never a 404: it must not tell who wrote
+   * what. Returns whether a line was deleted by this call.
+   */
+  async deleteOwnReplayChatLine(
+    authorId: string,
+    liveId: string,
+    messageId: string
+  ): Promise<boolean> {
+    const [, deleted] = (await this.db.query(
+      `DELETE FROM live_chat_messages
+        WHERE id = $1 AND "liveId" = $2 AND "authorId" = $3 AND "replayPostId" IS NOT NULL`,
+      [messageId, liveId, authorId]
+    )) as [unknown, number];
+    this.logger.log(
+      `[LIVE_REPLAY] ${liveId}: ${short(authorId)} deleted their replay chat line ${messageId}: ${deleted > 0 ? 'deleted' : 'nothing to delete'}`
+    );
+    return deleted > 0;
   }
 
   /**
@@ -3560,6 +3732,7 @@ function toView(row: LiveRow, key: string): LiveView {
     key,
     title: row.title,
     keepsReplay: row.keepsReplay,
+    replayChatKept: isReplayChatKept(),
   };
 }
 
