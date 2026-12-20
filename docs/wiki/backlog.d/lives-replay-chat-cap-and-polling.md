@@ -25,7 +25,7 @@ it in one pull request. This feeds the
 ceiling; the border path for far viewers is unmeasured past 85 Mb/s), and the other tenants' share
 agreed with the school IT department (G14).
 
-### The chat and the reactions of a live replayed in sync with the video, as on Twitch (owner wish, 2026-11-20; built 2026-12-20 behind `LIVE_REPLAY_CHAT_ENABLED`, off, its reading on dev owed)
+### The chat and the reactions of a live replayed in sync with the video, as on Twitch (owner wish, 2026-11-20; built 2026-12-20, switched off, its reading owed)
 
 **Wrong:** the replay design says "the chat is not replayed" ([live-replays](../live-replays.md), C2 of
 [lives](../services/lives-chat.md)); the owner wants lines and reactions
