@@ -26,6 +26,7 @@ import { composeActReason } from './moderation-notice';
 import { MODERATOR_REQUIRED } from '../spaces/bde-moderation';
 import { mayRemoveAsModerator, type CommentViewer } from '../posts/comment-identity';
 import { RouteParams } from '../common/route-params';
+import { commentNotFoundBody } from '../common/refusal-codes';
 
 /**
  * Moderation endpoints: content reporting (all authenticated users)
@@ -276,7 +277,7 @@ export class ModerationController {
     // A comment is judged by the post it sits under AND by who publishes it (`mayModerateComment`,
     // owner 2026-11-03) - never by its replies; a missing one stays the service's 404.
     const postId = await this.service.findPostIdForComment(commentId);
-    if (!postId) throw new NotFoundException('Comment not found');
+    if (!postId) throw new NotFoundException(commentNotFoundBody());
     if (
       !(await this.assocService.mayModerateComment(userId, postId, commentId, { isGlobalAdmin }))
     ) {

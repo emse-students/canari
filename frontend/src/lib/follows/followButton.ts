@@ -9,7 +9,9 @@
  */
 import { m } from '$lib/paraglide/messages';
 import {
+  ACCOUNT_RESTRICTED,
   FOLLOW_BLOCKED,
+  FOLLOW_CHANGED,
   FOLLOW_DAILY_LIMIT,
   FOLLOW_PENDING_LIMIT,
   FOLLOW_TARGET_NOT_FOUND,
@@ -50,6 +52,8 @@ export function describeFollowRefusal(code: string | null): string {
   if (code === FOLLOW_TARGET_NOT_FOUND) return m.refusal_follow_target_not_found();
   if (code === FOLLOW_PENDING_LIMIT) return m.refusal_follow_pending_limit();
   if (code === FOLLOW_DAILY_LIMIT) return m.refusal_follow_daily_limit();
+  if (code === FOLLOW_CHANGED) return m.refusal_follow_changed();
+  if (code === ACCOUNT_RESTRICTED) return m.refusal_account_restricted();
   return m.profile_follow_error();
 }
 

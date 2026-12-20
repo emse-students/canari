@@ -7299,6 +7299,8 @@
   "refusal_follow_target_not_found": "Ce compte n'existe pas ou ne peut pas être suivi.",
   "refusal_follow_pending_limit": "Trop de demandes attendent encore une réponse. Annules-en quelques-unes pour en envoyer d'autres.",
   "refusal_follow_daily_limit": "Tu as envoyé beaucoup de demandes aujourd'hui. Réessaie demain.",
+  "refusal_follow_changed": "La demande a changé pendant l'envoi. Réessaie.",
+  "refusal_account_restricted": "Ton compte est restreint : tu ne peux ni publier ni réagir.",
   "notif_follow_request_text": "demande à te suivre.",
   "notif_follow_accepted_text": "a accepté ta demande d'abonnement.",
   "notif_booking_cancelled_text": "a annulé une réservation",

@@ -47,6 +47,11 @@ import { ContentReport, type ReportContentType } from './entities/content-report
 import { parseNicknameReportSubject } from '../channels/community-nicknames';
 import { UserModeration } from './entities/user-moderation.entity';
 import { sanitizeLog } from '../common/log.utils';
+import {
+  commentNotFoundBody,
+  moderationRecordNotFoundBody,
+  reportNotFoundBody,
+} from '../common/refusal-codes';
 import { dropRepublicationsOf, lockPostRow } from '../posts/republication-sql';
 import { readPostOpenVerdict, type OpenablePost } from '../posts/post-openable';
 import { commentShownDespiteBlocks, type StoredComment } from '../posts/comment-page';
@@ -1192,7 +1197,7 @@ export class ModerationService {
         this.logger.warn(
           `[REPORT] review refused: report=${reportId.slice(0, 8)} gone affected=${updated.affected ?? 'unknown'}`
         );
-        throw new NotFoundException('Report not found');
+        throw new NotFoundException(reportNotFoundBody());
       }
       await journalModerationAct(m, {
         act: action === 'reviewed' ? 'report_reviewed' : 'report_dismissed',
@@ -1208,7 +1213,7 @@ export class ModerationService {
       );
     }
     const report = await this.reportRepo.findOne({ where: { id: reportId } });
-    if (!report) throw new NotFoundException('Report not found');
+    if (!report) throw new NotFoundException(reportNotFoundBody());
     return report;
   }
 
@@ -1290,7 +1295,7 @@ export class ModerationService {
         this.logger.warn(
           `[MUTE] unmute refused: no moderation record user=${userId.slice(0, 8)} affected=${updated.affected ?? 'unknown'}`
         );
-        throw new NotFoundException('Moderation record not found');
+        throw new NotFoundException(moderationRecordNotFoundBody());
       }
       await journalModerationAct(m, {
         act: 'user_unmuted',
@@ -1301,7 +1306,7 @@ export class ModerationService {
     });
     this.logger.log(`[MUTE] user=${userId.slice(0, 8)} unmuted by=${unmutedBy.slice(0, 8)}`);
     const record = await this.muteRepo.findOne({ where: { userId } });
-    if (!record) throw new NotFoundException('Moderation record not found');
+    if (!record) throw new NotFoundException(moderationRecordNotFoundBody());
     return record;
   }
 
@@ -1381,10 +1386,10 @@ export class ModerationService {
     reason?: string
   ): Promise<{ postId: string; removedIds: string[]; tombstoneIds: string[] }> {
     const postId = await this.findPostIdForComment(commentId);
-    if (!postId) throw new NotFoundException('Comment not found');
+    if (!postId) throw new NotFoundException(commentNotFoundBody());
     const plan = await writeComments(this.reportRepo.manager, postId, async (comments, m) => {
       if (!comments.some((c) => c.id === commentId)) {
-        throw new NotFoundException('Comment not found');
+        throw new NotFoundException(commentNotFoundBody());
       }
       const planned = planCommentRemoval(comments, commentId, mayRemove, new Date().toISOString());
       // Journaled under the post's lock, before the array is rewritten: the comment's publisher is

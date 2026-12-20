@@ -15,6 +15,7 @@ import { AssociationFollow } from './entities/association-follow.entity';
 import { UserFollow } from './entities/user-follow.entity';
 import { Association } from '../associations/entities/association.entity';
 import { RedisService } from '../common/redis/redis.service';
+import { refusalBody } from '../common/refusal-body';
 import { dropFeedPagesOfReader } from './follow-feed-cache';
 import { FOLLOW_ACCEPTED, FOLLOW_PENDING, type FollowStatus } from './follow-status';
 import type { FollowNoticeKind } from './entities/user-follow-notice.entity';
@@ -37,6 +38,16 @@ export const FOLLOW_CODES = {
   requestAnswered: 'FOLLOW_REQUEST_ANSWERED',
   /** A withdraw found no request: the person refused it, or it was withdrawn already (404). */
   requestNotFound: 'FOLLOW_REQUEST_NOT_FOUND',
+  /** An unfollow found no follow: it was removed already, or never existed (404). */
+  notFound: 'FOLLOW_NOT_FOUND',
+  /** A follower removal named someone who is not a follower of the caller (404). */
+  followerNotFound: 'FOLLOWER_NOT_FOUND',
+  /** A follow of an association named an id that is none (404). */
+  associationNotFound: 'FOLLOW_ASSOCIATION_NOT_FOUND',
+  /** An account asked to follow itself (400): no screen offers it. */
+  self: 'FOLLOW_SELF',
+  /** The pair kept changing under the write; nothing was recorded and the same ask may be retried (409). */
+  changed: 'FOLLOW_CHANGED',
 } as const;
 
 /**
@@ -142,7 +153,9 @@ export class FollowsService {
   ): Promise<{ ok: boolean; bellReset: boolean }> {
     const exists = await this.assoRepo.findOne({ where: { id: associationId } });
     if (!exists) {
-      throw new NotFoundException('Association not found');
+      throw new NotFoundException(
+        refusalBody(404, FOLLOW_CODES.associationNotFound, 'Association not found')
+      );
     }
     const created: unknown = await this.followRepo.query(
       `WITH followed AS (
@@ -177,7 +190,9 @@ export class FollowsService {
   ): Promise<{ ok: boolean }> {
     const res = await this.followRepo.delete({ followerUserId, associationId });
     if (!res.affected) {
-      throw new NotFoundException('Follow relationship not found');
+      throw new NotFoundException(
+        refusalBody(404, FOLLOW_CODES.notFound, 'Follow relationship not found')
+      );
     }
     await dropFeedPagesOfReader(this.redis, this.logger, followerUserId, 'an unfollow');
     return { ok: true };
@@ -304,7 +319,9 @@ export class FollowsService {
         `[FOLLOW] ${short(followerUserId)} -> ${short(followedUserId)}: nothing written, yet every condition holds now - a row withdrawn or a cap freed in between; asking again (attempt ${attempt})`
       );
     }
-    throw new ConflictException('The follow changed while it was being recorded');
+    throw new ConflictException(
+      refusalBody(409, FOLLOW_CODES.changed, 'The follow changed while it was being recorded')
+    );
   }
 
   /**
@@ -416,7 +433,9 @@ export class FollowsService {
       this.logger.debug(
         `[FOLLOW] ${short(followerUserId)} unfollow of ${short(followedUserId)}: no row`
       );
-      throw new NotFoundException('Follow relationship not found');
+      throw new NotFoundException(
+        refusalBody(404, FOLLOW_CODES.notFound, 'Follow relationship not found')
+      );
     }
     this.logger.debug(
       `[FOLLOW] ${short(followerUserId)} left ${short(followedUserId)} (was ${rows[0].status})`

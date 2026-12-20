@@ -65,6 +65,10 @@ its fields are optional there, so an empty list, a missing field or an unknown p
 `resolveInstitutionReachWrite` with its typed code; a wrong TYPE (a non-array, a non-string, more than 64 spaces)
 is a generic 400 from the validation pipe, a shape no client sends (`institution-reach.pipe.spec.ts`). Specs: `array-bounds.dto.spec.ts`.
 
+**2026-12-20: `SetPosterEntriesDto` is bounded at `POSTER_ENTRIES_MAX` = 333** (three leaves an entry, so 999;
+it was 500 and 1500 leaves). The client already sends the list in chunks of 330 (`chunkForLeafBudget`),
+so no build changes; its `over` line left the baseline.
+
 **The partnership codes cap is one number for both sides**: `libs/contracts/partnership-codes.json`. The server
 DTO and the client each keep it as a constant that a spec pins to that file, so a drift fails a test; the client
 sends a longer paste in chunks of at most that size and reports a partial add by its error type.

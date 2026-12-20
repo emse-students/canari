@@ -17,7 +17,7 @@ _2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
 
 The English-on-a-French-screen sweep is finished ([durable-rules](../durable-rules.md), [social-service](../services/social-service.md)).
 Every frontend API module and the delivery and core services now classify at the throw (2026-10-10 to 2026-10-19: `ApiRefusalError`, `refusalFromResponse`, one stable code per actionable refusal worded by `describeRefusalCode`, [table](../services/chat-delivery-api.md#refusal-codes)). Worded but waiting for a caller that types the refusal: `NOT_A_MEMBER` on notification settings, `USER_BLOCKED` on add-member, `ADMIN_SELF_DEMOTE` (no admin screen calls it).
-**2026-11-30, first slice shipped:** the ten answers every community and salon route shares are coded ([social-service](../services/social-service-channels.md#refusal-codes)). **Still owed:** the rest of the social-service refusals, about 480 sites (poll, validation, `associations`, `posts`, `forms`, `follows`, `moderation`), one registry and wording per service area. The
+**2026-11-30, first slice shipped:** the ten answers every community and salon route shares are coded ([social-service](../services/social-service-channels.md#refusal-codes)). **2026-12-20, second slice shipped:** `follows` and `moderation` have no bare sentence left (a test keeps it so), and the four mute sites and four comment-not-found sites of `posts` share one code each ([social-service-posts](../services/social-service-posts.md#a-follow-of-a-person-is-a-request-first)). **Still owed:** the rest of the social-service refusals, about 440 sites (`associations` 311 of them, `Association not found` alone is 50 sites; then `channels`, `forms`, `posts`, `bookings`, `lives`), one registry and wording per service area, each area ending with the same guard (`refusal-body.spec.ts`: add its directory to the list). Build them with `refusalBody`, which repeats `statusCode` so `refusalOrigin` keeps reading a destructive 404 as the gateway's. The
 `sessionAuth.ts` site closed with step 2 of the damaged-MLS-state P1 (PK1): the init throws typed errors,
 and `serverProse.test.ts`'s allowlist is empty.
 
@@ -26,8 +26,8 @@ and `serverProse.test.ts`'s allowlist is empty.
 
 `request-body-leaves.spec.ts` (every NestJS app) fails above 1000 JSON leaves per body DTO and records,
 in `request-body-leaves.baseline.json`, what already existed the day it landed. Done 2026-12-17: the post,
-poll and calendar-event bodies (images, media, polls, poll options, both `reach`es). **Left:**
-`SetPosterEntriesDto` (1500 leaves, shaped by #4674); `CreateSpaceDto` (up to 1930 leaves; move the opening
+poll and calendar-event bodies (images, media, polls, poll options, both `reach`es); 2026-12-20: `SetPosterEntriesDto` (cap 333, the client already chunks at 330). **Left:**
+`CreateSpaceDto` (up to 1930 leaves; move the opening
 hours onto the availability `PUT`, which needs a client change); `UpdatePosterProjectDto.layout` (builds before
 1.10.1 still send the object, so it cannot be bounded until they are gone); the form bodies (`CreateFormDto`,
 `FormItemDto`, `SaveFormDraftDto`: another open pull request owns that file); and the bodies typed inline
