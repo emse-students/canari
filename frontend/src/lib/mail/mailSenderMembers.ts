@@ -40,6 +40,18 @@ export function mailMirrorGeneration(): number {
   return generation;
 }
 
+/**
+ * Raises the counter to Rust's minimum (`mail_mirror_generation`): the page's counter restarts at 0
+ * on every reload (an MLS recovery, a WebContent kill) while Rust's lives as long as the process,
+ * so a store sent under 0 would be refused for ever. Never lowers it.
+ */
+export function seedMailMirrorGeneration(fromRust: number): void {
+  if (fromRust > generation) {
+    Log.d('MAIL-FACE', `the erase generation is seeded from the native side (${fromRust})`);
+    generation = fromRust;
+  }
+}
+
 /** Starts a new generation (an erase of the mirrored faces) and returns it. */
 export function bumpMailMirrorGeneration(): number {
   generation += 1;

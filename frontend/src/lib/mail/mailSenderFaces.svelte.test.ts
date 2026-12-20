@@ -207,6 +207,18 @@ describe('mailSenderFaces', () => {
     expect(net.calls).toEqual([]);
   });
 
+  it('a member with two addresses keeps their face while another address still names them', async () => {
+    net.answer = () => json({ 'jane@etu.emse.fr': 'u1', 'jane.doe@etu.emse.fr': 'u1' });
+    await askCanariSenders(['jane@etu.emse.fr', 'jane.doe@etu.emse.fr']);
+    net.answer = () => json({ 'jane.doe@etu.emse.fr': 'u1' });
+    await revalidateHeldMailSenders('test');
+    expect(canariSenderOf('jane@etu.emse.fr')).toBeNull();
+    expect(mirror.former).toEqual([]);
+    net.answer = () => json({});
+    await revalidateHeldMailSenders('test');
+    expect(mirror.former).toEqual(['u1']);
+  });
+
   it("a block changed here erases the native notice's map, and the screen asks again", async () => {
     net.answer = () => json({ 'jane@etu.emse.fr': 'u1' });
     await askCanariSenders(['jane@etu.emse.fr']);

@@ -1,6 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isAndroidTauriRuntime, isMobileTauriRuntime } from '$lib/utils/appVersion';
-import { isMailSenderMember, mailMirrorGeneration } from '$lib/mail/mailSenderMembers';
+import {
+  isMailSenderMember,
+  mailMirrorGeneration,
+  seedMailMirrorGeneration,
+} from '$lib/mail/mailSenderMembers';
 import { toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
 
@@ -27,6 +31,23 @@ import { Log } from '$lib/utils/Log';
  * the shade fall back to the network for a face it has kept drawing - the cost before any mirror.
  */
 const mirrored = new Map<string, Promise<string | null>>();
+
+/** The one seeding of this page load (see {@link seedMailMirrorGeneration}). */
+let seeding: Promise<void> | null = null;
+let seeded = false;
+
+/** Reads Rust's erase generation once per page load, before the first store of a mail face (iOS). */
+function seedGeneration(): Promise<void> {
+  seeding ??= invoke<number>('mail_mirror_generation')
+    .then((n) => seedMailMirrorGeneration(typeof n === 'number' ? n : 0))
+    .catch((e) => {
+      Log.w('AvatarMirror', `ERROR: the erase generation could not be read (${String(e)})`);
+    })
+    .finally(() => {
+      seeded = true;
+    });
+  return seeding;
+}
 
 /** Lowercase hex SHA-256 of `bytes` - the identity of one photo, whoever's it is. */
 async function digestOf(bytes: Uint8Array): Promise<string> {
@@ -69,6 +90,9 @@ export async function mirrorAvatarToNative(userId: string, blob: Blob): Promise<
   if (ios && !isMailSenderMember(userId)) return;
   // The erase generation this write BEGAN under, captured before any await: an erase that lands
   // while the bytes are read and digested makes this write stale ({@link storeMirror}).
+  // Only the FIRST store of a page load waits (the counter legitimately jumps then); the next ones
+  // capture the generation synchronously, before any await.
+  if (ios && !seeded) await seedGeneration();
   const began = mailMirrorGeneration();
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let digest: string;

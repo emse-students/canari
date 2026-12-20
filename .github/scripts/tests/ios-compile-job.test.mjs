@@ -206,6 +206,11 @@ console.log('the iOS-only Rust rule (owner, 2026-12-20), run against a scratch r
   git('commit', '-qam', 'ios block');
   let r = scope();
   check(r.status === 0 && /ios_app=true/.test(r.out), 'an .rs file with a target_os = "ios" block triggers', `does not trigger on an iOS-only Rust file: ${r.err}`);
+  // 1b. the same without spaces around the equals sign
+  writeFileSync(resolve(src, 'ios.rs'), '#[cfg(target_os="ios")]\nfn b() {}\n');
+  git('commit', '-qam', 'ios block, tight');
+  r = scope();
+  check(r.status === 0 && /ios_app=true/.test(r.out), 'target_os="ios" without spaces triggers', `does not trigger on the tight spelling: ${r.err}`);
   // 2. an .rs file without one does not
   git('reset', '-q', '--hard', base);
   writeFileSync(resolve(src, 'plain.rs'), 'fn a() {}\nfn c() {}\n');

@@ -73,7 +73,7 @@ has_ios_only_rust() {
     git cat-file -e "$HEAD_REF:$f" 2>/dev/null || continue
     # `>/dev/null`, not `grep -q`: an early-exiting reader fails the pipeline under pipefail
     # (SIGPIPE on `git show`) once a file outgrows the pipe buffer - a false "no iOS code".
-    if git show "$HEAD_REF:$f" 2>/dev/null | grep -E 'target_os = "ios"|cfg\((any\()?ios[,)]' >/dev/null; then
+    if git show "$HEAD_REF:$f" 2>/dev/null | grep -E 'target_os[[:space:]]*=[[:space:]]*"ios"|cfg\((any\()?ios[,)]' >/dev/null; then
       echo "ios-only Rust changed: $f" >&2
       return 0
     fi

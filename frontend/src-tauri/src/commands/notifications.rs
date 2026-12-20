@@ -1100,8 +1100,11 @@ pub(crate) fn mail_notice_face(
         let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
         let key = crate::native_cache::app_cache_key(&app)?;
         let stem = crate::native_cache::keyed_face_stem(&key, &user_id);
-        let copy = notice_face_copy(&data_dir, &cache_dir, &stem, std::time::SystemTime::now())
-            .inspect_err(|e| log::warn!("[AVATAR_MIRROR] no banner face: {e}"))?;
+        // Under the erase lock: a copy made now can never land after an erase.
+        let copy = super::mail_faces::under_faces_lock(|| {
+            notice_face_copy(&data_dir, &cache_dir, &stem, std::time::SystemTime::now())
+        })
+        .inspect_err(|e| log::warn!("[AVATAR_MIRROR] no banner face: {e}"))?;
         Ok(copy
             .and_then(|p| tauri::Url::from_file_path(p).ok())
             .map(String::from))

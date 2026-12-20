@@ -248,6 +248,8 @@ async function askOnce(chunk: string[], revalidating = false): Promise<void> {
     let matched = 0;
     const members: Record<string, string> = {};
     const removed: string[] = [];
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local bookkeeping
+    const formers = new Set<string>();
     for (const a of chunk) {
       // An own property only: an address the server did not name is no member, whatever a
       // prototype would answer for it.
@@ -261,13 +263,17 @@ async function askOnce(chunk: string[], revalidating = false): Promise<void> {
         // blocked the reader elsewhere stops drawing a face in the native notice as well.
         removed.push(a);
         const former = answers.get(a);
-        if (typeof former === 'string') {
-          // It WAS a member: their face leaves the set and, on iOS, the device.
-          forgetMailSenderMember(former);
-          void forgetMailFaceOf(former);
-        }
+        if (typeof former === 'string') formers.add(former);
       }
       answers.set(a, member);
+    }
+    // A member who WAS matched and no longer is: their face leaves the set and, on iOS, the device -
+    // but only when no OTHER held address still names them (one member, two addresses).
+    const stillHeld = new Set(answers.values());
+    for (const former of formers) {
+      if (stillHeld.has(former)) continue;
+      forgetMailSenderMember(former);
+      void forgetMailFaceOf(former);
     }
     // The members this lookup found are written down for the native new-mail notice (Android),
     // from this answer alone: no second lookup (`mailFacesMirror.ts`). A "no member" answer REMOVES

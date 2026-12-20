@@ -260,7 +260,7 @@ face**:
    (`commands/mail_faces.rs`, `Purpose::MailFaces`, joined to `nativeCacheSeal.test.ts`), the owner
    inside the seal; **bounded by 500 addresses and 30 days** (a clock only as a bound on how long the
    device keeps a fact about a third party; the expired entries are dropped from the FILE at the
-   watcher's read that met one, at every write and **at every app launch**, never only hidden,
+   watcher's read that met one, at every write and **at launch (iOS files) and at the first Mail write of a process (maps)**, never only hidden,
    and the iOS faces too). A lookup that answers "no member" for an
    address REMOVES it (a block made on another device, a member who left); "cannot tell" changes
    nothing. **What reaches the map, exactly:** the page asks again about the senders it holds as
@@ -269,9 +269,11 @@ face**:
    is opened - never earlier: the background watcher reads the map as last written, and makes no
    request to check. A sender that flips to "no member" leaves the map and, on iOS, loses its face
    file; one still a member refreshes the map's instant.
-   **Only while the new-mail notification switch is ON (owner decision, 2026-12-20), on both
-   platforms:** the map and the iOS face files are not written with it off, since nothing reads
-   them and their names or entries would be a list of who wrote to the mailbox. The check runs when
+   **Only while the new-mail notification switch is ON (owner decision, 2026-12-20):** the Android
+   map and the iOS face files are not written with it off, since nothing reads them and their names
+   or entries would be a list of who wrote to the mailbox. (Android's `avatar_<id>.jpg` files are the
+   chat push's existing mirror of every face drawn, Mail tab included, and are not gated: the claim
+   is about the map.) The check runs when
    each write happens, so the switch-off erase is not undone by the next Mail visit. **One deleter:** Kotlin never deletes the file, it calls the JNI `nativeMailFacesErase`
    into Rust, which erases under the same lock as the page's writes, so a write in flight cannot
    bring a map back after it. Only members the reader may see: the answers are the

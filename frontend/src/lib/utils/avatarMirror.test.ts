@@ -128,8 +128,11 @@ describe('mirrorAvatarToNative', () => {
   it('on iOS a store whose bytes were being read when an erase came is dropped, not written', async () => {
     android = false;
     ios = true;
-    noteMailSenderMembers(['user-1']);
+    noteMailSenderMembers(['user-0', 'user-1']);
     invoke.mockResolvedValue(undefined);
+    // The page load's first store seeds the counter; this one must then capture it synchronously.
+    await mirrorAvatarToNative('user-0', JPEG());
+    invoke.mockClear();
     let open: () => void = () => {};
     const gateOpen = new Promise<void>((r) => {
       open = r;
@@ -146,6 +149,27 @@ describe('mirrorAvatarToNative', () => {
     open();
     await pending;
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('a page that reloaded (counter back at 0) seeds from the native minimum and is not refused for ever', async () => {
+    android = false;
+    ios = true;
+    vi.resetModules();
+    const members = await import('$lib/mail/mailSenderMembers');
+    members.registerMirrorGate(() => true);
+    members.noteMailSenderMembers(['user-1']);
+    const fresh = await import('./avatarMirror');
+    // Rust already holds a minimum of 7 (an earlier switch off and on); this page starts at 0.
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === 'mail_mirror_generation' ? 7 : undefined
+    );
+    await fresh.mirrorAvatarToNative('user-1', JPEG());
+    expect(invoke).toHaveBeenCalledWith('mail_mirror_generation');
+    expect(invoke).toHaveBeenCalledWith('store_avatar_mirror', {
+      userId: 'user-1',
+      dataB64: '/9j/4AAQ',
+      generation: 7,
+    });
   });
 
   it('mirrors on iOS too: the new-mail banner attaches the file', async () => {

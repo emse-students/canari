@@ -395,6 +395,34 @@ pub(crate) fn erase_answer(dir: &Path, owner: &str) -> i32 {
 #[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
 static MIN_STORE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// The newest erase's generation, for a page that has just (re)loaded: the page's own counter starts
+/// at 0 on every load (a reload after an MLS recovery, a WebContent kill) while this one lives as
+/// long as the process, so the page SEEDS its counter from here before its first store - one source
+/// of truth, never a minimum the page can no longer reach.
+#[tauri::command]
+pub(crate) fn mail_mirror_generation() -> u64 {
+    let g = MIN_STORE_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+    log::debug!(
+        // log-safe: a bare counter, no content.
+        "[MAIL_FACES] mail_mirror_generation: {g}"
+    );
+    g
+}
+
+/// Runs `f` under the faces lock, the one every erase and store takes: a banner copy made under it
+/// can never land after an erase.
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub(crate) fn under_faces_lock<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    f()
+}
+
+/// Whether this process already ran its first map prune ([`prune_at_launch`], called at the first
+/// Mail write of the process: the key is read from a command thread the keystore plugin is known to
+/// serve, never from the setup thread).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+static LAUNCH_PRUNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Runs `write` (a mirrored face's file write) under the same lock as every erase, unless it was
 /// started under a generation older than the last erase, which is refused (said). `None` is a
 /// caller with no erase to race (Android's mirror, which no mail event erases).
@@ -478,7 +506,7 @@ pub(crate) fn erase_member_face(dir: &Path, cache_dir: &Path, stem: &str) -> Res
     Ok(removed)
 }
 
-/// At every launch, the 30 days bound applied to what the device holds even when nothing touched it:
+/// Once per process (the first Mail write), the 30 days bound applied to what the device holds even when nothing touched it:
 /// each account's map is pruned (a `key` is needed to open it; the iOS mirrored faces, only
 /// mtime-aged, are pruned beside it by `lib.rs`). Returns how many map entries went.
 pub(crate) fn prune_at_launch(dir: &Path, key: Option<&CacheKey>, now: u64) -> usize {
@@ -557,6 +585,9 @@ pub(crate) async fn mail_faces_remember(
             };
             let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
             let removed = removed.unwrap_or_default();
+            if !LAUNCH_PRUNED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                prune_at_launch(&dir, Some(&key), now_secs());
+            }
             let held = remember_faces(&dir, &user_id, &key, &faces, &removed, now_secs())?;
             Ok(FacesStored::Stored { held })
         }
@@ -635,6 +666,9 @@ pub(crate) fn faces_answer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The generation counter is process-wide: the tests that raise it run one at a time.
+    static GEN_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     const KEY: CacheKey = [7u8; 32];
     const OTHER: CacheKey = [9u8; 32];
@@ -1011,12 +1045,14 @@ mod tests {
 
     #[test]
     fn a_store_begun_before_the_last_erase_is_refused_and_a_later_one_is_not() {
+        let _serial = GEN_TESTS.lock().unwrap_or_else(|p| p.into_inner());
         let dir = tmp("gen");
         let cache = dir.join("cache");
         // Generations far above any other test's: the counter is process-wide.
-        erase_mirrored_faces(&dir, &cache, Some(1_000_000)).unwrap();
+        let g = mail_mirror_generation() + 10;
+        erase_mirrored_faces(&dir, &cache, Some(g)).unwrap();
         let mut ran = false;
-        let old = store_mirrored_face(Some(999_999), || {
+        let old = store_mirrored_face(Some(g - 1), || {
             ran = true;
             Ok(())
         });
@@ -1024,7 +1060,7 @@ mod tests {
             old.is_err() && !ran,
             "a store from before the erase never writes"
         );
-        let fresh = store_mirrored_face(Some(1_000_000), || Ok(7));
+        let fresh = store_mirrored_face(Some(g), || Ok(7));
         assert_eq!(fresh, Ok(7));
         assert_eq!(store_mirrored_face(None, || Ok(8)), Ok(8));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1092,5 +1128,38 @@ mod tests {
         // A rewrite re-seals under a fresh nonce: identical bytes prove there was none.
         assert_eq!(std::fs::read(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reloaded_page_reads_the_minimum_from_rust_and_is_not_refused_for_ever() {
+        let _serial = GEN_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tmp("seed");
+        let cache = dir.join("cache");
+        let g = mail_mirror_generation() + 10;
+        erase_mirrored_faces(&dir, &cache, Some(g)).unwrap();
+        // A page that reloaded restarts its counter at 0: it seeds from here, then stores accepted.
+        let seeded = mail_mirror_generation();
+        assert!(seeded >= g);
+        assert_eq!(store_mirrored_face(Some(seeded), || Ok(1)), Ok(1));
+        assert!(
+            store_mirrored_face(Some(0), || Ok(1)).is_err(),
+            "an unseeded page is refused"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_faces_lock_holds_a_banner_copy_back_while_an_erase_runs() {
+        let guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            under_faces_lock(|| tx.send(()).unwrap());
+        });
+        assert!(rx
+            .recv_timeout(std::time::Duration::from_millis(300))
+            .is_err());
+        drop(guard);
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        handle.join().unwrap();
     }
 }
