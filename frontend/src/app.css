@@ -87,6 +87,18 @@
   --color-control-fill: var(--control-fill);
   --color-cn-border: var(--cn-border);
   --color-cn-border-field: var(--cn-border-field);
+  /* THE SUBJECT PALETTE of the Calendrier (owner, 2026-12-19, "couleurs selon la matiere"): eight
+     hues a lesson block is tinted with, picked from the lesson's subject by a stable hash
+     (`timetable/subjectColor.ts`). The block's text stays `text-main` over an 18 % tint of the hue, so
+     a token only has to be a clear mid-tone in each theme, never readable as text itself. */
+  --color-subject-1: var(--subject-1);
+  --color-subject-2: var(--subject-2);
+  --color-subject-3: var(--subject-3);
+  --color-subject-4: var(--subject-4);
+  --color-subject-5: var(--subject-5);
+  --color-subject-6: var(--subject-6);
+  --color-subject-7: var(--subject-7);
+  --color-subject-8: var(--subject-8);
   --color-text-main: var(--text-main);
   --color-text-muted: var(--text-muted);
   --color-green-ok: var(--green-ok);
@@ -777,6 +789,14 @@
   --scrollbar-thumb-hover: rgba(0, 0, 0, 0.32);
   --text-main: #050505;
   --text-muted: #63666a; /* measured #65686c, one step darker: 4.5:1 on the input fill #e4e6eb (4.48 before) */
+  --subject-1: #3b82f6;
+  --subject-2: #10b981;
+  --subject-3: #f97316;
+  --subject-4: #a855f7;
+  --subject-5: #ec4899;
+  --subject-6: #14b8a6;
+  --subject-7: #eab308;
+  --subject-8: #6366f1;
   /* THE MINESWEEPER'S RELIEF (owner, 2026-11-28, "bien style"): the owner's mockups draw every tile RAISED - a face, a
      lighter top edge and a darker bottom edge - and every panel with a hard bottom edge. These are that language as
      tokens, one pair of values per theme (the mockup is the dark one; the light one keeps the same relief on light
@@ -983,6 +1003,14 @@
   --scrollbar-thumb-hover: rgba(255, 255, 255, 0.32);
   --text-main: #e4e6eb; /* measured */
   --text-muted: #b0b3b8; /* measured - and it carries 84 of the 141 text runs on the page */
+  --subject-1: #60a5fa;
+  --subject-2: #34d399;
+  --subject-3: #fb923c;
+  --subject-4: #c084fc;
+  --subject-5: #f472b6;
+  --subject-6: #2dd4bf;
+  --subject-7: #facc15;
+  --subject-8: #818cf8;
   /* The relief, dark values: the mockup's own (a navy face, a lighter top edge, a darker bottom edge). */
   --ms-hidden: #5d6680;
   --ms-hidden-hi: #77809a;
@@ -4330,20 +4358,12 @@ input:not(
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-/* A PHONE: blobs along the top and the first three patterns BELOW the title band (`PHONE_MIN_Y`); the cards fill the rest. */
+/* A PHONE: the tint only, blobs along the top (no pattern node is rendered there). */
 @media (max-width: 47.99rem) {
   .section-backdrop-blobs {
     background:
       radial-gradient(95% 26% at 14% 0%, var(--bd-blob-color), transparent),
       radial-gradient(70% 22% at 100% 7%, var(--bd-blob-color), transparent);
-  }
-  .section-backdrop-motif {
-    left: calc(var(--px) * 1%);
-    top: calc(var(--py) * 1%);
-    transform: rotate(calc(var(--pr) * 1deg));
-  }
-  .section-backdrop-motif:nth-of-type(n + 4) {
-    display: none;
   }
 }
 

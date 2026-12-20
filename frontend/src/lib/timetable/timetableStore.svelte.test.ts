@@ -24,6 +24,7 @@ import {
   patchLink,
   resetTimetableForTests,
   switchTimetable,
+  activateTimetable,
   timetableFromCache,
   timetableRead,
   timetableStatus,
@@ -106,6 +107,34 @@ describe('the navigation entry', () => {
     expect(timetableTabVisible()).toBe(false);
     setCurrentUserId(null);
     expect(timetableTabVisible()).toBe(false);
+  });
+});
+
+describe('the shared activation', () => {
+  beforeEach(async () => {
+    api.fetchTimetableAccount.mockResolvedValue(account(false));
+    await loadTimetableAccount();
+    api.setTimetableEnabled.mockResolvedValue(account(true));
+    api.fetchTimetableEvents.mockResolvedValue(readOf('Algebre'));
+  });
+
+  it('with an anchor, switches on then reads exactly once (the open page)', async () => {
+    await activateTimetable(new Date(2026, 10, 9));
+    expect(timetableTabVisible()).toBe(true);
+    expect(api.setTimetableEnabled).toHaveBeenCalledWith(true);
+    expect(api.fetchTimetableEvents).toHaveBeenCalledTimes(1);
+  });
+
+  it('with null, switches on and reads nothing (the card; the page reads on mount)', async () => {
+    await activateTimetable(null);
+    expect(timetableTabVisible()).toBe(true);
+    expect(api.fetchTimetableEvents).not.toHaveBeenCalled();
+  });
+
+  it('a refused switch throws and reads nothing', async () => {
+    api.setTimetableEnabled.mockRejectedValue(new Error('503'));
+    await expect(activateTimetable(new Date(2026, 10, 9))).rejects.toThrow('503');
+    expect(api.fetchTimetableEvents).not.toHaveBeenCalled();
   });
 });
 

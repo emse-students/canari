@@ -46,6 +46,10 @@ export const backdropState = {
       reducedTransparency,
     });
   },
+  /** A desktop-width window (from 48 rem): draws the decorative patterns and the keyed fade; a phone keeps the tint only. */
+  get desktop(): boolean {
+    return desktop;
+  },
   /** The cross-fade duration to use now. */
   get fadeMs(): number {
     return backdropFadeMs({ desktop, reducedMotion });

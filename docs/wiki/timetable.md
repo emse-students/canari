@@ -32,6 +32,15 @@ and shows no association event. Decisions: [calendrier-ics](decisions/2026-12-18
   with the account) for instant and offline display; every opening re-reads. There is no refresh button.
 - **Views**: desktop Semaine (default), Mois, Liste; phone Jour (default, 7-day strip, swipe) and Liste.
   "Mes liens" shows or hides each link, remembered on the account.
+- **A lesson on a desktop**: hovering shows a card beside it (`TimetableHoverCard`, portalled to the body
+  because a backdrop ancestor would offset a `fixed` card); a CLICK pins it (interactive, focused, with the
+  description) until a press elsewhere, Escape or a click on another lesson. A phone opens a bottom sheet.
+  No side panel. The "your link, we keep nothing" sentence is not on any lesson; `timetable_privacy` on the
+  settings page says it. [Decision](decisions/2026-12-19/calendrier-pinned-card-and-subject-colours.md).
+- **Blocks**: the title wraps over the lines the height allows, then time/room, then teacher
+  (`blockLayout.ts`). Tinted by subject (`subjectColor.ts`, eight `--color-subject-N` tokens; the link's
+  colour is the left edge); an override record plugs in for the later per-subject editing.
+- **Header**: links and settings are icon buttons in the title row (`PageHeader inlineActions`).
 - **Details** (room, description, teacher) are shown only when the ICS provides them: room from LOCATION,
   teacher only from ORGANIZER CN or ATTENDEE ROLE=CHAIR, never invented.
 
@@ -105,6 +114,20 @@ Device (`icsParser.ts`), all bounds numbers in the file and proven by counting, 
 - Supported: unfolding, TZID, all-day, DTEND/DURATION, RRULE (DAILY/WEEKLY/MONTHLY/YEARLY, INTERVAL, COUNT,
   UNTIL, BYDAY with ordinals, BYMONTHDAY, BYMONTH, BYSETPOS), EXDATE, RDATE, RECURRENCE-ID overrides,
   CANCELLED. Unsupported rules are counted, not guessed.
+
+## The feed card
+
+Owner, 2026-12-19 ("comme la carte mail"): `CalendarActivationCard` in the feed, right after the school
+mail card, the Alumni-link pattern on `FeedPromptCard`: one line, "Ton emploi du temps dans Canari",
+and "Activer". Shown only while the account is KNOWN (`timetableAccount()`) and the section is OFF, so
+it leaves by itself once the section is on. Dismissed means gone from durable state: the help
+`prompt-calendar-activation` in the account's server-side `help_seen` (on the three help-id lists).
+The account is known because AppSidebar's `watchTimetableTab` loads it on `/posts`; until then the card
+stays hidden. "Activer" runs `activateTimetable` in `timetableStore.svelte.ts`, the SAME function as the
+page's own "Le Calendrier est désactivé - Activer" button (the page passes an anchor and so reads at
+once; the card passes `null`, the page it lands on reads on mount). It lands on `/timetable`, which
+offers "Ajouter un lien", one more hop to `/settings/timetable`, where the link is pasted; a refusal is
+written on the card (and logged), never swallowed. Test: `CalendarActivationCard.svelte.test.ts`.
 
 ## The secret
 
