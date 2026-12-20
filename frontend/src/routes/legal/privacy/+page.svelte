@@ -162,30 +162,32 @@
           aucune demande au serveur ; elle est effacée dès qu'un blocage change, à la déconnexion,
           quand vous coupez les notifications de mail et à la suppression du compte. Sur iPhone, il
           n'y a pas de liste : seules les photos des expéditeurs que l'application a reconnus comme
-          membres sont gardées, non chiffrées, dans le stockage de l'application (pas plus de 30
-          jours), et une copie est jointe à la notification ; elles sont effacées aux mêmes moments
-          que la liste Android. Sur ordinateur, aucune photo n'y est ajoutée. Pour un expéditeur
-          extérieur à l'École (jamais pour une adresse etu.emse.fr ou emse.fr), l'application
-          affiche sa photo Gravatar s'il en a une (réglage « Photos Gravatar des expéditeurs »,
-          activé par défaut, que vous pouvez couper) : votre appareil envoie au serveur de Canari,
-          avec votre connexion, une empreinte (SHA-256) de l'adresse de l'expéditeur, jamais
-          l'adresse elle-même, et c'est le serveur de Canari qui la demande à Gravatar (section 4).
-          Le serveur apprend donc, au moment de la demande, l'empreinte des expéditeurs extérieurs
-          affichés sur votre écran ; il ne l'inscrit dans aucun journal et garde 24 heures en
-          mémoire la réponse de Gravatar pour chaque empreinte, sans la rattacher à vous. Vous
-          pouvez y ouvrir n'importe quelle boîte de l'École dont vous avez le mot de passe (la
-          vôtre, ou une boîte partagée ou d'association) en tapant son adresse. Votre mot de passe
-          n'est conservé que si vous cochez « Se souvenir », et seulement sur votre appareil,
-          chiffré avec la clé de cet appareil, avec l'adresse de la boîte qu'il ouvre ; il est
-          effacé à la déconnexion. Sur iPhone, si vous activez « Notifications de nouveaux mails »
-          avec le mot de passe retenu, Canari retient seulement que cet appareil le demande, et lui
-          envoie toutes les dix minutes une notification silencieuse qui ne contient rien d'autre
-          que son type : c'est votre iPhone qui consulte alors votre boîte et affiche ce qui est
-          nouveau ; le serveur n'apprend ni votre adresse, ni vos mails, ni leur nombre. Ce choix
-          est effacé quand vous désactivez la fonction, à la déconnexion et à la suppression du
-          compte. Les images distantes d'un mail ne sont chargées que si vous le demandez pour ce
-          mail, pour qu'aucun expéditeur ne sache quand et où vous l'avez lu (principe 3, votre
-          attention n'est pas à vendre).
+          membres sont gardées, non chiffrées, dans le stockage de l'application, sous un nom
+          brouillé par la clé de cette installation (le nom du fichier ne révèle pas qui est
+          l'expéditeur), pas plus de 30 jours, et une copie est jointe à la notification ; elles
+          sont effacées aux mêmes moments que la liste Android. Sur les deux téléphones, rien de
+          tout cela n'est gardé tant que les notifications de nouveaux mails sont coupées. Sur
+          ordinateur, aucune photo n'y est ajoutée. Pour un expéditeur extérieur à l'École (jamais
+          pour une adresse etu.emse.fr ou emse.fr), l'application affiche sa photo Gravatar s'il en
+          a une (réglage « Photos Gravatar des expéditeurs », activé par défaut, que vous pouvez
+          couper) : votre appareil envoie au serveur de Canari, avec votre connexion, une empreinte
+          (SHA-256) de l'adresse de l'expéditeur, jamais l'adresse elle-même, et c'est le serveur de
+          Canari qui la demande à Gravatar (section 4). Le serveur apprend donc, au moment de la
+          demande, l'empreinte des expéditeurs extérieurs affichés sur votre écran ; il ne l'inscrit
+          dans aucun journal et garde 24 heures en mémoire la réponse de Gravatar pour chaque
+          empreinte, sans la rattacher à vous. Vous pouvez y ouvrir n'importe quelle boîte de
+          l'École dont vous avez le mot de passe (la vôtre, ou une boîte partagée ou d'association)
+          en tapant son adresse. Votre mot de passe n'est conservé que si vous cochez « Se souvenir
+          », et seulement sur votre appareil, chiffré avec la clé de cet appareil, avec l'adresse de
+          la boîte qu'il ouvre ; il est effacé à la déconnexion. Sur iPhone, si vous activez «
+          Notifications de nouveaux mails » avec le mot de passe retenu, Canari retient seulement
+          que cet appareil le demande, et lui envoie toutes les dix minutes une notification
+          silencieuse qui ne contient rien d'autre que son type : c'est votre iPhone qui consulte
+          alors votre boîte et affiche ce qui est nouveau ; le serveur n'apprend ni votre adresse,
+          ni vos mails, ni leur nombre. Ce choix est effacé quand vous désactivez la fonction, à la
+          déconnexion et à la suppression du compte. Les images distantes d'un mail ne sont chargées
+          que si vous le demandez pour ce mail, pour qu'aucun expéditeur ne sache quand et où vous
+          l'avez lu (principe 3, votre attention n'est pas à vendre).
         </dd>
       </div>
       <div>

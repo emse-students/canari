@@ -294,9 +294,8 @@ pub(crate) fn mail_watch_forget(app: tauri::AppHandle, user_id: String) -> Resul
     // iOS: the faces the page mirrored for the banner leave with the map (they are senders' only).
     #[cfg(target_os = "ios")]
     {
-        use tauri::Manager;
         let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
-        if let Err(e) = super::mail_faces::erase_mirrored_faces(&dir, &cache) {
+        if let Err(e) = super::mail_faces::erase_mirrored_faces(&dir, &cache, None) {
             log::error!("[MailWatch] forget: the mirrored faces were not erased: {e}");
         }
     }

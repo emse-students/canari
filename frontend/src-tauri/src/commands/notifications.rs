@@ -884,12 +884,23 @@ pub(crate) fn write_avatar_mirror(
     if user_id.trim().is_empty() {
         return Err("no user id".into());
     }
+    write_avatar_mirror_as(data_dir, &avatar_cache_stem(user_id), bytes)
+}
+
+/// [`write_avatar_mirror`] under an explicit file `stem`: Android's is the readable
+/// [`avatar_cache_stem`], iOS's a keyed hash (`native_cache::keyed_face_stem`), so the directory
+/// listing is not the list of who wrote to a mailbox.
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+pub(crate) fn write_avatar_mirror_as(
+    data_dir: &std::path::Path,
+    stem: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
     if !looks_like_an_image(bytes) {
         return Err(format!("{} bytes that are not an image", bytes.len()));
     }
     let dir = data_dir.join("files");
     std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-    let stem = avatar_cache_stem(user_id);
     let target = dir.join(format!("{stem}.jpg"));
     let staging = dir.join(format!("{stem}.jpg.part"));
     std::fs::write(&staging, bytes).map_err(|e| format!("write {}: {e}", staging.display()))?;
@@ -933,17 +944,15 @@ pub(crate) fn store_avatar_mirror(
     app: tauri::AppHandle,
     user_id: String,
     data_b64: String,
+    generation: Option<u64>,
 ) -> Result<(), String> {
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(target_os = "android")]
     {
         use tauri::Manager;
+        let _ = generation;
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         decode_avatar_b64(&data_b64)
             .and_then(|data| write_avatar_mirror(&data_dir, &user_id, &data))
-            .inspect(|()| {
-                #[cfg(target_os = "ios")]
-                prune_old_avatar_mirrors(&data_dir, std::time::SystemTime::now());
-            })
             .inspect_err(|e| {
                 log::warn!(
                     "[AVATAR_MIRROR] {} not mirrored: {e}",
@@ -951,9 +960,24 @@ pub(crate) fn store_avatar_mirror(
                 );
             })
     }
+    #[cfg(target_os = "ios")]
+    {
+        use tauri::Manager;
+        // The file is named by a keyed hash of the member id, so it needs the install's key; it is
+        // written under the erase lock, refused when started before the last erase.
+        let key = crate::native_cache::app_cache_key(&app)?;
+        let stem = crate::native_cache::keyed_face_stem(&key, &user_id);
+        let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let data = decode_avatar_b64(&data_b64)?;
+        super::mail_faces::store_mirrored_face(generation, || {
+            write_avatar_mirror_as(&data_dir, &stem, &data)
+        })
+        .inspect(|()| prune_old_avatar_mirrors(&data_dir, std::time::SystemTime::now()))
+        .inspect_err(|e| log::warn!("[AVATAR_MIRROR] a face was not mirrored: {e}"))
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        let _ = (app, data_b64);
+        let _ = (app, data_b64, generation);
         log::warn!("[AVATAR_MIRROR] refused off a phone for {user_id}: no reader here");
         Err("phones only".into())
     }
@@ -1002,10 +1026,9 @@ pub(crate) fn prune_old_avatar_mirrors(data_dir: &std::path::Path, now: std::tim
 pub(crate) fn notice_face_copy(
     data_dir: &std::path::Path,
     cache_dir: &std::path::Path,
-    user_id: &str,
+    stem: &str,
     now: std::time::SystemTime,
 ) -> Result<Option<std::path::PathBuf>, String> {
-    let stem = avatar_cache_stem(user_id);
     let source = data_dir.join("files").join(format!("{stem}.jpg"));
     let bytes = match std::fs::read(&source) {
         Ok(b) => b,
@@ -1075,13 +1098,10 @@ pub(crate) fn mail_notice_face(
         log::debug!("[AVATAR_MIRROR] mail_notice_face");
         let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
-        let copy = notice_face_copy(
-            &data_dir,
-            &cache_dir,
-            &user_id,
-            std::time::SystemTime::now(),
-        )
-        .inspect_err(|e| log::warn!("[AVATAR_MIRROR] no banner face: {e}"))?;
+        let key = crate::native_cache::app_cache_key(&app)?;
+        let stem = crate::native_cache::keyed_face_stem(&key, &user_id);
+        let copy = notice_face_copy(&data_dir, &cache_dir, &stem, std::time::SystemTime::now())
+            .inspect_err(|e| log::warn!("[AVATAR_MIRROR] no banner face: {e}"))?;
         Ok(copy
             .and_then(|p| tauri::Url::from_file_path(p).ok())
             .map(String::from))
@@ -1090,6 +1110,31 @@ pub(crate) fn mail_notice_face(
     {
         let _ = (app, user_id);
         Ok(None)
+    }
+}
+
+/// iOS: forgets ONE member's mirrored face and its banner copies - the lookup now answers "no member"
+/// for a sender it had matched (a block made elsewhere, a member who left). Off iOS a no-op.
+#[tauri::command]
+pub(crate) fn mail_face_forget_member(
+    app: tauri::AppHandle,
+    user_id: String,
+) -> Result<bool, String> {
+    #[cfg(target_os = "ios")]
+    {
+        use tauri::Manager;
+        log::debug!("[AVATAR_MIRROR] mail_face_forget_member");
+        let key = crate::native_cache::app_cache_key(&app)?;
+        let stem = crate::native_cache::keyed_face_stem(&key, &user_id);
+        let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+        super::mail_faces::erase_member_face(&data_dir, &cache_dir, &stem)
+            .inspect_err(|e| log::warn!("[AVATAR_MIRROR] a face was not forgotten: {e}"))
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (app, user_id);
+        Ok(false)
     }
 }
 
@@ -1151,12 +1196,14 @@ mod avatar_mirror_tests {
         let (data, cache) = (dir.join("data"), dir.join("cache"));
         let now = std::time::SystemTime::now();
         assert_eq!(
-            notice_face_copy(&data, &cache, "u1", now).unwrap(),
+            notice_face_copy(&data, &cache, &avatar_cache_stem("u1"), now).unwrap(),
             None,
             "no mirrored face, no copy"
         );
         write_avatar_mirror(&data, "u1", JPEG).unwrap();
-        let copy = notice_face_copy(&data, &cache, "u1", now).unwrap().unwrap();
+        let copy = notice_face_copy(&data, &cache, &avatar_cache_stem("u1"), now)
+            .unwrap()
+            .unwrap();
         assert_eq!(copy.extension().and_then(|e| e.to_str()), Some("jpg"));
         assert_eq!(std::fs::read(&copy).unwrap(), JPEG);
         assert!(
@@ -1166,7 +1213,7 @@ mod avatar_mirror_tests {
         let again = notice_face_copy(
             &data,
             &cache,
-            "u1",
+            &avatar_cache_stem("u1"),
             now + std::time::Duration::from_nanos(1),
         )
         .unwrap()
@@ -1174,13 +1221,18 @@ mod avatar_mirror_tests {
         assert_ne!(copy, again, "each banner has its own file");
         // A png is a png, a webp is no attachment.
         write_avatar_mirror(&data, "u2", &[0x89, b'P', b'N', b'G', 1, 2]).unwrap();
-        let png = notice_face_copy(&data, &cache, "u2", now).unwrap().unwrap();
+        let png = notice_face_copy(&data, &cache, &avatar_cache_stem("u2"), now)
+            .unwrap()
+            .unwrap();
         assert_eq!(png.extension().and_then(|e| e.to_str()), Some("png"));
         let mut webp = b"RIFF".to_vec();
         webp.extend([0, 0, 0, 0]);
         webp.extend(b"WEBP");
         write_avatar_mirror(&data, "u3", &webp).unwrap();
-        assert_eq!(notice_face_copy(&data, &cache, "u3", now).unwrap(), None);
+        assert_eq!(
+            notice_face_copy(&data, &cache, &avatar_cache_stem("u3"), now).unwrap(),
+            None
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1190,9 +1242,11 @@ mod avatar_mirror_tests {
         let (data, cache) = (dir.join("data"), dir.join("cache"));
         write_avatar_mirror(&data, "u1", JPEG).unwrap();
         let now = std::time::SystemTime::now();
-        let old = notice_face_copy(&data, &cache, "u1", now).unwrap().unwrap();
+        let old = notice_face_copy(&data, &cache, &avatar_cache_stem("u1"), now)
+            .unwrap()
+            .unwrap();
         let later = now + std::time::Duration::from_secs(3601);
-        let fresh = notice_face_copy(&data, &cache, "u1", later)
+        let fresh = notice_face_copy(&data, &cache, &avatar_cache_stem("u1"), later)
             .unwrap()
             .unwrap();
         assert!(!old.exists(), "swept");

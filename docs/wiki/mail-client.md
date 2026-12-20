@@ -260,9 +260,19 @@ face**:
    (`commands/mail_faces.rs`, `Purpose::MailFaces`, joined to `nativeCacheSeal.test.ts`), the owner
    inside the seal; **bounded by 500 addresses and 30 days** (a clock only as a bound on how long the
    device keeps a fact about a third party; the expired entries are dropped from the FILE at the
-   watcher's read and at every write, never only hidden). A lookup that answers "no member" for an
+   watcher's read that met one, at every write and **at every app launch**, never only hidden,
+   and the iOS faces too). A lookup that answers "no member" for an
    address REMOVES it (a block made on another device, a member who left); "cannot tell" changes
-   nothing. **One deleter:** Kotlin never deletes the file, it calls the JNI `nativeMailFacesErase`
+   nothing. **What reaches the map, exactly:** the page asks again about the senders it holds as
+   members each time a Mail screen opens and each time the app returns to the foreground
+   (`revalidateHeldMailSenders`), so a block made elsewhere reaches the map the next time the app
+   is opened - never earlier: the background watcher reads the map as last written, and makes no
+   request to check. A sender that flips to "no member" leaves the map and, on iOS, loses its face
+   file; one still a member refreshes the map's instant.
+   **Only while the new-mail notification switch is ON (owner decision, 2026-12-20), on both
+   platforms:** the map and the iOS face files are not written with it off, since nothing reads
+   them and their names or entries would be a list of who wrote to the mailbox. The check runs when
+   each write happens, so the switch-off erase is not undone by the next Mail visit. **One deleter:** Kotlin never deletes the file, it calls the JNI `nativeMailFacesErase`
    into Rust, which erases under the same lock as the page's writes, so a write in flight cannot
    bring a map back after it. Only members the reader may see: the answers are the
    server's, which already leave out a block either way, and **a block changed on the device erases
@@ -288,7 +298,13 @@ type: jpeg, png or gif; a webp has none) and the banner attaches it as a thumbna
 member the page already holds, never a lookup. **On iOS `avatarMirror.ts` mirrors ONLY the faces of members the Mail screen
 matched to a sender** (`mailSenderMembers.ts`; Android mirrors every face, for the chat push), so a
 chat face is not kept unsealed on the phone; those files (`files/avatar_*`, pruned at 30 days) and
-the banner copies go with the map's erasure events (`erase_mirrored_faces`). The banner goes through
+the banner copies go with the map's erasure events (`erase_mirrored_faces`). **The file names are
+keyed:** `avatar_<hex>`, an HKDF-SHA256 of the member id under the install's cache key
+(`keyed_face_stem`, purpose `mail-face-name`), so the directory listing is not the list; the banner
+path (`mail_notice_face`) resolves the same name. **A store that began before an erase never lands
+after it:** the page captures an erase generation before it reads the bytes and re-checks it (and
+the membership and the switch) immediately before the call, and Rust refuses a store older than its
+last erase, under the same lock as the erase (`store_mirrored_face`). The banner goes through
 the plugin's `notify` command awaited directly: the plugin's JS `sendNotification` returns void and
 never rejects, so a face the system refuses (it throws in `makeAttachments` and takes the whole
 request) is only catchable on that call; it is then posted plain, said at warn. **Desktop: not supported** - the plugin's desktop path does not use `attachments`, so a desktop

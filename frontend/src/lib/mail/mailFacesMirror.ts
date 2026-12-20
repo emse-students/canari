@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
-import { forgetMirroredAvatars } from '$lib/utils/avatarMirror';
-import { clearMailSenderMembers } from './mailSenderMembers';
+import { forgetMirroredAvatar, forgetMirroredAvatars } from '$lib/utils/avatarMirror';
+import { bumpMailMirrorGeneration, mirrorFacesWanted } from './mailSenderMembers';
 import { Log } from '$lib/utils/Log';
 
 /**
@@ -55,11 +55,21 @@ export function mirrorMailFaces(
   if (!userId || (count === 0 && removed.length === 0) || !isAndroidTauriRuntime()) {
     return Promise.resolve();
   }
+  if (!mirrorFacesWanted(userId)) {
+    Log.d('MAIL-FACE', 'new-mail notifications are off - the native notice map is not written');
+    return Promise.resolve();
+  }
   Log.d(
     'MAIL-FACE',
     `${count} member(s) and ${removed.length} removal(s) handed to the native notice`
   );
   return enqueue(async () => {
+    // Asked AGAIN when the job runs: a switch off (and its erase) queued before it must not be
+    // undone by a write that was queued earlier.
+    if (!mirrorFacesWanted(userId)) {
+      Log.d('MAIL-FACE', 'new-mail notifications went off - the native notice map is not written');
+      return;
+    }
     try {
       const out = await invoke<{ outcome: string; held?: number }>('mail_faces_remember', {
         userId,
@@ -85,20 +95,43 @@ export function mirrorMailFaces(
 export function forgetMailFacesMirror(userId: string | null): Promise<void> {
   const ios = isIosTauriRuntime();
   if (!userId || !(isAndroidTauriRuntime() || ios)) return Promise.resolve();
+  // A new generation, SYNCHRONOUSLY: every store begun before this call is stale from now on.
+  const generation = bumpMailMirrorGeneration();
   if (ios) {
-    // The faces mirrored for the banner are forgotten with the file erasure: written again on demand.
-    clearMailSenderMembers();
+    // The faces mirrored for the banner are forgotten with the file erasure: written again on
+    // demand (the noted senders stay - the switch gate decides whether that is wanted).
     forgetMirroredAvatars();
   }
   return enqueue(async () => {
     try {
-      const removed = await invoke<boolean>('mail_faces_forget', { userId });
+      const removed = await invoke<boolean>('mail_faces_forget', { userId, generation });
       Log.d(
         'MAIL-FACE',
         `the native notice map is erased (${removed ? 'it was there' : 'absent'})`
       );
     } catch (err) {
       Log.w('MAIL-FACE', `ERROR: the native notice map was NOT erased (${String(err)})`);
+    }
+  });
+}
+
+/**
+ * iOS: removes ONE member's mirrored face (and its banner copies) - the lookup now answers "no
+ * member" for a sender it had matched (a block made on another device, a member who left). A no-op
+ * elsewhere (Android's map entry goes through the removal list of {@link mirrorMailFaces}). Never throws.
+ */
+export function forgetMailFaceOf(memberId: string): Promise<void> {
+  if (!memberId || !isIosTauriRuntime()) return Promise.resolve();
+  forgetMirroredAvatar(memberId);
+  return enqueue(async () => {
+    try {
+      const removed = await invoke<boolean>('mail_face_forget_member', { userId: memberId });
+      Log.d(
+        'MAIL-FACE',
+        `a former sender member's face is erased (${removed ? 'it was there' : 'absent'})`
+      );
+    } catch (err) {
+      Log.w('MAIL-FACE', `ERROR: a former sender member's face was NOT erased (${String(err)})`);
     }
   });
 }

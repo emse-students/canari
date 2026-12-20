@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isAndroidTauriRuntime, isMobileTauriRuntime } from '$lib/utils/appVersion';
-import { isMailSenderMember } from '$lib/mail/mailSenderMembers';
+import { isMailSenderMember, mailMirrorGeneration } from '$lib/mail/mailSenderMembers';
 import { toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
 
@@ -65,7 +65,11 @@ export async function mirrorAvatarToNative(userId: string, blob: Blob): Promise<
   if (!userId.trim() || !isMobileTauriRuntime()) return;
   // iOS mirrors a face ONLY for a mail sender the Mail screen matched (it serves the banner and
   // nothing else there): a chat face is not kept on the device, unsealed, for no reader.
-  if (!isAndroidTauriRuntime() && !isMailSenderMember(userId)) return;
+  const ios = !isAndroidTauriRuntime();
+  if (ios && !isMailSenderMember(userId)) return;
+  // The erase generation this write BEGAN under, captured before any await: an erase that lands
+  // while the bytes are read and digested makes this write stale ({@link storeMirror}).
+  const began = mailMirrorGeneration();
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let digest: string;
   try {
@@ -77,7 +81,7 @@ export async function mirrorAvatarToNative(userId: string, blob: Blob): Promise<
   const previous = mirrored.get(userId);
   if (previous && (await previous) === digest) return;
 
-  const write = storeMirror(userId, bytes).then((ok) => (ok ? digest : null));
+  const write = storeMirror(userId, bytes, began, ios).then((ok) => (ok ? digest : null));
   mirrored.set(userId, write);
   // A FAILED WRITE LEAVES NOTHING BEHIND, so the next draw of the face tries again rather than
   // trusting a file that was never written.
@@ -85,15 +89,31 @@ export async function mirrorAvatarToNative(userId: string, blob: Blob): Promise<
 }
 
 /** One write through the native command; true when it landed. */
-async function storeMirror(userId: string, bytes: Uint8Array): Promise<boolean> {
+async function storeMirror(
+  userId: string,
+  bytes: Uint8Array,
+  began: number,
+  ios: boolean
+): Promise<boolean> {
+  // IMMEDIATELY before the call, synchronously: an erase or a switch off that came while the bytes
+  // were being read leaves nothing to write. Rust refuses a store older than its last erase too.
+  if (ios && (began !== mailMirrorGeneration() || !isMailSenderMember(userId))) {
+    Log.d('AvatarMirror', 'a mail face not mirrored - an erase or the switch off came first');
+    return false;
+  }
   try {
-    await invoke('store_avatar_mirror', { userId, dataB64: toBase64(bytes) });
+    await invoke('store_avatar_mirror', { userId, dataB64: toBase64(bytes), generation: began });
     Log.d('AvatarMirror', `mirrored ${userId.slice(0, 8)} (${bytes.length} bytes)`);
     return true;
   } catch (e) {
     console.warn(`[AVATAR_MIRROR] store failed for ${userId.slice(0, 8)}: ${String(e)}`);
     return false;
   }
+}
+
+/** Forgets that `userId`'s face was written (its file was deleted), so a later draw writes it again. */
+export function forgetMirroredAvatar(userId: string): void {
+  mirrored.delete(userId);
 }
 
 /**

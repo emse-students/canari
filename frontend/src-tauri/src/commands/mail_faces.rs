@@ -311,14 +311,26 @@ pub(crate) fn lookup_faces(
     addresses: &[String],
     now: u64,
 ) -> Result<BTreeMap<String, String>, FacesAbsent> {
-    let held = read_held(dir, owner, key, now)?;
-    Ok(addresses
+    lookup_faces_counting(dir, owner, key, addresses, now).map(|(found, _)| found)
+}
+
+/// [`lookup_faces`], plus how many expired entries the read met in the file (the cue to prune it).
+fn lookup_faces_counting(
+    dir: &Path,
+    owner: &str,
+    key: Option<&CacheKey>,
+    addresses: &[String],
+    now: u64,
+) -> Result<(BTreeMap<String, String>, usize), FacesAbsent> {
+    let (held, dropped) = read_held_counting(dir, owner, key, now)?;
+    let found: BTreeMap<String, String> = addresses
         .iter()
         .filter_map(|raw| {
             let a = normal(raw);
             held.get(&a).map(|f| (raw.clone(), f.member.clone()))
         })
-        .collect())
+        .collect();
+    Ok((found, dropped))
 }
 
 /// Removes `owner`'s file and a write in flight, UNDER the write lock: this is the ONE deleter, so
@@ -377,12 +389,46 @@ pub(crate) fn erase_answer(dir: &Path, owner: &str) -> i32 {
     }
 }
 
-/// iOS only: the faces the page mirrored for the new-mail banner (`files/avatar_*`, which on iOS hold
-/// MAIL SENDERS' faces and nothing else) and the banner copies, removed with the map: at a chosen
-/// sign-out, a block change, the switch off and the account's deletion. Returns how many went.
-#[cfg(any(target_os = "ios", test))]
-pub(crate) fn erase_mirrored_faces(dir: &Path, cache_dir: &Path) -> Result<usize, String> {
+/// The newest erase's generation (the page's, [`erase_mirrored_faces`]): a store started under an
+/// older one is refused, so a write that began before a sign-out, a block or the switch off can
+/// never land after the erase. Read and written under [`WRITE_LOCK`].
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+static MIN_STORE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Runs `write` (a mirrored face's file write) under the same lock as every erase, unless it was
+/// started under a generation older than the last erase, which is refused (said). `None` is a
+/// caller with no erase to race (Android's mirror, which no mail event erases).
+#[cfg_attr(not(any(target_os = "ios", test)), allow(dead_code))]
+pub(crate) fn store_mirrored_face<T>(
+    generation: Option<u64>,
+    write: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(g) = generation {
+        let min = MIN_STORE_GENERATION.load(std::sync::atomic::Ordering::SeqCst);
+        if g < min {
+            log::info!("[MAIL_FACES] a face store started before the last erase was refused");
+            return Err("started before the last erase".to_string());
+        }
+    }
+    write()
+}
+
+/// iOS only: the faces the page mirrored for the new-mail banner (`files/avatar_*`, named by a keyed
+/// hash of the member id, and holding mail SENDERS' faces and nothing else) and the banner copies,
+/// removed with the map: at a chosen sign-out, a block change, the switch off and the account's
+/// deletion. `generation` (the page's) refuses every store begun before it ([`store_mirrored_face`]).
+/// Returns how many files went.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn erase_mirrored_faces(
+    dir: &Path,
+    cache_dir: &Path,
+    generation: Option<u64>,
+) -> Result<usize, String> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(g) = generation {
+        MIN_STORE_GENERATION.fetch_max(g, std::sync::atomic::Ordering::SeqCst);
+    }
     let mut removed = 0;
     if let Ok(entries) = std::fs::read_dir(dir.join("files")) {
         for entry in entries.flatten() {
@@ -402,6 +448,63 @@ pub(crate) fn erase_mirrored_faces(dir: &Path, cache_dir: &Path) -> Result<usize
         log::info!("[MAIL_FACES] {removed} mirrored face file(s) erased");
     }
     Ok(removed)
+}
+
+/// iOS only: removes ONE mirrored face (`stem` is its keyed name) and its banner copies, under the
+/// lock: a sender the lookup now answers "no member" for stops having a face on the device.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn erase_member_face(dir: &Path, cache_dir: &Path, stem: &str) -> Result<bool, String> {
+    if !stem.starts_with("avatar_") || stem.contains(['/', '\\', '.']) {
+        return Err("not a face file stem".to_string());
+    }
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let mut removed = false;
+    match std::fs::remove_file(dir.join("files").join(format!("{stem}.jpg"))) {
+        Ok(()) => removed = true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("remove a mirrored face: {e}")),
+    }
+    if let Ok(entries) = std::fs::read_dir(cache_dir.join("notice_faces")) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(&format!("{stem}-"))
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(removed)
+}
+
+/// At every launch, the 30 days bound applied to what the device holds even when nothing touched it:
+/// each account's map is pruned (a `key` is needed to open it; the iOS mirrored faces, only
+/// mtime-aged, are pruned beside it by `lib.rs`). Returns how many map entries went.
+pub(crate) fn prune_at_launch(dir: &Path, key: Option<&CacheKey>, now: u64) -> usize {
+    log::debug!("[MAIL_FACES] prune_at_launch");
+    let mut dropped = 0;
+    let watch = dir.join(super::mail_watch::MAIL_WATCH_DIR);
+    let Some(key) = key else {
+        return 0;
+    };
+    let Ok(entries) = std::fs::read_dir(&watch) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(owner) = name
+            .strip_prefix("mail_faces_")
+            .and_then(|n| n.strip_suffix(".bin"))
+        else {
+            continue;
+        };
+        match prune_faces(dir, owner, key, now) {
+            Ok(n) => dropped += n,
+            Err(e) => log::warn!("[MAIL_FACES] the launch prune failed for one account: {e}"),
+        }
+    }
+    dropped
 }
 
 /// What [`mail_faces_remember`] answers - typed, so the page never reads a reason out of prose.
@@ -471,14 +574,20 @@ pub(crate) async fn mail_faces_remember(
 /// Erases `user_id`'s map: a block changed (the page asks its lookup again and restates what the
 /// reader may still see) or the reader changed.
 #[tauri::command]
-pub(crate) fn mail_faces_forget(app: tauri::AppHandle, user_id: String) -> Result<bool, String> {
+pub(crate) fn mail_faces_forget(
+    app: tauri::AppHandle,
+    user_id: String,
+    generation: Option<u64>,
+) -> Result<bool, String> {
     use tauri::Manager;
     log::debug!("[MAIL_FACES] mail_faces_forget");
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "ios"))]
+    let _ = generation;
     #[cfg(target_os = "ios")]
     {
         let cache = app.path().app_cache_dir().map_err(|e| e.to_string())?;
-        erase_mirrored_faces(&dir, &cache)
+        erase_mirrored_faces(&dir, &cache, generation)
             .inspect_err(|e| log::warn!("[MAIL_FACES] mirrored faces not erased: {e}"))?;
     }
     erase_faces_of(&dir, &user_id).inspect_err(|e| log::warn!("[MAIL_FACES] not erased: {e}"))
@@ -501,10 +610,11 @@ pub(crate) fn faces_answer(
             return "{}".to_string();
         }
     };
-    match lookup_faces(dir, owner, key, &addresses, now) {
-        Ok(found) => {
-            // The bound applies to the file too: the read that met expired entries drops them.
-            if let Some(key) = key {
+    match lookup_faces_counting(dir, owner, key, &addresses, now) {
+        Ok((found, dropped)) => {
+            // The bound applies to the file too: ONLY a read that met expired entries prunes
+            // (the others pay for no lock and no write).
+            if let (Some(key), true) = (key, dropped > 0) {
                 if let Err(e) = prune_faces(dir, owner, key, now) {
                     log::warn!("[MAIL_FACES] the expired entries were not pruned: {e}");
                 }
@@ -891,11 +1001,96 @@ mod tests {
         std::fs::write(dir.join("files").join("avatar_m1.jpg"), b"x").unwrap();
         std::fs::write(dir.join("files").join("other.txt"), b"x").unwrap();
         std::fs::write(cache.join("notice_faces").join("m1-1.jpg"), b"x").unwrap();
-        assert_eq!(erase_mirrored_faces(&dir, &cache), Ok(1));
+        assert_eq!(erase_mirrored_faces(&dir, &cache, None), Ok(1));
         assert!(!dir.join("files").join("avatar_m1.jpg").exists());
         assert!(dir.join("files").join("other.txt").exists());
         assert!(!cache.join("notice_faces").exists());
-        assert_eq!(erase_mirrored_faces(&dir, &cache), Ok(0));
+        assert_eq!(erase_mirrored_faces(&dir, &cache, None), Ok(0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_store_begun_before_the_last_erase_is_refused_and_a_later_one_is_not() {
+        let dir = tmp("gen");
+        let cache = dir.join("cache");
+        // Generations far above any other test's: the counter is process-wide.
+        erase_mirrored_faces(&dir, &cache, Some(1_000_000)).unwrap();
+        let mut ran = false;
+        let old = store_mirrored_face(Some(999_999), || {
+            ran = true;
+            Ok(())
+        });
+        assert!(
+            old.is_err() && !ran,
+            "a store from before the erase never writes"
+        );
+        let fresh = store_mirrored_face(Some(1_000_000), || Ok(7));
+        assert_eq!(fresh, Ok(7));
+        assert_eq!(store_mirrored_face(None, || Ok(8)), Ok(8));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_member_face_and_its_banner_copies_go_and_nothing_else() {
+        let dir = tmp("member");
+        let cache = dir.join("cache");
+        std::fs::create_dir_all(dir.join("files")).unwrap();
+        std::fs::create_dir_all(cache.join("notice_faces")).unwrap();
+        std::fs::write(dir.join("files").join("avatar_aa.jpg"), b"x").unwrap();
+        std::fs::write(dir.join("files").join("avatar_bb.jpg"), b"x").unwrap();
+        std::fs::write(cache.join("notice_faces").join("avatar_aa-1.jpg"), b"x").unwrap();
+        std::fs::write(cache.join("notice_faces").join("avatar_bb-1.jpg"), b"x").unwrap();
+        assert_eq!(erase_member_face(&dir, &cache, "avatar_aa"), Ok(true));
+        assert!(!dir.join("files").join("avatar_aa.jpg").exists());
+        assert!(!cache.join("notice_faces").join("avatar_aa-1.jpg").exists());
+        assert!(dir.join("files").join("avatar_bb.jpg").exists());
+        assert!(cache.join("notice_faces").join("avatar_bb-1.jpg").exists());
+        assert!(erase_member_face(&dir, &cache, "../x").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_launch_prune_drops_expired_entries_from_every_account_file() {
+        let dir = tmp("launch");
+        for u in ["alice", "bob"] {
+            remember_faces(
+                &dir,
+                u,
+                &KEY,
+                &learned(&[("a@etu.emse.fr", "m1")]),
+                &[],
+                100,
+            )
+            .unwrap();
+        }
+        assert_eq!(prune_at_launch(&dir, Some(&KEY), 200), 0);
+        assert!(faces_path(&dir, "alice").unwrap().exists());
+        let late = 100 + FACE_MAX_AGE_SECS + 1;
+        assert_eq!(prune_at_launch(&dir, Some(&KEY), late), 2);
+        assert!(!faces_path(&dir, "alice").unwrap().exists());
+        assert!(!faces_path(&dir, "bob").unwrap().exists());
+        assert_eq!(prune_at_launch(&dir, None, late), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_read_that_met_nothing_expired_does_not_rewrite_the_file() {
+        let dir = tmp("noprune");
+        remember_faces(
+            &dir,
+            "alice",
+            &KEY,
+            &learned(&[("a@etu.emse.fr", "m1")]),
+            &[],
+            100,
+        )
+        .unwrap();
+        let path = faces_path(&dir, "alice").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let answer = faces_answer(&dir, "alice", Some(&KEY), r#"["a@etu.emse.fr"]"#, 200);
+        assert_eq!(answer, r#"{"a@etu.emse.fr":"m1"}"#);
+        // A rewrite re-seals under a fresh nonce: identical bytes prove there was none.
+        assert_eq!(std::fs::read(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

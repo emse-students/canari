@@ -15,8 +15,11 @@ vi.mock('$lib/utils/appVersion', () => ({
   isMobileTauriRuntime: () => android || ios,
   isAndroidTauriRuntime: () => android,
 }));
+const gate = vi.hoisted(() => ({ on: true }));
+vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'reader' }));
+vi.mock('$lib/mail/mailWatchSwitch.svelte', () => ({ mailNotificationsWanted: () => gate.on }));
 
-const { noteMailSenderMembers, clearMailSenderMembers } =
+const { noteMailSenderMembers, clearMailSenderMembers, bumpMailMirrorGeneration } =
   await import('$lib/mail/mailSenderMembers');
 const { mirrorAvatarToNative, forgetMirroredAvatars } = await import('./avatarMirror');
 
@@ -35,6 +38,7 @@ beforeEach(() => {
   invoke.mockReset();
   android = true;
   ios = false;
+  gate.on = true;
   clearMailSenderMembers();
   forgetMirroredAvatars();
 });
@@ -52,6 +56,7 @@ describe('mirrorAvatarToNative', () => {
     expect(invoke).toHaveBeenCalledWith('store_avatar_mirror', {
       userId: 'user-1',
       dataB64: '/9j/4AAQ',
+      generation: expect.any(Number),
     });
     expect(rust).toMatch(
       /fn store_avatar_mirror\(\s*app: tauri::AppHandle,\s*user_id: String,\s*data_b64: String,/
@@ -106,6 +111,39 @@ describe('mirrorAvatarToNative', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it('on iOS keeps no face while new-mail notifications are off (owner decision, 2026-12-20)', async () => {
+    android = false;
+    ios = true;
+    noteMailSenderMembers(['user-1']);
+    gate.on = false;
+    invoke.mockResolvedValue(undefined);
+    await mirrorAvatarToNative('user-1', JPEG());
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('on iOS a store whose bytes were being read when an erase came is dropped, not written', async () => {
+    android = false;
+    ios = true;
+    noteMailSenderMembers(['user-1']);
+    invoke.mockResolvedValue(undefined);
+    let open: () => void = () => {};
+    const gateOpen = new Promise<void>((r) => {
+      open = r;
+    });
+    const slow = JPEG();
+    const read = slow.arrayBuffer.bind(slow);
+    slow.arrayBuffer = async () => {
+      await gateOpen;
+      return read();
+    };
+    const pending = mirrorAvatarToNative('user-1', slow);
+    // The sign-out / block / switch off lands while the blob is still being read.
+    bumpMailMirrorGeneration();
+    open();
+    await pending;
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it('mirrors on iOS too: the new-mail banner attaches the file', async () => {
     android = false;
     ios = true;
@@ -115,6 +153,7 @@ describe('mirrorAvatarToNative', () => {
     expect(invoke).toHaveBeenCalledWith('store_avatar_mirror', {
       userId: 'user-1',
       dataB64: '/9j/4AAQ',
+      generation: expect.any(Number),
     });
   });
 

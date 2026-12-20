@@ -81,8 +81,8 @@ use crate::commands::native_push_log::take_native_push_log;
 use crate::commands::notification_delivery_state::notification_delivery_state;
 use crate::commands::notifications::{
     cancel_conversation_notifications, claim_message_announcement, end_conversation_notifications,
-    list_delivered_notices, mail_notice_face, notify_native_message, record_read_elsewhere,
-    remove_delivered_notices, store_avatar_mirror,
+    list_delivered_notices, mail_face_forget_member, mail_notice_face, notify_native_message,
+    record_read_elsewhere, remove_delivered_notices, store_avatar_mirror,
 };
 use crate::commands::nse_outcomes::take_nse_outcomes;
 use crate::commands::outbox_mirror::{read_outbox_mirror, store_outbox_mirror};
@@ -1856,6 +1856,26 @@ pub fn run() {
             // Before the WebView can resolve a device identity, which rewrites the push context the
             // seed reads (`mls_account_state.rs`, round 8 of the review of #2919).
             commands::mls_account_state::seed_opened_markers(&data_dir);
+            // The 30 days bound of the mail faces, applied at launch to what nothing touched: the
+            // maps (a key read, so off this thread) and, on iOS, the mirrored faces.
+            #[cfg(mobile)]
+            {
+                let handle = app.handle().clone();
+                let dir = data_dir.clone();
+                std::thread::spawn(move || {
+                    #[cfg(target_os = "ios")]
+                    commands::notifications::prune_old_avatar_mirrors(
+                        &dir,
+                        std::time::SystemTime::now(),
+                    );
+                    let key = native_cache::app_cache_key(&handle).ok();
+                    commands::mail_faces::prune_at_launch(
+                        &dir,
+                        key.as_ref(),
+                        commands::mail_faces::now_secs(),
+                    );
+                });
+            }
             let db_path = data_dir.join("mls_pending.db");
             let pending_pool = tauri::async_runtime::block_on(async {
                 sqlx::sqlite::SqlitePoolOptions::new()
@@ -2215,6 +2235,7 @@ pub fn run() {
             end_conversation_notifications,
             store_avatar_mirror,
             mail_notice_face,
+            mail_face_forget_member,
             store_display_names,
             store_conversation_nicknames,
             forget_conversation_nicknames,

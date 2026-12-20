@@ -2,12 +2,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invoke = vi.hoisted(() => vi.fn());
 const runtime = vi.hoisted(() => ({ android: true, ios: false }));
-const avatars = vi.hoisted(() => ({ forgotten: 0 }));
+const avatars = vi.hoisted(() => ({ forgotten: 0, member: [] as string[] }));
+const gate = vi.hoisted(() => ({ on: true }));
 vi.mock('$lib/utils/avatarMirror', () => ({
   forgetMirroredAvatars: () => {
     avatars.forgotten++;
   },
+  forgetMirroredAvatar: (id: string) => {
+    avatars.member.push(id);
+  },
 }));
+vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'u1' }));
+vi.mock('./mailWatchSwitch.svelte', () => ({ mailNotificationsWanted: () => gate.on }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke }));
 vi.mock('$lib/utils/appVersion', () => ({
   isAndroidTauriRuntime: () => runtime.android,
@@ -15,8 +21,8 @@ vi.mock('$lib/utils/appVersion', () => ({
 }));
 
 import { Log } from '$lib/utils/Log';
-import { forgetMailFacesMirror, mirrorMailFaces } from './mailFacesMirror';
-import { isMailSenderMember, noteMailSenderMembers } from './mailSenderMembers';
+import { forgetMailFaceOf, forgetMailFacesMirror, mirrorMailFaces } from './mailFacesMirror';
+import { mailMirrorGeneration } from './mailSenderMembers';
 
 beforeEach(() => {
   invoke.mockReset();
@@ -24,6 +30,8 @@ beforeEach(() => {
   runtime.android = true;
   runtime.ios = false;
   avatars.forgotten = 0;
+  avatars.member = [];
+  gate.on = true;
 });
 
 describe('mirrorMailFaces', () => {
@@ -87,7 +95,10 @@ describe('forgetMailFacesMirror', () => {
   it("erases the leaving account's map", async () => {
     invoke.mockResolvedValue(true);
     await forgetMailFacesMirror('u1');
-    expect(invoke).toHaveBeenCalledWith('mail_faces_forget', { userId: 'u1' });
+    expect(invoke).toHaveBeenCalledWith('mail_faces_forget', {
+      userId: 'u1',
+      generation: mailMirrorGeneration(),
+    });
   });
 
   it('is nothing off Android or for nobody, and says a refused erasure', async () => {
@@ -103,18 +114,45 @@ describe('forgetMailFacesMirror', () => {
   });
 });
 
+describe('the switch gate (owner decision, 2026-12-20)', () => {
+  it('writes no map while new-mail notifications are off, and not a write queued before the switch off', async () => {
+    gate.on = false;
+    await mirrorMailFaces('u1', { 'a@etu.emse.fr': 'm' });
+    expect(invoke).not.toHaveBeenCalled();
+    // Queued while on, run after the switch went off: the job asks the gate again.
+    gate.on = true;
+    const queued = mirrorMailFaces('u1', { 'a@etu.emse.fr': 'm' });
+    gate.on = false;
+    await queued;
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
 describe('on iOS', () => {
-  it('writes no map, and an erasure also forgets the mirrored faces and the noted senders', async () => {
+  it('writes no map, and an erasure bumps the generation and forgets the mirrored faces', async () => {
     runtime.android = false;
     runtime.ios = true;
-    noteMailSenderMembers(['m1']);
-    expect(isMailSenderMember('m1')).toBe(true);
     await mirrorMailFaces('u1', { 'a@etu.emse.fr': 'm' });
     expect(invoke).not.toHaveBeenCalled();
     invoke.mockResolvedValue(true);
+    const before = mailMirrorGeneration();
     await forgetMailFacesMirror('u1');
-    expect(invoke).toHaveBeenCalledWith('mail_faces_forget', { userId: 'u1' });
+    expect(mailMirrorGeneration()).toBe(before + 1);
+    expect(invoke).toHaveBeenCalledWith('mail_faces_forget', {
+      userId: 'u1',
+      generation: before + 1,
+    });
     expect(avatars.forgotten).toBe(1);
-    expect(isMailSenderMember('m1')).toBe(false);
+  });
+
+  it('forgets one former member face, and only on iOS', async () => {
+    invoke.mockResolvedValue(true);
+    await forgetMailFaceOf('m1');
+    expect(invoke).not.toHaveBeenCalled();
+    runtime.android = false;
+    runtime.ios = true;
+    await forgetMailFaceOf('m1');
+    expect(invoke).toHaveBeenCalledWith('mail_face_forget_member', { userId: 'm1' });
+    expect(avatars.member).toEqual(['m1']);
   });
 });

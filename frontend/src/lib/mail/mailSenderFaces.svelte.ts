@@ -8,8 +8,12 @@ import { Log } from '$lib/utils/Log';
 import { registerPerReaderCache } from '$lib/utils/sharedCache';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { mailClassOf, normalizeMailAddress } from './eligibility';
-import { forgetMailFacesMirror, mirrorMailFaces } from './mailFacesMirror';
-import { noteMailSenderMembers } from './mailSenderMembers';
+import { forgetMailFaceOf, forgetMailFacesMirror, mirrorMailFaces } from './mailFacesMirror';
+import {
+  clearMailSenderMembers,
+  forgetMailSenderMember,
+  noteMailSenderMembers,
+} from './mailSenderMembers';
 
 /**
  * WHICH SCHOOL-MAIL SENDERS ARE CANARI MEMBERS, so the Mail tab draws their Canari face
@@ -183,7 +187,7 @@ export async function askCanariSenders(addresses: readonly string[]): Promise<vo
   await Promise.all(chunks.map(askOnce));
 }
 
-async function askOnce(chunk: string[]): Promise<void> {
+async function askOnce(chunk: string[], revalidating = false): Promise<void> {
   const sentIn = generation;
   // The reader the question is asked FOR, held now: the answer is written down for that reader or
   // for none (a sign-out between the ask and the answer must not file it under the next account).
@@ -213,6 +217,14 @@ async function askOnce(chunk: string[]): Promise<void> {
       return;
     }
     const body = (await res.json()) as { senders?: Record<string, unknown>; unknown?: unknown };
+    if (body.unknown === true && revalidating) {
+      // "Cannot tell" about a sender already matched: what was known stays, nothing is removed.
+      Log.d(
+        'MAIL-FACE',
+        `${chunk.length} held member(s): the server cannot tell now - kept as they were`
+      );
+      return;
+    }
     if (body.unknown === true) {
       // The Mail switch is off on the server, or the estate cannot match anybody (no digest key):
       // "cannot tell" for every sender asked - never "no member", so no Gravatar is asked either.
@@ -242,6 +254,12 @@ async function askOnce(chunk: string[]): Promise<void> {
         // "No member" (not "cannot tell", which is the `unknown` branch above): a member who
         // blocked the reader elsewhere stops drawing a face in the native notice as well.
         removed.push(a);
+        const former = answers.get(a);
+        if (typeof former === 'string') {
+          // It WAS a member: their face leaves the set and, on iOS, the device.
+          forgetMailSenderMember(former);
+          void forgetMailFaceOf(former);
+        }
       }
       answers.set(a, member);
     }
@@ -298,6 +316,7 @@ async function refusalCodeOf(res: Response): Promise<string | null> {
  * when the app returns to the foreground. A refusal about the reader (`readerRefused`) is NOT lifted.
  */
 export function reaskUnmatchedMailSenders(why: string): void {
+  void revalidateHeldMailSenders(why);
   let dropped = 0;
   for (const [address, answer] of answers) {
     if (answer === null || answer === false) {
@@ -306,6 +325,29 @@ export function reaskUnmatchedMailSenders(why: string): void {
     }
   }
   if (dropped > 0) Log.d('MAIL-FACE', `${dropped} unmatched sender(s) asked again (${why})`);
+}
+
+/**
+ * Asks again about the senders held as MEMBERS (a fact, not a clock: a Mail screen opens or the app
+ * returns to the foreground), so a block made on another device, or a member who left, reaches this
+ * page's answers and, through them, the native notice's map and the iOS faces - which a page that
+ * lives for days (Android) would otherwise keep until a new process. A held answer that flips to
+ * "no member" is removed (see {@link askOnce}); one that is still a member refreshes the map's
+ * instant. Offline, refused or with nothing held, it asks nothing. Never throws.
+ */
+export async function revalidateHeldMailSenders(why: string): Promise<void> {
+  if (readerRefused || connectivity.isOffline) return;
+  const held: string[] = [];
+  for (const [address, answer] of answers) {
+    if (typeof answer === 'string' && !asking.has(address)) held.push(address);
+  }
+  if (held.length === 0) return;
+  Log.d('MAIL-FACE', `${held.length} held member sender(s) asked again (${why})`);
+  const chunks: string[][] = [];
+  for (let i = 0; i < held.length; i += MAX_ASKED_PER_REQUEST) {
+    chunks.push(held.slice(i, i + MAX_ASKED_PER_REQUEST));
+  }
+  await Promise.all(chunks.map((c) => askOnce(c, true)));
 }
 
 if (typeof document !== 'undefined') {
@@ -317,6 +359,7 @@ if (typeof document !== 'undefined') {
 /** Forgets every answer: a new reader, a block changed here, or a test. */
 export function forgetMailSenderFaces(): void {
   generation++;
+  clearMailSenderMembers();
   answers.clear();
   queued.clear();
   asking.clear();

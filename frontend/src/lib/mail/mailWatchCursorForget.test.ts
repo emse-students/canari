@@ -16,6 +16,8 @@ vi.mock('$lib/utils/appVersion', () => ({
 }));
 vi.mock('$lib/mobile/androidMailWatch', () => ({ forgetAndroidMailWatch }));
 vi.mock('./mailShownNotices', () => ({ forgetShownMailNotices }));
+vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'u1' }));
+vi.mock('./mailWatchSwitch.svelte', () => ({ mailNotificationsWanted: () => true }));
 
 import {
   eraseNativeMailPassword,
@@ -80,5 +82,10 @@ describe('every native erase path', () => {
     await forgetNativeMailWatch('u1');
     expect(forgetShownMailNotices).toHaveBeenCalledWith('u1', expect.any(Function));
     expect(order).toEqual(['take-down', 'mail_watch_forget']);
+    // The mirrored faces of the banner go with it (a generation, so no store in flight survives).
+    expect(invoke).toHaveBeenCalledWith('mail_faces_forget', {
+      userId: 'u1',
+      generation: expect.any(Number),
+    });
   });
 });
