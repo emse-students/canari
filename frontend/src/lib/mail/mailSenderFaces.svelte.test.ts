@@ -25,6 +25,7 @@ vi.mock('$lib/stores/connectivity.svelte', () => ({
 const mirror = vi.hoisted(() => ({
   remembered: [] as Array<[string | null, Record<string, string>, string[]]>,
   forgotten: [] as Array<string | null>,
+  former: [] as string[],
 }));
 vi.mock('./mailFacesMirror', () => ({
   forgetMailFaceOf: async (id: string) => {

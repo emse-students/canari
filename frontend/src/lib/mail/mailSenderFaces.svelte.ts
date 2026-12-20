@@ -184,7 +184,7 @@ export async function askCanariSenders(addresses: readonly string[]): Promise<vo
   for (let i = 0; i < fresh.length; i += MAX_ASKED_PER_REQUEST) {
     chunks.push(fresh.slice(i, i + MAX_ASKED_PER_REQUEST));
   }
-  await Promise.all(chunks.map(askOnce));
+  await Promise.all(chunks.map((c) => askOnce(c)));
 }
 
 async function askOnce(chunk: string[], revalidating = false): Promise<void> {
