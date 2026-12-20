@@ -103,6 +103,9 @@ export async function openDemo({ url, profileDir, theme, viewport, live, log = c
   });
   await cdp.send('Runtime.enable');
   await cdp.send('Page.enable');
+  // The tab is the front one: a headless target that is not never has to be assumed visible (the
+  // stall evidence reports `visibilityState` if it ever is not).
+  await cdp.send('Page.bringToFront');
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
     source: `try{localStorage.setItem('canari-theme',${JSON.stringify(theme)});localStorage.setItem('PARAGLIDE_LOCALE','fr')}catch(e){};document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent=${JSON.stringify(STILL_CSS)};document.head.appendChild(s)})`,
   });
@@ -142,6 +145,11 @@ export async function unlockIfGated(side, log = console.log, waitMs = 20_000) {
   // DevTools `Input` domain waits for a focused, visible page and can wait for ever on a fresh profile.
   await side.cdp.eval(`(()=>{const el=document.querySelector("#encryption-pin");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,${JSON.stringify(DEMO_PIN)});el.dispatchEvent(new Event("input",{bubbles:true}));el.form.requestSubmit()})()`);
   await until(async () => !(await side.cdp.eval(gate)), "the gate to close", 30_000);
+  // EVERY STALL OF THE SHOOTER (30 of 30 in the CI logs of 2026-12-20) WAS THE FIRST PICTURE AFTER A PIN
+  // TYPED: the caller reloads the page right after this returns, over an unlock whose last frames the page
+  // had not drawn. The unlock is finished by PROOF (two frames drawn), not left half-done behind the reload.
+  await side.cdp.eval('new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+  log('demo-shots: unlock settled (two frames drawn)');
   return true;
 }
 
@@ -157,6 +165,61 @@ export function sendWithin(cdp, method, params = {}, ms = 30_000) {
       timer = setTimeout(() => reject(new Error(`${method} did not answer in ${ms / 1000} s`)), ms);
     }),
   ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * What the page says about itself, bounded: the evidence that separates the causes of a screenshot
+ * that never answers (a page that is hidden, one that is mid-navigation, one whose main thread or
+ * compositor is dead). Every field is read on its own so one failure never hides the others.
+ */
+export async function pageVitals(cdp, ms = 5_000) {
+  const read = async (expr) => {
+    try {
+      const r = await sendWithin(cdp, 'Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, ms);
+      return r.exceptionDetails ? `exception: ${r.exceptionDetails.text}` : r.result.value;
+    } catch (e) {
+      return `no answer (${e.message})`;
+    }
+  };
+  const vitals = {
+    visibility: await read('document.visibilityState'),
+    focused: await read('document.hasFocus()'),
+    readyState: await read('document.readyState'),
+    sinceNavigationMs: await read('Math.round(performance.now())'),
+    // Two animation frames: the page's own proof that the compositor still asks it for pictures.
+    frames: await read('new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r("two frames drawn"))))'),
+  };
+  try {
+    const { targetInfos } = await sendWithin(cdp, 'Target.getTargets', {}, ms);
+    vitals.targets = targetInfos.map((t) => t.type).join(',');
+  } catch (e) {
+    vitals.targets = `no answer (${e.message})`;
+  }
+  return vitals;
+}
+
+/**
+ * The shooter's one screenshot: a PNG as base64, or an error that carries {@link pageVitals}. Before
+ * asking for the picture the page must prove it still draws frames (two animation frames, a bounded
+ * wait): a page that does not is named as that, never as a "screenshot that did not answer", so the
+ * first stall of a run says WHICH layer died instead of only that one did.
+ */
+export async function captureScreenshot(cdp, log = console.log, { frameMs = 10_000, shotMs = 30_000, vitalsMs = 5_000 } = {}) {
+  log('demo-shots: capture requested');
+  try {
+    await sendWithin(
+      cdp,
+      'Runtime.evaluate',
+      { expression: 'new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))', awaitPromise: true, returnByValue: true },
+      frameMs
+    );
+    const { data } = await sendWithin(cdp, 'Page.captureScreenshot', { format: 'png' }, shotMs);
+    return data;
+  } catch (e) {
+    const vitals = await pageVitals(cdp, vitalsMs);
+    log(`demo-shots: capture failed (${e.message}); page vitals ${JSON.stringify(vitals)}`);
+    throw new Error(`${e.message}; page vitals ${JSON.stringify(vitals)}`, { cause: e });
+  }
 }
 
 /**

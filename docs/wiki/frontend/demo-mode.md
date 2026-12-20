@@ -108,3 +108,15 @@ The shooter writes `PARAGLIDE_LOCALE=fr` into the profile before the page runs (
 ### The demo states a server time, or a read can never stick (2026-12-20)
 
 The visual diff failed at random (about one `chat-open light desktop` in twenty, on main's own build too) with `timed out waiting for proof of chat-open`. Measured: the click landed while the boot restore still ran; opening cleared the badge in memory, the read mark could not move because `serverTimeSeen` was 0 (`serverMarkCeiling`: nothing known, nothing moved - the demo has no server to state a time), and the restore's `publishBootCount` then derived the count again from marks that never moved ("read point: own") and put the badge back for good. `seedDemoSession` now has the demo's server state its instant (`noteServerTime`), as every frame and history page of a real account does; `session.test.ts` pins it.
+
+### A screenshot that never answers: what the CI logs say, and what the shooter now reports (2026-12-20)
+
+Measured on the 100 latest pull-request runs of `ci.yml`: **12 of 58 finished `Visual diff - shoot` jobs failed (21%)**, on at least nine branches that touched no screen, every one with `Page.captureScreenshot did not answer in 30 s` after the launch's three attempts. In the logs of nine of those failures **all 30 stalled launches had the same last line before the 30 s: `PIN gate shown, typing the demo PIN`** - the first picture of a fresh profile, right after the unlock and the reload that follows it. No later screen of a launch ever stalled, and a retried launch passes or stalls again at random. DevTools `Runtime.evaluate` kept answering, so the page's main thread was alive: what never came was the picture.
+
+The logs cannot say WHY (a hidden tab, a navigation swapped over the unlock, a compositor that drew nothing), so the shooter now both closes the one overlap the evidence points at and reports the discriminator:
+
+- `unlockIfGated` returns only after the page drew two frames past the closed gate, so the reload that follows never lands on a half-finished unlock;
+- `openDemo` calls `Page.bringToFront`;
+- every picture goes through `captureScreenshot` (`session.mjs`): the page must first answer two animation frames (a page that does not is named as "no frame", not as a screenshot stall), and a failure carries `pageVitals` - `document.visibilityState`, `hasFocus`, `readyState`, `performance.now()`, whether two frames still draw, and the target types (a stray extra page or worker shows there).
+
+No timeout was lengthened and nothing is retried more: the three-launch retry of `shootWithRetries` is the older, measured protection against a browser that never starts answering. If a stall still shows after this change, its log line names the layer; read it before touching anything else.
