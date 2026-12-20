@@ -7,7 +7,7 @@
  */
 import { intlLocale } from '$lib/utils/intlLocale';
 import type { LinkRead, TimetableEvent, TimetableLinkView } from './api';
-import { PAST_KEEP_DAYS } from './personalLayer';
+import { pastEdgeOf } from './personalLayer';
 
 const DAY_MS = 86_400_000;
 
@@ -236,7 +236,7 @@ export function minutesOfDay(now: Date): number {
  */
 export function readWindow(anchor: Date): { from: Date; to: Date } {
   const day = startOfDay(anchor);
-  return { from: addDays(day, -PAST_KEEP_DAYS), to: addDays(day, 183) };
+  return { from: new Date(pastEdgeOf(anchor.getTime())), to: addDays(day, 183) };
 }
 
 /** Whether `[from, to)` lies inside a read's window. */

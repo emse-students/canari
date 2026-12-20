@@ -54,7 +54,12 @@ const KEY = btoa(String.fromCharCode(...new Uint8Array(32).fill(5)));
 const sent: string[] = [];
 /** The device clock the layer reads (a day matters to the purge): a test moves it, never the real one. */
 let clockMs = Date.parse('2026-12-19T10:00:00.000Z');
-const nextDay = () => (clockMs += 86_400_000);
+/** The identity of the file the next reads see: a new one stands for the school republishing its export. */
+let fileId = 1;
+const nextDay = () => {
+  clockMs += 86_400_000;
+  fileId += 1;
+};
 
 const lesson = (occ: string): CalEvent => ({
   key: occ,
@@ -205,6 +210,9 @@ describe('the silent purge, through a read', () => {
         skipped: 0,
         unsupported: 0,
         events: [PRESENT],
+        get fetchId() {
+          return `F${fileId}`;
+        },
         ...over,
       },
     ],
@@ -231,10 +239,11 @@ describe('the silent purge, through a read', () => {
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     // One read only records the absence (durable): a school feed that blinked loses nothing.
     expect(noteOf(gone)).toBe('old');
-    // A second opening the same day is the same sighting (a half-published file read twice).
+    // The SAME file read again, even much later, is the same sighting (a half-published file).
+    clockMs += 3 * 86_400_000;
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     expect(noteOf(gone)).toBe('old');
-    // A read on a LATER day is a distinct fetch: the second sighting.
+    // A read of a DIFFERENT state of the file is the second sighting.
     nextDay();
     await openTimetable(new Date('2026-11-09T00:00:00.000Z'));
     expect(noteOf(gone)).toBeNull();

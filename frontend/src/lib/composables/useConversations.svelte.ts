@@ -146,6 +146,7 @@ import { compareMessageOrder } from '$lib/utils/chat/messageOrder';
 import { messageTime } from '$lib/utils/chat/messageTime';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
 import { selfTreeState } from '$lib/utils/chat/selfThreadTree';
+import { confirmSelfRow, confirmSelfRows } from '$lib/utils/chat/selfRowGuard';
 import {
   grantStanding,
   grantedNewcomersIn,
@@ -1912,6 +1913,8 @@ export function useConversations() {
         onArchiveReplaysSkipped: (ids) => oweArchiveReplays(gen, ctx, ids),
       });
       restored = true;
+      // A row typed "Mes notes" is kept only if its MLS tree says so (never from a stored or listed label).
+      await confirmSelfRows(conversations, mlsService, ctx.userId);
     } finally {
       // A pass whose session ended speaks for nobody: the map is the next session's to mark, and
       // the client it would wake belongs to the account that left.
@@ -2469,6 +2472,9 @@ export function useConversations() {
     if (convo) {
       conversations.set(name, { ...convo, unreadCount: 0 });
       publishConversationRead(name, convo.lastMessageAt ?? 0);
+    }
+    if (convo?.conversationType === 'self') {
+      void confirmSelfRow(conversations, name, ctx.ensureMls(), ctx.userId);
     }
     if (convo?.id) {
       void loadGroupMembers(convo.id, ctx);

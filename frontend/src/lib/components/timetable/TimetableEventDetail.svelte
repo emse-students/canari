@@ -23,6 +23,7 @@
     setNote,
   } from '$lib/timetable/personalLayerStore.svelte';
   import { layerErrorText } from '$lib/timetable/layerErrorText';
+  import { isBeforeAgeEdge } from '$lib/timetable/personalLayerSync';
   import { subjectColor } from '$lib/timetable/subjectColor';
   import { formatDayLong, formatTime, type CalEvent } from '$lib/timetable/timetableLogic';
   import { showToast } from '$lib/stores/toast.svelte';
@@ -45,10 +46,13 @@
   const note = $derived(noteOfEvent(event));
   const ownId = $derived(ownSlotIdOf(event));
   const annotatable = $derived(isAnnotatable(event));
+  /** A lesson past the age-out edge keeps its note but can no longer be hidden (the layer would drop the hide). */
+  const tooOldToHide = $derived(isBeforeAgeEdge(event.start));
 
   /** The note being typed; it starts again from the kept one whenever the card moves to another lesson. */
   let draft = $state('');
   let draftFor = $state('');
+  const overLimit = $derived(draft.length > MAX_NOTE);
   $effect(() => {
     if (draftFor !== event.key) {
       draftFor = event.key;
@@ -134,20 +138,32 @@
           label={m.timetable_layer_note_label()}
           placeholder={m.timetable_layer_note_placeholder()}
           rows={2}
-          maxlength={MAX_NOTE}
           bind:value={draft}
           data-layer-note-field
         />
+        <p
+          class={['text-xs', overLimit ? 'text-red-err' : 'text-text-muted']}
+          data-layer-note-counter
+        >
+          {m.timetable_layer_note_counter({ count: draft.length, max: MAX_NOTE })}
+        </p>
         <div class="flex flex-wrap gap-2">
           <Button
             size="compact"
-            disabled={draft.trim() === (note ?? '')}
+            disabled={overLimit || draft.trim() === (note ?? '')}
             onclick={() => void saveNote()}
             data-layer-note-save
           >
             {m.timetable_layer_note_save()}
           </Button>
-          <Button variant="secondary" size="compact" onclick={() => void hide()} data-layer-hide>
+          <Button
+            variant="secondary"
+            size="compact"
+            disabled={tooOldToHide}
+            title={tooOldToHide ? m.timetable_layer_hide_past() : undefined}
+            onclick={() => void hide()}
+            data-layer-hide
+          >
             <EyeOff size={14} />
             {m.timetable_layer_hide()}
           </Button>

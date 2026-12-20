@@ -44,6 +44,7 @@ import {
   entriesOf,
   holdsNewerThan,
   layersEqual,
+  movedAnchors,
   mergeEntries,
   orphanKeys,
   parseSnapshot,
@@ -80,7 +81,6 @@ export function setPersonalClockForTests(next?: () => number): void {
   clock = next ?? (() => Date.now());
 }
 /** The UTC day (`YYYY-MM-DD`) the clock is in. */
-const dayNow = (): string => new Date(clock()).toISOString().slice(0, 10);
 
 /** What this device keeps: the layer and what it knows of its own sync. */
 export interface Persisted {
@@ -90,9 +90,9 @@ export interface Persisted {
   /** The self thread this device has already announced its snapshot on (a new thread announces again). */
   announcedIn: string | null;
   /**
-   * Keys that looked orphaned in an earlier good read, each with the DAY it first did: a key is deleted
-   * only when it still looks so in a read made on a LATER day (two openings seconds apart during a
-   * half-published file are one sighting, not two). Durable state, no timer.
+   * Keys that looked orphaned in an earlier good read, each with the identity of the FILE it was missing
+   * from ({@link contentId}): a key is deleted only when it still looks so in a read of a DIFFERENT file
+   * state (the same half-published file read twice is one sighting, not two). Durable state, no clock.
    */
   absent: Record<string, string>;
   /**
@@ -241,6 +241,8 @@ export async function loadPersisted(userId: string, deviceKey: string): Promise<
     return cache.held;
   }
   const held = await openPersisted(userId, deviceKey);
+  // Aged in memory at every read (logged once per batch): an entry a stale copy brought back is never shown.
+  if (held.status === 'ok') held.layer = agedHeld(held, 'read').held.layer;
   cache = held.status === 'ok' ? { userId, deviceKey, raw: rawOf(userId), held } : null;
   return held;
 }
@@ -354,10 +356,20 @@ function agedHeld(held: Persisted, why: string): { held: Persisted; dropped: num
   return { held: { ...held, layer: out.layer }, dropped: out.dropped.length };
 }
 
+/** The first day (`YYYY-MM-DD`) a hide or an own slot may be on: the age-out edge. */
+export function ageEdgeDay(): string {
+  return new Date(ageCutoff(clock())).toISOString().slice(0, 10);
+}
+
+/** Whether a lesson that starts at `start` is before the age-out edge: a hide or an own slot there is refused. */
+export function isBeforeAgeEdge(start: Date): boolean {
+  return start.getTime() < ageCutoff(clock());
+}
+
 /** What a local edit came to. */
 export type LocalEdit =
   | { ok: true; layer: Layer }
-  | { ok: false; reason: 'full' | 'too_large' | 'invalid' | 'locked' | 'not_kept' };
+  | { ok: false; reason: 'full' | 'too_large' | 'invalid' | 'past' | 'locked' | 'not_kept' };
 
 /**
  * One local edit: written to the sealed copy FIRST and marked `dirty`, then told to the other devices.
@@ -373,8 +385,10 @@ export function editPersonalLayer(key: string, value: EntryValue | null): Promis
     const loaded = await loadPersisted(userId, deviceKey);
     if (loaded.status !== 'ok') return { ok: false, reason: 'not_kept' };
     const { held } = agedHeld(loaded, 'edit');
-    const edit = editLayer(held.layer, key, value, c.deviceId);
+    const edit = editLayer(held.layer, key, value, c.deviceId, ageCutoff(clock()));
     if (!edit.ok) return edit;
+    // A no-op (the automatic colour of a subject with no override, an already-deleted entry): nothing to keep or tell.
+    if (edit.layer === held.layer) return { ok: true, layer: edit.layer };
     if (
       (await persist(userId, deviceKey, { ...held, layer: edit.layer, dirty: true })) !== 'written'
     ) {
@@ -389,6 +403,12 @@ export function editPersonalLayer(key: string, value: EntryValue | null): Promis
 /** A flush in progress, and what asked for another while it ran. */
 let flushing: Promise<void> | null = null;
 let flushAgain: { announce: boolean } | null = null;
+/** Whether a flush asked for while one ran wants an announcement (read after an await, so never narrowed). */
+function foldedAnnounce(): boolean {
+  return flushAgain?.announce ?? false;
+}
+/** An announcement a failed flush could not make: asked again by the next flush. */
+let owedAnnounce = false;
 
 /**
  * Tells the other devices what is owed, and announces this device's snapshot once per self thread (and
@@ -403,10 +423,21 @@ export function flushPersonalLayer(opts: { announce?: boolean } = {}): Promise<v
   }
   flushing = (async () => {
     try {
-      let next: { announce: boolean } | null = { announce: opts.announce === true };
+      let next: { announce: boolean } | null = {
+        announce: opts.announce === true || owedAnnounce,
+      };
+      owedAnnounce = false;
       while (next) {
         flushAgain = null;
-        await flushOnce(next);
+        try {
+          await flushOnce(next);
+        } catch (e) {
+          // A flush that threw loses nothing: the request (its own and any folded into it) is kept for the
+          // next flush, and `dirty` still says a change is owed.
+          owedAnnounce = next.announce || foldedAnnounce();
+          Log.w('timetable', `personal layer: a flush failed, kept for the next one: ${String(e)}`);
+          return;
+        }
         next = flushAgain;
       }
     } finally {
@@ -573,8 +604,20 @@ export function purgeOrphanedEntries(
     if (!userId || !c || !deviceKey) return 0;
     const loaded = await loadPersisted(userId, deviceKey);
     if (loaded.status !== 'ok') return 0;
-    const { held } = agedHeld(loaded, 'purge');
-    const today = dayNow();
+    const { held: aged } = agedHeld(loaded, 'purge');
+    // A session the school moved far keeps its entry anchored to the lesson as it is now.
+    let movedLayer = aged.layer;
+    let moved = 0;
+    for (const mv of movedAnchors(aged.layer, read.links)) {
+      const e = editLayer(movedLayer, mv.key, mv.value, c.deviceId);
+      if (e.ok) {
+        movedLayer = e.layer;
+        moved += 1;
+      }
+    }
+    if (moved > 0)
+      Log.d('timetable', `personal layer: ${moved} entries followed their moved lesson`);
+    const held = moved > 0 ? { ...aged, layer: movedLayer } : aged;
     const candidates = orphanKeys(
       held.layer,
       read.links,
@@ -583,18 +626,27 @@ export function purgeOrphanedEntries(
       knownLinkIds,
       OCC_VERSION
     );
+    // THE IDENTITY OF WHAT EACH CANDIDATE WAS NOT FOUND IN: its link's file ({@link contentId}); for an entry
+    // of a link the account no longer has, the files of the whole read. No clock: a second sighting counts
+    // only when the school's export is a DIFFERENT state of the file than the one the first looked at.
+    const readId = read.links.map((l) => l.fetchId ?? '').join(',');
+    const identityOf = (key: string): string => {
+      const linkId = decodeURIComponent(key.slice(2).split('|')[0] ?? '');
+      return read.links.find((l) => l.linkId === linkId)?.fetchId ?? `unlinked:${readId}`;
+    };
     const doomed = candidates.filter((k) => {
       const first = held.absent[k];
-      return first !== undefined && first < today;
+      return first !== undefined && first !== identityOf(k);
     });
     const absent: Record<string, string> = {};
-    for (const k of candidates) if (!doomed.includes(k)) absent[k] = held.absent[k] ?? today;
+    for (const k of candidates)
+      if (!doomed.includes(k)) absent[k] = held.absent[k] ?? identityOf(k);
     let layer = held.layer;
     for (const key of doomed) {
       const edit = editLayer(layer, key, null, c.deviceId);
       if (edit.ok) layer = edit.layer;
     }
-    const changed = doomed.length > 0;
+    const changed = doomed.length > 0 || moved > 0;
     const sameAbsent = JSON.stringify(absent) === JSON.stringify(held.absent);
     if (!changed && sameAbsent && held === loaded) return 0;
     await persist(userId, deviceKey, { ...held, layer, dirty: held.dirty || changed, absent });
@@ -625,5 +677,6 @@ export function resetPersonalLayerSyncForTests(): void {
   chain = Promise.resolve();
   flushing = null;
   flushAgain = null;
+  owedAnnounce = false;
   clock = () => Date.now();
 }

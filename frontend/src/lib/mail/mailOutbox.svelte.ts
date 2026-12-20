@@ -543,7 +543,8 @@ export class MailOutbox {
    * "Annuler" on a send still inside its undo window: turns it into a DEVICE DRAFT and removes it
    * from the outbox, returning its message for the composer (content and attachments), or `null`
    * when it is TOO LATE (the window is over, an attempt was made, or another document already sent
-   * or held it) or the draft could not be written (the send then stays queued). A take-back never
+   * or held it) or the draft could not be written (the send then stays queued). `'unreadable'` is its own
+   * answer: the entry could not be examined now, so it is neither too late nor taken back. A take-back never
    * deletes the mail: the draft exists before the entry goes, so a screen that is gone, a throw or
    * a kill after this leaves it waiting as a draft of its composer's slot.
    *
@@ -551,16 +552,20 @@ export class MailOutbox {
    * is either still there with no attempt (taken back, so it never leaves) or it is not (it left, or
    * is leaving), so a send is never both cancelled and sent, never neither.
    */
-  async cancelSend(slot: string): Promise<OutgoingMessage | null> {
+  async cancelSend(slot: string): Promise<OutgoingMessage | null | 'unreadable'> {
     Log.d('MAIL-OUTBOX', 'cancelSend: asked to take a send back');
     return this.underLockValue(async () => {
       const entry = await this.read(slot);
-      if (
-        entry === 'absent' ||
-        entry === 'unopenable' ||
-        entry === 'unreadable' ||
-        entry.kind !== 'send'
-      ) {
+      if (entry === 'unreadable') {
+        // Not "too late": the entry could not be examined now (no device key, the cipher down), so nothing
+        // is known of it. The send stays queued and the member is told it could not be checked.
+        Log.w(
+          'MAIL-OUTBOX',
+          'cancelSend: the entry could not be examined now - the send stays queued'
+        );
+        return 'unreadable' as const;
+      }
+      if (entry === 'absent' || entry === 'unopenable' || entry.kind !== 'send') {
         Log.i('MAIL-OUTBOX', 'cancelSend: too late - the entry is gone');
         return null;
       }

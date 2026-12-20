@@ -136,6 +136,12 @@ export interface SendMessageDeps {
   patchSalonEcho: (conversationKey: string, messageId: string, change: SalonEchoChange) => void;
   log: (msg: string) => void;
   /**
+   * Confirms a row typed "Mes notes" from its MLS tree before the first write into it (a row typed by a
+   * stored or listed label alone must never take the member's private notes). Absent for a row that is
+   * not typed self; false refuses the send.
+   */
+  confirmSelf?: () => Promise<boolean>;
+  /**
    * The server refused a salon post by the salon's write policy: the composer this device offered
    * was stale. Takes it away (`handleChannelWriteRefused`). Optional - a caller without a channel
    * store still gets the precise sentence.
@@ -1218,6 +1224,13 @@ export async function sendChatMessage(
   if (!text.trim()) {
     deps.log('[SEND] Abort: empty text');
     return { success: false };
+  }
+
+  if (deps.confirmSelf && !(await deps.confirmSelf())) {
+    deps.log(
+      `[SEND] Abort: ${conversation.id.slice(0, 8)} is typed as Mes notes but its MLS tree does not confirm it`
+    );
+    return { success: false, error: m.chat_send_error_generic() };
   }
 
   const messageId = opts?.messageId ?? crypto.randomUUID();

@@ -170,7 +170,8 @@ export function parseValue(kind: EntryKind, raw: unknown): EntryValue | null {
  * What orders two entries of the SAME counter and device (a restored backup, two tabs, a build that
  * stored the value differently): the value's own fields first, then how many OPTIONAL fields it carries
  * (an optional field - a hide's title, `o`, a tombstone's anchor - never makes an entry lose to one that
- * lacks it), then the complete text. A string that orders the same on every device.
+ * lacks it; EVERY FUTURE OPTIONAL FIELD MUST JOIN the `rich` count below, or an older build that omits it
+ * could win a tie and erase it), then the complete text. A string that orders the same on every device.
  */
 export function tieKey(e: LayerEntry): string {
   const v = e.v as unknown as Record<string, unknown> | null;
@@ -233,10 +234,10 @@ export function liveCount(layer: Layer): number {
   return n;
 }
 
-/** What {@link editLayer} came to. */
+/** What {@link editLayer} came to. `past`: a hide or an own slot on a session already past the age-out edge. */
 export type EditOutcome =
-  | { ok: true; layer: Layer; entry: LayerEntry }
-  | { ok: false; reason: 'full' | 'too_large' | 'invalid' };
+  | { ok: true; layer: Layer; entry: LayerEntry | null }
+  | { ok: false; reason: 'full' | 'too_large' | 'invalid' | 'past' };
 
 /** The encoded size of a layer, in characters. */
 function sizeOf(layer: Layer): number {
@@ -245,22 +246,27 @@ function sizeOf(layer: Layer): number {
 
 /** The date a live entry is anchored to (its session's start), or a tombstone's `a`; `null` for a colour. */
 export function anchorOf(e: LayerEntry): string | null {
+  // A NOTE NEVER AGES (owner, 2026-12-20, "Garder les notes"; principle 2, the essential is never lost): it
+  // stays until the member deletes it, and its tombstone stays so a lagging device cannot bring it back.
+  const kind = kindOf(e.k);
+  if (kind !== 'h' && kind !== 's') return null;
   if (e.v === null) return e.a ?? null;
-  switch (kindOf(e.k)) {
-    case 'h':
-    case 'n':
-      return (e.v as HideValue | NoteValue).at;
-    case 's':
-      return (e.v as SlotValue).s;
-    default:
-      return null;
-  }
+  return kind === 'h' ? (e.v as HideValue).at : (e.v as SlotValue).s;
 }
 
 /** The instant before which a session is past for good: the start of today (UTC) minus {@link PAST_KEEP_DAYS}. */
 export function ageCutoff(nowMs: number): number {
+  return pastEdgeOf(nowMs);
+}
+
+/**
+ * THE ONE DAY DEFINITION of the layer's past edge: the start of the UTC day of `ms` minus
+ * {@link PAST_KEEP_DAYS}. The age-out, the refusal of an edit past it and the read window's `from`
+ * (`readWindow`, anchored on the view) all use it, so a lesson a view shows is never one the layer drops.
+ */
+export function pastEdgeOf(ms: number): number {
   const day = 86_400_000;
-  return Math.floor(nowMs / day) * day - PAST_KEEP_DAYS * day;
+  return Math.floor(ms / day) * day - PAST_KEEP_DAYS * day;
 }
 
 /**
@@ -301,7 +307,9 @@ export function editLayer(
   layer: Layer,
   key: string,
   value: EntryValue | null,
-  deviceId: string
+  deviceId: string,
+  /** The age-out edge ({@link ageCutoff}): a hide or own slot before it is refused (`past`), never made and dropped silently. */
+  cutoffMs?: number
 ): EditOutcome {
   const kind = kindOf(key);
   if (kind === null || key.length > MAX_KEY || deviceId === '' || deviceId.length > MAX_PART) {
@@ -311,6 +319,17 @@ export function editLayer(
   if (value !== null && stored === null) return { ok: false, reason: 'invalid' };
   if (stored === null && kind === 'c') stored = { c: 'auto' };
   const held = layer.get(key);
+  // The automatic colour of a subject with no override is what it already is: nothing to store (colour
+  // entries would otherwise accumulate for every subject the member only looked at).
+  if (kind === 'c' && stored !== null && (stored as { c: string }).c === 'auto') {
+    if (!held || held.v === null || (held.v as { c: string }).c === 'auto') {
+      return { ok: true, layer, entry: held ?? null };
+    }
+  }
+  if (stored !== null && cutoffMs !== undefined && (kind === 'h' || kind === 's')) {
+    const at = Date.parse(kind === 'h' ? (stored as HideValue).at : (stored as SlotValue).s);
+    if (!Number.isNaN(at) && at < cutoffMs) return { ok: false, reason: 'past' };
+  }
   let anchor: string | undefined;
   if (stored === null) {
     // Deleting what is not there is nothing to say; deleting what is already deleted is done.
@@ -545,6 +564,42 @@ export function sessionIdsOfRead(reads: readonly LinkRead[]): Map<string, Set<st
       if (id !== null) ids.add(id);
     }
     out.set(read.linkId, ids);
+  }
+  return out;
+}
+
+/**
+ * The hides and notes whose session the school MOVED: a session this read lists, under the same id, at an
+ * hour more than a day from the one the entry is anchored to. The entry's anchor follows the lesson (the
+ * age-out and the purge window read it), so a lesson moved far never ages out from under its note or hide.
+ * Only a link read whole (status ok, not truncated, nothing skipped) is believed.
+ */
+export function movedAnchors(
+  layer: Layer,
+  reads: readonly LinkRead[]
+): { key: string; value: HideValue | NoteValue }[] {
+  const starts = new Map<string, Map<string, number>>();
+  for (const read of reads) {
+    if (read.status !== 'ok' || read.truncated || (read.skipped ?? 1) !== 0) continue;
+    const byId = new Map<string, number>();
+    for (const ev of read.events) {
+      const id = sessionIdOf(read.linkId, ev.uid, ev.occ ?? null);
+      const at = Date.parse(ev.start);
+      if (id !== null && !Number.isNaN(at)) byId.set(id, at);
+    }
+    starts.set(read.linkId, byId);
+  }
+  const out: { key: string; value: HideValue | NoteValue }[] = [];
+  for (const kind of ['h', 'n'] as const) {
+    for (const { id, value } of liveOf<HideValue | NoteValue>(layer, kind)) {
+      const linkId = decodeURIComponent(id.split('|')[0] ?? '');
+      const now = starts.get(linkId)?.get(id);
+      const was = Date.parse(value.at);
+      if (now === undefined || Number.isNaN(was)) continue;
+      if (Math.abs(now - was) > 86_400_000) {
+        out.push({ key: entryKey(kind, id), value: { ...value, at: new Date(now).toISOString() } });
+      }
+    }
   }
   return out;
 }

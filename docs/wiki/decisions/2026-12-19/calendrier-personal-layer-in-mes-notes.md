@@ -38,10 +38,17 @@ read them). The one channel only the member's own devices belong to is "Mes note
 (MLS), and a replay of the log is not applied (decision 6 of the 2026-12-17 page). A delta stream would leave a new phone
 empty for ever. A snapshot is the whole layer, so ANY one frame brings a device up to date, and losing a frame costs
 nothing once the next arrives. The layer is bounded to fit ONE frame: at most 500 live entries, notes of
-240 characters, titles of 80, and an encoded snapshot of at most 120 000 characters. **The layer is bounded by AGE, not by eviction:** every entry, live or tombstone, is anchored to a session date (a hide or
-a note to its session, an own slot to its start, a tombstone to the date of the session it deleted, `a`) and anything
-anchored before the read window's past edge (`PAST_KEEP_DAYS`, 62 days) is dropped by the same rule on every device, with a
-logged batch, so no tombstone count cap exists and no deletion can come back. **A growing edit past a bound is REFUSED**
+240 characters, titles of 80, and an encoded snapshot of at most 120 000 characters. **The layer is bounded by AGE, not by eviction, and A NOTE NEVER AGES** (owner, 2026-12-20, "Garder les notes";
+[principe 2](../../../principes.md), the essential is never lost): a note stays until the member deletes it, months later
+included, and its tombstone stays too, so a lagging device cannot bring a deleted note back. Hides and own slots are
+anchored to a session date (a hide to its session, an own slot to its start, a tombstone to the date of the session it
+deleted, `a`) and anything anchored before the past edge (`pastEdgeOf`: the start of the UTC day minus `PAST_KEEP_DAYS`,
+62 days, the ONE definition the read window's `from`, the age-out and the refusal below all use) is dropped by the same
+rule on every device, with a logged batch. Notes and their tombstones count in the budget.
+**A hide or an own slot BEFORE that edge is refused when it is made** (`past`, a visible message; the hide button is greyed
+and the slot form's days start at the edge), because the layer would otherwise show it and then drop it on every device
+without a word. A hide or note whose session the school MOVED by more than a day follows the lesson (`movedAnchors`, applied
+by the purge job), so a lesson moved far never ages out from under its entry. **A growing edit past a bound is REFUSED**
 (`full`, `too_large`, a visible message), never made room for by forgetting a future note or hide. Subject colours are
 never tombstoned (a reset stores `auto`), so they have no anchor and never age. **An edit
 that does not grow the layer (a deletion, a shorter note, a purge) is never refused**, even over a merged layer larger than
@@ -69,7 +76,11 @@ the same set of frames hold the same layer, in any order, with repeats (proved b
   optional fields the entry carries (`t`, `o`, `a`), then the full text, so a build that does not write an optional
   field never wins over one that does and erases it.
 - **Entries carry the derivation version `o`** they were written under; the purge never makes an entry a candidate on a read
-  made under another version. A purge needs two reads of the entry as absent made on DIFFERENT days (durable state, no timer).
+  made under another version. A purge needs two reads of the entry as absent made on DIFFERENT STATES OF THE FILE: each link read carries `fetchId`
+(a hash of the relayed file's text, `fetchIdentity.ts`), `absent` holds the identity of the first sighting, and a second
+sighting counts only under another identity. The same half-published file read twice - across midnight, across days - is
+ONE sighting (a clock would count two); a school file that never changes again keeps the entry until its next change, the
+slow and safe side. No server change.
 - **The sealed copy is rewritten under the Web Lock only for the read-modify-write** (never across the carrier's
   `ensureSelf`/`send`); an edit made while a send is pending keeps the layer dirty and is sent next.
 

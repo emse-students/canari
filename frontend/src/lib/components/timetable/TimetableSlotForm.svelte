@@ -13,6 +13,7 @@
   import { MAX_SLOT_TITLE } from '$lib/timetable/personalLayer';
   import { addOwnSlot } from '$lib/timetable/personalLayerStore.svelte';
   import { layerErrorText } from '$lib/timetable/layerErrorText';
+  import { ageEdgeDay } from '$lib/timetable/personalLayerSync';
   import { slotFromForm } from '$lib/timetable/slotForm';
   import { Log } from '$lib/utils/Log';
 
@@ -33,6 +34,8 @@
   let start = $state('');
   let end = $state('');
   let startDay = $state('');
+  /** The earliest day an own slot may start on: the age-out edge (earlier ones are refused, `past`). */
+  const minDay = ageEdgeDay();
   let error = $state('');
   let saving = $state(false);
 
@@ -84,12 +87,14 @@
       <DateTimeField
         dateOnly
         label={m.timetable_slot_date()}
+        min={minDay}
         value={startDay}
         onValueChange={(v) => (startDay = v)}
       />
     {:else}
       <DateTimeField
         label={m.timetable_slot_start()}
+        min={`${minDay}T00:00`}
         value={start}
         onValueChange={(v) => (start = v)}
       />

@@ -9,6 +9,7 @@
 import { sendFrameFromThisTab } from '$lib/mls-client/frameFromAnyTab';
 import { isAppActive, isAppInForeground, isAppInFront } from '$lib/utils/appForeground';
 import { salonArrivalCounts } from '$lib/utils/chat/salonUnread';
+import { confirmSelfRow } from '$lib/utils/chat/selfRowGuard';
 import type { AnnouncedMessage } from '$lib/utils/chat/announcedMessages';
 import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { movedKeyOf, forgetConversationMoves } from '$lib/utils/chat/conversationMoves';
@@ -2218,6 +2219,12 @@ export function useMessaging() {
         void applySalonEchoChange(ctx.conversations, key, id, change, ctx.log),
       log: ctx.log,
       onChannelWriteRefused: ctx.onChannelWriteRefused,
+      ...(convo.conversationType === 'self'
+        ? {
+            confirmSelf: () =>
+              confirmSelfRow(ctx.conversations, convo.id, ctx.ensureMls(), ctx.userId),
+          }
+        : {}),
     };
   }
 

@@ -8312,6 +8312,7 @@
   "mail_sent": "Mail envoyé",
   "mail_sent_undoable": "Envoyé",
   "mail_undo_send_too_late": "Trop tard : le mail est déjà parti",
+  "mail_undo_send_unreadable": "Impossible de vérifier l'envoi pour le moment : il reste dans la file et partira. Réessaie dans un instant.",
   "mail_reaction_cancelled": "Réaction annulée",
   "mail_reaction_already_sent": "Cette réaction est déjà envoyée",
   "mail_reaction_on_its_way": "Cette réaction est déjà en route",
@@ -9425,5 +9426,8 @@
   "timetable_colours_group": "Couleur de {subject}",
   "timetable_colours_option": "Couleur {n} pour {subject}",
   "timetable_colours_empty": "Les matières apparaissent ici une fois ton emploi du temps lu.",
-  "timetable_layer_privacy": "Tes notes, cours masqués, créneaux et couleurs sont chiffrés et suivent ton compte sur tes appareils par « Mes notes » : le serveur ne peut pas les lire."
+  "timetable_layer_privacy": "Tes notes, cours masqués, créneaux et couleurs sont chiffrés et suivent ton compte sur tes appareils par « Mes notes » : le serveur ne peut pas les lire. Tes notes restent tant que tu ne les supprimes pas ; les cours masqués et les créneaux passés s'effacent deux mois après leur date.",
+  "timetable_layer_error_past": "Ce cours est trop ancien pour être masqué ou pour accueillir un créneau (plus de deux mois). Ta note, elle, peut y rester.",
+  "timetable_layer_hide_past": "Trop ancien pour être masqué",
+  "timetable_layer_note_counter": "{count} / {max}"
 }

@@ -442,11 +442,21 @@ describe('the carrier arriving after the screen (cold start)', () => {
 });
 
 describe('the purge of an entry the school removed', () => {
-  const read = (events: unknown[]) =>
+  const read = (events: unknown[], fetchId: string) =>
     ({
       from: '2026-10-01T00:00:00.000Z',
       to: '2027-06-01T00:00:00.000Z',
-      links: [{ linkId: 'l1', status: 'ok', truncated: false, skipped: 0, unsupported: 0, events }],
+      links: [
+        {
+          linkId: 'l1',
+          status: 'ok',
+          truncated: false,
+          skipped: 0,
+          unsupported: 0,
+          fetchId,
+          events,
+        },
+      ],
     }) as any;
   const E = (uid: string) => ({
     uid,
@@ -460,29 +470,39 @@ describe('the purge of an entry the school removed', () => {
     teacher: null,
   });
   const known = new Set(['l1']);
-  const gone = read([E('other')]);
-  let day = Date.parse('2026-12-01T10:00:00Z');
+  const gone = (fetchId: string) => read([E('other')], fetchId);
+  let now = Date.parse('2026-12-01T10:00:00Z');
   beforeEach(() => {
-    day = Date.parse('2026-12-01T10:00:00Z');
-    setPersonalClockForTests(() => day);
+    now = Date.parse('2026-12-01T10:00:00Z');
+    setPersonalClockForTests(() => now);
   });
   afterEach(() => setPersonalClockForTests());
 
-  it('needs two reads made on different days', async () => {
+  it('needs two reads of DIFFERENT states of the file', async () => {
     const a = makeDevice('devA');
     await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'n', o: 1 }));
-    expect(await as(a, () => purgeOrphanedEntries(gone, known))).toBe(0);
-    expect(await as(a, () => purgeOrphanedEntries(gone, known))).toBe(0); // same day: still one sighting
-    day += 86_400_000;
-    expect(await as(a, () => purgeOrphanedEntries(gone, known))).toBe(1);
+    expect(await as(a, () => purgeOrphanedEntries(gone('F1'), known))).toBe(0);
+    expect(await as(a, () => purgeOrphanedEntries(gone('F2'), known))).toBe(1);
+  });
+
+  it('purges nothing when the same file is read twice, across midnight and across days', async () => {
+    const a = makeDevice('devA');
+    await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'n', o: 1 }));
+    expect(await as(a, () => purgeOrphanedEntries(gone('F1'), known))).toBe(0);
+    now = Date.parse('2026-12-01T23:59:00Z');
+    expect(await as(a, () => purgeOrphanedEntries(gone('F1'), known))).toBe(0);
+    now = Date.parse('2026-12-02T00:01:00Z'); // past 00:00 UTC, the file unchanged
+    expect(await as(a, () => purgeOrphanedEntries(gone('F1'), known))).toBe(0);
+    now = Date.parse('2026-12-09T09:00:00Z');
+    expect(await as(a, () => purgeOrphanedEntries(gone('F1'), known))).toBe(0);
+    expect(await noteText(a)).toBe('n');
   });
 
   it('never purges an entry stamped under another derivation version', async () => {
     const a = makeDevice('devA');
     await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'n', o: 0 }));
-    for (let i = 0; i < 3; i += 1) {
-      expect(await as(a, () => purgeOrphanedEntries(gone, known))).toBe(0);
-      day += 86_400_000;
+    for (const id of ['F1', 'F2', 'F3']) {
+      expect(await as(a, () => purgeOrphanedEntries(gone(id), known))).toBe(0);
     }
     expect(await noteText(a)).toBe('n');
   });
@@ -524,21 +544,108 @@ describe('a copy that will not open is parked, never over an earlier parked copy
   });
 });
 
-describe('the layer is bounded by age', () => {
-  it('drops what lies past the read window, live entries as tombstones alike', async () => {
+describe('the layer is bounded by age, notes excepted', () => {
+  it('drops a hide past the window at the next pass, and keeps a note for ever', async () => {
     const a = makeDevice('devA');
     setPersonalClockForTests(() => Date.parse('2026-12-21T10:00:00Z'));
     try {
-      await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'now' }));
-      expect((await layerOf(a)).size).toBe(1);
+      await as(a, () => editPersonalLayer(HIDE, { at: AT }));
+      await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'kept' }));
       setPersonalClockForTests(() => Date.parse('2027-06-21T10:00:00Z'));
-      const later = entryKey('n', sessionIdOf('l1', 'u1', 't2')!);
-      await as(a, () => editPersonalLayer(later, { at: '2027-06-22T08:00:00.000Z', t: 'new' }));
+      const later = entryKey('h', sessionIdOf('l1', 'u1', 't2')!);
+      await as(a, () => editPersonalLayer(later, { at: '2027-06-22T08:00:00.000Z' }));
       const layer = await layerOf(a);
-      expect(layer.size).toBe(1); // the old note aged out, the new one stays
-      expect(valueOf<NoteValue>(layer, later)?.t).toBe('new');
+      expect(layer.has(HIDE)).toBe(false); // the hide aged out
+      expect(valueOf<NoteValue>(layer, NOTE)?.t).toBe('kept'); // the note did not
+      expect(layer.has(later)).toBe(true);
     } finally {
       setPersonalClockForTests();
     }
+  });
+
+  it('refuses, visibly, a hide on a lesson before the edge', async () => {
+    const a = makeDevice('devA');
+    setPersonalClockForTests(() => Date.parse('2027-06-21T10:00:00Z'));
+    try {
+      expect(await as(a, () => editPersonalLayer(HIDE, { at: AT }))).toEqual({
+        ok: false,
+        reason: 'past',
+      });
+      expect((await as(a, () => editPersonalLayer(NOTE, { at: AT, t: 'ok' }))).ok).toBe(true);
+    } finally {
+      setPersonalClockForTests();
+    }
+  });
+});
+
+describe('the lock is held only around the sealed copy, never across the network', () => {
+  it('lets an edit complete while a send is pending, and sends it next', async () => {
+    const a = makeDevice('devA');
+    await as(a, async () => {
+      let release: (ok: boolean) => void = () => {};
+      const sent: string[] = [];
+      let first = true;
+      setPersonalCarrier({
+        deviceId: 'devA',
+        deviceKey: () => KEY,
+        findSelf: async () => 'self-1',
+        ensureSelf: async () => 'self-1',
+        send: (_k, json) => {
+          sent.push(json);
+          if (!first) return Promise.resolve(true);
+          first = false;
+          return new Promise<boolean>((r) => {
+            release = r;
+          });
+        },
+      });
+      await editPersonalLayer(HIDE, { at: AT }); // starts a flush whose send stays pending
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      // A second edit must not wait for the pending send.
+      let done = false;
+      const second = editPersonalLayer(NOTE, { at: AT, t: 'while sending' }).then((r) => {
+        done = true;
+        return r;
+      });
+      await vi.waitFor(() => expect(done).toBe(true)); // finished with the send still pending
+      expect((await second).ok).toBe(true);
+      release(true);
+      await flushPersonalLayer();
+      // The first snapshot did not cover the note: the layer stays owed and goes out again.
+      expect(sent.length).toBeGreaterThanOrEqual(2);
+      expect(sent[sent.length - 1]).toContain('while sending');
+      const held = await loadPersisted('me', KEY);
+      expect(held.dirty).toBe(false);
+    });
+  });
+});
+
+describe('a copy written in a format this build does not read', () => {
+  it('is left untouched: not parked, not written over, the layer unreadable here', async () => {
+    const a = makeDevice('devA');
+    await as(a, () => editPersonalLayer(HIDE, { at: AT }));
+    const key = Object.keys(a.storage).find((k) => k.endsWith(':layer'))!;
+    const { sealedDraftStore } = await import('$lib/utils/sealedDraftStore');
+    const { ACCOUNT_KEY: AK } = await import('$lib/utils/accountLocalKeys');
+    const other = sealedDraftStore({
+      keyOf: AK.timetablePersonal,
+      label: 'calendrier personal layer',
+      unopenable: 'park',
+    });
+    let after = '';
+    const out = await as(a, async () => {
+      expect(await other.write('me', KEY, 'layer', 'layer', { v: 2, e: [], dirty: false })).toBe(
+        'written'
+      );
+      after = localStorage.getItem(key)!;
+      dropPersonalLayerCache();
+      const dbg = await loadPersisted('me', KEY);
+      expect(dbg.status).toBe('unreadable');
+      const edit = await editPersonalLayer(NOTE, { at: AT, t: 'x' });
+      return { edit, parked: Object.keys(localStorage).filter((k) => k.includes('parked')) };
+    });
+    expect(out.edit).toEqual({ ok: false, reason: 'not_kept' });
+    expect(out.parked).toEqual([]);
+    expect(a.storage[key]).toBe(after);
   });
 });

@@ -14,6 +14,9 @@ import {
   ageCutoff,
   ageOut,
   liveCount,
+  valueOf,
+  movedAnchors,
+  pastEdgeOf,
   applyLayer,
   beats,
   editLayer,
@@ -224,21 +227,29 @@ describe('bounds', () => {
     expect(colours.get(entryKey('c', 'maths'))!.v).toEqual({ c: 'auto' });
   });
 
-  it('ages out live entries AND tombstones of past sessions by the one rule, and keeps the future', () => {
+  it('ages out hides, own slots and their tombstones by the one rule, and keeps notes (and their tombstones) for ever', () => {
     const past = '2026-01-10T08:00:00.000Z';
     const future = '2026-12-21T08:00:00.000Z';
     let layer = edit(emptyLayer(), entryKey('h', 'old'), { at: past }, 'd');
     layer = edit(layer, entryKey('n', 'old'), { at: past, t: 'x' }, 'd');
-    layer = edit(layer, entryKey('n', 'old'), null, 'd'); // a tombstone of a past session
+    layer = edit(layer, entryKey('n', 'old'), null, 'd'); // a deleted note: its tombstone stays too
+    layer = edit(layer, entryKey('h', 'old2'), { at: past }, 'd');
+    layer = edit(layer, entryKey('h', 'old2'), null, 'd'); // a tombstone of a past hide
     layer = edit(layer, entryKey('n', 'soon'), { at: future, t: 'exam topics' }, 'd');
     layer = edit(layer, entryKey('c', 'maths'), { c: 'subject-2' }, 'd');
     const now = Date.parse('2026-12-19T10:00:00.000Z');
     const out = ageOut(layer, ageCutoff(now));
     expect(out.dropped.map((e) => e.k).sort()).toEqual([
       entryKey('h', 'old'),
-      entryKey('n', 'old'),
+      entryKey('h', 'old2'),
     ]);
-    expect([...out.layer.keys()].sort()).toEqual([entryKey('c', 'maths'), entryKey('n', 'soon')]);
+    expect([...out.layer.keys()].sort()).toEqual([
+      entryKey('c', 'maths'),
+      entryKey('n', 'old'),
+      entryKey('n', 'soon'),
+    ]);
+    // A note's tombstone carries no date to age by.
+    expect(layer.get(entryKey('n', 'old'))!.a).toBeUndefined();
     // The cut-off is the past edge of what the Calendrier reads.
     expect(ageCutoff(now)).toBe(Date.UTC(2026, 11, 19) - PAST_KEEP_DAYS * 86_400_000);
   });
@@ -537,5 +548,78 @@ describe('the orphan purge', () => {
   it('never matches by title or time: a session that changed uid is an orphan, not carried over', () => {
     const renamed = read({ events: [E('present-v2', 't1')] });
     expect(purge(layerOf(present), [renamed])).toEqual([entryKey('n', present)]);
+  });
+});
+
+describe('edits past the age-out edge, and no-op colours', () => {
+  const now = Date.parse('2026-12-19T10:00:00.000Z');
+  const edge = ageCutoff(now);
+  const day = 86_400_000;
+  it('refuses a hide or an own slot before the edge, keeps one at the edge, and never refuses a note', () => {
+    const before = new Date(edge - day).toISOString();
+    const at = new Date(edge).toISOString();
+    expect(editLayer(emptyLayer(), entryKey('h', 'x'), { at: before }, 'd', edge)).toEqual({
+      ok: false,
+      reason: 'past',
+    });
+    expect(
+      editLayer(
+        emptyLayer(),
+        entryKey('s', 'x'),
+        { t: 't', s: before, e: before, ad: false },
+        'd',
+        edge
+      )
+    ).toEqual({ ok: false, reason: 'past' });
+    expect(editLayer(emptyLayer(), entryKey('h', 'x'), { at }, 'd', edge).ok).toBe(true);
+    expect(
+      editLayer(emptyLayer(), entryKey('n', 'x'), { at: before, t: 'kept' }, 'd', edge).ok
+    ).toBe(true);
+  });
+
+  it('stores nothing for the automatic colour of a subject with no override, or already automatic', () => {
+    const empty = emptyLayer();
+    const none = editLayer(empty, entryKey('c', 'maths'), null, 'd', edge);
+    expect(none.ok && none.layer).toBe(empty);
+    const set = edit(empty, entryKey('c', 'maths'), { c: 'subject-2' }, 'd');
+    const reset = edit(set, entryKey('c', 'maths'), null, 'd');
+    expect(valueOf(reset, entryKey('c', 'maths'))).toEqual({ c: 'auto' });
+    const again = editLayer(reset, entryKey('c', 'maths'), null, 'd', edge);
+    expect(again.ok && again.layer).toBe(reset);
+  });
+
+  it('the read window and the age-out edge are one definition', () => {
+    expect(pastEdgeOf(now)).toBe(edge);
+  });
+});
+
+describe('a moved lesson keeps its entry anchored to it', () => {
+  it('follows a session the school moved by more than a day, and ignores a small shift', () => {
+    const id = sessionIdOf('l1', 'u1', 't1')!;
+    let layer = edit(
+      emptyLayer(),
+      entryKey('n', id),
+      { at: '2026-11-09T08:00:00.000Z', t: 'x' },
+      'd'
+    );
+    const ev = (start: string) =>
+      ({ uid: 'u1', occ: 't1', start }) as unknown as LinkRead['events'][number];
+    const read = (start: string): LinkRead[] => [
+      {
+        linkId: 'l1',
+        status: 'ok',
+        truncated: false,
+        skipped: 0,
+        unsupported: 0,
+        events: [ev(start)],
+      },
+    ];
+    expect(movedAnchors(layer, read('2026-11-09T09:00:00.000Z'))).toEqual([]);
+    const moved = movedAnchors(layer, read('2026-12-15T08:00:00.000Z'));
+    expect(moved).toHaveLength(1);
+    expect(moved[0].value.at).toBe('2026-12-15T08:00:00.000Z');
+    expect(
+      movedAnchors(layer, [{ ...read('2026-12-15T08:00:00.000Z')[0], truncated: true }])
+    ).toEqual([]);
   });
 });
