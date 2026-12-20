@@ -10,7 +10,7 @@
    * the fresh one lands.
    */
   import { onMount, untrack } from 'svelte';
-  import { ChevronLeft, ChevronRight, Settings } from '@lucide/svelte';
+  import { ChevronLeft, ChevronRight, Plus, Settings } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import Button from '$lib/components/ui/Button.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
@@ -23,6 +23,9 @@
   import TimetableEventSheet from '$lib/components/timetable/TimetableEventSheet.svelte';
   import TimetableHoverCard from '$lib/components/timetable/TimetableHoverCard.svelte';
   import TimetableLinksMenu from '$lib/components/timetable/TimetableLinksMenu.svelte';
+  import TimetableSlotForm from '$lib/components/timetable/TimetableSlotForm.svelte';
+  import { applyLayer } from '$lib/timetable/personalLayer';
+  import { personalLayer } from '$lib/timetable/personalLayerStore.svelte';
   import { linkStatusText } from '$lib/timetable/api';
   import {
     activateTimetable,
@@ -81,7 +84,15 @@
   const account = $derived(timetableAccount());
   const read = $derived(timetableRead());
   const status = $derived(timetableStatus());
-  const events = $derived(account && read ? toCalEvents(read.links, account.links) : []);
+  const schoolEvents = $derived(account && read ? toCalEvents(read.links, account.links) : []);
+  /**
+   * THE PERSONAL LAYER OVER THE LESSONS (`applyLayer`): a hidden session leaves every view, the member's
+   * own slots join them. Every view below draws from this one list.
+   */
+  const events = $derived(
+    applyLayer(schoolEvents, personalLayer(), 'var(--color-accent)').shown.map((a) => a.event)
+  );
+  let addingSlot = $state(false);
   const problems = $derived(
     read && account
       ? read.links
@@ -227,6 +238,13 @@
   $effect(() => {
     if (desktop) selected = null;
   });
+  // A lesson the member just hid (or an own slot just deleted) leaves its sheet with it.
+  $effect(() => {
+    const shown = events;
+    untrack(() => {
+      if (selected && !shown.some((e) => e.key === selected!.key)) selected = null;
+    });
+  });
   // A pinned lesson that left the grid (its link hidden in "Mes liens", a fresh read without it) has
   // no lesson to sit beside any more.
   $effect(() => {
@@ -263,6 +281,17 @@
     {#snippet actions()}
       {#if account?.enabled && account.links.length > 0}
         <TimetableLinksMenu links={account.links} asSheet={!desktop} onToggle={toggleLink} />
+      {/if}
+      {#if account?.enabled}
+        <Button
+          variant="ghost"
+          icon
+          aria-label={m.timetable_add_slot()}
+          onclick={() => (addingSlot = true)}
+          data-timetable-add-slot
+        >
+          <Plus size={18} />
+        </Button>
       {/if}
       <Button
         variant="ghost"
@@ -383,3 +412,4 @@
   {/if}
 {/if}
 <TimetableEventSheet event={selected} onClose={() => (selected = null)} />
+<TimetableSlotForm open={addingSlot} day={anchor} onClose={() => (addingSlot = false)} />

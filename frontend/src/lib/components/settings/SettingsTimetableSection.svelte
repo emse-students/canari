@@ -12,6 +12,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
+  import SettingsTimetablePersonal from './SettingsTimetablePersonal.svelte';
   import {
     linkStatusText,
     testTimetableLink,
@@ -270,6 +271,10 @@
       </p>
     {/if}
   </form>
+
+  {#if account?.enabled}
+    <SettingsTimetablePersonal />
+  {/if}
 
   <div class="border-cn-border bg-cn-surface space-y-2 rounded-2xl border p-3" data-timetable-help>
     <h3 class="text-text-main text-base font-bold">{m.timetable_help_heading()}</h3>

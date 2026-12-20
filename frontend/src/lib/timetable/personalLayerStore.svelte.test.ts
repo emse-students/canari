@@ -22,6 +22,11 @@ import { resetPersonalLayerSyncForTests, setPersonalCarrier } from './personalLa
 import {
   addOwnSlot,
   attachPersonalLayer,
+  colourOverrides,
+  hiddenSessions,
+  isAnnotatable,
+  noteOfEvent,
+  ownSlotIdOf,
   hideSession,
   isHidden,
   noteOf,
@@ -117,10 +122,41 @@ describe('the gestures', () => {
     expect(ownSlots()).toHaveLength(1);
     await removeOwnSlot(ownSlots()[0].id);
     expect(ownSlots()).toHaveLength(0);
-    await setSubjectColour('maths', 'subject-4');
+    await setSubjectColour('maths', 4);
     expect(subjectColourOf('maths')).toBe('subject-4');
+    expect(colourOverrides()).toEqual({ maths: 4 });
     await setSubjectColour('maths', null);
     expect(subjectColourOf('maths')).toBeNull();
+  });
+
+  it('lists the hidden sessions with the title they carried, newest first, and not the ones shown again', async () => {
+    await hideSession(lesson('t1'));
+    await hideSession({ ...lesson('t2'), start: new Date('2026-12-28T08:00:00.000Z') });
+    const list = hiddenSessions();
+    expect(list.map((h) => h.id)).toEqual([
+      sessionIdOf('l1', 'u1', 't2')!,
+      sessionIdOf('l1', 'u1', 't1')!,
+    ]);
+    expect(list[0].title).toBe('Maths');
+    await showSession(list[0].id);
+    expect(hiddenSessions()).toHaveLength(1);
+  });
+
+  it('reads a note and an identity from a lesson, and an own slot id from its event', async () => {
+    await setNote(lesson('t1'), 'salle 12');
+    expect(noteOfEvent(lesson('t1'))).toBe('salle 12');
+    expect(noteOfEvent(lesson('t2'))).toBeNull();
+    expect(isAnnotatable(lesson('t1'))).toBe(true);
+    expect(isAnnotatable({ ...lesson('t1'), occ: null })).toBe(false);
+    expect(ownSlotIdOf({ ...lesson('t1'), linkId: 'own', key: 'own:abc' })).toBe('abc');
+    expect(ownSlotIdOf(lesson('t1'))).toBeNull();
+  });
+
+  it('keeps an unknown colour token out of the overrides, so the automatic colour applies', async () => {
+    await setSubjectColour('maths', 3);
+    const { editPersonalLayer } = await import('./personalLayerSync');
+    await editPersonalLayer(entryKey('c', 'physique'), { c: 'subject-99' });
+    expect(colourOverrides()).toEqual({ maths: 3 });
   });
 
   it('tells the other devices after each gesture', async () => {

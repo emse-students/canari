@@ -9,6 +9,7 @@
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { Log } from '$lib/utils/Log';
 import type { TimetableRead } from './api';
+import { SUBJECT_PALETTE_SIZE } from './subjectColor';
 import {
   MAX_NOTE,
   emptyLayer,
@@ -17,6 +18,7 @@ import {
   sessionIdOf,
   valueOf,
   type ColourValue,
+  type HideValue,
   type Layer,
   type SlotValue,
 } from './personalLayer';
@@ -81,6 +83,55 @@ export function subjectColourOf(subjectKey: string): string | null {
   return valueOf<ColourValue>(personalLayer(), entryKey('c', subjectKey))?.c ?? null;
 }
 
+/** The palette token of a slot (`subject-3` for 3): what the layer stores. */
+export const slotToken = (slot: number): string => `subject-${slot}`;
+
+/**
+ * The member's colour choices as `subjectColor`'s `overrides` (subject key -> palette slot). A token this
+ * build does not know (a newer palette) is left out: the automatic colour applies, never a guess.
+ */
+export function colourOverrides(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const { id, value } of liveOf<ColourValue>(personalLayer(), 'c')) {
+    const m = /^subject-(\d{1,2})$/.exec(value.c);
+    const slot = m ? Number(m[1]) : 0;
+    if (slot >= 1 && slot <= SUBJECT_PALETTE_SIZE) out[id] = slot;
+  }
+  return out;
+}
+
+/** The note on a lesson, or `null` (also for a lesson with no stable identity). */
+export function noteOfEvent(event: CalEvent): string | null {
+  const id = sessionIdOf(event.linkId, event.uid, event.occ);
+  return id === null ? null : noteOf(id);
+}
+
+/** Whether the layer can carry a change on this lesson (a school lesson with a stable identity). */
+export function isAnnotatable(event: CalEvent): boolean {
+  return event.linkId !== 'own' && sessionIdOf(event.linkId, event.uid, event.occ) !== null;
+}
+
+/** The id of an own slot's event, or `null` for a school lesson. */
+export function ownSlotIdOf(event: CalEvent): string | null {
+  return event.linkId === 'own' && event.key.startsWith('own:') ? event.key.slice(4) : null;
+}
+
+/** A hidden session as the "Cours masques" list draws it: newest first. */
+export interface HiddenSession {
+  id: string;
+  /** The session's start. */
+  at: string;
+  /** Its title, or `null` when the hide came from a build that did not keep it. */
+  title: string | null;
+}
+
+/** Every hidden session, whether or not the loaded period contains it. */
+export function hiddenSessions(): HiddenSession[] {
+  return liveOf<HideValue>(personalLayer(), 'h')
+    .map(({ id, value }) => ({ id, at: value.at, title: value.t ?? null }))
+    .sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : 1));
+}
+
 function sessionOf(event: CalEvent): { id: string; at: string } | null {
   const id = sessionIdOf(event.linkId, event.uid, event.occ);
   if (id === null) {
@@ -108,7 +159,7 @@ const NOT_KEPT: LocalEdit = { ok: false, reason: 'invalid' };
 /** Hides ONE session (not its subject). */
 export async function hideSession(event: CalEvent): Promise<LocalEdit> {
   const s = sessionOf(event);
-  return s ? edit(entryKey('h', s.id), { at: s.at }) : NOT_KEPT;
+  return s ? edit(entryKey('h', s.id), { at: s.at, t: event.title }) : NOT_KEPT;
 }
 
 /** Shows a hidden session again, from the "Cours masques" list. */
@@ -135,8 +186,8 @@ export function removeOwnSlot(id: string): Promise<LocalEdit> {
 }
 
 /** Changes a subject's colour, or with `null` goes back to the automatic one. */
-export function setSubjectColour(subjectKey: string, token: string | null): Promise<LocalEdit> {
-  return edit(entryKey('c', subjectKey), token === null ? null : { c: token });
+export function setSubjectColour(subjectKey: string, slot: number | null): Promise<LocalEdit> {
+  return edit(entryKey('c', subjectKey), slot === null ? null : { c: slotToken(slot) });
 }
 
 /** The own slots, for the list that removes them. */

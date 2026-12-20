@@ -51,6 +51,8 @@ export type EntryKind = 'h' | 'n' | 's' | 'c';
 /** A hidden session. `at` is the session's start when it was hidden: it anchors the orphan purge. */
 export interface HideValue {
   at: string;
+  /** The session's title when it was hidden, so "Cours masques" can name it. Optional: an older build drops it. */
+  t?: string;
 }
 /** A note on a session. */
 export interface NoteValue {
@@ -130,7 +132,10 @@ export function parseValue(kind: EntryKind, raw: unknown): EntryValue | null {
   const v = raw as Record<string, unknown>;
   switch (kind) {
     case 'h':
-      return isIso(v.at) ? { at: v.at } : null;
+      if (!isIso(v.at)) return null;
+      return typeof v.t === 'string' && v.t.trim() !== ''
+        ? { at: v.at, t: clip(v.t.trim(), MAX_SLOT_TITLE) }
+        : { at: v.at };
     case 'n':
       return isIso(v.at) && typeof v.t === 'string' && v.t.trim() !== ''
         ? { at: v.at, t: clip(v.t, MAX_NOTE) }
