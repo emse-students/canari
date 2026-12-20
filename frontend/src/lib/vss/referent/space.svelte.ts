@@ -46,11 +46,13 @@ import {
   restoreNoteEntries,
   restoreTeamEntries,
   type DossierRow,
+  type Forgotten,
 } from './api';
 import {
   cardOf,
   dropDossiers,
   forget,
+  forgetLedger,
   lock,
   syncDossier,
   syncNotes,
@@ -460,7 +462,7 @@ export class OpenDossier {
       // server loses rows too), a transport failure or a 5xx say nothing, and nothing is deleted.
       if (e instanceof ApiRefusalError && e.status === 410 && e.code === 'destroyed') {
         Log.d('VSS', 'a dossier was destroyed on the server');
-        await forgetDestroyed(this.team, [this.id]);
+        await forgetNamedDestroyed(this.team);
       }
       throw e;
     });
@@ -744,41 +746,86 @@ function mayForget(team: Team): boolean {
 }
 
 /**
- * Forgets `ids` the server named, then confirms them so it can drop what it kept for this device. A
- * failure (a locked phone, the disk, the network) is logged and goes no further: it must never abort the
- * walk or the handover, and the next read finds the same ids pending. Says whether it all went through.
+ * Forgets one page the server listed, BOUND to what it settles: the ids go into the phone's durable ledger
+ * first, then the confirmation (naming each generation) is sent, then EXACTLY the ids the server answers
+ * it settled are dropped; the others (a notice written since: the device was re-added) are kept. A failure
+ * (a locked phone, the disk, the network) is logged and goes no further: the ledger still holds the ids,
+ * and the next walk settles them first ({@link settleLedger}). Says whether it all went through.
  */
-async function forgetDestroyed(team: Team, ids: string[]): Promise<boolean> {
-  if (ids.length === 0) return true;
+async function forgetPage(team: Team, listed: Forgotten[]): Promise<boolean> {
+  if (listed.length === 0) return true;
   if (!mayForget(team)) return false;
+  const ids = listed.map((f) => f.id);
   try {
-    await dropDossiers(ids);
+    await forgetLedger(team.hex, ids);
   } catch (e) {
-    Log.w('VSS', `could not forget ${ids.length} named dossiers: ${String(e)}`);
+    Log.w('VSS', `could not note ${ids.length} dossiers to forget: ${String(e)}`);
     return false;
   }
+  let confirmed: string[];
   try {
-    await ackDestroyed(team.id, referentSession.device!, ids);
+    confirmed = await ackDestroyed(team.id, referentSession.device!, listed);
   } catch (e) {
     Log.w('VSS', `could not confirm ${ids.length} forgotten dossiers: ${String(e)}`);
     return false;
   }
+  const settled = new Set(confirmed);
+  try {
+    await dropDossiers(
+      team.hex,
+      ids.filter((id) => settled.has(id)),
+      ids.filter((id) => !settled.has(id))
+    );
+  } catch (e) {
+    Log.w('VSS', `could not forget ${settled.size} confirmed dossiers: ${String(e)}`);
+    return false;
+  }
+  Log.d('VSS', `forgot ${settled.size} dossiers, kept ${ids.length - settled.size}`);
   return true;
 }
 
 /**
+ * Settles what an earlier walk left in the ledger (a confirmation whose answer was lost, a drop that
+ * failed): each id was once named by the server, so it is dropped unless the server still lets this
+ * device read it (re-added since: kept, and taken off the ledger). An answer that says nothing (a
+ * transport failure, a 5xx) leaves it for the next walk.
+ */
+async function settleLedger(team: Team): Promise<void> {
+  const left = await forgetLedger(team.hex, []);
+  if (left.length === 0) return;
+  Log.d('VSS', `settling ${left.length} dossiers left in the forget ledger`);
+  const dropping: string[] = [];
+  const releasing: string[] = [];
+  for (const id of left) {
+    try {
+      await readDossier(id);
+      releasing.push(id);
+    } catch (e) {
+      if (e instanceof ApiRefusalError && (e.status === 404 || e.status === 410)) dropping.push(id);
+      else Log.w('VSS', `could not settle a dossier of the forget ledger: ${String(e)}`);
+    }
+  }
+  if (dropping.length + releasing.length > 0) await dropDossiers(team.hex, dropping, releasing);
+}
+
+/**
  * Asks the server which dossiers this device must forget (destroyed, or removed from its readers) and
- * forgets them, a page at a time: each page is dropped and confirmed before the next is asked for, and
- * the cursor only moves forward, so the loop ends even when a confirmation fails.
+ * forgets them, a page at a time: each page is settled before the next is asked for, and the cursor only
+ * moves forward, so the loop ends even when a confirmation fails.
  */
 async function forgetNamedDestroyed(team: Team): Promise<void> {
   if (!mayForget(team)) return;
   try {
+    await settleLedger(team);
+  } catch (e) {
+    Log.w('VSS', `could not settle the forget ledger: ${String(e)}`);
+  }
+  try {
     let after = '';
     for (;;) {
-      const ids = await listDestroyed(team.id, referentSession.device!, after);
-      if (!(await forgetDestroyed(team, ids)) || ids.length < DESTROYED_PAGE) return;
-      after = ids[ids.length - 1];
+      const listed = await listDestroyed(team.id, referentSession.device!, after);
+      if (!(await forgetPage(team, listed)) || listed.length < DESTROYED_PAGE) return;
+      after = listed[listed.length - 1].id;
     }
   } catch (e) {
     Log.w('VSS', `could not list the dossiers to forget: ${String(e)}`);

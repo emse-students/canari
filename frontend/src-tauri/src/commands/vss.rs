@@ -23,6 +23,7 @@
 //! **EVERY COMMAND BUT `lock` RUNS OFF THE MAIN THREAD** ([`blocking`]): replaying and opening a long
 //! dossier on a slow phone must never freeze the interface.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -193,6 +194,46 @@ impl Memory {
     fn notes(&self, id: &Bytes32) -> PathBuf {
         self.dir.join(format!("notes-{}.bin", hex(id)))
     }
+    /// The ids of a scheme this phone has asked the server to let it forget and not yet dropped.
+    fn forgetting(&self, dispositif: &DispositifId) -> PathBuf {
+        self.dir.join(format!("forgetting-{}.txt", hex(dispositif)))
+    }
+}
+
+/// The forget ledger of a scheme: one hex id per line. A line that is no id is ignored (logged), never
+/// a reason to refuse the whole ledger: it only ever names files to look at.
+fn read_ledger(memory: &Memory, dispositif: &DispositifId) -> Result<BTreeSet<Bytes32>, String> {
+    let text = read_file(&memory.forgetting(dispositif))?
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    let mut ids = BTreeSet::new();
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        match referent::unhex::<32>(line) {
+            Ok(id) => {
+                ids.insert(id);
+            }
+            Err(_) => log::warn!("[VSS] a forget ledger line is no dossier id and was ignored"),
+        }
+    }
+    Ok(ids)
+}
+
+/// Writes the ledger durably, or removes its file when it is empty.
+fn write_ledger(
+    memory: &Memory,
+    dispositif: &DispositifId,
+    ids: &BTreeSet<Bytes32>,
+) -> Result<(), String> {
+    let path = memory.forgetting(dispositif);
+    if ids.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("vss ledger: {e}")),
+        };
+    }
+    let text: String = ids.iter().map(|id| format!("{}\n", hex(id))).collect();
+    write_file(&path, text.as_bytes())
 }
 
 /// The chain held for `dispositif`, replayed.
@@ -735,30 +776,82 @@ fn drop_files(memory: &Memory, id: &Bytes32) -> Result<(), String> {
     Ok(())
 }
 
-/// Forgets the dossiers the server NAMED as destroyed (410, or the list of destroyed ids): each id's log
-/// and notes, by id and nothing else - never a scan, never an absence. The ids are the server's word, and
-/// the only thing it can make a phone delete is a file of its own name. Returns how many were named.
+/// Writes `note` into the scheme's forget ledger (durably) and answers the whole ledger. The phone notes
+/// the ids it is about to confirm BEFORE confirming them: whatever happens after (a lost answer, a crash),
+/// the ledger says which dossiers a confirmation may have settled, so none is left kept for good.
 #[tauri::command]
-pub(crate) async fn vss_referent_drop_dossiers(
+pub(crate) async fn vss_referent_forget_ledger(
     app: tauri::AppHandle,
-    dossiers: Vec<String>,
-) -> Result<usize, String> {
+    dispositif: String,
+    note: Vec<String>,
+) -> Result<Vec<String>, String> {
     blocking(move || {
-        log::debug!("[VSS] vss_referent_drop_dossiers");
-        let ids: Vec<Bytes32> = dossiers
+        log::debug!("[VSS] vss_referent_forget_ledger");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let noted: Vec<Bytes32> = note
             .iter()
             .map(|d| referent::unhex::<32>(d).map_err(code))
             .collect::<Result<_, _>>()?;
         with_session(|s| {
             let memory = memory_of(&app, &s.account)?;
-            for id in &ids {
-                drop_files(&memory, id)?;
+            let mut ledger = read_ledger(&memory, &dispositif)?;
+            if !noted.is_empty() {
+                ledger.extend(noted);
+                write_ledger(&memory, &dispositif, &ledger)?;
             }
-            log::debug!("[VSS] forgot {} destroyed dossiers", ids.len());
-            Ok(ids.len())
+            log::debug!("[VSS] the forget ledger holds {} dossiers", ledger.len());
+            Ok(ledger.iter().map(|id| hex(id)).collect())
         })
     })
     .await
+}
+
+/// Forgets the dossiers the server CONFIRMED it let go of: each id's log and notes, by id and nothing
+/// else - never a scan, never an absence. `dropping` are deleted; `releasing` are only taken off the
+/// ledger (kept: the server did not settle them, so the phone still reads them). Both leave the ledger,
+/// and only after the files are gone: a failed drop leaves the ledger as it was, to be retried first.
+/// Returns how many were dropped.
+#[tauri::command]
+pub(crate) async fn vss_referent_drop_dossiers(
+    app: tauri::AppHandle,
+    dispositif: String,
+    dropping: Vec<String>,
+    releasing: Vec<String>,
+) -> Result<usize, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_drop_dossiers");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let unhex = |list: &[String]| -> Result<Vec<Bytes32>, String> {
+            list.iter()
+                .map(|d| referent::unhex::<32>(d).map_err(code))
+                .collect()
+        };
+        let (dropping, releasing) = (unhex(&dropping)?, unhex(&releasing)?);
+        with_session(|s| {
+            let memory = memory_of(&app, &s.account)?;
+            settle_ledger(&memory, &dispositif, &dropping, &releasing)?;
+            log::debug!("[VSS] forgot {} dossiers", dropping.len());
+            Ok(dropping.len())
+        })
+    })
+    .await
+}
+
+/// Drops the files of `dropping`, then takes both lists off the scheme's ledger.
+fn settle_ledger(
+    memory: &Memory,
+    dispositif: &DispositifId,
+    dropping: &[Bytes32],
+    releasing: &[Bytes32],
+) -> Result<(), String> {
+    for id in dropping {
+        drop_files(memory, id)?;
+    }
+    let mut ledger = read_ledger(memory, dispositif)?;
+    for id in dropping.iter().chain(releasing) {
+        ledger.remove(id);
+    }
+    write_ledger(memory, dispositif, &ledger)
 }
 
 /// Wipes this phone's VSS data for `account`: the key, then the memory. Run when the role ends, and
@@ -845,6 +938,27 @@ mod tests {
         assert!(memory.dir.join("chain-x.bin").exists());
         // Dropping what is already gone is no error.
         drop_files(&memory, &gone).unwrap();
+        std::fs::remove_dir_all(&memory.dir).unwrap();
+    }
+
+    #[test]
+    fn the_ledger_outlives_a_failed_drop_and_lets_go_of_a_kept_dossier() {
+        let memory = Memory { dir: temp() };
+        let scheme = [3u8; 16];
+        let (a, b) = (held_dossier(&memory, 1), held_dossier(&memory, 2));
+        write_ledger(&memory, &scheme, &BTreeSet::from([a, b])).unwrap();
+        // A drop that fails (a directory where a file belongs) leaves the ledger as it was.
+        std::fs::remove_file(memory.dossier(&a)).unwrap();
+        std::fs::create_dir(memory.dossier(&a)).unwrap();
+        assert!(settle_ledger(&memory, &scheme, &[a], &[b]).is_err());
+        assert_eq!(read_ledger(&memory, &scheme).unwrap().len(), 2);
+        std::fs::remove_dir(memory.dossier(&a)).unwrap();
+        // Retried: a is dropped; b (released, not confirmed) keeps its files and leaves the ledger.
+        settle_ledger(&memory, &scheme, &[a], &[b]).unwrap();
+        assert!(!memory.notes(&a).exists());
+        assert!(memory.dossier(&b).exists());
+        assert!(read_ledger(&memory, &scheme).unwrap().is_empty());
+        assert!(!memory.forgetting(&scheme).exists());
         std::fs::remove_dir_all(&memory.dir).unwrap();
     }
 

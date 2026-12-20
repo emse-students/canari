@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS vss_dossier_tombstones (
 CREATE TABLE IF NOT EXISTS vss_dossier_tombstone_devices (
   "dossierId" bytea NOT NULL REFERENCES vss_dossier_tombstones ("dossierId") ON DELETE CASCADE,
   "device" bytea NOT NULL,
+  "generation" bigint NOT NULL,
   PRIMARY KEY ("dossierId", "device")
 );
 CREATE INDEX IF NOT EXISTS vss_dossier_tombstone_devices_device
@@ -74,10 +75,14 @@ CREATE INDEX IF NOT EXISTS vss_dossier_tombstone_devices_device
 -- written in the transaction that shrank the readers, and deleted when the device confirms, or is
 -- re-added as a reader, or leaves the scheme's chain. NO foreign key to vss_dossiers: the notice must
 -- survive a later destruction of the dossier. An opaque id and a device, no content.
+-- "generation" (here and on the pending rows above) is the id of the transaction that wrote the row, a
+-- logical counter and never a clock: a row written after another was deleted carries a larger one, so a
+-- confirmation naming the generation it was told can never delete a newer row.
 CREATE TABLE IF NOT EXISTS vss_dossier_revocations (
   "dossierId" bytea NOT NULL,
   "dispositifId" uuid NOT NULL REFERENCES vss_dispositifs ("id") ON DELETE CASCADE,
   "device" bytea NOT NULL,
+  "generation" bigint NOT NULL,
   PRIMARY KEY ("dossierId", "device")
 );
 CREATE INDEX IF NOT EXISTS vss_dossier_revocations_device ON vss_dossier_revocations ("device");

@@ -114,6 +114,22 @@ consent.
   the phone drops and confirms one page before asking for the next, so a device with any number pending
   can always confirm (the confirmation is capped at one page); the cursor only moves forward, so the
   loop ends even when a confirmation fails, and it stops at the first page that could not be forgotten.
+- **A confirmation is bound to what was listed (sixth review).** Every pending row and every notice carries a
+  `generation`: the id of the transaction that wrote it (a logical counter, never a clock; it is on both tables
+  because a tombstone's device rows are written once by the sweep, but one device can hold a pending row AND a
+  notice for the same dossier, and the list names one generation per dossier, the newest). The list returns
+  `{id, generation}`, the ack takes the same pairs and deletes only rows of that generation or older, and answers
+  WHICH ids it really deleted. So a notice written after the list (the device was re-added, then excluded again)
+  is never deleted by a stale confirmation, and the phone is told again. The phone drops EXACTLY the confirmed
+  ids: it writes the listed ids into a durable ledger (`forgetting-<scheme>.txt`, Rust side) BEFORE it
+  confirms, drops what the server confirmed, keeps what it did not (a re-added dossier it still reads), then
+  clears the ledger. A confirmation whose answer was lost, or a drop that failed, leaves the ledger: the next
+  walk settles it FIRST, dropping an id whose read now answers 404 or 410 (the server named it once and no
+  longer lets this device read it) and keeping one it still reads.
+- **One lock order for every writer of these rows.** The confirmation takes the scheme FOR SHARE first (like
+  every other writer) and checks the device under it; the confirmation and the release of a departed device
+  delete in ONE fixed order, the revocations then the tombstone devices, each by dossier id, so two
+  statements over the same device's rows can never wait on each other.
 - **Pending rows are for devices in post, ordered by a lock.** The sweep locks the scheme FOR SHARE, reads
   the chain under that lock and writes pending rows only for reader devices the chain holds in post. A
   chain write that removes a device takes the same lock FOR UPDATE and releases the rows owed by devices

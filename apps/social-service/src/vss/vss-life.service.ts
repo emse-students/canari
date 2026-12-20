@@ -133,8 +133,8 @@ export class VssLifeService {
            SELECT DISTINCT "id", "dispositifId", $6::date FROM pending
            ON CONFLICT DO NOTHING RETURNING 1),
          owed AS (
-           INSERT INTO vss_dossier_tombstone_devices ("dossierId", "device")
-           SELECT "id", "device" FROM pending ON CONFLICT DO NOTHING RETURNING 1)
+           INSERT INTO vss_dossier_tombstone_devices ("dossierId", "device", "generation")
+           SELECT "id", "device", pg_current_xact_id()::text::bigint FROM pending ON CONFLICT DO NOTHING RETURNING 1)
          SELECT count(*)::int AS n FROM gone`,
         [
           row.id,

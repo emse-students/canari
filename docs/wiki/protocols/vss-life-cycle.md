@@ -43,5 +43,7 @@ content). A read of a destroyed dossier answers 410 `destroyed` to an account wi
 phone deleted their files. The tombstone is deleted with its last pending row; a device leaving the
 chain loses its rows. A device the depositor removed from the readers gets a REVOCATION row (no
 foreign key to the dossier) and names the dossier in the same list. The list is paged (256 ids, ordered, a
-cursor `after`) and the ack takes at most one page. A phone forgets ONLY what is named this way, never an
+cursor `after`), each id with the `generation` of its row, and the ack takes at most one page of
+`{id, generation}` pairs: it deletes rows of that generation or older and answers the ids it really deleted,
+which are the only ones the phone drops (it notes the listed ids in a durable ledger first). A phone forgets ONLY what is named this way, never an
 absence or a 404.

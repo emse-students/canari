@@ -82,23 +82,40 @@ export function listDossiers(id: string): Promise<DossierRow[]> {
 /** The most ids the server lists or accepts at once: a device pages through the rest. */
 export const DESTROYED_PAGE = 256;
 
+/** A dossier to forget, with the generation of the notice it was listed under (what a confirmation names). */
+export interface Forgotten {
+  id: string;
+  generation: string;
+}
+
 /**
- * The dossiers of a scheme this device must forget (destroyed, or removed from its readers), one page: ids the server
- * NAMES, the only proof a phone takes to forget one.
+ * The dossiers of a scheme this device must forget (destroyed, or removed from its readers), one page: the
+ * ids the server NAMES, each with the generation it was listed under.
  */
-export async function listDestroyed(id: string, device: string, after = ''): Promise<string[]> {
+export async function listDestroyed(id: string, device: string, after = ''): Promise<Forgotten[]> {
   Log.d('VSS', 'listing the dossiers to forget');
   const cursor = after ? `&after=${encodeURIComponent(after)}` : '';
-  const { destroyed } = await json<{ destroyed: string[] }>(
+  const { destroyed } = await json<{ destroyed: Forgotten[] }>(
     `dispositifs/${encodeURIComponent(id)}/destroyed?device=${encodeURIComponent(device)}${cursor}`
   );
   return destroyed;
 }
 
-/** This device confirms it forgot dossiers, so the server can drop the id it kept for it. */
-export function ackDestroyed(id: string, device: string, dossiers: string[]): Promise<unknown> {
+/**
+ * This device confirms what it was listed. The server answers WHICH of them it really settled (a notice
+ * written after the list is untouched): only those may be dropped.
+ */
+export async function ackDestroyed(
+  id: string,
+  device: string,
+  dossiers: Forgotten[]
+): Promise<string[]> {
   Log.d('VSS', 'confirming forgotten dossiers');
-  return json(`dispositifs/${encodeURIComponent(id)}/destroyed/ack`, post({ device, dossiers }));
+  const { confirmed } = await json<{ confirmed: string[] }>(
+    `dispositifs/${encodeURIComponent(id)}/destroyed/ack`,
+    post({ device, dossiers })
+  );
+  return confirmed;
 }
 
 /** A whole log, page after page, and the last page's other fields. */

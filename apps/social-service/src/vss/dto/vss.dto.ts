@@ -13,7 +13,9 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { FORGET_PAGE } from '../vss-forget';
 import { BLOB_CHUNK_COUNTS, BLOB_CHUNK_STORED_BYTES } from '../vss-blobs';
 
@@ -74,15 +76,25 @@ export class RestoreEntriesDto {
   entries: string[];
 }
 
-/** A referent device confirms it forgot the dossiers the server told it were destroyed. */
+/** One dossier a device confirms it forgot, under the generation it was listed with. */
+export class ForgottenDto {
+  @Matches(HEX_32)
+  id: string;
+
+  @Matches(/^[0-9]{1,18}$/)
+  generation: string;
+}
+
+/** A referent device confirms it forgot the dossiers the server told it to forget. */
 export class AckDestroyedDto {
   @Matches(HEX_32)
   device: string;
 
   @IsArray()
   @ArrayMaxSize(FORGET_PAGE)
-  @Matches(HEX_32, { each: true })
-  dossiers: string[];
+  @ValidateNested({ each: true })
+  @Type(() => ForgottenDto)
+  dossiers: ForgottenDto[];
 }
 
 /** Asks what a deposit will cost, naming its entry by hash. */

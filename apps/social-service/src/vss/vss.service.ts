@@ -18,7 +18,7 @@ import { VssActivityService, activityRecipients } from './vss-activity';
 import { VssChain } from './vss-chain';
 import { type Hex, VssRefusal, sha256 } from './vss-codec';
 import { type DossierAction, type LifeKind, VssDossier, dossierIdOf, isLife } from './vss-dossier';
-import { FORGET_PAGE } from './vss-forget';
+import { FORGET_PAGE, type ForgottenRef } from './vss-forget';
 import { destroyWeek, eraseDueWeek, SchemeNumbersError, schemeNumbers } from './vss-life';
 import { chainTakes, dossierTakes, notesTakes, takesPhone } from './vss-room';
 import { BLOB_BYTES_CAP, BLOB_CHUNK_STORED_BYTES, chunkProblem, chunkVerdict } from './vss-blobs';
@@ -333,7 +333,7 @@ export class VssService {
               filed.eraseDelayDays,
             ]
           );
-          await this.keep(m, dossier, entry, week);
+          await this.keep(m, dossier, entry, week, chain);
           told = this.toldOf(chain, dossier, null);
         });
       } catch (e) {
@@ -498,7 +498,7 @@ export class VssService {
           const { action, room } = dossier.push(chain, entry);
           if (room.need === 'idle') throw this.refused('idle');
           if (!dossierTakes(room)) throw this.refused('full');
-          await this.keep(m, dossier, entry, week);
+          await this.keep(m, dossier, entry, week, chain);
           if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
           if (isLife(action)) await this.keepLife(m, row, action, dossier, week);
           // The depositor alone signs these two (the core rules): a referent cannot raise the hold.
@@ -743,7 +743,7 @@ export class VssService {
     if (room.need === 'idle') throw this.refused('idle');
     if (!dossierTakes(room)) throw this.refused('full');
     const week = weekOf(new Date());
-    await this.keep(m, dossier, entry, week);
+    await this.keep(m, dossier, entry, week, chain);
     if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
     if (isLife(action)) await this.keepLife(m, row, action, dossier, week);
     // The depositor writing again settles what a restore may have lost: the hold ends.
@@ -895,7 +895,13 @@ export class VssService {
     ]);
   }
 
-  private async keep(m: EntityManager, dossier: VssDossier, entry: Buffer, week: string) {
+  private async keep(
+    m: EntityManager,
+    dossier: VssDossier,
+    entry: Buffer,
+    week: string,
+    chain: VssChain
+  ) {
     const id = bytes(dossier.id);
     await m.query(
       'INSERT INTO vss_dossier_entries ("dossierId", "seq", "entry", "week") VALUES ($1, $2, $3, $4)',
@@ -903,14 +909,19 @@ export class VssService {
     );
     const readers = dossier.readers.filter((r) => r !== dossier.depositor).map(bytes);
     // A device removed from the readers is TOLD, by a notice written in this same transaction (a read of
-    // the dossier answers it a plain 404, which says nothing); one re-added loses its notice.
+    // the dossier answers it a plain 404, which says nothing); one re-added loses its notice. Only a
+    // device STILL IN POST is told: one gone from the chain will never ask, and its removal already
+    // released everything it owed. The generation is the transaction id (a logical counter, never a
+    // clock): a notice written after another was deleted always carries a larger one, which is what
+    // binds a confirmation to the notice the device was actually told.
     await m.query(
       `WITH gone AS (
          DELETE FROM vss_dossier_readers WHERE "dossierId" = $1 AND NOT ("device" = ANY($2)) RETURNING "device")
-       INSERT INTO vss_dossier_revocations ("dossierId", "dispositifId", "device")
-       SELECT $1, (SELECT "dispositifId" FROM vss_dossiers WHERE "id" = $1), "device" FROM gone
+       INSERT INTO vss_dossier_revocations ("dossierId", "dispositifId", "device", "generation")
+       SELECT $1, (SELECT "dispositifId" FROM vss_dossiers WHERE "id" = $1), "device", pg_current_xact_id()::text::bigint
+         FROM gone WHERE "device" = ANY($3)
        ON CONFLICT DO NOTHING`,
-      [id, readers]
+      [id, readers, chain.inPost().map(bytes)]
     );
     await m.query(
       `INSERT INTO vss_dossier_readers ("dossierId", "device") SELECT $1, unnest($2::bytea[])
@@ -1050,9 +1061,10 @@ export class VssService {
     m: EntityManager,
     account: string,
     id: string,
-    device: Hex
+    device: Hex,
+    lock: '' | 'FOR SHARE' = ''
   ): Promise<Buffer> {
-    await this.dispositif(m, id);
+    await this.dispositif(m, id, lock);
     const chain = VssChain.stored(hexOf(id), await this.chainEntries(m, id));
     if (!chain.devicesOf(account).includes(device)) throw this.refused('not-your-device');
     return bytes(device);
@@ -1067,47 +1079,71 @@ export class VssService {
     return this.guarded('listDestroyed', async () => {
       const m = this.db.manager;
       const mine = await this.ownDevice(m, account, id, device);
-      const rows: { dossierId: Buffer }[] = await m.query(
-        `SELECT "dossierId" FROM (
-           SELECT d."dossierId" FROM vss_dossier_tombstone_devices d
+      // One entry per dossier, with the newest generation among the device's rows for it (a dossier can
+      // be both destroyed and revoked): the confirmation names it and deletes nothing newer.
+      const rows: { dossierId: Buffer; generation: string }[] = await m.query(
+        `SELECT "dossierId", max("generation")::text AS "generation" FROM (
+           SELECT d."dossierId", d."generation" FROM vss_dossier_tombstone_devices d
              JOIN vss_dossier_tombstones t ON t."dossierId" = d."dossierId"
             WHERE t."dispositifId" = $1 AND d."device" = $2
-           UNION
-           SELECT "dossierId" FROM vss_dossier_revocations WHERE "dispositifId" = $1 AND "device" = $2
-         ) forgotten WHERE "dossierId" > $3 ORDER BY "dossierId" LIMIT $4`,
+           UNION ALL
+           SELECT "dossierId", "generation" FROM vss_dossier_revocations
+            WHERE "dispositifId" = $1 AND "device" = $2
+         ) forgotten WHERE "dossierId" > $3
+         GROUP BY "dossierId" ORDER BY "dossierId" LIMIT $4`,
         [id, mine, bytes(after), FORGET_PAGE]
       );
-      return { destroyed: rows.map((r) => r.dossierId.toString('hex')) };
+      return {
+        destroyed: rows.map((r) => ({ id: r.dossierId.toString('hex'), generation: r.generation })),
+      };
     });
   }
 
   /**
-   * A device confirms it forgot dossiers: its own pending rows go, and a tombstone with none left goes
-   * with them, so the opaque id lives only until every referent device has confirmed. Idempotent: a
-   * confirmation after the tombstone is gone answers the same.
+   * (A CTE for each delete: TypeORM answers a bare DELETE with a pair, not the rows.)
+   * A device confirms it forgot dossiers, each BOUND to the generation it was listed under: only rows of
+   * that generation or older go, so a notice written after the list (the device was re-added, then
+   * excluded again) is never deleted by a stale confirmation. The answer names the dossiers a row was
+   * really deleted for: only those may the phone drop. A tombstone with no device left goes with them, so
+   * the opaque id lives only until every referent device has confirmed. Idempotent.
+   *
+   * Same locks and same order as every writer of these rows: the scheme FOR SHARE first (a chain write
+   * that releases rows takes it FOR UPDATE, so the two never interleave), then the revocations, then the
+   * tombstone devices, each by dossier id (the order a deadlock needs to be impossible).
    */
-  async ackDestroyed(account: string, id: string, device: Hex, dossiers: Hex[]) {
+  async ackDestroyed(account: string, id: string, device: Hex, forgotten: ForgottenRef[]) {
     return this.guarded('ackDestroyed', () =>
       this.db.transaction(async (m) => {
-        const mine = await this.ownDevice(m, account, id, device);
-        const ids = dossiers.map(bytes);
-        const [done]: { pending: number; revoked: number }[] = await m.query(
-          `WITH p AS (
-             DELETE FROM vss_dossier_tombstone_devices
-              WHERE "device" = $2 AND "dossierId" = ANY($1)
-                AND "dossierId" IN (SELECT "dossierId" FROM vss_dossier_tombstones WHERE "dispositifId" = $3)
-              RETURNING 1),
-           r AS (
-             DELETE FROM vss_dossier_revocations
-              WHERE "device" = $2 AND "dossierId" = ANY($1) AND "dispositifId" = $3 RETURNING 1)
-           SELECT (SELECT count(*) FROM p)::int AS pending, (SELECT count(*) FROM r)::int AS revoked`,
-          [ids, mine, id]
+        const mine = await this.ownDevice(m, account, id, device, 'FOR SHARE');
+        const ids = forgotten.map((f) => bytes(f.id as Hex));
+        const generations = forgotten.map((f) => f.generation);
+        const revoked: { dossierId: Buffer }[] = await m.query(
+          `WITH d AS (DELETE FROM vss_dossier_revocations WHERE ctid = ANY(ARRAY(
+             SELECT r.ctid FROM vss_dossier_revocations r
+               JOIN unnest($1::bytea[], $2::bigint[]) a("id", "generation")
+                 ON a."id" = r."dossierId" AND r."generation" <= a."generation"
+              WHERE r."device" = $3 AND r."dispositifId" = $4
+              ORDER BY r."dossierId" FOR UPDATE OF r))
+            RETURNING "dossierId") SELECT "dossierId" FROM d`,
+          [ids, generations, mine, id]
+        );
+        const pending: { dossierId: Buffer }[] = await m.query(
+          `WITH d AS (DELETE FROM vss_dossier_tombstone_devices WHERE ctid = ANY(ARRAY(
+             SELECT d.ctid FROM vss_dossier_tombstone_devices d
+               JOIN vss_dossier_tombstones t ON t."dossierId" = d."dossierId"
+               JOIN unnest($1::bytea[], $2::bigint[]) a("id", "generation")
+                 ON a."id" = d."dossierId" AND d."generation" <= a."generation"
+              WHERE d."device" = $3 AND t."dispositifId" = $4
+              ORDER BY d."dossierId" FOR UPDATE OF d))
+            RETURNING "dossierId") SELECT "dossierId" FROM d`,
+          [ids, generations, mine, id]
         );
         await this.dropSettled(m, ids);
+        const confirmed = new Set([...revoked, ...pending].map((r) => r.dossierId.toString('hex')));
         this.logger.debug(
-          `[VSS] a device confirmed ${done.pending} destroyed and ${done.revoked} revoked dossiers`
+          `[VSS] a device confirmed ${pending.length} destroyed and ${revoked.length} revoked dossiers`
         );
-        return {};
+        return { confirmed: [...confirmed].sort() };
       })
     );
   }
@@ -1126,18 +1162,24 @@ export class VssService {
    * (and the tombstones it alone held). Run after every chain write, so the chain as kept decides.
    */
   private async releaseDeparted(m: EntityManager, id: string, chain: VssChain): Promise<void> {
-    const [done]: { pending: number; revoked: number; settled: number }[] = await m.query(
-      `WITH p AS (
-         DELETE FROM vss_dossier_tombstone_devices d USING vss_dossier_tombstones t
-          WHERE d."dossierId" = t."dossierId" AND t."dispositifId" = $1 AND NOT (d."device" = ANY($2))
-          RETURNING 1),
-       r AS (
-         DELETE FROM vss_dossier_revocations
-          WHERE "dispositifId" = $1 AND NOT ("device" = ANY($2)) RETURNING 1)
-       SELECT (SELECT count(*) FROM p)::int AS pending, (SELECT count(*) FROM r)::int AS revoked,
-              0 AS settled`,
+    // Revocations first, then tombstone devices, each by dossier id: the order the confirmation takes too.
+    const revoked: { dossierId: Buffer }[] = await m.query(
+      `WITH d AS (DELETE FROM vss_dossier_revocations WHERE ctid = ANY(ARRAY(
+         SELECT ctid FROM vss_dossier_revocations
+          WHERE "dispositifId" = $1 AND NOT ("device" = ANY($2)) ORDER BY "dossierId" FOR UPDATE))
+        RETURNING "dossierId") SELECT "dossierId" FROM d`,
       [id, chain.inPost().map(bytes)]
     );
+    const pending: { dossierId: Buffer }[] = await m.query(
+      `WITH d AS (DELETE FROM vss_dossier_tombstone_devices WHERE ctid = ANY(ARRAY(
+         SELECT d.ctid FROM vss_dossier_tombstone_devices d
+           JOIN vss_dossier_tombstones t ON t."dossierId" = d."dossierId"
+          WHERE t."dispositifId" = $1 AND NOT (d."device" = ANY($2))
+          ORDER BY d."dossierId" FOR UPDATE OF d))
+        RETURNING "dossierId") SELECT "dossierId" FROM d`,
+      [id, chain.inPost().map(bytes)]
+    );
+    const done = { pending: pending.length, revoked: revoked.length };
     // The tombstones nobody owes a confirmation for any more (in the same transaction, so after the
     // statement above: a statement does not see its own deletions).
     const [{ settled }]: { settled: number }[] = await m.query(

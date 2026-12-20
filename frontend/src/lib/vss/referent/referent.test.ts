@@ -17,6 +17,7 @@ const native = vi.hoisted(() => ({
   cardOf: vi.fn(),
   forget: vi.fn(),
   dropDossiers: vi.fn(),
+  forgetLedger: vi.fn(),
   lock: vi.fn(),
   unlock: vi.fn(),
 }));
@@ -845,30 +846,41 @@ describe("the referents' notes", () => {
 });
 
 describe('a destroyed dossier does not stay on this phone', () => {
+  /** What the server lists: each id under a generation. */
+  const listed = (...ids: string[]) => ids.map((id) => ({ id, generation: '7' }));
+  const team = () => new Team(SCHEME);
+  const hex = () => new Team(SCHEME).hex;
+
   beforeEach(() => {
     referentSession.account = 'root';
     referentSession.device = 'dev1';
     api.listDossiers.mockResolvedValue([]);
     api.listDestroyed.mockResolvedValue([]);
+    native.forgetLedger.mockResolvedValue([]);
+    // The server settles everything it is asked to, unless a test says otherwise.
+    api.ackDestroyed.mockImplementation(async (_s: string, _d: string, refs: { id: string }[]) =>
+      refs.map((r) => r.id)
+    );
   });
 
   it('is forgotten, then confirmed, when the server answers 410 for it', async () => {
-    const open = new OpenDossier(new Team(SCHEME), 'd1');
+    const open = new OpenDossier(team(), 'd1');
     api.readDossier.mockRejectedValueOnce(new ApiRefusalError(410, 'destroyed', 'gone'));
+    api.listDestroyed.mockResolvedValueOnce(listed('d1'));
     await expect(open.sync()).rejects.toBeInstanceOf(ApiRefusalError);
-    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(['d1']);
-    expect(api.ackDestroyed).toHaveBeenCalledExactlyOnceWith(SCHEME, 'dev1', ['d1']);
+    expect(api.ackDestroyed).toHaveBeenCalledExactlyOnceWith(SCHEME, 'dev1', listed('d1'));
+    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(hex(), ['d1'], []);
   });
 
   it('is not forgotten on a 410 that does not say destroyed', async () => {
-    const open = new OpenDossier(new Team(SCHEME), 'd1');
+    const open = new OpenDossier(team(), 'd1');
     api.readDossier.mockRejectedValueOnce(new ApiRefusalError(410, 'something-else', 'gone'));
     await expect(open.sync()).rejects.toBeInstanceOf(ApiRefusalError);
     expect(native.dropDossiers).not.toHaveBeenCalled();
   });
 
-  it('is NEVER forgotten on a 404, a transport failure or a server error: only a 410 destroys', async () => {
-    const open = new OpenDossier(new Team(SCHEME), 'd1');
+  it('is NEVER forgotten on a 404, a transport failure or a server error: only the server list destroys', async () => {
+    const open = new OpenDossier(team(), 'd1');
     for (const failure of [
       new ApiRefusalError(404, null, 'gone'),
       new TypeError('Failed to fetch'),
@@ -881,69 +893,121 @@ describe('a destroyed dossier does not stay on this phone', () => {
     expect(api.ackDestroyed).not.toHaveBeenCalled();
   });
 
-  it('forgets exactly the ids the server names as destroyed, and nothing a list merely lacks', async () => {
-    const desk = new Desk(new Team(SCHEME));
+  it('forgets exactly the ids the server names, and nothing a list merely lacks', async () => {
+    const desk = new Desk(team());
     // After a restore the list may be empty: held dossiers are not named, so none is touched.
     await desk.list();
     expect(native.dropDossiers).not.toHaveBeenCalled();
     api.listDossiers.mockResolvedValueOnce([{ id: 'kept' }]);
-    api.listDestroyed.mockResolvedValueOnce(['x', 'y']);
+    api.listDestroyed.mockResolvedValueOnce(listed('x', 'y'));
     await desk.list();
     expect(api.listDestroyed).toHaveBeenLastCalledWith(SCHEME, 'dev1', '');
-    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(['x', 'y']);
-    expect(api.ackDestroyed).toHaveBeenCalledExactlyOnceWith(SCHEME, 'dev1', ['x', 'y']);
+    expect(api.ackDestroyed).toHaveBeenCalledExactlyOnceWith(SCHEME, 'dev1', listed('x', 'y'));
+    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(hex(), ['x', 'y'], []);
   });
 
-  it('forgets 300 named dossiers a page at a time: each page dropped and confirmed, the cursor moving on', async () => {
+  it('notes the ids in the ledger BEFORE it confirms them, and drops only after', async () => {
+    const order: string[] = [];
+    native.forgetLedger.mockImplementation(async (_h: string, note: string[]) => {
+      if (note.length > 0) order.push('note');
+      return [];
+    });
+    api.ackDestroyed.mockImplementation(async (_s: string, _d: string, refs: { id: string }[]) => {
+      order.push('ack');
+      return refs.map((r) => r.id);
+    });
+    native.dropDossiers.mockImplementation(async () => order.push('drop'));
+    api.listDestroyed.mockResolvedValueOnce(listed('x'));
+    await new Desk(team()).list();
+    expect(order).toEqual(['note', 'ack', 'drop']);
+    expect(native.forgetLedger).toHaveBeenCalledWith(hex(), ['x']);
+  });
+
+  it('keeps a dossier the server did not settle (re-added since the list): only what it confirms is dropped', async () => {
+    api.listDestroyed.mockResolvedValueOnce(listed('x', 'y'));
+    api.ackDestroyed.mockResolvedValueOnce(['x']);
+    await new Desk(team()).list();
+    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(hex(), ['x'], ['y']);
+  });
+
+  it('drops nothing when the server confirms nothing', async () => {
+    api.listDestroyed.mockResolvedValueOnce(listed('x'));
+    api.ackDestroyed.mockResolvedValueOnce([]);
+    await new Desk(team()).list();
+    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(hex(), [], ['x']);
+  });
+
+  it('retries a failed drop from the ledger, first: dropped when gone, kept when it is read again', async () => {
+    // A drop failed after the confirmation: the ledger still holds both.
+    native.forgetLedger.mockResolvedValue(['gone', 'back']);
+    api.readDossier.mockImplementation(async (id: string) => {
+      if (id === 'gone') throw new ApiRefusalError(404, null, 'gone');
+      return { entries: [], length: 0 };
+    });
+    await new Desk(team()).list();
+    expect(native.dropDossiers).toHaveBeenCalledExactlyOnceWith(hex(), ['gone'], ['back']);
+    // Nothing is asked of the server's list before the ledger was settled.
+    expect(api.readDossier.mock.invocationCallOrder[0]).toBeLessThan(
+      api.listDestroyed.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('leaves the ledger alone when a read says nothing (down, offline)', async () => {
+    native.forgetLedger.mockResolvedValue(['x']);
+    api.readDossier.mockRejectedValue(new TypeError('Failed to fetch'));
+    await new Desk(team()).list();
+    expect(native.dropDossiers).not.toHaveBeenCalled();
+  });
+
+  it('forgets 300 named dossiers a page at a time: each page confirmed and dropped, the cursor moving on', async () => {
     const all = Array.from({ length: 300 }, (_, n) => String(n).padStart(64, '0'));
-    const desk = new Desk(new Team(SCHEME));
+    const desk = new Desk(team());
     api.listDestroyed.mockImplementation(async (_id: string, _device: string, after = '') =>
-      all.filter((id) => id > after).slice(0, 256)
+      listed(...all.filter((id) => id > after).slice(0, 256))
     );
     await desk.list();
-    expect(native.dropDossiers.mock.calls.map(([ids]) => ids.length)).toEqual([256, 44]);
-    expect(api.ackDestroyed.mock.calls.map(([, , ids]) => ids.length)).toEqual([256, 44]);
+    expect(native.dropDossiers.mock.calls.map(([, ids]) => ids.length)).toEqual([256, 44]);
+    expect(api.ackDestroyed.mock.calls.map(([, , refs]) => refs.length)).toEqual([256, 44]);
     expect(api.listDestroyed.mock.calls.map(([, , after]) => after)).toEqual(['', all[255]]);
   });
 
   it('stops asking for pages when one could not be forgotten, so a failing phone is not looped on', async () => {
     const all = Array.from({ length: 300 }, (_, n) => String(n).padStart(64, '0'));
-    const desk = new Desk(new Team(SCHEME));
+    const desk = new Desk(team());
     api.listDestroyed.mockImplementation(async (_id: string, _device: string, after = '') =>
-      all.filter((id) => id > after).slice(0, 256)
+      listed(...all.filter((id) => id > after).slice(0, 256))
     );
     native.dropDossiers.mockRejectedValue(new Error('locked'));
     await desk.list();
     expect(api.listDestroyed).toHaveBeenCalledTimes(1);
-    expect(api.ackDestroyed).not.toHaveBeenCalled();
   });
 
   it('forgets nothing while the chain is mid-handover, or for another account than the open space', async () => {
-    const team = new Team(SCHEME);
-    const desk = new Desk(team);
-    api.listDestroyed.mockResolvedValue(['x']);
-    team.lost = true;
+    const t = team();
+    const desk = new Desk(t);
+    api.listDestroyed.mockResolvedValue(listed('x'));
+    t.lost = true;
     await desk.list();
     referentSession.account = 'somebody-else';
-    team.lost = false;
+    t.lost = false;
     await desk.list();
     expect(native.dropDossiers).not.toHaveBeenCalled();
+    expect(native.forgetLedger).not.toHaveBeenCalled();
   });
 
   it('is no reason to stop the walk: a failure to forget is logged and the list still answers', async () => {
-    const desk = new Desk(new Team(SCHEME));
+    const desk = new Desk(team());
     api.listDossiers.mockResolvedValueOnce([{ id: 'a' }]);
-    api.listDestroyed.mockResolvedValueOnce(['x']);
+    api.listDestroyed.mockResolvedValueOnce(listed('x'));
     native.dropDossiers.mockRejectedValueOnce(new Error('locked'));
     await expect(desk.list()).resolves.toBeUndefined();
     expect(desk.rows).toEqual([{ id: 'a' }]);
-    expect(api.ackDestroyed).not.toHaveBeenCalled();
     api.listDestroyed.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await expect(desk.list()).resolves.toBeUndefined();
   });
 
   it('forgets nothing when the list could not be read', async () => {
-    const desk = new Desk(new Team(SCHEME));
+    const desk = new Desk(team());
     api.listDossiers.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await expect(desk.list()).rejects.toBeInstanceOf(TypeError);
     expect(api.listDestroyed).not.toHaveBeenCalled();

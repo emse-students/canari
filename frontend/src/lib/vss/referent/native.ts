@@ -282,8 +282,15 @@ export const writeNotesAct = (dispositif: string, dossier: string, action: Dossi
 export const forget = (account: string) => call<void>('vss_referent_forget', { account });
 
 /**
- * Forgets the dossiers the server NAMED as destroyed (a 410, or its list of destroyed ids): the log and
- * the notes of each id. Never called on an absence, a 404 or a failure.
+ * Notes `note` in the scheme's forget ledger (durably, BEFORE the confirmation that may settle them) and
+ * answers the whole ledger: the dossiers a confirmation may have settled and this phone has not yet dropped.
  */
-export const dropDossiers = (dossiers: string[]) =>
-  call<number>('vss_referent_drop_dossiers', { dossiers });
+export const forgetLedger = (dispositif: string, note: string[]) =>
+  call<string[]>('vss_referent_forget_ledger', { dispositif, note });
+
+/**
+ * Drops the log and the notes of `dropping` (the ids the server CONFIRMED it settled, or a read answered
+ * gone), and takes them and `releasing` (kept: not settled) off the ledger once the files are gone.
+ */
+export const dropDossiers = (dispositif: string, dropping: string[], releasing: string[]) =>
+  call<number>('vss_referent_drop_dossiers', { dispositif, dropping, releasing });

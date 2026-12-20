@@ -165,6 +165,10 @@ export class VssDossierTombstoneDeviceRow {
   @Index('vss_dossier_tombstone_devices_device')
   @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_tombstone_devices_pkey' })
   device: Buffer;
+
+  /** Id of the writing transaction (bigint, read back as a string): binds a confirmation to a notice. */
+  @Column({ type: 'bigint' })
+  generation: string;
 }
 
 /** A device told to forget a dossier it was removed from (migration 237); no foreign key to the dossier. */
@@ -186,6 +190,10 @@ export class VssDossierRevocationRow {
   @Index('vss_dossier_revocations_device')
   @PrimaryColumn({ type: 'bytea', primaryKeyConstraintName: 'vss_dossier_revocations_pkey' })
   device: Buffer;
+
+  /** Id of the writing transaction (bigint, read back as a string): binds a confirmation to a notice. */
+  @Column({ type: 'bigint' })
+  generation: string;
 }
 
 /** An entry of a dossier's log. */
