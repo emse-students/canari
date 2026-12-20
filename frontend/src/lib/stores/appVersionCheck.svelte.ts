@@ -478,6 +478,9 @@ export async function refreshAppVersionCheck(
   // would sit in front of the unlock for ~26 s before falling back to exactly the cached verdict
   // returned here. The verdict is unchanged - only the wait is dropped.
   if (connectivity.isOffline) {
+    // The resets above dropped this process's live modes to their defaults, so no live answer is
+    // held any more: a reader asking to reuse one must not be handed those defaults as an answer.
+    liveAnswered = false;
     const cached = buildAppVersionCheckResult(loadCachedServerInfo());
     if (!cached.upToDate || cached.belowMinVersion || cached.maintenance.enabled) {
       lastCheck = cached;

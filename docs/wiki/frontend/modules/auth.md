@@ -86,6 +86,12 @@ One production day measured ~6 reads per client (2 906 for 491). Three rules now
   the body does (no clock field in it), and a flipped maintenance switch is a new ETag and a full 200
   (`version.controller.http.spec.ts`).
 
+**Deliberate behaviour change: the unlock no longer re-asks.** The session unlock
+(`ChatBackgroundService.svelte`) used to raise a fresh read on every unlock; it now reuses the held live
+answer. Nothing it decides is weakened: a blocking verdict still refuses the prompt from the held answer,
+and a return, a reconnect or an admin change forces its own read. An offline refresh clears the held
+answer (its live modes are reset to defaults), so a reader after it asks again.
+
 Tests: `appVersionCheck.requestCount.test.ts` (a boot with four readers is one request),
 `versionReturn.test.ts` (one read per return).
 

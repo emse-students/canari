@@ -57,6 +57,23 @@ describe('refreshAppVersionCheck({ reuseAnswer })', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('an offline refresh drops the held answer: a reader is not handed the reset defaults', async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => ok());
+    vi.stubGlobal('fetch', fetchMock);
+    const mod = await import('./appVersionCheck.svelte');
+    const { connectivity } = await import('$lib/stores/connectivity.svelte');
+    await mod.refreshAppVersionCheck();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const offline = vi.spyOn(connectivity, 'isOffline', 'get').mockReturnValue(true);
+    await mod.refreshAppVersionCheck(); // forced, offline: the live modes are reset to defaults
+    offline.mockReturnValue(false);
+
+    await mod.refreshAppVersionCheck({ reuseAnswer: true });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('asks when no live answer is held: the last read failed', async () => {
     const fetchMock = vi
       .fn()

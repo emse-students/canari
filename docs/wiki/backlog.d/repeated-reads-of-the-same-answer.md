@@ -23,8 +23,12 @@ touched blind (the avatars item and `/api/version` are built, the latter in [aut
    one-time package is spent per Add). Whether a failing Add spends a package on every sweep (the row
    stays `pending` after a refused commit) needs the device's `[PENDING]` log lines of that day.
 
-**Proposed answer to item 1 (unread-counts), a design question for the owner.** One request per
-event is the floor of the batch; the cut is to make the event carry what changed. Recommended: the
-live frame that raises the event names the salon (it already knows it), the client re-reads ONLY that
-salon's count (a per-salon read the service would need to offer), and the batch stays for a cold start and a stream-back. Cross-device
-staleness is unchanged (a clear from another device is an event too), so no TTL is needed.
+**Decided for item 1 (unread-counts), built in a later PR (lead, reversible).** One request per event
+is the floor of the batch; the cut is to make the event carry what changed. The live frame that raises
+the event names the salon (it already knows it), the client re-reads ONLY that salon's count (a
+per-salon read the service has to offer), and the batch stays for a cold start and a stream-back.
+Cross-device staleness is unchanged (a clear from another device is an event too), so no TTL.
+
+**Readings owed (`/api/version`, built):** on the bench phones, a return from the identity provider's
+browser (Custom Tab on Android, ASWebAuthenticationSession on iOS) fires exactly one `/api/version`; and
+on the Mi 9T, leaving the app and coming back fires exactly one.

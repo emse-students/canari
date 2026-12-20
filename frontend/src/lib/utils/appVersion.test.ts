@@ -13,6 +13,7 @@ import {
   buildAppVersionCheckResult,
   buildUpdateTarget,
   compareSemver,
+  fetchServerAppVersion,
   fetchServerAppVersionReliable,
   getClientAppVersion,
   getReleaseApkDownloadUrl,
@@ -389,6 +390,17 @@ describe('isMaintenanceBlockingUser', () => {
   it('blocks non-admins when maintenance is enabled', () => {
     expect(isMaintenanceBlockingUser({ enabled: true, message: null }, false)).toBe(true);
     expect(isMaintenanceBlockingUser({ enabled: true, message: null }, true)).toBe(false);
+  });
+});
+
+describe('fetchServerAppVersion', () => {
+  it('revalidates with the server (no-cache) so an unchanged answer is a 304, never no-store', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(new Response('', { status: 503 }));
+
+    await fetchServerAppVersion(fetchFn);
+
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(fetchFn.mock.calls[0][1]).toMatchObject({ method: 'GET', cache: 'no-cache' });
   });
 });
 
