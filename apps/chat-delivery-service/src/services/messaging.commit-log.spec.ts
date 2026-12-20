@@ -342,7 +342,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       // Epoch advanced and persisted, inside the transaction.
       expect(transaction).toHaveBeenCalledTimes(1);
       expect(groupUpdate).toHaveBeenCalledWith(
-        { id: 'group-1', activeEpoch: 5, deletedAt: expect.any(FindOperator) },
+        { id: 'group-1', activeEpoch: 5, deletedAt: expect.objectContaining({ _type: 'isNull' }) },
         { activeEpoch: 6, epochSeatGeneration: 0 }
       );
       // Commit stored keyed by the epoch it advances FROM.
@@ -428,7 +428,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       // One transaction for both writes - which is the whole claim.
       expect(transaction).toHaveBeenCalledTimes(1);
       expect(groupUpdate).toHaveBeenCalledWith(
-        { id: 'group-1', activeEpoch: 5, deletedAt: expect.any(FindOperator) },
+        { id: 'group-1', activeEpoch: 5, deletedAt: expect.objectContaining({ _type: 'isNull' }) },
         { activeEpoch: 6, epochSeatGeneration: 0 }
       );
     });
@@ -496,7 +496,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
 
       expect(res.accepted).toBe(true);
       expect(groupUpdate).toHaveBeenCalledWith(
-        { id: 'group-1', activeEpoch: 5, deletedAt: expect.any(FindOperator) },
+        { id: 'group-1', activeEpoch: 5, deletedAt: expect.objectContaining({ _type: 'isNull' }) },
         { activeEpoch: 6, epochSeatGeneration: 0 }
       );
       expect(txInsertBuilder.values).not.toHaveBeenCalled();
@@ -3104,7 +3104,11 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
           })
         );
         expect(groupUpdate).toHaveBeenCalledWith(
-          { id: 'group-1', activeEpoch: 5, deletedAt: expect.any(FindOperator) },
+          {
+            id: 'group-1',
+            activeEpoch: 5,
+            deletedAt: expect.objectContaining({ _type: 'isNull' }),
+          },
           { activeEpoch: 6, epochSeatGeneration: 0 }
         );
         // Delivered FROM the stored row - its id is what lets the device ACK it - as a silent,

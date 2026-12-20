@@ -32,7 +32,7 @@ member letting them in. Reversible: `count` is the slice-4 behaviour exactly.
   `mls_group_info`**, the order `tombstoneGroups` takes (reading the base first deadlocked with a
   group deletion, 40P01; [durable rule](../durable-rules-mls-state-writes.md)). The switch is read
   BEFORE the transaction. A base read that fails inside it fails the commit typed (503
-  `ADMISSION_UNREADABLE`, retryable; the client reads it as an answer and retries within its attempt bound): a failed statement aborts the transaction, so there is no
+  `ADMISSION_UNREADABLE`, retryable; the client reads it as an answer, does not retry in the join, and `requestReAdd` on the watchdog cadence is the retry): a failed statement aborts the transaction, so there is no
   "unread" to fall back to. The advance's WHERE also carries `deletedAt IS NULL`: a group deleted while the commit waited
   on its row matches nothing and is answered Gone `group_deleted` (the row is read again to tell it
   from a lost epoch race), so a commit is never accepted on a deleted group. The count after the

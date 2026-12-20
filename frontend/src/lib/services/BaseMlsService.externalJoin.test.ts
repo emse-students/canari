@@ -1141,7 +1141,7 @@ describe('BaseMlsService.externalJoin', () => {
     expect(ctx.mergePendingCommit).not.toHaveBeenCalled();
   });
 
-  it('reads the gate\'s 503 ADMISSION_UNREADABLE as an answer: retried, then a typed refusal, never "unreachable"', async () => {
+  it('reads the gate\'s 503 ADMISSION_UNREADABLE as an answer: a typed refusal at once, no immediate retry, never "unreachable"', async () => {
     const ctx = makeCtx();
     ctx.delivery.fetchGroupInfo.mockResolvedValue({
       groupInfo: 'AA==',
@@ -1157,7 +1157,8 @@ describe('BaseMlsService.externalJoin', () => {
       reason: 'refused',
       serverReason: 'admission_unreadable',
     });
-    expect(ctx.delivery.submitCommit).toHaveBeenCalledTimes(3);
+    // ONE submission: the recovery cadence is the retry, not a loop against a failing database.
+    expect(ctx.delivery.submitCommit).toHaveBeenCalledTimes(1);
     expect(ctx.mergePendingCommit).not.toHaveBeenCalled();
   });
 

@@ -11098,16 +11098,14 @@ export abstract class BaseMlsService implements IMlsService {
               return { joined: false, reason: 'no_leaf_of_user' };
             }
             // A 503 ADMISSION_UNREADABLE IS AN ANSWER TOO: the gate was reached and could not judge
-            // (a failed read of its base), and nothing advanced. Retried within the attempt bound
-            // like an overtaken claim, never reported as an unreachable gate.
+            // (a failed read of its base), and nothing advanced. NOT retried here: each round is a
+            // WASM rebuild plus a read against a database that is already failing. The caller that
+            // re-invokes the join is the retry (`requestReAdd`, on the sync watchdog's cadence).
             if (unreadable) {
               console.warn(
-                `[MLS] externalJoin for ${short}... the commit gate could not read its base (ADMISSION_UNREADABLE, base ${gi.baseEpoch}) - attempt ${attempt + 1}/${EXTERNAL_JOIN_MAX_ATTEMPTS}`
+                `[MLS] externalJoin for ${short}... the commit gate could not read its base (ADMISSION_UNREADABLE, base ${gi.baseEpoch}) - not retried now, the recovery cadence asks again`
               );
-              if (attempt === EXTERNAL_JOIN_MAX_ATTEMPTS - 1) {
-                return { joined: false, reason: 'refused', serverReason: 'admission_unreadable' };
-              }
-              continue;
+              return { joined: false, reason: 'refused', serverReason: 'admission_unreadable' };
             }
             // A 409 SEAT_CLAIM_OVERTAKEN IS AN ANSWER: nothing advanced, and the next attempt asks
             // for a fresh claim at once. Each refusal proves an eviction landed in between, and the

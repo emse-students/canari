@@ -105,7 +105,8 @@ export const TYPED_ELSEWHERE_CODES: readonly string[] = [
   // words it.
   'EXTERNAL_ENTRY_NOT_ADMITTED',
   // The commit gate's 503 when it could not read the base it judges an external commit on: a typed
-  // outcome of the join (`refused`, `admission_unreadable`), retried by the cadence; no screen words it.
+  // outcome of the join (`refused`, `admission_unreadable`), not retried by the join itself: `requestReAdd`
+  // (recovery.ts), re-invoked by the sync watchdog about once a minute per group, is the retry; no screen words it.
   'ADMISSION_UNREADABLE',
 ];
 
