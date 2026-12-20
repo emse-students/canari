@@ -32,8 +32,11 @@ describe('a row typed Mes notes is kept only when its MLS tree says so', () => {
   it('does not confirm a tree it cannot read', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const map = new Map([['g-1', row('g-1', 'self')]]);
-    expect(await confirmSelfRow(map, 'g-1', mls(new Error('x')), 'me')).toBe(false);
-    expect(map.get('g-1')?.conversationType).toBe('group');
+    const persist = vi.fn(async () => {});
+    expect(await confirmSelfRow(map, 'g-1', mls(new Error('x')), 'me', { persist })).toBe(false);
+    // UNREADABLE IS TRANSIENT: refused for now, never re-typed and never saved on that.
+    expect(map.get('g-1')?.conversationType).toBe('self');
+    expect(persist).not.toHaveBeenCalled();
     warn.mockRestore();
   });
 
@@ -51,13 +54,13 @@ describe('a row typed Mes notes is kept only when its MLS tree says so', () => {
     expect(map.get('g-1')?.conversationType).toBe('self');
   });
 
-  it('saves the demotion, and says it in one informational line (the tree warned already)', async () => {
+  it('saves the demotion of a FOREIGN tree and warns it (the tree check and the demotion)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const map = new Map([['g-1', row('g-1', 'self')]]);
     const persist = vi.fn(async () => {});
     await confirmSelfRow(map, 'g-1', mls(['other:b']), 'me', { persist });
     expect(persist).toHaveBeenCalledExactlyOnceWith('g-1');
-    expect(warn).toHaveBeenCalledTimes(1); // the tree check only
+    expect(warn).toHaveBeenCalledTimes(2); // the tree check, then the demotion
     // The demoted row is no longer self: a second pass reads nothing and saves nothing.
     await confirmSelfRow(map, 'g-1', mls(['other:b']), 'me', { persist });
     expect(persist).toHaveBeenCalledTimes(1);

@@ -29,7 +29,7 @@
   } from '$lib/timetable/timetableStore.svelte';
   import { LINK_PALETTE, isEmsePortalLink } from '$lib/timetable/timetableLogic';
   import { showConfirm } from '$lib/stores/confirm.svelte';
-  import { linkEntryCount } from '$lib/timetable/personalLayerStore.svelte';
+  import { announceLinkEntries } from '$lib/timetable/personalLayerStore.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
 
@@ -126,7 +126,9 @@
 
   async function remove(id: string): Promise<void> {
     // The confirmation says what else goes: the notes and hides of this link (never erased silently).
-    const owed = linkEntryCount(id) > 0 ? ` ${m.timetable_remove_confirm_layer()}` : '';
+    // Read from the sealed copy, so it is true with the Calendrier off or just opened; the same list is what goes.
+    const announced = await announceLinkEntries(id);
+    const owed = announced && announced.length > 0 ? ` ${m.timetable_remove_confirm_layer()}` : '';
     const ok = await showConfirm(
       `${m.timetable_remove_confirm_title()} ${m.timetable_remove_confirm_body()}${owed}`,
       {
@@ -136,7 +138,7 @@
     );
     if (!ok) return;
     try {
-      await dropLink(id);
+      await dropLink(id, announced);
     } catch (err) {
       showToast(timetableErrorText(err), 'error');
     }

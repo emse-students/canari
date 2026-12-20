@@ -7,6 +7,8 @@ export function layerErrorText(reason: Extract<LocalEdit, { ok: false }>['reason
     case 'full':
     case 'too_large':
       return m.timetable_layer_error_full();
+    case 'floors_full':
+      return m.timetable_layer_error_floors_full();
     case 'past':
       return m.timetable_layer_error_past();
     case 'locked':

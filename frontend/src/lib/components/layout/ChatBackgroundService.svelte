@@ -699,10 +699,20 @@
           }
           return outcome.key;
         },
-        // The devices of the self thread's MLS tree: the proof the note tombstones are compacted by. A
-        // tree that is not read, or not the account's own, answers null and compacts nothing.
+        // The devices of the self thread's MLS tree: with the devices ever seen, what a floor is released
+        // by. A tree that is not read, or not the account's own, answers null and releases nothing.
         treeDevices: (selfKey) =>
           selfTreeDeviceIds(convCtx().ensureMls(), selfKey, globalSession.userId),
+        // The known devices the server PROVES can never publish again (owner revoked, install retired):
+        // the only absent devices that stop holding a floor back. Unreachable: none.
+        revoked: async (ids) => {
+          const mls = convCtx().ensureMls();
+          if (!mls) return [];
+          const answers = await Promise.all(
+            ids.map(async (id) => ((await mls.isDeviceRevoked(globalSession.userId, id)) ? id : ''))
+          );
+          return answers.filter((id) => id !== '');
+        },
         send: sendCalendarPersonal,
       });
     });

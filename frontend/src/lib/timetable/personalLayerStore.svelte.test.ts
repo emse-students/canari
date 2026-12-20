@@ -18,12 +18,15 @@ vi.mock('./api', () => api);
 import { setCurrentUserId } from '$lib/stores/userState.svelte';
 import type { LinkRead, TimetableRead } from './api';
 import { entryKey, sessionIdOf, valueOf } from './personalLayer';
+import { hashKey } from './personalFloors';
 import {
+  loadPersisted,
   resetPersonalLayerSyncForTests,
   setPersonalCarrier,
   setPersonalClockForTests,
 } from './personalLayerSync';
 import {
+  announceLinkEntries,
   addOwnSlot,
   attachPersonalLayer,
   colourOverrides,
@@ -178,12 +181,12 @@ describe('the gestures', () => {
 
   it('tells the other devices after each gesture', async () => {
     await hideSession(lesson('t1'));
-    await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0));
-    const frame = JSON.parse(sent.at(-1)!);
+    const hide = entryKey('h', sessionIdOf('l1', 'u1', 't1')!);
+    // The opening may announce an empty snapshot first: wait for the one that carries the gesture.
+    await vi.waitFor(() => expect(sent.some((j) => j.includes(hide))).toBe(true));
+    const frame = JSON.parse(sent.find((j) => j.includes(hide))!);
     expect(frame).toMatchObject({ v: 1, d: 'devA' });
-    expect(frame.e.map((e: { k: string }) => e.k)).toContain(
-      entryKey('h', sessionIdOf('l1', 'u1', 't1')!)
-    );
+    expect(frame.e.map((e: { k: string }) => e.k)).toContain(hide);
   });
 });
 
@@ -279,7 +282,10 @@ describe('the silent purge, through a read', () => {
     expect(noteOf(gone)).toBe('old');
     // The member removes the link on purpose: the notes go with it.
     api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
-    await dropLink('l1');
+    // The confirmation counts from the SEALED copy (here the store's own is loaded, but it need not be).
+    const announced = await announceLinkEntries('l1');
+    expect(announced).toContain(entryKey('n', gone));
+    await dropLink('l1', announced);
     expect(noteOf(gone)).toBeNull();
   });
 
@@ -365,6 +371,38 @@ describe('the silent purge, through a read', () => {
     // The purge was stamped from the merged layer (r = 10, above the peer's 9): a stale-screen stamp
     // (r = 3) would LOSE to the peer's entry and the two devices would differ for ever.
     expect(noteOf(gone)).toBeNull();
-    expect(personalLayer().get(entryKey('n', gone))!.r).toBe(10);
+    // A deleted note is a floor, not a tombstone: it sits at the merged counter plus one.
+    expect(personalLayer().has(entryKey('n', gone))).toBe(false);
+    const floors = (await loadPersisted('u1', KEY)).floors;
+    expect(floors[hashKey(entryKey('n', gone))]).toBe(10);
+  });
+});
+
+describe('removing a link announces what it takes from the SEALED copy', () => {
+  const NOTE_KEY = entryKey('n', sessionIdOf('l1', 'u1', 't1')!);
+  const writeNote = async () => {
+    const { editPersonalLayer } = await import('./personalLayerSync');
+    expect(
+      (await editPersonalLayer(NOTE_KEY, { at: '2026-12-21T08:00:00.000Z', t: 'mine' })).ok
+    ).toBe(true);
+    // The screen's own copy is empty (the Calendrier is off, or the tap came before it loaded).
+    resetPersonalLayerStoreForTests();
+    expect(personalLayer().size).toBe(0);
+  };
+
+  it('counts the notes of the link although the store has not loaded them, and forgets exactly them', async () => {
+    await writeNote();
+    const announced = await announceLinkEntries('l1');
+    expect(announced).toEqual([NOTE_KEY]);
+    api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
+    await dropLink('l1', announced);
+    expect(valueOf((await loadPersisted('u1', KEY)).layer, NOTE_KEY)).toBeNull();
+  });
+
+  it('deletes nothing when nothing was announced', async () => {
+    await writeNote();
+    api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
+    await dropLink('l1', null);
+    expect(valueOf((await loadPersisted('u1', KEY)).layer, NOTE_KEY)).not.toBeNull();
   });
 });

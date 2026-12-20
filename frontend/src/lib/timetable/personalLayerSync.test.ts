@@ -27,6 +27,7 @@ import {
   type Layer,
   type NoteValue,
 } from './personalLayer';
+import { hashKey, linkFloorKey } from './personalFloors';
 import {
   dropPersonalLayerCache,
   editPersonalLayer,
@@ -37,6 +38,7 @@ import {
   setPersonalClockForTests,
   receivePersonalSnapshot,
   forgetLinkEntries,
+  linkEntryKeys,
   resetPersonalLayerSyncForTests,
   setPersonalCarrier,
 } from './personalLayerSync';
@@ -57,6 +59,8 @@ interface Device {
 }
 
 const devices = new Map<string, Device>();
+/** What the thread's MLS tree and the server's revocation list say, for every device at once. */
+const world = { tree: null as string[] | null, revoked: new Set<string>(), sends: 0 };
 
 function makeDevice(id: string, self: string | null = 'self-1'): Device {
   const d: Device = { id, storage: {}, self, sent: [], queueDown: false };
@@ -74,9 +78,12 @@ async function as<T>(d: Device, job: () => Promise<T>): Promise<T> {
     deviceKey: () => KEY,
     findSelf: async () => d.self,
     ensureSelf: async () => d.self,
+    treeDevices: async () => world.tree,
+    revoked: async (ids) => ids.filter((id) => world.revoked.has(id)),
     send: async (_selfKey, json) => {
       if (d.queueDown) return false;
       d.sent.push(json);
+      world.sends += 1;
       return true;
     },
   });
@@ -102,16 +109,16 @@ async function deliver(from: Device, ...to: Device[]): Promise<void> {
   const batch = from.sent.splice(0);
   for (const json of batch) {
     for (const d of to) {
-      await as(d, () => receivePersonalSnapshot('me', KEY, 'self-1', JSON.parse(json)));
+      await as(d, () => receivePersonalSnapshot('me', KEY, 'self-1', JSON.parse(json), from.id));
     }
   }
 }
 
 /** Delivers everything everywhere until nothing is in flight, and counts the rounds. */
-async function settle(): Promise<number> {
+async function settle(only?: Device[]): Promise<number> {
   let rounds = 0;
   for (;;) {
-    const all = [...devices.values()];
+    const all = only ?? [...devices.values()];
     if (all.every((d) => d.sent.length === 0)) return rounds;
     rounds += 1;
     expect(rounds).toBeLessThan(10); // the exchange ENDS: an answer carries something new or is not sent
@@ -122,6 +129,9 @@ async function settle(): Promise<number> {
 beforeEach(() => {
   session.userId = 'me';
   devices.clear();
+  world.tree = null;
+  world.revoked.clear();
+  world.sends = 0;
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -291,7 +301,7 @@ describe('what a device refuses', () => {
     await as(a, () => editPersonalLayer(HIDE, { at: AT }));
     a.sent.length = 0;
     const out = await as(a, () =>
-      receivePersonalSnapshot('me', KEY, 'forged-thread', { v: 1, e: [] })
+      receivePersonalSnapshot('me', KEY, 'forged-thread', { v: 1, d: 'devZ', e: [] })
     );
     expect(out).toMatchObject({ answered: false });
     expect(a.sent).toEqual([]);
@@ -351,7 +361,11 @@ describe('a copy that cannot be read or opened now', () => {
         send: async () => true,
       });
       const edit = await editPersonalLayer(NOTE, { at: AT, t: 'x' });
-      const got = await receivePersonalSnapshot('me', '!not-a-key!', 'self-1', { v: 1, e: [] });
+      const got = await receivePersonalSnapshot('me', '!not-a-key!', 'self-1', {
+        v: 1,
+        d: 'devZ',
+        e: [],
+      });
       return { edit, got, lost: personalLayerWasLost('me') };
     });
     expect(out.edit).toEqual({ ok: false, reason: 'not_kept' });
@@ -616,77 +630,161 @@ describe('the lock is held only around the sealed copy, never across the network
   });
 });
 
-describe('note tombstones are compacted once every device of the tree has published them', () => {
-  const tree = (...ids: string[]) => ({ treeDevices: async () => ids });
-  const frame = (d: string, e: unknown[]) => ({ v: 1, d, e });
-
-  async function asWithTree<T>(dev: Device, devices: string[], job: () => Promise<T>): Promise<T> {
-    return as(dev, async () => {
-      setPersonalCarrier({
-        deviceId: dev.id,
-        deviceKey: () => KEY,
-        findSelf: async () => dev.self,
-        ensureSelf: async () => dev.self,
-        send: async (_k, json) => (dev.sent.push(json), true),
-        ...tree(...devices),
-      });
-      return job();
+describe('a deleted note is a floor, released once every device ever seen acknowledged it', () => {
+  const H = hashKey(NOTE);
+  const floorsOf = async (d: Device) =>
+    as(d, async () => {
+      const p = await loadPersisted('me', KEY);
+      return { floors: Object.keys(p.floors), retired: Object.keys(p.retired) };
     });
-  }
+  const note = (d: Device, t: string) => as(d, () => editPersonalLayer(NOTE, { at: AT, t }));
+  const remove = (d: Device) => as(d, () => editPersonalLayer(NOTE, null));
+  const sendsDuring = async (job: () => Promise<unknown>): Promise<number> => {
+    const before = world.sends;
+    await job();
+    return world.sends - before;
+  };
 
-  it('keeps the tombstone until each other device has published it, a device leaving unblocks it', async () => {
-    const a = makeDevice('devA');
-    await asWithTree(a, ['devA', 'devB', 'devC'], async () => {
-      await editPersonalLayer(NOTE, { at: AT, t: 'n' });
-      await editPersonalLayer(NOTE, null);
-    });
-    const mine = (await layerOf(a)).get(NOTE)!;
-    expect(mine.v).toBeNull();
-    const ack = (d: string) => frame(d, [{ k: NOTE, r: mine.r, d: mine.d, v: null }]);
-    await asWithTree(a, ['devA', 'devB', 'devC'], () =>
-      receivePersonalSnapshot('me', KEY, 'self-1', ack('devB'))
-    );
-    expect((await layerOf(a)).has(NOTE)).toBe(true); // devC has not acknowledged
-    await asWithTree(a, ['devA', 'devB', 'devC'], () =>
-      receivePersonalSnapshot('me', KEY, 'self-1', ack('devC'))
-    );
-    expect((await layerOf(a)).has(NOTE)).toBe(false); // every device of the tree has
-  });
-
-  it('a device that left the tree no longer counts', async () => {
-    const a = makeDevice('devA');
-    await asWithTree(a, ['devA', 'devB', 'devC'], async () => {
-      await editPersonalLayer(NOTE, { at: AT, t: 'n' });
-      await editPersonalLayer(NOTE, null);
-    });
-    const mine = (await layerOf(a)).get(NOTE)!;
-    // devB acknowledges while devC has left the tree.
-    await asWithTree(a, ['devA', 'devB'], () =>
-      receivePersonalSnapshot(
-        'me',
-        KEY,
-        'self-1',
-        frame('devB', [{ k: NOTE, r: mine.r, d: mine.d, v: null }])
-      )
-    );
-    expect((await layerOf(a)).has(NOTE)).toBe(false);
-  });
-
-  it('acknowledges a tombstone it learns by publishing its own snapshot, once', async () => {
+  it('two devices: the deletion takes two sends, ends in silence, and leaves no floor published', async () => {
     const a = makeDevice('devA');
     const b = makeDevice('devB');
-    await asWithTree(a, ['devA', 'devB'], async () => {
-      await editPersonalLayer(NOTE, { at: AT, t: 'n' });
-      await editPersonalLayer(NOTE, null);
+    world.tree = ['devA', 'devB'];
+    await note(a, 'hello');
+    await settle();
+    expect(await noteText(b)).toBe('hello');
+    const sends = await sendsDuring(async () => {
+      await remove(a);
+      await settle();
     });
-    const last = a.sent.splice(0).pop()!; // the snapshot that carries the deletion
-    b.sent.length = 0;
-    await asWithTree(b, ['devA', 'devB'], () =>
-      receivePersonalSnapshot('me', KEY, 'self-1', JSON.parse(last))
+    expect(sends).toBe(2);
+    expect(await noteText(a)).toBeNull();
+    expect(await noteText(b)).toBeNull();
+    for (const d of [a, b]) {
+      expect(await floorsOf(d)).toEqual({ floors: [], retired: [H] });
+    }
+    expect(await stateOf(a)).toBe(await stateOf(b));
+    expect(await sendsDuring(settle)).toBe(0);
+  });
+
+  it('three devices: three sends, and a duplicated or reordered delivery still ends', async () => {
+    const a = makeDevice('devA');
+    const b = makeDevice('devB');
+    const c = makeDevice('devC');
+    world.tree = ['devA', 'devB', 'devC'];
+    await note(a, 'hello');
+    await settle();
+    const sends = await sendsDuring(async () => {
+      await remove(a);
+      await settle();
+    });
+    expect(sends).toBe(3);
+    for (const d of [a, b, c]) {
+      expect(await noteText(d)).toBeNull();
+      expect((await floorsOf(d)).floors).toEqual([]);
+    }
+    // The same deletion again, with every snapshot delivered twice and the last device first.
+    await note(a, 'again');
+    await settle();
+    await remove(a);
+    let rounds = 0;
+    for (;;) {
+      const all = [a, b, c];
+      if (all.every((d) => d.sent.length === 0)) break;
+      rounds += 1;
+      expect(rounds).toBeLessThan(10);
+      for (const from of [c, b, a]) {
+        const batch = from.sent.splice(0);
+        for (const json of batch) {
+          for (const to of all.filter((d) => d !== from)) {
+            await as(to, () =>
+              receivePersonalSnapshot('me', KEY, 'self-1', JSON.parse(json), from.id)
+            );
+            await as(to, () =>
+              receivePersonalSnapshot('me', KEY, 'self-1', JSON.parse(json), from.id)
+            );
+          }
+        }
+      }
+    }
+    expect(await stateOf(a)).toBe(await stateOf(b));
+    expect(await stateOf(b)).toBe(await stateOf(c));
+    expect(await noteText(c)).toBeNull();
+  });
+
+  it('a device that was out of the tree and comes back with the note live cannot resurrect it', async () => {
+    const a = makeDevice('devA');
+    const b = makeDevice('devB');
+    const c = makeDevice('devC');
+    world.tree = ['devA', 'devB', 'devC'];
+    await note(a, 'hello');
+    await settle(); // all three hold it live
+    // C is removed from the tree and offline; A and B delete the note.
+    world.tree = ['devA', 'devB'];
+    await remove(a);
+    await settle([a, b]);
+    // The floor is still published: devC (known) never acknowledged it.
+    expect((await floorsOf(a)).floors).toEqual([H]);
+    expect((await floorsOf(b)).floors).toEqual([H]);
+    // While outside, C wrote another note offline.
+    const M = entryKey('n', sessionIdOf('l1', 'u2', 't2')!);
+    c.queueDown = true;
+    await as(c, () => editPersonalLayer(M, { at: AT, t: 'offline note' }));
+    c.queueDown = false;
+    // C is re-added (a Remove then an Add) and announces its snapshot, the deleted note still live in it.
+    world.tree = ['devA', 'devB', 'devC'];
+    await as(c, () => flushPersonalLayer({ announce: true }));
+    await settle();
+    for (const d of [a, b, c]) {
+      const layer = await layerOf(d);
+      expect(layer.has(NOTE)).toBe(false); // never resurrected
+      expect(valueOf<NoteValue>(layer, M)?.t).toBe('offline note'); // never dropped
+      expect((await floorsOf(d)).floors).toEqual([]); // and every floor is now released
+    }
+    expect(await sendsDuring(settle)).toBe(0);
+  });
+
+  it('keeps the floor while a known device is outside the tree and not proven gone', async () => {
+    const a = makeDevice('devA');
+    makeDevice('devB');
+    world.tree = ['devA', 'devB'];
+    await note(a, 'hello');
+    await settle();
+    world.tree = ['devA']; // devB left (offline: it receives nothing), nothing proves it gone
+    await remove(a);
+    await settle([a]);
+    expect((await floorsOf(a)).floors).toEqual([H]);
+  });
+
+  it('releases the floor once the server proves the absent device can never publish again', async () => {
+    const a = makeDevice('devA');
+    makeDevice('devB');
+    world.tree = ['devA', 'devB'];
+    await note(a, 'hello');
+    await settle();
+    world.tree = ['devA'];
+    world.revoked.add('devB'); // the owner revoked it, or its install retired the id
+    await remove(a);
+    await settle([a]);
+    expect(await floorsOf(a)).toEqual({ floors: [], retired: [H] });
+  });
+
+  it('releases nothing while the tree cannot be read', async () => {
+    const a = makeDevice('devA');
+    await note(a, 'hello');
+    world.tree = null;
+    await remove(a);
+    await settle([a]);
+    expect((await floorsOf(a)).floors).toEqual([H]);
+  });
+
+  it('refuses a snapshot that names no device or another than the one that sent the frame', async () => {
+    const a = makeDevice('devA');
+    const none = await as(a, () => receivePersonalSnapshot('me', KEY, 'self-1', { v: 1, e: [] }));
+    expect(none).toEqual({ refused: 'a snapshot that names no device' });
+    const forged = await as(a, () =>
+      receivePersonalSnapshot('me', KEY, 'self-1', { v: 1, d: 'devB', e: [] }, 'devX')
     );
-    expect(b.sent.length).toBe(1); // b learned the deletion and published it
-    // The sender is in the tree and carried it: nothing is left to prove, b compacted it at once.
-    expect((await layerOf(b)).has(NOTE)).toBe(false);
+    expect(forged).toHaveProperty('refused');
   });
 });
 
@@ -698,12 +796,36 @@ describe('removing a link deletes its notes and hides, as the one explicit way',
       await editPersonalLayer(NOTE, { at: AT, t: 'on l1' });
       await editPersonalLayer(HIDE, { at: AT });
       await editPersonalLayer(other, { at: AT, t: 'on l2' });
-      expect(await forgetLinkEntries('l1')).toBe(2);
+      const announced = await linkEntryKeys('l1');
+      expect(announced?.sort()).toEqual([HIDE, NOTE].sort());
+      expect(await forgetLinkEntries('l1', announced)).toBe(2);
     });
     const layer = await layerOf(a);
-    expect(layer.get(NOTE)?.v).toBeNull();
-    expect(layer.get(HIDE)?.v).toBeNull();
+    expect(layer.has(NOTE)).toBe(false);
+    expect(layer.has(HIDE)).toBe(false);
     expect(valueOf<NoteValue>(layer, other)?.t).toBe('on l2');
+  });
+
+  it('a note another device wrote on the removed link and syncs late is dropped on arrival', async () => {
+    const a = makeDevice('devA');
+    await as(a, async () => {
+      await editPersonalLayer(NOTE, { at: AT, t: 'on l1' });
+      await forgetLinkEntries('l1', await linkEntryKeys('l1'));
+    });
+    const late = { v: 1, d: 'devB', e: [{ k: NOTE, r: 9, d: 'devB', v: { at: AT, t: 'late' } }] };
+    await as(a, () => receivePersonalSnapshot('me', KEY, 'self-1', late, 'devB'));
+    expect((await layerOf(a)).has(NOTE)).toBe(false);
+    const floors = (await as(a, () => loadPersisted('me', KEY))).floors;
+    expect(Object.keys(floors)).toContain(hashKey(linkFloorKey('l1')));
+  });
+
+  it('deletes nothing when nothing was announced (the layer could not be read at the confirmation)', async () => {
+    const a = makeDevice('devA');
+    await as(a, async () => {
+      await editPersonalLayer(NOTE, { at: AT, t: 'on l1' });
+      expect(await forgetLinkEntries('l1', null)).toBe(0);
+    });
+    expect(valueOf<NoteValue>(await layerOf(a), NOTE)?.t).toBe('on l1');
   });
 });
 

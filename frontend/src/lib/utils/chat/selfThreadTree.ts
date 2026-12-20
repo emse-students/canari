@@ -55,9 +55,9 @@ export async function selfTreeIsMine(
 }
 
 /**
- * The device ids in the self thread's MLS tree (the device half of every leaf identity), for the note
- * tombstones' compaction by proof (`compactNoteTombstones`): `null` unless the tree was READ and is the
- * account's own, or when a leaf names no device. A tree that cannot be read compacts nothing.
+ * The device ids in the self thread's MLS tree (the device half of every leaf identity), for the
+ * floors' release by proof (`releasable`): `null` unless the tree was READ and is the
+ * account's own, or when a leaf names no device. A tree that cannot be read releases nothing.
  *
  * THE DEVICE ID IS THE ONE THE LAYER'S SNAPSHOTS CARRY: a leaf identity is `userId:deviceId`
  * (`mls-core/src/state.rs`) with the id `mlsService.getDeviceId()`, which `sessionAuth` stores as the

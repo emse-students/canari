@@ -16,9 +16,7 @@ import {
   liveCount,
   valueOf,
   keysOfLink,
-  compactNoteTombstones,
-  recordAcks,
-  tieKey,
+  mergeState,
   pastEdgeOf,
   applyLayer,
   beats,
@@ -36,6 +34,7 @@ import {
   type Layer,
   type LayerEntry,
 } from './personalLayer';
+import { EMPTY_BOOK, MAX_FLOORS, hashKey, linkFloorKey, type FloorBook } from './personalFloors';
 import type { CalEvent } from './timetableLogic';
 
 const AT = '2026-12-21T08:00:00.000Z';
@@ -230,12 +229,11 @@ describe('bounds', () => {
     expect(colours.get(entryKey('c', 'maths'))!.v).toEqual({ c: 'auto' });
   });
 
-  it('ages out hides, own slots and their tombstones by the one rule, and keeps notes (and their tombstones) for ever', () => {
+  it('ages out hides, own slots and their tombstones by the one rule, and keeps notes for ever', () => {
     const past = '2026-01-10T08:00:00.000Z';
     const future = '2026-12-21T08:00:00.000Z';
     let layer = edit(emptyLayer(), entryKey('h', 'old'), { at: past }, 'd');
-    layer = edit(layer, entryKey('n', 'old'), { at: past, t: 'x' }, 'd');
-    layer = edit(layer, entryKey('n', 'old'), null, 'd'); // a deleted note: its tombstone stays too
+    layer = edit(layer, entryKey('n', 'old'), { at: past, t: 'x' }, 'd'); // a note past its date stays
     layer = edit(layer, entryKey('h', 'old2'), { at: past }, 'd');
     layer = edit(layer, entryKey('h', 'old2'), null, 'd'); // a tombstone of a past hide
     layer = edit(layer, entryKey('n', 'soon'), { at: future, t: 'exam topics' }, 'd');
@@ -251,8 +249,6 @@ describe('bounds', () => {
       entryKey('n', 'old'),
       entryKey('n', 'soon'),
     ]);
-    // A note's tombstone carries no date to age by.
-    expect(layer.get(entryKey('n', 'old'))!.a).toBeUndefined();
     // The cut-off is the past edge of what the Calendrier reads.
     expect(ageCutoff(now)).toBe(Date.UTC(2026, 11, 19) - PAST_KEEP_DAYS * 86_400_000);
   });
@@ -596,53 +592,107 @@ describe('edits past the age-out edge, and no-op colours', () => {
   });
 });
 
-describe('compacting the note tombstones by proof', () => {
-  const claimOf = (layer: Layer, key: string, over: Partial<{ r: number; d: string }> = {}) => {
-    const e = layer.get(key)!;
-    return { k: key, r: e.r, d: e.d, x: tieKey(e), ...over };
-  };
+describe('a deleted note is a floor, never a tombstone', () => {
   const K = entryKey('n', 'a');
-  const deleted = (): Layer => {
-    const live = edit(emptyLayer(), K, { at: AT, t: 'x' }, 'me');
-    return edit(live, K, null, 'me');
+  const live = (): Layer => edit(emptyLayer(), K, { at: AT, t: 'x' }, 'me');
+  const del = (layer: Layer, book: FloorBook = EMPTY_BOOK) => {
+    const out = editLayer(layer, K, null, 'me', undefined, book);
+    if (!out.ok) throw new Error(out.reason);
+    return out;
   };
 
-  it('keeps a tombstone while one device of the tree has not acknowledged it, drops it once all have', () => {
-    const layer = deleted();
-    let acked = recordAcks({}, layer, [claimOf(layer, K)], 'devB');
-    expect(compactNoteTombstones(layer, acked, ['me', 'devB', 'devC'], 'me').dropped).toEqual([]);
-    acked = recordAcks(acked, layer, [claimOf(layer, K)], 'devC');
-    const out = compactNoteTombstones(layer, acked, ['me', 'devB', 'devC'], 'me');
-    expect(out.dropped).toEqual([K]);
+  it('deleting writes a floor above the deleted counter and leaves nothing in the layer', () => {
+    const out = del(live());
     expect(out.layer.has(K)).toBe(false);
-    expect(out.acked[K]).toBeUndefined();
+    expect(out.floors).toEqual({ [hashKey(K)]: 2 });
+    expect(out.entry).toBeNull();
   });
 
-  it('counts a higher counter for the key as an acknowledgement, and a live older copy as none', () => {
-    const layer = deleted();
-    const higher = recordAcks({}, layer, [claimOf(layer, K, { r: layer.get(K)!.r + 1 })], 'devB');
-    expect(higher[K]).toEqual(['devB']);
-    const older = recordAcks({}, layer, [claimOf(layer, K, { r: layer.get(K)!.r - 1 })], 'devB');
-    expect(older[K]).toBeUndefined();
+  it('a floor refuses every entry at or below it, whoever sends it and whenever, and not above', () => {
+    const { floors } = del(live());
+    const book: FloorBook = { floors: floors!, retired: {} };
+    const stale: LayerEntry = { k: K, r: 1, d: 'other', v: { at: AT, t: 'old' } };
+    const equal: LayerEntry = { ...stale, r: 2 };
+    const later: LayerEntry = { ...stale, r: 3 };
+    expect(mergeState(emptyLayer(), book, [stale, equal], {}).layer.has(K)).toBe(false);
+    expect(mergeState(emptyLayer(), book, [later], {}).layer.get(K)?.r).toBe(3);
   });
 
-  it('a device that left the tree no longer blocks, and an unread tree compacts nothing', () => {
-    const layer = deleted();
-    const acked = recordAcks({}, layer, [claimOf(layer, K)], 'devB');
-    expect(compactNoteTombstones(layer, acked, ['me', 'devB', 'devC'], 'me').dropped).toEqual([]);
-    expect(compactNoteTombstones(layer, acked, ['me', 'devB'], 'me').dropped).toEqual([K]); // devC left
-    expect(compactNoteTombstones(layer, acked, null, 'me').dropped).toEqual([]);
+  it('a retired floor refuses too, and is not news when it arrives again', () => {
+    const book: FloorBook = { floors: {}, retired: { [hashKey(K)]: 2 } };
+    const merged = mergeState(live(), book, [], { [hashKey(K)]: 2 });
+    expect(merged.layer.has(K)).toBe(false);
+    expect(merged.learnedFloor).toBe(false);
   });
 
-  it('never touches a live note, a hide tombstone or a note kept by an unproven device', () => {
-    const live = edit(emptyLayer(), K, { at: AT, t: 'x' }, 'me');
-    expect(compactNoteTombstones(live, {}, ['me'], 'me').layer).toBe(live);
-    const hide = edit(
-      edit(emptyLayer(), entryKey('h', 'a'), { at: AT }, 'me'),
-      entryKey('h', 'a'),
-      null,
-      'me'
+  it('an edit of the key starts above its floor, so a re-created note wins', () => {
+    const { floors } = del(live());
+    const book: FloorBook = { floors: floors!, retired: {} };
+    const again = editLayer(emptyLayer(), K, { at: AT, t: 'back' }, 'me', undefined, book);
+    expect(again.ok && again.layer.get(K)?.r).toBe(3);
+  });
+
+  it('a floor never refuses a DIFFERENT key', () => {
+    const { floors } = del(live());
+    const book: FloorBook = { floors: floors!, retired: {} };
+    const other: LayerEntry = { k: entryKey('n', 'b'), r: 1, d: 'x', v: { at: AT, t: 'keep' } };
+    const hide: LayerEntry = { k: entryKey('h', 'a'), r: 1, d: 'x', v: { at: AT } };
+    expect(mergeState(emptyLayer(), book, [other, hide], {}).layer.size).toBe(2);
+  });
+
+  it('a note tombstone an older build sent is read as a floor', () => {
+    const tomb: LayerEntry = { k: K, r: 5, d: 'old', v: null };
+    const merged = mergeState(live(), EMPTY_BOOK, [tomb], {});
+    expect(merged.layer.has(K)).toBe(false);
+    expect(merged.floors[hashKey(K)]).toBe(5);
+    expect(merged.learnedFloor).toBe(true);
+  });
+
+  it('merging floors and entries gives the same result in any order, and twice changes nothing', () => {
+    const wire = { [hashKey(K)]: 4 };
+    const entry: LayerEntry = { k: K, r: 3, d: 'x', v: { at: AT, t: 't' } };
+    const a = mergeState(
+      mergeState(emptyLayer(), EMPTY_BOOK, [entry], {}).layer,
+      EMPTY_BOOK,
+      [],
+      wire
     );
-    expect(compactNoteTombstones(hide, {}, ['me'], 'me').dropped).toEqual([]);
+    const b = mergeState(emptyLayer(), EMPTY_BOOK, [entry], wire);
+    expect([...a.layer.keys()]).toEqual([...b.layer.keys()]);
+    const again = mergeState(b.layer, { floors: b.floors, retired: {} }, [entry], wire);
+    expect(again.changed).toBe(false);
+  });
+
+  it('refuses a deletion at the floor cap, visibly, and still deletes when the key already has a floor', () => {
+    const full: Record<string, number> = {};
+    for (let i = 0; i < MAX_FLOORS; i++) full[i.toString(16).padStart(16, '0')] = 1;
+    const book: FloorBook = { floors: full, retired: {} };
+    const out = editLayer(live(), K, null, 'me', undefined, book);
+    expect(out).toEqual({ ok: false, reason: 'floors_full' });
+    const known: FloorBook = { floors: { ...full, [hashKey(K)]: 1 }, retired: {} };
+    expect(editLayer(live(), K, null, 'me', undefined, known).ok).toBe(true);
+  });
+
+  it('a removed link refuses the hides and notes of that link at any counter, and nothing else', () => {
+    const book: FloorBook = { floors: { [hashKey(linkFloorKey('l1'))]: 1 }, retired: {} };
+    const mk = (k: string): LayerEntry => ({ k, r: 9, d: 'x', v: { at: AT, t: 't' } });
+    const merged = mergeState(
+      emptyLayer(),
+      book,
+      [mk('n:l1|u|o'), mk('n:l2|u|o'), { k: 'h:l1|u|o', r: 9, d: 'x', v: { at: AT } }],
+      {}
+    );
+    expect([...merged.layer.keys()]).toEqual(['n:l2|u|o']);
+  });
+
+  it('encodes the floors with the snapshot but outside the layer budget, and reads them back', () => {
+    const { layer, floors } = del(live());
+    const json = encodeSnapshot(layer, 'me', floors);
+    const parsed = parseSnapshot(JSON.parse(json));
+    expect(parsed.ok && parsed.floors).toEqual(floors);
+    expect(encodeSnapshot(layer, 'me')).not.toContain('"f"');
+    const bad = parseSnapshot({ v: 1, d: 'x', e: [], f: { nothash: 3, [hashKey(K)]: 0.5 } });
+    expect(bad.ok && Object.keys(bad.floors)).toEqual([]);
+    expect(bad.ok && bad.dropped).toBe(2);
   });
 });

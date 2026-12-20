@@ -20,10 +20,10 @@ export interface ConfirmSelfOptions {
 
 /**
  * Whether the row `id`, if typed "Mes notes", is confirmed by its MLS tree; a row typed self whose tree is
- * foreign or unreadable is RE-TYPED as a group at once and the demotion is SAVED (the discovery re-types
- * it back only from a tree that is the account's alone), so a stored or listed label can never draw an
- * ordinary group as the member's private notes. `selfTreeState` has already warned about the tree; the
- * demotion itself is one informational line.
+ * FOREIGN is RE-TYPED as a group at once and the demotion is SAVED and warned (the discovery re-types it
+ * back only from a tree that is the account's alone), so a stored or listed label can never draw an
+ * ordinary group as the member's private notes. A tree that is UNREADABLE is transient (a state not
+ * loaded yet): the row is refused for now and left as it is, never demoted nor saved on that.
  *
  * @returns false when the row was refused (demoted, or with `strict` not held yet), true otherwise
  */
@@ -39,10 +39,17 @@ export async function confirmSelfRow(
   const state = await selfTreeState(mls, row.id, userId);
   if (state === 'mine') return true;
   if (state === 'not_held') return opts.strict !== true;
+  if (state === 'unreadable') {
+    Log.d(
+      'SELF',
+      `${id.slice(0, 8)}... its MLS tree cannot be read now: refused for now, not re-typed`
+    );
+    return false;
+  }
   const now = conversations.get(id);
   if (now && now.conversationType === 'self') {
     conversations.set(id, retypedAsGroup(now));
-    Log.i(
+    Log.w(
       'SELF',
       `${id.slice(0, 8)}... typed as the account's own conversation is now drawn as a group (${state})`
     );

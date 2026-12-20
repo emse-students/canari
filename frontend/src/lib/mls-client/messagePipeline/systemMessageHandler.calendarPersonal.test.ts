@@ -43,9 +43,10 @@ const frame = { v: 1, e: [] };
 describe('handleSystemEvent - calendar_personal', () => {
   it("hands the account's own snapshot on its self thread to the layer, with the device key", async () => {
     receive.mockReset().mockResolvedValue({ merged: true, answered: false, dropped: 0 });
-    const ctx = makeCtx();
+    const ctx = makeCtx({ deliveryMeta: { senderDeviceId: 'device-peer' } });
     expect(await handleSystemEvent('calendar_personal', frame, ctx as any)).toBe(true);
-    expect(receive).toHaveBeenCalledWith('me', 'device-key', 'self1', frame);
+    // The device the delivery names as the sender rides along: the layer credits its acknowledgements to it.
+    expect(receive).toHaveBeenCalledWith('me', 'device-key', 'self1', frame, 'device-peer');
   });
 
   it('refuses a frame another member sent, and ACKs it', async () => {

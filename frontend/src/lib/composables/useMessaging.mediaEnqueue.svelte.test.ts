@@ -886,7 +886,7 @@ describe('a send whose conversation left the map, and the orphan buffer', () => 
 });
 
 describe('a send into a row typed "Mes notes" needs its MLS tree to say so', () => {
-  function selfContext(tree: { leaves: string[]; held: boolean }) {
+  function selfContext(tree: { leaves: string[]; held: boolean; unreadable?: boolean }) {
     const ctx = withStorage(makeContext(), () => {});
     ctx.conversations.set(CONVO, {
       ...ctx.conversations.get(CONVO)!,
@@ -897,7 +897,10 @@ describe('a send into a row typed "Mes notes" needs its MLS tree to say so', () 
     );
     const mls = {
       getLocalGroups: () => (tree.held ? [CONVO] : []),
-      getGroupMemberIdentities: vi.fn(async () => tree.leaves),
+      getGroupMemberIdentities: vi.fn(async () => {
+        if (tree.unreadable) throw new Error('state not loaded');
+        return tree.leaves;
+      }),
     };
     (ctx as unknown as { ensureMls: () => unknown }).ensureMls = () => mls;
     return ctx;
@@ -942,8 +945,25 @@ describe('a send into a row typed "Mes notes" needs its MLS tree to say so', () 
         files ? { files } : undefined
       );
       expect(enqueueMock).not.toHaveBeenCalled();
+      // Not a failure: the group is still arriving from the other device, and the screen says so.
+      expect(vi.mocked(ctx.setSendError)).toHaveBeenCalledWith(m.conversation_self_arriving());
       expect(ctx.conversations.get(CONVO)!.messages).toHaveLength(0);
       expect(ctx.conversations.get(CONVO)!.conversationType).toBe('self');
     }
+  });
+
+  it('refuses a send while the tree cannot be read, without demoting or saving the row', async () => {
+    quiet();
+    const messaging = await freshMessaging();
+    enqueueMock.mockClear();
+    const ctx = selfContext({ leaves: [], held: true, unreadable: true });
+    await messaging.handleSendChat(ctx, 'private words');
+    expect(enqueueMock).not.toHaveBeenCalled();
+    expect(ctx.conversations.get(CONVO)!.conversationType).toBe('self');
+    expect(
+      vi.mocked(
+        (ctx as never as { storage: { saveConversation: () => void } }).storage.saveConversation
+      )
+    ).not.toHaveBeenCalled();
   });
 });

@@ -15,7 +15,6 @@ import {
   MAX_NOTE,
   emptyLayer,
   entryKey,
-  keysOfLink,
   liveOf,
   sessionIdOf,
   valueOf,
@@ -28,6 +27,7 @@ import {
   editPersonalLayer,
   flushPersonalLayer,
   forgetLinkEntries,
+  linkEntryKeys,
   loadPersisted,
   personalDeviceKey,
   purgeOrphanedEntries,
@@ -222,14 +222,22 @@ export async function purgeOrphans(
   return purged;
 }
 
-/** How many notes and hides the layer holds on `linkId`: what removing the link would take with it. */
-export function linkEntryCount(linkId: string): number {
-  return keysOfLink(personalLayer(), linkId).length;
+/**
+ * The notes and hides on `linkId` that removing it would take with it, read from the SEALED copy (never
+ * from this store's own, which is empty until the Calendrier is on and loaded). `null` when the sealed
+ * copy cannot be read now. The caller says so in its confirmation, then passes the same list to
+ * {@link forgetPersonalLinkEntries}: what was announced is what goes.
+ */
+export function announceLinkEntries(linkId: string): Promise<string[] | null> {
+  return linkEntryKeys(linkId);
 }
 
-/** The member removed `linkId`: its notes and hides are deleted with it (see `forgetLinkEntries`). */
-export async function forgetPersonalLinkEntries(linkId: string): Promise<void> {
-  const n = await forgetLinkEntries(linkId);
+/** The member removed `linkId`: the entries announced for it are deleted with it (see `forgetLinkEntries`). */
+export async function forgetPersonalLinkEntries(
+  linkId: string,
+  announced: readonly string[] | null
+): Promise<void> {
+  const n = await forgetLinkEntries(linkId, announced);
   const userId = currentUserId();
   if (n > 0 && userId) await reload(userId);
 }

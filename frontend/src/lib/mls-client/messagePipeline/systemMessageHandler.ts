@@ -903,7 +903,14 @@ async function applyCalendarPersonal(
     return;
   }
   const { receivePersonalSnapshot } = await import('$lib/timetable/personalLayerSync');
-  const outcome = await receivePersonalSnapshot(userId, key, convoKey, data);
+  // The device the delivery says sent the frame must be the snapshot's own: acknowledgements are credited to it.
+  const outcome = await receivePersonalSnapshot(
+    userId,
+    key,
+    convoKey,
+    data,
+    ctx.deliveryMeta?.senderDeviceId
+  );
   if ('refused' in outcome) {
     console.error(`${tag} REFUSED: ${outcome.refused}`);
     return;

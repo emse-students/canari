@@ -18,14 +18,26 @@
  * EVICTION. A hide, an own slot and their tombstones (which carry the DATE of the session they deleted,
  * `a`) are dropped by the same rule on every device once that date lies before the cut-off
  * ({@link ageCutoff}), and an old one a stale snapshot brings back is dropped again at the next pass.
- * A NOTE NEVER AGES (owner, 2026-12-20), so its tombstone cannot age by a clock either: it is COMPACTED BY
- * PROOF ({@link compactNoteTombstones}) - dropped once every device currently in the "Mes notes" MLS tree
- * has published a snapshot carrying it (or a higher counter), after which nothing can bring the note
- * back. A growing edit past the budget is REFUSED, visibly, instead of forgetting anything.
+ * A NOTE NEVER AGES (owner, 2026-12-20), so it has NO tombstone: deleting it writes a FLOOR
+ * ({@link FloorBook}, `personalFloors.ts`) that refuses every entry of that key at or below the deleted
+ * counter, for ever on the device and on the wire until every device ever seen has acknowledged it. A growing
+ * edit past the budget is REFUSED, visibly, instead of forgetting anything.
  *
  * Pure: no DOM, no storage, no network. The only date is the `nowMs` a caller passes to {@link ageCutoff}.
  */
 import type { LinkRead } from './api';
+import {
+  EMPTY_BOOK,
+  MAX_FLOORS,
+  MAX_INCOMING_FLOORS,
+  floorsOf,
+  hashKey,
+  joinFloors,
+  noteCoverR,
+  refuses,
+  type FloorBook,
+  type Floors,
+} from './personalFloors';
 import type { CalEvent } from './timetableLogic';
 
 /** The snapshot's format number. A frame with another number is not read (and says so). */
@@ -238,8 +250,14 @@ export function liveCount(layer: Layer): number {
 
 /** What {@link editLayer} came to. `past`: a hide or an own slot on a session already past the age-out edge. */
 export type EditOutcome =
-  | { ok: true; layer: Layer; entry: LayerEntry | null }
-  | { ok: false; reason: 'full' | 'too_large' | 'invalid' | 'past' };
+  | {
+      ok: true;
+      layer: Layer;
+      entry: LayerEntry | null;
+      /** The floors after the edit, when it changed them (a deleted note): absent otherwise. */
+      floors?: Floors;
+    }
+  | { ok: false; reason: 'full' | 'too_large' | 'invalid' | 'past' | 'floors_full' };
 
 /** The encoded size of a layer, in characters. */
 function sizeOf(layer: Layer): number {
@@ -311,7 +329,9 @@ export function editLayer(
   value: EntryValue | null,
   deviceId: string,
   /** The age-out edge ({@link ageCutoff}): a hide or own slot before it is refused (`past`), never made and dropped silently. */
-  cutoffMs?: number
+  cutoffMs?: number,
+  /** What the device refuses already: a note's edit starts above its floor, a note's deletion adds one. */
+  book: FloorBook = EMPTY_BOOK
 ): EditOutcome {
   const kind = kindOf(key);
   if (kind === null || key.length > MAX_KEY || deviceId === '' || deviceId.length > MAX_PART) {
@@ -332,6 +352,19 @@ export function editLayer(
     const at = Date.parse(kind === 'h' ? (stored as HideValue).at : (stored as SlotValue).s);
     if (!Number.isNaN(at) && at < cutoffMs) return { ok: false, reason: 'past' };
   }
+  if (kind === 'n' && stored === null) {
+    // A NOTE IS DELETED BY A FLOOR, never a tombstone: nothing is left in the layer to bring it back.
+    if (!held) return { ok: false, reason: 'invalid' };
+    const h = hashKey(key);
+    const at = Math.max(held.r, noteCoverR(book, key)) + 1;
+    if (at > MAX_R) return { ok: false, reason: 'invalid' };
+    if (book.floors[h] === undefined && Object.keys(book.floors).length >= MAX_FLOORS) {
+      return { ok: false, reason: 'floors_full' };
+    }
+    const without = new Map(layer);
+    without.delete(key);
+    return { ok: true, layer: without, entry: null, floors: { ...book.floors, [h]: at } };
+  }
   let anchor: string | undefined;
   if (stored === null) {
     // Deleting what is not there is nothing to say; deleting what is already deleted is done.
@@ -339,7 +372,7 @@ export function editLayer(
     if (held.v === null) return { ok: true, layer, entry: held };
     anchor = anchorOf(held) ?? undefined;
   }
-  const r = (held?.r ?? 0) + 1;
+  const r = Math.max(held?.r ?? 0, kind === 'n' ? noteCoverR(book, key) : 0) + 1;
   if (r > MAX_R) return { ok: false, reason: 'invalid' };
   const entry: LayerEntry = {
     k: key,
@@ -383,6 +416,68 @@ export function mergeEntries(local: Layer, incoming: readonly LayerEntry[]): Mer
   return changed ? { layer: next, changed } : { layer: local, changed: false };
 }
 
+/** What {@link mergeState} came to. */
+export interface StateMerge {
+  layer: Layer;
+  /** The published floors after the merge. */
+  floors: Floors;
+  /** The layer or the floors differ from the local ones. */
+  changed: boolean;
+  /** A floor this device had neither published nor retired reached it: the news that is acknowledged by publishing. */
+  learnedFloor: boolean;
+}
+
+/**
+ * {@link mergeEntries} UNDER THE FLOORS. A floor of the sender (`incomingFloors`, or a note tombstone an
+ * older build wrote, read as one) joins ours when it is above both our floor and our retired one - that
+ * is {@link StateMerge.learnedFloor}; one already retired is stale news and is neither adopted nor
+ * answered, which is what ends an exchange. Every local entry the book then refuses is dropped, and an
+ * incoming entry it refuses is never taken. The merge stays commutative, associative and idempotent.
+ */
+export function mergeState(
+  local: Layer,
+  book: FloorBook,
+  incoming: readonly LayerEntry[],
+  incomingFloors: Floors
+): StateMerge {
+  const wire: Record<string, number> = { ...incomingFloors };
+  for (const e of incoming) {
+    if (e.v === null && kindOf(e.k) === 'n') {
+      const h = hashKey(e.k);
+      wire[h] = Math.max(wire[h] ?? 0, e.r);
+    }
+  }
+  const news: Record<string, number> = {};
+  for (const [h, r] of Object.entries(wire)) {
+    if (r > Math.max(book.floors[h] ?? 0, book.retired[h] ?? 0)) news[h] = r;
+  }
+  const joined = joinFloors(book.floors, news);
+  const next: FloorBook = { floors: joined.floors, retired: book.retired };
+  const layer = new Map(local);
+  let layerChanged = false;
+  for (const e of local.values()) {
+    if (refuses(next, e.k, e.r)) {
+      layer.delete(e.k);
+      layerChanged = true;
+    }
+  }
+  for (const entry of incoming) {
+    if (entry.v === null && kindOf(entry.k) === 'n') continue;
+    if (refuses(next, entry.k, entry.r)) continue;
+    const held = layer.get(entry.k);
+    if (!held || beats(entry, held)) {
+      layer.set(entry.k, entry);
+      layerChanged = true;
+    }
+  }
+  return {
+    layer: layerChanged ? layer : local,
+    floors: joined.floors,
+    changed: layerChanged || joined.raised.length > 0,
+    learnedFloor: joined.raised.length > 0,
+  };
+}
+
 /**
  * What a snapshot CLAIMS to hold, key by key, whether or not this build can read the value: the basis of
  * the answer rule. An entry this build cannot read (a value a newer build accepts, a counter past the
@@ -421,16 +516,27 @@ export function holdsNewerThan(local: Layer, claims: readonly Claim[]): boolean 
   return false;
 }
 
-/** The snapshot frame's data: the writer's device id and every entry in key order. */
+/** The snapshot frame's data: the writer's device id, every entry in key order and the floors it still publishes. */
 export interface SnapshotData {
   v: typeof LAYER_FORMAT;
   d: string;
   e: LayerEntry[];
+  /** The published floors, by key hash; absent when there are none. */
+  f?: Floors;
 }
 
-/** The snapshot of `layer` as the frame's JSON text. */
-export function encodeSnapshot(layer: Layer, deviceId: string): string {
-  const data: SnapshotData = { v: LAYER_FORMAT, d: deviceId, e: entriesOf(layer) };
+/**
+ * The snapshot of `layer` as the frame's JSON text. The floors ride with it but are NOT part of the layer's
+ * size budget ({@link MAX_SNAPSHOT_CHARS}): they have their own cap ({@link MAX_FLOORS}).
+ */
+export function encodeSnapshot(layer: Layer, deviceId: string, floors?: Floors): string {
+  const f = floors ? Object.keys(floors).sort() : [];
+  const data: SnapshotData = {
+    v: LAYER_FORMAT,
+    d: deviceId,
+    e: entriesOf(layer),
+    ...(f.length > 0 ? { f: Object.fromEntries(f.map((h) => [h, floors![h]])) } : {}),
+  };
   return JSON.stringify(data);
 }
 
@@ -442,9 +548,9 @@ export function encodeSnapshot(layer: Layer, deviceId: string): string {
 export function parseSnapshot(
   data: unknown
 ):
-  | { ok: true; entries: LayerEntry[]; claims: Claim[]; dropped: number }
+  | { ok: true; entries: LayerEntry[]; claims: Claim[]; floors: Floors; dropped: number }
   | { ok: false; reason: 'format' } {
-  const raw = data as { v?: unknown; e?: unknown } | null;
+  const raw = data as { v?: unknown; e?: unknown; f?: unknown } | null;
   if (!raw || raw.v !== LAYER_FORMAT || !Array.isArray(raw.e))
     return { ok: false, reason: 'format' };
   const entries: LayerEntry[] = [];
@@ -492,7 +598,8 @@ export function parseSnapshot(
     if (claim) claim.x = tieKey(entry);
     entries.push(entry);
   }
-  return { ok: true, entries, claims, dropped };
+  const wired = floorsOf(raw.f, MAX_INCOMING_FLOORS, MAX_R);
+  return { ok: true, entries, claims, floors: wired.floors, dropped: dropped + wired.dropped };
 }
 
 /** How far inside a read's window an entry must lie to be purged: a session moved a little stays safe. */
@@ -563,75 +670,6 @@ export function keysOfLink(layer: Layer, linkId: string): string[] {
     }
   }
   return out;
-}
-
-/**
- * Which devices have PUBLISHED each note tombstone: key to the device ids whose snapshot carried that
- * tombstone or a higher counter for the key. Durable (sealed with the layer); only note tombstones.
- */
-export type Acked = Record<string, string[]>;
-
-/**
- * Records that device `from` published a snapshot whose `claims` are given: for every note tombstone of
- * `layer` the snapshot carries (the same counter, device and tie-break, or a higher counter), `from`
- * has acknowledged it. Pure; returns `acked` itself when nothing changed.
- */
-export function recordAcks(
-  acked: Acked,
-  layer: Layer,
-  claims: readonly Claim[],
-  from: string
-): Acked {
-  if (from === '') return acked;
-  const theirs = new Map(claims.map((c) => [c.k, c]));
-  let next: Acked | null = null;
-  for (const e of layer.values()) {
-    if (e.v !== null || kindOf(e.k) !== 'n') continue;
-    const c = theirs.get(e.k);
-    if (!c) continue;
-    const carries =
-      c.r > e.r || (c.r === e.r && c.d === e.d && (c.x === undefined || c.x === tieKey(e)));
-    if (!carries || acked[e.k]?.includes(from)) continue;
-    next ??= { ...acked };
-    next[e.k] = [...(next[e.k] ?? []), from];
-  }
-  return next ?? acked;
-}
-
-/**
- * COMPACTION BY PROOF of the note tombstones: one is dropped once EVERY device currently in the self
- * thread's MLS tree (other than this one) has acknowledged it ({@link recordAcks}); a device that left
- * the tree no longer counts. Nothing can bring the note back then: every device that could hold it live
- * has published a snapshot holding its deletion. `treeDevices` null (the tree not read, not confirmed)
- * compacts nothing. Acks of keys that are no longer a note tombstone are forgotten.
- */
-export function compactNoteTombstones(
-  layer: Layer,
-  acked: Acked,
-  treeDevices: readonly string[] | null,
-  selfDevice: string
-): { layer: Layer; acked: Acked; dropped: string[] } {
-  const tombstones = new Set<string>();
-  for (const e of layer.values()) if (e.v === null && kindOf(e.k) === 'n') tombstones.add(e.k);
-  const keptAcks: Acked = {};
-  for (const k of Object.keys(acked)) if (tombstones.has(k)) keptAcks[k] = acked[k];
-  const dropped: string[] = [];
-  if (treeDevices !== null) {
-    const others = treeDevices.filter((d) => d !== selfDevice);
-    for (const k of tombstones) {
-      if (others.every((d) => keptAcks[k]?.includes(d))) dropped.push(k);
-    }
-  }
-  if (dropped.length === 0) {
-    const same = Object.keys(keptAcks).length === Object.keys(acked).length;
-    return { layer, acked: same ? acked : keptAcks, dropped };
-  }
-  const next = new Map(layer);
-  for (const k of dropped) {
-    next.delete(k);
-    delete keptAcks[k];
-  }
-  return { layer: next, acked: keptAcks, dropped };
 }
 
 /** The session ids of every event of a read, per link, for {@link orphanKeys}. */

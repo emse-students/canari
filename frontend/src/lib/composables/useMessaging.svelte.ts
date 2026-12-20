@@ -4294,9 +4294,16 @@ export function useMessaging() {
     }
 
     // A row typed "Mes notes" takes a text OR a file only when its MLS tree says so (nothing is claimed yet).
-    if (convo.conversationType === 'self' && !(await confirmSelfStrict(ctx, ctx.selectedContact))) {
+    const sentTo = ctx.selectedContact;
+    if (convo.conversationType === 'self' && !(await confirmSelfStrict(ctx, sentTo))) {
       ctx.log('[SEND] Abort: the row is typed Mes notes but its MLS tree does not confirm it.');
-      sayOnScreen(m.chat_send_error_generic());
+      // A row still typed self was not demoted: its group is not held yet (or not readable yet), which
+      // passes by itself - say that; a demoted row is a real refusal.
+      sayOnScreen(
+        ctx.conversations.get(sentTo)?.conversationType === 'self'
+          ? m.conversation_self_arriving()
+          : m.chat_send_error_generic()
+      );
       return false;
     }
 

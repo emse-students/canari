@@ -9407,6 +9407,7 @@
   "timetable_layer_own_slot": "Ton créneau",
   "timetable_layer_no_identity": "Ce cours ne peut être ni masqué ni annoté.",
   "timetable_layer_error_full": "Ta liste personnelle est pleine. Supprime une note, un créneau ou un cours masqué pour continuer ; l'espace se libère une fois tes autres appareils synchronisés.",
+  "timetable_layer_error_floors_full": "Tu ne peux plus supprimer de note pour l'instant : trop de suppressions attendent encore que tous tes appareils soient synchronisés. Ouvre l'app sur tes autres appareils, puis réessaie.",
   "timetable_layer_error_not_kept": "Ce changement n'a pas pu être gardé sur cet appareil. Déverrouille l'app et réessaie.",
   "timetable_layer_error_invalid": "Ce changement n'est pas valide.",
   "timetable_add_slot": "Ajouter un créneau",
