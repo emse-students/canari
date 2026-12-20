@@ -95,6 +95,7 @@ import {
   drainOwedDmReadMarksOnOutbox,
   flushOwedDmReadMarks,
   queuedReadWatermarkAt,
+  sendCalendarPersonal,
   sendReadWatermark,
 } from './messaging';
 import {
@@ -4446,6 +4447,35 @@ describe('outbox - a read watermark supersedes the unsent one of its conversatio
     await outboxIdle();
     await outbox.flush();
     expect(sentAts(mlsService)).toEqual([250]);
+  });
+
+  it('a calendar_personal snapshot supersedes the unsent one of its thread, and only that thread', async () => {
+    const storage = makeStorage();
+    const mlsService = makeMls();
+    connectivity.notifyServerUnreachable('test');
+    const outbox = registerOutbox(makeDeps({ mlsService, storage }));
+    const snap = (n: number) => JSON.stringify({ v: 1, d: 'dev', e: [], n });
+
+    await sendCalendarPersonal('self', snap(1));
+    await sendCalendarPersonal('other', snap(9));
+    await sendCalendarPersonal('self', snap(2));
+    await read(100, 'self');
+    const queued = [...storage._map.values()].map((e: OutboxEntry) => ({
+      conversationId: e.conversationId,
+      event: decodeAppMessage(e.controlProto!)?.system?.event,
+    }));
+    // One snapshot per thread, and the watermark of the self thread is left alone.
+    expect(queued.filter((q) => q.event === 'calendar_personal')).toHaveLength(2);
+    expect(queued.filter((q) => q.event === 'read_watermark')).toHaveLength(1);
+
+    connectivity.notifyServerReachable();
+    await outboxIdle();
+    await outbox.flush();
+    const sent = mlsService.sendMessage.mock.calls
+      .map((c: unknown[]) => decodeAppMessage(c[1] as Uint8Array)?.system)
+      .filter((x: { event?: string } | undefined) => x?.event === 'calendar_personal')
+      .map((x: { data?: string } | undefined) => JSON.parse(x?.data ?? '{}').n);
+    expect(sent.sort()).toEqual([2, 9]);
   });
 
   // A PROCESS KILLED INSIDE THE 2 s DEBOUNCE: the mark was decided and written down, the debounce

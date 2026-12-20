@@ -635,17 +635,38 @@ describe('a deleted note is a floor, never a tombstone', () => {
     expect(mergeState(emptyLayer(), floors, [other, hide], {}).layer.size).toBe(2);
   });
 
-  it('a note tombstone an older build sent is read as a floor', () => {
-    const tomb: LayerEntry = { k: K, r: 5, d: 'old', v: null };
-    const merged = mergeState(live(), {}, [tomb], {});
-    expect(merged.layer.has(K)).toBe(false);
-    expect(merged.floors[hashKey(K)]).toBe(5);
+  it('a note tombstone is not a deletion any more: it is invalid and counted', () => {
+    const raw = JSON.stringify({ v: 1, d: 'old', e: [{ k: K, r: 5, d: 'old', v: null }] });
+    const parsed = parseSnapshot(JSON.parse(raw));
+    if (!parsed.ok) throw new Error('format');
+    expect(parsed.entries).toEqual([]);
+    expect(parsed.dropped).toBe(1);
   });
 
-  it('says which live local entries a joined floor removed, so the writer can be told', () => {
+  it('says which live local entries a joined floor removed, with that floor, so the writer can be told', () => {
     const merged = mergeState(live(), {}, [], { [hashKey(K)]: 2 });
-    expect(merged.removed.map((e) => e.k)).toEqual([K]);
-    expect(merged.removed[0].d).toBe('me');
+    expect(merged.removed.map((x) => x.entry.k)).toEqual([K]);
+    expect(merged.removed[0].entry.d).toBe('me');
+    expect(merged.removed[0].floor).toBe(2);
+  });
+
+  it('a snapshot of 5000 floors with 7-digit counters and 120 KB of entries stays under its stated ceiling', () => {
+    const floors: Record<string, number> = {};
+    for (let i = 0; i < MAX_FLOORS; i++) floors[i.toString(16).padStart(16, '0')] = 1_000_000 + i;
+    let layer = emptyLayer();
+    for (let i = 0; layer.size < 400 && i < 2000; i++) {
+      const edit = editLayer(
+        layer,
+        entryKey('n', sessionIdOf('l1', `u${i}`, 't')!),
+        { at: AT, t: 'x'.repeat(250) },
+        'dev'
+      );
+      if (edit.ok) layer = edit.layer;
+    }
+    const size = encodeSnapshot(layer, 'dev', floors).length;
+    // The ceiling: the layer budget plus the floors' own room (5000 x ~29 chars), stated, not measured away.
+    expect(size).toBeLessThanOrEqual(MAX_SNAPSHOT_CHARS + 5000 * 30);
+    expect(size).toBeGreaterThan(5000 * 28);
   });
 
   it('merging floors and entries gives the same result in any order, and twice changes nothing', () => {

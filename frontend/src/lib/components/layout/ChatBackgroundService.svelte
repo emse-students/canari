@@ -705,7 +705,7 @@
         send: sendCalendarPersonal,
       });
     });
-    // A deletion made on another device removed a note this device wrote and had not told yet: said once.
+    // A deletion made on another device won a tie against a note edit this device made (the deleting device never saw it): said, a deliberate delete is silent.
     const offLost = onPersonalNotesLostToDeletion(() =>
       showToast(m.timetable_layer_own_note_deleted(), 'info')
     );

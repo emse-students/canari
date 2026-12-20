@@ -396,16 +396,15 @@ export interface StateMerge {
   floors: Floors;
   /** The layer or the floors differ from the local ones. */
   changed: boolean;
-  /** The live local entries a floor of this merge removed: the caller tells the member when one is its own unsent edit. */
-  removed: LayerEntry[];
+  /** The live local entries a floor of this merge removed, each with the note floor that removed it (0 for a removed link). */
+  removed: { entry: LayerEntry; floor: number }[];
   /** How many floors past {@link MAX_FLOORS} the join had to leave out (the lowest counters): an error to log, never silent. */
   floorsDropped: number;
 }
 
 /**
  * Merges a snapshot into `local` UNDER THE FLOORS: per key the entry that {@link beats} the other stays,
- * a floor of the sender (`incomingFloors`, or a note tombstone an older build wrote, read as one) joins
- * ours by the higher counter and is held to {@link MAX_FLOORS} keeping the highest, every local entry the
+ * a floor of the sender (`incomingFloors`) joins ours by the higher counter and is held to {@link MAX_FLOORS} keeping the highest, every local entry the
  * floors then refuse is dropped, and an incoming entry they refuse is never taken. The same set of
  * snapshots gives the same layer in any order, and merging twice changes nothing.
  */
@@ -415,26 +414,18 @@ export function mergeState(
   incoming: readonly LayerEntry[],
   incomingFloors: Floors
 ): StateMerge {
-  const wire: Record<string, number> = { ...incomingFloors };
-  for (const e of incoming) {
-    if (e.v === null && kindOf(e.k) === 'n') {
-      const h = hashKey(e.k);
-      wire[h] = Math.max(wire[h] ?? 0, e.r);
-    }
-  }
-  const joined = joinFloors(floors, wire);
+  const joined = joinFloors(floors, incomingFloors);
   const capped = capFloors(joined.floors, MAX_FLOORS);
   const layer = new Map(local);
-  const removed: LayerEntry[] = [];
+  const removed: { entry: LayerEntry; floor: number }[] = [];
   for (const e of local.values()) {
     if (refuses(capped.floors, e.k, e.r)) {
       layer.delete(e.k);
-      if (e.v !== null) removed.push(e);
+      if (e.v !== null) removed.push({ entry: e, floor: noteCoverR(capped.floors, e.k) });
     }
   }
   let layerChanged = removed.length > 0 || layer.size !== local.size;
   for (const entry of incoming) {
-    if (entry.v === null && kindOf(entry.k) === 'n') continue;
     if (refuses(capped.floors, entry.k, entry.r)) continue;
     const held = layer.get(entry.k);
     if (!held || beats(entry, held)) {
@@ -542,6 +533,11 @@ export function parseSnapshot(
           };
     if (claim) claims.push(claim);
     const kind = key !== null ? kindOf(key) : null;
+    // A note is never a tombstone (its deletion is a floor): such an entry is not one of ours.
+    if (kind === 'n' && e?.v === null) {
+      dropped += 1;
+      continue;
+    }
     const ok =
       e !== null &&
       kind !== null &&

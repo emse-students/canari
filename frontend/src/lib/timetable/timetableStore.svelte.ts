@@ -292,11 +292,10 @@ export async function dropLink(
   /** What the confirmation announced ({@link announceLinkEntries}); `null` announced nothing, so nothing goes. */
   announced: readonly string[] | null = null
 ): Promise<void> {
+  // The link's floor FIRST: a refusal throws and leaves the link in place, never a link gone with its
+  // notes live and invisible. The confirmation said so: its notes and hides go (never from an absence).
+  await forgetPersonalLinkEntries(id, announced);
   adoptAccount(await removeTimetableLink(id));
-  // The confirmation said so: the link's notes and hides go with it (never from an absence).
-  await forgetPersonalLinkEntries(id, announced).catch((e: unknown) =>
-    Log.w('timetable', `the removed link's notes could not be deleted: ${String(e)}`)
-  );
   if (read) read = { ...read, links: read.links.filter((l) => l.linkId !== id) };
   writeSnapshot();
 }

@@ -145,9 +145,10 @@ const listeners = new Set<(userId: string) => void>();
 const noticeListeners = new Set<(count: number) => void>();
 
 /**
- * Tells `listener` when a deletion made on another device removed notes this device wrote and had not
- * told yet (their edit may never have been seen): the host shows one notice. A delete beats an older or
- * tied edit: the floors carry no causal history (accepted, the decision page says why).
+ * Tells `listener` when a deletion made on another device removed a note this device wrote AFTER the
+ * deleting device last saw it: the delete won a tie against an edit it never saw (the floor equals the
+ * edit's counter). A deliberate delete of a note the deleter had seen is silent. The floors carry no
+ * causal history, so this tie is the one case that is told (the decision page says why).
  */
 export function onPersonalNotesLostToDeletion(listener: (count: number) => void): () => void {
   noticeListeners.add(listener);
@@ -619,12 +620,13 @@ export async function receivePersonalSnapshot(
         { ...held, layer: merge.layer, floors: merge.floors },
         'received'
       );
-      // A note THIS device wrote, removed by a floor that came from another device: that delete may not
-      // have seen the edit (the floors carry no causal history, so last-writer-wins by counter: a delete
-      // beats an older or tied edit). Said to the member, never silent. It is also told for a note the
-      // member deleted elsewhere on purpose (nothing tells the two apart): true either way.
+      // A note THIS device wrote, removed by a floor from another device that EQUALS its counter: the
+      // deleting device had seen the counter below, so it never saw this edit and the delete won a tie.
+      // A floor above the counter means the delete saw it: deliberate, silent.
       const own = carrier?.deviceId ?? '';
-      const lostOwn = merge.removed.filter((e) => e.d === own && kindOf(e.k) === 'n');
+      const lostOwn = merge.removed.filter(
+        (x) => x.entry.d === own && kindOf(x.entry.k) === 'n' && x.entry.r === x.floor
+      );
       if (lostOwn.length > 0) {
         Log.i(
           'timetable',
@@ -635,7 +637,7 @@ export async function receivePersonalSnapshot(
       // AN ANSWER is owed only when the sender lacks something this device holds: an entry it claims
       // lower, or a floor it lacks. Floors only grow, so the exchange ends.
       const answer =
-        holdsNewerThan(aged.layer, parsed.claims) || floorsAhead(aged.floors, coverOf(parsed));
+        holdsNewerThan(aged.layer, parsed.claims) || floorsAhead(aged.floors, parsed.floors);
       const layerChanged = !layersEqual(aged.layer, held.layer);
       if (layerChanged || aged.floors !== held.floors) await persist(userId, deviceKey, aged);
       if (layerChanged) notify(userId);
@@ -674,18 +676,6 @@ export async function receivePersonalSnapshot(
     });
   }
   return { merged: step.changed, answered, dropped: parsed.dropped };
-}
-
-/** The floors a parsed snapshot carries, a note tombstone an older build wrote counting as one. */
-function coverOf(parsed: { entries: readonly LayerEntry[]; floors: Floors }): Floors {
-  const floors: Record<string, number> = { ...parsed.floors };
-  for (const e of parsed.entries) {
-    if (e.v === null && kindOf(e.k) === 'n') {
-      const h = hashKey(e.k);
-      floors[h] = Math.max(floors[h] ?? 0, e.r);
-    }
-  }
-  return floors;
 }
 
 /**
@@ -745,6 +735,7 @@ export function purgeOrphanedEntries(
     let layer = held.layer;
     let floors = held.floors;
     let purged = 0;
+    let refused = 0;
     for (const key of doomed) {
       const edit = editLayer(layer, key, null, c.deviceId, undefined, floors);
       if (edit.ok) {
@@ -752,12 +743,15 @@ export function purgeOrphanedEntries(
         floors = edit.floors ?? floors;
         purged += 1;
       } else {
-        // A purge the floors' cap refuses is not a purge: it stays a candidate, and it is said.
-        console.error(
-          `[CAL-PERSONAL] a note of a vanished session could not be deleted (${edit.reason}): it stays`
-        );
+        // A purge the floors' cap refuses is not a purge: it stays a candidate, and it is said once below.
+        refused += 1;
         absent[key] = held.absent[key] ?? identityOf(key);
       }
+    }
+    if (refused > 0) {
+      console.error(
+        `[CAL-PERSONAL] ${refused} notes of vanished sessions could not be deleted (the floors are at the cap of ${MAX_FLOORS}): they stay`
+      );
     }
     const changed = purged > 0;
     const sameAbsent = JSON.stringify(absent) === JSON.stringify(held.absent);
@@ -792,6 +786,11 @@ export async function linkEntryKeys(linkId: string): Promise<string[] | null> {
   return loaded.status === 'ok' ? keysOfLink(loaded.layer, linkId) : null;
 }
 
+/** Whether the floor of a removed link was written, or why not. */
+export type LinkFloorResult =
+  | { ok: true; n: number }
+  | { ok: false; reason: 'locked' | 'unreadable' | 'floors_full' | 'not_kept' };
+
 /**
  * The member REMOVES a link: the hides and notes the confirmation announced (`announced`, from
  * {@link linkEntryKeys}) go with it, and the LINK ITSELF is written as a floor, so an entry another
@@ -800,26 +799,46 @@ export async function linkEntryKeys(linkId: string): Promise<string[] | null> {
  * (`orphanKeys`). Re-adding the link is a new link. With `announced` null (the sealed copy could not
  * be read when the member confirmed) nothing is touched: nothing was announced.
  *
- * @returns how many entries were deleted
+ * The floor is written BEFORE the server forgets the link, so a refusal leaves the link in place (a
+ * refused removal is shown, never a link gone with notes live and invisible). The one residual: the floor
+ * written and the server then failing, the notes are already deleted and a retry completes the removal.
+ *
+ * @returns how many entries were deleted, or why nothing was
  */
 export function forgetLinkEntries(
   linkId: string,
   announced: readonly string[] | null
-): Promise<number> {
+): Promise<LinkFloorResult> {
   return rmw(async () => {
     const userId = currentUserId();
     const c = carrier;
     const deviceKey = c?.deviceKey() ?? null;
-    if (!userId || !c || !deviceKey) return 0;
+    if (!userId || !c || !deviceKey) {
+      Log.w('timetable', 'personal layer: locked, the removed link could not be floored');
+      return { ok: false, reason: 'locked' };
+    }
     if (announced === null) {
       Log.w(
         'timetable',
         'personal layer: the layer could not be read when the link was removed, its notes were not announced and are left alone'
       );
-      return 0;
+      return { ok: false, reason: 'unreadable' };
     }
     const loaded = await loadPersisted(userId, deviceKey);
-    if (loaded.status !== 'ok') return 0;
+    if (loaded.status !== 'ok') {
+      Log.w(
+        'timetable',
+        'personal layer: the layer cannot be read, the removed link was not floored'
+      );
+      return { ok: false, reason: 'unreadable' };
+    }
+    const h = hashKey(linkFloorKey(linkId));
+    if (loaded.floors[h] === undefined && Object.keys(loaded.floors).length >= MAX_FLOORS) {
+      console.error(
+        `[CAL-PERSONAL] the removal of a link was refused: the floors are at the cap of ${MAX_FLOORS}`
+      );
+      return { ok: false, reason: 'floors_full' };
+    }
     const layer = new Map(loaded.layer);
     let n = 0;
     let past = 0;
@@ -837,17 +856,17 @@ export function forgetLinkEntries(
         `personal layer: ${past} entries of the removed link were not in the confirmation`
       );
     }
-    const h = hashKey(linkFloorKey(linkId));
     const floors = { ...loaded.floors, [h]: LINK_FLOOR };
     if (
       (await persist(userId, deviceKey, { ...loaded, layer, floors, dirty: true })) !== 'written'
     ) {
-      return 0;
+      Log.w('timetable', 'personal layer: the removed link floor was not written');
+      return { ok: false, reason: 'not_kept' };
     }
     Log.i('timetable', `personal layer: ${n} entries of a removed link deleted with it`);
     notify(userId);
     void flushPersonalLayer();
-    return n;
+    return { ok: true, n };
   });
 }
 

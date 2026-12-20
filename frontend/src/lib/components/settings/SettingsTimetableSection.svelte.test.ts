@@ -188,8 +188,7 @@ describe('a saved link', () => {
     api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
     const root = await render();
     root.querySelector<HTMLElement>('[data-remove-link="l1"]')!.click();
-    await settle();
-    expect(api.removeTimetableLink).toHaveBeenCalledWith('l1');
+    await vi.waitFor(() => expect(api.removeTimetableLink).toHaveBeenCalledWith('l1'));
   });
 });
 

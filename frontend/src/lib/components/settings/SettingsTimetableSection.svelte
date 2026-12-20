@@ -29,7 +29,10 @@
   } from '$lib/timetable/timetableStore.svelte';
   import { LINK_PALETTE, isEmsePortalLink } from '$lib/timetable/timetableLogic';
   import { showConfirm } from '$lib/stores/confirm.svelte';
-  import { announceLinkEntries } from '$lib/timetable/personalLayerStore.svelte';
+  import {
+    announceLinkEntries,
+    LinkRemovalRefused,
+  } from '$lib/timetable/personalLayerStore.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
 
@@ -146,7 +149,14 @@
     try {
       await dropLink(id, announced);
     } catch (err) {
-      showToast(timetableErrorText(err), 'error');
+      showToast(
+        err instanceof LinkRemovalRefused
+          ? err.reason === 'floors_full'
+            ? m.timetable_remove_blocked_floors_full()
+            : m.timetable_remove_blocked_unreadable()
+          : timetableErrorText(err),
+        'error'
+      );
     }
   }
 </script>

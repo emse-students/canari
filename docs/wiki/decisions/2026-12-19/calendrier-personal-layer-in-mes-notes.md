@@ -79,8 +79,9 @@ the same set of frames hold the same layer, in any order, with repeats (proved b
   merge (whoever sends it, whenever) and dropped locally; deleting writes the deleted counter plus one; an edit of the key
   starts above its floor, so a re-created note wins. The floors are a grow-only set joined by the higher counter, so any order
   of exchange gives the same set. A removed LINK is a floor on the pseudo key `L:<linkId>` at the highest counter (link ids are
-  never reused): a note or hide another device wrote on it and syncs late is dropped on arrival. A note tombstone an older
-  build sent is read as a floor.
+  never reused): a note or hide another device wrote on it and syncs late is dropped on arrival, **silently, because
+  removing a link is deliberate** (an unseen note on a link another device removed is not told). No build with this layer ever
+  shipped, so a note tombstone is simply invalid on the wire (counted as dropped), never read as a floor.
   - **Why no release.** An earlier design published a floor until every known device had acknowledged it, then retired it. A
     deep review refuted it three ways: a device that ARRIVES after the release (a new enrolment, a sealed copy that would not
     open and restarted empty) writes r=1 on the released key and every releaser silently refuses it, so the layer forks for
@@ -100,9 +101,13 @@ the same set of frames hold the same layer, in any order, with repeats (proved b
     and a counter of up to 7 digits), so about **120 000 characters**: the size of the layer's own budget, a snapshot never
     exceeding about twice the layer's. They sit OUTSIDE MAX_LIVE and the layer's 120 000 characters. **The cap is held in two
     places.** A local deletion past it is REFUSED (`floors_full`, a Paraglide message in French and English that says the
-    truth and the way out: keep the note, or empty its text instead of deleting it). A JOIN past it (a peer's snapshot) keeps
+    truth and nothing more: "Tu as atteint la limite de notes supprimées sur ce compte ; cette note ne peut plus être
+    supprimée." It names no way out, because emptying the text is itself a delete, and **the limit is permanent per account**:
+    floors are never released). A link removal is refused the same way at the cap, with its own message, before anything is
+    removed. A JOIN past it (a peer's snapshot) keeps
     the highest counters and writes an ERROR line that accuses ("N floors past the cap ... deleted notes may come back"), never
-    silently; a removed link's floor outranks every note's. **The arithmetic:** 5000 deletions is 13.7 years at one deleted
+    silently, once per join; a removed link's floor outranks every note's. A purge refused by the cap logs ONE error per
+    read with the count of refused keys, never one per key. **The arithmetic:** 5000 deletions is 13.7 years at one deleted
     note a day, 2.7 years at five a day, and a student deletes a few notes a week, so decades; the cap exists to bound a
     hostile or runaway sender, not to be met.
   - **The accepted residual: the hash.** 64 bits (FNV-1a); a collision between two note keys would make one's floor refuse the
@@ -112,9 +117,12 @@ the same set of frames hold the same layer, in any order, with repeats (proved b
     or TIED edit: the floor refuses a counter at or below it, and floors carry no causal history (no per-device vector, which
     would grow with every device that ever existed and is exactly what made the release machinery fragile). So an edit made
     offline on another device, or a note a fresh device wrote on a key that was deleted before it arrived, is dropped when the
-    floor reaches it. **It is never silent:** a device that learns a floor which removes a note IT wrote shows one notice ("Une
-    note de ton calendrier a été supprimée depuis un autre appareil", with a log line); nothing tells a deliberate delete on
-    another device from an unseen one, so it is told for both, and it is true for both. A later edit (a higher counter) wins and
+    floor reaches it. **It is told only when the loss is real:** the deleting
+    device writes the floor as the counter it SAW plus one, so a floor EQUAL to the counter of an edit this device wrote means
+    the delete never saw that edit, and the writer gets one notice ("Une modification de note a été écrasée par une suppression
+    faite depuis un autre appareil", with a log line). A floor above the counter is a deliberate delete of a note the deleter had
+    seen: silent (the notice would otherwise be noise on every delete). Nothing about the wire changes: `f` values stay plain
+    numbers, and **no (counter, device) pair is ever put in `f`**, or an older device would answer for ever. A later edit (a higher counter) wins and
     survives.
 - **Ties between entries of the same counter and device** settle on `tieKey`: the core value fields first, then how many
   optional fields the entry carries (`t`, `o`, `a`), then the full text, so a build that does not write an optional
@@ -134,7 +142,9 @@ skipped, at least one event) are what make that rare. No server change.
   (`forgetLinkEntries`); re-adding the link is a new link. **The count is read from the SEALED copy before the member confirms**
   (`linkEntryKeys`), not from the screen's copy (empty while the Calendrier is off or not yet loaded), and the same list is what
   goes. A copy that cannot be read REFUSES the removal, with a visible message, instead of half doing it (a dead link with no
-  floor). The clause about the notes is shown whenever the removal will write the link's floor, which is always. The link itself
+  floor). **The link's floor is written FIRST, then the server forgets the link**: a refusal (session locked, copy unreadable,
+  write failed, floors at the cap) is shown and removes nothing, never a link gone with its notes live and invisible. The one
+  residual: the floor written and the server then failing, the notes are already deleted and a retry completes the removal. The clause about the notes is shown whenever the removal will write the link's floor, which is always. The link itself
   becomes a floor, so a note another device wrote on it is dropped when it syncs.
 - **The sealed copy is rewritten under the Web Lock only for the read-modify-write** (never across the carrier's
   `ensureSelf`/`send`); an edit made while a send is pending keeps the layer dirty and is sent next.
@@ -249,6 +259,11 @@ its layer stays empty and nothing breaks. A new app never fails on an old peer: 
 - **The Android native outbox mirror never holds this frame.** `outbox_pending.ndjson` keeps control entries' proto in
   clear for the background sender, and this snapshot carries the member's notes; `toMirrorEntry` keeps the event out, so
   only the foreground flush sends it (and the next opening announces again if it was not).
+
+- **A queued snapshot is replaced by a newer one.** The outbox's latest-wins mechanism (`LatestWins`, as for read
+  watermarks) withdraws an unsent `calendar_personal` frame of the same self thread when a newer one is queued: a snapshot is the
+  whole layer and floors, so the newest holds what an older one carried. The queued ones carry 0 and the new one the largest
+  number, so none is ever "covered" and no clock or counter is involved.
 
 ## The owner's two open questions, answered by the conservative default (2026-12-19)
 

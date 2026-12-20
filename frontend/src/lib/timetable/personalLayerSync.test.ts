@@ -734,7 +734,7 @@ describe('a deleted note is a floor, and floors are never released', () => {
     expect(await sendsDuring(settle)).toBe(0);
   });
 
-  it('tells the member when a deletion made elsewhere removes a note this device wrote', async () => {
+  it('a deliberate delete of a note the deleter had seen tells the writer nothing', async () => {
     const a = makeDevice('devA');
     const b = makeDevice('devB');
     await note(a, 'mine');
@@ -744,15 +744,41 @@ describe('a deleted note is a floor, and floors are never released', () => {
     const off = onPersonalNotesLostToDeletion((n) => told.push(n));
     await deliver(b, a);
     off();
+    expect(told).toEqual([]);
+    expect(await noteText(a)).toBeNull();
+  });
+
+  it('tells the writer once when the delete won a tie against an edit it never saw', async () => {
+    const a = makeDevice('devA');
+    const b = makeDevice('devB');
+    await note(a, 'mine');
+    await settle();
+    await remove(b); // B saw the counter k: its floor is k+1
+    await note(a, 'edited meanwhile'); // A's edit is at k+1, equal to the floor
+    const told: number[] = [];
+    const off = onPersonalNotesLostToDeletion((n) => told.push(n));
+    await deliver(b, a);
+    off();
     expect(told).toEqual([1]);
     expect(await noteText(a)).toBeNull();
-    // The writer of a note nobody else deleted is told nothing.
-    await note(a, 'second');
-    const none: number[] = [];
-    const off2 = onPersonalNotesLostToDeletion((n) => none.push(n));
+  });
+
+  it('two devices past the floor cap hold equal floors and send nothing more than the one edit', async () => {
+    const a = makeDevice('devA');
+    const b = makeDevice('devB');
+    const wire: Record<string, number> = {};
+    for (let i = 0; i < 5003; i++) wire[i.toString(16).padStart(16, '0')] = 1 + (i % 7);
+    for (const d of [a, b]) {
+      await as(d, () =>
+        receivePersonalSnapshot('me', KEY, 'self-1', { v: 1, d: 'devZ', e: [], f: wire }, 'devZ')
+      );
+    }
+    const before = world.sends;
+    await note(a, 'after the cap');
     await settle();
-    off2();
-    expect(none).toEqual([]);
+    expect(world.sends - before).toBe(1);
+    expect(await floorsOf(a)).toEqual(await floorsOf(b));
+    expect(await noteText(b)).toBe('after the cap');
   });
 
   it('a join past the cap keeps the highest floors and ACCUSES it, never silently', async () => {
@@ -788,7 +814,7 @@ describe('removing a link deletes its notes and hides, as the one explicit way',
       await editPersonalLayer(other, { at: AT, t: 'on l2' });
       const announced = await linkEntryKeys('l1');
       expect(announced?.sort()).toEqual([HIDE, NOTE].sort());
-      expect(await forgetLinkEntries('l1', announced)).toBe(2);
+      expect(await forgetLinkEntries('l1', announced)).toEqual({ ok: true, n: 2 });
     });
     const layer = await layerOf(a);
     expect(layer.has(NOTE)).toBe(false);
@@ -809,11 +835,34 @@ describe('removing a link deletes its notes and hides, as the one explicit way',
     expect(Object.keys(floors)).toContain(hashKey(linkFloorKey('l1')));
   });
 
+  it('refuses the removal at the floors cap, and a locked session, writing nothing', async () => {
+    const a = makeDevice('devA');
+    const wire: Record<string, number> = {};
+    for (let i = 0; i < 5000; i++) wire[i.toString(16).padStart(16, '0')] = 1;
+    await as(a, async () => {
+      await editPersonalLayer(NOTE, { at: AT, t: 'on l1' });
+      await receivePersonalSnapshot(
+        'me',
+        KEY,
+        'self-1',
+        { v: 1, d: 'devZ', e: [], f: wire },
+        'devZ'
+      );
+      expect(await forgetLinkEntries('l1', await linkEntryKeys('l1'))).toEqual({
+        ok: false,
+        reason: 'floors_full',
+      });
+    });
+    expect((await layerOf(a)).has(NOTE)).toBe(true);
+    resetPersonalLayerSyncForTests();
+    expect(await forgetLinkEntries('l1', [])).toEqual({ ok: false, reason: 'locked' });
+  });
+
   it('deletes nothing when nothing was announced (the layer could not be read at the confirmation)', async () => {
     const a = makeDevice('devA');
     await as(a, async () => {
       await editPersonalLayer(NOTE, { at: AT, t: 'on l1' });
-      expect(await forgetLinkEntries('l1', null)).toBe(0);
+      expect(await forgetLinkEntries('l1', null)).toEqual({ ok: false, reason: 'unreadable' });
     });
     expect(valueOf<NoteValue>(await layerOf(a), NOTE)?.t).toBe('on l1');
   });

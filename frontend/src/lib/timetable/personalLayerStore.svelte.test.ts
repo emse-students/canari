@@ -402,7 +402,9 @@ describe('removing a link announces what it takes from the SEALED copy', () => {
   it('deletes nothing when nothing was announced', async () => {
     await writeNote();
     api.removeTimetableLink.mockResolvedValue({ enabled: true, links: [] });
-    await dropLink('l1', null);
+    // Refused before the server is asked: the link stays, the notes stay.
+    await expect(dropLink('l1', null)).rejects.toThrow(/refused: unreadable/);
+    expect(api.removeTimetableLink).not.toHaveBeenCalled();
     expect(valueOf((await loadPersisted('u1', KEY)).layer, NOTE_KEY)).not.toBeNull();
   });
 });

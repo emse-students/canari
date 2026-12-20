@@ -237,9 +237,18 @@ export async function forgetPersonalLinkEntries(
   linkId: string,
   announced: readonly string[] | null
 ): Promise<void> {
-  const n = await forgetLinkEntries(linkId, announced);
+  const res = await forgetLinkEntries(linkId, announced);
+  if (!res.ok) throw new LinkRemovalRefused(res.reason);
   const userId = currentUserId();
-  if (n > 0 && userId) await reload(userId);
+  if (res.n > 0 && userId) await reload(userId);
+}
+
+/** The link's floor could not be written, so the link must stay (the member is told why). */
+export class LinkRemovalRefused extends Error {
+  constructor(readonly reason: 'locked' | 'unreadable' | 'floors_full' | 'not_kept') {
+    super(`the removal of the link was refused: ${reason}`);
+    this.name = 'LinkRemovalRefused';
+  }
 }
 
 /** For tests. */

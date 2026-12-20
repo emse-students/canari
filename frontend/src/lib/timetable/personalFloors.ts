@@ -18,6 +18,10 @@
  * never be released in turn. So the set only GROWS, joined by the higher counter: any order of exchange
  * gives the same set, and an exchange ends because a device answers only when its peer lacks something it
  * holds. The set is bounded by {@link MAX_FLOORS}, never by forgetting a deletion silently.
+ *
+ * THE VALUE OF A FLOOR STAYS A PLAIN NUMBER, and no device id or any pair is ever put in `f`: a build that
+ * reads `f` compares those numbers to decide whether its peer lacks one, and a value it could not compare
+ * would make it answer every snapshot for ever. A change of the floors' shape is a new snapshot format.
  */
 
 /**
