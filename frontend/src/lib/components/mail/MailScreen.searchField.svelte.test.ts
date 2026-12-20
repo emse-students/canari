@@ -13,6 +13,7 @@ import { MailStore } from '$lib/mail/mailStore.svelte';
 import { ZimbraSoapClient } from '$lib/mail/soapClient';
 import type { MailClient } from '$lib/mail/mailClient.svelte';
 import MailScreen from './MailScreen.svelte';
+import { OVERLAY_LAYOUT_QUERY } from '$lib/utils/viewport';
 
 vi.mock('$lib/components/shared/Avatar.svelte', () => import('./avatarStub.svelte'));
 
@@ -83,7 +84,8 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function draw(client: MailClient) {
+/** Draws the screen and, like a reader, taps the magnifier unless the field is already open. */
+function draw(client: MailClient, open = true) {
   const target = document.createElement('div');
   document.body.appendChild(target);
   const app = mount(MailScreen, {
@@ -92,6 +94,8 @@ function draw(client: MailClient) {
   });
   const stop = () => void unmount(app);
   mounted.push(stop);
+  flushSync();
+  if (open) document.querySelector<HTMLElement>('[data-mail-search-open]')?.click();
   flushSync();
   return { target, stop };
 }
@@ -153,7 +157,7 @@ describe('the mail search field and the list', () => {
     trash!.click();
     await settle();
     expect(store.searchText).toBe('');
-    expect(field().value).toBe('');
+    expect(document.querySelector('#mail-search')).toBeNull();
     expect(store.query).toBe('');
   });
 
@@ -201,7 +205,7 @@ describe('the mail search field and the list', () => {
       .find((b) => b.textContent?.includes('Corbeille'));
     trash!.click();
     await settle();
-    expect(field().value).toBe('');
+    expect(document.querySelector('#mail-search')).toBeNull();
   });
 
   it('never leaves the store query filtered under an empty field', async () => {
@@ -215,7 +219,7 @@ describe('the mail search field and the list', () => {
 
   it('titles the list in the section-title style of Discussions, under the common header, not in a display face', async () => {
     const { client } = await setup();
-    draw(client);
+    draw(client, false);
     await settle();
     const title = document.querySelector<HTMLElement>('[data-mail-list-title]')!;
     // The phone keeps the Canari header above, so the title takes the other tabs' step.
@@ -223,5 +227,158 @@ describe('the mail search field and the list', () => {
     expect(title.className).toContain('font-bold');
     expect(title.className).not.toContain('text-2xl');
     expect(title.className).not.toContain('font-display');
+  });
+});
+
+describe('the search field is the header (Gmail, 2026-12-20)', () => {
+  const closed = () => document.querySelector('#mail-search') === null;
+  const title = () => document.querySelector('[data-mail-list-title]');
+
+  it('draws the title and a magnifier, and no field, until the magnifier is tapped', async () => {
+    const { client } = await setup();
+    draw(client, false);
+    expect(title()).not.toBeNull();
+    expect(closed()).toBe(true);
+    document.querySelector<HTMLElement>('[data-mail-search-open]')!.click();
+    flushSync();
+    expect(closed()).toBe(false);
+    expect(title()).toBeNull();
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('closing drops the search it held and gives the title back', async () => {
+    const { store, client } = await setup();
+    draw(client);
+    await typeAndSubmit('gala');
+    expect(rows(store)).toEqual(['g1']);
+    document.querySelector<HTMLElement>('[data-mail-search-close]')!.click();
+    await settle();
+    expect(closed()).toBe(true);
+    expect(title()).not.toBeNull();
+    expect(store.searchText).toBe('');
+    expect(rows(store)).toEqual(['a1', 'a2', 'a3']);
+  });
+
+  it('Escape closes it like the close button', async () => {
+    const { store, client } = await setup();
+    draw(client);
+    await typeAndSubmit('gala');
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(closed()).toBe(true);
+    expect(store.searchText).toBe('');
+  });
+
+  it('closing an untouched field lists nothing again', async () => {
+    const { client, queries } = await setup();
+    draw(client);
+    queries.length = 0;
+    document.querySelector<HTMLElement>('[data-mail-search-close]')!.click();
+    await settle();
+    expect(closed()).toBe(true);
+    expect(queries).toEqual([]);
+  });
+
+  it('keeps the field open over a list that is filtered (a remount never hides a held search)', async () => {
+    const { store, client } = await setup();
+    const first = draw(client);
+    await typeAndSubmit('gala');
+    first.stop();
+    draw(client, false);
+    expect(store.searchText).toBe('gala');
+    expect(closed()).toBe(false);
+  });
+
+  it('a folder switch closes the field and empties it', async () => {
+    const { store, client } = await setup();
+    draw(client);
+    await typeAndSubmit('gala');
+    const trash = [...document.querySelectorAll<HTMLElement>('button, a, [role]')]
+      .reverse()
+      .find((b) => b.textContent?.includes('Corbeille'));
+    trash!.click();
+    await settle();
+    expect(closed()).toBe(true);
+    expect(title()).not.toBeNull();
+    expect(store.searchText).toBe('');
+  });
+
+  it('closing text typed but never submitted lists nothing again', async () => {
+    const { client, queries } = await setup();
+    draw(client);
+    field().value = 'xyz';
+    field().dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    queries.length = 0;
+    document.querySelector<HTMLElement>('[data-mail-search-close]')!.click();
+    await settle();
+    expect(closed()).toBe(true);
+    expect(queries).toEqual([]);
+  });
+
+  it('takes the focus when the magnifier opens it, never when the end of a selection redraws it', async () => {
+    const { store, client } = await setup();
+    draw(client, false);
+    document.querySelector<HTMLElement>('[data-mail-search-open]')!.click();
+    await settle();
+    expect(document.activeElement).toBe(field());
+    await typeAndSubmit('gala');
+    // A selection swaps the header for its banner; ending it draws the held field again.
+    store.selected = ['g1'];
+    await settle();
+    expect(closed()).toBe(true);
+    store.clearSelection();
+    await settle();
+    expect(closed()).toBe(false);
+    expect(document.activeElement).not.toBe(field());
+  });
+
+  describe('the layout', () => {
+    afterEach(() => vi.restoreAllMocks());
+    function layout(overlay: boolean) {
+      vi.spyOn(window, 'matchMedia').mockImplementation(
+        (query: string) =>
+          ({
+            matches: query === OVERLAY_LAYOUT_QUERY ? overlay : true,
+            media: query,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+          }) as unknown as MediaQueryList
+      );
+    }
+
+    it('on a phone the header carries the "+" and no shortcuts button', async () => {
+      layout(true);
+      const { client } = await setup();
+      draw(client, false);
+      expect(document.querySelector('header [data-mail-compose]')).not.toBeNull();
+      expect(document.querySelector('[data-mail-shortcuts-open]')).toBeNull();
+    });
+
+    it('on a wide layout the header has the shortcuts button and no "+"', async () => {
+      layout(false);
+      const { client } = await setup();
+      draw(client, false);
+      expect(document.querySelector('header [data-mail-compose]')).toBeNull();
+      expect(document.querySelector('[data-mail-shortcuts-open]')).not.toBeNull();
+    });
+
+    it('the "/" key opens the closed field on a wide layout, and not on a phone', async () => {
+      layout(false);
+      const { client } = await setup();
+      const wide = draw(client, false);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
+      await settle();
+      expect(closed()).toBe(false);
+      wide.stop();
+      document.body.innerHTML = '';
+      localStorage.clear();
+      layout(true);
+      const phone = await setup();
+      draw(phone.client, false);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }));
+      await settle();
+      expect(closed()).toBe(true);
+    });
   });
 });
