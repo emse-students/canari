@@ -17,10 +17,14 @@ vi.mock('$lib/utils/appVersion', () => ({
 }));
 const gate = vi.hoisted(() => ({ on: true }));
 vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'reader' }));
-vi.mock('$lib/mail/mailWatchSwitch.svelte', () => ({ mailNotificationsWanted: () => gate.on }));
 
-const { noteMailSenderMembers, clearMailSenderMembers, bumpMailMirrorGeneration } =
-  await import('$lib/mail/mailSenderMembers');
+const {
+  noteMailSenderMembers,
+  clearMailSenderMembers,
+  bumpMailMirrorGeneration,
+  registerMirrorGate,
+} = await import('$lib/mail/mailSenderMembers');
+registerMirrorGate(() => gate.on);
 const { mirrorAvatarToNative, forgetMirroredAvatars } = await import('./avatarMirror');
 
 const here = dirname(fileURLToPath(import.meta.url));

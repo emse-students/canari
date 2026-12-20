@@ -1,6 +1,5 @@
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { Log } from '$lib/utils/Log';
-import { mailNotificationsWanted } from './mailWatchSwitch.svelte';
 
 /**
  * THE MEMBER IDS THE MAIL SCREEN HAS MATCHED TO A SENDER, and the gate that decides whether a face
@@ -19,6 +18,19 @@ import { mailNotificationsWanted } from './mailWatchSwitch.svelte';
  *   one is dropped by the page and refused by Rust, so a write that began before a sign-out, a
  *   block or the switch off never lands after it.
  */
+/**
+ * The switch's reader, REGISTERED by `mailFacesMirror.ts` rather than imported here: this module is
+ * reached from `avatarMirror.ts`, which the chat worker's module graph reaches
+ * (`workerMlsService.test.ts` pins that graph), and the switch is a rune module a worker must not
+ * load. Until it is registered (no Mail screen ran) the gate is shut: nothing is kept.
+ */
+let switchReader: (userId: string) => boolean = () => false;
+
+/** Registers how the new-mail notification switch of an account is read (`mailFacesMirror.ts`). */
+export function registerMirrorGate(reader: (userId: string) => boolean): void {
+  switchReader = reader;
+}
+
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never read by a screen
 const members = new Set<string>();
 let generation = 0;
@@ -39,7 +51,7 @@ export function bumpMailMirrorGeneration(): number {
  * notifications switched ON. Read at the moment of each write, never cached.
  */
 export function mirrorFacesWanted(userId: string | null = currentUserId()): boolean {
-  return !!userId && mailNotificationsWanted(userId);
+  return !!userId && switchReader(userId);
 }
 
 /** Notes the member ids a lookup just matched to a sender. */
