@@ -12,6 +12,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use mls_core::vss::chain::{Chain, Exclusions, Head, Pin};
 use mls_core::vss::dossier::{identity_bytes, Author, Dossier};
 use mls_core::vss::keys::{DepositorSecrets, FollowUpCode};
+use mls_core::vss::referent::state_view;
 use mls_core::vss::{work, VssError};
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
@@ -336,9 +337,57 @@ impl VssDossier {
                 Author::Depositor => None,
                 Author::Referent(account) => Some(account),
             };
-            json!({ "seq": sealed.seq, "account": account, "text": text })
+            json!({ "seq": sealed.seq, "account": account, "text": text, "kind": sealed.kind.name() })
         });
         to_js(&texts.collect())
+    }
+
+    /// Where the dossier stands (`{ state, by, years, erasePending, consentOpen, life }`): read from
+    /// the log, never from the server.
+    pub fn case_state(&self) -> Result<JsValue, JsValue> {
+        to_js(&state_view(&self.0))
+    }
+
+    /// The depositor tells the referents to stop acting. The dossier stays readable.
+    pub fn write_withdraw(
+        &self,
+        referents: &VssReferents,
+        code: &VssCode,
+    ) -> Result<String, JsValue> {
+        encoded(self.0.write_withdraw(&referents.0, &code.secrets.keys))
+    }
+
+    /// The depositor asks for the dossier to be erased after the scheme's delay.
+    pub fn write_erase_request(
+        &self,
+        referents: &VssReferents,
+        code: &VssCode,
+    ) -> Result<String, JsValue> {
+        encoded(self.0.write_erase_request(&referents.0, &code.secrets.keys))
+    }
+
+    /// The depositor takes the erase back: from any device, with the code.
+    pub fn write_erase_cancel(
+        &self,
+        referents: &VssReferents,
+        code: &VssCode,
+    ) -> Result<String, JsValue> {
+        encoded(self.0.write_erase_cancel(&referents.0, &code.secrets.keys))
+    }
+
+    /// The depositor grants (or takes back) the right to export; `text` says to what extent.
+    pub fn write_consent(
+        &self,
+        referents: &VssReferents,
+        code: &VssCode,
+        granted: bool,
+        text: &str,
+    ) -> Result<String, JsValue> {
+        let keys = &code.secrets.keys;
+        encoded(
+            self.0
+                .write_consent(&referents.0, keys, granted, text.as_bytes()),
+        )
     }
 
     /// Whether somebody who left still holds the current key: a rekey goes first.

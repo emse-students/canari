@@ -25,9 +25,24 @@ export interface SchemeDocument {
   questions: FormItem[];
   /** Shown by the depositor's own app once the report is filed. */
   acknowledgement: string;
+  /** Years a CLOSED dossier is kept before the machine destroys it (the server reads the same number). */
+  retentionYears: number;
+  /** Days an erase asked for by the depositor waits, so a pressured one can be cancelled. */
+  eraseDelayDays: number;
 }
 
 const VERSION = 1;
+
+/** Until the referents give their number (owner, 2026-12-19): five years after closure. */
+export const DEFAULT_RETENTION_YEARS = 5;
+/** Until the referents give their number (owner, 2026-12-19): two weeks. */
+export const DEFAULT_ERASE_DELAY_DAYS = 14;
+/** The bounds of the two numbers: the core refuses a retention outside 1..30, the server a delay outside 1..365. */
+export const RETENTION_YEARS_RANGE = { min: 1, max: 30 } as const;
+export const ERASE_DELAY_DAYS_RANGE = { min: 1, max: 365 } as const;
+
+const isWhole = (value: unknown, range: { min: number; max: number }): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= range.min && value <= range.max;
 
 /**
  * The questions a report may hold. A file is encrypted on the phone and sent on routes of its own
@@ -120,6 +135,8 @@ export const EMPTY_DOCUMENT: SchemeDocument = {
   emergency: [],
   questions: [],
   acknowledgement: '',
+  retentionYears: DEFAULT_RETENTION_YEARS,
+  eraseDelayDays: DEFAULT_ERASE_DELAY_DAYS,
 };
 
 /**
@@ -127,8 +144,18 @@ export const EMPTY_DOCUMENT: SchemeDocument = {
  * order, so a document unchanged is the same text.
  */
 export function encodeDocument(document: SchemeDocument): string {
-  const { names, welcome, emergency, questions, acknowledgement } = document;
-  return JSON.stringify({ v: VERSION, names, welcome, emergency, questions, acknowledgement });
+  const { names, welcome, emergency, questions, acknowledgement, retentionYears, eraseDelayDays } =
+    document;
+  return JSON.stringify({
+    v: VERSION,
+    names,
+    welcome,
+    emergency,
+    questions,
+    acknowledgement,
+    retentionYears,
+    eraseDelayDays,
+  });
 }
 
 /**
@@ -149,7 +176,12 @@ export async function readSignedDocument(text: string, hash: string): Promise<Sc
   if (!isFields(value)) throw new VssError('document');
   if (value.v !== VERSION) throw new VssError('update-required');
   const { names, welcome, emergency, questions, acknowledgement } = value;
+  // A document signed before the life cycle says neither number: the defaults then apply, as on the server.
+  const { retentionYears = DEFAULT_RETENTION_YEARS, eraseDelayDays = DEFAULT_ERASE_DELAY_DAYS } =
+    value;
   const reads =
+    isWhole(retentionYears, RETENTION_YEARS_RANGE) &&
+    isWhole(eraseDelayDays, ERASE_DELAY_DAYS_RANGE) &&
     isFields(names) &&
     Object.values(names).every(isText) &&
     isProse(welcome) &&
@@ -168,5 +200,7 @@ export async function readSignedDocument(text: string, hash: string): Promise<Sc
       options: question.options?.map((option) => ({ ...option, priceModifier: 0 })),
     })),
     acknowledgement,
+    retentionYears: retentionYears as number,
+    eraseDelayDays: eraseDelayDays as number,
   };
 }

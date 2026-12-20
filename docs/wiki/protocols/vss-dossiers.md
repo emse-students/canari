@@ -189,6 +189,7 @@ which never counts as its owner's own.
 | `rekey` | any current reader | generation n+1 |
 | `rotate-depositor` | depositor, old key AND new key | a new code's public keys, locator and token hash, a rekey without the old ones, and every earlier key sealed to the new code |
 | `seal-fault` | a reader | says that the key sealed to it does not match its commitment |
+| nine life cycle entries | referents, depositor | [the life cycle](vss-life-cycle.md) |
 
 - A generation's seal list must equal the owed readers at the quoted head, sorted by reader key, or the
   entry is void: nobody can be left out or slipped in. An `open`, `rekey`, `exclude` or `rotate-depositor`
@@ -206,8 +207,6 @@ which never counts as its owner's own.
   first locks the other out, which the screen says.
 - Each seal is HPKE to one reader, its associated data being
   `lp("canari-vss-seal-v1") || log label || dossier || generation || reader key`; the key commitment carries the log label too. Seals are trusted because the signed entry contains them.
-- `state`, `consent` and the export record come with the life-cycle slice, under new types.
-
 **Identified mode**: inside `open`'s ciphertext, the account's MLS device key signs
 `lp("canari-vss-identity-v1") || dispositif || dossier || lp(account) || lp(device) || depositor's public key`. It holds against
 every other user, not against a server that publishes a false device key, which is what BasicCredential

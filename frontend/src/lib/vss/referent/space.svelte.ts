@@ -14,6 +14,7 @@
  *   interruption because what is owed is read from the logs, never remembered.
  */
 import { SvelteMap } from 'svelte/reactivity';
+import { currentUserId } from '$lib/stores/userState.svelte';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { Log } from '$lib/utils/Log';
 import { isTransportFailure } from '$lib/utils/transportFailure';
@@ -28,23 +29,31 @@ import {
 } from '../content';
 import { readSignedDocument, type SchemeDocument } from '../document';
 import { dispositifHex, VssError } from '../engine';
+import { lifeLines, onlyMessages, type LifeWeeks } from '../lifecycle';
 import { talkOf, type TalkLine } from '../ownDossier.svelte';
 import { recordFirstSight } from './identity';
 import {
   appendDossierEntry,
   appendTeamEntry,
   appendNoteEntry,
+  ackDestroyed,
+  DESTROYED_PAGE,
+  listDestroyed,
   listDossiers,
+  probeReader,
   readDossier,
   readNotes,
   restoreDossierEntries,
   restoreNoteEntries,
   restoreTeamEntries,
   type DossierRow,
+  type Forgotten,
 } from './api';
 import {
   cardOf,
+  dropDossiers,
   forget,
+  forgetLedger,
   lock,
   syncDossier,
   syncNotes,
@@ -423,6 +432,10 @@ export class OpenDossier {
   view = $state.raw<DossierView | null>(null);
   report = $state.raw<Report | null>(null);
   talk = $state.raw<TalkLine[]>([]);
+  /** The retention the dossier was filed under: what a closure keeps at least (null until read). */
+  filedYears = $state.raw<number | null>(null);
+  /** The weeks the server keeps, only to draw a date. */
+  weeks = $state.raw<LifeWeeks | null>(null);
   lost = $state(false);
   /** An entry whose answer was lost: nothing else is written until it is settled. */
   get pending(): Pending<DossierAct> | null {
@@ -445,7 +458,15 @@ export class OpenDossier {
    * restored server lost are handed back, once (`handingBack`).
    */
   async sync(handingBack = true): Promise<void> {
-    const served = await readDossier(this.id);
+    const served = await readDossier(this.id).catch(async (e) => {
+      // Only the server's positive word destroys: a 410 says the sweep destroyed it. A 404 (a restored
+      // server loses rows too), a transport failure or a 5xx say nothing, and nothing is deleted.
+      if (e instanceof ApiRefusalError && e.status === 410 && e.code === 'destroyed') {
+        Log.d('VSS', 'a dossier was destroyed on the server');
+        await forgetNamedDestroyed(this.team);
+      }
+      throw e;
+    });
     let synced;
     try {
       synced = await syncDossier(this.team.hex, this.id, served.entries);
@@ -464,17 +485,20 @@ export class OpenDossier {
       }
     }
     this.#served = served.entries;
+    this.weeks = served.life ?? null;
+    this.filedYears = served.filedRetentionYears;
     this.lost = synced.giveBack.length > 0;
     this.#draw(synced.view);
   }
 
   #draw(view: DossierView): void {
     this.view = view;
-    const [report, ...messages] = view.texts;
+    const [report, ...rest] = view.texts;
     this.report = report?.text ? decodeReport(report.text) : null;
     this.talk = [
-      ...talkOf(messages),
+      ...talkOf(onlyMessages(rest)),
       ...view.arrivals.map((arrival): TalkLine => ({ kind: 'arrival', ...arrival })),
+      ...lifeLines(view.case, rest),
     ].sort((a, b) => a.seq - b.seq);
   }
 
@@ -508,8 +532,70 @@ export class OpenDossier {
     await this.#write({ kind: 'message', text: encodeMessage(text) });
   }
 
-  /** Sends again the entry whose answer was lost (decided again if its place was taken). */
-  retry(): Promise<void> {
+  /**
+   * A life cycle act of a referent: take charge, close (with the retention in years), reopen, extend the
+   * retention. The core refuses what the state does not allow, and so does the server.
+   *
+   * @throws InDoubt while an earlier entry is in doubt: it is settled first ({@link OpenDossier.retry}).
+   */
+  async lifeAct(
+    act: Extract<DossierAct, { kind: 'take-charge' | 'close' | 'reopen' | 'extend-retention' }>
+  ): Promise<void> {
+    if (this.pending !== null) throw new InDoubt(this.pending, null);
+    Log.d('VSS', `life cycle act: ${act.kind}`);
+    await this.upkeep();
+    await this.#write(act);
+  }
+
+  /**
+   * EXPORTS the dossier, RECORD FIRST: the log is read again, the export record is appended and the server
+   * must have ACCEPTED it, and only then does `draw` build and save the file. A file is never made on a
+   * consent that was withdrawn, already used by a colleague, or whose record did not land: a refused or
+   * lost record means NO file. Two referents racing: the log is linear, so only the one whose record
+   * stands (it quotes the head the other moved) ever reaches `draw`.
+   *
+   * @throws VssError `would-be-void` when no consent stands, or the record did not stand.
+   * @throws InDoubt while an entry is in doubt, or the record's answer was lost.
+   */
+  async exportAfterRecord(covers: string, draw: () => Promise<void>): Promise<void> {
+    if (this.pending !== null) throw new InDoubt(this.pending, null);
+    Log.d('VSS', 'exporting: reading the consent first');
+    await this.sync();
+    if (!this.view?.case.consentOpen) {
+      Log.d('VSS', 'no consent stands: nothing exported');
+      throw new VssError('would-be-void');
+    }
+    if ((await this.upkeep()) > 0) await this.sync();
+    const from = this.view?.length ?? 0;
+    await this.#write({ kind: 'export-record', text: encodeMessage(covers) });
+    await this.sync();
+    // Matched by ACCOUNT, not device: the log names the account of a referent device, and a second
+    // device of the same account is refused earlier (one referent phone per account holds the key), so
+    // an entry of this account after `from` is this phone's own.
+    const stands = this.view?.case.life.some(
+      (entry) =>
+        entry.kind === 'export' && entry.seq >= from && entry.account === referentSession.account
+    );
+    if (!stands) {
+      Log.d('VSS', 'the export record did not stand: nothing exported');
+      throw new VssError('would-be-void');
+    }
+    await draw();
+  }
+
+  /**
+   * Sends again the entry whose answer was lost (decided again if its place was taken). An export
+   * record is NEVER sent again blindly: it would be a record with no file behind it. It is dropped and
+   * the log read again; if the first send did land, the log shows the export and the consent is used up
+   * (the safe direction: the depositor must consent anew).
+   */
+  async retry(): Promise<void> {
+    if (this.pending?.act.kind === 'export-record') {
+      Log.d('VSS', 'an in-doubt export record is dropped, not sent again');
+      this.pending = null;
+      await this.sync();
+      return;
+    }
     return this.#write(null);
   }
 
@@ -638,6 +724,124 @@ export class DossierNotes {
   }
 }
 
+/**
+ * Whether this phone may forget a destroyed dossier now: the open space is the signed-in account's, and
+ * the chain is not mid-handover (a server that lost entries is being fed them, so what it says is not
+ * yet to be believed).
+ */
+function mayForget(team: Team): boolean {
+  if (team.lost) {
+    Log.d('VSS', 'not forgetting destroyed dossiers: the chain is mid-handover');
+    return false;
+  }
+  if (referentSession.account === null || referentSession.device === null) {
+    Log.d('VSS', 'not forgetting destroyed dossiers: the space is closed');
+    return false;
+  }
+  if (currentUserId() !== referentSession.account) {
+    // The open space belongs to somebody else than the signed-in account: never delete on its word.
+    Log.w('VSS', 'not forgetting destroyed dossiers: the open space is not the signed-in account');
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Forgets one page the server listed, BOUND to what it settles: the ids go into the phone's durable ledger
+ * first, then the confirmation (naming each generation) is sent, then EXACTLY the ids the server answers
+ * it settled are dropped; the others (a notice written since: the device was re-added) are kept. A failure
+ * (a locked phone, the disk, the network) is logged and goes no further: the ledger still holds the ids,
+ * and the next walk settles them first ({@link settleLedger}). Says whether it all went through.
+ */
+async function forgetPage(team: Team, listed: Forgotten[]): Promise<boolean> {
+  if (listed.length === 0) return true;
+  if (!mayForget(team)) return false;
+  const ids = listed.map((f) => f.id);
+  try {
+    await forgetLedger(team.hex, ids);
+  } catch (e) {
+    Log.w('VSS', `could not note ${ids.length} dossiers to forget: ${String(e)}`);
+    return false;
+  }
+  let confirmed: string[];
+  try {
+    confirmed = await ackDestroyed(team.id, referentSession.device!, listed);
+  } catch (e) {
+    Log.w('VSS', `could not confirm ${ids.length} forgotten dossiers: ${String(e)}`);
+    return false;
+  }
+  const settled = new Set(confirmed);
+  try {
+    await dropDossiers(
+      team.hex,
+      ids.filter((id) => settled.has(id)),
+      ids.filter((id) => !settled.has(id))
+    );
+  } catch (e) {
+    Log.w('VSS', `could not forget ${settled.size} confirmed dossiers: ${String(e)}`);
+    return false;
+  }
+  Log.d('VSS', `forgot ${settled.size} dossiers, kept ${ids.length - settled.size}`);
+  return true;
+}
+
+/**
+ * Settles what an earlier walk left in the ledger (a confirmation whose answer was lost, a drop that
+ * failed): each id was once named by the server, so it is dropped unless the server still lets THIS device
+ * read it (re-added since: kept, and taken off the ledger). The probe is per device on purpose: a read
+ * answers for any device of the account, and a sibling device still reading the dossier says nothing
+ * about this one. A 404 is a valid drop HERE ONLY, because the id sits in the ledger: the server named it
+ * to this device and the device is no longer a reader. Anything else (a transport failure, a 5xx, another
+ * code) leaves the entry for the next walk.
+ */
+async function settleLedger(team: Team): Promise<void> {
+  const left = await forgetLedger(team.hex, []);
+  if (left.length === 0) return;
+  Log.d('VSS', `settling ${left.length} dossiers left in the forget ledger`);
+  const dropping: string[] = [];
+  const releasing: string[] = [];
+  for (const id of left) {
+    try {
+      await probeReader(team.id, id, referentSession.device!);
+      releasing.push(id);
+    } catch (e) {
+      if (
+        e instanceof ApiRefusalError &&
+        (e.status === 404 || (e.status === 410 && e.code === 'destroyed'))
+      ) {
+        dropping.push(id);
+      } else {
+        Log.w('VSS', `could not settle a dossier of the forget ledger: ${String(e)}`);
+      }
+    }
+  }
+  if (dropping.length + releasing.length > 0) await dropDossiers(team.hex, dropping, releasing);
+}
+
+/**
+ * Asks the server which dossiers this device must forget (destroyed, or removed from its readers) and
+ * forgets them, a page at a time: each page is settled before the next is asked for, and the cursor only
+ * moves forward, so the loop ends even when a confirmation fails.
+ */
+async function forgetNamedDestroyed(team: Team): Promise<void> {
+  if (!mayForget(team)) return;
+  try {
+    await settleLedger(team);
+  } catch (e) {
+    Log.w('VSS', `could not settle the forget ledger: ${String(e)}`);
+  }
+  try {
+    let after = '';
+    for (;;) {
+      const listed = await listDestroyed(team.id, referentSession.device!, after);
+      if (!(await forgetPage(team, listed)) || listed.length < DESTROYED_PAGE) return;
+      after = listed[listed.length - 1].id;
+    }
+  } catch (e) {
+    Log.w('VSS', `could not list the dossiers to forget: ${String(e)}`);
+  }
+}
+
 /** A scheme's dossiers, and the walk that keeps them owed to the right readers. */
 export class Desk {
   rows = $state.raw<DossierRow[]>([]);
@@ -648,6 +852,9 @@ export class Desk {
 
   async list(): Promise<void> {
     this.rows = await listDossiers(this.team.id);
+    // What the server NAMES as destroyed is forgotten here, and only that: a list that no longer holds a
+    // dossier proves nothing (a restored server loses rows), so it is never read as one.
+    await forgetNamedDestroyed(this.team);
   }
 
   /**

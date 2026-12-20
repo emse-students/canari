@@ -5,6 +5,7 @@
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import ReferentLife from '$lib/components/vss/ReferentLife.svelte';
   import ReportAnswers from '$lib/components/vss/ReportAnswers.svelte';
   import Talk from '$lib/components/vss/Talk.svelte';
   import { guardUnsavedChanges } from '$lib/navigation/unsavedChanges';
@@ -199,6 +200,8 @@
         {/if}
       </section>
 
+      <ReferentLife {dossier} document={filed} {nameOf} onfailure={(why) => (failure = why)} />
+
       {#if dossier.view.excluded.length > 0}
         <p class="text-text-muted text-sm">
           {m.vss_ref_excluded({ count: dossier.view.excluded.length })}
@@ -214,6 +217,7 @@
           {sending}
           bind:text
           me={referentSession.account}
+          viewer="referent"
           closed={dossier.view.holdsKey ? undefined : m.vss_ref_no_key()}
         />
       </section>

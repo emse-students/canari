@@ -14,6 +14,14 @@ import {
 import { resumeAttachment, type AttachmentRef, type ChunkSource } from './attachments';
 import { decodeMessage, decodeReport, encodeMessage, type ReportIdentity } from './content';
 import { isStale, mayHaveLanded } from './deposit';
+import {
+  lifeLines,
+  onlyMessages,
+  type CaseView,
+  type LifeLine,
+  type LifeWeeks,
+  type SealedText,
+} from './lifecycle';
 import { readSignedDocument, type SchemeDocument } from './document';
 import { judged, vssEngine, VssError } from './engine';
 import { loadScheme, type Scheme } from './scheme';
@@ -28,7 +36,8 @@ export type TalkLine =
       /** Null when it does not open on this device, or comes from a newer app. */
       text: string | null;
     }
-  | { kind: 'arrival'; seq: number; account: string };
+  | { kind: 'arrival'; seq: number; account: string }
+  | LifeLine;
 
 /**
  * The talk lines of the messages of a log. In the referents' `notes`, an identity verdict is no line:
@@ -70,6 +79,10 @@ export class OwnDossier {
   forked = $state(false);
   /** A new code was sent and no answer settles whether it took over: BOTH codes must be kept. */
   codeInDoubt = $state(false);
+  /** Where the dossier stands, read from its signed log: received, taken, closed, withdrawn. */
+  caseView = $state.raw<CaseView>(null!);
+  /** The weeks the server keeps, only to draw a date. Null until the log was read. */
+  weeks = $state.raw<LifeWeeks | null>(null);
 
   #code: VssCode;
   #entries: string[] = [];
@@ -137,21 +150,20 @@ export class OwnDossier {
       this.#code.free();
       this.#code = code;
     }
+    this.weeks = log.life ?? null;
     this.#draw(dossier);
     Log.d('VSS', `own report read: ${entries.length} entries`);
   }
 
   #draw(dossier: VssDossier): void {
-    const [report, ...messages] = dossier.texts(this.#code) as {
-      seq: number;
-      account: string | null;
-      text: string | null;
-    }[];
+    const [report, ...rest] = dossier.texts(this.#code) as SealedText[];
     this.report = report.text === null ? null : decodeReport(report.text);
     const arrivals = dossier.arrivals() as { seq: number; account: string }[];
+    this.caseView = dossier.case_state() as CaseView;
     this.talk = [
-      ...talkOf(messages),
+      ...talkOf(onlyMessages(rest)),
       ...arrivals.map((arrival): TalkLine => ({ kind: 'arrival', ...arrival })),
+      ...lifeLines(this.caseView, rest),
     ].sort((a, b) => a.seq - b.seq);
     this.excluded = dossier.excluded();
     this.readers = dossier.owed(this.scheme.referents);
@@ -219,6 +231,52 @@ export class OwnDossier {
       return entry;
     });
     this.#attempts = null;
+  }
+
+  /**
+   * Tells the referents to stop acting (`withdraw`). Immediate, and nothing is erased: the dossier stays
+   * readable. A dossier already withdrawn, or closed, has nothing left to do.
+   */
+  async withdraw(): Promise<void> {
+    Log.d('VSS', 'withdrawing the report');
+    await this.#append(this.readers, (dossier) =>
+      ['received', 'taken'].includes(this.caseView.state)
+        ? dossier.write_withdraw(this.scheme.referents, this.#code)
+        : null
+    );
+  }
+
+  /** Asks for the erase, which the server carries out after the scheme's delay. */
+  async requestErase(): Promise<void> {
+    Log.d('VSS', 'asking for the report to be erased');
+    await this.#append(this.readers, (dossier) =>
+      this.caseView.erasePending
+        ? null
+        : dossier.write_erase_request(this.scheme.referents, this.#code)
+    );
+  }
+
+  /** Takes an erase back: from any device, with the code. */
+  async cancelErase(): Promise<void> {
+    Log.d('VSS', 'cancelling the erase');
+    await this.#append(this.readers, (dossier) =>
+      this.caseView.erasePending
+        ? dossier.write_erase_cancel(this.scheme.referents, this.#code)
+        : null
+    );
+  }
+
+  /**
+   * Gives (or takes back) the consent to ONE export of the dossier. The text, sealed like a message, says
+   * what it covers: the referents read it before exporting.
+   */
+  async consent(granted: boolean, scope: string): Promise<void> {
+    Log.d('VSS', `consent to an export: ${granted ? 'given' : 'taken back'}`);
+    await this.#append(this.readers, (dossier) =>
+      this.caseView.consentOpen === granted
+        ? null
+        : dossier.write_consent(this.scheme.referents, this.#code, granted, encodeMessage(scope))
+    );
   }
 
   /** The devices that would read on without `account`, with the phones `kept`. */

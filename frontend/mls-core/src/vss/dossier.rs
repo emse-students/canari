@@ -25,6 +25,9 @@ const DOSSIER_ID_LABEL: &[u8] = b"canari-vss-dossier-id-v1";
 const ROTATE_LABEL: &[u8] = b"canari-vss-rotate-v1";
 const IDENTITY_LABEL: &[u8] = b"canari-vss-identity-v1";
 const SIGNATURE_BYTES: usize = 64;
+/// The longest retention a closure or an extension may name, in years: a bound on how long a referents'
+/// decision can keep a depositor's report.
+pub const MAX_RETENTION_YEARS: u32 = 30;
 
 /// What the depositor gives the server to come back: the locator, and the hash of the access token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -237,6 +240,39 @@ pub(super) enum DossierAction {
     OpenNotes {
         key: NewGeneration,
     },
+    /// A referent says they handle the dossier. The author is the referent: nothing else to say.
+    TakeCharge,
+    /// A referent closes the dossier: the retention in years, from the scheme's published document.
+    Close {
+        years: u32,
+    },
+    /// A referent takes a closed dossier up again.
+    Reopen,
+    /// The referents' decision to keep a closed dossier longer: the NEW total of years.
+    ExtendRetention {
+        years: u32,
+    },
+    /// The depositor tells the referents to stop acting. The dossier stays readable.
+    Withdraw,
+    /// The depositor asks for the dossier to be erased after the scheme's delay.
+    EraseRequest,
+    /// The depositor takes the erase back, from any device or with the code.
+    EraseCancel,
+    /// The depositor grants (or takes back) the right to export: the scope is in the ciphertext.
+    Consent {
+        granted: bool,
+    },
+    /// A referent records an export made on their phone after a consent: what was exported is in the
+    /// ciphertext.
+    ExportRecord,
+}
+
+/// A retention in whole years, between 1 and [`MAX_RETENTION_YEARS`]: another number does not parse.
+fn read_years(r: &mut Reader) -> Result<u32, VssError> {
+    match r.u32()? {
+        years @ 1..=MAX_RETENTION_YEARS => Ok(years),
+        _ => Err(VssError::Malformed),
+    }
 }
 
 impl DossierAction {
@@ -249,6 +285,15 @@ impl DossierAction {
             Self::Rekey { .. } => 5,
             Self::RotateDepositor { .. } => 6,
             Self::SealFault { .. } => 7,
+            Self::TakeCharge => 8,
+            Self::Close { .. } => 9,
+            Self::Reopen => 10,
+            Self::ExtendRetention { .. } => 11,
+            Self::Withdraw => 12,
+            Self::EraseRequest => 13,
+            Self::EraseCancel => 14,
+            Self::Consent { .. } => 15,
+            Self::ExportRecord => 16,
         }
     }
 
@@ -256,7 +301,11 @@ impl DossierAction {
     fn has_text(&self) -> bool {
         matches!(
             self,
-            Self::Open { .. } | Self::OpenNotes { .. } | Self::Message
+            Self::Open { .. }
+                | Self::OpenNotes { .. }
+                | Self::Message
+                | Self::Consent { .. }
+                | Self::ExportRecord
         )
     }
 
@@ -312,6 +361,14 @@ impl DossierAction {
             }
             Self::SealFault { generation } => put_u32(&mut out, *generation),
             Self::OpenNotes { key } => key.write(&mut out),
+            Self::Close { years } | Self::ExtendRetention { years } => put_u32(&mut out, *years),
+            Self::Consent { granted } => out.push(u8::from(*granted)),
+            Self::TakeCharge
+            | Self::Reopen
+            | Self::Withdraw
+            | Self::EraseRequest
+            | Self::EraseCancel
+            | Self::ExportRecord => {}
         }
         out
     }
@@ -330,7 +387,7 @@ impl DossierAction {
             (LogKind::Notes, 1) => Self::OpenNotes {
                 key: NewGeneration::read(&mut r)?,
             },
-            (LogKind::Notes, 4 | 6) => return Err(VssError::Malformed),
+            (LogKind::Notes, 4 | 6 | 8..=16) => return Err(VssError::Malformed),
             (_, 1) => {
                 let hpke = r.array()?;
                 let access = read_access(&mut r)?;
@@ -378,6 +435,25 @@ impl DossierAction {
             (_, 7) => Self::SealFault {
                 generation: r.u32()?,
             },
+            (_, 8) => Self::TakeCharge,
+            (_, 9) => Self::Close {
+                years: read_years(&mut r)?,
+            },
+            (_, 10) => Self::Reopen,
+            (_, 11) => Self::ExtendRetention {
+                years: read_years(&mut r)?,
+            },
+            (_, 12) => Self::Withdraw,
+            (_, 13) => Self::EraseRequest,
+            (_, 14) => Self::EraseCancel,
+            (_, 15) => Self::Consent {
+                granted: match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(VssError::Malformed),
+                },
+            },
+            (_, 16) => Self::ExportRecord,
             _ => return Err(VssError::UpdateRequired),
         };
         r.finish()?;
@@ -417,11 +493,61 @@ pub enum Author {
     Referent(String),
 }
 
+/// What a sealed text is: the report, a chat message, or one of the two entries of an export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextKind {
+    Report,
+    Message,
+    /// The depositor grants the right to export; the text says to what extent.
+    Consent,
+    /// The depositor takes a consent back.
+    ConsentRevoked,
+    /// A referent records an export; the text says what was exported.
+    Export,
+}
+
+impl TextKind {
+    /// The name a screen branches on.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Report => "report",
+            Self::Message => "message",
+            Self::Consent => "consent",
+            Self::ConsentRevoked => "consent-revoked",
+            Self::Export => "export",
+        }
+    }
+}
+
+/// Where a dossier stands for the people acting on it, read from its log (never from a clock).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaseState {
+    /// Filed, and nobody has said they handle it.
+    Received,
+    /// A referent handles it.
+    Taken(String),
+    /// A referent closed it, for `years` years of retention.
+    Closed { by: String, years: u32 },
+    /// The depositor told the referents to stop acting.
+    Withdrawn,
+}
+
+/// One entry of the life cycle, for the screens: who did what at which entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LifeEvent {
+    pub seq: u32,
+    /// None for the depositor.
+    pub account: Option<String>,
+    pub kind: &'static str,
+    pub years: Option<u32>,
+}
+
 /// An entry with a text: the report, or a message.
 #[derive(Debug, Clone)]
 pub struct Sealed {
     pub seq: u32,
     pub author: Author,
+    pub kind: TextKind,
     pub generation: u32,
     nonce: [u8; NONCE_BYTES],
     aad: Vec<u8>,
@@ -458,6 +584,12 @@ pub struct Dossier {
     /// Every account that ever read this dossier: what tells an arrival from a new phone.
     known: BTreeSet<String>,
     arrivals: Vec<(u32, String)>,
+    case: CaseState,
+    /// Whether an erase was asked for and not taken back.
+    erase_pending: bool,
+    /// Whether the depositor's consent to an export is standing (one consent, one export).
+    consent_open: bool,
+    life: Vec<LifeEvent>,
 }
 
 struct Frame<'a> {
@@ -515,6 +647,10 @@ impl Dossier {
             forks: Vec::new(),
             known: BTreeSet::new(),
             arrivals: Vec::new(),
+            case: CaseState::Received,
+            erase_pending: false,
+            consent_open: false,
+            life: Vec::new(),
         }
     }
 
@@ -721,7 +857,7 @@ impl Dossier {
             self.exclusions.push((seq + 1, excluded.clone()));
             self.excluded = excluded;
             self.generations.push(Generation::new(key));
-            self.keep_text(frame, Author::Depositor);
+            self.keep_text(frame, Author::Depositor, TextKind::Report);
             return Ok(());
         }
         if let DossierAction::OpenNotes { key } = action {
@@ -738,7 +874,11 @@ impl Dossier {
                 return Err(VoidReason::Author);
             }
             self.generations.push(Generation::new(key));
-            self.keep_text(frame, Author::Referent(account.to_string()));
+            self.keep_text(
+                frame,
+                Author::Referent(account.to_string()),
+                TextKind::Message,
+            );
             return Ok(());
         }
         let depositor = match self.kind {
@@ -773,7 +913,7 @@ impl Dossier {
                 if self.has_stale_reader(chain, at, &excluded) {
                     return Err(VoidReason::Readers);
                 }
-                self.keep_text(frame, author);
+                self.keep_text(frame, author, TextKind::Message);
             }
             DossierAction::Admit { reader, history } => {
                 let owed = self.owed_at(chain, at, depositor.as_ref(), &excluded);
@@ -840,8 +980,140 @@ impl Dossier {
                 }
                 self.faults.push((frame.author, generation));
             }
+            life => {
+                // A text sealed while somebody no longer owed can still read it must not stand.
+                if life.has_text() && self.has_stale_reader(chain, at, &excluded) {
+                    return Err(VoidReason::Readers);
+                }
+                let kind = self.apply_life(seq, &author, &life)?;
+                if let Some(kind) = kind {
+                    self.keep_text(frame, author, kind);
+                }
+            }
         }
         Ok(())
+    }
+
+    /// The life cycle of a dossier: who may do what, from which state, read from the log alone.
+    /// Referents act on the dossier (take, close, reopen, extend, record an export); the depositor alone
+    /// withdraws, asks for the erase and takes it back, and consents. Messages are never refused for the
+    /// state: after a withdrawal or an erase request the talk goes on (the referents may write before
+    /// an erase takes effect). Returns the kind of the text the entry carries, if it carries one.
+    fn apply_life(
+        &mut self,
+        seq: u32,
+        author: &Author,
+        action: &DossierAction,
+    ) -> Result<Option<TextKind>, VoidReason> {
+        let referent = match author {
+            Author::Referent(account) => Some(account.clone()),
+            Author::Depositor => None,
+        };
+        let by_referent = || referent.clone().ok_or(VoidReason::Authority);
+        let by_depositor = || match referent {
+            None => Ok(()),
+            Some(_) => Err(VoidReason::Authority),
+        };
+        let mut years = None;
+        let (kind, text) = match action {
+            DossierAction::TakeCharge => {
+                let who = by_referent()?;
+                match &self.case {
+                    CaseState::Received => {}
+                    CaseState::Taken(by) if *by != who => {}
+                    _ => return Err(VoidReason::Subject),
+                }
+                self.case = CaseState::Taken(who);
+                ("take-charge", None)
+            }
+            DossierAction::Close { years: closing } => {
+                let who = by_referent()?;
+                if !matches!(self.case, CaseState::Received | CaseState::Taken(_)) {
+                    return Err(VoidReason::Subject);
+                }
+                years = Some(*closing);
+                self.case = CaseState::Closed {
+                    by: who,
+                    years: *closing,
+                };
+                ("close", None)
+            }
+            DossierAction::Reopen => {
+                let who = by_referent()?;
+                if !matches!(self.case, CaseState::Closed { .. }) {
+                    return Err(VoidReason::Subject);
+                }
+                self.case = CaseState::Taken(who);
+                ("reopen", None)
+            }
+            DossierAction::ExtendRetention { years: longer } => {
+                by_referent()?;
+                let CaseState::Closed { by, years: now } = &self.case else {
+                    return Err(VoidReason::Subject);
+                };
+                if longer <= now {
+                    return Err(VoidReason::Subject);
+                }
+                years = Some(*longer);
+                self.case = CaseState::Closed {
+                    by: by.clone(),
+                    years: *longer,
+                };
+                ("extend-retention", None)
+            }
+            DossierAction::Withdraw => {
+                by_depositor()?;
+                if !matches!(self.case, CaseState::Received | CaseState::Taken(_)) {
+                    return Err(VoidReason::Subject);
+                }
+                self.case = CaseState::Withdrawn;
+                ("withdraw", None)
+            }
+            DossierAction::EraseRequest => {
+                by_depositor()?;
+                if self.erase_pending {
+                    return Err(VoidReason::Subject);
+                }
+                self.erase_pending = true;
+                ("erase-request", None)
+            }
+            DossierAction::EraseCancel => {
+                by_depositor()?;
+                if !self.erase_pending {
+                    return Err(VoidReason::Subject);
+                }
+                self.erase_pending = false;
+                ("erase-cancel", None)
+            }
+            DossierAction::Consent { granted } => {
+                by_depositor()?;
+                if self.consent_open == *granted {
+                    return Err(VoidReason::Subject);
+                }
+                self.consent_open = *granted;
+                if *granted {
+                    ("consent", Some(TextKind::Consent))
+                } else {
+                    ("consent-revoked", Some(TextKind::ConsentRevoked))
+                }
+            }
+            DossierAction::ExportRecord => {
+                by_referent()?;
+                if !self.consent_open {
+                    return Err(VoidReason::Subject);
+                }
+                self.consent_open = false;
+                ("export", Some(TextKind::Export))
+            }
+            _ => unreachable!("not a life cycle entry"),
+        };
+        self.life.push(LifeEvent {
+            seq,
+            account: referent,
+            kind,
+            years,
+        });
+        Ok(text)
     }
 
     /// Records who reads the dossier for the first time: the depositor is told, and may exclude them.
@@ -870,10 +1142,11 @@ impl Dossier {
         }
     }
 
-    fn keep_text(&mut self, frame: &Frame, author: Author) {
+    fn keep_text(&mut self, frame: &Frame, author: Author, kind: TextKind) {
         self.texts.push(Sealed {
             seq: self.length(),
             author,
+            kind,
             generation: frame.generation,
             nonce: frame.nonce,
             aad: frame.aad.to_vec(),
@@ -1076,6 +1349,26 @@ impl Dossier {
 
     pub fn verdicts(&self) -> &[Verdict] {
         &self.verdicts
+    }
+
+    /// Where the dossier stands: received, taken in charge, closed or withdrawn.
+    pub fn case_state(&self) -> &CaseState {
+        &self.case
+    }
+
+    /// Whether an erase was asked for and not taken back. The server acts on it after its delay.
+    pub fn erase_pending(&self) -> bool {
+        self.erase_pending
+    }
+
+    /// Whether the depositor's consent to an export stands, not yet used.
+    pub fn consent_open(&self) -> bool {
+        self.consent_open
+    }
+
+    /// The life cycle entries that stand, in order.
+    pub fn life(&self) -> &[LifeEvent] {
+        &self.life
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1330,6 +1623,107 @@ impl Dossier {
             history: self.history_for(old, &me)?,
         };
         self.finish(chain, old, self.next_generation(), &action, None)
+    }
+
+    /// Signs a life cycle entry that carries no text, judged on the state held.
+    fn write_life(
+        &self,
+        chain: &Chain,
+        author: &VssKeys,
+        action: &DossierAction,
+    ) -> Result<Vec<u8>, VssError> {
+        self.depositor_key()?;
+        self.finish(chain, author, self.current_generation(), action, None)
+    }
+
+    /// A referent says they handle the dossier.
+    pub fn write_take_charge(&self, chain: &Chain, author: &VssKeys) -> Result<Vec<u8>, VssError> {
+        self.write_life(chain, author, &DossierAction::TakeCharge)
+    }
+
+    /// A referent closes it; `years` is the retention the scheme's document at this head names.
+    pub fn write_close(
+        &self,
+        chain: &Chain,
+        author: &VssKeys,
+        years: u32,
+    ) -> Result<Vec<u8>, VssError> {
+        self.write_life(chain, author, &DossierAction::Close { years })
+    }
+
+    pub fn write_reopen(&self, chain: &Chain, author: &VssKeys) -> Result<Vec<u8>, VssError> {
+        self.write_life(chain, author, &DossierAction::Reopen)
+    }
+
+    /// The referents keep a closed dossier longer: `years` is the NEW total.
+    pub fn write_extend_retention(
+        &self,
+        chain: &Chain,
+        author: &VssKeys,
+        years: u32,
+    ) -> Result<Vec<u8>, VssError> {
+        self.write_life(chain, author, &DossierAction::ExtendRetention { years })
+    }
+
+    /// The depositor tells the referents to stop acting.
+    pub fn write_withdraw(&self, chain: &Chain, depositor: &VssKeys) -> Result<Vec<u8>, VssError> {
+        self.write_life(chain, depositor, &DossierAction::Withdraw)
+    }
+
+    /// The depositor asks for the erase, which takes effect after the scheme's delay.
+    pub fn write_erase_request(
+        &self,
+        chain: &Chain,
+        depositor: &VssKeys,
+    ) -> Result<Vec<u8>, VssError> {
+        self.write_life(chain, depositor, &DossierAction::EraseRequest)
+    }
+
+    /// The depositor takes the erase back.
+    pub fn write_erase_cancel(
+        &self,
+        chain: &Chain,
+        depositor: &VssKeys,
+    ) -> Result<Vec<u8>, VssError> {
+        self.write_life(chain, depositor, &DossierAction::EraseCancel)
+    }
+
+    /// Signs a life cycle entry that carries a text, sealed under the current key.
+    fn write_life_text(
+        &self,
+        chain: &Chain,
+        author: &VssKeys,
+        action: &DossierAction,
+        text: &[u8],
+    ) -> Result<Vec<u8>, VssError> {
+        self.depositor_key()?;
+        if self.needs_rekey(chain) {
+            return Err(VssError::RekeyFirst);
+        }
+        let generation = self.current_generation();
+        let key = self.open_key(generation, author)?;
+        self.finish(chain, author, generation, action, Some((&key, text)))
+    }
+
+    /// The depositor grants (`granted`) or takes back the right to export; `text` says to what extent.
+    pub fn write_consent(
+        &self,
+        chain: &Chain,
+        depositor: &VssKeys,
+        granted: bool,
+        text: &[u8],
+    ) -> Result<Vec<u8>, VssError> {
+        self.write_life_text(chain, depositor, &DossierAction::Consent { granted }, text)
+    }
+
+    /// A referent records that they exported what `text` says, after a consent.
+    pub fn write_export_record(
+        &self,
+        chain: &Chain,
+        author: &VssKeys,
+        text: &[u8],
+    ) -> Result<Vec<u8>, VssError> {
+        self.write_life_text(chain, author, &DossierAction::ExportRecord, text)
     }
 
     /// Takes the main log a notes log is judged against: its heads and its exclusions.

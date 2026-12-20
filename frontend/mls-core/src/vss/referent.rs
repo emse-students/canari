@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 use super::VssError;
 use super::chain::{Act, Chain, ChainAction, DeviceCard, DispositifId, StrongAction};
 use super::codec::{Bytes32, Reader, put_lp};
-use super::dossier::{Author, Dossier, Sealed};
+use super::dossier::{Author, CaseState, Dossier, Sealed};
 use super::keys::VssKeys;
 use super::notes::Notes;
 use super::{Verdict, VoidReason};
@@ -259,9 +259,31 @@ fn texts_view(
                 Author::Depositor => None,
                 Author::Referent(account) => Some(account),
             };
-            json!({ "seq": sealed.seq, "account": account, "text": text })
+            json!({ "seq": sealed.seq, "account": account, "text": text, "kind": sealed.kind.name() })
         })
         .collect()
+}
+
+/// Where a dossier stands, as a screen reads it.
+pub fn state_view(dossier: &Dossier) -> Value {
+    let (name, account, years) = match dossier.case_state() {
+        CaseState::Received => ("received", None, None),
+        CaseState::Taken(by) => ("taken", Some(by), None),
+        CaseState::Closed { by, years } => ("closed", Some(by), Some(*years)),
+        CaseState::Withdrawn => ("withdrawn", None, None),
+    };
+    json!({
+        "state": name,
+        "by": account,
+        "years": years,
+        "erasePending": dossier.erase_pending(),
+        "consentOpen": dossier.consent_open(),
+        "life": dossier
+            .life()
+            .iter()
+            .map(|e| json!({ "seq": e.seq, "account": e.account, "kind": e.kind, "years": e.years }))
+            .collect::<Vec<_>>(),
+    })
 }
 
 /// `{ device, account }` of each device, its account read at the chain's head.
@@ -302,6 +324,7 @@ pub fn dossier_view(chain: &Chain, dossier: &Dossier, keys: &VssKeys) -> Value {
             .collect::<Vec<_>>(),
         "forked": !dossier.forks().is_empty(),
         "texts": texts,
+        "case": state_view(dossier),
     })
 }
 
@@ -472,6 +495,10 @@ enum LogWrite<'a> {
     Admit(Bytes32),
     Rekey,
     SealFault(u32),
+    /// `{ kind: "take-charge" | "reopen" | "withdraw" | "erase-request" | "erase-cancel" }`,
+    /// `{ kind: "close" | "extend-retention", years }`, `{ kind: "consent", granted, text }` and
+    /// `{ kind: "export-record", text }`: the life cycle, refused in a notes log.
+    Life(&'a Value),
 }
 
 fn read_log_write(request: &Value) -> Result<LogWrite<'_>, VssError> {
@@ -489,8 +516,54 @@ fn read_log_write(request: &Value) -> Result<LogWrite<'_>, VssError> {
                 .and_then(|g| u32::try_from(g).ok())
                 .ok_or(VssError::Malformed)?,
         ),
+        "take-charge" | "close" | "reopen" | "extend-retention" | "withdraw" | "erase-request"
+        | "erase-cancel" | "consent" | "export-record" => LogWrite::Life(request),
         _ => return Err(VssError::Malformed),
     })
+}
+
+fn years_of(request: &Value) -> Result<u32, VssError> {
+    request
+        .get("years")
+        .and_then(Value::as_u64)
+        .and_then(|y| u32::try_from(y).ok())
+        .ok_or(VssError::Malformed)
+}
+
+fn text_of(request: &Value) -> Result<&str, VssError> {
+    request
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or(VssError::Malformed)
+}
+
+/// Writes one life cycle entry of a dossier's MAIN log.
+fn life_write(
+    chain: &Chain,
+    dossier: &Dossier,
+    keys: &VssKeys,
+    request: &Value,
+) -> Result<Vec<u8>, VssError> {
+    let kind = request.get("kind").and_then(Value::as_str).unwrap_or("");
+    log::debug!("[VSS] life cycle write: {kind}");
+    match kind {
+        "take-charge" => dossier.write_take_charge(chain, keys),
+        "close" => dossier.write_close(chain, keys, years_of(request)?),
+        "reopen" => dossier.write_reopen(chain, keys),
+        "extend-retention" => dossier.write_extend_retention(chain, keys, years_of(request)?),
+        "withdraw" => dossier.write_withdraw(chain, keys),
+        "erase-request" => dossier.write_erase_request(chain, keys),
+        "erase-cancel" => dossier.write_erase_cancel(chain, keys),
+        "consent" => {
+            let granted = request
+                .get("granted")
+                .and_then(Value::as_bool)
+                .ok_or(VssError::Malformed)?;
+            dossier.write_consent(chain, keys, granted, text_of(request)?.as_bytes())
+        }
+        "export-record" => dossier.write_export_record(chain, keys, text_of(request)?.as_bytes()),
+        _ => Err(VssError::Malformed),
+    }
 }
 
 /// Writes in a dossier what a screen asks ([`LogWrite`]).
@@ -505,6 +578,7 @@ pub fn dossier_write(
         LogWrite::Admit(device) => dossier.write_admit(chain, keys, &device),
         LogWrite::Rekey => dossier.write_rekey(chain, keys),
         LogWrite::SealFault(generation) => dossier.write_seal_fault(chain, keys, generation),
+        LogWrite::Life(request) => life_write(chain, dossier, keys, request),
     }
 }
 
@@ -536,5 +610,7 @@ pub fn notes_write(
         LogWrite::Admit(device) => notes.write_admit(chain, main, keys, &device),
         LogWrite::Rekey => notes.write_rekey(chain, main, keys),
         LogWrite::SealFault(generation) => notes.write_seal_fault(chain, main, keys, generation),
+        // The life cycle is the main log's: a notes log has none of these types.
+        LogWrite::Life(_) => Err(VssError::Malformed),
     }
 }

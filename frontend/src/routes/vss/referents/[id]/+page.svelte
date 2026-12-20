@@ -11,6 +11,21 @@
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
   import { Desk, referentSession, Team } from '$lib/vss/referent/space.svelte';
+  import type { DossierRow } from '$lib/vss/referent/api';
+
+  /** The short state of a dossier as the server's column says it: a badge, never a decision. */
+  function stateLabel(state: NonNullable<DossierRow['state']>): string {
+    switch (state) {
+      case 'received':
+        return m.vss_state_short_received();
+      case 'taken':
+        return m.vss_state_short_taken();
+      case 'closed':
+        return m.vss_state_short_closed();
+      case 'withdrawn':
+        return m.vss_state_short_withdrawn();
+    }
+  }
   import { spaceFailure } from '$lib/vss/referent/wording';
 
   /**
@@ -130,6 +145,9 @@
                   <span class="block font-bold">{m.vss_ref_dossier_week({ week: row.week })}</span>
                   <span class="text-text-muted text-xs">
                     {m.vss_ref_dossier_entries({ count: row.length })}
+                    {#if row.state}
+                      · {m.vss_ref_state_filter({ state: stateLabel(row.state) })}
+                    {/if}
                   </span>
                 </span>
                 <ChevronRight size={18} class="text-text-muted shrink-0" />

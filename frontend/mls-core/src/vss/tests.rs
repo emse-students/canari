@@ -184,9 +184,14 @@ pub(super) struct Case {
 
 impl Case {
     pub(super) fn open(world: &World, excluded: &[&str]) -> Self {
+        Self::open_under(world, FORM, excluded)
+    }
+
+    /// A report filed under the form version `form`.
+    pub(super) fn open_under(world: &World, form: Bytes32, excluded: &[&str]) -> Self {
         let me = code();
         let (id, entry) =
-            Dossier::write_open(&world.chain, &me, FORM, &names(excluded), b"the report").unwrap();
+            Dossier::write_open(&world.chain, &me, form, &names(excluded), b"the report").unwrap();
         Self {
             dossier: Dossier::replay(&world.chain, id, std::slice::from_ref(&entry)).unwrap(),
             entries: vec![entry],
