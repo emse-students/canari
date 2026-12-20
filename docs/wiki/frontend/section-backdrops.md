@@ -133,7 +133,7 @@ safe-area inset as its `padding-top` (height `3.5rem + inset`) and the shell giv
   plugin), so no CSS can share a recipe with it; the web glass tokens are the only shared set.
 - **Solid** is `--surface-elevated`, the header's colour in both themes.
 - **Contrast** (`backdropContrast.test.ts`): main and muted icons on the glass over the worst phone ground (two blob
-  peaks, no pattern) are at least 5.36:1 in light and dark, every section.
+  peaks, no pattern, the blur's `saturate(180%)` applied) are at least 5.3:1 in light and dark, every section (measured floor 5.32, asserted as 5.3).
 - **Not done: content scrolling UNDER the header.** The header stays in the flow, so only the backdrop is blurred.
   Overlaying it needs `top` offsets on the ~16 `sticky top-0` sites and a padded chat shell
   ([backlog](../backlog.d/top-bar-scroll-under.md)).

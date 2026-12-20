@@ -19,7 +19,9 @@
   const surface = topBarSurface();
 
   // While mounted, `app.css` folds the status strip INTO the header (one surface, `.phone-header`), so the
-  // header owns the safe-area inset, and the section backdrop runs under both.
+  // header owns the safe-area inset, and the section backdrop runs under both. An effect, not markup: the
+  // shell above this component is the node that must change, and the effect flushes in the same task as
+  // the mount, before the next paint, so no frame draws the old layout.
   $effect(() => {
     document.documentElement.setAttribute('data-phone-header', '');
     return () => document.documentElement.removeAttribute('data-phone-header');
