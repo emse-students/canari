@@ -672,8 +672,7 @@ export function useConversations() {
     rows: readonly { id: string }[]
   ): void {
     if (!ctx.storage || rows.length === 0) return;
-    void trackStoreWork(
-      ctx.storage,
+    void trackStoreWork(ctx.storage, () =>
       settlePendingFor(
         {
           storage: ctx.storage,

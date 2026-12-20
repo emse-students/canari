@@ -1,5 +1,5 @@
 import { ConversationRefusedError, isRowRefusal, RowRefusedError } from './rowWriteFailure';
-import { drainStoreWork } from './backgroundStoreWork';
+import { drainStoreWork, markStoreClosing, markStoreOpen } from './backgroundStoreWork';
 import { IdbConnection, type IdbVersionChangeAnswer } from './idbConnection';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
@@ -651,7 +651,9 @@ export class IndexedDbStorage implements IStorage {
    * completes at some later moment nobody controls. See {@link IStorage.close}.
    */
   async close(): Promise<void> {
-    // A background read started on this store finishes BEFORE the store stops being usable.
+    // CLOSING FIRST (no background read may start now), THEN the ones started finish, BEFORE the
+    // store stops being usable.
+    markStoreClosing(this);
     await drainStoreWork(this);
     openConnections.delete(this);
     this.usable = false;
@@ -693,6 +695,7 @@ export class IndexedDbStorage implements IStorage {
   /** Open (or upgrade) the IndexedDB database, applying the schema migrations up to {@link IDB_SCHEMA_VERSION}. */
   async init(): Promise<void> {
     await this.connection.open();
+    markStoreOpen(this);
     this.usable = true;
   }
 

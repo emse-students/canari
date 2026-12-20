@@ -1,4 +1,4 @@
-import { drainStoreWork } from './backgroundStoreWork';
+import { drainStoreWork, markStoreClosing, markStoreOpen } from './backgroundStoreWork';
 import { heldSalonAttachmentIds } from '$lib/utils/chat/salonUnsent';
 import { nameRankFields, nameSyncField, parseNameSync } from '$lib/utils/chat/groupName';
 import { encryptData, decryptData, PayloadUnreadableError } from '../encryption';
@@ -290,7 +290,8 @@ export class SqliteStorage implements IStorage {
   /** Closes the SQLite handle. See {@link IStorage.close}. */
   async close(): Promise<void> {
     if (!this.db) return;
-    // A background read started on this store finishes BEFORE the handle goes.
+    // CLOSING FIRST (no background read may start now), THEN the ones started finish.
+    markStoreClosing(this);
     await drainStoreWork(this);
     try {
       await this.db.close();
@@ -308,6 +309,7 @@ export class SqliteStorage implements IStorage {
    * process, whoever asks ({@link schemaRuns}).
    */
   async init(): Promise<void> {
+    markStoreOpen(this);
     const before = schemaRuns.get(this.dbPath);
     if (before) {
       console.warn(

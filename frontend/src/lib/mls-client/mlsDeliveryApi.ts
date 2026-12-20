@@ -291,7 +291,6 @@ export interface ExclusionWindow {
  */
 export type GroupExclusions = ReadonlyMap<string, readonly ExclusionWindow[]>;
 
-/** The answer did not have the shape the exclusions route promises - typed, so no caller reads a message. */
 /**
  * What a revocation check came to: the server's `revoked` / `not-revoked`, or `not-asked` when the
  * session had already ended, so no request left and nothing was learned either way. A caller that
@@ -299,6 +298,7 @@ export type GroupExclusions = ReadonlyMap<string, readonly ExclusionWindow[]>;
  */
 export type RevocationVerdict = 'revoked' | 'not-revoked' | 'not-asked';
 
+/** The answer did not have the shape the exclusions route promises - typed, so no caller reads a message. */
 export class MalformedExclusionsError extends Error {
   constructor(detail: string) {
     super(`malformed exclusions answer: ${detail}`);
