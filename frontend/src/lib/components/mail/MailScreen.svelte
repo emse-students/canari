@@ -31,13 +31,17 @@
     Menu,
     OctagonAlert,
     Pencil,
+    Plus,
+    Search,
     ShieldCheck,
     Star,
     StarOff,
     Trash2,
     Wrench,
+    X,
   } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import SearchRow from '$lib/components/search/SearchRow.svelte';
   import MenuList from '$lib/components/ui/MenuList.svelte';
   import type { MenuListSection } from '$lib/components/ui/menuList';
   import ModalOverlay from '$lib/components/shared/ModalOverlay.svelte';
@@ -131,6 +135,13 @@
    */
   let search = $state(untrack(() => client.store.searchText));
   const filter = $derived(store.filter);
+  /**
+   * Whether the header is the search field instead of the folder title (Gmail's shape, 2026-12-20).
+   * It starts open when a search is already held (a remount, a held store), so the field never
+   * disappears from under a filtered list; the magnifier and the "/" key open it, its close button
+   * (or Escape) empties it and gives the title back.
+   */
+  let searchOpen = $state(untrack(() => client.store.searchText !== ''));
   /** The ids a "Plus d'actions" or "Déplacer vers" sheet acts on, and whether they are flagged. */
   let sheet = $state<{
     kind: 'more' | 'move';
@@ -442,9 +453,34 @@
     }
   }
 
-  /** Focuses the search field of the list (the "/" key). */
+  /** Opens the header's search field (it focuses itself as it mounts), or focuses it when open (the magnifier and the "/" key). */
   function focusSearch() {
+    if (!searchOpen) {
+      Log.d('MAIL-UI', 'the header becomes the search field');
+      searchOpen = true;
+      return;
+    }
     document.getElementById('mail-search')?.focus();
+  }
+
+  /** Submits the header's field: the list is searched with the words typed and the filter held. */
+  function submitSearch(event: SubmitEvent) {
+    event.preventDefault();
+    onQuery(search, filter);
+  }
+
+  /** The field emptied (the native clear button, or the text deleted): the list is not left filtered. */
+  function clearedSearch() {
+    if (search.trim() !== '' || store.searchText === '') return;
+    Log.d('MAIL-UI', 'the search field was emptied: the list is listed without it');
+    onQuery('', filter);
+  }
+
+  /** Gives the header its title back; a search still held is dropped, so no hidden filter remains. */
+  function closeSearch() {
+    Log.d('MAIL-UI', 'the search field is closed');
+    searchOpen = false;
+    if (store.searchText !== '' || search !== '') onQuery('', filter);
   }
 
   /**
@@ -1092,31 +1128,91 @@
     />
   {:else}
     <header class="flex items-center gap-2 {wide ? 'px-4 py-3' : 'min-h-12 px-3 py-2'}">
-      {#if !wide}
-        <Button
-          variant="soft"
-          icon
-          class="rounded-full"
-          aria-label={m.mail_folders_open()}
-          onclick={() => (drawerOpen = true)}
-        >
-          <Menu size={22} />
-        </Button>
-      {/if}
-      <h1 class="text-text-main min-w-0 flex-1 text-base font-bold" data-mail-list-title>
-        {listTitle}
-      </h1>
-      {#if wide}
+      {#if searchOpen}
+        <!-- THE HEADER IS THE FIELD (Gmail, 2026-12-20): the shared `SearchRow`, a close button
+             before it, the field filling the title's place. -->
+        <form role="search" class="min-w-0 flex-1" onsubmit={submitSearch}>
+          <SearchRow
+            bind:value={search}
+            placeholder={m.mail_search_placeholder()}
+            id="mail-search"
+            class="!p-0"
+            focusOnOpen
+            oninput={clearedSearch}
+            onclear={clearedSearch}
+            onkeydown={(e: KeyboardEvent) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                closeSearch();
+              }
+            }}
+          >
+            {#snippet leading()}
+              <Button
+                variant="soft"
+                icon
+                class="rounded-full"
+                aria-label={m.mail_search_close()}
+                title={m.mail_search_close()}
+                onclick={closeSearch}
+                data-mail-search-close
+              >
+                <X size={18} />
+              </Button>
+            {/snippet}
+          </SearchRow>
+        </form>
+      {:else}
+        {#if !wide}
+          <Button
+            variant="soft"
+            icon
+            class="rounded-full"
+            aria-label={m.mail_folders_open()}
+            onclick={() => (drawerOpen = true)}
+          >
+            <Menu size={22} />
+          </Button>
+        {/if}
+        <h1 class="text-text-main min-w-0 flex-1 text-base font-bold" data-mail-list-title>
+          {listTitle}
+        </h1>
         <Button
           variant="ghost"
           icon
-          aria-label={m.mail_shortcuts_open()}
-          title={m.mail_shortcuts_open()}
-          onclick={() => (helpOpen = true)}
-          data-mail-shortcuts-open
+          aria-label={m.mail_search_open()}
+          title={m.mail_search_open()}
+          onclick={focusSearch}
+          data-mail-search-open
         >
-          <Keyboard size={18} />
+          <Search size={18} />
         </Button>
+        {#if wide}
+          <Button
+            variant="ghost"
+            icon
+            aria-label={m.mail_shortcuts_open()}
+            title={m.mail_shortcuts_open()}
+            onclick={() => (helpOpen = true)}
+            data-mail-shortcuts-open
+          >
+            <Keyboard size={18} />
+          </Button>
+        {:else}
+          <!-- The phone's "+" (it sat beside the field, which is no longer always there); desktop keeps the folder column's button. -->
+          <Button
+            variant="secondary"
+            icon
+            class="rounded-full"
+            onclick={() => openCompose('new')}
+            title={m.mail_compose_open()}
+            aria-label={m.mail_compose_open()}
+            data-mail-compose
+          >
+            <Plus size={16} />
+          </Button>
+        {/if}
       {/if}
     </header>
   {/if}
@@ -1202,7 +1298,7 @@
     {sides}
     previewLines={mailPreviewLines(client.userId)}
     activeId={conversationId}
-    bind:search
+    {search}
     {filter}
     {onQuery}
     onMarkAllRead={() => void markAllRead()}
@@ -1213,7 +1309,6 @@
     onSwipe={swiped}
     onRefresh={refresh}
     onActivate={activate}
-    onCompose={wide ? undefined : () => openCompose('new')}
   />
 {/snippet}
 

@@ -83,7 +83,8 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function draw(client: MailClient) {
+/** Draws the screen and, like a reader, taps the magnifier unless the field is already open. */
+function draw(client: MailClient, open = true) {
   const target = document.createElement('div');
   document.body.appendChild(target);
   const app = mount(MailScreen, {
@@ -92,6 +93,8 @@ function draw(client: MailClient) {
   });
   const stop = () => void unmount(app);
   mounted.push(stop);
+  flushSync();
+  if (open) document.querySelector<HTMLElement>('[data-mail-search-open]')?.click();
   flushSync();
   return { target, stop };
 }
@@ -215,7 +218,7 @@ describe('the mail search field and the list', () => {
 
   it('titles the list in the section-title style of Discussions, under the common header, not in a display face', async () => {
     const { client } = await setup();
-    draw(client);
+    draw(client, false);
     await settle();
     const title = document.querySelector<HTMLElement>('[data-mail-list-title]')!;
     // The phone keeps the Canari header above, so the title takes the other tabs' step.
@@ -223,5 +226,76 @@ describe('the mail search field and the list', () => {
     expect(title.className).toContain('font-bold');
     expect(title.className).not.toContain('text-2xl');
     expect(title.className).not.toContain('font-display');
+  });
+});
+
+describe('the search field is the header (Gmail, 2026-12-20)', () => {
+  const closed = () => document.querySelector('#mail-search') === null;
+  const title = () => document.querySelector('[data-mail-list-title]');
+
+  it('draws the title and a magnifier, and no field, until the magnifier is tapped', async () => {
+    const { client } = await setup();
+    draw(client, false);
+    expect(title()).not.toBeNull();
+    expect(closed()).toBe(true);
+    document.querySelector<HTMLElement>('[data-mail-search-open]')!.click();
+    flushSync();
+    expect(closed()).toBe(false);
+    expect(title()).toBeNull();
+    expect(document.activeElement).toBe(field());
+  });
+
+  it('closing drops the search it held and gives the title back', async () => {
+    const { store, client } = await setup();
+    draw(client);
+    await typeAndSubmit('gala');
+    expect(rows(store)).toEqual(['g1']);
+    document.querySelector<HTMLElement>('[data-mail-search-close]')!.click();
+    await settle();
+    expect(closed()).toBe(true);
+    expect(title()).not.toBeNull();
+    expect(store.searchText).toBe('');
+    expect(rows(store)).toEqual(['a1', 'a2', 'a3']);
+  });
+
+  it('Escape closes it like the close button', async () => {
+    const { store, client } = await setup();
+    draw(client);
+    await typeAndSubmit('gala');
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await settle();
+    expect(closed()).toBe(true);
+    expect(store.searchText).toBe('');
+  });
+
+  it('closing an untouched field lists nothing again', async () => {
+    const { client, queries } = await setup();
+    draw(client);
+    queries.length = 0;
+    document.querySelector<HTMLElement>('[data-mail-search-close]')!.click();
+    await settle();
+    expect(closed()).toBe(true);
+    expect(queries).toEqual([]);
+  });
+
+  it('keeps the field open over a list that is filtered (a remount never hides a held search)', async () => {
+    const { store, client } = await setup();
+    const first = draw(client);
+    await typeAndSubmit('gala');
+    first.stop();
+    draw(client, false);
+    expect(store.searchText).toBe('gala');
+    expect(closed()).toBe(false);
+  });
+
+  it('keeps the phone "+" in the header, where the field no longer is', async () => {
+    const { client } = await setup();
+    draw(client, false);
+    // Phones only: on a wide layout the folder column keeps its own button.
+    const plus = document.querySelector<HTMLButtonElement>('header [data-mail-compose]');
+    const wide = document.querySelector('[data-mail-shortcuts-open]') !== null;
+    expect(plus !== null).toBe(!wide);
+    // The field is closed, so the "+" is no longer drawn beside it either way.
+    expect(document.querySelector('#mail-search')).toBeNull();
   });
 });

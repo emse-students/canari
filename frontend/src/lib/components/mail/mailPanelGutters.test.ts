@@ -32,9 +32,10 @@ describe('the Mail panels gutters', () => {
 });
 
 describe('the Mail create button', () => {
-  it('is the "+" of the search row on phones, the big button atop the folder column on desktop', () => {
+  it('is the "+" of the phone header (beside the magnifier), the big button atop the folder column on desktop', () => {
     expect(screen).not.toContain('data-mail-compose-fab');
-    expect(screen).toContain("onCompose={wide ? undefined : () => openCompose('new')}");
+    const header = screen.slice(screen.indexOf('<header class="flex items-center'));
+    expect(header.slice(0, header.indexOf('</header>'))).toContain('data-mail-compose');
     const aside = screen.slice(screen.indexOf('<aside'), screen.indexOf('</aside>'));
     expect(aside).toContain('mail_compose_open');
   });
