@@ -69,6 +69,7 @@
     isBelowMinClientVersion,
     serverFormDrafts,
   } from '$lib/stores/appVersionCheck.svelte';
+  import { watchVersionReturns } from '$lib/stores/versionReturn';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import BootGate from '$lib/components/layout/BootGate.svelte';
   import { bootSessionBlocks } from '$lib/stores/bootSession.svelte';
@@ -374,14 +375,12 @@
 
     const onVersionCheckTrigger = () => void refreshAppVersionCheck();
     void refreshAppVersionCheck();
-    window.addEventListener('focus', onVersionCheckTrigger);
+    // ONE read per return to the app (focus, visibility and the shell's edge are one event).
+    const stopVersionReturns = watchVersionReturns(onVersionCheckTrigger);
     window.addEventListener('online', onVersionCheckTrigger);
     // THE `online` EVENT FIRES BEFORE THE REACHABILITY PROBE HAS RESTORED THE LINK, so its refresh ran
     // offline and asked nothing. The reconnect is the event that settles it (no timer).
     const stopVersionReconnect = connectivity.onReconnect(onVersionCheckTrigger);
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') void refreshAppVersionCheck();
-    });
 
     return () => {
       cancelRestore(); // a restore left running would keep its document key listener
@@ -395,7 +394,7 @@
       teardownHistory();
       teardownKeyboard();
       teardownOrientation();
-      window.removeEventListener('focus', onVersionCheckTrigger);
+      stopVersionReturns();
       window.removeEventListener('online', onVersionCheckTrigger);
       stopVersionReconnect();
     };
