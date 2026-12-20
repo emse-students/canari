@@ -1,5 +1,5 @@
 import { Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
-import * as crypto from 'crypto';
+import { apiKeyMatches } from '../common/api-key-matches';
 
 const logger = new Logger('GalleryNoticeKey');
 
@@ -16,8 +16,8 @@ const logger = new Logger('GalleryNoticeKey');
  *   absent route answers, and tells a prober nothing about a key.
  * - **401 when a key is configured and the caller's is missing or wrong.**
  *
- * Constant time: both sides are hashed to 32 bytes first, so neither the comparison nor the length
- * of the secret leaks through timing.
+ * Constant time over the bytes, through the service's one shared comparison (`apiKeyMatches`, the same
+ * as Le Cercle's key).
  *
  * @throws NotFoundException when `MIGALLERY_NOTICE_KEY` is unset or empty
  * @throws UnauthorizedException unless `key` matches
@@ -29,9 +29,7 @@ export function assertGalleryNoticeKey(key: string | string[] | undefined): void
     throw new NotFoundException();
   }
   const presented = typeof key === 'string' ? key : '';
-  const digest = (value: string) => crypto.createHash('sha256').update(value).digest();
-  const ok = crypto.timingSafeEqual(digest(configured), digest(presented));
-  if (!ok || presented.length === 0) {
+  if (!apiKeyMatches(configured, presented)) {
     logger.warn(
       `[GALLERY_NOTICE] refused: ${presented.length === 0 ? 'no key presented' : 'wrong key'} (answered 401)`
     );

@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import * as crypto from 'crypto';
+import { apiKeyMatches } from '../common/api-key-matches';
 
 /**
  * THE ONE CREDENTIAL LE CERCLE PRESENTS TO CANARI: `X-Api-Key`, matched against `CERCLE_API_KEY`
@@ -11,13 +11,7 @@ import * as crypto from 'crypto';
  * @throws ForbiddenException unless `key` matches
  */
 export function assertCercleApiKey(key: string | undefined): void {
-  const expected = Buffer.from(process.env.CERCLE_API_KEY ?? '');
-  const received = Buffer.from(key ?? '');
-  if (
-    expected.length === 0 ||
-    received.length !== expected.length ||
-    !crypto.timingSafeEqual(expected, received)
-  ) {
+  if (!apiKeyMatches(process.env.CERCLE_API_KEY, key)) {
     throw new ForbiddenException();
   }
 }
