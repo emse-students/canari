@@ -9276,6 +9276,8 @@
   "timetable_off_title": "Le Calendrier est désactivé",
   "timetable_off_body": "Active-le pour voir ton emploi du temps.",
   "timetable_off_action": "Activer",
+  "timetable_card_text": "Ton emploi du temps dans Canari",
+  "timetable_card_action": "Activer",
   "timetable_empty_title": "Aucun lien pour l'instant",
   "timetable_empty_body": "Colle le lien de ton emploi du temps (celui du portail de l'école, ou n'importe quel lien ICS) et tes cours apparaissent ici.",
   "timetable_empty_action": "Ajouter un lien",

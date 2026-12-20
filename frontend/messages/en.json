@@ -9276,6 +9276,8 @@
   "timetable_off_title": "The Timetable is off",
   "timetable_off_body": "Turn it on to see your timetable.",
   "timetable_off_action": "Turn on",
+  "timetable_card_text": "Your timetable in Canari",
+  "timetable_card_action": "Turn on",
   "timetable_empty_title": "No links yet",
   "timetable_empty_body": "Paste your timetable link (the school portal's, or any ICS link) and your lessons appear here.",
   "timetable_empty_action": "Add a link",
