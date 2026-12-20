@@ -2125,8 +2125,12 @@ Written so the build can be cut in slices; nothing below exists in code.
      `recovery.ts`, `removalNotice.ts`, `joinAnswers.ts`, `nameStatementAnswer.ts`, `admissionState.ts`,
      `lostInvitationReplanner.ts`, `useChannelWorkspaces.svelte.ts`, `sessionAuth.ts`.
   6. *Storage* (read only by id, asserted unchanged): `db/sqlite.ts`, `db/indexeddb.ts`, `db/types.ts`.
-- **A guard against a reader being forgotten**: a source-reading test that lists every `conversations.get(`
-  site and fails on a new one not in the migrated or declared-per-group set.
+- **A guard against a reader being forgotten**: `frontend/src/lib/utils/chat/conversationReaders.test.ts`, a
+  source-reading test over `frontend/src` (tests excluded) that finds every `conversations.get(`,
+  `getConversation(` and `conversations.has(` call AND every iteration over the map (`.values()`, `.entries()`,
+  `.keys()`, `for ... of conversations`), and fails on a site absent from its allowlist,
+  `frontend/src/lib/utils/chat/conversationReaders.allowlist.json` (file, count, slice group). A slice moves its
+  files from "declared" to "migrated"; a new reader fails until it is listed.
 - **The rig reading it needs, on dev**: a crossed pair made on purpose, both peers rebooted with opposite
   recencies, ends with ONE thread on each side, both groups alive, sends landing in the lower group, a message
   sent into the higher group by an old client still shown, and no `absent-conversation` refusal.
