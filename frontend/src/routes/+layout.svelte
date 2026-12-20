@@ -35,6 +35,7 @@
   import { screenCover } from '$lib/actions/coversScreen.svelte';
   import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
   import { watchPendingSaveOutcome } from '$lib/utils/pendingSaveOutcome';
+  import { watchLongTasks } from '$lib/utils/longTaskWatch';
   import {
     askCallChannelDndIfOwed,
     DND_REGRANT_TOAST_MS,
@@ -278,6 +279,8 @@
     const disposeKeyboardMedia = installKeyboardMediaDispatcher();
     // What became of a save the OS killed the app behind (the picker outlived the process), told once.
     const disposePendingSaveOutcome = watchPendingSaveOutcome();
+    // Every main-thread stall of 250 ms or more is said with its start, so a log names the phase it fell in.
+    const stopLongTaskWatch = watchLongTasks();
     // A stored transcript lives and dies with its message, so the erasure watches every message write
     // from the START of the app, not from the first transcript block that mounts (null while the
     // feature is not compiled in: nothing was ever stored, and none of it is in the build).
@@ -358,6 +361,7 @@
       disposePressedClickGuard();
       disposeKeyboardMedia();
       disposePendingSaveOutcome();
+      stopLongTaskWatch();
       stopOwedDmMarkDrain();
       stopDeletedAccountGuards();
       disposeDynamicType();

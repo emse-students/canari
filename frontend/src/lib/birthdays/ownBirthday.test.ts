@@ -55,3 +55,33 @@ describe('OwnBirthdayFact is drawn from the device first', () => {
     expect(again.hasBirthday).toBe(true);
   });
 });
+
+describe('OwnBirthdayFact asks the server once while a read is on the wire', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    fetchMyBirthday.mockReset();
+  });
+
+  it('three loads of one account in one boot send one request', async () => {
+    let answer: (value: unknown) => void = () => {};
+    fetchMyBirthday.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const fact = new OwnBirthdayFact();
+    const loads = [fact.load('me'), fact.load('me'), fact.load('me')];
+    expect(fetchMyBirthday).toHaveBeenCalledTimes(1);
+    answer({ birthday: null });
+    await Promise.all(loads);
+    expect(fact.hasBirthday).toBe(false);
+    // Answered: a later load is a no-op too.
+    await fact.load('me');
+    expect(fetchMyBirthday).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed read is asked again by the next load', async () => {
+    fetchMyBirthday.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const fact = new OwnBirthdayFact();
+    await fact.load('me');
+    fetchMyBirthday.mockResolvedValueOnce({ birthday: null });
+    await fact.load('me');
+    expect(fetchMyBirthday).toHaveBeenCalledTimes(2);
+  });
+});

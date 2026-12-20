@@ -113,15 +113,21 @@ describe('a versioned avatar address', () => {
     const otherLoad = resolveUserAvatarDisplay(other);
     await vi.advanceTimersByTimeAsync(AVATAR_WARM_MS + 1);
 
+    // THE BATCH GATE (utils/batchGate.ts) holds ONE presence round on the wire: the evicted face's
+    // re-ask queues behind the other face's round and leaves, as its own request, the moment that
+    // round's head lands. The invariant is unchanged - it asks again and never joins the older
+    // answer - only the old microtask window's "a second request while the first is unanswered" went.
     apiFetchMock.mockResolvedValueOnce(presence({ withPhoto: [id], versions: { [id]: V2 } }));
-    await resolveUserAvatarDisplay(id);
+    const reload = resolveUserAvatarDisplay(id);
+    expect(apiFetchMock).toHaveBeenCalledTimes(2);
+    answerOther(presence({ withPhoto: [] }));
+    await otherLoad;
+    await reload;
     releaseUserAvatarDisplay(id);
 
     expect(apiFetchMock).toHaveBeenCalledTimes(3);
     expect(String(apiFetchMock.mock.calls[2][0])).toContain(id);
     expect(askedUrls().at(-1)).toContain(`v=${V2}`);
-    answerOther(presence({ withPhoto: [] }));
-    await otherLoad;
   });
 
   it('a REMOVED photo asks nobody for an image, and leaves no version behind', async () => {
