@@ -43,6 +43,9 @@ export class Workspace {
   @Column({ type: 'varchar', length: 16, default: 'shared' })
   historyVisibility: string;
 
+  @CreateDateColumn()
+  createdAt: Date;
+
   /**
    * The revision of the community's name and slug (sealed-names, slice E1b, migration 241): bumped
    * by every plaintext write of them, so a sealed record's clear `basedOnPlainRev` compares with it
@@ -54,7 +57,4 @@ export class Workspace {
   /** The revision of the roles' display labels, bumped by every label write (same rule). */
   @Column({ type: 'bigint', default: 0 })
   plainRevRoles: string;
-
-  @CreateDateColumn()
-  createdAt: Date;
 }
