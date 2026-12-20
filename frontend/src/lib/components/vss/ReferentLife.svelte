@@ -4,11 +4,7 @@
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
-  import {
-    DEFAULT_RETENTION_YEARS,
-    RETENTION_YEARS_RANGE,
-    type SchemeDocument,
-  } from '$lib/vss/document';
+  import { RETENTION_YEARS_RANGE, type SchemeDocument } from '$lib/vss/document';
   import { VssError } from '$lib/vss/engine';
   import { downloadExportPdf, exportLines } from '$lib/vss/exportPdf';
   import { eraseText, stateText } from '$lib/vss/lifecycle';
@@ -37,7 +33,8 @@
 
   const view = $derived(dossier.view?.case ?? null);
   const erase = $derived(view ? eraseText(view, dossier.weeks) : null);
-  const closing = $derived(document?.retentionYears ?? DEFAULT_RETENTION_YEARS);
+  // Null until the document has loaded: a closure never guesses the years, so Close waits for it.
+  const closing = $derived(document?.retentionYears ?? null);
   const mine = $derived(referentSession.account);
   const canTake = $derived(
     view !== null &&
@@ -64,6 +61,7 @@
   }
 
   async function close(): Promise<void> {
+    if (closing === null) return;
     if (!(await showConfirm(m.vss_ref_life_close_confirm({ years: closing }), { danger: true })))
       return;
     await run(async () => {
@@ -152,7 +150,11 @@
           </Button>
         {/if}
         {#if canClose}
-          <Button variant="secondary" disabled={busy} onclick={() => void close()}>
+          <Button
+            variant="secondary"
+            disabled={busy || closing === null}
+            onclick={() => void close()}
+          >
             {m.vss_ref_life_close()}
           </Button>
         {/if}

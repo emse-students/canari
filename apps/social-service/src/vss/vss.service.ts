@@ -309,9 +309,23 @@ export class VssService {
           this.checkFlood(id, challenge, Math.max(0, nth - 1));
           const access = dossier.access!;
           const week = weekOf(new Date());
+          // The form the report is filed under must be one the scheme published, and its numbers are
+          // kept on the row NOW: every later gesture of the depositor reads the row, never a document
+          // the referents publish and a backup may lose.
+          const filed = await this.filedAtDeposit(m, id, dossier);
           await m.query(
-            'INSERT INTO vss_dossiers ("id", "dispositifId", "locator", "tokenHash", "week") VALUES ($1, $2, $3, $4, $5)',
-            [bytes(dossierId), id, bytes(access.locator), bytes(access.tokenHash), week]
+            `INSERT INTO vss_dossiers ("id", "dispositifId", "locator", "tokenHash", "week",
+                                       "filedRetentionYears", "filedEraseDelayDays")
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [
+              bytes(dossierId),
+              id,
+              bytes(access.locator),
+              bytes(access.tokenHash),
+              week,
+              filed.retentionYears,
+              filed.eraseDelayDays,
+            ]
           );
           await this.keep(m, dossier, entry, week);
           told = this.toldOf(chain, dossier, null);
@@ -482,6 +496,9 @@ export class VssService {
           added += 1;
         }
         if (added > 0) {
+          // A restore may have lost an entry of the depositor's too (an erase-cancel): the sweep keeps
+          // the dossier until the depositor writes again. Durable state, no clock.
+          await m.query('UPDATE vss_dossiers SET "held" = true WHERE "id" = $1', [row.id]);
           this.logger.warn(
             `[VSS] a dossier of ${row.dispositifId}: ${added} lost entries handed back`
           );
@@ -714,6 +731,9 @@ export class VssService {
     await this.keep(m, dossier, entry, week);
     if (action.kind === 'rotate-depositor') await this.moveAccess(m, row, action.access);
     if (isLife(action)) await this.keepLife(m, row, action, dossier, week);
+    // The depositor writing again settles what a restore may have lost: the hold ends.
+    if (writer === null)
+      await m.query('UPDATE vss_dossiers SET "held" = false WHERE "id" = $1', [row.id]);
     // Only a message is news to the other referents: an admission, a key, an exclusion or a new
     // code is the scheme's own housekeeping (owner, 2026-12-19). `told` is read after the commit.
     if (action.kind === 'message') told.push(...this.toldOf(chain, dossier, writer));
@@ -740,11 +760,37 @@ export class VssService {
   }
 
   /**
-   * The numbers of the form a dossier was FILED under (never the scheme's current form: the depositor was
-   * shown those, and they bind the dossier). A form that is missing, unreadable or out of bounds is
-   * REFUSED with an error log carrying the code alone, since a deletion is decided from these numbers.
+   * The numbers of the form a report is being FILED under, read at deposit. A form the scheme never
+   * published, or whose numbers cannot be read, refuses the deposit: nothing is kept, and the depositor
+   * is told before anything is written. The error log carries a code alone.
    */
-  private async filedNumbers(m: EntityManager, row: DossierRow, dossier: VssDossier) {
+  private async filedAtDeposit(m: EntityManager, id: string, dossier: VssDossier) {
+    if (dossier.form === null) throw this.refused('form');
+    const content = await this.documentText(m, id, dossier.form);
+    if (content === null) throw this.refused('form');
+    try {
+      return schemeNumbers(content);
+    } catch (e) {
+      if (!(e instanceof SchemeNumbersError)) throw e;
+      this.logger.error(`[VSS] a form could not be read at deposit: ${e.fault}`);
+      throw this.refused('form');
+    }
+  }
+
+  /**
+   * The numbers a dossier was filed under, from ITS ROW. Only a dossier filed before migration 237 has
+   * none there, and reads them from its filed form as that version did; any other never depends on a
+   * document (the depositor's gestures must work after a backup lost one).
+   */
+  private async rowNumbers(
+    m: EntityManager,
+    row: DossierRow,
+    dossier: VssDossier,
+    kept: { filedRetentionYears: number | null; filedEraseDelayDays: number | null } | undefined
+  ) {
+    if (kept && kept.filedRetentionYears !== null && kept.filedEraseDelayDays !== null) {
+      return { retentionYears: kept.filedRetentionYears, eraseDelayDays: kept.filedEraseDelayDays };
+    }
     if (dossier.form === null) throw this.refused('document');
     const content = await this.documentText(m, row.dispositifId, dossier.form);
     try {
@@ -760,7 +806,8 @@ export class VssService {
    * What the server acts on, kept in the SAME transaction as the entry that decided it, from the state the
    * log leaves: the week a closure was kept in, the week the retention runs out, the week an erase falls
    * due. The retention runs from the closure OR from the withdrawal (a withdrawn dossier is never closed:
-   * every closing act is void after it), by the numbers of the form the dossier was filed under. The apps
+   * every closing act is void after it), by the numbers of the form the dossier was filed under, kept on
+   * its row at deposit (never read from a document here). The apps
    * judge the log themselves; these columns exist only for `vss-life.service.ts`, which deletes a dossier
    * from them. A cancel and a reopen clear what they take back.
    */
@@ -777,16 +824,19 @@ export class VssService {
       destroyWeek: string | null;
       retentionYears: number | null;
       eraseDueWeek: string | null;
+      filedRetentionYears: number | null;
+      filedEraseDelayDays: number | null;
     }[] = await m.query(
       `SELECT "closedWeek"::text AS "closedWeek", "destroyWeek"::text AS "destroyWeek",
-              "retentionYears", "eraseDueWeek"::text AS "eraseDueWeek"
+              "retentionYears", "eraseDueWeek"::text AS "eraseDueWeek",
+              "filedRetentionYears", "filedEraseDelayDays"
          FROM vss_dossiers WHERE "id" = $1`,
       [row.id]
     );
     const filed =
       ['erase-request', 'withdraw', 'close'].includes(action.kind) ||
       (dossier.erasePending && !was?.eraseDueWeek)
-        ? await this.filedNumbers(m, row, dossier)
+        ? await this.rowNumbers(m, row, dossier, was)
         : null;
     // A closure may keep a dossier LONGER than the form it was filed under promised, never shorter.
     // Judged here, which both the append and the restore route run, so no route skips it.
@@ -945,11 +995,13 @@ export class VssService {
   /** A dossier this account reads, or a 404 that says nothing more. */
   private async forReferent(m: EntityManager, account: string, dossierId: Hex, locked = false) {
     const select = 'SELECT * FROM vss_dossiers WHERE "id" = $1';
-    const [found]: DossierRow[] = await m.query(select, [bytes(dossierId)]);
+    let [found]: DossierRow[] = await m.query(select, [bytes(dossierId)]);
     if (!found) throw new NotFoundException();
     if (locked) {
       await this.dispositif(m, found.dispositifId, 'FOR SHARE');
-      await m.query(`${select} FOR UPDATE`, [found.id]);
+      // The row as locked: a sweep may have deleted it between the two reads, and that is a 404.
+      [found] = await m.query(`${select} FOR UPDATE`, [found.id]);
+      if (!found) throw new NotFoundException();
     }
     const chain = VssChain.stored(
       hexOf(found.dispositifId),

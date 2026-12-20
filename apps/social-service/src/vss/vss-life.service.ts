@@ -67,7 +67,7 @@ export class VssLifeService {
         `SELECT "id", "state", "closedWeek"::text AS "closedWeek", "destroyWeek"::text AS "destroyWeek",
                 "eraseDueWeek"::text AS "eraseDueWeek"
            FROM vss_dossiers
-          WHERE "id" > $3
+          WHERE "id" > $3 AND NOT "held"
             AND (("eraseDueWeek" IS NOT NULL AND "eraseDueWeek" <= $1::date)
               OR ("destroyWeek" IS NOT NULL AND "destroyWeek" <= $1::date))
           ORDER BY "id" LIMIT $2`,
@@ -86,7 +86,7 @@ export class VssLifeService {
           const [{ n }]: { n: number }[] = await this.db.query(
             `WITH gone AS (
                DELETE FROM vss_dossiers
-                WHERE "id" = $1 AND "state" = $2
+                WHERE "id" = $1 AND "state" = $2 AND NOT "held"
                   AND "eraseDueWeek" IS NOT DISTINCT FROM $3::date
                   AND "destroyWeek" IS NOT DISTINCT FROM $4::date
                 RETURNING "id")

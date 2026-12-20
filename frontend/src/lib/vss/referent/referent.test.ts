@@ -16,6 +16,8 @@ const native = vi.hoisted(() => ({
   writeTeamAct: vi.fn(),
   cardOf: vi.fn(),
   forget: vi.fn(),
+  dropDossier: vi.fn(),
+  pruneDossiers: vi.fn(),
   lock: vi.fn(),
   unlock: vi.fn(),
 }));
@@ -43,7 +45,7 @@ vi.mock('$lib/stores/globalChatSingleton.svelte', () => ({
 // The signed-in account: the decoy lookups ask about it.
 vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'root' }));
 
-const { DossierNotes, handBackPages, InDoubt, OpenDossier, referentSession, Team } =
+const { Desk, DossierNotes, handBackPages, InDoubt, OpenDossier, referentSession, Team } =
   await import('./space.svelte');
 const { judgeIdentity, recordFirstSight, signerNameOf } = await import('./identity');
 const { cardText, invitationText, readCardText, readInvitation } = await import('./qr');
@@ -837,5 +839,36 @@ describe("the referents' notes", () => {
     expect(native.writeNotesAct).toHaveBeenCalledTimes(1);
     expect(api.appendNoteEntry.mock.calls.map((c) => c[1])).toEqual(['note', 'note']);
     expect(notes.pending).toBeNull();
+  });
+});
+
+describe('an erased dossier does not stay on this phone', () => {
+  it('is forgotten when the server answers 404, and only then', async () => {
+    const open = new OpenDossier(new Team(SCHEME), 'd1');
+    api.readDossier.mockRejectedValueOnce(new ApiRefusalError(404, null, 'gone'));
+    await expect(open.sync()).rejects.toBeInstanceOf(ApiRefusalError);
+    expect(native.dropDossier).toHaveBeenCalledExactlyOnceWith('d1');
+    native.dropDossier.mockClear();
+    // A transport failure and a server error are no answer about the dossier: nothing is destroyed.
+    api.readDossier.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(open.sync()).rejects.toBeInstanceOf(TypeError);
+    api.readDossier.mockRejectedValueOnce(new ApiRefusalError(503, null, 'down'));
+    await expect(open.sync()).rejects.toBeInstanceOf(ApiRefusalError);
+    expect(native.dropDossier).not.toHaveBeenCalled();
+  });
+
+  it('is forgotten when the list no longer holds it, the list being an answer', async () => {
+    const desk = new Desk(new Team(SCHEME));
+    api.listDossiers.mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }]);
+    native.pruneDossiers.mockResolvedValueOnce(1);
+    await desk.list();
+    expect(native.pruneDossiers).toHaveBeenCalledWith(dispositifHex(SCHEME), ['a', 'b']);
+  });
+
+  it('forgets nothing when the list could not be read', async () => {
+    const desk = new Desk(new Team(SCHEME));
+    api.listDossiers.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(desk.list()).rejects.toBeInstanceOf(TypeError);
+    expect(native.pruneDossiers).not.toHaveBeenCalled();
   });
 });

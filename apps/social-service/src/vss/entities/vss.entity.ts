@@ -10,7 +10,7 @@ import {
 } from 'typeorm';
 
 /*
- * The tables of migrations 222, 233, 234 and 236, which say what each is for and why a dossier carries no time finer
+ * The tables of migrations 222, 233, 234 and 237, which say what each is for and why a dossier carries no time finer
  * than a week. The service reads and writes them in SQL; these classes hold the schema.
  */
 
@@ -111,6 +111,18 @@ export class VssDossierRow {
 
   @Column({ type: 'date', nullable: true })
   eraseDueWeek: string | null;
+
+  /** The retention of the form the dossier was FILED under, kept at deposit (migration 237). */
+  @Column({ type: 'int', nullable: true })
+  filedRetentionYears: number | null;
+
+  /** The erase delay of the form the dossier was FILED under, kept at deposit (migration 237). */
+  @Column({ type: 'int', nullable: true })
+  filedEraseDelayDays: number | null;
+
+  /** Kept by durable state after a restore, until the depositor writes again (migration 237). */
+  @Column({ type: 'boolean', default: false })
+  held: boolean;
 
   /** Whether the one reminder of a dossier left received was sent. */
   @Column({ type: 'boolean', default: false })

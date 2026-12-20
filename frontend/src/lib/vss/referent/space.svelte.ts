@@ -45,8 +45,10 @@ import {
 } from './api';
 import {
   cardOf,
+  dropDossier,
   forget,
   lock,
+  pruneDossiers,
   syncDossier,
   syncNotes,
   syncTeam,
@@ -448,7 +450,14 @@ export class OpenDossier {
    * restored server lost are handed back, once (`handingBack`).
    */
   async sync(handingBack = true): Promise<void> {
-    const served = await readDossier(this.id);
+    const served = await readDossier(this.id).catch(async (e) => {
+      // Only an ANSWER may destroy: a 404 says the server erased it, a transport failure says nothing.
+      if (e instanceof ApiRefusalError && e.status === 404) {
+        Log.d('VSS', 'a dossier is gone from the server: forgetting it here');
+        await dropDossier(this.id);
+      }
+      throw e;
+    });
     let synced;
     try {
       synced = await syncDossier(this.team.hex, this.id, served.entries);
@@ -550,6 +559,9 @@ export class OpenDossier {
     const from = this.view?.length ?? 0;
     await this.#write({ kind: 'export-record', text: encodeMessage(covers) });
     await this.sync();
+    // Matched by ACCOUNT, not device: the log names the account of a referent device, and a second
+    // device of the same account is refused earlier (one referent phone per account holds the key), so
+    // an entry of this account after `from` is this phone's own.
     const stands = this.view?.case.life.some(
       (entry) =>
         entry.kind === 'export' && entry.seq >= from && entry.account === referentSession.account
@@ -712,6 +724,12 @@ export class Desk {
 
   async list(): Promise<void> {
     this.rows = await listDossiers(this.team.id);
+    // The list is an answer: a dossier held here and no longer in it was erased or withdrawn from us.
+    const dropped = await pruneDossiers(
+      this.team.hex,
+      this.rows.map((r) => r.id)
+    );
+    if (dropped > 0) Log.d('VSS', `forgot ${dropped} dossiers the server no longer lists`);
   }
 
   /**

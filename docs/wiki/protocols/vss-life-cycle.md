@@ -27,6 +27,9 @@ a single row; this page holds the nine entries and the rules around them. The pr
   and the depositor's read what a consent covers, and a build that cannot read them says so rather than
   guess. The notes log refuses types 8 to 16.
 - **What the server keeps** is derived from the replayed log, never trusted from a client: `state`,
-  `closedWeek`, `retentionYears`, `destroyWeek`, `eraseDueWeek` and `reminded`, in weeks only. The
-  scheme's erase delay is read from the SIGNED document at the chain head. The dates served beside a
+  `closedWeek`, `retentionYears`, `destroyWeek`, `eraseDueWeek`, `reminded` and a `held` flag, in weeks
+  only. The retention and the erase delay are those of the SIGNED form the dossier was FILED under (its
+  hash is in the `open` entry), read ONCE at deposit and kept on the dossier's row: a deposit under a form
+  the scheme never published is refused, and the depositor's later gestures never read a document, so a
+  backup that lost one cannot block them. The chain head's document is not consulted. The dates served beside a
   log only DRAW a date on the phone: a server that lied about one could misdraw it, never make a phone act.

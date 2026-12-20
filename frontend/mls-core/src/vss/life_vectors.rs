@@ -93,6 +93,18 @@ fn write() {
     send(&w, &mut c, &ana, &take, None);
     send(&w, &mut c, &root, &take, None);
     send(&w, &mut c, &ana, &close(5), None);
+    // In a closed dossier, what only the other side may write: void by authority, on both sides.
+    send(&w, &mut c, depositor, &close(6), None);
+    send(&w, &mut c, depositor, &reopen, None);
+    send(&w, &mut c, depositor, &extend(7), None);
+    send(&w, &mut c, &ana, &DossierAction::EraseRequest, None);
+    send(
+        &w,
+        &mut c,
+        depositor,
+        &DossierAction::ExportRecord,
+        Some(b"his"),
+    );
     send(&w, &mut c, &ana, &close(0), None);
     send(&w, &mut c, &ana, &close(31), None);
     send(&w, &mut c, &ana, &close(5), None);

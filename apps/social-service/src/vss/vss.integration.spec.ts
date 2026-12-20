@@ -93,7 +93,7 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     } else if (kind === 'open') {
       await vss.deposit(ID, await paid(words[1]));
       opened.push({ id: words[0], entry: words[1] });
-    } else if (kind === 'spare') {
+    } else if (kind === 'spare' || kind === 'unpublished') {
       return;
     } else if (kind === 'idle') {
       idle.push(words);
@@ -352,6 +352,15 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     filed = 59;
     await racing.deposit(ID, deposit);
     expect(filed).toBe(60);
+  });
+
+  it('refuses a report filed under a form the scheme never published, and keeps nothing', async () => {
+    const [, entry] = story.find(([kind]) => kind === 'unpublished')!;
+    const before = await db.query('SELECT count(*)::int AS n FROM vss_dossiers');
+    filed = 0;
+    expect(await refusal(vss.deposit(ID, await paid(entry)))).toEqual([400, 'form']);
+    const after = await db.query('SELECT count(*)::int AS n FROM vss_dossiers');
+    expect(after[0].n).toBe(before[0].n);
   });
 
   it('refuses a price paid before the flood', async () => {

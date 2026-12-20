@@ -81,6 +81,32 @@ consent.
   is the safe direction (principle 1): at worst an export is asked for twice, never recorded without a
   file.
 
+## Guards added by the third review (2026-12-20)
+
+- **A referent phone forgets what the server erased.** One Rust command deletes the log and the notes of
+  ONE dossier named by id (never a glob), run when the server answers 404 for it; a second removes the
+  held dossiers of a scheme that its list no longer names (a held log is judged that scheme's by
+  replaying it under the chain held, so another scheme's files are never touched and a doubt keeps the
+  file). Only an ANSWER destroys: a transport failure or a 5xx deletes nothing. A server restored from a
+  backup that lost a whole dossier cannot get it back from a phone either way (the hand-back needs the row).
+- **The depositor's gestures never depend on a referent document.** The numbers of the form a report is
+  filed under (retention, erase delay) are read ONCE at deposit and kept on the dossier's row; a deposit
+  under a form the scheme never published is refused (`form`). Erase, withdrawal and closure read the
+  row, so a backup that lost the document cannot block them. Only a dossier filed before migration 237
+  has no numbers on its row and reads them from its filed form, as before.
+- **A restore holds the dossier.** A referent handing entries back marks the dossier `held`; the sweep
+  never deletes a held dossier, and the depositor's next entry clears the hold. Durable state, no clock,
+  on the conservative side: a held dossier whose depositor never returns is kept, never deleted. The
+  case guarded is a lost `erase-cancel`, which would otherwise let the sweep delete a kept dossier.
+- **The sweep's delete re-checks the state, both weeks and the hold** in the statement itself, so a
+  reopen, an extension or a hold landing between the read and the delete deletes nothing (each proved
+  by a test that fails without the condition). `state` has a CHECK constraint (four values).
+- **Export record matching is by account.** The log names the account of a referent device, and a second
+  device of the same account is refused earlier, so an export entry of this account after the point
+  where the phone began is this phone's own.
+- **Close waits for the document.** The referent's Close button is disabled until the scheme document
+  has loaded: a closure never guesses the years.
+
 ## What this does not protect against (stated, not solved)
 
 - **A stolen follow-up code.** Whoever holds the code can rotate the depositor key, then file an

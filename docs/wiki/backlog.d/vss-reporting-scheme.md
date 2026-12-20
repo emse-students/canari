@@ -57,7 +57,7 @@ deposit before a scheme exists):
   host's virtual hosts, asked of the school's IT department in writing BEFORE (the host is theirs,
   [durable-rules](../durable-rules.md)). The owner sends the request.
 - **Slice 4 owes its review and its readings**: the deep review of the core and the migration, the
-  migration (236, additive) applied on dev first, then a dev reading with two accounts: file a report,
+  migration (237, additive) applied on dev first, then a dev reading with two accounts: file a report,
   take charge, close, reopen, extend, withdraw, ask for the erase and cancel it, consent then export on
   a referent phone (the PDF saved, the file deleted), and the sweep run once by hand on dev with a due
   dossier. The wasm and the Tauri build carry the new core; an older app answers `update-required`.

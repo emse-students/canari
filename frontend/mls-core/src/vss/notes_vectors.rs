@@ -5,7 +5,8 @@
 
 use std::fmt::Write as _;
 
-use super::codec::Bytes32;
+use super::chain::ChainAction;
+use super::codec::{Bytes32, sha256};
 use super::dossier::{Dossier, DossierAction};
 use super::keys::VssKeys;
 use super::notes::Notes;
@@ -185,7 +186,13 @@ fn write_story() {
     lines.push(format!("chain root {}", hex(w.entries.last().unwrap())));
     let bob = w.add(&root, "bob");
     lines.push(format!("chain root {}", hex(w.entries.last().unwrap())));
-    let mut c = Case::open(&w, &[]);
+    // A deposit is judged against a form the scheme published: the story publishes one.
+    let document = "{\"questions\":[]}";
+    let form = sha256(document.as_bytes());
+    lines.push(format!("document {document}"));
+    w.act(&ana, ChainAction::PublishForm { hash: form });
+    lines.push(format!("chain ana {}", hex(w.entries.last().unwrap())));
+    let mut c = Case::open_under(&w, form, &[]);
     lines.push(format!(
         "open {} {}",
         hex(c.dossier.id()),

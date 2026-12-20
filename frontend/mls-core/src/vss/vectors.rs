@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use super::chain::{Chain, ChainAction, DeviceCard};
+use super::codec::Bytes32;
 use super::dossier::{Access, Dossier, DossierAction, History, dossier_id, rotation_bytes};
 use super::keys::{DEAD_POINTS, KeyPlace, VssKeys, is_dead};
 use super::tests::{
@@ -562,6 +563,8 @@ const STORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/vss-sto
 struct Story {
     world: World,
     lines: String,
+    /// The form the scheme published: a deposit names one the server holds.
+    form: Bytes32,
 }
 
 impl Story {
@@ -587,7 +590,7 @@ impl Story {
     }
 
     fn open(&mut self, excluded: &[&str]) -> Case {
-        let case = Case::open(&self.world, excluded);
+        let case = Case::open_under(&self.world, self.form, excluded);
         self.tell(&["open", &hex(case.dossier.id()), &hex(&case.entries[0])]);
         case
     }
@@ -615,6 +618,7 @@ fn write_story() {
     let mut s = Story {
         world,
         lines: format!("dispositif {}\n", hex(&DISPOSITIF)),
+        form: FORM,
     };
     s.tell(&["chain", "root", &first]);
     let ana = s.arrive(("root", &root), "ana");
@@ -622,6 +626,7 @@ fn write_story() {
     let document = "{\"questions\":[]}";
     let hash = super::codec::sha256(document.as_bytes());
     s.tell(&["document", document]);
+    s.form = hash;
     s.act(("ana", &ana), ChainAction::PublishForm { hash });
 
     let mut quiet = s.open(&["bob"]);
@@ -662,8 +667,11 @@ fn write_story() {
         .dossier
         .write_message(&s.world.chain, &me.keys, b"with the new code");
     s.depositor(&mut open, entry);
-    let spare = Case::open(&s.world, &[]);
+    let spare = Case::open_under(&s.world, s.form, &[]);
     s.tell(&["spare", &hex(&spare.entries[0])]);
+    // Filed under a form the scheme never published: the server refuses it at deposit.
+    let unpublished = Case::open(&s.world, &[]);
+    s.tell(&["unpublished", &hex(&unpublished.entries[0])]);
     s.tell(&["stage", "rotated"]);
     std::fs::write(STORY, s.lines).unwrap();
 }
