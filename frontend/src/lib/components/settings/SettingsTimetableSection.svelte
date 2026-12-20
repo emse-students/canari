@@ -127,6 +127,18 @@
     }
   }
 
+  /** The true sentence for a refused removal: a locked session and an unreadable copy both ask to unlock. */
+  function refusalText(reason: LinkRemovalRefused['reason']): string {
+    switch (reason) {
+      case 'floors_full':
+        return m.timetable_remove_blocked_floors_full();
+      case 'not_kept':
+        return m.timetable_layer_error_not_kept();
+      default:
+        return m.timetable_remove_blocked_unreadable();
+    }
+  }
+
   async function remove(id: string): Promise<void> {
     // The confirmation says what else goes: the notes and hides of this link (never erased silently).
     // Read from the sealed copy, so it is true with the Calendrier off or just opened; the same list is what goes.
@@ -150,11 +162,7 @@
       await dropLink(id, announced);
     } catch (err) {
       showToast(
-        err instanceof LinkRemovalRefused
-          ? err.reason === 'floors_full'
-            ? m.timetable_remove_blocked_floors_full()
-            : m.timetable_remove_blocked_unreadable()
-          : timetableErrorText(err),
+        err instanceof LinkRemovalRefused ? refusalText(err.reason) : timetableErrorText(err),
         'error'
       );
     }

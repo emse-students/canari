@@ -625,6 +625,56 @@ describe('the lock is held only around the sealed copy, never across the network
       expect((await loadPersisted('me', KEY)).dirty).toBe(false);
     });
   });
+
+  it('serialises the sends: an answer waits for a pending flush and encodes the layer as it is then', async () => {
+    const a = makeDevice('devA');
+    await as(a, async () => {
+      const sent: string[] = [];
+      let release: (ok: boolean) => void = () => {};
+      const pending = new Promise<boolean>((r) => {
+        release = r;
+      });
+      let sendStarted: () => void = () => {};
+      const started = new Promise<void>((r) => {
+        sendStarted = r;
+      });
+      let first = true;
+      setPersonalCarrier({
+        deviceId: 'devA',
+        deviceKey: () => KEY,
+        findSelf: async () => 'self-1',
+        ensureSelf: async () => 'self-1',
+        send: (_k, json) => {
+          sent.push(json);
+          if (!first) return Promise.resolve(true);
+          first = false;
+          sendStarted();
+          return pending;
+        },
+      });
+      await editPersonalLayer(HIDE, { at: AT }); // flush 1: encodes L1, its enqueue stays pending
+      await started;
+      await editPersonalLayer(NOTE, { at: AT, t: 'newer' }); // L2
+      // A peer that lacks everything: this device owes an ANSWER, encoded from L2.
+      const answering = receivePersonalSnapshot(
+        'me',
+        KEY,
+        'self-1',
+        { v: 1, d: 'devB', e: [] },
+        'devB'
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      // The answer has NOT reached the carrier before the pending one: an older snapshot can never
+      // be enqueued after (and so supersede) a newer one.
+      expect(sent).toHaveLength(1);
+      release(true);
+      await answering;
+      await flushPersonalLayer();
+      expect(sent.length).toBeGreaterThanOrEqual(2);
+      expect(sent[1]).toContain('newer');
+      expect(sent[sent.length - 1]).toContain('newer');
+    });
+  });
 });
 
 describe('a deleted note is a floor, and floors are never released', () => {

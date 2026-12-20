@@ -1613,9 +1613,9 @@ export async function sendDiscussionsCleared(
  * Enqueues one `calendar_personal` snapshot of the Calendrier's personal layer on the self thread
  * ("Mes notes"), the only channel only this account's devices belong to. Silent and durable like every
  * control event. A snapshot is the WHOLE layer, so the newest one supersedes every unsent one of the
- * same thread (latest-wins, `queuedCalendarPersonal`): what an older one carried, the newer holds. Each
- * enqueue is the newest by construction (taken from the live layer, under the layer's own lock), so
- * the order is "the one being queued now" and no clock or counter is involved.
+ * same thread (latest-wins, `queuedCalendarPersonal`): what an older one carried, the newer holds. The
+ * caller encodes and enqueues in ONE serialized step (`sendFresh` in `personalLayerSync.ts`), so the
+ * snapshot being queued now is the newest and no clock or counter is involved.
  *
  * @returns false when the queue could not take it (logged).
  */
@@ -1627,15 +1627,15 @@ export function sendCalendarPersonal(
     CALENDAR_PERSONAL_EVENT,
     selfConversationId,
     encodeAppMessage(mkSystem(CALENDAR_PERSONAL_EVENT, snapshotJson)),
-    // The queued ones carry 0, this one the largest number: it is never "covered" and always supersedes.
-    { value: Number.MAX_SAFE_INTEGER, valueOf: queuedCalendarPersonal }
+    // Always the newest: it is never "covered", and it supersedes every unsent snapshot of the thread.
+    { always: true, matches: isQueuedCalendarPersonal }
   );
 }
 
-/** 0 for a queued `calendar_personal` snapshot (so a newer one supersedes it), null for every other entry. */
-export function queuedCalendarPersonal(entry: OutboxEntry): number | null {
-  if (entry.kind !== 'control' || !entry.controlProto) return null;
-  return decodeAppMessage(entry.controlProto)?.system?.event === CALENDAR_PERSONAL_EVENT ? 0 : null;
+/** Whether a queued entry is a `calendar_personal` snapshot (every other entry is left alone). */
+export function isQueuedCalendarPersonal(entry: OutboxEntry): boolean {
+  if (entry.kind !== 'control' || !entry.controlProto) return false;
+  return decodeAppMessage(entry.controlProto)?.system?.event === CALENDAR_PERSONAL_EVENT;
 }
 
 /**

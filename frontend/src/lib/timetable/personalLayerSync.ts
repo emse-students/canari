@@ -207,6 +207,31 @@ function rmw<T>(job: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/**
+ * The sends of a snapshot, ONE AT A TIME and each from the layer AS IT IS AT ITS TURN. The outbox replaces
+ * an unsent snapshot with a newer one, so the order of the enqueues must be the order of the states: a
+ * send that encoded early and enqueued late would replace a newer snapshot with its older one. Here the
+ * encode and the enqueue are one step of this chain (the layer's lock is held only for the short read,
+ * never across the carrier, which may wait on storage).
+ */
+let sendChain: Promise<unknown> = Promise.resolve();
+function sendFresh(
+  userId: string,
+  deviceKey: string,
+  selfKey: string,
+  c: PersonalCarrier
+): Promise<{ sent: boolean; json: string; size: number }> {
+  const step = async (): Promise<{ sent: boolean; json: string; size: number }> => {
+    const now = await rmw(() => loadPersisted(userId, deviceKey));
+    if (now.status !== 'ok') return { sent: false, json: '', size: 0 };
+    const json = encodeSnapshot(now.layer, c.deviceId, now.floors);
+    return { sent: await c.send(selfKey, json), json, size: now.layer.size };
+  };
+  const run = sendChain.then(step, step);
+  sendChain = run.catch(() => undefined);
+  return run;
+}
+
 interface Stored {
   v: typeof LAYER_FORMAT;
   e: LayerEntry[];
@@ -542,10 +567,11 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
     return;
   }
   if (!held.dirty && !lost && held.announcedIn === selfKey) return;
-  const json = encodeSnapshot(held.layer, c.deviceId, held.floors);
+  let json = '';
   let sent = false;
+  let size = held.layer.size;
   try {
-    sent = await c.send(selfKey, json);
+    ({ sent, json, size } = await sendFresh(userId, deviceKey, selfKey, c));
   } catch (e) {
     Log.w('timetable', `personal layer: not sent: ${String(e)}`);
   }
@@ -564,10 +590,7 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
   });
   clearPersonalLayerLost(userId);
   if (!stillSame) flushAgain = { announce: false };
-  Log.d(
-    'timetable',
-    `personal layer: snapshot of ${held.layer.size} entries told on the self thread`
-  );
+  Log.d('timetable', `personal layer: snapshot of ${size} entries told on the self thread`);
 }
 
 /**
@@ -653,10 +676,7 @@ export async function receivePersonalSnapshot(
       // Only a thread confirmed from its MLS members is answered on.
       const confirmed = await c.findSelf();
       if (confirmed === selfKey) {
-        answered = await c.send(
-          selfKey,
-          encodeSnapshot(step.held.layer, c.deviceId, step.held.floors)
-        );
+        answered = (await sendFresh(userId, deviceKey, selfKey, c)).sent;
       } else {
         Log.w(
           'timetable',
@@ -887,6 +907,7 @@ export function resetPersonalLayerSyncForTests(): void {
   listeners.clear();
   noticeListeners.clear();
   chain = Promise.resolve();
+  sendChain = Promise.resolve();
   flushing = null;
   flushAgain = null;
   owedAnnounce = false;
