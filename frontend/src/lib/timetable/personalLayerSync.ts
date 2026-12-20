@@ -67,14 +67,11 @@ import {
   linkIdOfKey,
   type Floors,
 } from './personalFloors';
-import { CALENDAR_PERSONAL_EVENT } from './personalLayerFrame';
 import {
   clearPersonalLayerLost,
   markPersonalLayerLost,
   personalLayerWasLost,
 } from './personalLayerLost';
-
-export { CALENDAR_PERSONAL_EVENT };
 
 const SLOT = 'layer';
 /** Where an unopenable copy goes, one slot per copy: an earlier one is never overwritten. */

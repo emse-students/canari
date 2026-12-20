@@ -152,7 +152,7 @@ function occOf(o: unknown): { o?: number } {
 }
 
 /** A value narrowed to the shape of `kind`, or `null` when it is not that shape. Clips, never guesses. */
-export function parseValue(kind: EntryKind, raw: unknown): EntryValue | null {
+function parseValue(kind: EntryKind, raw: unknown): EntryValue | null {
   if (typeof raw !== 'object' || raw === null) return null;
   const v = raw as Record<string, unknown>;
   switch (kind) {
@@ -185,7 +185,7 @@ export function parseValue(kind: EntryKind, raw: unknown): EntryValue | null {
  * lacks it; EVERY FUTURE OPTIONAL FIELD MUST JOIN the `rich` count below, or an older build that omits it
  * could win a tie and erase it), then the complete text. A string that orders the same on every device.
  */
-export function tieKey(e: LayerEntry): string {
+function tieKey(e: LayerEntry): string {
   const v = e.v as unknown as Record<string, unknown> | null;
   const kind = kindOf(e.k);
   let core = '';
@@ -263,7 +263,7 @@ function sizeOf(layer: Layer): number {
 }
 
 /** The date a live entry is anchored to (its session's start), or a tombstone's `a`; `null` for a colour or a note. */
-export function anchorOf(e: LayerEntry): string | null {
+function anchorOf(e: LayerEntry): string | null {
   // A NOTE NEVER AGES (owner, 2026-12-20, "Garder les notes"; principle 2, the essential is never lost): it
   // stays until the member deletes it, and its tombstone stays so a lagging device cannot bring it back.
   const kind = kindOf(e.k);
@@ -481,7 +481,7 @@ export function holdsNewerThan(local: Layer, claims: readonly Claim[]): boolean 
 }
 
 /** The snapshot frame's data: the writer's device id, every entry in key order and the floors it still publishes. */
-export interface SnapshotData {
+interface SnapshotData {
   v: typeof LAYER_FORMAT;
   d: string;
   e: LayerEntry[];
@@ -656,7 +656,7 @@ export function sessionIdsOfRead(reads: readonly LinkRead[]): Map<string, Set<st
 }
 
 /** A lesson as the views draw it with the layer on it. */
-export interface Annotated {
+interface Annotated {
   event: CalEvent;
   /** The member's note on it, or `null`. */
   note: string | null;
@@ -673,7 +673,7 @@ export interface LayerView {
 }
 
 /** The own slots of the layer as events (their `linkId` is `own`). */
-export function slotEvents(layer: Layer, color: string): CalEvent[] {
+function slotEvents(layer: Layer, color: string): CalEvent[] {
   const out: CalEvent[] = [];
   for (const { id, value } of liveOf<SlotValue>(layer, 's')) {
     const start = value.ad ? new Date(`${value.s}T00:00:00`) : new Date(value.s);

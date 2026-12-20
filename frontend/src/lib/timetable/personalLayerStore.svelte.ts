@@ -88,7 +88,7 @@ export function subjectColourOf(subjectKey: string): string | null {
 }
 
 /** The palette token of a slot (`subject-3` for 3): what the layer stores. */
-export const slotToken = (slot: number): string => `subject-${slot}`;
+const slotToken = (slot: number): string => `subject-${slot}`;
 
 /**
  * The member's colour choices as `subjectColor`'s `overrides` (subject key -> palette slot). A token this

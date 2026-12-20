@@ -1633,7 +1633,7 @@ export function sendCalendarPersonal(
 }
 
 /** Whether a queued entry is a `calendar_personal` snapshot (every other entry is left alone). */
-export function isQueuedCalendarPersonal(entry: OutboxEntry): boolean {
+function isQueuedCalendarPersonal(entry: OutboxEntry): boolean {
   if (entry.kind !== 'control' || !entry.controlProto) return false;
   return decodeAppMessage(entry.controlProto)?.system?.event === CALENDAR_PERSONAL_EVENT;
 }
