@@ -812,7 +812,7 @@ export async function getPostsByIds(ids: string[]): Promise<Record<string, PostB
     } catch (error) {
       if (error instanceof ApiRefusalError && error.status === 404) {
         postsByIdsRouteMissing = true;
-        console.warn(
+        console.error(
           '[POSTS] posts by ids answered 404 - this server predates the route; each post is read on its own for this session'
         );
         return null;

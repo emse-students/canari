@@ -83,3 +83,26 @@ describe('PostsByIdsDto (POST /api/posts/by-ids)', () => {
     ).toBeGreaterThan(0);
   });
 });
+
+describe('PostsService.getByIds - bounded concurrency, answers kept in order', () => {
+  it('overlaps the reads but never more than 8, and keeps the per-id answers', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => `id-${i}`);
+    let running = 0;
+    let peak = 0;
+    const getById = jest.fn(async (id: string) => {
+      running++;
+      peak = Math.max(peak, running);
+      await new Promise((r) => setImmediate(r));
+      running--;
+      if (id === 'id-3') throw new NotFoundException('Post not found');
+      return { id };
+    });
+    const ctx = { getById, logger: { debug: jest.fn() } };
+    const out = await PostsService.prototype.getByIds.call(ctx as never, many, {});
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(8);
+    expect(Object.keys(out)).toEqual(many);
+    expect(out['id-3']).toEqual({ status: 404 });
+    expect(out['id-29']).toEqual({ post: { id: 'id-29' } });
+  });
+});

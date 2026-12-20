@@ -425,6 +425,9 @@ interface PostCapabilities {
   repostCount?: number;
 }
 
+/** The most `getById` reads of one `getByIds` batch in flight at once. */
+const POSTS_BY_IDS_CONCURRENCY = 8;
+
 /** Core post service: creation, listing (with Redis cache), search, scheduling, and moderation. */
 @Injectable()
 export class PostsService {
@@ -3423,16 +3426,30 @@ export class PostsService {
   ): Promise<Record<string, { post: unknown } | { status: number }>> {
     const unique = [...new Set(ids)];
     this.logger.debug(`[POSTS_BY_IDS] ${unique.length} asked`);
-    const out: Record<string, { post: unknown } | { status: number }> = {};
-    for (const id of unique) {
-      try {
-        out[id] = { post: await this.getById(id, opts) };
-      } catch (error) {
-        if (!(error instanceof HttpException)) throw error;
-        this.logger.debug(`[POSTS_BY_IDS] ${id} refused (${error.getStatus()})`);
-        out[id] = { status: error.getStatus() };
+    // BOUNDED CONCURRENCY: `getById` holds no shared transaction or connection (each call is its own
+    // repository reads), so the reads may overlap; at most `POSTS_BY_IDS_CONCURRENCY` at a time keeps
+    // a 50-id batch from taking 50 pool connections at once. Answers are stored by index, so the
+    // order and every per-id verdict are the ones a serial loop gives.
+    const answers: Array<{ post: unknown } | { status: number }> = [];
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < unique.length) {
+        const index = next++;
+        const id = unique[index];
+        try {
+          answers[index] = { post: await this.getById(id, opts) };
+        } catch (error) {
+          if (!(error instanceof HttpException)) throw error;
+          this.logger.debug(`[POSTS_BY_IDS] ${id} refused (${error.getStatus()})`);
+          answers[index] = { status: error.getStatus() };
+        }
       }
-    }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(POSTS_BY_IDS_CONCURRENCY, unique.length) }, () => worker())
+    );
+    const out: Record<string, { post: unknown } | { status: number }> = {};
+    unique.forEach((id, i) => (out[id] = answers[i]));
     return out;
   }
 
