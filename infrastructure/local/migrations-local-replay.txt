@@ -70,7 +70,7 @@ replay apps/chat-delivery-service/src/migrations/063_device_group_membership_ski
 skip apps/chat-delivery-service/src/migrations/064_null_the_group_names_at_rest.sql DO $$ is not schema-only
 replay apps/chat-delivery-service/src/migrations/065_push_wake_daily.sql SET timeout, CREATE TABLE
 skip apps/chat-delivery-service/src/migrations/225_queued_message_pull_keyset_index.sql DO $$ is not schema-only
-replay apps/chat-delivery-service/src/migrations/241_mls_group_info_written_by.sql ADD COLUMN IF NOT EXISTS
+replay apps/chat-delivery-service/src/migrations/241_mls_group_info_written_by.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/001_user_notes.sql ADD COLUMN IF NOT EXISTS
 replay apps/core-service/src/migrations/002_user_notes_encrypted.sql ADD COLUMN IF NOT EXISTS
 skip apps/core-service/src/migrations/003_auth_sessions.sql DO $$ is not schema-only

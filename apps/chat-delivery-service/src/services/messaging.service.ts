@@ -30,7 +30,7 @@ import {
 } from 'typeorm';
 import * as crypto from 'crypto';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
-import { readAdmissionGateMode } from '../utils/admission-gate-mode';
+import { readAdmissionGateMode, type AdmissionGateMode } from '../utils/admission-gate-mode';
 import { describeFcmFailure, fcmErrorCode, isTerminalPushTokenError } from '../utils/fcm-errors';
 import Redis from 'ioredis';
 import {
@@ -523,6 +523,19 @@ class EpochAdvanceLost extends Error {
   constructor(readonly lost: 'epoch_moved' | 'log_row_exists') {
     super(`epoch advance lost: ${lost}`);
     this.name = 'EpochAdvanceLost';
+  }
+}
+
+/**
+ * Thrown inside the advance's transaction when the commit gate, armed, reads an external commit as an
+ * entry no member made (slice 5 of the admission fix-forward). The rollback undoes the advance; the
+ * catch below answers a duplicate of an accepted commit first, then counts the refusal in a separate
+ * short transaction and answers 403 `EXTERNAL_ENTRY_NOT_ADMITTED`. A type, never a message.
+ */
+class AdmissionRefused extends Error {
+  constructor() {
+    super('external entry not admitted');
+    this.name = 'AdmissionRefused';
   }
 }
 
@@ -3357,6 +3370,14 @@ export class MessagingService {
         (await this.deviceGroupRepo.count({
           where: { groupId, userId: committer, status: 'active' as const, deviceId: Not(deviceId) },
         })) > 0;
+      // THE ADMISSION GATE'S SWITCH, READ BEFORE THE TRANSACTION: it is not state the advance must be
+      // consistent with, and a read that failed INSIDE it would abort the transaction (25P02 on the
+      // next statement). Only a commit the gate can judge asks (an external one into a group
+      // conversation); an unreadable switch reads `count`, logged at ERROR.
+      const gateMode: AdmissionGateMode =
+        frame.external && group.isGroup && distributionScopeOf(group) === null
+          ? await readAdmissionGateMode(this.groupRepo.manager, this.logger)
+          : 'count';
       // THE ADVANCE, THE BASE AND THE REPLAYABLE COMMIT LAND TOGETHER OR NOT AT ALL.
       //
       // The log row used to be written AFTER this transaction, best-effort, on the reasoning that
@@ -3551,11 +3572,24 @@ export class MessagingService {
           // THE SEAT GENERATION THE NEW EPOCH BEGINS AT, read under the seat lock every removal moves
           // it under - so it is stable here. The base's own (`epochSeatGeneration` before this
           // write) orders every departure since against this commit ({@link enrolAdmittedPeople}).
-          // THE ADMISSION RULE'S ONE FACT, READ UNDER THE BASE ROW'S LOCK (slice 5, prerequisite B):
-          // the base this transaction is about to replace with its own, so the reading and the
-          // replacement see one row. A no-leaf reading is refused here when the switch is armed -
-          // before the epoch moves, so the refusal leaves nothing behind (the rollback takes every
-          // write above with it).
+          const seatGenerations = await this.readSeatGenerations(m, groupId);
+          const advance = await m
+            .getRepository(Group)
+            .update(
+              { id: groupId, activeEpoch: baseEpoch },
+              { activeEpoch: baseEpoch + 1, epochSeatGeneration: seatGenerations.current }
+            );
+          if ((advance.affected ?? 0) !== 1) throw new EpochAdvanceLost('epoch_moved');
+          // THE ADMISSION RULE'S ONE FACT, READ UNDER THE BASE ROW'S LOCK (slice 5, prerequisite B).
+          // LOCK ORDER, and it is load-bearing: `dm_groups` FIRST (the conditional advance just
+          // above holds that row), THEN `mls_group_info` (locked by this read, replaced by
+          // `putGroupInfo` below). `tombstoneGroups` takes the same two in the same order, so a
+          // commit and a group deletion on one group wait on each other and never cycle (a 40P01
+          // otherwise). Read here and not earlier for that reason alone.
+          // A no-leaf reading is refused here when the switch (read before the transaction, never
+          // inside it) is armed: the throw rolls back the advance above and every write before it,
+          // so the refusal leaves nothing behind. A failed read THROWS typed and fails the commit
+          // (a failed statement aborts a Postgres transaction, so there is no "unread" to fall back to).
           if (frame.external) {
             serverAdmission = await this.readServerAdmission(
               m,
@@ -3565,32 +3599,10 @@ export class MessagingService {
               baseEpoch,
               traceId
             );
-            if (serverAdmission.reading === 'no-leaf') {
-              const mode = await readAdmissionGateMode(m, this.logger);
-              if (mode === 'refuse') {
-                this.logger.warn(
-                  `[ADMISSION_GATE][${traceId}] REFUSED group=${groupId} ` +
-                    `entrant=${entrantEntryKey(committer, deviceId)} baseEpoch=${baseEpoch} - ` +
-                    `an entry no member made, refused before the epoch moved`
-                );
-                throw new ForbiddenException(
-                  refusalBody(
-                    RefusalCode.EXTERNAL_ENTRY_NOT_ADMITTED,
-                    'this commit is not accepted: ask a member to add you',
-                    { error: 'external_entry_not_admitted' }
-                  )
-                );
-              }
+            if (serverAdmission.reading === 'no-leaf' && gateMode === 'refuse') {
+              throw new AdmissionRefused();
             }
           }
-          const seatGenerations = await this.readSeatGenerations(m, groupId);
-          const advance = await m
-            .getRepository(Group)
-            .update(
-              { id: groupId, activeEpoch: baseEpoch },
-              { activeEpoch: baseEpoch + 1, epochSeatGeneration: seatGenerations.current }
-            );
-          if ((advance.affected ?? 0) !== 1) throw new EpochAdvanceLost('epoch_moved');
           if (newBase) {
             const published = await this.putGroupInfo(groupId, newBase, baseEpoch + 1, m, 'commit');
             if (!published.stored) {
@@ -3824,6 +3836,7 @@ export class MessagingService {
           e instanceof AdmitRedundant ||
           e instanceof WelcomeSeatGone ||
           e instanceof AskNotAnswerable ||
+          e instanceof AdmissionRefused ||
           (e instanceof EpochAdvanceLost && e.lost === 'epoch_moved')
         ) {
           const duplicate = await this.answerIfAlreadyAccepted(
@@ -3834,6 +3847,30 @@ export class MessagingService {
             traceId
           );
           if (duplicate) return duplicate;
+        }
+        // THE GATE REFUSED AN ENTRY NO MEMBER MADE (a duplicate of an accepted commit was answered
+        // above): the transaction rolled back, so nothing of it stands. Counted AFTER the rollback,
+        // in a short transaction of its own, so the "owed before the flip" reading is a GROUP BY.
+        if (e instanceof AdmissionRefused) {
+          this.logger.warn(
+            `[ADMISSION_GATE][${traceId}] REFUSED group=${groupId} ` +
+              `entrant=${entrantEntryKey(committer, deviceId)} baseEpoch=${baseEpoch} - an entry no ` +
+              `member made, refused before the epoch moved`
+          );
+          await this.countGateRefusal({
+            groupId,
+            committer,
+            deviceId,
+            epoch: baseEpoch + 1,
+            traceId,
+          });
+          throw new ForbiddenException(
+            refusalBody(
+              RefusalCode.EXTERNAL_ENTRY_NOT_ADMITTED,
+              'this commit is not accepted: ask a member to add you',
+              { error: 'external_entry_not_admitted' }
+            )
+          );
         }
         // A seat this commit writes stood on a claim an eviction overtook: nothing was written, and
         // the client rebuilds the commit and submits it again (`RefusalCode.SEAT_CLAIM_OVERTAKEN`).
@@ -4920,7 +4957,8 @@ export class MessagingService {
    * on a base only when an accepted commit wrote it (`writtenBy = 'commit'`, prerequisite A) -
    * any other base reads `unread`. It decides nothing itself: the caller refuses a `no-leaf`
    * reading when `admission_gate_mode` is `refuse`, and an `unread` one is never refused. A failed
-   * read is logged at ERROR and read as `unread`. The `unread` WARN is said once, by
+   * read is logged at ERROR and FAILS THE COMMIT, typed (503, retryable): a failed statement aborts
+   * the transaction this runs in. The `unread` WARN is said once, by
    * {@link countServerAdmission}, and only for a commit the gate accepted.
    *
    * Not shared with {@link assertExternalRemoveIsOwnPriorLeaf}'s read of the same row: that check
@@ -4966,13 +5004,54 @@ export class MessagingService {
       );
       return { reading: holds ? 'holds-leaf' : 'no-leaf', why: '' };
     } catch (e) {
+      // INSIDE THE ADVANCE'S TRANSACTION A FAILED STATEMENT ABORTS IT, so reading on as "unread"
+      // would fail the next statement raw (25P02, a 500). The commit fails here instead, typed and
+      // retryable: the committer submits it again.
       this.logger.error(
         `[ADMISSION_GATE][${traceId}] the reading FAILED group=${group.id} ` +
-          `entrant=${entrantEntryKey(committer, deviceId)} baseEpoch=${baseEpoch} - read as ` +
-          `unread, never refused: ` +
+          `entrant=${entrantEntryKey(committer, deviceId)} baseEpoch=${baseEpoch} - the commit ` +
+          `fails, retryable: ` +
           String(e).replace(/\s+/g, ' ').slice(0, 160)
       );
-      return { reading: 'unread', why: 'the read threw' };
+      throw new ServiceUnavailableException({
+        error: 'admission_unreadable',
+        message: 'the commit could not be judged, retry',
+      });
+    }
+  }
+
+  /**
+   * Counts a REFUSED entry in `uninvited_entries` as `gate-refused`, keyed like {@link countServerAdmission}
+   * (the epoch the commit would have created), in a short transaction of its own AFTER the refusal's
+   * rollback. One row per distinct entrant device and epoch: a retry of the same refused commit is a
+   * `repeat`. Never throws - a failure is logged at ERROR and the refusal still stands.
+   */
+  private async countGateRefusal(count: {
+    groupId: string;
+    committer: string;
+    deviceId: string;
+    epoch: number;
+    traceId: string;
+  }): Promise<void> {
+    const entry: UninvitedEntryRow = {
+      groupId: count.groupId,
+      entrantUserDevice: entrantEntryKey(count.committer, count.deviceId),
+      epoch: String(count.epoch),
+      kind: 'gate-refused',
+      watchedFrom: '-',
+    };
+    try {
+      const first = await claimUninvitedEntry(this.groupRepo.manager, entry);
+      this.logger.log(
+        `[ADMISSION_GATE][${count.traceId}] ${first ? 'counted' : 'repeat'} kind=gate-refused ` +
+          `group=${count.groupId} entrant=${entry.entrantUserDevice} epoch=${entry.epoch}`
+      );
+    } catch (e) {
+      this.logger.error(
+        `[ADMISSION_GATE][${count.traceId}] NOT COUNTED kind=gate-refused group=${count.groupId} ` +
+          `entrant=${entry.entrantUserDevice} - the row could not be written: ` +
+          String(e).replace(/\s+/g, ' ').slice(0, 160)
+      );
     }
   }
 
