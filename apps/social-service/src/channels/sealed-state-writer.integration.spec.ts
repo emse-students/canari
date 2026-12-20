@@ -1,5 +1,5 @@
 /**
- * THE SEALED STATE WRITER AGAINST A REAL POSTGRESQL (sealed-names, slice E1b; migrations 220, 241).
+ * THE SEALED STATE WRITER AGAINST A REAL POSTGRESQL (sealed-names, slice E1b; migrations 220, 241, 242).
  *
  * What a mock cannot see: the ONE conditional upsert (counter bounds, a pending row replaced, the
  * partial unique indexes behind `ON CONFLICT`), two writers racing a first record, the confirm's
@@ -119,6 +119,9 @@ maybe('the sealed state writer against PostgreSQL', () => {
     // proves its idempotence where the columns already exist.
     await q(migration('241_sealed_state_revisions_and_erasure_stamp.sql'));
     await q(migration('241_sealed_state_revisions_and_erasure_stamp.sql'));
+    // The status check that allows the `erased` tombstone: dropped and added again, so idempotent.
+    await q(migration('242_sealed_state_erased_status.sql'));
+    await q(migration('242_sealed_state_erased_status.sql'));
     writer = new SealedStateWriterService(ds.getRepository(SealedStateRecord));
   });
 
@@ -272,6 +275,36 @@ maybe('the sealed state writer against PostgreSQL', () => {
       expect(await rows()).toHaveLength(0);
       warned(15);
     });
+  });
+
+  it('refuses a mirrored record until the heal step exists (protocol section 10), typed 400', async () => {
+    // MUTATION: accepting it lets a client plant a record that would replace an authored one.
+    expect(
+      await outcome(writer.put(ws, 'adm', body({ originHint: 'mirrored', sessionId: 'm1' })))
+    ).toMatchObject({ status: 400, code: 'sealed_state_bad_request' });
+    expect(await rows()).toEqual([]);
+    warned(1);
+  });
+
+  it('reads the caller roles only from the community: a role id of another community grants nothing', async () => {
+    // MUTATION: an unscoped role lookup honours a role row of ANOTHER community held in roleIds.
+    const foreign = crypto.randomUUID();
+    await q(
+      `INSERT INTO channel_roles (id, "workspaceId", name, priority, permissions)
+       VALUES ($1, $2, 'Administrateur', 100, 'workspace.manage,channel.manage')`,
+      [foreign, otherWs]
+    );
+    await q(
+      `INSERT INTO channel_members (id, "workspaceId", "userId", "roleIds") VALUES ($1, $2, 'sneak', $3)`,
+      [crypto.randomUUID(), ws, foreign]
+    );
+    expect(await outcome(writer.put(ws, 'sneak', body({ sessionId: 'x' })))).toMatchObject({
+      status: 403,
+    });
+    expect(
+      await outcome(writer.put(ws, 'sneak', salonBody(publicSalon, { sessionId: 'y' })))
+    ).toMatchObject({ status: 403 });
+    warned(2);
   });
 
   describe('the counter', () => {
@@ -458,6 +491,57 @@ maybe('the sealed state writer against PostgreSQL', () => {
       warned(1);
     });
 
+    it('A at revision 1 confirming AFTER B moved the plaintext to 2 is refused (two admins, one number)', async () => {
+      // A renamed (rev 1) and sealed against it; B renamed (rev 2) before A confirmed. The sealed
+      // "a" must never become current over the plaintext "b".
+      await q(`UPDATE channel_workspaces SET "plainRevRoles" = 1 WHERE id = $1`, [ws]);
+      await writer.put(
+        ws,
+        'adm',
+        body({ kind: 'roles', counter: 1, sessionId: 'A', basedOnPlainRev: 1 })
+      );
+      await q(`UPDATE channel_workspaces SET "plainRevRoles" = 2 WHERE id = $1`, [ws]);
+      expect(
+        await outcome(writer.confirm(ws, 'adm', { kind: 'roles', sessionId: 'A' }))
+      ).toMatchObject({ status: 409, code: 'sealed_state_plain_moved' });
+      expect(await rows(`status = 'current'`)).toEqual([]);
+      warned(1);
+    });
+
+    it('waits for a plaintext write in flight and refuses on its revision (the revision is read FOR SHARE)', async () => {
+      // MUTATION: reading the revision without the share lock lets the confirm see the OLD value
+      // (MVCC) while the plaintext write is half way through, and promote a record already behind it.
+      await writer.put(
+        ws,
+        'adm',
+        body({ kind: 'roles', counter: 1, sessionId: 'S', basedOnPlainRev: 0 })
+      );
+      const writerTx = ds.createQueryRunner();
+      await writerTx.connect();
+      await writerTx.startTransaction();
+      try {
+        await writerTx.query(`UPDATE channel_workspaces SET "plainRevRoles" = 1 WHERE id = $1`, [
+          ws,
+        ]);
+        let settled = false;
+        const pending = outcome(writer.confirm(ws, 'adm', { kind: 'roles', sessionId: 'S' })).then(
+          (o) => {
+            settled = true;
+            return o;
+          }
+        );
+        await new Promise((r) => setTimeout(r, 400));
+        expect(settled).toBe(false);
+        await writerTx.commitTransaction();
+        expect(await pending).toMatchObject({ status: 409, code: 'sealed_state_plain_moved' });
+      } finally {
+        if (writerTx.isTransactionActive) await writerTx.rollbackTransaction();
+        await writerTx.release();
+      }
+      expect(await rows(`status = 'current'`)).toEqual([]);
+      warned(1);
+    });
+
     it('reads a salon revision from the salon, not the community', async () => {
       await writer.put(ws, 'chm', salonBody(publicSalon, { sessionId: 's1', basedOnPlainRev: 0 }));
       await q(`UPDATE channels SET "plainRev" = 2 WHERE id = $1`, [publicSalon]);
@@ -547,12 +631,13 @@ maybe('the sealed state writer against PostgreSQL', () => {
       erasedDaysAgo?: number;
       updatedDaysAgo?: number;
       kind?: string;
+      counter?: number;
     }) =>
       q(
         `INSERT INTO sealed_state_records
            ("kind", "workspaceId", "channelId", "counter", "sessionId", "minterUserId", "originHint",
             "nonce", "ciphertext", "signature", "status", "minterErasedAt", "updatedAt")
-         VALUES ($1, $2, NULL, 1, $3, 'gone', 'authored', '\\x00', '\\x01', '\\x02', $4,
+         VALUES ($1, $2, NULL, $7::bigint, $3, 'gone', 'authored', '\\x00', '\\x01', '\\x02', $4,
                  CASE WHEN $5::int IS NULL THEN NULL ELSE now() - make_interval(days => $5::int) END,
                  now() - make_interval(days => $6::int))`,
         [
@@ -562,6 +647,7 @@ maybe('the sealed state writer against PostgreSQL', () => {
           over.status ?? 'current',
           over.erasedDaysAgo ?? null,
           over.updatedDaysAgo ?? 0,
+          over.counter ?? 1,
         ]
       );
 
@@ -578,14 +664,108 @@ maybe('the sealed state writer against PostgreSQL', () => {
       expect(stamped.every((r: { minterUserId: string }) => r.minterUserId === 'adm')).toBe(true);
     });
 
-    it('the sweep deletes a record 30 days after the erasure and keeps a younger one', async () => {
-      // MUTATION: moving the window (30 -> 0) or dropping the stamp test deletes live records.
-      await insertAged({ erasedDaysAgo: 31, kind: 'community' });
+    it('the sweep erases a record 30 days after the erasure to a counter-only tombstone, and keeps a younger one', async () => {
+      // MUTATION: moving the window (30 -> 0) or dropping the stamp test erases live records.
+      await insertAged({ erasedDaysAgo: 31, kind: 'community', counter: 9 });
       await insertAged({ erasedDaysAgo: 29, kind: 'roles' });
       await insertAged({ kind: 'community', status: 'pending' });
       const out = await writer.sweepOnce();
       expect(out.erasedMinter).toBe(1);
-      expect(await rows()).toHaveLength(2);
+      const [tomb] = await q(
+        `SELECT status, counter::int AS counter, "sessionId", "minterUserId",
+                length(nonce) AS n, length(ciphertext) AS c, length(signature) AS g
+           FROM sealed_state_records WHERE status = 'erased'`
+      );
+      // Only the counter survives: no id, no session, no content.
+      expect(tomb).toEqual({
+        status: 'erased',
+        counter: 9,
+        sessionId: '',
+        minterUserId: '',
+        n: 0,
+        c: 0,
+        g: 0,
+      });
+      expect(await rows()).toHaveLength(3);
+    });
+
+    it('the counter is never reset by the sweep: a PUT at 1 is refused, the writer max+1 is accepted and replaces the tombstone', async () => {
+      // MUTATION: deleting the row instead of tombstoning it resets the floor to 0, accepts counter 1,
+      // and every device that noted a higher counter then refuses the record as older.
+      await insertAged({ erasedDaysAgo: 31, kind: 'community', counter: 40 });
+      await writer.sweepOnce();
+      expect(
+        await outcome(writer.put(ws, 'adm', body({ counter: 1, sessionId: 'low' })))
+      ).toMatchObject({
+        status: 409,
+        code: 'sealed_state_counter_stale',
+        body: expect.objectContaining({ currentCounter: 40 }),
+      });
+      // At the floor itself is stale too; the bound still counts from the floor.
+      expect(
+        await outcome(writer.put(ws, 'adm', body({ counter: 40, sessionId: 'eq' })))
+      ).toMatchObject({
+        code: 'sealed_state_counter_stale',
+      });
+      expect(
+        await outcome(
+          writer.put(
+            ws,
+            'adm',
+            body({ counter: 40 + SEALED_STATE_MAX_COUNTER_STEP + 1, sessionId: 'far' })
+          )
+        )
+      ).toMatchObject({
+        code: 'sealed_state_counter_jump',
+        body: expect.objectContaining({ currentCounter: 40 }),
+      });
+      await writer.put(ws, 'adm', body({ counter: 41, sessionId: 'next' }));
+      await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'next' });
+      // The new record is current and the tombstone is gone with the previous row.
+      expect(await rows()).toEqual([
+        expect.objectContaining({ sessionId: 'next', status: 'current', counter: 41 }),
+      ]);
+      warned(3);
+    });
+
+    it('a tombstone is never served and never counted live', async () => {
+      await insertAged({ erasedDaysAgo: 31, kind: 'community', counter: 5 });
+      await writer.sweepOnce();
+      const { SealedStateService } = await import('./sealed-state.service');
+      const reader = new SealedStateService(
+        ds.getRepository(SealedStateRecord),
+        ds.getRepository(ChannelMember),
+        ds.getRepository(Channel),
+        ds.getRepository(ChannelRole)
+      );
+      expect(await reader.listForUser(ws, 'adm')).toEqual([]);
+      expect(await reader.liveStateSessions('adm', [''])).toEqual([]);
+    });
+
+    it('a pending row of an erased minter goes with it (it was never served), logged with its id', async () => {
+      await insertAged({ status: 'pending', erasedDaysAgo: 31, kind: 'roles' });
+      const out = await writer.sweepOnce();
+      expect(out).toEqual({ erasedMinter: 0, abandonedPending: 1 });
+      expect(await rows()).toEqual([]);
+      const logged = (Logger.prototype.log as jest.Mock).mock.calls
+        .map((c) => String(c[0]))
+        .filter((l) => l.startsWith('[STATE] sweep:'));
+      expect(logged[logged.length - 1]).toMatch(/deleted 1 pending \[[0-9a-f]{8}\]/);
+    });
+
+    it('a deleted community or salon takes its records with it, tombstones included', async () => {
+      await insertAged({ erasedDaysAgo: 31, kind: 'community' });
+      await writer.sweepOnce();
+      await writer.put(ws, 'adm', salonBody(publicSalon, { sessionId: 'sa' }));
+      // The deletion paths name the table by hand (channel.service.ts): the same two statements.
+      await ds.transaction(async (mgr) => {
+        await mgr.delete(SealedStateRecord, { channelId: publicSalon });
+      });
+      expect(await rows(`kind = 'salon'`)).toEqual([]);
+      await ds.transaction(async (mgr) => {
+        await mgr.delete(SealedStateRecord, { workspaceId: ws });
+      });
+      expect(await rows()).toEqual([]);
     });
 
     it('a re-seal by a present holder clears the bound: the new row carries no stamp', async () => {

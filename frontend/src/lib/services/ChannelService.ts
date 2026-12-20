@@ -471,6 +471,23 @@ export class ChannelApiError extends ApiRefusalError {
 }
 
 /**
+ * A refused state record write, classified AT THE THROW: the `code` is on the base, and the session
+ * id the server named as the current record's (a lost response is recognised by it) is parsed here
+ * once, never from the message by a caller.
+ */
+export class StateRecordRefusal extends ChannelApiError {
+  constructor(
+    status: number,
+    code: string | null,
+    message: string,
+    readonly currentSessionId: string | null
+  ) {
+    super(status, code, message);
+    this.name = 'StateRecordRefusal';
+  }
+}
+
+/**
  * Reads the stable `code` a Nest exception body carries.
  * Returns null when the body is not JSON, or is JSON without a `code` - both meaning "this refusal
  * has no machine-readable name", which callers must treat as unclassified rather than as a match.
@@ -1119,7 +1136,10 @@ export class ChannelService {
     await this.handleError(res);
   }
 
-  async renameChannel(channelId: string, newName: string) {
+  async renameChannel(
+    channelId: string,
+    newName: string
+  ): Promise<{ success: boolean; channelId: string; name: string; plainRev: number }> {
     const cid = this.normalizeChannelId(channelId);
     const res = await this.fetchWithAuth(`${this.baseUrl}/api/channels/${cid}`, {
       method: 'PATCH',
@@ -1148,7 +1168,7 @@ export class ChannelService {
       `${this.baseUrl}/api/channels/workspace/${encodeURIComponent(workspaceId)}/state-records`,
       { method: 'PUT', body: JSON.stringify(body) }
     );
-    await this.handleError(res);
+    await this.handleStateWriteError(res);
   }
 
   /** Promotes the writer's `pending` record to `current`, once its seed is distributed. */
@@ -1160,7 +1180,28 @@ export class ChannelService {
       `${this.baseUrl}/api/channels/workspace/${encodeURIComponent(workspaceId)}/state-records/confirm`,
       { method: 'POST', body: JSON.stringify(body) }
     );
-    await this.handleError(res);
+    await this.handleStateWriteError(res);
+  }
+
+  /** `handleError` for a state write: a refusal carries the session id the server named, classified here. */
+  private async handleStateWriteError(res: Response): Promise<void> {
+    if (res.ok) return;
+    const text = await res.text();
+    let currentSessionId: string | null = null;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      const named = (parsed as { currentSessionId?: unknown } | null)?.currentSessionId;
+      if (typeof named === 'string') currentSessionId = named;
+    } catch {
+      // Not JSON (an edge page): no code and no session id, which is a valid answer.
+      console.debug(`[STATE] refusal ${res.status} with a body that is not JSON`);
+    }
+    throw new StateRecordRefusal(
+      res.status,
+      readErrorCode(text),
+      text || `API Error ${res.status}`,
+      currentSessionId
+    );
   }
 
   async deleteChannel(channelId: string) {
@@ -1685,7 +1726,14 @@ export class ChannelService {
   async setRoleLabel(
     roleId: string,
     label: string | null
-  ): Promise<{ roleId: string; roleName: string; label: string | null }> {
+  ): Promise<{
+    roleId: string;
+    roleName: string;
+    label: string | null;
+    /** The roles' plaintext revision THIS write produced, and the labels it produced (sealed as is). */
+    plainRevRoles: number;
+    labels: Record<string, string>;
+  }> {
     const res = await this.fetchWithAuth(
       `${this.baseUrl}/api/channels/roles/${encodeURIComponent(roleId)}/label`,
       {

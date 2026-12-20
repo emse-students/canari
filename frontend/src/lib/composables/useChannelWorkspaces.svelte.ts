@@ -2210,7 +2210,11 @@ export function useChannelWorkspaces() {
       const actualId =
         createdChannel?.id || createdChannel?._id || `${workspaceId}_${normalizedChannelName}`;
       const channelId = `channel_${actualId}`;
-      sealSalonState(workspaceId, actualId, normalizedChannelName);
+      // A creation seals at revision 0, and only for a REAL id (never the local fallback below).
+      const realId = createdChannel?.id || createdChannel?._id;
+      if (realId) sealSalonState(workspaceId, realId, normalizedChannelName, 0);
+      else
+        console.warn('[STATE] a created salon came back with no id: no sealed record is written');
 
       const isPrivate = visibility === 'private';
       // Same stamp as a community, for the same window and the same prune - dated the moment the
@@ -2882,12 +2886,20 @@ export function useChannelWorkspaces() {
     const trimmed = newName.trim();
     if (!channelConversationId || !trimmed) return;
     try {
-      await service.renameChannel(channelConversationId, trimmed);
+      const renamed = await service.renameChannel(channelConversationId, trimmed);
       const owner = channelWorkspaces.find((ws) =>
         ws.channels.some((ch) => ch.id === channelConversationId)
       );
-      if (owner?.workspaceDbId) {
-        sealSalonState(owner.workspaceDbId, rawChannelId(channelConversationId), trimmed);
+      // Sealed against the revision, and with the name, THIS rename produced (the server's answer).
+      if (owner?.workspaceDbId && typeof renamed?.plainRev === 'number') {
+        sealSalonState(
+          owner.workspaceDbId,
+          rawChannelId(channelConversationId),
+          renamed.name,
+          renamed.plainRev
+        );
+      } else {
+        console.info('[STATE] a rename answered no revision: no sealed record is written for it');
       }
       // Update sidebar label
       channelWorkspaces = channelWorkspaces.map((ws) => ({

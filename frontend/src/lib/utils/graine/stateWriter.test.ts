@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { webCryptoEngine } from '$lib/crypto/graineV2.testEngine';
 import type { StoredGraineSession } from '$lib/db/types';
-import { ChannelApiError, type StateRecordsAnswer } from '$lib/services/ChannelService';
+import { StateRecordRefusal, type StateRecordsAnswer } from '$lib/services/ChannelService';
 import { fromBase64 } from '$lib/utils/hex';
 import { openStateRecord } from './stateRecord';
 import { stateChannelIdOf } from './stateScope';
@@ -48,6 +48,7 @@ const request = {
   workspaceId: WS,
   scope,
   content: { kind: 'community', name: 'BDE', slug: 'bde' } as const,
+  basedOnPlainRev: 4,
 };
 
 let sessions: Map<string, StoredGraineSession>;
@@ -216,11 +217,7 @@ describe('a crash and a lost response', () => {
   it('counts a lost confirm response as a win when the row is its own session', async () => {
     confirmFails = () => {
       const sid = putBodies[0].sessionId;
-      return new ChannelApiError(
-        409,
-        'sealed_state_not_pending',
-        JSON.stringify({ code: 'sealed_state_not_pending', currentSessionId: sid })
-      );
+      return new StateRecordRefusal(409, 'sealed_state_not_pending', '{}', sid);
     };
     expect(await writeStateRecord(request, deps())).toBe('won-by-a-lost-response');
     expect(pendingStateIntents('carol')).toEqual([]);
@@ -229,11 +226,7 @@ describe('a crash and a lost response', () => {
 
   it('ends without confirming when another writer replaced its pending row', async () => {
     confirmFails = () =>
-      new ChannelApiError(
-        409,
-        'sealed_state_not_pending',
-        JSON.stringify({ code: 'sealed_state_not_pending', currentSessionId: 'someone-else' })
-      );
+      new StateRecordRefusal(409, 'sealed_state_not_pending', '{}', 'someone-else');
     expect(await writeStateRecord(request, deps())).toBe('lost');
     expect(pendingStateIntents('carol')).toEqual([]);
     expect(sessions.size).toBe(0);
@@ -244,5 +237,64 @@ describe('a crash and a lost response', () => {
     confirmFails = () => new Error('offline');
     expect(await writeStateRecord(request, deps())).toBe('retry-later');
     expect(pendingStateIntents('carol')[0].intent.phase).toBe('distributed');
+  });
+});
+
+describe('what the sealed record is sealed against', () => {
+  it('seals the content and the revision the gesture carries, not a revision read afterwards', async () => {
+    // The server's revision has moved on to 9 since this gesture's write produced revision 1.
+    answer.plainRevs = { community: 9, roles: 9, salons: {} };
+    await writeStateRecord({ ...request, basedOnPlainRev: 1 }, deps());
+    expect(putBodies[0].basedOnPlainRev).toBe(1);
+  });
+
+  it('two racing gestures: the older one is refused at the confirm, the newer one is the record', async () => {
+    const serverRev = 2;
+    const confirmed: string[] = [];
+    const d = deps();
+    d.api.confirmStateRecord = async () => {
+      calls.push('confirm');
+      const last = putBodies[putBodies.length - 1];
+      // The server refuses a pending row whose revision is below the plaintext's.
+      if (last.basedOnPlainRev < serverRev) {
+        throw new StateRecordRefusal(409, 'sealed_state_plain_moved', '{}', null);
+      }
+      confirmed.push(last.sessionId);
+    };
+    const a = writeStateRecord(
+      { ...request, content: { kind: 'community', name: 'a', slug: 'a' }, basedOnPlainRev: 1 },
+      d
+    );
+    const b = writeStateRecord(
+      { ...request, content: { kind: 'community', name: 'b', slug: 'b' }, basedOnPlainRev: 2 },
+      d
+    );
+    expect(await a).toBe('lost');
+    expect(await b).toBe('confirmed');
+    expect(confirmed).toEqual([putBodies[1].sessionId]);
+    expect(pendingStateIntents('carol')).toEqual([]);
+  });
+});
+
+describe('an unended write is never overwritten', () => {
+  it('a retry-later intent is resumed first, and a new gesture does not mint a second session', async () => {
+    confirmFails = () => new Error('offline');
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    const first = pendingStateIntents('carol')[0].intent.sessionId;
+    const sessionsBefore = sessions.size;
+    // Still offline: the resume cannot end the intent, so the new write must not start.
+    const outcome = await writeStateRecord(
+      { ...request, content: { kind: 'community', name: 'B', slug: 'b' }, basedOnPlainRev: 5 },
+      deps()
+    );
+    expect(outcome).toBe('retry-later');
+    expect(pendingStateIntents('carol')).toHaveLength(1);
+    expect(pendingStateIntents('carol')[0].intent.sessionId).toBe(first);
+    expect(sessions.size).toBe(sessionsBefore);
+    // Back online: the old write finishes, and nothing is left with a signing secret.
+    confirmFails = null;
+    await resumeStateWrites(deps());
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect([...sessions.values()].some((s) => s.v2?.signingSecretKeyB64)).toBe(false);
   });
 });

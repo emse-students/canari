@@ -33,7 +33,14 @@ export const SEALED_STATE_MAX_COUNTER_STEP = 1000;
 /** A `pending` row nobody confirmed within this many days is abandoned and swept. */
 export const SEALED_STATE_PENDING_MAX_AGE_DAYS = 7;
 
-/** An erased minter's record is deleted this many days after the erasure, unless re-sealed. */
+/**
+ * An erased minter's record is ERASED (turned into a counter-only tombstone) this many days after
+ * the erasure, unless a present permission holder re-sealed it first. The tombstone keeps the
+ * counter and nothing else, so the record's counter floor never resets: every device that noted a
+ * higher counter refuses an "older" record, so a restart from 1 would be the deadlock the design
+ * rejected. A tombstone with no live row stays (at most one per record, a few bytes, no id and no
+ * content) until a new record is confirmed over it or its community or salon is deleted.
+ */
 export const SEALED_STATE_ERASED_MINTER_DAYS = 30;
 
 /** Stable `code`s of the writer's refusals (additive, never renamed). */
@@ -111,7 +118,9 @@ export class SealedStateWriterService {
             scope: `"workspaceId" = $1::uuid AND "kind" = $3::text AND "channelId" IS NULL`,
             conflict: `ON CONFLICT ("workspaceId", "kind", "status") WHERE "channelId" IS NULL`,
           };
-    const current = `(SELECT MAX("counter") FROM sealed_state_records WHERE ${shape.scope} AND "status" = 'current')`;
+    // THE FLOOR is the highest counter ever served for the record: the current row's, or the
+    // tombstone an erasure left (never reset to 0 by the sweep).
+    const current = `(SELECT MAX("counter") FROM sealed_state_records WHERE ${shape.scope} AND "status" IN ('current', 'erased'))`;
     const rows: { id: string }[] = await this.records.manager.query(
       `INSERT INTO sealed_state_records
          ("kind", "workspaceId", "channelId", "counter", "sessionId", "minterUserId",
@@ -142,7 +151,7 @@ export class SealedStateWriterService {
       ]
     );
     if (rows.length === 0) {
-      const currentCounter = await this.currentCounter(
+      const currentCounter = await this.floorCounter(
         this.records.manager,
         workspaceId,
         body.kind,
@@ -200,6 +209,7 @@ export class SealedStateWriterService {
       });
       const pending = rows.find((r) => r.status === 'pending');
       const current = rows.find((r) => r.status === 'current');
+      const tombstone = rows.find((r) => r.status === 'erased');
       if (!pending || pending.sessionId !== sessionId) {
         this.logger.warn(
           `[STATE] confirm REFUSED not pending workspace=${workspaceId.slice(0, 8)} kind=${kind} session=${sessionId.slice(0, 8)} pending=${pending ? 'other' : 'none'}`
@@ -220,12 +230,13 @@ export class SealedStateWriterService {
           currentSessionId: current?.sessionId ?? null,
         });
       }
-      if (current && Number(current.counter) >= Number(pending.counter)) {
+      const floor = Math.max(Number(current?.counter ?? 0), Number(tombstone?.counter ?? 0));
+      if (floor >= Number(pending.counter)) {
         // Another writer's record was promoted between this PUT's check and its insert: this
         // pending row can never be served, so it is dropped here (the refusal is thrown after the
         // commit, which would otherwise roll the delete back).
         await em.getRepository(SealedStateRecord).delete({ id: pending.id });
-        return { staleAgainst: Number(current.counter), pendingCounter: Number(pending.counter) };
+        return { staleAgainst: floor, pendingCounter: Number(pending.counter) };
       }
       const plainRev = await this.plainRevOf(em, workspaceId, kind, channelId);
       if (plainRev === null) {
@@ -243,6 +254,7 @@ export class SealedStateWriterService {
       }
       const repo = em.getRepository(SealedStateRecord);
       if (current) await repo.delete({ id: current.id });
+      if (tombstone) await repo.delete({ id: tombstone.id });
       await repo.update({ id: pending.id }, { status: 'current' });
       this.logger.log(
         `[STATE] current kind=${kind} workspace=${workspaceId.slice(0, 8)} counter=${pending.counter} replaced=${current ? current.counter : 'none'}`
@@ -295,34 +307,62 @@ export class SealedStateWriterService {
   }
 
   /**
-   * The daily bound (run by the scheduler, never behind the switch: a promise of deletion does not
-   * depend on it): deletes the records of an erased minter 30 days after the erasure, and any
-   * `pending` row older than {@link SEALED_STATE_PENDING_MAX_AGE_DAYS}.
+   * The daily bound (run by the scheduler, never behind the switch: a promise of erasure does not
+   * depend on it):
+   *  - a `current` record of an erased minter, 30 days after the erasure, becomes a TOMBSTONE
+   *    (`erased`: the counter kept as the record's floor; session, minter, nonce, ciphertext and
+   *    signature blanked), never served, never counted live;
+   *  - a `pending` row of an erased minter goes at the same age (it was never served);
+   *  - any other `pending` row older than {@link SEALED_STATE_PENDING_MAX_AGE_DAYS} is deleted.
    *
-   * @returns how many rows went, by reason
+   * Per row, so one refusal costs one row and is logged; the ids are logged when something moved.
+   *
+   * @returns how many rows moved, by reason
    */
   async sweepOnce(): Promise<{ erasedMinter: number; abandonedPending: number }> {
     this.logger.debug('[STATE] sweep start');
-    const erased = await this.deleteCount(
-      `DELETE FROM sealed_state_records
-        WHERE "minterErasedAt" IS NOT NULL
+    const due: { id: string }[] = await this.records.manager.query(
+      `SELECT "id" FROM sealed_state_records
+        WHERE "status" = 'current' AND "minterErasedAt" IS NOT NULL
           AND "minterErasedAt" < now() - make_interval(days => $1)`,
-      SEALED_STATE_ERASED_MINTER_DAYS
+      [SEALED_STATE_ERASED_MINTER_DAYS]
     );
-    const pending = await this.deleteCount(
+    const erasedIds: string[] = [];
+    for (const { id } of due) {
+      try {
+        await this.records.manager.query(
+          `UPDATE sealed_state_records
+              SET "status" = 'erased', "sessionId" = '', "minterUserId" = '',
+                  "nonce" = '\\x'::bytea, "ciphertext" = '\\x'::bytea, "signature" = '\\x'::bytea,
+                  "updatedAt" = now()
+            WHERE "id" = $1 AND "status" = 'current'`,
+          [id]
+        );
+        erasedIds.push(id);
+      } catch (e) {
+        this.logger.error(
+          `[STATE] sweep could not erase record ${id.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`
+        );
+      }
+    }
+    // A DELETE ... RETURNING answers [rows, affected] through the driver, unlike an INSERT.
+    const [pending]: [{ id: string }[], number] = await this.records.manager.query(
       `DELETE FROM sealed_state_records
-        WHERE "status" = 'pending' AND "updatedAt" < now() - make_interval(days => $1)`,
-      SEALED_STATE_PENDING_MAX_AGE_DAYS
+        WHERE "status" = 'pending'
+          AND (("minterErasedAt" IS NOT NULL
+                AND "minterErasedAt" < now() - make_interval(days => $1))
+               OR "updatedAt" < now() - make_interval(days => $2))
+        RETURNING "id"`,
+      [SEALED_STATE_ERASED_MINTER_DAYS, SEALED_STATE_PENDING_MAX_AGE_DAYS]
     );
-    this.logger.debug(
-      `[STATE] sweep: ${erased} erased-minter record(s), ${pending} abandoned pending`
-    );
-    return { erasedMinter: erased, abandonedPending: pending };
-  }
-
-  private async deleteCount(sql: string, days: number): Promise<number> {
-    const [, count]: [unknown, number] = await this.records.manager.query(sql, [days]);
-    return count ?? 0;
+    if (erasedIds.length + pending.length > 0) {
+      this.logger.log(
+        `[STATE] sweep: erased ${erasedIds.length} record(s) to a tombstone [${erasedIds.map((i) => i.slice(0, 8)).join(',')}], deleted ${pending.length} pending [${pending.map((r) => r.id.slice(0, 8)).join(',')}]`
+      );
+    } else {
+      this.logger.debug('[STATE] sweep: nothing due');
+    }
+    return { erasedMinter: erasedIds.length, abandonedPending: pending.length };
   }
 
   private requireSwitch(what: string): void {
@@ -385,6 +425,12 @@ export class SealedStateWriterService {
     if (dto.originHint !== 'authored' && dto.originHint !== 'mirrored') {
       throw this.bad('unknown originHint');
     }
+    // E1b writes only `authored` records: a `mirrored` one is the heal's (protocol section 10),
+    // which does not exist yet, so none is accepted until that step is built. The DTO still carries
+    // the field (the column and the sealed body already name it).
+    if (dto.originHint === 'mirrored') {
+      throw this.bad('a mirrored record is refused until the heal step exists');
+    }
     return {
       kind,
       channelId,
@@ -421,7 +467,7 @@ export class SealedStateWriterService {
       );
     }
     const roles = member.roleIds?.length
-      ? await em.getRepository(ChannelRole).find({ where: { id: In(member.roleIds) } })
+      ? await em.getRepository(ChannelRole).find({ where: { id: In(member.roleIds), workspaceId } })
       : [];
     if (kind === 'salon') {
       const salon = await em.getRepository(Channel).findOne({ where: { id: channelId! } });
@@ -465,22 +511,28 @@ export class SealedStateWriterService {
     }
   }
 
-  private async currentCounter(
+  /** The record's counter floor: the highest counter of its current row or its erased tombstone, or 0. */
+  private async floorCounter(
     em: EntityManager,
     workspaceId: string,
     kind: SealedStateKind,
     channelId: string | null
   ): Promise<number> {
-    const row = await em.getRepository(SealedStateRecord).findOne({
+    const rows = await em.getRepository(SealedStateRecord).find({
       where:
         kind === 'salon'
-          ? { channelId: channelId!, kind, status: 'current' }
-          : { workspaceId, kind, status: 'current' },
+          ? { channelId: channelId!, kind, status: In(['current', 'erased']) }
+          : { workspaceId, kind, channelId: IsNull(), status: In(['current', 'erased']) },
     });
-    return row ? Number(row.counter) : 0;
+    return rows.reduce((max, r) => Math.max(max, Number(r.counter)), 0);
   }
 
-  /** The plaintext revision of a kind, or null when its community or salon is gone. */
+  /**
+   * The plaintext revision of a kind, or null when its community or salon is gone. Read under
+   * SELECT ... FOR SHARE (the caller is inside the confirm transaction): a plaintext write that
+   * bumps the revision waits for the confirm to commit or lands first, so the comparison with
+   * `basedOnPlainRev` is never made against a row a writer is half way through.
+   */
   private async plainRevOf(
     em: EntityManager,
     workspaceId: string,
@@ -488,10 +540,14 @@ export class SealedStateWriterService {
     channelId: string | null
   ): Promise<number | null> {
     if (kind === 'salon') {
-      const salon = await em.getRepository(Channel).findOne({ where: { id: channelId! } });
+      const salon = await em
+        .getRepository(Channel)
+        .findOne({ where: { id: channelId! }, lock: { mode: 'pessimistic_read' } });
       return salon ? Number(salon.plainRev ?? 0) : null;
     }
-    const ws = await em.getRepository(Workspace).findOne({ where: { id: workspaceId } });
+    const ws = await em
+      .getRepository(Workspace)
+      .findOne({ where: { id: workspaceId }, lock: { mode: 'pessimistic_read' } });
     if (!ws) return null;
     return Number(kind === 'community' ? ws.plainRevState : ws.plainRevRoles);
   }

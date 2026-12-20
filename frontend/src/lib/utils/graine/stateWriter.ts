@@ -32,6 +32,7 @@ import { workspaceScope, type DistributionScope } from '$lib/mls-client/distribu
 import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
 import {
   ChannelApiError,
+  StateRecordRefusal,
   STATE_COUNTER_STALE,
   STATE_NOT_PENDING,
   STATE_PLAIN_MOVED,
@@ -40,6 +41,7 @@ import {
   type StateRecordsAnswer,
 } from '$lib/services/ChannelService';
 import { fromBase64, toBase64 } from '$lib/utils/hex';
+import { onAppForegroundChange } from '$lib/utils/appForeground';
 import { endorseNewSession } from './endorseSession';
 import { forgetGraineMirroredSessions } from './graineMirror';
 import { requireGraineRuntime, cacheGraineSession, isGraineReady } from './runtime';
@@ -60,6 +62,12 @@ export interface StateWriteRequest {
   workspaceId: string;
   scope: StateScope;
   content: StateRecordBody['content'];
+  /**
+   * The plaintext revision THIS write produced (the server's own answer to the plaintext write, read
+   * atomically with it), or 0 for a creation. Never read afterwards from a separate GET: a concurrent
+   * write would move it, and the sealed content would no longer be what that revision named.
+   */
+  basedOnPlainRev: number;
 }
 
 /** How a write ended, for the log and the tests. */
@@ -126,12 +134,6 @@ function recordKey(workspaceId: string, scope: StateScope): string {
   return `${workspaceId}|${stateChannelIdOf(scope)}`;
 }
 
-function plainRevOf(answer: StateRecordsAnswer, scope: StateScope): number {
-  if (scope.kind === 'community') return answer.plainRevs.community;
-  if (scope.kind === 'roles') return answer.plainRevs.roles;
-  return answer.plainRevs.salons[scope.channelId] ?? 0;
-}
-
 function currentRowOf(answer: StateRecordsAnswer, scope: StateScope) {
   return answer.records.find((r) =>
     scope.kind === 'salon'
@@ -142,17 +144,6 @@ function currentRowOf(answer: StateRecordsAnswer, scope: StateScope) {
 
 function refusalCode(e: unknown): string | null {
   return e instanceof ChannelApiError ? (e.code ?? null) : null;
-}
-
-/** The `currentSessionId` a 409 body names, parsed from the refusal text (never from a message). */
-function currentSessionIdOf(e: unknown): string | null {
-  if (!(e instanceof ChannelApiError)) return null;
-  try {
-    const body = JSON.parse(e.message) as { currentSessionId?: unknown };
-    return typeof body.currentSessionId === 'string' ? body.currentSessionId : null;
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -178,7 +169,7 @@ async function writeOne(
   request: StateWriteRequest,
   deps: StateWriterDeps
 ): Promise<StateWriteOutcome> {
-  const { workspaceId, scope, content } = request;
+  const { workspaceId, scope, content, basedOnPlainRev } = request;
   const stateChannelId = stateChannelIdOf(scope);
   console.debug(`[STATE] write ${scope.kind} record of ${workspaceId.slice(0, 8)}`);
   if (!deps.isLeader()) {
@@ -187,7 +178,18 @@ async function writeOne(
   }
   // A live intent of this record is resumed FIRST: it may already be the very write wanted.
   const live = stateIntentOf(deps.userId, workspaceId, stateChannelId);
-  if (live) await resumeIntent(deps, workspaceId, stateChannelId, live);
+  if (live) {
+    await resumeIntent(deps, workspaceId, stateChannelId, live);
+    // A NEW WRITE REPLACES AN INTENT ONLY ONCE THE OLD ONE ENDED: overwriting a live intent would
+    // orphan its session (seed and Ed25519 secret) in the store for a year. Still live means it was
+    // kept for a retry (a transport failure): that retry comes first, this write is not started.
+    if (stateIntentOf(deps.userId, workspaceId, stateChannelId)) {
+      console.warn(
+        `[STATE] ${stateChannelId.slice(0, 20)}: an earlier write is still unended, the new one waits`
+      );
+      return 'retry-later';
+    }
+  }
 
   const answer = await deps.api.getStateRecords(workspaceId);
   if (!answer.writerEnabled) {
@@ -201,7 +203,7 @@ async function writeOne(
   const body: StateRecordBody = {
     content,
     origin: 'authored',
-    basedOnPlainRev: plainRevOf(answer, scope),
+    basedOnPlainRev,
   };
 
   const keyGroup: DistributionScope = workspaceScope(workspaceId);
@@ -350,7 +352,7 @@ async function resumeIntent(
     } catch (e) {
       const code = refusalCode(e);
       if (code === STATE_NOT_PENDING) {
-        if (currentSessionIdOf(e) === intent.sessionId) {
+        if (e instanceof StateRecordRefusal && e.currentSessionId === intent.sessionId) {
           return await finalize(
             deps,
             workspaceId,
@@ -469,4 +471,25 @@ export async function resumeStateWrites(deps?: StateWriterDeps): Promise<number>
     console.error(`[STATE] the boot resume of the state writes failed: ${String(e)}`);
     return 0;
   }
+}
+
+let resumeInstalled = false;
+
+/**
+ * Carries unended writes on whenever the events that make a retry likely to succeed happen: the app
+ * coming to the foreground, the connection coming back, the page becoming visible. This is also how a
+ * tab that was a follower at login and leads later picks its intents up (a resume that found no lead
+ * returned 0). Idempotent; inert while nothing is journaled or no runtime is wired; no timer.
+ */
+export function installStateWriteResume(): void {
+  if (resumeInstalled || typeof window === 'undefined') return;
+  resumeInstalled = true;
+  const resume = () => void resumeStateWrites();
+  onAppForegroundChange((foreground) => {
+    if (foreground) resume();
+  });
+  window.addEventListener('online', resume);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') resume();
+  });
 }

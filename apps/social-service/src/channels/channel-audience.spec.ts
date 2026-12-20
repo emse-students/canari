@@ -61,7 +61,13 @@ describe('channel audience', () => {
 
   function makeService(channel: Partial<Channel>) {
     const workspaceRepo = { findOne: jest.fn(() => Promise.resolve({ id: 'ws1', slug: 'ws' })) };
+    // The rename is ONE UPDATE ... RETURNING "plainRev" (sealed-names E1b), through the builder.
+    const builder: Record<string, jest.Mock> = {};
+    for (const step of ['update', 'set', 'where', 'returning'])
+      builder[step] = jest.fn(() => builder);
+    builder.execute = jest.fn().mockResolvedValue({ raw: [{ plainRev: '1' }] });
     const channelRepo = {
+      createQueryBuilder: jest.fn(() => builder),
       findOne: jest.fn(() => Promise.resolve(channel)),
       save: jest.fn(),
       update: jest.fn().mockResolvedValue({ affected: 1 }),
