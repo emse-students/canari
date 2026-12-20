@@ -261,6 +261,7 @@ export const PUSH_KEY_MIN_CLIENT: Readonly<Record<PushContentKey, string | null>
   social_booking_removed: '1.6.3',
   social_booking_new: '1.10.2',
   social_quiet_activity: '1.12.0',
+  social_gallery_new_photos: '1.12.1',
   delegation_revoked: '1.6.3',
   delegation_receiver_not_ready: '1.6.3',
   delegation_resumed: '1.6.3',

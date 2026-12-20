@@ -117,6 +117,8 @@ TURN_USERNAME LIVE_ENABLED CANAQUIZ_ENABLED VSS_ENABLED PROFILE_PHOTO_PROMPT_SPA
 # person straight in (docs/wiki/sessions.md, "The sign-in handoff"): a laptop holding it could forge a
 # token for anybody. Not REGENERATE either: a regenerated hex string is no EC key, and core-service
 # would say so at error on every boot. Empty, the local stack mints nothing and opens sites plainly.
+# MIGALLERY_NOTICE_KEY because it is the credential MiGallery presents to PRODUCTION's notice route: a local
+# stack answers 404 there (unset), so a local mistake can never be told of a real person's photos.
 # MICONNECT_READER_TOKEN because it reads every MiConnect account: read-only, still personal data.
 # The CLOUDFLARE_SFU_* pair because it is production's SFU app, billed to production: a local stack
 # that opened sessions on it would spend production's quota and mix its sessions with real calls.
@@ -126,7 +128,7 @@ TURN_USERNAME LIVE_ENABLED CANAQUIZ_ENABLED VSS_ENABLED PROFILE_PHOTO_PROMPT_SPA
 # safe local value, and a switch is flipped by hand where it is meant.
 BLANK="LYDIA_PROVIDER_PRIVATE_TOKEN LYDIA_PROVIDER_TOKEN MICONNECT_EDITOR_TOKEN
 MEDIA_ORPHAN_RECLAIM_APPLY MEDIA_CLASSIFY_APPLY MEDIA_DELETE_OUTBOX_APPLY MEDIA_RECLAIM_APPLY
-LYDIA_RECONCILE_ENABLED MAIL_RELAY_ENABLED ANDROID_APP_LINK_SHA256 HANDOFF_SIGNING_KEY MICONNECT_READER_TOKEN
+LYDIA_RECONCILE_ENABLED MAIL_RELAY_ENABLED ANDROID_APP_LINK_SHA256 HANDOFF_SIGNING_KEY MICONNECT_READER_TOKEN MIGALLERY_NOTICE_KEY
 CLOUDFLARE_SFU_APP_ID CLOUDFLARE_SFU_APP_SECRET MICONNECT_ALUMNI_MERGE_WEBHOOK_SECRET"
 
 # Regenerated per local stack: these mint or verify credentials.

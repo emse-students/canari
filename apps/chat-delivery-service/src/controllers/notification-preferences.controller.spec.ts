@@ -77,7 +77,7 @@ describe('NotificationPreferencesController', () => {
     expect(merged()).toEqual([
       'u1',
       '["forms","posts"]',
-      ['moderation', 'booking_managers', 'referent_activity'],
+      ['moderation', 'booking_managers', 'referent_activity', 'gallery'],
       '["suggestions"]',
       true,
     ]);
@@ -113,6 +113,7 @@ describe('NotificationPreferencesController', () => {
       'moderation',
       'booking_managers',
       'referent_activity',
+      'gallery',
     ]);
     // It cannot turn the push on: it never drew the switch.
     expect(merged()[3]).toEqual('[]');
@@ -126,12 +127,13 @@ describe('NotificationPreferencesController', () => {
       'moderation',
       'booking_managers',
       'referent_activity',
+      'gallery',
     ]);
   });
 
   it('a pre-release of 1.6.10 names suggestions; an unreadable build names only the oldest set', async () => {
     await controller.put('u1', { disabled: [] }, '1.6.10-alpha.1');
-    expect(merged()[2]).toEqual(['moderation', 'booking_managers', 'referent_activity']);
+    expect(merged()[2]).toEqual(['moderation', 'booking_managers', 'referent_activity', 'gallery']);
     manager.query.mockClear();
     await controller.put('u1', { disabled: [] }, 'latest');
     expect(merged()[2]).toEqual([
@@ -142,6 +144,7 @@ describe('NotificationPreferencesController', () => {
       'moderation',
       'booking_managers',
       'referent_activity',
+      'gallery',
     ]);
   });
 

@@ -9446,6 +9446,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 res.getString(R.string.notif_social_quiet_activity_title),
                 res.getString(R.string.notif_social_quiet_activity_body)
             )
+            // MiGallery has new photos of the reader (N1, opt-in): a fixed sentence, no actor, no count
+            // and no fragment - a lock screen names nothing of the photos.
+            "social_gallery_new_photos" -> Pair(
+                res.getString(R.string.notif_social_gallery_new_photos_title),
+                res.getString(R.string.notif_social_gallery_new_photos_body)
+            )
             "social_live_suspended" -> Pair(
                 res.getString(R.string.notif_social_live_suspended_title),
                 res.getString(R.string.notif_social_live_suspended_body)

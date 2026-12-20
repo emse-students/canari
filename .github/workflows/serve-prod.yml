@@ -149,6 +149,8 @@ jobs:
           EXTERNAL_API_KEY: ${{ secrets.EXTERNAL_API_KEY }}
           SKY_API_KEY: ${{ secrets.SKY_API_KEY }}
           CERCLE_API_KEY: ${{ secrets.CERCLE_API_KEY }}
+          # MiGallery's notice receiver (N1): unset, the route answers 404 (docs/wiki/migallery-notices.md).
+          MIGALLERY_NOTICE_KEY: ${{ secrets.MIGALLERY_NOTICE_KEY }}
           LYDIA_PROVIDER_TOKEN: ${{ secrets.LYDIA_PROVIDER_TOKEN }}
           LYDIA_PROVIDER_PRIVATE_TOKEN: ${{ secrets.LYDIA_PROVIDER_PRIVATE_TOKEN }}
           LYDIA_KEY_ENCRYPTION_SECRET: ${{ secrets.LYDIA_KEY_ENCRYPTION_SECRET }}

@@ -24,6 +24,14 @@ export function describePushFailure(e: unknown): string {
 export const UNTRACED_DATA_KEY = 'untraced';
 
 /**
+ * The data key asking chat-delivery to send a push ONLY as a content-free wake-up (its
+ * `utils/wake-only-push.ts`, which reads and removes it; `notification-client-floor.spec.ts` pins the
+ * two spellings). Carried by the MiGallery notice only (docs/wiki/migallery-notices.md): a device that
+ * would be sent the full push is skipped, never sent the content.
+ */
+export const WAKE_ONLY_DATA_KEY = 'wakeOnly';
+
+/**
  * Fire-and-forget FCM dispatcher.
  * Calls the chat-delivery-service internal endpoint so that Firebase Admin SDK
  * is only initialised in one place (chat-delivery-service).

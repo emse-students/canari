@@ -717,6 +717,7 @@ services:
       REDIS_URL: redis://redis:6379
       # Absent, not inherited: this key reaches Le Cercle's estate, which has no dev environment.
       CERCLE_API_KEY: ${CERCLE_API_KEY:-}
+      MIGALLERY_NOTICE_KEY: ${MIGALLERY_NOTICE_KEY:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3014/api/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"]
       interval: 30s

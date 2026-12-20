@@ -49,6 +49,8 @@
     },
     // Never drawn here (`SWITCHED_ELSEWHERE_CATEGORIES`): the referents' home page owns its switch.
     referent_activity: { label: m.vss_ref_activity_label, desc: m.vss_ref_activity_hint },
+    // Drawn as its push switch alone (`PUSH_ONLY_CATEGORIES`), off until the account turns it on.
+    gallery: { label: m.settings_notif_gallery_label, desc: m.settings_notif_gallery_desc },
   };
 
   /** The store's own verdict: cleared by the next answered read, never kept by one call's result. */
@@ -101,6 +103,8 @@
     },
     // Never drawn here either (`SWITCHED_ELSEWHERE_CATEGORIES` skips it): kept so the push copy is total.
     referent_activity: { label: m.vss_ref_activity_label, desc: m.vss_ref_activity_hint },
+    // Drawn as its push switch alone (`PUSH_ONLY_CATEGORIES`), off until the account turns it on.
+    gallery: { label: m.settings_notif_gallery_label, desc: m.settings_notif_gallery_desc },
   };
 </script>
 
