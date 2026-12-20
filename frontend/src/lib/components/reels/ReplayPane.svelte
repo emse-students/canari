@@ -37,7 +37,11 @@
   import { replayTimeLeftText } from '$lib/live/replayLabels';
   import { TRANSPARENT_VIDEO_POSTER } from '$lib/utils/videoPoster';
   import { m } from '$lib/paraglide/messages';
-  import { fetchLiveReplay } from '$lib/live/api';
+  import { deleteLiveReplayChatLine, fetchLiveReplay, fetchLiveReplayChat } from '$lib/live/api';
+  import { openLiveChatMessage } from '$lib/live/liveChatCrypto';
+  import { loadReplayChat, replayChatWindow, type ReplayChatLine } from '$lib/live/replayChat';
+  import { currentUserId } from '$lib/stores/userState.svelte';
+  import ReplayChatOverlay from './ReplayChatOverlay.svelte';
 
   interface Props {
     post: PostEntity;
@@ -49,11 +53,16 @@
     onReady?: () => void;
     /** Replaces the player's outside world - for tests. */
     deps?: Partial<Omit<ReplayPlayerDeps, 'attach'>>;
+    /** Replaces the kept chat's outside world (the page, the delete) - for tests. */
+    chatDeps?: {
+      fetchChat?: typeof fetchLiveReplayChat;
+      deleteLine?: typeof deleteLiveReplayChatLine;
+    };
     /** The cover's loader; the real one unless a test hands its own. */
     loadCover?: typeof loadLivePoster;
   }
 
-  let { post, active, playerSafeBottom, onReady, deps, loadCover }: Props = $props();
+  let { post, active, playerSafeBottom, onReady, deps, chatDeps, loadCover }: Props = $props();
 
   /**
    * THE MODERATION READ (lead, 2026-11-15): a SIGNED-IN reader served `canParticipate` false is,
@@ -80,6 +89,15 @@
   let playing = $state(false);
   let blocked = $state<string | null>(null);
   let player: ReplayPlayer | null = null;
+
+  /**
+   * THE CHAT KEPT WITH THE REPLAY: every opened line, ascending by `atMs`, and where the picture on screen
+   * sits on the server's arrival clock. What is drawn is `replayChatWindow(chatLines, arrivalMs)`, a pure
+   * function of the two, so a seek redraws the same lines whatever was drawn before it.
+   */
+  let chatLines = $state<ReplayChatLine[]>([]);
+  let arrivalMs = $state<number | null>(null);
+  const chatShown = $derived(replayChatWindow(chatLines, arrivalMs));
 
   const timeLeft = $derived(meta ? replayTimeLeft(meta.expiresAt, meta.serverNow) : null);
 
@@ -139,7 +157,11 @@
       liveId,
       video,
       onState: (s) => (replayState = s),
-      onMeta: (facts) => (meta = { expiresAt: facts.expiresAt, serverNow: facts.serverNow }),
+      onMeta: (facts) => {
+        meta = { expiresAt: facts.expiresAt, serverNow: facts.serverNow };
+        // The page says whether the chat is kept (the server's switch): no probe, no call when it is not.
+        if (facts.chatKept) void loadChat(liveId, facts.key);
+      },
       deps: {
         ...deps,
         // The one fetcher (a test's or the real one), told which read this page asks.
@@ -165,24 +187,74 @@
       playing = false;
       blocked = null;
       meta = null;
+      chatLines = [];
+      arrivalMs = null;
       replayState = { kind: 'connecting' };
     };
+  }
+
+  /** Loads the kept lines of `liveId` once the replay's page named the key; a failure shows no chat. */
+  async function loadChat(liveId: string, key: string): Promise<void> {
+    try {
+      const lines = await loadReplayChat(liveId, key, {
+        fetchPage: (from) =>
+          (chatDeps?.fetchChat ?? fetchLiveReplayChat)(liveId, from, {
+            moderation: moderationRead,
+          }),
+        open: openLiveChatMessage,
+      });
+      // The page left the screen (or moved to another live) while the lines came in: they are not its.
+      if (player === null || playingLiveId !== liveId) return;
+      chatLines = lines;
+      syncArrival();
+    } catch (e) {
+      console.warn(
+        `[LIVE_REPLAY] chat of ${liveId} not shown: ${e instanceof Error ? e.name : typeof e}`
+      );
+    }
+  }
+
+  /** Re-reads where the picture is on the arrival clock: every time update and every seek. */
+  function syncArrival(): void {
+    arrivalMs = videoEl && player ? player.arrivalMsAt(videoEl.currentTime) : null;
+  }
+
+  /** The author takes their line out of the replay: gone at once, put back if the server did not take it. */
+  async function removeOwnLine(id: string): Promise<void> {
+    const line = chatLines.find((l) => l.id === id);
+    if (!line || !post.liveId) return;
+    console.debug(`[LIVE_REPLAY] page ${post.id}: removing own chat line ${id}`);
+    chatLines = chatLines.filter((l) => l.id !== id);
+    try {
+      await (chatDeps?.deleteLine ?? deleteLiveReplayChatLine)(post.liveId, id);
+    } catch (e) {
+      console.warn(
+        `[LIVE_REPLAY] chat line ${id} not removed: ${e instanceof Error ? e.name : typeof e}`
+      );
+      chatLines = [...chatLines, line].sort((a, b) => a.atMs - b.atMs || (a.id < b.id ? -1 : 1));
+    }
   }
 
   /** Hooks the shared player's `<video>` to the replay player; the returned function unhooks it. */
   function bindVideo(el: HTMLVideoElement): () => void {
     videoEl = el;
-    const time = () => player?.noteTime();
+    const time = () => {
+      player?.noteTime();
+      syncArrival();
+    };
     const seeking = () => player?.noteSeeking();
+    const seeked = () => syncArrival();
     const waiting = () => player?.noteStall();
     const error = () => player?.noteMediaError();
     el.addEventListener('timeupdate', time);
     el.addEventListener('seeking', seeking);
+    el.addEventListener('seeked', seeked);
     el.addEventListener('waiting', waiting);
     el.addEventListener('error', error);
     return () => {
       el.removeEventListener('timeupdate', time);
       el.removeEventListener('seeking', seeking);
+      el.removeEventListener('seeked', seeked);
       el.removeEventListener('waiting', waiting);
       el.removeEventListener('error', error);
       if (videoEl === el) videoEl = null;
@@ -222,6 +294,12 @@
       }}
     />
   {/if}
+
+  <ReplayChatOverlay
+    lines={chatShown}
+    viewerId={currentUserId()}
+    onDelete={(id) => void removeOwnLine(id)}
+  />
 
   {#if cover && !playing && !blocked && !isTerminalReplayState(replayState)}
     <div class="pointer-events-none absolute inset-0" data-replay-cover>

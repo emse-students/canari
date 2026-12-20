@@ -154,3 +154,26 @@ export function replayFileName(postId: string, publishedAt: string, part: number
   const suffix = part > 1 ? `-${part}` : '';
   return `canari-replay-${publishedAt.slice(0, 10)}-${postId.slice(0, 8)}${suffix}.mp4`;
 }
+
+/**
+ * The inverse of {@link mediaStartsMs}, for the chat kept with a replay: where the picture at MEDIA time
+ * `mediaMs` sits on the server's ARRIVAL clock (ms from the first segment), the clock every kept line's
+ * `atMs` is written in. The segment holding the picture (`segmentPositionAt`) gives the base; inside it the
+ * two clocks are taken 1:1 (a segment is a few seconds), and the answer never passes the next segment's
+ * arrival time, so a media clock running ahead of the live (a camera under its nominal rate) cannot show a line
+ * early. `null` with no segment listed. Pure: the same inputs always give the same answer, which is what
+ * makes a seek redraw the same lines every time.
+ */
+export function arrivalMsAtMedia(
+  segments: readonly LiveReplaySegment[],
+  placed: ReadonlyMap<number, number>,
+  mediaMs: number
+): number | null {
+  const k = segmentPositionAt(segments, mediaMs, placed);
+  if (k < 0) return null;
+  const start = mediaStartsMs(segments, placed)[k];
+  const within = Math.max(0, mediaMs - start);
+  const at = segments[k].atMs + within;
+  const next = segments[k + 1]?.atMs;
+  return next === undefined ? at : Math.min(at, next);
+}

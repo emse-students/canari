@@ -76,7 +76,7 @@ log "snapshot: $(printf '%s\n' "$PROD_NAMES" | wc -l | tr -d ' ') variables"
 # Kept exactly as production has them: no local equivalent, or the key that reads the data.
 # LIVE_ENABLED is the live routes' deploy lock, `true` on both estates since 2026-10-30; what closes
 # lives is the runtime `platform_config.lives_mode`, which the dump carries, so local matches both.
-# CANAQUIZ_ENABLED and VSS_ENABLED are deploy locks, literals with no secret in them: kept, so local
+# LIVE_REPLAY_CHAT_ENABLED (the chat kept with a replay, false on both estates), CANAQUIZ_ENABLED and VSS_ENABLED are deploy locks, literals with no secret in them: kept, so local
 # answers as production does.
 # LIVE_REPLAY_TOTAL_MAX_GB is a disk budget, a number with no secret in it: kept like the TURN budget.
 # CAMPUS_TREND_THRESHOLD is a count with no secret in it: kept, so local trends behave as production's.
@@ -88,7 +88,7 @@ CLOUDFLARE_TURN_TTL_SECONDS EXTERNAL_API_KEY
 FIREBASE_SERVICE_ACCOUNT_JSON GOOGLE_SAFE_BROWSING_API_KEY KLIPY_API_KEY
 MIGALLERY_API_KEY MIGALLERY_AVATAR_API_KEY MIGALLERY_PREVIEW_API_KEY MIGALLERY_API_URL SERVICE_ACCOUNT_USER_ID
 SKY_API_KEY SKY_API_URL TURN_CREDENTIAL TURN_URL
-TURN_USERNAME LIVE_ENABLED CANAQUIZ_ENABLED VSS_ENABLED PROFILE_PHOTO_PROMPT_SPACES COMMUNITY_OWNED_MAX"
+TURN_USERNAME LIVE_ENABLED LIVE_REPLAY_CHAT_ENABLED CANAQUIZ_ENABLED VSS_ENABLED PROFILE_PHOTO_PROMPT_SPACES COMMUNITY_OWNED_MAX"
 
 # WRITTEN EMPTY, and this list exists because "no local equivalent" is not the only question.
 #

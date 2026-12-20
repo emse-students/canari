@@ -328,6 +328,11 @@ jobs:
         with:
           client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
           private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          # LEAST PRIVILEGE: this job pushes `release/vX.Y.Z` and the stable's tag, nothing else. The
+          # bump commit touches manifests only, and a commit already reachable from `main` is not a
+          # new one, so no `workflows` scope (proof: docs/wiki/cicd.md, "The App token is minted per
+          # step").
+          permission-contents: write
 
       # The commit the preflight approved, not `main` - so what is bumped is what was checked.
       - uses: actions/checkout@v7
@@ -414,6 +419,10 @@ jobs:
         with:
           client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
           private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          # LEAST PRIVILEGE: one fast-forward commit on `main`, built by `land-release.sh` from
+          # manifests (pre-release) or the changelog (stable). It never touches `.github/workflows`,
+          # so no `workflows` scope.
+          permission-contents: write
 
       - uses: actions/checkout@v7
         with:
@@ -610,6 +619,8 @@ jobs:
         with:
           client-id: ${{ secrets.AUTOMERGE_APP_CLIENT_ID }}
           private-key: ${{ secrets.AUTOMERGE_APP_PRIVATE_KEY }}
+          # LEAST PRIVILEGE: editing a release body is a `contents: write` call, and nothing else.
+          permission-contents: write
 
       # The commit the bump produced, so the notes read are the ones that shipped.
       - uses: actions/checkout@v7

@@ -343,4 +343,5 @@ replay apps/social-service/src/migrations/233_vss_dossier_blobs.sql SET timeout,
 replay apps/social-service/src/migrations/234_vss_dossier_notes.sql SET timeout, transaction wrapper, CREATE TABLE
 skip apps/social-service/src/migrations/235_calendar_month_projects_drop_spaceid.sql ALTER TABLE calendar_month_projects is not schema-only
 replay apps/social-service/src/migrations/236_minesweeper_medal_prefs.sql SET timeout, transaction wrapper, CREATE TABLE
+skip apps/social-service/src/migrations/238_live_chat_replay.sql ALTER TABLE live_chat_messages is not schema-only
 replay apps/social-service/src/migrations/240_external_notice_receipts.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX

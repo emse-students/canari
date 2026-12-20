@@ -42,6 +42,11 @@ export interface LiveView {
    */
   keepsReplay?: boolean;
   /**
+   * The chat of a live is kept with its replay (`LIVE_REPLAY_CHAT_ENABLED`, docs/wiki/live-replays.md):
+   * the composer carries the fixed notice when true, on every live. Absent (an older server) reads as false.
+   */
+  replayChatKept?: boolean;
+  /**
    * On `GET /api/lives/:id` only: the reader moderates this live as a BDE (2026-11-02), as on the
    * list. Absent (the broadcaster's own view, an older server) reads as false.
    */
@@ -467,5 +472,23 @@ export interface LiveReplayPage {
   expiresAt: string;
   serverNow: string;
   segments: LiveReplaySegment[];
+  nextFrom: number | null;
+  /** The chat is kept with replays: ask for the kept lines only then. Absent (an older server) reads as false. */
+  chatKept?: boolean;
+}
+
+/** One line kept with a replay, still sealed: `atMs` is its place on the replay's arrival time line. */
+export interface LiveReplayChatLine {
+  id: string;
+  clientId: string;
+  authorId: string;
+  sealed: string;
+  atMs: number;
+}
+
+/** One page of `GET /api/lives/:id/replay/chat`: `nextFrom` is the `seq` to ask next, null at the end. */
+export interface LiveReplayChatPage {
+  liveId: string;
+  lines: LiveReplayChatLine[];
   nextFrom: number | null;
 }

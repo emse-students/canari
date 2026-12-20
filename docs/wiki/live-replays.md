@@ -18,7 +18,7 @@ one year, existing ones too) and is built on its own branch, not here; a replay 
 The owner's request of 2026-11-07 ([backlog entry](backlog.d/lives-replay-chat-cap-and-polling.md#live-replays---a-finished-live-is-kept-three-days-and-shown-as-a-canareel-owner-2026-11-07-designed-and-decided-2026-11-09-built-on-since-2026-11-19-the-readings-owed)):
 a finished live is kept and watchable for **3 days**, then deleted; it appears **as a CanaReel in
 the feeds and the CanaReels tab**, to **the audience that could see the live**; it is downloadable
-**like a reel**; **the chat is not replayed**; a live **cut by moderation or ended by an erasure
+**like a reel**; **the chat is not replayed** (reversed 2026-12-17, [the chat is kept with the replay](#the-chat-is-kept-with-the-replay-2026-12-20), behind a switch); a live **cut by moderation or ended by an erasure
 never becomes one** (lead decision).
 
 What it reverses: L3 and Q10 ("no replay", deletion at the end) and the 20-segment trim of
@@ -172,7 +172,7 @@ two generations of one phone write byte-equal inits) and any player but ffmpeg -
    title as caption, `studentsOnly = false` (D8). **A UNIQUE partial index on `posts."liveId"`** makes
    the insert idempotent (`ON CONFLICT DO NOTHING`): two replicas, a crash, a retry - one replay. In
    the SAME transaction the live's chat rows and reaction bursts are deleted (**the chat stays
-   ephemeral**; a reported line is in its own table under its own rule); the arrival keys go after the
+   ephemeral** unless [the chat switch](#the-chat-is-kept-with-the-replay-2026-12-20) is on; a reported line is in its own table under its own rule); the arrival keys go after the
    commit, as at a purge.
 3. **The purge waits for the replay post, and nothing else.** An ended live whose replay post EXISTS
    is kept (a `debug` line, no clock); once the post is gone - expired and deleted by the worker,
@@ -603,7 +603,7 @@ Written 2026-11-19, after the switch went `on` on both estates (the owner's orde
 production state was left to keep the texts true for). Each text says what the product does, from
 [the owner's decisions](#the-owners-decisions-of-2026-11-09): 3 days by default then deleted, never in
 a backup (the segments), the last 3 hours at most, 30 s of live at least, the live's own audience and
-no repost, saved like a CanaReel, the chat not replayed, the time left shown, a staff deletion with no
+no repost, saved like a CanaReel, the chat kept with it only when the composer says so, the time left shown, a staff deletion with no
 strike, the 20 GB total cap evicting the oldest.
 
 | Text | What it says now |
@@ -611,7 +611,7 @@ strike, the 20 GB total cap evicting the oldest.
 | CGU `#directs`, the "Pas d'enregistrement" term | renamed **Rediffusion**; the "Coupure" term adds that an ended live can be cut while its replay exists (the cut deletes it) and that a staff deletion of the replay is no cut and no sanction. `updated` 19/11/2026 |
 | Privacy section 2 "Directs", section 6 rows and its closing note on backups | the replay paragraph (what is kept, for whom, no repost, no push, no seat, the chat deleted at publication); the replay row (what it holds, when it goes, never in a backup); the live row (the chat goes at the end, the video stays with a replay); the backup paragraph (segments never backed up, WP-R3). `updated` 19/11/2026 |
 | Register C19, C20 | the purpose and retention of a replay; a cut reaches an ended live while its row is kept; D7 |
-| Pre-live screen | `live_rule_audience_*_replay`: the time left, the last 3 hours, no repost, saved like a CanaReel, the chat not replayed |
+| Pre-live screen | `live_rule_audience_*_replay`: the time left, the last 3 hours, no repost, saved like a CanaReel, the chat kept with it only when the composer says so |
 | First-live rules | `LIVE_RULES_VERSION` **3** |
 
 **How the texts read while the switch is off.** The broadcaster's screen reads the switch: the
@@ -886,8 +886,60 @@ deletes and cannot be undone). `Toggle` is disabled once the live has started. *
 with the whole backlog trimmed, off before publication, off after publication, a stranger, a purged live),
 `live-replay-choice.spec.ts`, `liveBroadcast.svelte.test.ts`, `api.test.ts`.
 
-**Not built, asked the same day**: the chat and the reactions replayed in sync with the video
-([decision 6](decisions/owner-decisions-of-2026-11-20.md), [design and open questions](backlog.d/lives-replay-chat-cap-and-polling.md#the-chat-and-the-reactions-of-a-live-replayed-in-sync-with-the-video-as-on-twitch-owner-wish-2026-11-20-designed-not-built)).
-Today a live's chat and reaction rows are deleted in the publication transaction, as designed above.
+**The chat and the reactions replayed in sync with the video** ([decision 6](decisions/owner-decisions-of-2026-11-20.md)):
+the chat half is built on the server and switched off, see [the chat is kept with the replay](#the-chat-is-kept-with-the-replay-2026-12-20);
+the reactions are still deleted in the publication transaction, as designed above.
+
+## The chat is kept with the replay (2026-12-20)
+
+Owner, 2026-12-17: the chat is kept like the video. Built on the server, **behind `LIVE_REPLAY_CHAT_ENABLED`
+(`false` on both estates, `env-manifest.tsv`): off, `publishReplay` deletes the chat as before and the chat route is the
+neutral 404** (charter principle 1: what is stored about people changes, so the composer notice, the register
+rows C19 and C20 and the readings come first, [backlog](backlog.d/lives-replay-chat-cap-and-polling.md)).
+
+- **Migration 238** (ADDITIVE: two nullable columns, a foreign key and a check added `NOT VALID` then validated, one
+  index; no row read or written): `live_chat_messages."replayPostId"` references `posts` `ON DELETE CASCADE`, and
+  `"atMs"` places the line on the replay's time line. Both NULL together or both set (the check). The cascade is the
+  lifetime rule: whatever deletes the replay post (hourly expiry, the organiser's switch, moderation, the broadcaster's
+  erasure) deletes its chat in the same statement.
+- **Consent is per line, recorded at the send** (charter principle 1): `LiveChatService.post` writes
+  `"replayConsent" = (switch on NOW) AND (body.replayNotice === true)`; the client sends `replayNotice: true` only when its
+  composer draws the notice (`LiveChatSession.setReplayNotice`, fed by the live answer's `replayChatKept`). The switch at
+  publication decides nothing alone: a line typed before a flip, by an old client, or by a viewer who loaded the live before
+  the flip has no consent and is deleted.
+- **At publication** (`keepChatWithReplay`, same transaction as the post; a conflict with another run's post skips it,
+  that run did it): lines without consent, hidden lines, lines older than the first
+  stored segment and a removed viewer's lines are deleted; the others get `replayPostId`, `atMs` (from the first
+  segment's database clock, as the segments are placed) and an empty `mentionedUserIds`. Lines stay sealed under the live key.
+- **`GET /api/lives/:id/replay/chat?from=<seq>`**: the replay's own gate (`openReplay`, shared with `replay`), `no-store`,
+  `{ liveId, lines: [{ id, clientId, authorId, sealed, atMs }], nextFrom }`; a reader the live's read grid withholds the chat
+  from gets an empty page, a reader's blocked authors and removed viewers are filtered in SQL.
+- **`DELETE /api/lives/:id/replay/chat/:messageId`**: the author deletes their own kept line; idempotent, always 204.
+- Tests: `lives.integration.spec.ts` "the chat kept with a replay" (switch off, switch on, paging and blocks, the author's delete,
+  the cascade, the check, the switch told on the live answer and the replay page).
+- **A hide of a kept line (the bureau, after the end) DELETES the row** instead of tombstoning it: nothing stays kept that nobody can see.
+- **The switch reaches the client from the server's own answers, never a probe**: `replayChatKept` on `GET /api/lives/:id`
+  and on the start answer (EVERY live, because the composer line is drawn on every live, owner 2026-11-20), `chatKept` on
+  each replay page. Off, the client draws no notice and asks for no chat.
+- **Client.** `LiveChatPanel` draws the fixed line "Tes messages sont conservés avec la rediffusion" under the
+  composer (`live_chat_replay_notice`) on the viewer and the broadcaster screens. `ReplayPane` loads the lines once
+  the first replay page named the key (`loadReplayChat`, `replayChat.ts`: every page, each line opened with
+  `openLiveChatMessage`, a line that does not open dropped and logged, paging ended by proof) and draws, through
+  `ReplayChatOverlay`, `replayChatWindow(lines, arrivalMs)`: the last 6 lines at or before the playhead, a PURE function
+  of the moment, so a seek redraws the same lines whatever was shown. The playhead (media time) becomes the lines'
+  arrival clock through `ReplayPlayer.arrivalMsAt` / `arrivalMsAtMedia` (`replayTimeline.ts`: the segment holding
+  the picture, measured media starts, never past the next segment's arrival). The author's own lines carry a delete
+  (removed at once, put back with a warning if the server refuses); blocked authors never reach the client (filtered in SQL).
+  Tests: `replayChat.test.ts`, `replayTimeline.test.ts`, `ReplayChatOverlay.svelte.test.ts`, `ReplayPane.svelte.test.ts`,
+  `LiveChatPanel.svelte.test.ts`, `LiveViewer.svelte.test.ts`, `api.test.ts`.
+- **Privacy and register**: the privacy policy's "Directs" paragraph and its retention row, and register rows C19 (retention)
+ , say what is kept when the notice is shown and that without it the chat is deleted at publication
+  (the register and the page changed together, 2026-12-20).
+- **Reading on dev, once the lead flips `LIVE_REPLAY_CHAT_ENABLED` there**: (1) open a live on two accounts: both composers show
+  the notice; (2) write 3 lines at known moments, end the live, wait for the replay post; (3) open the replay on a third
+  account: the lines appear at their moments, a seek back to the start empties the list and a seek to the end shows the
+  last 6, the same on a repeat; (4) the author's own line carries a delete, and after it a reload shows the line gone;
+  (5) a blocked author's line is absent for the blocker; (6) delete the replay (organiser switch): the `live_chat_messages`
+  rows of that live are gone. PASS: all six. Then the lead flips it on production.
 
 **A cold page load asks for replays too (2026-12-13).** `serverLiveReplaysMode()` answers `off` until `/api/version` has answered, so the first read of a cold full-page load (feed, profile preview, `/profile/<id>/posts`, a post by its link) left without `withReplays` and omitted a person's replay posts until an in-app navigation re-read them. `liveReplaysWanted()` in `posts/api.ts` awaits `awaitVersionFirstAttempt()` when the verdict is not settled (`isVersionVerdictSettled`): the check's FIRST attempt, never its whole retry ladder (about 26 s with `/api/version` unanswered, a captive portal for one). A first attempt that failed leaves the switch `off` and the read goes without replays; the next read, once the check has answered, asks again. On the fact, never a clock; the read's ordering point is issued after the wait. Tests: `api.withReplays.test.ts`, `appVersionCheck.verdictSettled.test.ts`.

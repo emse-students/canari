@@ -138,6 +138,11 @@ const LIVE_REPLAYS = readFileSync(
   join(__dirname, '..', 'migrations', '156_live_replays.sql'),
   'utf8'
 );
+/** Migration 238: the chat kept with its replay (`replayPostId` cascades from the post, `atMs`). */
+const CHAT_REPLAY = readFileSync(
+  join(__dirname, '..', 'migrations', '238_live_chat_replay.sql'),
+  'utf8'
+);
 /** The secret live keys are sealed under in this file (migration 110). */
 const KEY_SECRET = 'live-key-it-throwaway-secret-0123456789abcdef';
 
@@ -566,6 +571,8 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(REELS);
     await q(LIVE_REPLAYS);
     await q(LIVE_REPLAYS);
+    await q(CHAT_REPLAY);
+    await q(CHAT_REPLAY);
     await q(ENDED_BY_ASSOCIATION);
     await q(ENDED_BY_ASSOCIATION);
     process.env.LIVE_ENABLED = 'true';
@@ -663,7 +670,12 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
 
   it('builds the schema the entities declare: synchronize would change nothing on a live table', async () => {
     const pending = (await ds.driver.createSchemaBuilder().log()).upQueries.map((u) => u.query);
-    expect(pending.filter((sql) => /live/.test(sql))).toEqual([]);
+    // The one exemption: `live_chat_messages_replay_fk` (migration 238) points at `posts`, an entity of
+    // another module that this file does not load, so the schema builder would drop it (the cascade it
+    // carries is asserted by the replay chat tests below, against the real constraint).
+    expect(
+      pending.filter((sql) => /live/.test(sql) && !sql.includes('live_chat_messages_replay_fk'))
+    ).toEqual([]);
   });
 
   describe('the live row and its key (WP-L2)', () => {
@@ -1748,6 +1760,230 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         status: HttpStatus.NOT_FOUND,
         code: 'LIVE_NOT_FOUND',
       });
+    });
+  });
+
+  describe('the chat kept with a replay (owner, 2026-12-17, migration 238, docs/wiki/live-replays.md)', () => {
+    const longLive = async () => {
+      const live = await lives.start(ALICE, { key: KEY });
+      await q(`UPDATE lives SET "startedAt" = now() - interval '10 minutes' WHERE id = $1`, [
+        live.id,
+      ]);
+      return live;
+    };
+    let seq = 0;
+    /** A line written straight into the table, `ageMs` before the database clock now. */
+    const line = async (liveId: string, who: string, ageMs: number, hidden = false) => {
+      const id = (
+        await q(
+          `INSERT INTO live_chat_messages ("liveId", seq, "authorId", "clientId", sealed, "hiddenAt", "mentionedUserIds", "createdAt", "replayConsent")
+           VALUES ($1, $2, $3, gen_random_uuid(), $4, $5, ARRAY[$6]::text[], now() - $7 * interval '1 millisecond', true)
+           RETURNING id`,
+          [
+            liveId,
+            ++seq,
+            who,
+            hidden ? null : Buffer.from(`sealed line ${seq}`),
+            hidden ? new Date() : null,
+            CAROL,
+            ageMs,
+          ]
+        )
+      )[0].id as string;
+      return id;
+    };
+    const replayPostOf = async (liveId: string) =>
+      (await q(`SELECT id FROM posts WHERE "liveId" = $1 AND kind = 'replay'`, [liveId]))[0]?.id as
+        | string
+        | undefined;
+    /** A live with two segments (the first 50 s old) and five lines, then ended into its replay. */
+    const publishedWithChat = async () => {
+      const live = await longLive();
+      await lives.ingest(ALICE, live.id, 0, segment(0));
+      await lives.ingest(ALICE, live.id, 1, segment(1));
+      await q(
+        `UPDATE live_segments SET "createdAt" = now() - interval '50 seconds' WHERE "liveId" = $1 AND "index" = 0`,
+        [live.id]
+      );
+      const ids = {
+        before: await line(live.id, BOB, 60_000),
+        kept: await line(live.id, BOB, 40_000),
+        keptEve: await line(live.id, EVE, 20_000),
+        hidden: await line(live.id, BOB, 30_000, true),
+        removed: await line(live.id, DAVE, 10_000),
+      };
+      await q(`INSERT INTO live_removed_viewers ("liveId", "viewerId") VALUES ($1, $2)`, [
+        live.id,
+        DAVE,
+      ]);
+      await q(
+        `INSERT INTO live_reaction_bursts ("liveId", seq, "userId", "burstId", "window", counts, taps) VALUES ($1, 1, $2, gen_random_uuid(), 0, '{"heart":1}', 1)`,
+        [live.id, BOB]
+      );
+      await lives.end(ALICE, live.id);
+      return { live, ids };
+    };
+    const rows = async (liveId: string) =>
+      (await q(
+        `SELECT id, "replayPostId", "atMs", "mentionedUserIds" FROM live_chat_messages WHERE "liveId" = $1 ORDER BY seq`,
+        [liveId]
+      )) as {
+        id: string;
+        replayPostId: string | null;
+        atMs: number | null;
+        mentionedUserIds: string[];
+      }[];
+
+    beforeEach(async () => {
+      seq = 0;
+      await q(`UPDATE platform_config SET live_replays_mode = 'on'`);
+      await q(`DELETE FROM live_removed_viewers`);
+      delete process.env.LIVE_REPLAY_CHAT_ENABLED;
+    });
+    afterEach(() => {
+      delete process.env.LIVE_REPLAY_CHAT_ENABLED;
+    });
+
+    it('SWITCH OFF (the default): the publication deletes the chat as it always did, and the chat route is the neutral 404', async () => {
+      const { live } = await publishedWithChat();
+      expect(await replayPostOf(live.id)).toBeDefined();
+      expect(await rows(live.id)).toEqual([]);
+      expect(await refusal(lives.replayChat(BOB, live.id))).toMatchObject({
+        status: HttpStatus.NOT_FOUND,
+        code: 'LIVE_NOT_FOUND',
+      });
+    });
+
+    it("SWITCH ON: keeps the standing lines on the replay with their place on the time line and no addressee; drops the hidden, the pre-picture and a removed viewer's; reactions are not kept", async () => {
+      process.env.LIVE_REPLAY_CHAT_ENABLED = 'true';
+      const { live, ids } = await publishedWithChat();
+      const postId = (await replayPostOf(live.id)) as string;
+      const kept = await rows(live.id);
+      expect(kept.map((r) => r.id)).toEqual([ids.kept, ids.keptEve]);
+      expect(kept.every((r) => r.replayPostId === postId)).toBe(true);
+      expect(kept.every((r) => r.mentionedUserIds.length === 0)).toBe(true);
+      // 50 s of segment 0 minus a line 40 s old: 10 s in, then 30 s (to the second, never the clock).
+      expect(kept.map((r) => Math.round((r.atMs as number) / 1000))).toEqual([10, 30]);
+      expect(await q(`SELECT 1 FROM live_reaction_bursts WHERE "liveId" = $1`, [live.id])).toEqual(
+        []
+      );
+    });
+
+    it('serves the kept lines sealed and paged to a viewer of the replay, minus the authors they blocked; a stranger to the replay gets the 404', async () => {
+      process.env.LIVE_REPLAY_CHAT_ENABLED = 'true';
+      const { live, ids } = await publishedWithChat();
+      const page = await lives.replayChat(BOB, live.id);
+      expect(page.lines.map((l) => l.id)).toEqual([ids.kept, ids.keptEve]);
+      expect(page).toMatchObject({ liveId: live.id, nextFrom: null });
+      expect(Buffer.from(page.lines[0].sealed, 'base64').toString()).toMatch(/^sealed line/);
+      await q(`INSERT INTO user_blocks ("blockerId", "blockedId") VALUES ($1, $2)`, [CAROL, EVE]);
+      expect((await lives.replayChat(CAROL, live.id)).lines.map((l) => l.id)).toEqual([ids.kept]);
+      // The cursor: from the first line's seq, only the second remains.
+      const seqOfFirst = (
+        await q(`SELECT seq FROM live_chat_messages WHERE id = $1`, [ids.kept])
+      )[0].seq as number;
+      expect((await lives.replayChat(BOB, live.id, seqOfFirst)).lines.map((l) => l.id)).toEqual([
+        ids.keptEve,
+      ]);
+      // A replay the viewer cannot read is the same neutral 404 as an unknown live.
+      await q(`UPDATE posts SET "hiddenByModeration" = true WHERE id = $1`, [
+        await replayPostOf(live.id),
+      ]);
+      expect((await refusal(lives.replayChat(DAVE, live.id))).code).toBe('LIVE_NOT_FOUND');
+    });
+
+    it('an author deletes only their own kept line, idempotently, and learns nothing about the others', async () => {
+      process.env.LIVE_REPLAY_CHAT_ENABLED = 'true';
+      const { live, ids } = await publishedWithChat();
+      await expect(lives.deleteOwnReplayChatLine(EVE, live.id, ids.kept)).resolves.toBe(false);
+      expect((await rows(live.id)).map((r) => r.id)).toEqual([ids.kept, ids.keptEve]);
+      await expect(lives.deleteOwnReplayChatLine(BOB, live.id, ids.kept)).resolves.toBe(true);
+      await expect(lives.deleteOwnReplayChatLine(BOB, live.id, ids.kept)).resolves.toBe(false);
+      expect((await rows(live.id)).map((r) => r.id)).toEqual([ids.keptEve]);
+    });
+
+    it("THE REPLAY IS THE CHAT'S LIFETIME: deleting the post (switch off, expiry, moderation) deletes every kept line in the same statement", async () => {
+      process.env.LIVE_REPLAY_CHAT_ENABLED = 'true';
+      const { live } = await publishedWithChat();
+      expect(await rows(live.id)).toHaveLength(2);
+      await q(`DELETE FROM posts WHERE id = $1`, [await replayPostOf(live.id)]);
+      expect(await rows(live.id)).toEqual([]);
+    });
+
+    it('tells the client the switch: every reader of every live (the composer notice) and the replay page (the player asks for the lines only then)', async () => {
+      const live = await longLive();
+      await expect(lives.get(BOB, live.id)).resolves.toMatchObject({ replayChatKept: false });
+      process.env.LIVE_REPLAY_CHAT_ENABLED = 'true';
+      await expect(lives.get(BOB, live.id)).resolves.toMatchObject({ replayChatKept: true });
+      await expect(lives.get(ALICE, live.id)).resolves.toMatchObject({ replayChatKept: true });
+      const { live: ended } = await publishedWithChat();
+      await expect(lives.replay(BOB, ended.id)).resolves.toMatchObject({ chatKept: true });
+      delete process.env.LIVE_REPLAY_CHAT_ENABLED;
+      await expect(lives.replay(BOB, ended.id)).resolves.toMatchObject({ chatKept: false });
+    });
+
+    it('CONSENT IS PER LINE, RECORDED AT THE SEND: a line typed with the switch off, without the notice flag, or by a client that loaded before the flip is deleted at publication even when the switch is on by then; only a flagged line sent with the switch on is kept', async () => {
+      const chat = new LiveChatService(
+        ds,
+        { isUserMuted: async () => false } as unknown as ModerationService,
+        lives,
+        notifications
+      );
+      const live = await longLive();
+      await lives.ingest(ALICE, live.id, 0, segment(0));
+      await lives.ingest(ALICE, live.id, 1, segment(1));
+      await q(
+        `UPDATE live_segments SET "createdAt" = now() - interval '50 seconds' WHERE "liveId" = $1 AND "index" = 0`,
+        [live.id]
+      );
+      let n = 9000;
+      const send = async (who: string, replayNotice?: boolean) => {
+        await lives.mayWatch(who, live.id);
+        const clientId = `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+        const sealedText = Buffer.from('iv+ciphertext+tag of consent'.padEnd(40)).toString(
+          'base64'
+        );
+        const view = (await chat.post(who, live.id, {
+          clientId,
+          sealed: sealedText,
+          ...(replayNotice === undefined ? {} : { replayNotice }),
+        })) as { id: string };
+        return view.id;
+      };
+      // Switch OFF: even a client that says it drew the notice (a stale cache) records no consent.
+      const typedBeforeFlip = await send(BOB, true);
+      process.env.LIVE_REPLAY_CHAT_ENABLED = 'true';
+      const oldClient = await send(CAROL); // no flag: a client that never draws the notice
+      const flagged = await send(EVE, true);
+      const consent = async (id: string) =>
+        (await q(`SELECT "replayConsent" FROM live_chat_messages WHERE id = $1`, [id]))[0]
+          .replayConsent;
+      expect([
+        await consent(typedBeforeFlip),
+        await consent(oldClient),
+        await consent(flagged),
+      ]).toEqual([false, false, true]);
+      // Age the lines so they sit after the first segment, then publish with the switch ON.
+      await q(
+        `UPDATE live_chat_messages SET "createdAt" = now() - interval '20 seconds' WHERE "liveId" = $1`,
+        [live.id]
+      );
+      await lives.end(ALICE, live.id);
+      expect((await rows(live.id)).map((r) => r.id)).toEqual([flagged]);
+    });
+
+    it('the database refuses a half-placed line (a replay post with no place, or a place with no replay)', async () => {
+      const live = await longLive();
+      const id = await line(live.id, BOB, 1000);
+      await expect(
+        q(`UPDATE live_chat_messages SET "atMs" = 5 WHERE id = $1`, [id])
+      ).rejects.toThrow(/live_chat_messages_replay_shape/);
+      await expect(
+        q(
+          `UPDATE live_chat_messages SET "replayPostId" = gen_random_uuid(), "atMs" = 5 WHERE id = $1`,
+          [id]
+        )
+      ).rejects.toThrow(/live_chat_messages_replay_fk/);
     });
   });
 
