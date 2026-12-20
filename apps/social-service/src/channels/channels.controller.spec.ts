@@ -87,7 +87,7 @@ describe('ChannelsController - what a refused send tells the client', () => {
       message: 'seedGroupId is not the key group of this channel',
     });
     const service = { sendMessage: jest.fn().mockRejectedValue(refusal) };
-    const controller = new ChannelsController(service as never, {} as never);
+    const controller = new ChannelsController(service as never, {} as never, {} as never);
 
     const thrown = await controller.sendMessage('u1', 'ch1', {} as never).then(
       () => null,
@@ -106,7 +106,10 @@ describe('ChannelsController - what a refused send tells the client', () => {
 describe('ChannelsController.markRead - the instant read', () => {
   function build() {
     const service = { markChannelRead: jest.fn().mockResolvedValue(undefined) };
-    return { service, controller: new ChannelsController(service as never, {} as never) };
+    return {
+      service,
+      controller: new ChannelsController(service as never, {} as never, {} as never),
+    };
   }
 
   it('forwards a numeric body.at to the service, with the caller lower-cased', async () => {
@@ -134,10 +137,20 @@ describe('ChannelsController - the sealed state routes (sealed-names, slice E1a)
       liveStateSessions: jest.fn().mockResolvedValue(['s-state', 'both']),
       listForUser: jest.fn().mockResolvedValue([{ id: 'r1' }]),
     };
+    const sealedStateWriter = {
+      plainRevsFor: jest.fn().mockResolvedValue({ community: 2, roles: 1, salons: { c1: 3 } }),
+      put: jest.fn().mockResolvedValue({ status: 'pending' }),
+      confirm: jest.fn().mockResolvedValue({ status: 'current' }),
+    };
     return {
       service,
       sealedState,
-      controller: new ChannelsController(service as never, sealedState as never),
+      sealedStateWriter,
+      controller: new ChannelsController(
+        service as never,
+        sealedState as never,
+        sealedStateWriter as never
+      ),
     };
   }
 
@@ -152,10 +165,38 @@ describe('ChannelsController - the sealed state routes (sealed-names, slice E1a)
   });
 
   it('lists the records of a community for the caller, lower-cased', async () => {
-    const { controller, sealedState } = build();
+    const { controller, sealedState, sealedStateWriter } = build();
+    delete process.env.SEALED_STATE_WRITER_ENABLED;
 
-    await expect(controller.listStateRecords(' U1 ', 'ws1')).resolves.toEqual([{ id: 'r1' }]);
+    await expect(controller.listStateRecords(' U1 ', 'ws1')).resolves.toEqual({
+      writerEnabled: false,
+      records: [{ id: 'r1' }],
+      plainRevs: { community: 2, roles: 1, salons: { c1: 3 } },
+    });
 
     expect(sealedState.listForUser).toHaveBeenCalledWith('ws1', 'u1');
+    expect(sealedStateWriter.plainRevsFor).toHaveBeenCalledWith('ws1', 'u1');
+  });
+
+  it('says writerEnabled only when the deploy switch is exactly true', async () => {
+    const { controller } = build();
+    try {
+      process.env.SEALED_STATE_WRITER_ENABLED = 'true';
+      expect((await controller.listStateRecords('u1', 'ws1')).writerEnabled).toBe(true);
+      process.env.SEALED_STATE_WRITER_ENABLED = '1';
+      expect((await controller.listStateRecords('u1', 'ws1')).writerEnabled).toBe(false);
+    } finally {
+      delete process.env.SEALED_STATE_WRITER_ENABLED;
+    }
+  });
+
+  it('forwards the PUT and the confirm with the caller header and the body', async () => {
+    const { controller, sealedStateWriter } = build();
+    const put = { kind: 'community' } as never;
+    await controller.putStateRecord('u1', 'ws1', put);
+    expect(sealedStateWriter.put).toHaveBeenCalledWith('ws1', 'u1', put);
+    const confirm = { kind: 'community', sessionId: 's' } as never;
+    await controller.confirmStateRecord('u1', 'ws1', confirm);
+    expect(sealedStateWriter.confirm).toHaveBeenCalledWith('ws1', 'u1', confirm);
   });
 });

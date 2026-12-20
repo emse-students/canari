@@ -4147,7 +4147,12 @@ export class ChannelService implements OnApplicationBootstrap {
 
     channel.name = trimmedName;
     // The one column: a save of this unlocked copy would write back its visibility and allowlist.
-    await this.channelRepo.update({ id: channelId }, { name: trimmedName });
+    // The salon's plaintext revision moves in the SAME statement (sealed-names E1b): a sealed record
+    // of the old name falls behind it, which is how the plaintext stays the authority while newer.
+    await this.channelRepo.update(
+      { id: channelId },
+      { name: trimmedName, plainRev: () => '"plainRev" + 1' }
+    );
 
     // The new NAME of a private salon is not the community's business.
     const audience = await this.channelAudience(channel);
@@ -8156,7 +8161,10 @@ export class ChannelService implements OnApplicationBootstrap {
       });
       if (!locked) throw new NotFoundException(communityRefusal(ROLE_NOT_FOUND, 'Role not found'));
       locked.displayLabel = label;
-      return roles.save(locked);
+      const savedRole = await roles.save(locked);
+      // The roles' plaintext revision moves in the same transaction as the label (sealed-names E1b).
+      await em.getRepository(Workspace).increment({ id: workspaceId }, 'plainRevRoles', 1);
+      return savedRole;
     });
 
     this.logger.log(

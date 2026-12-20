@@ -418,6 +418,51 @@ export const CHANNEL_MESSAGE_DELETED = 'CHANNEL_MESSAGE_DELETED';
 /** The 404 code a salon read mark gets when the salon no longer exists (deleted while it was owed). */
 export const CHANNEL_NOT_FOUND = 'CHANNEL_NOT_FOUND';
 
+/** The kinds of a sealed state record (`utils/graine/stateScope.ts`). */
+export type StateRecordKind = 'community' | 'salon' | 'roles';
+
+/** A current record as the server serves it (ciphertext and clear columns only). */
+export interface StateRecordRowDto {
+  id: string;
+  kind: StateRecordKind;
+  workspaceId: string;
+  channelId: string | null;
+  counter: number;
+  sessionId: string;
+  minterUserId: string;
+  basedOnPlainRev: number;
+  originHint: 'authored' | 'mirrored';
+  nonce: string;
+  ciphertext: string;
+  signature: string;
+  updatedAt: string;
+}
+
+/** `GET workspace/:id/state-records`: the writer switch, the records and the plaintext revisions. */
+export interface StateRecordsAnswer {
+  writerEnabled: boolean;
+  records: StateRecordRowDto[];
+  plainRevs: { community: number; roles: number; salons: Record<string, number> };
+}
+
+/** The body of a state record write (base64 parts). */
+export interface StateRecordPutBody {
+  kind: StateRecordKind;
+  channelId?: string;
+  counter: number;
+  sessionId: string;
+  basedOnPlainRev: number;
+  originHint: 'authored' | 'mirrored';
+  nonce: string;
+  ciphertext: string;
+  signature: string;
+}
+
+/** The server's typed refusals of a state record write, by `code`. */
+export const STATE_COUNTER_STALE = 'sealed_state_counter_stale';
+export const STATE_NOT_PENDING = 'sealed_state_not_pending';
+export const STATE_PLAIN_MOVED = 'sealed_state_plain_moved';
+
 export class ChannelApiError extends ApiRefusalError {
   constructor(status: number, code: string | null, message: string) {
     super(status, code, message);
@@ -1082,6 +1127,40 @@ export class ChannelService {
     });
     await this.handleError(res);
     return res.json();
+  }
+
+  /**
+   * The sealed state records of a community with the writer switch and the plaintext revisions
+   * (sealed-names, slice E1b). `writerEnabled` is the server's switch: a writer asks it first, so no
+   * client learns that writing is off by being refused.
+   */
+  async getStateRecords(workspaceId: string): Promise<StateRecordsAnswer> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspace/${encodeURIComponent(workspaceId)}/state-records`
+    );
+    await this.handleError(res);
+    return res.json() as Promise<StateRecordsAnswer>;
+  }
+
+  /** Records a sealed state record as `pending` (never served until confirmed). */
+  async putStateRecord(workspaceId: string, body: StateRecordPutBody): Promise<void> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspace/${encodeURIComponent(workspaceId)}/state-records`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+    await this.handleError(res);
+  }
+
+  /** Promotes the writer's `pending` record to `current`, once its seed is distributed. */
+  async confirmStateRecord(
+    workspaceId: string,
+    body: { kind: StateRecordKind; channelId?: string; sessionId: string }
+  ): Promise<void> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspace/${encodeURIComponent(workspaceId)}/state-records/confirm`,
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+    await this.handleError(res);
   }
 
   async deleteChannel(channelId: string) {

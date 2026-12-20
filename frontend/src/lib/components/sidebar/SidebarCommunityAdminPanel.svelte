@@ -19,6 +19,7 @@
   import QrCodeModal from '../shared/QrCodeModal.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { appendLog, globalChannels } from '$lib/stores/globalChatSingleton.svelte';
+  import { sealRoleLabelsState } from '$lib/utils/graine/stateGestures';
   import { commitCommunityKick, committingDeviceId } from '$lib/utils/graine/commitRemoval';
   import SidePanel from '../shared/SidePanel.svelte';
   import UserAutocomplete from '../shared/UserAutocomplete.svelte';
@@ -443,6 +444,8 @@
     Log.d('communityAdmin.handleRoleLabelSave', { roleId, reset: label === null });
     const saved = await channelService.setRoleLabel(roleId, label);
     globalChannels.setRoleLabel(roleId, saved.label);
+    const workspaceDbId = selectedWorkspace?.workspaceDbId;
+    if (workspaceDbId) sealRoleLabelsState(workspaceDbId, globalChannels.roleLabels);
   }
 
   /** Persists a member's new role via the workspace-scoped endpoint, then refreshes the list. */

@@ -6,6 +6,7 @@ import type { AddressInfo } from 'net';
 import { ROUTE_PARAMS_GUARD } from '../common/route-params';
 import { ChannelService } from './channel.service';
 import { SealedStateService } from './sealed-state.service';
+import { SealedStateWriterService } from './sealed-state-writer.service';
 import { ChannelsController } from './channels.controller';
 
 /**
@@ -53,6 +54,7 @@ describe('channel path ids are declared', () => {
         ROUTE_PARAMS_GUARD,
         { provide: ChannelService, useValue: service },
         { provide: SealedStateService, useValue: {} },
+        { provide: SealedStateWriterService, useValue: {} },
       ],
     })
     class RouteOnlyModule {}

@@ -669,6 +669,10 @@ services:
       # The VSS reporting scheme's routes: ON in dev, a LITERAL for the same reason. Production's
       # compose reads the .env value, true since 1.12.1 (docs/wiki/vss-reporting.md).
       VSS_ENABLED: "true"
+      # The sealed community state writer (sealed-names E1b): the PUT and the confirm answer 503
+      # unless exactly `true`. OFF until minClientVersion carries the readers, dev first
+      # (docs/wiki/decisions/2026-12-20/). A LITERAL like the other deploy locks: the flip is one line.
+      SEALED_STATE_WRITER_ENABLED: "false"
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
       # nothing unless this is exactly `true`. render-env.sh computes it - `true` on both
       # estates (production since the measurement of 2026-12-17).

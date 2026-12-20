@@ -162,6 +162,25 @@ maybe('role display names against PostgreSQL', () => {
     expect((await rowOf(ids.member)).displayLabel).toBeNull();
   });
 
+  it('bumps the roles plaintext revision once per label write, and not on a refusal (sealed-names E1b)', async () => {
+    const { ws, ids } = await community();
+    const rev = () =>
+      q(`SELECT "plainRevRoles" FROM channel_workspaces WHERE id = $1`, [ws]).then(
+        (r: { plainRevRoles: string }[]) => Number(r[0].plainRevRoles)
+      );
+    expect(await rev()).toBe(0);
+    await service.setRoleDisplayLabel(ids.member, 'a1', 'Musicien');
+    expect(await rev()).toBe(1);
+    await settle(service.setRoleDisplayLabel(ids.member, 'm1', 'Pirate'));
+    takeLogged(
+      'warn',
+      /^\[ROLE\] REFUSED rename role=[0-9a-f-]{36} - not an administrator workspace=[0-9a-f-]{36} by=m1$/
+    );
+    expect(await rev()).toBe(1);
+    await service.setRoleDisplayLabel(ids.member, 'a1', null);
+    expect(await rev()).toBe(2);
+  });
+
   it('refuses a moderator and a plain member with the typed 403, and writes nothing', async () => {
     const { ids } = await community();
     for (const actor of ['mod1', 'm1']) {

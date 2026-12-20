@@ -205,7 +205,19 @@ describe('channel order and free-format names', () => {
       const result = await service.renameChannel('a', MANAGER, FREE_NAME);
       expect(result.name).toBe(FREE_NAME);
       // The one column: a save of the unlocked copy would write back its visibility and allowlist.
-      expect(channelRepo.update).toHaveBeenCalledWith({ id: 'a' }, { name: FREE_NAME });
+      expect(channelRepo.update).toHaveBeenCalledWith(
+        { id: 'a' },
+        { name: FREE_NAME, plainRev: expect.any(Function) }
+      );
+    });
+
+    it('bumps the salon plaintext revision in the same statement as the name (sealed-names E1b)', async () => {
+      const { service, channelRepo } = makeService();
+      await service.renameChannel('a', MANAGER, FREE_NAME);
+      const set = (channelRepo.update as jest.Mock).mock.calls[0][1] as {
+        plainRev: () => string;
+      };
+      expect(set.plainRev()).toBe('"plainRev" + 1');
     });
 
     it('keeps only sensible limits', () => {

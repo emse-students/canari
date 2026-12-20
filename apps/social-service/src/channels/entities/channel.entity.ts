@@ -79,6 +79,13 @@ export class Channel {
   @Column({ type: 'uuid', nullable: true, default: null })
   distributionGroupId: string | null;
 
+  /**
+   * The revision of this salon's name (sealed-names, slice E1b, migration 241): bumped by every
+   * rename, so the salon's sealed record can be compared with it without being opened.
+   */
+  @Column({ type: 'bigint', default: 0 })
+  plainRev: string;
+
   @CreateDateColumn()
   createdAt: Date;
 

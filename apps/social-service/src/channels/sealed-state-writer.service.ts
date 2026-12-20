@@ -1,0 +1,498 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { EntityManager, In, IsNull, Repository } from 'typeorm';
+import {
+  CHANNEL_NOT_FOUND,
+  NOT_A_COMMUNITY_MEMBER,
+  communityRefusal,
+  permissionMissingRefusal,
+} from './community-refusals';
+import { channelIsListedFor, rolesGrantManageWorkspace } from './channel.service';
+import type {
+  ConfirmSealedStateRecordDto,
+  PutSealedStateRecordDto,
+} from './dto/sealed-state-write.dto';
+import { ChannelMember } from './entities/channel-member.entity';
+import { ChannelRole } from './entities/channel-role.entity';
+import { Channel } from './entities/channel.entity';
+import { SealedStateRecord, type SealedStateKind } from './entities/sealed-state-record.entity';
+import { Workspace } from './entities/workspace.entity';
+import { CHANNEL_PERMISSIONS, roleGrantsChannelManagement } from './permissions';
+
+/** The most a writer may raise a record's counter in one write: a bound on burning the uint32 range. */
+export const SEALED_STATE_MAX_COUNTER_STEP = 1000;
+
+/** A `pending` row nobody confirmed within this many days is abandoned and swept. */
+export const SEALED_STATE_PENDING_MAX_AGE_DAYS = 7;
+
+/** An erased minter's record is deleted this many days after the erasure, unless re-sealed. */
+export const SEALED_STATE_ERASED_MINTER_DAYS = 30;
+
+/** Stable `code`s of the writer's refusals (additive, never renamed). */
+export const SEALED_STATE_WRITER_OFF = 'sealed_state_writer_off';
+export const SEALED_STATE_COUNTER_STALE = 'sealed_state_counter_stale';
+export const SEALED_STATE_COUNTER_JUMP = 'sealed_state_counter_jump';
+export const SEALED_STATE_NOT_PENDING = 'sealed_state_not_pending';
+export const SEALED_STATE_PLAIN_MOVED = 'sealed_state_plain_moved';
+export const SEALED_STATE_BAD_REQUEST = 'sealed_state_bad_request';
+
+const NONCE_BYTES = 12;
+const SIGNATURE_BYTES = 64;
+const CIPHERTEXT_MAX_BYTES = 4096;
+const COUNTER_MAX = 4294967295;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * THE DEPLOY LOCK OF THE SEALED STATE WRITER: `SEALED_STATE_WRITER_ENABLED=true`, and nothing else,
+ * opens it. Read on every call so a test can flip it. Off, the PUT and the confirm answer 503 and
+ * the list says `writerEnabled: false`, so no client ever learns by failing. The readers (E1a) are
+ * not behind it. It is turned on only once `minClientVersion` carries E1a, on dev first
+ * (docs/wiki/decisions/2026-12-20/).
+ */
+export function isSealedStateWriterEnabled(): boolean {
+  return process.env.SEALED_STATE_WRITER_ENABLED === 'true';
+}
+
+/** What a writer may do under the rule of the plaintext write it mirrors. */
+export interface PlainRevs {
+  community: number;
+  roles: number;
+  salons: Record<string, number>;
+}
+
+/**
+ * The write path of the sealed community state (sealed-names, slice E1b): the PUT of a `pending`
+ * record, and the confirm that promotes it. See `docs/wiki/protocols/sealed-names-slice-e1-protocol.md`,
+ * section 5.
+ *
+ * THE PERMISSION IS ENFORCED HERE, never at read time: `workspace.manage` for the community's and
+ * the roles' records, `channel.manage` for a salon's (no need to have joined the salon, as the
+ * plaintext rename). The body never names the minter: the row's `minterUserId` is the caller.
+ */
+@Injectable()
+export class SealedStateWriterService {
+  private readonly logger = new Logger(SealedStateWriterService.name);
+
+  constructor(
+    @InjectRepository(SealedStateRecord) private readonly records: Repository<SealedStateRecord>
+  ) {}
+
+  /**
+   * Stores `dto` as the `pending` record of its scope. ONE conditional statement: the counter must
+   * be above the current row's (and at most {@link SEALED_STATE_MAX_COUNTER_STEP} above), and an
+   * existing `pending` row (another session's, or this session's own replay) is REPLACED - it was
+   * never served, so nothing a reader holds is taken.
+   */
+  async put(workspaceId: string, userId: string, dto: PutSealedStateRecordDto) {
+    const caller = userId.trim().toLowerCase();
+    this.logger.debug(
+      `[STATE] put workspace=${workspaceId.slice(0, 8)} kind=${dto?.kind} counter=${dto?.counter} user=${caller.slice(0, 8)}`
+    );
+    this.requireSwitch('put');
+    const body = this.parsePut(dto);
+    await this.requireWriter(this.records.manager, workspaceId, caller, body.kind, body.channelId);
+
+    const shape =
+      body.kind === 'salon'
+        ? {
+            scope: `"channelId" = $2::uuid AND "kind" = 'salon'`,
+            conflict: `ON CONFLICT ("channelId", "status") WHERE "kind" = 'salon'`,
+          }
+        : {
+            scope: `"workspaceId" = $1::uuid AND "kind" = $3::text AND "channelId" IS NULL`,
+            conflict: `ON CONFLICT ("workspaceId", "kind", "status") WHERE "channelId" IS NULL`,
+          };
+    const current = `(SELECT MAX("counter") FROM sealed_state_records WHERE ${shape.scope} AND "status" = 'current')`;
+    const rows: { id: string }[] = await this.records.manager.query(
+      `INSERT INTO sealed_state_records
+         ("kind", "workspaceId", "channelId", "counter", "sessionId", "minterUserId",
+          "basedOnPlainRev", "originHint", "nonce", "ciphertext", "signature", "status", "updatedAt")
+       SELECT $3::text, $1::uuid, $2::uuid, $4::bigint, $5::text, $6::text, $7::bigint, $8::text,
+              $9::bytea, $10::bytea, $11::bytea, 'pending', now()
+        WHERE $4::bigint > COALESCE(${current}, 0)
+          AND $4::bigint <= COALESCE(${current}, 0) + ${SEALED_STATE_MAX_COUNTER_STEP}
+       ${shape.conflict}
+       DO UPDATE SET "counter" = EXCLUDED."counter", "sessionId" = EXCLUDED."sessionId",
+         "minterUserId" = EXCLUDED."minterUserId", "basedOnPlainRev" = EXCLUDED."basedOnPlainRev",
+         "originHint" = EXCLUDED."originHint", "nonce" = EXCLUDED."nonce",
+         "ciphertext" = EXCLUDED."ciphertext", "signature" = EXCLUDED."signature",
+         "minterErasedAt" = NULL, "updatedAt" = now()
+       RETURNING "id"`,
+      [
+        workspaceId,
+        body.channelId,
+        body.kind,
+        body.counter,
+        body.sessionId,
+        caller,
+        body.basedOnPlainRev,
+        body.originHint,
+        body.nonce,
+        body.ciphertext,
+        body.signature,
+      ]
+    );
+    if (rows.length === 0) {
+      const currentCounter = await this.currentCounter(
+        this.records.manager,
+        workspaceId,
+        body.kind,
+        body.channelId
+      );
+      const jump = body.counter > currentCounter;
+      this.logger.warn(
+        `[STATE] put REFUSED ${jump ? 'jump' : 'stale'} workspace=${workspaceId.slice(0, 8)} kind=${body.kind} counter=${body.counter} current=${currentCounter}`
+      );
+      throw new ConflictException({
+        code: jump ? SEALED_STATE_COUNTER_JUMP : SEALED_STATE_COUNTER_STALE,
+        message: jump
+          ? `The counter is more than ${SEALED_STATE_MAX_COUNTER_STEP} above the current one.`
+          : 'The counter is not above the current one.',
+        currentCounter,
+      });
+    }
+    this.logger.log(
+      `[STATE] pending kind=${body.kind} workspace=${workspaceId.slice(0, 8)} counter=${body.counter} session=${body.sessionId.slice(0, 8)} by=${caller.slice(0, 8)}`
+    );
+    return {
+      id: rows[0].id,
+      kind: body.kind,
+      counter: body.counter,
+      sessionId: body.sessionId,
+      status: 'pending' as const,
+    };
+  }
+
+  /**
+   * Promotes the caller's `pending` record of `sessionId` to `current` and deletes the previous
+   * current row, in ONE transaction. It RE-CHECKS everything the PUT checked and may have moved
+   * since: the permission, the salon access, and that the plaintext revision did not pass the
+   * record's `basedOnPlainRev`. A lost response is a win: when the row is no longer pending, the 409
+   * names the current row's `sessionId`, and a writer whose own session it is goes on.
+   */
+  async confirm(workspaceId: string, userId: string, dto: ConfirmSealedStateRecordDto) {
+    const caller = userId.trim().toLowerCase();
+    this.logger.debug(
+      `[STATE] confirm workspace=${workspaceId.slice(0, 8)} kind=${dto?.kind} user=${caller.slice(0, 8)}`
+    );
+    this.requireSwitch('confirm');
+    const kind = this.parseKind(dto?.kind);
+    const channelId = this.parseScope(kind, dto?.channelId);
+    const sessionId = this.parseSessionId(dto?.sessionId);
+
+    const result = await this.records.manager.transaction(async (em) => {
+      await this.requireWriter(em, workspaceId, caller, kind, channelId);
+      const rows = await em.getRepository(SealedStateRecord).find({
+        where:
+          kind === 'salon'
+            ? { workspaceId, kind, channelId: channelId! }
+            : { workspaceId, kind, channelId: IsNull() },
+        lock: { mode: 'pessimistic_write' },
+      });
+      const pending = rows.find((r) => r.status === 'pending');
+      const current = rows.find((r) => r.status === 'current');
+      if (!pending || pending.sessionId !== sessionId) {
+        this.logger.warn(
+          `[STATE] confirm REFUSED not pending workspace=${workspaceId.slice(0, 8)} kind=${kind} session=${sessionId.slice(0, 8)} pending=${pending ? 'other' : 'none'}`
+        );
+        throw new ConflictException({
+          code: SEALED_STATE_NOT_PENDING,
+          message: 'That session is not the pending record.',
+          currentSessionId: current?.sessionId ?? null,
+        });
+      }
+      if (pending.minterUserId !== caller) {
+        this.logger.warn(
+          `[STATE] confirm REFUSED another writer's pending row workspace=${workspaceId.slice(0, 8)} kind=${kind}`
+        );
+        throw new ConflictException({
+          code: SEALED_STATE_NOT_PENDING,
+          message: 'That pending record is not the caller own.',
+          currentSessionId: current?.sessionId ?? null,
+        });
+      }
+      if (current && Number(current.counter) >= Number(pending.counter)) {
+        // Another writer's record was promoted between this PUT's check and its insert: this
+        // pending row can never be served, so it is dropped here (the refusal is thrown after the
+        // commit, which would otherwise roll the delete back).
+        await em.getRepository(SealedStateRecord).delete({ id: pending.id });
+        return { staleAgainst: Number(current.counter), pendingCounter: Number(pending.counter) };
+      }
+      const plainRev = await this.plainRevOf(em, workspaceId, kind, channelId);
+      if (plainRev === null) {
+        throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Record scope is gone'));
+      }
+      if (plainRev > Number(pending.basedOnPlainRev)) {
+        this.logger.warn(
+          `[STATE] confirm REFUSED plaintext moved workspace=${workspaceId.slice(0, 8)} kind=${kind} based=${pending.basedOnPlainRev} now=${plainRev}`
+        );
+        throw new ConflictException({
+          code: SEALED_STATE_PLAIN_MOVED,
+          message: 'The plaintext changed since this record was sealed.',
+          plainRev,
+        });
+      }
+      const repo = em.getRepository(SealedStateRecord);
+      if (current) await repo.delete({ id: current.id });
+      await repo.update({ id: pending.id }, { status: 'current' });
+      this.logger.log(
+        `[STATE] current kind=${kind} workspace=${workspaceId.slice(0, 8)} counter=${pending.counter} replaced=${current ? current.counter : 'none'}`
+      );
+      return {
+        counter: Number(pending.counter),
+        sessionId: pending.sessionId,
+        status: 'current' as const,
+      };
+    });
+    if ('staleAgainst' in result) {
+      this.logger.warn(
+        `[STATE] confirm REFUSED stale workspace=${workspaceId.slice(0, 8)} kind=${kind} pending=${result.pendingCounter} current=${result.staleAgainst}`
+      );
+      throw new ConflictException({
+        code: SEALED_STATE_COUNTER_STALE,
+        message: 'The counter is not above the current one.',
+        currentCounter: result.staleAgainst,
+      });
+    }
+    return result;
+  }
+
+  /**
+   * The plaintext revisions a writer seals against: the community's and the roles', and each
+   * salon LISTED to the caller (the same rule as the list of records).
+   */
+  async plainRevsFor(workspaceId: string, userId: string): Promise<PlainRevs> {
+    const caller = userId.trim().toLowerCase();
+    const em = this.records.manager;
+    const ws = await em.getRepository(Workspace).findOne({ where: { id: workspaceId } });
+    const member = await em
+      .getRepository(ChannelMember)
+      .findOne({ where: { workspaceId, userId: caller } });
+    if (!ws || !member) return { community: 0, roles: 0, salons: {} };
+    const roles = member.roleIds?.length
+      ? await em.getRepository(ChannelRole).find({ where: { workspaceId } })
+      : [];
+    const manages = rolesGrantManageWorkspace(member.roleIds, roles);
+    const salons = await em.getRepository(Channel).find({ where: { workspaceId } });
+    const out: Record<string, number> = {};
+    for (const salon of salons) {
+      if (channelIsListedFor(salon, caller, manages)) out[salon.id] = Number(salon.plainRev ?? 0);
+    }
+    return {
+      community: Number(ws.plainRevState ?? 0),
+      roles: Number(ws.plainRevRoles ?? 0),
+      salons: out,
+    };
+  }
+
+  /**
+   * The daily bound (run by the scheduler, never behind the switch: a promise of deletion does not
+   * depend on it): deletes the records of an erased minter 30 days after the erasure, and any
+   * `pending` row older than {@link SEALED_STATE_PENDING_MAX_AGE_DAYS}.
+   *
+   * @returns how many rows went, by reason
+   */
+  async sweepOnce(): Promise<{ erasedMinter: number; abandonedPending: number }> {
+    this.logger.debug('[STATE] sweep start');
+    const erased = await this.deleteCount(
+      `DELETE FROM sealed_state_records
+        WHERE "minterErasedAt" IS NOT NULL
+          AND "minterErasedAt" < now() - make_interval(days => $1)`,
+      SEALED_STATE_ERASED_MINTER_DAYS
+    );
+    const pending = await this.deleteCount(
+      `DELETE FROM sealed_state_records
+        WHERE "status" = 'pending' AND "updatedAt" < now() - make_interval(days => $1)`,
+      SEALED_STATE_PENDING_MAX_AGE_DAYS
+    );
+    this.logger.debug(
+      `[STATE] sweep: ${erased} erased-minter record(s), ${pending} abandoned pending`
+    );
+    return { erasedMinter: erased, abandonedPending: pending };
+  }
+
+  private async deleteCount(sql: string, days: number): Promise<number> {
+    const [, count]: [unknown, number] = await this.records.manager.query(sql, [days]);
+    return count ?? 0;
+  }
+
+  private requireSwitch(what: string): void {
+    if (isSealedStateWriterEnabled()) return;
+    this.logger.debug(`[STATE] ${what} refused: the writer switch is off`);
+    throw new ServiceUnavailableException({
+      code: SEALED_STATE_WRITER_OFF,
+      message: 'The sealed state writer is off.',
+    });
+  }
+
+  private bad(what: string): BadRequestException {
+    this.logger.warn(`[STATE] bad request: ${what}`);
+    return new BadRequestException({ code: SEALED_STATE_BAD_REQUEST, message: what });
+  }
+
+  private parseKind(kind: unknown): SealedStateKind {
+    if (kind === 'community' || kind === 'salon' || kind === 'roles') return kind;
+    throw this.bad('unknown kind');
+  }
+
+  private parseScope(kind: SealedStateKind, channelId: unknown): string | null {
+    if (kind === 'salon') {
+      if (typeof channelId !== 'string' || !UUID.test(channelId)) {
+        throw this.bad('a salon record needs a salon id');
+      }
+      return channelId.toLowerCase();
+    }
+    if (channelId !== undefined && channelId !== null) {
+      throw this.bad('only a salon record names a salon');
+    }
+    return null;
+  }
+
+  private parseSessionId(sessionId: unknown): string {
+    if (typeof sessionId !== 'string' || sessionId.length < 1 || sessionId.length > 64) {
+      throw this.bad('sessionId must be 1 to 64 characters');
+    }
+    return sessionId;
+  }
+
+  private bytes(value: unknown, name: string, min: number, max: number): Buffer {
+    if (typeof value !== 'string' || !BASE64.test(value)) throw this.bad(`${name} is not base64`);
+    const buf = Buffer.from(value, 'base64');
+    if (buf.length < min || buf.length > max) throw this.bad(`${name} has a wrong size`);
+    return buf;
+  }
+
+  private parsePut(dto: PutSealedStateRecordDto) {
+    if (!dto || typeof dto !== 'object') throw this.bad('no body');
+    const kind = this.parseKind(dto.kind);
+    const channelId = this.parseScope(kind, dto.channelId);
+    const sessionId = this.parseSessionId(dto.sessionId);
+    if (!Number.isInteger(dto.counter) || dto.counter < 1 || dto.counter > COUNTER_MAX) {
+      throw this.bad('counter must be an integer in 1..4294967295');
+    }
+    if (!Number.isSafeInteger(dto.basedOnPlainRev) || dto.basedOnPlainRev < 0) {
+      throw this.bad('basedOnPlainRev must be a non-negative integer');
+    }
+    if (dto.originHint !== 'authored' && dto.originHint !== 'mirrored') {
+      throw this.bad('unknown originHint');
+    }
+    return {
+      kind,
+      channelId,
+      sessionId,
+      counter: dto.counter,
+      basedOnPlainRev: dto.basedOnPlainRev,
+      originHint: dto.originHint,
+      nonce: this.bytes(dto.nonce, 'nonce', NONCE_BYTES, NONCE_BYTES),
+      ciphertext: this.bytes(dto.ciphertext, 'ciphertext', 1, CIPHERTEXT_MAX_BYTES),
+      signature: this.bytes(dto.signature, 'signature', SIGNATURE_BYTES, SIGNATURE_BYTES),
+    };
+  }
+
+  /**
+   * Refuses unless the caller holds the permission of the plaintext write this record mirrors
+   * (and, for a salon, the salon belongs to the community). Asked again at the confirm.
+   */
+  private async requireWriter(
+    em: EntityManager,
+    workspaceId: string,
+    userId: string,
+    kind: SealedStateKind,
+    channelId: string | null
+  ): Promise<void> {
+    const member = await em
+      .getRepository(ChannelMember)
+      .findOne({ where: { workspaceId, userId } });
+    if (!member) {
+      this.logger.warn(
+        `[STATE] REFUSED not a member workspace=${workspaceId.slice(0, 8)} user=${userId.slice(0, 8)}`
+      );
+      throw new ForbiddenException(
+        communityRefusal(NOT_A_COMMUNITY_MEMBER, 'Not a member of this workspace')
+      );
+    }
+    const roles = member.roleIds?.length
+      ? await em.getRepository(ChannelRole).find({ where: { id: In(member.roleIds) } })
+      : [];
+    if (kind === 'salon') {
+      const salon = await em.getRepository(Channel).findOne({ where: { id: channelId! } });
+      if (!salon || salon.workspaceId !== workspaceId) {
+        this.logger.warn(
+          `[STATE] REFUSED salon is not of the community workspace=${workspaceId.slice(0, 8)}`
+        );
+        throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
+      }
+      if (!roles.some((r) => roleGrantsChannelManagement(r.permissions))) {
+        this.logger.warn(
+          `[STATE] REFUSED missing channel.manage workspace=${workspaceId.slice(0, 8)} user=${userId.slice(0, 8)}`
+        );
+        throw new ForbiddenException(
+          permissionMissingRefusal(
+            CHANNEL_PERMISSIONS.MANAGE_CHANNEL,
+            'Missing MANAGE_CHANNEL permission'
+          )
+        );
+      }
+      // The salon must still be listed to the caller (the same rule as the list).
+      const manages = rolesGrantManageWorkspace(member.roleIds, roles);
+      if (!channelIsListedFor(salon, userId, manages)) {
+        this.logger.warn(
+          `[STATE] REFUSED salon not listed to the caller workspace=${workspaceId.slice(0, 8)}`
+        );
+        throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
+      }
+      return;
+    }
+    if (!rolesGrantManageWorkspace(member.roleIds, roles)) {
+      this.logger.warn(
+        `[STATE] REFUSED missing workspace.manage workspace=${workspaceId.slice(0, 8)} user=${userId.slice(0, 8)}`
+      );
+      throw new ForbiddenException(
+        permissionMissingRefusal(
+          CHANNEL_PERMISSIONS.MANAGE_WORKSPACE,
+          'Missing MANAGE_WORKSPACE permission'
+        )
+      );
+    }
+  }
+
+  private async currentCounter(
+    em: EntityManager,
+    workspaceId: string,
+    kind: SealedStateKind,
+    channelId: string | null
+  ): Promise<number> {
+    const row = await em.getRepository(SealedStateRecord).findOne({
+      where:
+        kind === 'salon'
+          ? { channelId: channelId!, kind, status: 'current' }
+          : { workspaceId, kind, status: 'current' },
+    });
+    return row ? Number(row.counter) : 0;
+  }
+
+  /** The plaintext revision of a kind, or null when its community or salon is gone. */
+  private async plainRevOf(
+    em: EntityManager,
+    workspaceId: string,
+    kind: SealedStateKind,
+    channelId: string | null
+  ): Promise<number | null> {
+    if (kind === 'salon') {
+      const salon = await em.getRepository(Channel).findOne({ where: { id: channelId! } });
+      return salon ? Number(salon.plainRev ?? 0) : null;
+    }
+    const ws = await em.getRepository(Workspace).findOne({ where: { id: workspaceId } });
+    if (!ws) return null;
+    return Number(kind === 'community' ? ws.plainRevState : ws.plainRevRoles);
+  }
+}

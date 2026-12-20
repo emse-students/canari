@@ -1,0 +1,248 @@
+// @vitest-environment happy-dom
+import { webCryptoEngine } from '$lib/crypto/graineV2.testEngine';
+import type { StoredGraineSession } from '$lib/db/types';
+import { ChannelApiError, type StateRecordsAnswer } from '$lib/services/ChannelService';
+import { fromBase64 } from '$lib/utils/hex';
+import { openStateRecord } from './stateRecord';
+import { stateChannelIdOf } from './stateScope';
+import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
+import { pendingStateIntents } from './stateIntentJournal';
+import { resumeStateWrites, writeStateRecord, type StateWriterDeps } from './stateWriter';
+
+/**
+ * The writer of a sealed state record: the order of its steps, what survives a crash, and the proof
+ * that what it PUTs opens (sealed-names, slice E1b, design section 5 and 10).
+ */
+
+const calls: string[] = [];
+vi.mock('./seedDistribution', () => ({
+  readDistributionEpoch: () => ({ epoch: 3 }),
+  readKeyGroupRun: async () => ({ runId: 'run1', epochFingerprint: 'fp', epoch: 3 }),
+  distributeGraineSeed: vi.fn(async () => {
+    calls.push('distribute');
+    return { groupId: 'g1', protoB64: 'AAAA' };
+  }),
+}));
+vi.mock('./endorseSession', () => ({
+  endorseNewSession: async () => {
+    const { secret, publicKey } = await webCryptoEngine.newSessionKeyPair();
+    const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+    return {
+      minterDeviceId: 'dev1',
+      signingPublicKeyB64: b64(publicKey),
+      endorsementB64: 'AA==',
+      signingSecretKeyB64: b64(secret),
+    };
+  },
+}));
+vi.mock('./graineMirror', () => ({
+  mirrorGraineSeed: vi.fn(),
+  forgetGraineMirroredSessions: vi.fn(),
+  forgetGraineChannelMirror: vi.fn(),
+}));
+
+const WS = '0b9f6a53-1c2d-4e7f-8a90-123456789abc';
+const REC = stateChannelIdOf({ kind: 'community', workspaceId: WS });
+const scope = { kind: 'community', workspaceId: WS } as const;
+const request = {
+  workspaceId: WS,
+  scope,
+  content: { kind: 'community', name: 'BDE', slug: 'bde' } as const,
+};
+
+let sessions: Map<string, StoredGraineSession>;
+let answer: StateRecordsAnswer;
+let putBodies: Parameters<StateWriterDeps['api']['putStateRecord']>[1][];
+let leader: boolean;
+let confirmFails: (() => unknown) | null;
+let distributeFails: boolean;
+
+function deps(): StateWriterDeps {
+  return {
+    userId: 'carol',
+    mls: { graineSignatureEngine: () => webCryptoEngine } as never,
+    storage: {
+      saveGraineSession: async (s: StoredGraineSession) => {
+        calls.push('save');
+        sessions.set(s.sessionId, s);
+      },
+      getGraineSession: async (id: string) => sessions.get(id) ?? null,
+      getGraineSessions: async (channelId: string) =>
+        [...sessions.values()].filter((s) => s.channelId === channelId),
+      deleteGraineSessions: async (ids: readonly string[]) => {
+        calls.push(`delete:${ids.join(',')}`);
+        ids.forEach((id) => sessions.delete(id));
+        return ids.length;
+      },
+    } as never,
+    deviceKey: () => 'key',
+    api: {
+      getStateRecords: async () => answer,
+      putStateRecord: async (_ws, body) => {
+        calls.push('put');
+        putBodies.push(body);
+      },
+      confirmStateRecord: async () => {
+        calls.push('confirm');
+        if (confirmFails) throw confirmFails();
+      },
+    },
+    isLeader: () => leader,
+    now: () => 1_800_000_000_000,
+  };
+}
+
+beforeEach(async () => {
+  localStorage.clear();
+  calls.length = 0;
+  sessions = new Map();
+  putBodies = [];
+  leader = true;
+  confirmFails = null;
+  distributeFails = false;
+  answer = {
+    writerEnabled: true,
+    records: [],
+    plainRevs: { community: 4, roles: 0, salons: {} },
+  };
+  const mod = await import('./seedDistribution');
+  vi.mocked(mod.distributeGraineSeed).mockImplementation(async () => {
+    calls.push('distribute');
+    if (distributeFails) throw new Error('network down');
+    return { groupId: 'g1', protoB64: 'AAAA' };
+  });
+});
+
+describe('writing a state record', () => {
+  it('puts, distributes, confirms in that order, and what it puts opens', async () => {
+    expect(await writeStateRecord(request, deps())).toBe('confirmed');
+    expect(calls.filter((c) => ['put', 'distribute', 'confirm'].includes(c))).toEqual([
+      'put',
+      'distribute',
+      'confirm',
+    ]);
+    const put = putBodies[0];
+    expect(put).toMatchObject({ kind: 'community', counter: 1, basedOnPlainRev: 4 });
+    const session = sessions.get(put.sessionId)!;
+    const opened = await openStateRecord({
+      scope,
+      counter: put.counter,
+      sessionId: put.sessionId,
+      minterUserId: 'carol',
+      seed: fromBase64(session.seedB64),
+      signingPublicKey: fromBase64(session.v2!.signingPublicKeyB64),
+      sealed: { nonce: put.nonce, ciphertext: put.ciphertext, signature: put.signature },
+      engine: webCryptoEngine,
+    });
+    expect(opened).toEqual({
+      content: { kind: 'community', name: 'BDE', slug: 'bde' },
+      origin: 'authored',
+      basedOnPlainRev: 4,
+    });
+  });
+
+  it('drops the signing secret at confirmation and notes the session it now reads from', async () => {
+    await writeStateRecord(request, deps());
+    const [session] = [...sessions.values()];
+    expect(session.v2?.signingSecretKeyB64).toBeUndefined();
+    expect(notedStateCounter('carol', WS, REC)).toBe(1);
+    expect(pendingStateIntents('carol')).toEqual([]);
+  });
+
+  it('keeps the signing secret while the write is unconfirmed', async () => {
+    distributeFails = true;
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    const [session] = [...sessions.values()];
+    expect(session.v2?.signingSecretKeyB64).toBeTruthy();
+  });
+
+  it('takes max(server counter, its own memory) + 1', async () => {
+    noteOpenedStateSession('carol', WS, REC, { counter: 40, sessionId: 'mine' });
+    answer.records = [{ kind: 'community', counter: 7, sessionId: 'x' } as never];
+    await writeStateRecord(request, deps());
+    expect(putBodies[0].counter).toBe(41);
+  });
+
+  it('deletes the older state seed only AFTER the confirm', async () => {
+    sessions.set('old', {
+      workspaceId: WS,
+      channelId: REC,
+      sessionId: 'old',
+      senderId: 'carol',
+      seedB64: 'AA==',
+      firstIndex: 1,
+      createdAt: 1,
+    });
+    noteOpenedStateSession('carol', WS, REC, { counter: 1, sessionId: 'old' });
+    await writeStateRecord(request, deps());
+    expect(calls.indexOf('confirm')).toBeGreaterThan(-1);
+    expect(calls.indexOf('delete:old')).toBeGreaterThan(calls.indexOf('confirm'));
+    expect(sessions.has('old')).toBe(false);
+  });
+
+  it('writes nothing when the server switch is off, and nothing when not the leader', async () => {
+    answer.writerEnabled = false;
+    expect(await writeStateRecord(request, deps())).toBe('writer-off');
+    leader = false;
+    expect(await writeStateRecord(request, deps())).toBe('not-leader');
+    expect(calls).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+
+  it('lets nothing leave when the journal cannot be written', async () => {
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    spy.mockRestore();
+    expect(calls).not.toContain('put');
+    expect(sessions.size).toBe(0);
+  });
+});
+
+describe('a crash and a lost response', () => {
+  it('resumes after the PUT without putting again, and ends confirmed', async () => {
+    distributeFails = true;
+    await writeStateRecord(request, deps());
+    expect(pendingStateIntents('carol')[0].intent.phase).toBe('put');
+    distributeFails = false;
+    calls.length = 0;
+    expect(await resumeStateWrites(deps())).toBe(1);
+    expect(calls.filter((c) => c === 'put')).toEqual([]);
+    expect(calls).toContain('confirm');
+    expect(pendingStateIntents('carol')).toEqual([]);
+  });
+
+  it('counts a lost confirm response as a win when the row is its own session', async () => {
+    confirmFails = () => {
+      const sid = putBodies[0].sessionId;
+      return new ChannelApiError(
+        409,
+        'sealed_state_not_pending',
+        JSON.stringify({ code: 'sealed_state_not_pending', currentSessionId: sid })
+      );
+    };
+    expect(await writeStateRecord(request, deps())).toBe('won-by-a-lost-response');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(notedStateCounter('carol', WS, REC)).toBe(1);
+  });
+
+  it('ends without confirming when another writer replaced its pending row', async () => {
+    confirmFails = () =>
+      new ChannelApiError(
+        409,
+        'sealed_state_not_pending',
+        JSON.stringify({ code: 'sealed_state_not_pending', currentSessionId: 'someone-else' })
+      );
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(sessions.size).toBe(0);
+    expect(notedStateCounter('carol', WS, REC)).toBe(0);
+  });
+
+  it('keeps the intent on a transport failure of the confirm', async () => {
+    confirmFails = () => new Error('offline');
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    expect(pendingStateIntents('carol')[0].intent.phase).toBe('distributed');
+  });
+});

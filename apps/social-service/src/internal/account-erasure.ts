@@ -199,14 +199,15 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // A sealed community state record (migration 220, sealed-names): the minter's id is read by a
   // reader as the session's ENDORSED minter, bound into the sealed header (the AES-GCM additional
   // data) and the endorsement, so the column is a copy of what the record itself carries. Rewriting
-  // the column would break only the reader's author check, never the sealed content; the record
-  // outlives its erased author until slice E1b settles how long an erased id may stay (a server
-  // deadline or a deletion, and a re-seal by a present device), which must be decided BEFORE the
-  // first row is written. Until then nothing writes the table, so the column is empty.
+  // the column would break only the reader's author check, never the sealed content. HOW LONG AN
+  // ERASED ID STAYS IS BOUNDED (E1b, 2026-12-20): the erasure STAMPS `minterErasedAt` on the rows
+  // (migration 241, the statement below), a present permission holder re-seals the record (the new
+  // row carries no stamp), and a daily sweep deletes a stamped row 30 days later
+  // (`SealedStateWriterService.sweepOnce`).
   'sealed_state_records.minterUserId': {
     action: 'kept',
     reason:
-      'a copy of the minter bound in the sealed header; a reader checks it against the endorsed minter, so how long an erased id stays is settled by E1b before the first write',
+      'a copy of the minter bound in the sealed header; stamped minterErasedAt at the erasure and deleted 30 days later unless a present holder re-sealed it',
   },
   // How the account's key-group departures ended (migration 108). Once the account is gone no
   // device of it can take a seat, so the outcomes have nothing left to decide.
@@ -1069,6 +1070,14 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'channel_workspaces',
     sql: `UPDATE channel_workspaces SET "createdBy" = $2 WHERE "createdBy" = $1`,
+  },
+  // A sealed state record outlives its erased minter, but not for ever: the stamp starts the 30 days
+  // a present holder has to re-seal it (the new row carries none), after which the daily sweep
+  // deletes it (migration 241; `SealedStateWriterService.sweepOnce`). `minterUserId` stays: the
+  // sealed header binds it.
+  {
+    label: 'sealed_state_records_minter',
+    sql: `UPDATE sealed_state_records SET "minterErasedAt" = now() WHERE "minterUserId" = $1 AND "minterErasedAt" IS NULL`,
   },
   {
     label: 'channel_member_nickname_setters',

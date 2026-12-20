@@ -85,6 +85,14 @@ export class SealedStateRecord {
   @Column({ type: 'varchar', length: 16, default: 'current' })
   status: SealedStateStatus;
 
+  /**
+   * When the minter's account was erased (migration 241), stamped by `account-erasure.ts`; NULL while
+   * the minter exists. A sweep deletes the row 30 days later unless a present holder re-sealed the
+   * record (the new row has no stamp). `minterUserId` itself stays: the sealed header binds it.
+   */
+  @Column({ type: 'timestamp', nullable: true, default: null })
+  minterErasedAt: Date | null;
+
   @UpdateDateColumn()
   updatedAt: Date;
 }

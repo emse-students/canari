@@ -17,6 +17,8 @@ import { WorkspaceInvite } from './entities/workspace-invite.entity';
 import { DistributionDeparture } from './entities/distribution-departure.entity';
 import { SealedStateRecord } from './entities/sealed-state-record.entity';
 import { SealedStateService } from './sealed-state.service';
+import { SealedStateWriterService } from './sealed-state-writer.service';
+import { SealedStateSweepScheduler } from './sealed-state-sweep.scheduler';
 
 @Module({
   imports: [
@@ -40,6 +42,8 @@ import { SealedStateService } from './sealed-state.service';
     ChatReelMediaClient,
     CommunityNicknamesService,
     SealedStateService,
+    SealedStateWriterService,
+    SealedStateSweepScheduler,
   ],
   exports: [ChannelService],
 })

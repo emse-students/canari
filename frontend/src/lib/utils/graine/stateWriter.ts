@@ -1,0 +1,472 @@
+/**
+ * The WRITER of a sealed community state record (sealed-names, slice E1b).
+ *
+ * A record is ONE message of a fresh one-message Graine v2 session (`stateRecord.ts`). Distributing
+ * the seed (an MLS frame) and recording the row (an HTTP call) are two operations in two services, so
+ * the order and the journal are what make a record readable (design section 5, B2):
+ *
+ *  1. mint the seed and session id, endorse, seal, and PERSIST the intent (the journal) and the
+ *     session (the sealed store: it carries the seed and the signing secret) BEFORE anything leaves;
+ *  2. `PUT` the record as `pending` (the previous `current` row stays served);
+ *  3. distribute the seed on the community key group;
+ *  4. `POST confirm`: the server promotes it and deletes the previous row;
+ *  5. drop the signing secret, note the session as the one this device reads the record from, delete
+ *     the record's older state seeds (and their native mirror).
+ *
+ * No timer decides anything: an intent is resumed at every boot ({@link resumeStateWrites}) and at
+ * the next write of the same record, from the durable state alone. A lost response is a WIN when the
+ * row the server names is this write's own session.
+ *
+ * Only the LEADER tab writes (a seal mints and distributes with the leader's MLS state), and only
+ * when the server's switch is on (`writerEnabled` of the records answer, read first: no client
+ * learns that writing is off by being refused). Every write is `origin: authored` here: the mirrored
+ * heal is its own later step.
+ *
+ * Protocol: `docs/wiki/protocols/sealed-names-slice-e1-protocol.md`.
+ */
+
+import { newGraineSeed, newGraineSessionId } from '$lib/crypto/graine';
+import type { IStorage, StoredGraineSession } from '$lib/db/types';
+import type { IMlsService } from '$lib/mls-client/IMlsService';
+import { workspaceScope, type DistributionScope } from '$lib/mls-client/distributionScope';
+import { mlsGestureHost } from '$lib/mls-client/mlsGestureHost';
+import {
+  ChannelApiError,
+  STATE_COUNTER_STALE,
+  STATE_NOT_PENDING,
+  STATE_PLAIN_MOVED,
+  channelService,
+  type StateRecordKind,
+  type StateRecordsAnswer,
+} from '$lib/services/ChannelService';
+import { fromBase64, toBase64 } from '$lib/utils/hex';
+import { endorseNewSession } from './endorseSession';
+import { forgetGraineMirroredSessions } from './graineMirror';
+import { requireGraineRuntime, cacheGraineSession, isGraineReady } from './runtime';
+import { distributeGraineSeed, readDistributionEpoch, readKeyGroupRun } from './seedDistribution';
+import { sealStateRecord, type StateRecordBody } from './stateRecord';
+import {
+  endStateIntent,
+  pendingStateIntents,
+  saveStateIntent,
+  stateIntentOf,
+  type StateWriteIntent,
+} from './stateIntentJournal';
+import { stateChannelIdOf, stateScopeOf, type StateScope } from './stateScope';
+import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
+
+/** What a caller asks for: the record and its new content. Always `authored`. */
+export interface StateWriteRequest {
+  workspaceId: string;
+  scope: StateScope;
+  content: StateRecordBody['content'];
+}
+
+/** How a write ended, for the log and the tests. */
+export type StateWriteOutcome =
+  | 'confirmed'
+  | 'won-by-a-lost-response'
+  | 'writer-off'
+  | 'not-leader'
+  | 'key-group-unavailable'
+  | 'lost'
+  | 'refused'
+  | 'retry-later';
+
+/** The four things a write needs from outside; the default wiring is {@link defaultStateWriterDeps}. */
+export interface StateWriterDeps {
+  userId: string;
+  mls: IMlsService;
+  storage: IStorage;
+  deviceKey: () => string;
+  api: {
+    getStateRecords(workspaceId: string): Promise<StateRecordsAnswer>;
+    putStateRecord: typeof channelService.putStateRecord;
+    confirmStateRecord: typeof channelService.confirmStateRecord;
+  };
+  isLeader: () => boolean;
+  now: () => number;
+}
+
+/** The deps from the installed Graine runtime. @throws when no session is wired. */
+export function defaultStateWriterDeps(): StateWriterDeps {
+  const rt = requireGraineRuntime('write a sealed state record');
+  return {
+    userId: rt.userId,
+    mls: rt.mlsService,
+    storage: rt.storage,
+    deviceKey: rt.deviceKey,
+    api: channelService,
+    isLeader: () => mlsGestureHost().runsHere(),
+    now: () => Date.now(),
+  };
+}
+
+const chains = new Map<string, Promise<unknown>>();
+
+/** One chain per record: two writes of one record never interleave on this device. */
+function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const previous = chains.get(key) ?? Promise.resolve();
+  const next = previous.then(fn, fn);
+  chains.set(key, next);
+  const settle = () => {
+    if (chains.get(key) === next) chains.delete(key);
+  };
+  void next.then(settle, settle);
+  return next;
+}
+
+function recordIdentity(scope: StateScope): { kind: StateRecordKind; channelId?: string } {
+  return scope.kind === 'salon'
+    ? { kind: 'salon', channelId: scope.channelId }
+    : { kind: scope.kind };
+}
+
+function recordKey(workspaceId: string, scope: StateScope): string {
+  return `${workspaceId}|${stateChannelIdOf(scope)}`;
+}
+
+function plainRevOf(answer: StateRecordsAnswer, scope: StateScope): number {
+  if (scope.kind === 'community') return answer.plainRevs.community;
+  if (scope.kind === 'roles') return answer.plainRevs.roles;
+  return answer.plainRevs.salons[scope.channelId] ?? 0;
+}
+
+function currentRowOf(answer: StateRecordsAnswer, scope: StateScope) {
+  return answer.records.find((r) =>
+    scope.kind === 'salon'
+      ? r.kind === 'salon' && r.channelId === scope.channelId
+      : r.kind === scope.kind
+  );
+}
+
+function refusalCode(e: unknown): string | null {
+  return e instanceof ChannelApiError ? (e.code ?? null) : null;
+}
+
+/** The `currentSessionId` a 409 body names, parsed from the refusal text (never from a message). */
+function currentSessionIdOf(e: unknown): string | null {
+  if (!(e instanceof ChannelApiError)) return null;
+  try {
+    const body = JSON.parse(e.message) as { currentSessionId?: unknown };
+    return typeof body.currentSessionId === 'string' ? body.currentSessionId : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Writes one state record. Resolves with how it ended, never rejects: a gesture's plaintext write is
+ * already done and a failure here must not undo or hide it (it is logged at every branch).
+ */
+export function writeStateRecord(
+  request: StateWriteRequest,
+  deps?: StateWriterDeps
+): Promise<StateWriteOutcome> {
+  const key = recordKey(request.workspaceId, request.scope);
+  return serialize(key, async () => {
+    try {
+      return await writeOne(request, deps ?? defaultStateWriterDeps());
+    } catch (e) {
+      console.error(`[STATE] write of ${key.slice(0, 48)} failed: ${String(e)}`);
+      return 'retry-later';
+    }
+  });
+}
+
+async function writeOne(
+  request: StateWriteRequest,
+  deps: StateWriterDeps
+): Promise<StateWriteOutcome> {
+  const { workspaceId, scope, content } = request;
+  const stateChannelId = stateChannelIdOf(scope);
+  console.debug(`[STATE] write ${scope.kind} record of ${workspaceId.slice(0, 8)}`);
+  if (!deps.isLeader()) {
+    console.info('[STATE] this tab is not the leader: the state record is not written from here');
+    return 'not-leader';
+  }
+  // A live intent of this record is resumed FIRST: it may already be the very write wanted.
+  const live = stateIntentOf(deps.userId, workspaceId, stateChannelId);
+  if (live) await resumeIntent(deps, workspaceId, stateChannelId, live);
+
+  const answer = await deps.api.getStateRecords(workspaceId);
+  if (!answer.writerEnabled) {
+    console.info('[STATE] the server writer switch is off: no state record is written');
+    return 'writer-off';
+  }
+  const current = currentRowOf(answer, scope);
+  const counter =
+    Math.max(current?.counter ?? 0, notedStateCounter(deps.userId, workspaceId, stateChannelId)) +
+    1;
+  const body: StateRecordBody = {
+    content,
+    origin: 'authored',
+    basedOnPlainRev: plainRevOf(answer, scope),
+  };
+
+  const keyGroup: DistributionScope = workspaceScope(workspaceId);
+  const reading = readDistributionEpoch(deps.mls, keyGroup);
+  if ('unavailable' in reading) {
+    console.warn(
+      `[STATE] no state record written for ${workspaceId.slice(0, 8)}: key group ${reading.unavailable}`
+    );
+    return 'key-group-unavailable';
+  }
+  const run = await readKeyGroupRun(deps.mls, keyGroup);
+
+  const seed = newGraineSeed();
+  const draft: StoredGraineSession = {
+    workspaceId,
+    channelId: stateChannelId,
+    senderId: deps.userId,
+    sessionId: newGraineSessionId(),
+    seedB64: toBase64(seed),
+    // The seed's `first_index` is the counter: a hint that spots a stale record, never an access rule.
+    firstIndex: counter,
+    createdAt: deps.now(),
+    sentCount: 1,
+    distributionEpoch: reading.epoch,
+    rotationAnchor: {
+      runId: run.runId,
+      epochFingerprint: run.epochFingerprint,
+      redistributed: false,
+    },
+  };
+  const v2 = await endorseNewSession(deps.mls, draft);
+  const secret = v2.signingSecretKeyB64;
+  if (!secret) throw new Error('[STATE] a freshly endorsed session carries no signing secret');
+  const sealed = await sealStateRecord({
+    scope,
+    counter,
+    body,
+    seed,
+    sessionId: draft.sessionId,
+    minterUserId: deps.userId,
+    sessionSecret: fromBase64(secret),
+    engine: deps.mls.graineSignatureEngine(),
+  });
+
+  // PERSISTED BEFORE ANYTHING LEAVES: the session (seed and signing secret, sealed under the device
+  // key) and the intent (ciphertext and ids). A journal that cannot be written ends the write here.
+  const session: StoredGraineSession = { ...draft, v2 };
+  await deps.storage.saveGraineSession(session, deps.deviceKey(), deps.isLeader);
+  const intent: StateWriteIntent = {
+    ...recordIdentity(scope),
+    counter,
+    sessionId: draft.sessionId,
+    basedOnPlainRev: body.basedOnPlainRev,
+    originHint: 'authored',
+    nonce: sealed.nonce,
+    ciphertext: sealed.ciphertext,
+    signature: sealed.signature,
+    phase: 'sealed',
+  };
+  if (!saveStateIntent(deps.userId, workspaceId, stateChannelId, intent)) {
+    console.error('[STATE] the intent could not be journaled: nothing leaves this device');
+    await deps.storage.deleteGraineSessions([draft.sessionId]);
+    return 'retry-later';
+  }
+  return resumeIntent(deps, workspaceId, stateChannelId, intent);
+}
+
+/**
+ * Carries an intent to its end from where it stopped: `put`, distribute, confirm, finalize.
+ * Every refusal that cannot change on a retry ENDS the intent (the session is dropped); a transport
+ * failure keeps it for the next boot or write.
+ */
+async function resumeIntent(
+  deps: StateWriterDeps,
+  workspaceId: string,
+  stateChannelId: string,
+  intent: StateWriteIntent
+): Promise<StateWriteOutcome> {
+  const scope = stateScopeOf(stateChannelId);
+  console.debug(
+    `[STATE] resuming ${stateChannelId.slice(0, 20)} counter ${intent.counter} at phase ${intent.phase}`
+  );
+  if (!scope) {
+    console.error('[STATE] an intent names no state record: ended');
+    endStateIntent(deps.userId, workspaceId, stateChannelId);
+    return 'refused';
+  }
+  const record = recordIdentity(scope);
+  const end = async (outcome: StateWriteOutcome, why: string): Promise<StateWriteOutcome> => {
+    console.warn(
+      `[STATE] write ${stateChannelId.slice(0, 20)} counter ${intent.counter} ended: ${why}`
+    );
+    endStateIntent(deps.userId, workspaceId, stateChannelId);
+    await dropSession(deps, intent.sessionId);
+    return outcome;
+  };
+
+  try {
+    if (intent.phase === 'sealed') {
+      try {
+        await deps.api.putStateRecord(workspaceId, {
+          ...record,
+          counter: intent.counter,
+          sessionId: intent.sessionId,
+          basedOnPlainRev: intent.basedOnPlainRev,
+          originHint: intent.originHint,
+          nonce: intent.nonce,
+          ciphertext: intent.ciphertext,
+          signature: intent.signature,
+        });
+      } catch (e) {
+        if (refusalCode(e) === STATE_COUNTER_STALE) {
+          // Our own earlier confirm may have landed (a lost response): the row says whose it is.
+          const answer = await deps.api.getStateRecords(workspaceId);
+          if (currentRowOf(answer, scope)?.sessionId === intent.sessionId) {
+            return await finalize(
+              deps,
+              workspaceId,
+              stateChannelId,
+              intent,
+              'won-by-a-lost-response'
+            );
+          }
+          return await end('lost', 'the record moved past this counter');
+        }
+        throw e;
+      }
+      intent = { ...intent, phase: 'put' };
+      saveStateIntent(deps.userId, workspaceId, stateChannelId, intent);
+    }
+    if (intent.phase === 'put') {
+      const session = await deps.storage.getGraineSession(intent.sessionId, deps.deviceKey());
+      if (!session) return await end('lost', 'the session of the intent is gone');
+      const frame = await distributeGraineSeed(deps.mls, workspaceScope(workspaceId), session);
+      await deps.storage.saveGraineSession(
+        { ...session, distributionFrame: frame },
+        deps.deviceKey(),
+        deps.isLeader,
+        session.sentCount
+      );
+      intent = { ...intent, phase: 'distributed' };
+      saveStateIntent(deps.userId, workspaceId, stateChannelId, intent);
+    }
+    try {
+      await deps.api.confirmStateRecord(workspaceId, { ...record, sessionId: intent.sessionId });
+    } catch (e) {
+      const code = refusalCode(e);
+      if (code === STATE_NOT_PENDING) {
+        if (currentSessionIdOf(e) === intent.sessionId) {
+          return await finalize(
+            deps,
+            workspaceId,
+            stateChannelId,
+            intent,
+            'won-by-a-lost-response'
+          );
+        }
+        return await end('lost', 'another writer replaced this write');
+      }
+      if (code === STATE_PLAIN_MOVED) {
+        return await end('lost', 'the plaintext moved under the write');
+      }
+      if (
+        e instanceof ChannelApiError &&
+        e.status >= 400 &&
+        e.status < 500 &&
+        e.status !== 408 &&
+        e.status !== 429
+      ) {
+        return await end(
+          'refused',
+          `the server refused the confirm (${e.status} ${code ?? 'no code'})`
+        );
+      }
+      throw e;
+    }
+    return await finalize(deps, workspaceId, stateChannelId, intent, 'confirmed');
+  } catch (e) {
+    if (
+      e instanceof ChannelApiError &&
+      e.status >= 400 &&
+      e.status < 500 &&
+      e.status !== 408 &&
+      e.status !== 429
+    ) {
+      return end('refused', `the server refused the write (${e.status} ${e.code ?? 'no code'})`);
+    }
+    console.warn(
+      `[STATE] write ${stateChannelId.slice(0, 20)} counter ${intent.counter} kept for a retry at phase ${intent.phase}: ${String(e)}`
+    );
+    return 'retry-later';
+  }
+}
+
+async function dropSession(deps: StateWriterDeps, sessionId: string): Promise<void> {
+  try {
+    await deps.storage.deleteGraineSessions([sessionId]);
+    await forgetGraineMirroredSessions([sessionId], deps.userId);
+  } catch (e) {
+    console.warn(
+      `[STATE] the session ${sessionId.slice(0, 8)} of an ended write was not dropped: ${String(e)}`
+    );
+  }
+}
+
+/**
+ * The record is live. The signing secret is DROPPED (nothing may keep a key with no further use), the
+ * session becomes the one this device reads the record from, and the record's older state seeds go.
+ */
+async function finalize(
+  deps: StateWriterDeps,
+  workspaceId: string,
+  stateChannelId: string,
+  intent: StateWriteIntent,
+  outcome: StateWriteOutcome
+): Promise<StateWriteOutcome> {
+  const key = deps.deviceKey();
+  const session = await deps.storage.getGraineSession(intent.sessionId, key);
+  if (session?.v2?.signingSecretKeyB64) {
+    const { signingSecretKeyB64: _dropped, ...v2 } = session.v2;
+    const kept: StoredGraineSession = { ...session, v2 };
+    await deps.storage.saveGraineSession(kept, key, deps.isLeader, session.sentCount);
+    cacheGraineSession(kept);
+  } else if (!session) {
+    console.warn('[STATE] the session of a confirmed write is not in the store');
+  }
+  const replaced = noteOpenedStateSession(deps.userId, workspaceId, stateChannelId, {
+    counter: intent.counter,
+    sessionId: intent.sessionId,
+  });
+  // The record's other state seeds with firstIndex <= the counter: superseded, deleted ONLY now.
+  const others = (await deps.storage.getGraineSessions(stateChannelId, key))
+    .filter((s) => s.sessionId !== intent.sessionId && s.firstIndex <= intent.counter)
+    .map((s) => s.sessionId);
+  if (replaced && !others.includes(replaced)) others.push(replaced);
+  if (others.length > 0) {
+    await deps.storage.deleteGraineSessions(others);
+    await forgetGraineMirroredSessions(others, deps.userId);
+  }
+  endStateIntent(deps.userId, workspaceId, stateChannelId);
+  console.info(
+    `[STATE] ${stateChannelId.slice(0, 20)} counter ${intent.counter} is live (${outcome}); ${others.length} older seed(s) dropped`
+  );
+  return outcome;
+}
+
+/**
+ * Resumes every unended intent of this account: at boot, on the leader tab, after the session is
+ * wired. Never throws.
+ */
+export async function resumeStateWrites(deps?: StateWriterDeps): Promise<number> {
+  try {
+    if (!deps && !isGraineReady()) return 0;
+    const d = deps ?? defaultStateWriterDeps();
+    if (!d.isLeader()) return 0;
+    const intents = pendingStateIntents(d.userId);
+    console.debug(`[STATE] resume at boot: ${intents.length} unended write(s)`);
+    for (const { workspaceId, stateChannelId, intent } of intents) {
+      const scope = stateScopeOf(stateChannelId);
+      const key = scope ? recordKey(workspaceId, scope) : `${workspaceId}|${stateChannelId}`;
+      await serialize(key, () => resumeIntent(d, workspaceId, stateChannelId, intent));
+    }
+    return intents.length;
+  } catch (e) {
+    console.error(`[STATE] the boot resume of the state writes failed: ${String(e)}`);
+    return 0;
+  }
+}
