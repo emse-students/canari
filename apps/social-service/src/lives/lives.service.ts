@@ -114,6 +114,13 @@ export interface LiveView {
    * own screens say so. A VIEWER is never told (owner, 2026-11-20), so the viewer's read omits it.
    */
   keepsReplay?: boolean;
+  /**
+   * Whether the chat of a live is kept with its replay (`LIVE_REPLAY_CHAT_ENABLED`): told to EVERY
+   * reader of EVERY live, because the fixed line under the composer ("Vos messages peuvent être
+   * conservés avec la rediffusion", owner 2026-11-20) is drawn on every live whether or not it keeps a
+   * replay. The switch is the server's one fact; the client never probes for it.
+   */
+  replayChatKept: boolean;
 }
 
 /**
@@ -380,6 +387,8 @@ export interface LiveReplayPage {
   serverNow: Date;
   segments: LiveReplaySegment[];
   nextFrom: number | null;
+  /** The chat is kept with replays (`LIVE_REPLAY_CHAT_ENABLED`): the player asks for the kept lines only then. */
+  chatKept: boolean;
   /**
    * True when moderation hid this replay and the viewer is the broadcaster (or holds the replay for an
    * association): it opens READ-ONLY (decision 14). Absent otherwise.
@@ -1066,6 +1075,7 @@ export class LivesService implements OnModuleDestroy {
         atMs: Number(r.atMs),
       })),
       nextFrom: listed.length > LIVE_REPLAY_PAGE ? listed[LIVE_REPLAY_PAGE].index : null,
+      chatKept: isReplayChatKept(),
       ...(verdict.refusal === null && verdict.readOnly ? { hiddenReadOnly: true as const } : {}),
     };
   }
@@ -3723,6 +3733,7 @@ function toView(row: LiveRow, key: string): LiveView {
     key,
     title: row.title,
     keepsReplay: row.keepsReplay,
+    replayChatKept: isReplayChatKept(),
   };
 }
 

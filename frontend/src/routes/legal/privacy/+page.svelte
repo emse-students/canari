@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="19/12/2026"
+  updated="20/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -283,23 +283,32 @@
           donné. Les messages du chat sont chiffrés avec la même clé ; leur auteur est connu du
           serveur et son nom est affiché aux autres spectateurs. Les réactions (cœur, rire, bravo,
           feu, poussin) ne sont pas chiffrées : le serveur enregistre qui réagit et compte les
-          réactions. <strong>Rediffusion :</strong> un direct d'au moins 30 secondes devient une publication
-          de rediffusion, visible par le même public que le direct pendant la durée indiquée en section
-          6, avec le temps qu'il lui reste ; elle garde au plus les 3 dernières heures de la vidéo (les
-          mêmes segments chiffrés, avec la clé du direct et sa dernière image d'aperçu), son titre comme
-          texte, et reçoit commentaires et réactions comme une publication. Le chat et les réactions du
-          direct ne sont pas rediffusés : ils sont supprimés quand la rediffusion est publiée. Elle ne
-          peut être ni republiée ni repartagée dans un fil ; ceux qui peuvent la voir peuvent l'enregistrer
-          sur leur appareil, comme un CanaReel. Aucune notification ne l'annonce, et la regarder ne prend
-          pas de place de spectateur. Un direct coupé par la modération ou arrêté par la suppression du
-          compte n'en laisse pas, et la suppression du compte de la personne qui diffusait met fin à ses
-          rediffusions, y compris celles d'une association. Si l'Éditeur désactive les rediffusions, un
-          direct lancé ensuite n'est pas enregistré. Avant votre premier direct, et de nouveau quand elles
-          changent, vous acceptez les règles de publication : la version acceptée et sa date sont conservées.
-          Pour limiter les abus, le serveur garde aussi l'heure de chacun de vos démarrages pendant une
-          heure. Les journaux techniques notent les débuts et fins de direct, les coupures et les retraits
-          de spectateurs, avec le début de l'identifiant du compte concerné, et, comme pour toute requête,
-          le serveur web journalise l'adresse IP de chaque lecture.
+          réactions. <strong>Rediffusion :</strong> un direct d'au moins 30 secondes devient une
+          publication de rediffusion, visible par le même public que le direct pendant la durée
+          indiquée en section 6, avec le temps qu'il lui reste ; elle garde au plus les 3 dernières
+          heures de la vidéo (les mêmes segments chiffrés, avec la clé du direct et sa dernière
+          image d'aperçu), son titre comme texte, et reçoit commentaires et réactions comme une
+          publication. Les réactions du direct ne sont pas rediffusées : elles sont supprimées quand
+          la rediffusion est publiée. <strong>Chat conservé avec la rediffusion :</strong> lorsque l'app
+          l'indique sous la zone de saisie du chat (« Vos messages peuvent être conservés avec la rediffusion
+          »), vos messages encore affichés à la fin du direct sont conservés avec la rediffusion, toujours
+          chiffrés avec la clé du direct, avec leur place dans la vidéo, et supprimés avec elle (au plus
+          3 jours, jamais plus), quelle que soit la cause de la suppression. Les messages masqués, ceux
+          d'un spectateur retiré et ceux antérieurs à la première image ne sont pas conservés. Vous pouvez
+          retirer vous-même un de vos messages de la rediffusion à tout moment, et la suppression de votre
+          compte supprime vos messages. Sans cette indication, le chat n'est pas rediffusé : il est supprimé
+          quand la rediffusion est publiée. Elle ne peut être ni republiée ni repartagée dans un fil ;
+          ceux qui peuvent la voir peuvent l'enregistrer sur leur appareil, comme un CanaReel. Aucune
+          notification ne l'annonce, et la regarder ne prend pas de place de spectateur. Un direct coupé
+          par la modération ou arrêté par la suppression du compte n'en laisse pas, et la suppression
+          du compte de la personne qui diffusait met fin à ses rediffusions, y compris celles d'une association.
+          Si l'Éditeur désactive les rediffusions, un direct lancé ensuite n'est pas enregistré. Avant
+          votre premier direct, et de nouveau quand elles changent, vous acceptez les règles de publication
+          : la version acceptée et sa date sont conservées. Pour limiter les abus, le serveur garde aussi
+          l'heure de chacun de vos démarrages pendant une heure. Les journaux techniques notent les débuts
+          et fins de direct, les coupures et les retraits de spectateurs, avec le début de l'identifiant
+          du compte concerné, et, comme pour toute requête, le serveur web journalise l'adresse IP de
+          chaque lecture.
         </dd>
       </div>
       <div>
@@ -1219,18 +1228,19 @@
             <td>
               L'image d'aperçu est remplacée environ toutes les 16 secondes, et la précédente est
               conservée jusqu'au remplacement suivant : une image d'aperçu vit donc environ 32
-              secondes. Avec une rediffusion, le chat et les réactions sont supprimés quand elle est
-              publiée, peu après la fin du direct, et la vidéo et la dernière image d'aperçu sont
-              gardées avec elle (ligne précédente), tout comme la fiche du direct (titre, personne
-              qui diffuse, association, heures) et la liste des spectateurs retirés, jusqu'à la
-              suppression de la rediffusion. Un direct sans rediffusion est entièrement supprimé à
-              sa fin (par vous, après 60 secondes sans vidéo, par une coupure de la modération ou à
-              la suppression de votre compte). Après une coupure, la vidéo est supprimée aussitôt ;
-              après la suppression du compte, dans les 30 secondes ; à une autre fin, elle l'est une
-              fois que les derniers spectateurs ont fini de la recevoir, en principe dans la minute.
-              Une suppression qui échoue est reprise toutes les 30 secondes. Un segment mis en cache
-              par notre serveur web ou par l'appareil d'un spectateur : deux minutes au plus après
-              sa dernière lecture
+              secondes. Avec une rediffusion, les réactions sont supprimées quand elle est publiée,
+              peu après la fin du direct (le chat aussi, sauf s'il est conservé avec la rediffusion
+              : il est alors supprimé avec elle, section Directs), et la vidéo et la dernière image
+              d'aperçu sont gardées avec elle (ligne précédente), tout comme la fiche du direct
+              (titre, personne qui diffuse, association, heures) et la liste des spectateurs
+              retirés, jusqu'à la suppression de la rediffusion. Un direct sans rediffusion est
+              entièrement supprimé à sa fin (par vous, après 60 secondes sans vidéo, par une coupure
+              de la modération ou à la suppression de votre compte). Après une coupure, la vidéo est
+              supprimée aussitôt ; après la suppression du compte, dans les 30 secondes ; à une
+              autre fin, elle l'est une fois que les derniers spectateurs ont fini de la recevoir,
+              en principe dans la minute. Une suppression qui échoue est reprise toutes les 30
+              secondes. Un segment mis en cache par notre serveur web ou par l'appareil d'un
+              spectateur : deux minutes au plus après sa dernière lecture
             </td>
           </tr>
           <tr>

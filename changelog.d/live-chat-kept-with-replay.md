@@ -1,3 +1,3 @@
-### Added - the chat of a live can be kept with its replay (server side, switched off)
+### Added - the chat of a live is kept with its replay (switched off for now)
 
-A finished live's chat can now hang on its replay post and vanish with it, with a route to read it and one for an author to delete their own line. Nothing changes for anyone yet: the switch ships off until the player, the notice and the register are ready ([live-replays](docs/wiki/live-replays.md#the-chat-is-kept-with-the-replay-2026-12-20)).
+When the switch is on, the lines of a live's chat stay with its replay for its three days and show in sync with the video, the author can remove their own line, and the composer says so under the box. Nothing changes until the switch is flipped after its reading on dev ([live-replays](docs/wiki/live-replays.md#the-chat-is-kept-with-the-replay-2026-12-20)).

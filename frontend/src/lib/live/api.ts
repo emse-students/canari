@@ -42,6 +42,7 @@ import type {
   LiveReactionKind,
   LiveRefusalKind,
   LiveRemovedViewer,
+  LiveReplayChatPage,
   LiveReplayPage,
   LiveOwnStanding,
   LiveRulesStatus,
@@ -849,4 +850,38 @@ export class LiveSegmentUploader {
       }
     }
   }
+}
+
+/**
+ * `GET /api/lives/:id/replay/chat[?from=<seq>]` - one page of the chat kept with a replay, sealed under the
+ * live key the replay route returned. The replay's own gate: every refusal is `not-found` (the switch is off,
+ * an outsider, a block, an expired replay). `moderation` is the same moderation read as the replay's.
+ */
+export async function fetchLiveReplayChat(
+  liveId: string,
+  from?: number,
+  opts: { moderation?: boolean } = {}
+): Promise<LiveReplayChatPage> {
+  console.debug(`[LIVE_REPLAY] chat of ${liveId} from ${from ?? 0}`);
+  const query = new URLSearchParams();
+  if (from !== undefined) query.set('from', String(from));
+  if (opts.moderation) query.set('moderation', 'true');
+  const qs = query.toString();
+  return liveJson<LiveReplayChatPage>(
+    `${livePath(liveId)}/replay/chat${qs ? `?${qs}` : ''}`,
+    'Live replay chat'
+  );
+}
+
+/**
+ * `DELETE /api/lives/:id/replay/chat/:messageId` (204) - the author deletes their own line from the replay.
+ * Idempotent; the server never says whether the line existed or was theirs.
+ */
+export async function deleteLiveReplayChatLine(liveId: string, messageId: string): Promise<void> {
+  console.debug(`[LIVE_REPLAY] delete chat line ${messageId} of ${liveId}`);
+  const res = await apiFetch(
+    `${livePath(liveId)}/replay/chat/${messageId}`,
+    withClientVersion({ method: 'DELETE' })
+  );
+  if (!res.ok) throw await liveRefusal(res, 'Live replay chat delete');
 }

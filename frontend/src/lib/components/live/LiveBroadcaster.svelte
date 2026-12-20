@@ -965,6 +965,7 @@
             <LiveBroadcasterChat
               liveId={broadcast.liveId}
               keyHex={broadcast.chatKey}
+              replayChatKept={broadcast.replayChatKept}
               visible={chatOpen}
               onEnded={(verdict) => broadcast.chatHeardEnd(verdict)}
               onViewers={(count) => (viewers = count)}

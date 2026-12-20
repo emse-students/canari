@@ -291,6 +291,8 @@ export class LiveBroadcast {
    * read it, never the switch as read now: a flip during the live does not change the live.
    */
   keepsReplay = $state(false);
+  /** The chat of this live is kept with its replay (the server's `replayChatKept`): the composer says so. */
+  replayChatKept = $state(false);
   /**
    * THE SERVER'S VERDICT on the replay, from the answer to `POST /lives/:id/end` (`keepsReplay`),
    * frozen at the first answer; null until then (the screen settles behind no request) and for a
@@ -642,7 +644,10 @@ export class LiveBroadcast {
     // What the server holds (an older server ignores the field and answers none).
     this.title = live.title ?? '';
     this.keepsReplay = live.keepsReplay === true;
-    console.debug(`[LIVE-BROADCAST] ${live.id} keeps a replay: ${this.keepsReplay}`);
+    this.replayChatKept = live.replayChatKept === true;
+    console.debug(
+      `[LIVE-BROADCAST] ${live.id} keeps a replay: ${this.keepsReplay}, keeps its chat: ${this.replayChatKept}`
+    );
     this.#startedAt = this.#deps.now();
     this.#lastStoredAt = this.#startedAt;
     this.#uploader = this.#deps.createUploader(live.id, {

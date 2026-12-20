@@ -1910,6 +1910,18 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       expect(await rows(live.id)).toEqual([]);
     });
 
+    it('tells the client the switch: every reader of every live (the composer notice) and the replay page (the player asks for the lines only then)', async () => {
+      const live = await longLive();
+      await expect(lives.get(BOB, live.id)).resolves.toMatchObject({ replayChatKept: false });
+      process.env.LIVE_REPLAY_CHAT_ENABLED = 'true';
+      await expect(lives.get(BOB, live.id)).resolves.toMatchObject({ replayChatKept: true });
+      await expect(lives.get(ALICE, live.id)).resolves.toMatchObject({ replayChatKept: true });
+      const { live: ended } = await publishedWithChat();
+      await expect(lives.replay(BOB, ended.id)).resolves.toMatchObject({ chatKept: true });
+      delete process.env.LIVE_REPLAY_CHAT_ENABLED;
+      await expect(lives.replay(BOB, ended.id)).resolves.toMatchObject({ chatKept: false });
+    });
+
     it('the database refuses a half-placed line (a replay post with no place, or a place with no replay)', async () => {
       const live = await longLive();
       const id = await line(live.id, BOB, 1000);

@@ -301,7 +301,7 @@ export class LiveChatSession {
    * The player's hook (`LivePlayerChatHook.onKey`): the key its open fetched, and whether that open
    * said the chat is withheld from me - so no chat is drawn before the first poll answers.
    */
-  onKey(keyHex: string, opened: { chatWithheld?: boolean } = {}): void {
+  onKey(keyHex: string, opened: { chatWithheld?: boolean; replayChatKept?: boolean } = {}): void {
     this.setKey(keyHex);
     this.setWithheld(opened.chatWithheld === true);
   }
