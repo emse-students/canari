@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isExpectedPlayInterruption, playWhileVisible } from './playWhileVisible';
+import {
+  isExpectedPlayInterruption,
+  playWhileVisible,
+  isStandingAutoplayRefusal,
+  noteStandingAutoplayRefusal,
+  resetStandingAutoplayRefusalsForTest,
+} from './playWhileVisible';
 
 describe('isExpectedPlayInterruption', () => {
   const base = { stillVisible: true, paused: false, sourceChanged: false };
@@ -153,5 +159,21 @@ describe('a play() aborted by scrolling past', () => {
     await Promise.resolve();
     expect(warn).toHaveBeenCalledTimes(1);
     (action as { destroy?: () => void }).destroy?.();
+  });
+});
+
+describe('the engine standing autoplay refusal', () => {
+  it('is a MUTED NotAllowedError, and only that', () => {
+    expect(isStandingAutoplayRefusal('NotAllowedError', true)).toBe(true);
+    expect(isStandingAutoplayRefusal('NotAllowedError', false)).toBe(false);
+    expect(isStandingAutoplayRefusal('NotSupportedError', true)).toBe(false);
+    expect(isStandingAutoplayRefusal('AbortError', true)).toBe(false);
+  });
+
+  it('is said for the first of the session and counted for the rest', () => {
+    resetStandingAutoplayRefusalsForTest();
+    expect(noteStandingAutoplayRefusal()).toBe(true);
+    expect(noteStandingAutoplayRefusal()).toBe(false);
+    expect(noteStandingAutoplayRefusal()).toBe(false);
   });
 });

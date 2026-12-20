@@ -23,7 +23,7 @@ import {
 import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { Post } from './entities/post.entity';
 import { isUnsafeObjectKey } from '../common/object-keys';
 import { RedisService } from '../common/redis/redis.service';
@@ -1196,7 +1196,7 @@ export class PostsService {
     if (viewer.userId) {
       const stored = await formRepo.find({
         select: { id: true, associationId: true, ownerId: true },
-        where: { id: In(unreachable) },
+        where: { id: In(unreachable), deletedAt: IsNull() },
       });
       for (const form of stored) {
         const manages = await managesForm(

@@ -251,10 +251,17 @@
   beforeNavigate(({ from, to, shallow, type, cancel }) => {
     // A tab left behind by a deploy (a lazy module failed and the server serves another build) loads
     // the new build with this very navigation, once per build (`staleBuild.takeNavigationReload`).
+    // Only a link or a goto that changes the page: a hash-only link stays on this document, so it
+    // must not spend the once-per-build guard, and Back/Forward (`popstate`) is left to Kit.
     if (
       to &&
       !shallow &&
-      type !== 'leave' &&
+      (type === 'link' || type === 'goto') &&
+      !(
+        from &&
+        from.url.origin === to.url.origin &&
+        from.url.pathname + from.url.search === to.url.pathname + to.url.search
+      ) &&
       installedStaleBuildRecovery()?.takeNavigationReload()
     ) {
       cancel();

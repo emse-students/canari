@@ -6,7 +6,10 @@ import { PostsService } from './posts.service';
  */
 describe('PostsService.serveReadableForms', () => {
   const reachableIds = new Set<string>();
-  const formRows = new Map<string, { id: string; associationId: string | null; ownerId: string }>();
+  const formRows = new Map<
+    string,
+    { id: string; associationId: string | null; ownerId: string; deletedAt?: Date }
+  >();
   const mayAct = jest.fn();
 
   const formRepo = {
@@ -14,8 +17,12 @@ describe('PostsService.serveReadableForms', () => {
       if (Array.isArray(opts.where)) {
         return (opts.where as { id: string }[]).filter((w) => reachableIds.has(w.id));
       }
-      const wanted = (opts.where as { id: { _value: string[] } }).id._value;
-      return wanted.flatMap((id) => (formRows.has(id) ? [formRows.get(id)!] : []));
+      const where = opts.where as { id: { _value: string[] }; deletedAt?: unknown };
+      // `deletedAt: IsNull()` in the query means a deleted form is not returned, as in the real table.
+      return where.id._value.flatMap((id) => {
+        const row = formRows.get(id);
+        return row && !(where.deletedAt !== undefined && row.deletedAt) ? [row] : [];
+      });
     }),
   };
   const service = new PostsService(
@@ -63,6 +70,24 @@ describe('PostsService.serveReadableForms', () => {
     const admin = { forms: [{ id: 'draft' }] };
     await serve([admin], { userId: 'admin', isGlobalAdmin: true });
     expect(admin.forms).toEqual([{ id: 'draft' }]);
+  });
+
+  it('a DELETED form is absent for everyone: a manager and a platform admin lose it too', async () => {
+    formRows.set('deleted', {
+      id: 'deleted',
+      associationId: 'assoc',
+      ownerId: 'someone',
+      deletedAt: new Date(),
+    });
+    mayAct.mockResolvedValue(true);
+    const manager = { forms: [{ id: 'deleted' }], attachedFormId: 'deleted' };
+    await serve([manager], { userId: 'manager', isGlobalAdmin: false });
+    expect(manager.forms).toEqual([]);
+    expect(manager.attachedFormId).toBeNull();
+
+    const admin = { forms: [{ id: 'deleted' }] };
+    await serve([admin], { userId: 'admin', isGlobalAdmin: true });
+    expect(admin.forms).toEqual([]);
   });
 
   it('asks once per page: a form named by many posts is read once, and a page with no form reads nothing', async () => {

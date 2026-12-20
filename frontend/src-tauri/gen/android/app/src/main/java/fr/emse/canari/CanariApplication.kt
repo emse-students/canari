@@ -188,15 +188,6 @@ class CanariApplication : Application() {
         }
     }
 
-    /**
-     * Says how the PREVIOUS process of this app ended, once, in the push service's own log - the file
-     * the page takes into the in-app log - so a death `[APPLOG]` can only call "killed or crashed"
-     * names its cause (`ActivityManager.getHistoricalProcessExitReasons`, Android 11+). The line and
-     * its level are [ProcessExitLine]'s. Only the main process counts (a secondary process dying is
-     * another story), and a death is reported once: the SET of the identities (the instants) reported
-     * is durable state, compared for equality and written only after each line reached the in-app log;
-     * every record read that is not in it is reported, oldest first. Nothing on an older Android, and never fatal.
-     */
     /** Set once the page took the previous process's verdict: a reload of the page in this live process has none to take. */
     private val previousExitTaken = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -220,6 +211,15 @@ class CanariApplication : Application() {
         }
     }
 
+    /**
+     * Says how the PREVIOUS process of this app ended, once, in the push service's own log - the file
+     * the page takes into the in-app log - so a death `[APPLOG]` can only call "killed or crashed"
+     * names its cause (`ActivityManager.getHistoricalProcessExitReasons`, Android 11+). The line and
+     * its level are [ProcessExitLine]'s. Only the main process counts (a secondary process dying is
+     * another story), and a death is reported once: the SET of the identities (the instants) reported
+     * is durable state, compared for equality and written only after each line reached the in-app log;
+     * every record read that is not in it is reported, oldest first. Nothing on an older Android, and never fatal.
+     */
     internal fun reportPreviousProcessExit() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             Log.d(TAG, "reportPreviousProcessExit: before Android 11, no exit record to read")

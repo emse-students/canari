@@ -858,6 +858,16 @@ class MainActivity : TauriActivity() {
     }
 
     /**
+     * `window.canariProcessExit.take()`: the verdict on how the PREVIOUS process died, once per
+     * process (`CanariApplication.takePreviousProcessExitVerdict`), so the page's "ended while on
+     * screen" line accuses only a death in front. Empty when there is none.
+     */
+    private inner class ProcessExitBridge {
+        @JavascriptInterface
+        fun take(): String = (application as? CanariApplication)?.takePreviousProcessExitVerdict() ?: ""
+    }
+
+    /**
      * WHAT LETS THE APP'S OPENING SETTLE A HELD ENVELOPE WAKE (backlog "push payloads", WP-W4).
      *
      * A resume alone proves nothing: the app may have opened offline, or stopped at the PIN gate, and
@@ -868,16 +878,6 @@ class MainActivity : TauriActivity() {
      * [HeldFrames.sessionProven] holds (the same session, in front, the phone unlocked). Every answer
      * is logged; a false one leaves the wake held for its replay.
      */
-    /**
-     * `window.canariProcessExit.take()`: the verdict on how the PREVIOUS process died, once per
-     * process (`CanariApplication.takePreviousProcessExitVerdict`), so the page's "ended while on
-     * screen" line accuses only a death in front. Empty when there is none.
-     */
-    private inner class ProcessExitBridge {
-        @JavascriptInterface
-        fun take(): String = (application as? CanariApplication)?.takePreviousProcessExitVerdict() ?: ""
-    }
-
     private inner class WakeSessionBridge {
         /**
          * The hold sequence at the FIRST `begin()` of a session ([HeldFrameWorker.holdSeq]): only wakes

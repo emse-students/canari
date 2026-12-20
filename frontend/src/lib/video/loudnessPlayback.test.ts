@@ -502,6 +502,13 @@ describe('LoudnessAudio - the wiring', () => {
     warn.mockRestore();
   });
 
+  it('a later WebKit stream that ends DIFFERENTLY from the first is said again', () => {
+    const { audio } = setup({ webkit: true });
+    expect(audio.firstWebKitOutcome('ignores-volume')).toBe(true);
+    expect(audio.firstWebKitOutcome('ignores-volume')).toBe(false);
+    expect(audio.firstWebKitOutcome('applied')).toBe(true);
+  });
+
   it('a blob on WebKit IS routed', () => {
     const { contexts, mount } = setup({ webkit: true });
     const { video, handle } = mount(LOUD, false);

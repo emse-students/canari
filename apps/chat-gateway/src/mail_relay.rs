@@ -893,6 +893,10 @@ pub enum RelayEnd {
     TooLarge,
     /// The client's socket failed with something other than a reset.
     ClientFault,
+    /// The client leg ended with NO close frame: the path between the browser and the relay was cut
+    /// (a hop, a network change, a suspended tab), the 1006 a page then reports. Said at warn, with
+    /// its lifetime, because a correct mechanism with no report is found by hand a day late.
+    ClientVanished,
     /// The upstream's socket failed.
     UpstreamFault,
 }
@@ -933,6 +937,9 @@ async fn pipe(
     let (mut tcp_rx, mut tcp_tx) = stream.into_split();
     let mut tally = Tally::default();
     let mut buf = vec![0u8; READ_CHUNK];
+    // WHICH LEG ENDED AND HOW, said in the end line: the variant says whose side, this says what the
+    // socket reported (an io error kind, a close frame, a FIN). Never an address or a byte of content.
+    let mut cause = String::from("unset");
 
     let end = loop {
         tokio::select! {
@@ -957,16 +964,27 @@ async fn pipe(
                         break RelayEnd::Budget;
                     }
                     tally.up_records.observe(&bytes);
-                    if tcp_tx.write_all(&bytes).await.is_err() {
+                    if let Err(e) = tcp_tx.write_all(&bytes).await {
+                        cause = format!("upstream write: {:?}", e.kind());
                         break RelayEnd::UpstreamFault;
                     }
                 }
                 // Answered by the socket itself (a Ping gets its Pong).
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                 Some(Ok(Message::Text(_))) => break RelayEnd::Protocol,
-                Some(Ok(Message::Close(_))) | None => break RelayEnd::ClientClosed,
+                Some(Ok(Message::Close(_))) => {
+                    cause = "client close frame".into();
+                    break RelayEnd::ClientClosed;
+                }
+                None => {
+                    cause = "client leg ended with no close frame".into();
+                    break RelayEnd::ClientVanished;
+                }
                 Some(Err(e)) => match classify_socket_error(&e) {
-                    SocketEnd::Goodbye => break RelayEnd::ClientClosed,
+                    SocketEnd::Goodbye => {
+                        cause = "client goodbye".into();
+                        break RelayEnd::ClientClosed;
+                    }
                     SocketEnd::TooLarge => {
                         tracing::warn!(
                             "[mail-relay] {short}: client message above {MAX_CLIENT_MESSAGE_BYTES} bytes - closing {}",
@@ -976,12 +994,16 @@ async fn pipe(
                     }
                     other => {
                         tracing::debug!("[mail-relay] {short}: client socket ended {other:?}: {e}");
+                        cause = format!("client socket {other:?}");
                         break RelayEnd::ClientFault;
                     }
                 },
             },
             read = tcp_rx.read(&mut buf) => match read {
-                Ok(0) => break RelayEnd::UpstreamClosed,
+                Ok(0) => {
+                    cause = "upstream FIN".into();
+                    break RelayEnd::UpstreamClosed;
+                }
                 Ok(n) => {
                     idle.as_mut().reset(tokio::time::Instant::now() + idle_after);
                     tally.down_bytes += n as u64;
@@ -995,27 +1017,33 @@ async fn pipe(
                     }
                     tally.down_records.observe(&buf[..n]);
                     if ws_tx.send(Message::Binary(buf[..n].to_vec().into())).await.is_err() {
-                        break RelayEnd::ClientClosed;
+                        cause = "client leg: a send failed".into();
+                        break RelayEnd::ClientVanished;
                     }
                 }
                 Err(e) => {
                     tracing::debug!("[mail-relay] {short}: upstream read failed: {e}");
+                    cause = format!("upstream read: {:?}", e.kind());
                     break RelayEnd::UpstreamFault;
                 }
             },
             _ = keepalive.tick() => {
                 if ws_tx.send(Message::Ping(Vec::new().into())).await.is_err() {
-                    break RelayEnd::ClientClosed;
+                    cause = "client leg: a ping failed".into();
+                    break RelayEnd::ClientVanished;
                 }
             }
-            () = &mut idle => break RelayEnd::Idle,
+            () = &mut idle => {
+                cause = "idle deadline".into();
+                break RelayEnd::Idle;
+            }
         }
     };
 
     // The client is told WHY by a close code it classifies on (`close_code`); a client that left
     // is told nothing. The upstream's half is shut either way.
     let code = match end {
-        RelayEnd::ClientClosed | RelayEnd::ClientFault => None,
+        RelayEnd::ClientClosed | RelayEnd::ClientFault | RelayEnd::ClientVanished => None,
         RelayEnd::UpstreamClosed => Some(close_code::UPSTREAM_CLOSED),
         RelayEnd::Idle => Some(close_code::IDLE),
         RelayEnd::ByteCap => Some(close_code::BYTE_CAP),
@@ -1038,7 +1066,7 @@ async fn pipe(
     let _ = tcp_tx.shutdown().await;
 
     let line = format!(
-        "[mail-relay] {short}'s {purpose:?} ended: {end:?} after {} ms - up {} bytes ({}), down {} bytes ({}); the account's window holds {} of {} bytes per {} s",
+        "[mail-relay] {short}'s {purpose:?} ended: {end:?} ({cause}) after {} ms - up {} bytes ({}), down {} bytes ({}); the account's window holds {} of {} bytes per {} s",
         started.elapsed().as_millis(),
         tally.up_bytes,
         tally.up_records,
@@ -1057,6 +1085,7 @@ async fn pipe(
         | RelayEnd::Protocol
         | RelayEnd::TooLarge
         | RelayEnd::ClientFault
+        | RelayEnd::ClientVanished
         | RelayEnd::UpstreamFault => {
             tracing::warn!("{line}")
         }
