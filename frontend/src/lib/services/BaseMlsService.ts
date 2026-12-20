@@ -331,7 +331,7 @@ import {
   listOwedInvitations,
   OwedInvitationNotRecordedError,
   owesInvitationIn,
-  RACE_REFUSAL_REASON,
+  lostInvitationCauseOf,
   recordOwedInvitation,
   settleOwedInvitation,
   type LostInvitationCause,
@@ -8746,9 +8746,11 @@ export abstract class BaseMlsService implements IMlsService {
       await this.mergeSettled(submission);
       return 'merged';
     }
-    // CLASSIFIED BY THE GATE'S TYPED REASON: `epoch_mismatch` is the race (another commit holds the
-    // epoch). Every other refusal - a business refusal in a 200 body (`departed`,
-    // `welcome_target_not_member`, ...) or a 4xx - would meet the same answer again. Recorded BEFORE
+    // CLASSIFIED BY THE GATE'S TYPED REASON (`lostInvitationCauseOf`): `epoch_mismatch` is the race
+    // (another commit holds the epoch), and a refusal of a state that can change (a Welcome target
+    // gone, an admit already answered) is re-planned the same way. Every other refusal - a business
+    // refusal in a 200 body (`committer_not_on_roster`, ...) or a 4xx - would meet the same answer
+    // again. Recorded BEFORE
     // the clear, which erases the invitation's only other copy (`owedInvitations.ts`).
     const reason =
       answer.answer?.reason ??
@@ -8764,7 +8766,7 @@ export abstract class BaseMlsService implements IMlsService {
     const owed = this.oweLostInvitation(
       read.status === 'recorded' ? read.record : null,
       submission,
-      reason === RACE_REFUSAL_REASON ? 'race' : 'refused',
+      lostInvitationCauseOf(reason),
       reason,
       refusedPeople ?? undefined
     );
