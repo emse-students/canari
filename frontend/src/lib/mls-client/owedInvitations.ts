@@ -43,7 +43,7 @@ export type LostInvitationCause =
   | 'refused';
 
 /** The one reason a lost commit is a RACE: the gate's typed refusal, never the shape of its answer. */
-export const RACE_REFUSAL_REASON = 'epoch_mismatch';
+const RACE_REFUSAL_REASON = 'epoch_mismatch';
 
 /**
  * The gate's refusals that answer a STATE that can change later, not the commit's own bytes: a
@@ -55,7 +55,7 @@ export const RACE_REFUSAL_REASON = 'epoch_mismatch';
  * names the people to drop and is handled apart; `committer_not_on_roster`, `revoked` and
  * `unresolved_identity` are about the commit itself and stay final.
  */
-export const STATE_DEPENDENT_REFUSAL_REASONS: ReadonlySet<string> = new Set([
+const STATE_DEPENDENT_REFUSAL_REASONS: ReadonlySet<string> = new Set([
   'awaiting_admission',
   'no_key_package',
   'departed',
