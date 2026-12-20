@@ -706,9 +706,14 @@ took the group to 5, W1's return logged `refused - cleared`, healed, and W5 neve
   the per-account `localStorage` record, synchronously, under the MLS lock - keyed by group and base
   epoch, so a stage a reload brings back is refused and recorded again under the SAME key.
 - **The cause is the gate's TYPED reason, never the shape of its answer.** A business refusal
-  (`committer_not_member`, `welcome_target_not_member`, `departed`, ...) comes back in a 200 body
-  exactly as the race does, so only `epoch_mismatch` is a `race` (re-planned); every other reason, and
-  a 4xx's code, is `refused` and recorded WITH its reason (told, never re-planned).
+  comes back in a 200 body exactly as the race does, so the reason tells them apart
+  (`lostInvitationCauseOf`). `epoch_mismatch` AND the refusals of a state that can change
+  (`awaiting_admission`, `no_key_package`, `departed`, `welcome_target_not_member`,
+  `STATE_DEPENDENT_REFUSAL_REASONS`) are a `race`: re-planned, the re-plan re-reading the roster and
+  the key packages and never bringing back someone who left. Every other reason
+  (`committer_not_on_roster`, `revoked`, `unresolved_identity`, ...) and a 4xx's code is `refused`,
+  recorded WITH its reason (told, never re-planned). A 5xx, a 401, a 403 and a 429 are no refusal at
+  all on a resubmission: the outcome stays unknown and the stage is kept.
 - **It is re-planned after the lock is let go** (`replanOwedInvitations`, a single-flight drain):
   at once in session, and by a connection's settlement once EVERY kept stage is settled (a drain run
   before would re-plan an invitation whose stage that settlement is about to record again). **Never

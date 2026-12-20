@@ -331,7 +331,7 @@ import {
   listOwedInvitations,
   OwedInvitationNotRecordedError,
   owesInvitationIn,
-  RACE_REFUSAL_REASON,
+  lostInvitationCauseOf,
   recordOwedInvitation,
   settleOwedInvitation,
   type LostInvitationCause,
@@ -8764,7 +8764,7 @@ export abstract class BaseMlsService implements IMlsService {
     const owed = this.oweLostInvitation(
       read.status === 'recorded' ? read.record : null,
       submission,
-      reason === RACE_REFUSAL_REASON ? 'race' : 'refused',
+      lostInvitationCauseOf(reason),
       reason,
       refusedPeople ?? undefined
     );

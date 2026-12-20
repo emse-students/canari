@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {
   listOwedInvitations,
+  lostInvitationCauseOf,
   recordOwedInvitation,
   settleOwedInvitation,
   type OwedInvitation,
@@ -119,4 +120,18 @@ describe('owedInvitations', () => {
     expect(error).toHaveBeenCalledTimes(1);
     error.mockRestore();
   });
+});
+
+describe('lostInvitationCauseOf', () => {
+  it.each([
+    'epoch_mismatch',
+    'awaiting_admission',
+    'no_key_package',
+    'departed',
+    'welcome_target_not_member',
+  ])('%s is re-planned', (reason) => expect(lostInvitationCauseOf(reason)).toBe('race'));
+  it.each(['committer_not_on_roster', 'revoked', 'unresolved_identity', 'http_400', undefined])(
+    '%s is final',
+    (reason) => expect(lostInvitationCauseOf(reason)).toBe('refused')
+  );
 });
