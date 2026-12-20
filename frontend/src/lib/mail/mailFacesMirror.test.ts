@@ -65,13 +65,20 @@ describe('mirrorMailFaces', () => {
 
   it('an erasure lands after every write sent before it', async () => {
     const order: string[] = [];
+    // The write is held open by a gate (no clock): without the queue the erasure would overtake it.
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
     invoke.mockImplementation(async (cmd: string) => {
-      await new Promise((r) => setTimeout(r, cmd === 'mail_faces_remember' ? 5 : 0));
+      if (cmd === 'mail_faces_remember') await gate;
       order.push(cmd);
       return cmd === 'mail_faces_forget' ? true : { outcome: 'stored', held: 1 };
     });
     void mirrorMailFaces('u1', { 'a@etu.emse.fr': 'm' });
-    await forgetMailFacesMirror('u1');
+    const forgotten = forgetMailFacesMirror('u1');
+    release();
+    await forgotten;
     expect(order).toEqual(['mail_faces_remember', 'mail_faces_forget']);
   });
 });
