@@ -766,6 +766,68 @@ export async function getPost(postId: string): Promise<PostEntity> {
   return readPosts<PostEntity>(`/api/posts/${postId}${q}`);
 }
 
+/**
+ * MIRRORS `POSTS_BY_IDS_MAX` in social-service's `dto/post.dto.ts`: the most posts one
+ * `POST /api/posts/by-ids` may ask for. A request over it is refused whole.
+ */
+export const POSTS_BY_IDS_MAX = 50;
+
+/** One id's answer in a batch read: the post, or the status the single read would have refused with. */
+export type PostByIdResult = { post: PostEntity } | { status: number };
+
+/** A server older than `POST /api/posts/by-ids` answered 404 once: remembered for the session. */
+let postsByIdsRouteMissing = false;
+
+/** Forgets that the batch route was missing (tests). */
+export function resetPostsByIdsRouteMemory(): void {
+  postsByIdsRouteMissing = false;
+}
+
+/**
+ * Reads MANY posts in ONE `POST /api/posts/by-ids` (previews of shared posts and campus trends: one
+ * `GET /api/posts/:id` each is one distinct address each, which the host's crawl protection counts).
+ * Each id is answered as the single read would: `{ post }`, or `{ status }` for a post this reader
+ * may not see (a verdict, not a failure of the batch).
+ *
+ * Returns `null` when the server predates the route (404, warned once, remembered for the session):
+ * the caller reads each post on its own, as every older client always did. Any other failure
+ * (transport, 5xx) THROWS, and the caller treats it as a failed read - never one read per post into
+ * a server that is failing.
+ */
+export async function getPostsByIds(ids: string[]): Promise<Record<string, PostByIdResult> | null> {
+  if (postsByIdsRouteMissing) return null;
+  const unique = [...new Set(ids)];
+  Log.d('POSTS', `reading ${unique.length} posts in one request`);
+  const withReplays = await liveReplaysWanted();
+  const out: Record<string, PostByIdResult> = {};
+  for (let i = 0; i < unique.length; i += POSTS_BY_IDS_MAX) {
+    const chunk = unique.slice(i, i + POSTS_BY_IDS_MAX);
+    const issuedAt = nextPostSequence();
+    let page: { results?: Record<string, PostByIdResult> };
+    try {
+      page = await request<{ results?: Record<string, PostByIdResult> }>('/api/posts/by-ids', {
+        method: 'POST',
+        body: JSON.stringify(withReplays ? { ids: chunk, withReplays } : { ids: chunk }),
+      });
+    } catch (error) {
+      if (error instanceof ApiRefusalError && error.status === 404) {
+        postsByIdsRouteMissing = true;
+        console.error(
+          '[POSTS] posts by ids answered 404 - this server predates the route; each post is read on its own for this session'
+        );
+        return null;
+      }
+      throw error;
+    }
+    for (const [id, answer] of Object.entries(page.results ?? {})) {
+      if (!chunk.includes(id)) continue;
+      if ('post' in answer) stampServed(answer.post, issuedAt);
+      out[id] = answer;
+    }
+  }
+  return out;
+}
+
 export async function updatePost(postId: string, payload: UpdatePostPayload): Promise<PostEntity> {
   return request<PostEntity>(`/api/posts/${postId}`, {
     method: 'PATCH',

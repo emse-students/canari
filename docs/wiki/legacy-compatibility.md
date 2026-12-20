@@ -77,6 +77,20 @@ over 30 days (an indexed link is not retired by a floor). Until both hold, keep 
   (`bde-moderation.integration.spec.ts`, "names the actor"). Nothing at rest depends on it.
 - **Measured by.** Nothing needed; the floor is enforced by the update gate.
 
+### Request bursts, second pass: the per-role permissions route and the batch route's absence (2026-12-20)
+
+**Server shim.** `GET /api/channels/roles/:roleId/permissions` is no longer called by the app (the admin
+panel reads each role's `permissions` from the workspace read), but builds up to `1.12.0` still call it
+once per role, so the route stays. **Removal condition:** `minClientVersion` >= `1.12.1` on both estates
+(the release carrying the batch); then delete the route, `getRoleBasePermissions` and its specs. Nothing
+at rest depends on it.
+
+**Client shim.** `getPostsByIds` answers `null` after one 404 (a server older than `POST /api/posts/by-ids`),
+and `readPostCoalesced` then reads each post with `GET /api/posts/:id`. Only a dev/production version gap
+(or a rolled-back server) reaches it. **Removal condition:** both estates serve a server carrying the route
+(production at `1.12.1` or later); then drop the `null` branch, `postsByIdsRouteMissing` and its test.
+`GET /api/posts/:id` itself stays: it is the single read everything else uses.
+
 ### The revoked-leaves read by `POST` (2026-11-30)
 
 - **What.** `GET /api/mls/groups/:groupId/revoked-leaves` (`listRevokedLeaves`) answers the group's own
