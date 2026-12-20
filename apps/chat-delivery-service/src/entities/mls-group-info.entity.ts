@@ -1,5 +1,8 @@
 import { Entity, PrimaryColumn, Column, UpdateDateColumn } from 'typeorm';
 
+/** Who stored a {@link MlsGroupInfo} row: the accepted commit itself, or any refresh route. */
+export type GroupInfoWriter = 'commit' | 'refresh';
+
 /**
  * Latest MLS GroupInfo per group - the base for an external-commit self-join (Phase 4).
  *
@@ -30,6 +33,15 @@ export class MlsGroupInfo {
   /** Epoch the stored GroupInfo describes; the joiner submits its external commit against it. */
   @Column({ type: 'int' })
   baseEpoch: number;
+
+  /**
+   * WHO WROTE THIS BASE (admission fix-forward, slice 5 prerequisite A): `commit` when the commit that
+   * created `baseEpoch` stored it in its own transaction (COMM-22), `refresh` for any other writer (a
+   * holder's repair, a key group's publisher) and for every row that predates the column. The commit
+   * gate refuses on a `commit` base only; a `refresh` base reads `unread`.
+   */
+  @Column({ type: 'varchar', length: 8, default: 'refresh' })
+  writtenBy: GroupInfoWriter;
 
   @UpdateDateColumn()
   updatedAt: Date;
