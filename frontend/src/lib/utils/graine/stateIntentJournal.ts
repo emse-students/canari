@@ -20,7 +20,7 @@ import { isStateChannelId } from './stateScope';
 import type { StateRecordKind } from '$lib/services/ChannelService';
 
 /** How far a write got: `sealed` (persisted only), `put` (the row is pending), `distributed` (the seed left). */
-export type StateIntentPhase = 'sealed' | 'put' | 'distributed';
+type StateIntentPhase = 'sealed' | 'put' | 'distributed';
 
 /** What a resumed write needs, and nothing secret. */
 export interface StateWriteIntent {

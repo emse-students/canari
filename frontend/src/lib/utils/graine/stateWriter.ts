@@ -89,7 +89,7 @@ export interface StateWriterDeps {
 }
 
 /** The deps from the installed Graine runtime. @throws when no session is wired. */
-export function defaultStateWriterDeps(): StateWriterDeps {
+function defaultStateWriterDeps(): StateWriterDeps {
   const rt = requireGraineRuntime('write a sealed state record');
   return {
     userId: rt.userId,
