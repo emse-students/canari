@@ -167,6 +167,7 @@ export async function launchChrome({
   answerMs = 60_000,
   readyMs = 20_000,
   failOnPageError = false,
+  extraArgs = [],
   abortOn = new Promise(() => {}),
 }) {
   rmSync(profile, { recursive: true, force: true });
@@ -190,6 +191,8 @@ export async function launchChrome({
       // A GitHub runner's Ubuntu restricts the unprivileged user namespaces Chrome's sandbox
       // needs; the page is our own build on loopback, so the sandbox protects nothing here.
       ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
+      // A caller's own flags (the screenshot shooter pins the rasteriser with them).
+      ...extraArgs,
       'about:blank',
     ],
     { stdio: 'ignore' }

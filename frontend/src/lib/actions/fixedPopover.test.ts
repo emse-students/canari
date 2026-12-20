@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { parse } from 'svelte/compiler';
 import { relativeTo, sourceFiles } from '../../test/sourceTree';
 import { bindFixedPopover, computeFixedPopoverPosition } from './fixedPopover';
 import { initKeyboardViewport } from '$lib/stores/keyboardViewport.svelte';
@@ -465,6 +466,144 @@ describe('every panel bound to this action', () => {
         '`will-change: transform` on an ancestor silently offsets it. Add `use:portal`: ' +
         offenders.join(', ')
     ).toEqual([]);
+  });
+});
+
+/**
+ * THE SAME RULE FOR A CARD THAT DOES NOT GO THROUGH THE ACTION: any element that is `fixed` and placed
+ * with `style:left|top|right|bottom` (or an inline `style="left: ..."`) in a component that reads
+ * `getBoundingClientRect` is placed in VIEWPORT coordinates, and must carry `use:portal` itself.
+ *
+ * Measured 2026-12-19: the Calendrier's hover card was exactly that and landed far right and down of
+ * the pointer, by the offset of the section backdrop above it - `bindFixedPopover` was not involved,
+ * so the guard above never saw it. The match is on the ELEMENT's own opening tag (a `use:portal`
+ * elsewhere in the file does not excuse it), and it needs both the rectangle read and the `fixed`
+ * placement, so a `fixed` header or a rectangle read for a gesture is not an offender.
+ *
+ * It reads each file with the real Svelte parser (`svelte/compiler`, modern AST) and walks every
+ * element and component node, so there is no text matching on markup at all.
+ * WHAT IT SEES: on an element or a component tag, a `fixed` utility with any variant prefix
+ * (`sm:fixed`) in `class="..."`, `class:fixed`, or `position: fixed` in `style="..."`, placed by
+ * `style:left|top|right|bottom` or `style="left: ..."`, and `use:portal` / `use:portalWhile` on THAT node.
+ * WHAT IT CANNOT SEE: a class built in the script, `fixed` coming from a `<style>` rule or a wrapper
+ * component, a placement written by an action other than `bindFixedPopover` (covered above) and a
+ * rectangle measured in another file. Those are the cases a review reads, not this scan.
+ */
+interface MarkupNode {
+  type: string;
+  start: number;
+  end: number;
+  name?: string;
+  attributes?: MarkupNode[];
+  [key: string]: unknown;
+}
+
+/** Every element or component node of a component's markup (the script and style are not walked). */
+function markupNodes(source: string): MarkupNode[] {
+  const { fragment } = parse(source, { modern: true });
+  const found: MarkupNode[] = [];
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (!value || typeof value !== 'object') return;
+    const node = value as MarkupNode;
+    if (Array.isArray(node.attributes)) found.push(node);
+    for (const child of Object.values(node)) walk(child);
+  };
+  walk(fragment);
+  return found;
+}
+
+/** Is this node `fixed` and placed by an explicit left, top, right or bottom, with no portal on it? */
+function isUnportalledFixedCard(source: string, node: MarkupNode): boolean {
+  const attributes = node.attributes ?? [];
+  const text = (attribute: MarkupNode): string => source.slice(attribute.start, attribute.end);
+  const named = (type: string, name: string): boolean =>
+    attributes.some((a) => a.type === type && a.name === name);
+  const fixed =
+    named('ClassDirective', 'fixed') ||
+    attributes.some(
+      (a) =>
+        (a.type === 'Attribute' &&
+          a.name === 'class' &&
+          /(?<![\w-])(?:[a-z0-9-]+:)*fixed(?![\w-])/.test(text(a))) ||
+        (a.type === 'Attribute' && a.name === 'style' && /position\s*:\s*fixed/.test(text(a)))
+    );
+  const placed = attributes.some(
+    (a) =>
+      (a.type === 'StyleDirective' && /^(left|top|right|bottom)$/.test(a.name ?? '')) ||
+      (a.type === 'Attribute' &&
+        a.name === 'style' &&
+        /\b(left|top|right|bottom)\s*:/.test(text(a)))
+  );
+  const portalled = named('UseDirective', 'portal') || named('UseDirective', 'portalWhile');
+  return fixed && placed && !portalled;
+}
+
+/** The files (path, text) that place a `fixed` element from a measured rectangle without portalling it. */
+function unportalledFixedCards(files: { path: string; text: string }[]): string[] {
+  return files
+    .filter(({ text }) => text.includes('getBoundingClientRect'))
+    .filter(({ text }) => markupNodes(text).some((node) => isUnportalledFixedCard(text, node)))
+    .map(({ path }) => path);
+}
+
+describe('every fixed card placed from a measured rectangle', () => {
+  it('is portalled out of the tree, whether or not it uses bindFixedPopover', () => {
+    const offenders = unportalledFixedCards(
+      sourceFiles({ under: 'src/lib', extensions: ['svelte'], tests: 'include' })
+    ).map((path) => relativeTo(path, 'src/lib'));
+
+    expect(
+      offenders,
+      'These place a `fixed` element in viewport coordinates from getBoundingClientRect but leave it ' +
+        'in the tree, where a `backdrop-filter` or `will-change: transform` ancestor offsets it. ' +
+        'Add `use:portal` on that element: ' +
+        offenders.join(', ')
+    ).toEqual([]);
+  });
+
+  it('catches every spelling of the hover card, and lets a portalled or unmeasured one pass', () => {
+    const rect = '<script>const r = a.getBoundingClientRect();</script>\n';
+    const cases: Record<string, boolean> = {
+      // The hover card as it was.
+      [`<div class="fixed z-50 w-72" style:left="{x}px" style:top="{y}px"></div>`]: true,
+      // A responsive or state variant of the utility.
+      [`<div class="sm:fixed md:z-50" style:top="{y}px"></div>`]: true,
+      [`<div class="hover:md:fixed" style:left="{x}px"></div>`]: true,
+      // The conditional class directive.
+      [`<div class:fixed={open} style:left="{x}px"></div>`]: true,
+      // Inline styles only: `position: fixed` and a left written in the same attribute.
+      [`<div style="position: fixed; left: {x}px"></div>`]: true,
+      [`<div class="fixed" style="top:{y}px; z-index: 5"></div>`]: true,
+      // `=>`, `>` and `<` inside attribute expressions do not end the tag before `style:`.
+      [`<Card onclick={() => go(a < b)} class="fixed {a > b ? 'x' : 'y'}" style:left="{x}px" />`]: true,
+      // Portalled on the element itself, or with the helper that returns it.
+      [`<div use:portal class="fixed" style:left="{x}px"></div>`]: false,
+      [`<div use:portalWhile={open} class="fixed" style:left="{x}px"></div>`]: false,
+      // A portal on ANOTHER element does not excuse this one.
+      [`<div use:portal></div>\n<div class="fixed" style:top="{y}px"></div>`]: true,
+      // Fixed without a placement from a rectangle, placement without fixed, a word that merely contains it.
+      [`<header class="fixed inset-x-0 top-0"></header>`]: false,
+      [`<div class="absolute" style:left="{x}px"></div>`]: false,
+      [`<div class="unfixed refixed" style:left="{x}px"></div>`]: false,
+      // Code in a script block is not markup.
+      [`<script>for (let i=0;i<n;i++) {}</script><div class="fixed"></div>`]: false,
+    };
+    // A component has ONE script: a fixture with its own gets the rectangle read inside it.
+    const withRect = (markup: string): string =>
+      markup.includes('<script>')
+        ? markup.replace('<script>', '<script>a.getBoundingClientRect();')
+        : rect + markup;
+    const files = Object.keys(cases).map((markup, i) => ({
+      path: `f${i}`,
+      text: withRect(markup),
+    }));
+    const caught = unportalledFixedCards(files);
+    expect(files.map(({ path }) => [path, caught.includes(path)])).toEqual(
+      Object.values(cases).map((expected, i) => [`f${i}`, expected])
+    );
+    // Not measured in this file: not an offender whatever it looks like.
+    expect(unportalledFixedCards([{ path: 'x', text: Object.keys(cases)[0] }])).toEqual([]);
   });
 });
 

@@ -5,6 +5,7 @@
    */
   import { m } from '$lib/paraglide/messages';
   import Button from '$lib/components/ui/Button.svelte';
+  import { subjectColor } from '$lib/timetable/subjectColor';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import {
     addDays,
@@ -57,7 +58,8 @@
               <Button
                 variant="bare"
                 class="tt-block flex w-full items-start gap-3 px-3 py-2.5 text-left"
-                style="--ev:{e.color}"
+                style="--ev:{e.color};--subject:{subjectColor(e.title)}"
+                data-timetable-lesson
                 onclick={(ev: MouseEvent) => onOpen(e, ev.currentTarget as HTMLElement)}
               >
                 <span class="text-text-muted w-24 shrink-0 text-xs font-medium">
