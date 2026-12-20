@@ -53,43 +53,56 @@ async function json<T>(path: string, init?: ApiFetchOptions): Promise<T> {
 const post = (body: unknown): ApiFetchOptions => ({ method: 'POST', body: JSON.stringify(body) });
 
 /**
- * Whether the signed-in account holds a referent seat, as the Menu last learned it, for the app session.
- * Keyed by account, so a sign-out and a different account never read the other's answer. The server
- * replays every chain to answer `dispositifs`, so the Menu must not ask on every open.
+ * The account the Menu last learned HOLDS a referent seat, for the app session. Only a TRUE is kept: a
+ * stale true is harmless (the space itself refuses a removed referent), while a remembered false would
+ * hide the entry for days if the root appoints this account from another phone, and the entry is the
+ * only way to a fresh list. So a non-referent asks the server on each Menu open. Keyed by account, so a
+ * sign-out and a different account never read the other's answer.
  */
-let seatMemo: { account: string | null; seat: boolean } | null = null;
+let seatAccount: string | null = null;
 
-function rememberSeat(seat: boolean): void {
-  seatMemo = { account: currentUserId(), seat };
+/** Bumped wherever a seat can change: an answer that was asked before it is stale and is dropped. */
+let seatGeneration = 0;
+
+/** Stores an answer asked under `generation` for `account`, unless a seat changed since it was asked. */
+function rememberSeat(account: string | null, generation: number, seat: boolean): void {
+  if (generation !== seatGeneration) {
+    Log.d('VSS', 'seat check: a seat changed while asking, the answer is not kept');
+    return;
+  }
+  seatAccount = seat ? account : null;
 }
 
-/** Forgets the memo: called wherever a seat can change. */
+/** Forgets the memo and drops the answers in flight: called wherever a seat can change. */
 function forgetSeat(): void {
-  seatMemo = null;
+  seatGeneration += 1;
+  seatAccount = null;
 }
 
 /** The schemes this account serves, asked FRESH (the referents' pages); the seat memo is refreshed from it. */
 export async function listMySchemes(): Promise<MyScheme[]> {
   Log.d('VSS', 'listing the schemes this account serves');
+  const account = currentUserId();
+  const generation = seatGeneration;
   const list = await json<MyScheme[]>('dispositifs');
-  rememberSeat(list.length > 0);
+  rememberSeat(account, generation, list.length > 0);
   return list;
 }
 
 /**
- * Whether this account serves at least one scheme, for the Menu: asked of the server once per account
- * and session, then remembered until a call that changes a seat ({@link forgetSeat}) or a fresh list of the
- * referents' pages updates it.
+ * Whether this account serves at least one scheme, for the Menu. A TRUE is remembered for the session
+ * (until a call that changes a seat, {@link forgetSeat}); a false is never served from memory.
  */
 export async function hasReferentSeat(): Promise<boolean> {
   const account = currentUserId();
-  if (seatMemo && seatMemo.account === account) {
+  if (seatAccount !== null && seatAccount === account) {
     Log.d('VSS', 'seat check: answered from the session memo');
-    return seatMemo.seat;
+    return true;
   }
   Log.d('VSS', 'seat check: asking the server');
+  const generation = seatGeneration;
   const list = await json<MyScheme[]>('dispositifs');
-  rememberSeat(list.length > 0);
+  rememberSeat(account, generation, list.length > 0);
   return list.length > 0;
 }
 
