@@ -1,6 +1,6 @@
 ## Mail client: lots, eligibility readings, reactions, design benchmark and notification face
 
-target: 1.12.1
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -18,9 +18,6 @@ the only copy.
 **The four lots are built and shipped** (transport, the Zimbra client, the screens, Android notifications;
 [mail-client](../mail-client.md#the-lots)). What no phone or production reading has closed yet is the three
 sections below and the eligibility readings.
-
-**How it was run** (owner, 2026-11-27): a dedicated session led it in full autonomy, one draft PR per lot.
-The whole is built behind a server switch ([entry](a-desktop-app-for-windows-macos-and-linux.md) for the desktop).
 
 **Lot 0 (the design) ships inside lot 1's pull request** (#4198, lead, 2026-11-28: no standalone docs
 pull request). The production relay is on from this change (`compute_mail_relay_enabled` unconditional, 2026-12-08). The lead then switches `mail_mode` on for everyone by itself once the stable carries it, watches Partage refusals for 48 h and switches off if needed (owner, 2026-12-05).

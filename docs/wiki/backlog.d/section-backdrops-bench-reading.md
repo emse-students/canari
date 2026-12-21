@@ -1,6 +1,6 @@
 ## P3 - section backdrops: scroll cost on the bench phone, and iOS Reduce Transparency
 
-target: 1.12.1
+target: 1.12.2
 
 The backdrops are built ([section-backdrops](../frontend/section-backdrops.md)); what is left:
 

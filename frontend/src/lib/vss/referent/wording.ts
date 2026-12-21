@@ -29,6 +29,14 @@ export function spaceFailure(e: unknown): string {
     if (e.code === 'rekey-first') return m.vss_ref_rekey_first();
     if (e.code === 'key-absent' || e.code === 'device-mismatch') return m.vss_ref_key_lost();
     if (e.code === 'locked') return m.vss_ref_locked();
+    // A referent's own act, voided by the rule the core named. The depositor's pages share
+    // `failureMessage`, which keeps one message for every rule: a depositor is never "a referent".
+    if (e.code === 'would-be-void') {
+      Log.d('VSS', `a referent act would be void: ${e.reason ?? 'no rule named'}`);
+      if (e.reason === 'author') return m.vss_error_void_author();
+      if (e.reason === 'authority') return m.vss_error_void_authority();
+      if (e.reason === 'proposal') return m.vss_error_void_proposal();
+    }
   }
   return failureMessage(e);
 }

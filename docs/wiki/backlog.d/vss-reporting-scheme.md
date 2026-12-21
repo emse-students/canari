@@ -3,7 +3,7 @@
 target: 1.12.2
 
 _2026-12-17: retargeted from `1.11.0` (shipped 2026-12-16); the sealing redesigned, [vss-dossiers](../protocols/vss-dossiers.md).
-2026-12-19: retargeted from `1.12.1`, which carries the production switch-on; slice 4 is built (draft pull request, deep review owed), what is left is what the first real scheme owes._
+2026-12-19: retargeted from `1.12.1`, which carries the production switch-on; slices 1 to 4 are merged, what is left is what the first real scheme owes._
 
 Designed with the owner on 2026-12-15 ([design](../vss-reporting.md),
 [decisions](../decisions/2026-12-15/the-vss-reporting-scheme-framing.md)). It replaces
@@ -11,14 +11,7 @@ a hosted web form with dossiers only the named referents can read: one key per d
 anonymous or identified deposit, a chat with the referents, a referent chain signed from the
 salaried referent and verified by the app, handover by cooptation, multi-campus dispositifs.
 
-Four slices, each a DRAFT pull request, the crypto ones deep-reviewed: (1, BUILT) the Rust core and the
-server - dispositifs, the chain, the unauthenticated channel, proof-of-work; (2, BUILT) the bindings,
-the depositor's form, deposit and chat; (3a, BUILT) the referents' space, the team, cooptation face to
-face, the handover walk, the signed document; (3b, BUILT) files in a report, the identity checked, the
-referents' notes, the neutral push, the referent key's own keystore path
-([its reading](../vss-referents-space.md#bench-reading-2026-12-19)); (4, BUILT, 2026-12-19) the states and their
-reminder, retention (5 years after closure), deferred erase (14 days), consented export, each number
-changeable per scheme ([decision](../decisions/2026-12-19/vss-the-life-cycle-of-a-dossier.md)).
+Slices 1 to 4 are built and merged (core and server, bindings and deposit, the referents' space #5033, files and notes #5043, the referent key #5048, the life cycle #5063; [referents' space reading](../vss-referents-space.md#bench-reading-2026-12-19), [slice 4 reading](../protocols/vss-life-cycle.md#read-on-dev-2026-12-20-1121-alpha2-pass), [decision](../decisions/2026-12-19/vss-the-life-cycle-of-a-dossier.md)).
 
 **Switched on in production with `1.12.1`, with no scheme** (owner, 2026-12-19,
 [decision](../decisions/2026-12-19/vss-switched-on-in-production-without-a-scheme.md)): nothing shows
@@ -56,7 +49,34 @@ deposit before a scheme exists):
 - **The host's reverse proxy writes no line for `/api/public/vss/` and `/vss`**: an exemption in the
   host's virtual hosts, asked of the school's IT department in writing BEFORE (the host is theirs,
   [durable-rules](../durable-rules.md)). The owner sends the request.
-- **Slice 4 is done**: merged (#5063) and read on dev on 2026-12-20, PASS ([the reading](../protocols/vss-life-cycle.md#read-on-dev-2026-12-20-1121-alpha2-pass)).
 - **The numbers the referents still owe**: the answer delay in the acknowledgement, the form's
   questions, the emergency resources. (Retention 5 years and erase delay 14 days are decided and
   changeable per scheme; the privacy policy states them.)
+
+### What still blocks the switch-on, read 2026-12-21 (`1.12.2` is the stable that ships it)
+
+The switch is already MERGED: `VSS_ENABLED` is `literal:true` on both estates in
+`infrastructure/deploy/env-manifest.tsv` (#5060), so the next stable that production deploys opens the
+routes, with no scheme. Nothing below blocks the DEPLOY by a gate; each line is a condition to meet before
+the owner's go, or a reason to set that row back to `false` for the cut.
+
+**Code (this pull request removes the first line; the rest is not blocking):**
+
+1. ~~The void reason crossed the boundary as the bare `would-be-void`~~ - carried as `would-be-void:<rule>`
+   since this pull request (core, wasm, Tauri, the three worded rules). A referent hitting a void entry was
+   told a specific message that was wrong for author, authority and proposal; with no scheme this cannot
+   reach a user, but with a real scheme it would.
+2. Nothing else in the code is open for the switch-on with no scheme: slices 1 to 4 are merged, read on dev
+   (slice 4 PASS 2026-12-20, the menu entry PASS 2026-12-21).
+
+**Readings:** none owed against the version in the plan (gate 9 would refuse the stable). The one
+production check cannot be a `Reading owed` entry (see above): after `1.12.2` deploys,
+`GET https://canari.emse.fr/api/public/vss/dispositifs` must answer `200` with an empty list.
+
+**Owner-only steps, none blocking the switch-on with no scheme, all blocking the FIRST REAL scheme:**
+
+- The written request to the school's IT department to exempt `/api/public/vss/` and `/vss` from the host
+  proxy's access log (the host is theirs).
+- Creating the school's scheme with the real salaried referent as root, and shipping its root fingerprint
+  in an app release ([why](../protocols/vss-dossiers.md#the-referent-chain)).
+- The numbers the referents owe: the answer delay, the form's questions, the emergency resources.

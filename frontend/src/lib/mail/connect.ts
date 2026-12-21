@@ -1,7 +1,7 @@
 import { getToken } from '$lib/stores/auth';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { Log } from '$lib/utils/Log';
-import { mailRelayUrl, relayTransport, type RelayPurpose } from './relayTransport';
+import { mailRelayUrl, newSocketTag, relayTransport, type RelayPurpose } from './relayTransport';
 import { tauriSocketTransport } from './tauriSocketTransport';
 import { connectTls, loadMailTlsEngine } from './tlsConnection';
 import type { StreamOpener } from './soapClient';
@@ -40,9 +40,10 @@ export function platformTransport(
       Log.w('MAIL-RELAY', `no access token for the relay (${(err as Error)?.name ?? typeof err})`);
       throw new MailTransportError('unreachable', 'no access token for the relay');
     }
-    const { url, redacted } = mailRelayUrl(apiBase, token, purpose);
+    const cid = newSocketTag();
+    const { url, redacted } = mailRelayUrl(apiBase, token, purpose, cid);
     Log.d('MAIL', `transport: the relay at ${redacted} (${purpose})`);
-    return relayTransport(url, redacted)(handlers);
+    return relayTransport(url, redacted, undefined, cid)(handlers);
   };
 }
 

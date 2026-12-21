@@ -44,16 +44,18 @@ export type RelayPurpose = 'screen' | 'watch';
 /**
  * The relay's URL for an API base (`https://host` -> `wss://host/api/mail/relay`). `token` rides in
  * the query for a client whose socket cannot carry the `canari_ws_token` cookie, as on `/api/ws`;
- * `purpose` adds `use=watch` for the new-mail watcher; `redacted` is the only form a log line may
- * hold.
+ * `purpose` adds `use=watch` for the new-mail watcher; `cid` is this socket's tag (see
+ * {@link newSocketTag}), echoed by the relay in its own lines so the two logs join on it;
+ * `redacted` is the only form a log line may hold.
  */
 export function mailRelayUrl(
   apiBase: string,
   token?: string,
-  purpose: RelayPurpose = 'screen'
+  purpose: RelayPurpose = 'screen',
+  cid?: string
 ): { url: string; redacted: string } {
   const base = `${apiBase.replace(/\/+$/, '').replace(/^http/, 'ws')}/api/mail/relay`;
-  const use = purpose === 'watch' ? ['use=watch'] : [];
+  const use = [...(purpose === 'watch' ? ['use=watch'] : []), ...(cid ? [`cid=${cid}`] : [])];
   const query = (tokenPart: string[]) => {
     const parts = [...tokenPart, ...use];
     return parts.length > 0 ? `${base}?${parts.join('&')}` : base;
@@ -62,6 +64,18 @@ export function mailRelayUrl(
     url: query(token ? [`token=${encodeURIComponent(token)}`] : []),
     redacted: query(token ? ['token=***'] : []),
   };
+}
+
+/**
+ * A short random tag for one relay socket (6 hex characters, the relay accepts 1 to 12 letters or
+ * digits): carried on the upgrade and in every `[MAIL-RELAY]` line of the socket, so a failed
+ * `ended` line is matched to the relay's own end line of the SAME socket. For the logs only: never
+ * an identity, never read for a decision.
+ */
+export function newSocketTag(): string {
+  const bytes = new Uint8Array(3);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** The last thing the page itself noticed about its own state, see {@link relayEndContext}. */
@@ -141,7 +155,8 @@ export function relayEnd(code: number, ours: boolean): TransportEnd {
 export function relayTransport(
   url: string,
   redacted: string,
-  socketFactory: (url: string) => WebSocket = (u) => new WebSocket(u)
+  socketFactory: (url: string) => WebSocket = (u) => new WebSocket(u),
+  tag?: string
 ): TransportOpener {
   return (handlers: ByteTransportHandlers) =>
     new Promise<ByteTransport>((resolve, reject) => {
@@ -232,6 +247,7 @@ export function relayTransport(
         if (end.kind === 'failed' || end.kind === 'refused')
           Log.w('MAIL-RELAY', 'ended', {
             ...end,
+            cid: tag ?? null,
             aliveMs,
             ...relayEndContext(now, lastFrameAt, lastEdge, isVisible()),
           });
