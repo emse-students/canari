@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { captureScreenshot, emulateFocusedWindow } from './session.mjs';
+import { VIEWPORTS, captureScreenshot, configurePage, emulateFocusedWindow, unlockIfGated } from './session.mjs';
 
 test('the shooter forces the page to answer as a focused window', async () => {
   const sent = [];
@@ -46,7 +46,46 @@ test('a screenshot that never answers fails carrying the page vitals', async () 
 test('a page that draws no frame is named as that, not as a screenshot stall', async () => {
   const cdp = fakeCdp({ frames: false });
   const err = await captureScreenshot(cdp, () => {}, FAST).catch((e) => e);
-  expect(err.message).toContain('Runtime.evaluate did not answer in 0.05 s');
+  expect(err.message).toContain('page drew no frame within 0.05 s');
   expect(cdp.sent).not.toContain('Page.captureScreenshot');
   expect(err.message).toContain('"frames":"no answer');
 });
+
+test('the launched page is brought to the front', async () => {
+  const cdp = fakeCdp();
+  cdp.on = () => {};
+  await configurePage({ cdp }, { theme: 'dark', vp: VIEWPORTS.phone });
+  expect(cdp.sent).toContain('Page.bringToFront');
+});
+
+/** A fake gated page: the PIN field exists until the form is submitted; the frames wait can be made to hang. */
+function gatedSide({ frames = true } = {}) {
+  let gated = true;
+  const cdp = fakeCdp({ frames });
+  const send = cdp.send;
+  cdp.send = (method, params = {}) => {
+    const expr = params.expression ?? '';
+    if (method === 'Runtime.evaluate' && expr.includes('requestSubmit')) gated = false;
+    return send(method, params);
+  };
+  cdp.eval = async (expr) => {
+    if (expr.includes('requestSubmit')) gated = false;
+    if (expr === '!!document.querySelector("#encryption-pin")') return gated;
+    if (expr.includes('data-hub-row')) return !gated;
+    if (expr.includes('requestAnimationFrame')) await cdp.send('Runtime.evaluate', { expression: expr });
+    return undefined;
+  };
+  return { cdp };
+}
+
+test('an unlock is finished by two drawn frames before the caller reloads', async () => {
+  const side = gatedSide();
+  expect(await unlockIfGated(side, () => {}, 1000)).toBe(true);
+  expect(side.cdp.sent.filter((m) => m === 'Runtime.evaluate').length).toBeGreaterThan(0);
+});
+
+test('an unlock over a page that draws no frame fails as that, with vitals', async () => {
+  const side = gatedSide({ frames: false });
+  const err = await unlockIfGated(side, () => {}, 1000).catch((e) => e);
+  expect(err.message).toContain('page drew no frame within 10 s');
+}, 20_000);

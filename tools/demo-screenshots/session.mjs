@@ -57,23 +57,11 @@ export async function emulateFocusedWindow(cdp) {
 }
 
 /**
- * Opens a Chrome on `url` as a fresh profile, frozen as described above.
- * @param {{ url: string, profileDir: string, theme: 'light'|'dark', viewport: keyof typeof VIEWPORTS,
- *   live: Set<unknown>, log?: (s: string) => void }} opts
- * @returns the launched side; `side.cdp` is the page session.
+ * Pins everything that would make two runs differ on the launched page: zone, locale, focus, viewport,
+ * media, the demo's console gaps, the front tab and the stylesheet that stills motion. Split from
+ * {@link openDemo} so a test can drive it with a fake session.
  */
-export async function openDemo({ url, profileDir, theme, viewport, live, log = console.log }) {
-  const vp = VIEWPORTS[viewport];
-  log(`demo-shots: opening ${url} theme=${theme} viewport=${viewport}`);
-  const side = await launchChrome({
-    name: `demo-${theme}-${viewport}`,
-    profile: join(profileDir, `${theme}-${viewport}`),
-    url: 'about:blank',
-    readyTitle: '',
-    live,
-    log,
-    extraArgs: RASTER_FLAGS,
-  });
+export async function configurePage(side, { theme, vp }) {
   const { cdp } = side;
   await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Paris' });
   await cdp.send('Emulation.setLocaleOverride', { locale: 'fr-FR' });
@@ -103,12 +91,33 @@ export async function openDemo({ url, profileDir, theme, viewport, live, log = c
   });
   await cdp.send('Runtime.enable');
   await cdp.send('Page.enable');
-  // The tab is the front one: a headless target that is not never has to be assumed visible (the
-  // stall evidence reports `visibilityState` if it ever is not).
+  // Brings the tab to the front, so a headless target is never left to be assumed visible (the stall
+  // evidence reports `visibilityState` if it ever is not).
   await cdp.send('Page.bringToFront');
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
     source: `try{localStorage.setItem('canari-theme',${JSON.stringify(theme)});localStorage.setItem('PARAGLIDE_LOCALE','fr')}catch(e){};document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent=${JSON.stringify(STILL_CSS)};document.head.appendChild(s)})`,
   });
+}
+
+/**
+ * Opens a Chrome on `url` as a fresh profile, frozen as described above.
+ * @param {{ url: string, profileDir: string, theme: 'light'|'dark', viewport: keyof typeof VIEWPORTS,
+ *   live: Set<unknown>, log?: (s: string) => void }} opts
+ * @returns the launched side; `side.cdp` is the page session.
+ */
+export async function openDemo({ url, profileDir, theme, viewport, live, log = console.log }) {
+  const vp = VIEWPORTS[viewport];
+  log(`demo-shots: opening ${url} theme=${theme} viewport=${viewport}`);
+  const side = await launchChrome({
+    name: `demo-${theme}-${viewport}`,
+    profile: join(profileDir, `${theme}-${viewport}`),
+    url: 'about:blank',
+    readyTitle: '',
+    live,
+    log,
+    extraArgs: RASTER_FLAGS,
+  });
+  await configurePage(side, { theme, vp });
   return side;
 }
 
@@ -148,7 +157,7 @@ export async function unlockIfGated(side, log = console.log, waitMs = 20_000) {
   // EVERY STALL OF THE SHOOTER (30 of 30 in the CI logs of 2026-12-20) WAS THE FIRST PICTURE AFTER A PIN
   // TYPED: the caller reloads the page right after this returns, over an unlock whose last frames the page
   // had not drawn. The unlock is finished by PROOF (two frames drawn), not left half-done behind the reload.
-  await side.cdp.eval('new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+  await pageDrawsFrames(side.cdp, log);
   log('demo-shots: unlock settled (two frames drawn)');
   return true;
 }
@@ -187,7 +196,7 @@ export async function pageVitals(cdp, ms = 5_000) {
     readyState: await read('document.readyState'),
     sinceNavigationMs: await read('Math.round(performance.now())'),
     // Two animation frames: the page's own proof that the compositor still asks it for pictures.
-    frames: await read('new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r("two frames drawn"))))'),
+    frames: await read(TWO_FRAMES),
   };
   try {
     const { targetInfos } = await sendWithin(cdp, 'Target.getTargets', {}, ms);
@@ -198,6 +207,23 @@ export async function pageVitals(cdp, ms = 5_000) {
   return vitals;
 }
 
+/** Page side: resolves once the page has drawn two animation frames, the proof the compositor still asks it for pictures. */
+const TWO_FRAMES = 'new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r("two frames drawn"))))';
+
+/**
+ * Waits, bounded, for the page to draw two frames. A page that does not fails as THAT ("drew no frame")
+ * with {@link pageVitals}, never as a screenshot or an eval that merely "did not answer".
+ */
+export async function pageDrawsFrames(cdp, log = console.log, { frameMs = 10_000, vitalsMs = 5_000 } = {}) {
+  try {
+    await sendWithin(cdp, 'Runtime.evaluate', { expression: TWO_FRAMES, awaitPromise: true, returnByValue: true }, frameMs);
+  } catch (e) {
+    const vitals = await pageVitals(cdp, vitalsMs);
+    log(`demo-shots: no frame drawn (${e.message}); page vitals ${JSON.stringify(vitals)}`);
+    throw new Error(`page drew no frame within ${frameMs / 1000} s; page vitals ${JSON.stringify(vitals)}`, { cause: e });
+  }
+}
+
 /**
  * The shooter's one screenshot: a PNG as base64, or an error that carries {@link pageVitals}. Before
  * asking for the picture the page must prove it still draws frames (two animation frames, a bounded
@@ -205,14 +231,8 @@ export async function pageVitals(cdp, ms = 5_000) {
  * first stall of a run says WHICH layer died instead of only that one did.
  */
 export async function captureScreenshot(cdp, log = console.log, { frameMs = 10_000, shotMs = 30_000, vitalsMs = 5_000 } = {}) {
-  log('demo-shots: capture requested');
+  await pageDrawsFrames(cdp, log, { frameMs, vitalsMs });
   try {
-    await sendWithin(
-      cdp,
-      'Runtime.evaluate',
-      { expression: 'new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))', awaitPromise: true, returnByValue: true },
-      frameMs
-    );
     const { data } = await sendWithin(cdp, 'Page.captureScreenshot', { format: 'png' }, shotMs);
     return data;
   } catch (e) {
