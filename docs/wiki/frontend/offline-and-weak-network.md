@@ -478,9 +478,12 @@ the socket and the replay have all finished) and it should be its own package wi
   the source: `read` 20 s (a GET is ~16 ms good, ~960 ms on the 2G-like profile; 20 s is twenty times
   that), `write` 30 s plus the time the body needs to leave at an assumed 4 kB/s uplink (below the
   2G-like 6.25 kB/s, so an upload is never cut for being big), `probe` 6 s. It bounds the wait for the
-  HEAD only: after the head the server has answered and the rest is transfer, honest at any speed (the
-  same reasoning as `progressDeadline.ts`, which cannot be used here because `apiFetch` returns a live
-  `Response`). `deadlineMs` overrides per call (`0` disables).
+  HEAD, and for a READ the SILENCE of its body afterwards (`guardBodySilence`, `BODY_STALL_MS` = 30 s,
+  2026-12-21): a transfer is honest at any speed, so every chunk buys a new window and the timer runs
+  only while the consumer waits for a chunk; a body silent for the whole window errors with
+  `BodyStalledError`, a `RequestDeadlineError` subtype (a transport failure, never an answer). Writes
+  are not guarded. The wrapper is a constructed `Response` carrying the original `url`, `redirected`
+  and `type`. `deadlineMs` overrides per call (`0` disables, body guard included).
 - **Expiry is a TYPED transport failure**, `RequestDeadlineError`, raised where the timer is armed
   (a caller's own abort is not one). `isTransportFailure` recognises it by type. It is never a status,
   so it can never reach a 401/403 branch and **never logs anyone out**. Two expiries in a row with

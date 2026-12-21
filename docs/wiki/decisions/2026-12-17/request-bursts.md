@@ -50,5 +50,6 @@ in how Canari asks, never by delaying or varying requests.
 
 ## Left (see the backlog entry `request-bursts-what-is-left`)
 
-Reads with no body deadline, server-emitted bare cover images, and the per-opening budget tests of the
-feed, community open and settings.
+Push images and other server-built bare cover addresses, and the per-opening budget tests of the
+feed, community open and settings. Built 2026-12-21: a READ body silent for 30 s is abandoned (typed
+`BodyStalledError`), and the SEO head names a cover image by its true name.

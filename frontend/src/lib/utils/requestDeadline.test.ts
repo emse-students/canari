@@ -8,6 +8,8 @@ import {
   DEADLINE_MS,
   MIN_UPLINK_BYTES_PER_S,
   RequestDeadlineError,
+  BODY_STALL_MS,
+  BodyStalledError,
   bodyByteLength,
   classOfMethod,
   deadlineFor,
@@ -185,5 +187,96 @@ describe('the MLS send POST', () => {
     const e = await p;
     expect(e).toBeInstanceOf(DeliveryUnreachableError);
     expect((e as DeliveryUnreachableError).cause).toBeInstanceOf(RequestDeadlineError);
+  });
+});
+
+describe('a read body that goes silent after its head is abandoned, typed', () => {
+  afterEach(() => vi.useRealTimers());
+
+  /** A response whose body yields `first` then never another chunk. */
+  function stallingBody(first: string): Response {
+    const enc = new TextEncoder();
+    let sent = false;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent) return new Promise<void>(() => {});
+          sent = true;
+          controller.enqueue(enc.encode(first));
+        },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  }
+
+  it('errors the body with BodyStalledError, a transport failure, after BODY_STALL_MS of silence', async () => {
+    vi.useFakeTimers();
+    const fetchImpl = (async () => stallingBody('{"a"')) as unknown as typeof fetch;
+    const res = await fetchUnderDeadline(fetchImpl, '/api/thing', {}, 'read', 20_000);
+    const reader = res.body!.getReader();
+    await reader.read();
+    const reading = reader.read().catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(BODY_STALL_MS + 1);
+    const error = await reading;
+    expect(error).toBeInstanceOf(BodyStalledError);
+    expect(isTransportFailure(error)).toBe(true);
+    expect((error as BodyStalledError).bytesReceived).toBe(4);
+  });
+
+  it('never cuts a body that keeps arriving, however long it takes in total', async () => {
+    vi.useFakeTimers();
+    const enc = new TextEncoder();
+    let chunks = 0;
+    const slow = new Response(
+      new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await new Promise((r) => setTimeout(r, BODY_STALL_MS - 1_000));
+          if (++chunks > 5) controller.close();
+          else controller.enqueue(enc.encode('x'));
+        },
+      })
+    );
+    const res = await fetchUnderDeadline(
+      (async () => slow) as unknown as typeof fetch,
+      '/api/x',
+      {},
+      'read',
+      20_000
+    );
+    const text = res.text();
+    await vi.advanceTimersByTimeAsync((BODY_STALL_MS - 1_000) * 7);
+    expect(await text).toBe('xxxxx');
+  });
+
+  it('leaves a write and a bodyless answer untouched and keeps url and status', async () => {
+    const plain = new Response('ok', { status: 201 });
+    const write = await fetchUnderDeadline(
+      (async () => plain) as unknown as typeof fetch,
+      '/api/w',
+      { method: 'POST' },
+      'write',
+      20_000
+    );
+    expect(write).toBe(plain);
+    const none = new Response(null, { status: 304 });
+    const read = await fetchUnderDeadline(
+      (async () => none) as unknown as typeof fetch,
+      '/api/r',
+      {},
+      'read',
+      20_000
+    );
+    expect(read.status).toBe(304);
+    const withUrl = new Response('{}', { status: 200 });
+    Object.defineProperty(withUrl, 'url', { value: 'https://x.test/api/u' });
+    const kept = await fetchUnderDeadline(
+      (async () => withUrl) as unknown as typeof fetch,
+      '/api/u',
+      {},
+      'read',
+      20_000
+    );
+    expect(kept.url).toBe('https://x.test/api/u');
+    expect(await kept.json()).toEqual({});
   });
 });
