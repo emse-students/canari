@@ -57,7 +57,7 @@
           {@attach fromAction(guideAnchor, () => 'nav.profile')}
           title={connection.state === 'slow' ? m.slow_indicator_label() : m.nav_my_profile_title()}
           data-connection={connection.state ?? undefined}
-          class="ui-icon-button focus-visible:outline-accent-icon rounded-full focus-visible:outline-2 focus-visible:outline-offset-2"
+          class="ui-icon-button rounded-full"
           aria-label={m.nav_my_profile_label()}
         >
           <!-- The connection ring hugs the photo, not the box around it (the shared `.ui-icon-button` box, as the launcher and the sign-out; the photo is the 32px "md" step centred in it, owner 2026-11-16): drawn on the button it

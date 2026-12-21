@@ -36,9 +36,9 @@ right where they stand.
 
 ## Why the decision of 2026-11-07 was not respected
 
-`controlsGuard.test.ts` is a RATCHET: it stops a NEW hand-drawn control, and a listed file may not
+`controlsGuard.test.ts` WAS a RATCHET (absolute since 2026-12-21): it stopped a NEW hand-drawn control, and a listed file could not
 grow. Nobody planned to drain the stock. Measured with the ratchet file itself
-(`frontend/src/lib/styles/rawControlsRatchet.json`):
+(`frontend/src/lib/styles/rawControlsRatchet.json`, removed 2026-12-21):
 
 | Date | Files | Raw controls |
 | --- | --- | --- |
@@ -55,8 +55,8 @@ backlog.
 
 ## The fix the owner chose
 
-- **Drain the stock to ZERO before 1.10.0**, one pull request per zone. Each lowers the ratchet with
-  `CANARI_RATCHET_WRITE=1`, and the last one deletes the ratchet file so the guard becomes absolute.
+- **Drain the stock to ZERO before 1.10.0**, one pull request per zone. Each lowered the ratchet with
+  `CANARI_RATCHET_WRITE=1` (removed 2026-12-21), and the last one deleted the ratchet file so the guard became absolute.
 - **Apply the same mechanism to EVERY family**: a mandatory component plus a test, with its own
   ratchet and its own drain entries. The families: the button (exists), the header with the back arrow
   (built in the foundation pull request), the empty state, the desktop page layout, the legal-page

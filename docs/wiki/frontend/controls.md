@@ -181,7 +181,7 @@ Existing components, found before writing any: `ui/Button`, `ui/Input`, `ui/Sele
 The ratchet above stops growth and nothing else: between 2026-11-07 and 2026-12-08 it moved from 263
 files and 833 raw controls to 251 and 787, because no one had planned to empty it. The owner confirmed
 the three decisions of 2026-11-07 (and the 8px corner) and chose to **drain the stock to ZERO
-before 1.10.0** (it shipped without it; now 1.10.2), one pull request per zone, ending with the deletion of `rawControlsRatchet.json` so the guard
+before 1.10.0** (it shipped without it; now 1.10.2), one pull request per zone, ending with the deletion of `rawControlsRatchet.json` (removed 2026-12-21) so the guard
 becomes absolute ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). The zones,
 with their files and counts:
 

@@ -115,7 +115,7 @@
           title={connection.state === 'slow' ? m.slow_indicator_label() : m.nav_my_profile_title()}
           aria-label={m.nav_my_profile_label()}
           data-connection={connection.state ?? undefined}
-          class="ui-icon-button focus-visible:outline-accent-icon rounded-full focus-visible:outline-2 focus-visible:outline-offset-2"
+          class="ui-icon-button rounded-full"
         >
           <!-- The connection ring hugs the photo, not the 44 px tap area around it: drawn on the button it
                floated a gap away from the avatar and read as a separate green circle (owner, 2026-11-13). -->
