@@ -128,6 +128,19 @@ A post with a future `scheduledAt` is readable by id only by its author and a gl
 - `GET users/:userId/follow-status` answers `{ following, status }`, `following` true for a pending request too (the meaning a client older than request screens gives it, [legacy-compatibility](../legacy-compatibility.md)). `GET me/followers` (most recently ACCEPTED first) and `me/follow-requests/sent` are the only lists: no rule says who may read
   another person's followers.
 
+### Typed refusals of the other areas
+
+The third slice (2026-12-21): `coorganisation/`, `proposals/`, `canaquiz/`, `spaces/`, `users/` and
+  `read-grants/` have no bare sentence left either (the guard's list names them): the not-found family
+  (`ASSOCIATION_NOT_FOUND`, `EVENT_NOT_FOUND`, `SPACE_NOT_FOUND`, `QUIZ_NOT_FOUND`, `GAME_NOT_FOUND`,
+  `PLAYER_NOT_FOUND`, `ANSWER_NOT_FOUND`, `USER_NOT_FOUND`, `TAG_NOT_FOUND`, `PROPOSAL_NOT_FOUND`),
+  the co-organiser pair (`COORGANISER_IS_OWNER`, `COORGANISER_ALREADY`), the proposal states
+  (`PROPOSAL_KIND_UNKNOWN`, `PROPOSAL_KIND_MISADDRESSED`, `PROPOSER_NOT_ALLOWED`, `PROPOSAL_ALREADY_MADE`,
+  `PROPOSALS_VIEW_FORBIDDEN`, `PROPOSAL_DECIDE_FORBIDDEN`, `PROPOSAL_NO_RECEIVER`,
+  `PROPOSAL_ALREADY_DECIDED`), the cotisation tier (`COTISATION_NOT_ENABLED`, `COTISATION_TIER_UNKNOWN`,
+  `COTISATION_TIER_REQUIRED`) and `CANAQUIZ_DISABLED` (the switched-off 404). All are builders in
+  `common/refusal-codes.ts`; no client words them yet.
+
 ### A post created twice is the same post
 
 `POST /api/posts` takes an optional `id` (`CreatePostDto.id`, a random UUID v4, `@IsUUID('4')`); the

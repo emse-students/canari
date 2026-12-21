@@ -1,4 +1,15 @@
 import {
+  proposalAlreadyDecidedBody,
+  proposalAlreadyMadeBody,
+  proposalDecideForbiddenBody,
+  proposalKindMisaddressedBody,
+  proposalKindUnknownBody,
+  proposalNoReceiverBody,
+  proposalNotFoundBody,
+  proposalsViewForbiddenBody,
+  proposerNotAllowedBody,
+} from '../common/refusal-codes';
+import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
@@ -286,7 +297,7 @@ export class ProposalsService {
 
   private handler(kind: ProposalKind): AnyHandler {
     const handler = this.handlers.get(kind);
-    if (!handler) throw new BadRequestException(`Unknown proposal kind ${kind}`);
+    if (!handler) throw new BadRequestException(proposalKindUnknownBody(kind));
     return handler;
   }
 
@@ -294,7 +305,7 @@ export class ProposalsService {
   private associationHandler(kind: ProposalKind): ProposalKindHandler {
     const handler = this.handler(kind);
     if (isUserHandler(handler)) {
-      throw new BadRequestException(`Proposal kind ${kind} is addressed to a person`);
+      throw new BadRequestException(proposalKindMisaddressedBody(kind, 'a person'));
     }
     return handler;
   }
@@ -303,7 +314,7 @@ export class ProposalsService {
   private userHandler(kind: ProposalKind): UserProposalKindHandler {
     const handler = this.handler(kind);
     if (!isUserHandler(handler)) {
-      throw new BadRequestException(`Proposal kind ${kind} is addressed to an association`);
+      throw new BadRequestException(proposalKindMisaddressedBody(kind, 'an association'));
     }
     return handler;
   }
@@ -340,7 +351,7 @@ export class ProposalsService {
       this.logger.debug(
         `[PROPOSAL] ${actorId.slice(0, 8)} refused: no sender flag in ${fromAssociationId.slice(0, 8)}`
       );
-      throw new ForbiddenException('You may not propose in this association name');
+      throw new ForbiddenException(proposerNotAllowedBody());
     }
     const saved = await this.storePending(
       this.repo,
@@ -411,7 +422,7 @@ export class ProposalsService {
         this.logger.debug(
           `[PROPOSAL] ${kind} ${subjectId.slice(0, 8)} -> ${toAssociationId.slice(0, 8)} already stands`
         );
-        throw new ConflictException('This proposal has already been made');
+        throw new ConflictException(proposalAlreadyMadeBody());
       }
       throw err;
     }
@@ -462,7 +473,7 @@ export class ProposalsService {
       this.logger.debug(
         `[PROPOSAL] ${kind} by ${actorId.slice(0, 8)} refused: no sender flag in ${fromAssociationId.slice(0, 8)}`
       );
-      throw new ForbiddenException('You may not propose in this association name');
+      throw new ForbiddenException(proposerNotAllowedBody());
     }
     let saved: UserProposal | null;
     let askedBefore = false;
@@ -519,7 +530,7 @@ export class ProposalsService {
         this.logger.debug(
           `[PROPOSAL] ${kind} ${subjectId.slice(0, 8)} from ${fromAssociationId.slice(0, 8)} already stands`
         );
-        throw new ConflictException('This proposal has already been made');
+        throw new ConflictException(proposalAlreadyMadeBody());
       }
       throw err;
     }
@@ -713,7 +724,7 @@ export class ProposalsService {
       this.logger.debug(
         `[PROPOSAL] queue of ${associationId.slice(0, 8)} refused to ${actorId.slice(0, 8)}`
       );
-      throw new ForbiddenException('You may not see this association proposals');
+      throw new ForbiddenException(proposalsViewForbiddenBody());
     }
     const rows: (Proposal & {
       fromName: string;
@@ -975,7 +986,7 @@ export class ProposalsService {
 
   private async load(proposalId: string): Promise<Proposal> {
     const proposal = await this.repo.findOne({ where: { id: proposalId } });
-    if (!proposal) throw new NotFoundException('Proposal not found');
+    if (!proposal) throw new NotFoundException(proposalNotFoundBody());
     return proposal;
   }
 
@@ -988,7 +999,7 @@ export class ProposalsService {
       this.logger.debug(
         `[PROPOSAL] ${actorId.slice(0, 8)} may not decide ${proposal.id.slice(0, 8)}: not its recipient`
       );
-      throw new ForbiddenException('You may not decide this proposal');
+      throw new ForbiddenException(proposalDecideForbiddenBody());
     }
     return proposal;
   }
@@ -998,7 +1009,7 @@ export class ProposalsService {
     if (!proposal.toAssociationId) {
       // The CHECKs of 096 tie the kind to the receiver: reaching this is a schema that lost them.
       this.logger.error(`[PROPOSAL] ${proposal.id} of kind ${proposal.kind} has no association`);
-      throw new ConflictException('This proposal has no receiving association');
+      throw new ConflictException(proposalNoReceiverBody());
     }
     return proposal as AssociationProposal;
   }
@@ -1025,7 +1036,7 @@ export class ProposalsService {
     this.logger.debug(
       `[PROPOSAL] ${actorId.slice(0, 8)} lacks flag ${flag} in ${associationId.slice(0, 8)}`
     );
-    throw new ForbiddenException('You may not decide this proposal');
+    throw new ForbiddenException(proposalDecideForbiddenBody());
   }
 
   /**
@@ -1046,7 +1057,7 @@ export class ProposalsService {
     const row = firstReturned(result);
     if (!row) {
       this.logger.debug(`[PROPOSAL] ${proposalId.slice(0, 8)} is no longer pending`);
-      throw new ConflictException('This proposal has already been decided');
+      throw new ConflictException(proposalAlreadyDecidedBody());
     }
     return row;
   }
