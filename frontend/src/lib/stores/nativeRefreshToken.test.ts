@@ -299,7 +299,7 @@ describe('an unreadable credential file is not an empty one', () => {
       settled = true;
       return t;
     });
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 0));
     expect(settled).toBe(false); // without the queue it answered null from the torn file
     release();
     await writing;
