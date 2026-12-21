@@ -35,9 +35,9 @@ const TYPES_WITH_PRICED_OPTIONS = ['single_choice', 'multiple_choice', 'dropdown
  * A priced grid (`product_grid`) carries its definition under `productGrid`, in the contract's
  * exact shape (`productGridPayload`: cents, one price per category x axis key); every other type
  * sends none - a question turned from a grid into a choice drops it here rather than on the server.
- * A grid's `required` is its "Obligatoire" switch, sent as the card holds it. `gridSwitch` false - an estate older
- * than the switch ([LEGACY], `gridRequiredSwitchOn`) - sends every grid `required: true`, the only
- * flag that server saves (it refuses anything else `PRODUCT_GRID_NOT_REQUIRED`).
+ * A grid's `required` is its "Obligatoire" switch, sent as the card holds it. `gridSwitch` false -
+ * an estate older than the switch ([LEGACY], `gridRequiredSwitchOn`) - sends every grid
+ * `required: true`, the only flag that server saves (it refuses anything else `PRODUCT_GRID_NOT_REQUIRED`).
  */
 /**
  * A short text question's format as the API takes it: `number` with its bounds (cleared inputs are
