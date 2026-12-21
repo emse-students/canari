@@ -4119,23 +4119,17 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
     width: var(--control-height-compact);
   }
 
-  /* THE COARSE-POINTER FLOOR OF A SMALL BUTTON: on a touch screen the icon square (40px) and the
-     compact box (32px) ARE 44px, a real box and not an invisible hit area. The old `.ui-icon-button`
-     they replaced was 44px there. An invisible `::before` (the `.tap-target` way) was tried first and
-     refused: two small buttons 4px apart overlap their boxes and the later one paints over the
-     earlier one's visible edge, so a tap on "expand" could fire the "delete" beside it (measured with
-     `elementFromPoint` 2px inside each edge). A real 44px box cannot overlap a neighbour that is not
-     itself overlapping. Buttons and anchors only: a compact input keeps its row. */
+  /* THE COARSE-POINTER FLOOR OF AN ICON BUTTON: on a touch screen the icon square (40px, or 32px
+     compact) IS 44px, a real box and not an invisible hit area, as the `.ui-icon-button` it replaced
+     was. An invisible `::before` (the `.tap-target` way) was tried first and refused: two icon
+     buttons 4px apart overlap their boxes and the later one paints over the earlier one's visible
+     edge, so a tap on "expand" could fire the "delete" beside it (measured with `elementFromPoint`).
+     Text buttons keep their height (a compact one is 32px, over the 24px of WCAG 2.5.8), and a
+     compact input keeps its row: only the squares, which have no width to make up for it, grow. */
   @media (pointer: coarse) {
     :is(button, a).ui-control--icon {
       width: 2.75rem;
       min-height: 2.75rem;
-    }
-    :is(button, a).ui-control--compact {
-      min-height: 2.75rem;
-    }
-    :is(button, a).ui-control--icon.ui-control--compact {
-      width: 2.75rem;
     }
   }
 }

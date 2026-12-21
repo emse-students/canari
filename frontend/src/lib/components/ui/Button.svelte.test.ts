@@ -90,18 +90,16 @@ describe('the 44px touch floor of a small boxed button', () => {
     expect(render({ size: 'compact' }).className).toContain('ui-control--compact');
   });
 
-  it('makes those boxes a real 44px on a coarse pointer, never an overlapping hit area', () => {
+  it('makes an icon square a real 44px on a coarse pointer, never an overlapping hit area', () => {
     // happy-dom measures nothing, so the rule itself is asserted: removing it fails here. An invisible
     // ::before was refused: neighbours 4px apart overlapped and the later one stole the earlier one's edge.
     const media =
-      /@media \(pointer: coarse\) \{\s*:is\(button, a\)\.ui-control--icon \{([^}]*)\}\s*:is\(button, a\)\.ui-control--compact \{([^}]*)\}\s*:is\(button, a\)\.ui-control--icon\.ui-control--compact \{([^}]*)\}/.exec(
+      /@media \(pointer: coarse\) \{\s*:is\(button, a\)\.ui-control--icon \{([^}]*)\}\s*\}/.exec(
         css
       );
     expect(media).not.toBeNull();
     expect(media![1]).toContain('width: 2.75rem');
     expect(media![1]).toContain('min-height: 2.75rem');
-    expect(media![2]).toContain('min-height: 2.75rem');
-    expect(media![3]).toContain('width: 2.75rem');
     expect(css).not.toMatch(/ui-control--(icon|compact)::before/);
   });
 });
