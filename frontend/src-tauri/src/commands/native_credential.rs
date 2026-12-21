@@ -52,15 +52,14 @@ pub(crate) fn probe_file(path: &Path) -> Probe {
             return Probe::Absent { last_event: None };
         }
         Err(e) => {
+            // Named locals: an OS error number and an `io::ErrorKind` hold no content, and the
+            // native-log guard reads a plain name, never a call expression.
+            let errno = e.raw_os_error();
+            let kind = format!("{:?}", e.kind());
             log::error!(
-                "[NATIVE_CRED] the credential file could not be read ({:?}, errno={:?}): NOT treated as absent",
-                e.kind(),
-                e.raw_os_error()
+                "[NATIVE_CRED] the credential file could not be read (kind={kind}, errno={errno:?}): NOT treated as absent"
             );
-            return Probe::Unreadable {
-                kind: format!("{:?}", e.kind()),
-                errno: e.raw_os_error(),
-            };
+            return Probe::Unreadable { kind, errno };
         }
     };
     let value: serde_json::Value = match serde_json::from_slice(&bytes) {
@@ -92,15 +91,13 @@ pub(crate) fn native_credential_probe(app: tauri::AppHandle) -> Result<Probe, St
     let path = tauri_plugin_store::resolve_store_path(&app, NATIVE_AUTH_FILE)
         .map_err(|e| format!("the credential store path could not be resolved: {e}"))?;
     let probe = probe_file(&path);
-    log::debug!(
-        "[NATIVE_CRED] probe -> {}",
-        match &probe {
-            Probe::Absent { .. } => "absent",
-            Probe::Present { .. } => "present",
-            Probe::Unreadable { .. } => "unreadable",
-            Probe::Corrupt => "corrupt",
-        }
-    );
+    let state = match &probe {
+        Probe::Absent { .. } => "absent",
+        Probe::Present { .. } => "present",
+        Probe::Unreadable { .. } => "unreadable",
+        Probe::Corrupt => "corrupt",
+    };
+    log::debug!("[NATIVE_CRED] probe -> {state}");
     Ok(probe)
 }
 

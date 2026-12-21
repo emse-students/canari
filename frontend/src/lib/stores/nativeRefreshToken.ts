@@ -169,7 +169,13 @@ let fileQueue: Promise<unknown> = Promise.resolve();
  */
 function exclusively<T>(task: () => Promise<T>): Promise<T> {
   const run = fileQueue.then(task, task);
-  fileQueue = run.catch(() => undefined);
+  fileQueue = run.catch((e) => {
+    // The caller of this task gets the rejection; the queue only has to outlive it. Said, so a
+    // swallowed branch is never silent.
+    console.debug(
+      `[NATIVE_REFRESH] a queued access failed (its caller has the error): ${String(e)}`
+    );
+  });
   return run;
 }
 
