@@ -24,7 +24,7 @@ SCREENS = [
     ("tab-dashboard", "Tableau de bord", []),
     ("dash-profile", "Tableau de bord", ["Profil"]),
     ("dash-settings", "Tableau de bord", ["Param"]),
-    ("dash-agenda", "Tableau de bord", ["Agenda"]),
+    ("dash-agenda", "Tableau de bord", ["Événements"]),
     ("dash-shop", "Tableau de bord", ["Boutique"]),
     ("dash-associations", "Tableau de bord", ["Associations"]),
     ("dash-forms", "Tableau de bord", ["Formulaires"]),

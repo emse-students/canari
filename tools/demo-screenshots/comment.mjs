@@ -21,7 +21,7 @@ const TITLES = {
   chats: 'Discussions',
   'chat-open': 'Conversation ouverte',
   community: 'Communauté',
-  agenda: 'Agenda',
+  agenda: 'Événements',
   association: 'Association',
   forms: 'Formulaires',
   mail: 'Mail',

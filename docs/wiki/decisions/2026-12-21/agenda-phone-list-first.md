@@ -5,7 +5,7 @@ surfaces. Charter: principle 7 (simplicity: the answer to "what is on" is a list
 a month of mute colour bars; one name per thing). **This amends point 7 of
 [agenda-redesign](../2026-12-18/agenda-redesign.md)** (the phone: mini month, selected-day list, fold
 handle); the desktop shapes (points 1-6, 8) stand. Mechanism:
-[calendar](../../frontend/modules/calendar.md#the-phone-agenda-is-a-list-first-2026-12-21).
+[calendar](../../frontend/modules/calendar-phone-agenda.md).
 
 The remark that started it, with a phone screenshot: *"Celle-là mériterait pas mal de polish, c'est peu
 lisible et peu pratique par rapport au planning d'avant. J'aime le calendrier mais la c'est un peu

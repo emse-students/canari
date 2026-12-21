@@ -30,7 +30,7 @@ SCREENS = [
     ("tab-dashboard", "Tableau de bord", [], ["Accès rapide"], []),
     ("dash-profile", "Tableau de bord", ["Profil"], ["À propos de moi"], ["Accès rapide"]),
     ("dash-settings", "Tableau de bord", ["Param"], ["Préférences"], ["Accès rapide"]),
-    ("dash-agenda", "Tableau de bord", ["Agenda"], ["Agenda des associations"], ["Accès rapide"]),
+    ("dash-agenda", "Tableau de bord", ["Événements"], ["Agenda des associations"], ["Accès rapide"]),
     ("dash-shop", "Tableau de bord", ["Boutique"], ["Cotisations, recharges"], ["Accès rapide"]),
     ("dash-associations", "Tableau de bord", ["Associations"], [], ["Accès rapide"]),
     ("dash-forms", "Tableau de bord", ["Formulaires"], [], ["Accès rapide"]),
