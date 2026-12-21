@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="20/12/2026"
+  updated="21/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -217,18 +217,21 @@
       <div>
         <dt>Communautés et salons</dt>
         <dd>
-          Les messages de salon sont chiffrés de bout en bout ; le nom des communautés et des
-          salons, leurs membres et les accusés de lecture affichés dans un salon sont connus du
-          serveur. Quand un message de salon est supprimé, le serveur garde son auteur et son
-          identifiant aléatoire pendant 30 jours, pour ne pas le republier si l'application renvoie
-          un envoi interrompu. Le pseudo qu'un modérateur donne à un membre dans une communauté est
-          connu du serveur, avec qui l'a défini et quand ; il peut être signalé, il disparaît quand
-          le membre quitte la communauté ou supprime son compte, et le nom de celui qui l'a défini
-          est effacé à la suppression de son compte. Quand un salon est réglé sur « Mentions », le
-          serveur garde, pour chaque message qui nomme un membre, l'identifiant du message, celui du
-          membre nommé et l'heure, uniquement pour compter ce qui le nomme ; cette ligne est effacée
-          dès que le membre a lu le message, quand le message est supprimé, quand le membre quitte
-          la communauté ou supprime son compte.
+          Les messages de salon sont chiffrés de bout en bout. Le nom des communautés et des salons
+          et les libellés des rôles sont aussi chiffrés : le serveur n'en conserve qu'une copie
+          qu'il ne peut pas lire, en plus de la copie en clair que les versions plus anciennes de
+          l'application lisent encore, supprimée à terme. Les membres d'une communauté et les
+          accusés de lecture affichés dans un salon restent connus du serveur. Quand un message de
+          salon est supprimé, le serveur garde son auteur et son identifiant aléatoire pendant 30
+          jours, pour ne pas le republier si l'application renvoie un envoi interrompu. Le pseudo
+          qu'un modérateur donne à un membre dans une communauté est connu du serveur, avec qui l'a
+          défini et quand ; il peut être signalé, il disparaît quand le membre quitte la communauté
+          ou supprime son compte, et le nom de celui qui l'a défini est effacé à la suppression de
+          son compte. Quand un salon est réglé sur « Mentions », le serveur garde, pour chaque
+          message qui nomme un membre, l'identifiant du message, celui du membre nommé et l'heure,
+          uniquement pour compter ce qui le nomme ; cette ligne est effacée dès que le membre a lu
+          le message, quand le message est supprimé, quand le membre quitte la communauté ou
+          supprime son compte.
         </dd>
       </div>
       <div>

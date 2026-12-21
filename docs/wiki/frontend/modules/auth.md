@@ -86,6 +86,10 @@ One production day measured ~6 reads per client (2 906 for 491). Three rules now
   the body does (no clock field in it), and a flipped maintenance switch is a new ETag and a full 200
   (`version.controller.http.spec.ts`).
 
+**Read on dev, 2026-12-21 (1.12.1-alpha.3), PASS:** a request carrying `If-None-Match` with the weak ETag
+of the previous answer to `/api/version` on the dev estate answers 304 through the edge and nginx, so
+the 304 reaches the client.
+
 **Deliberate behaviour change: the unlock no longer re-asks.** The session unlock
 (`ChatBackgroundService.svelte`) used to raise a fresh read on every unlock; it now reuses the held live
 answer. Nothing it decides is weakened: a blocking verdict still refuses the prompt from the held answer,
