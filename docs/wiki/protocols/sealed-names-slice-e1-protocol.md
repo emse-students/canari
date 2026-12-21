@@ -145,3 +145,7 @@ Recorded in [decisions](../decisions/2026-12-16/the-sealed-state-hides-names-fro
 - Origin: a mirrored write over an authored record is refused (settled as above).
 - E1a alone, against a writer's output: an E1a build opens a record; a build without E1a is not
   handed one (the floor gate).
+
+### 11. E1b as built
+
+Moved to [part 3, the writers as built](sealed-names-slice-e1-writers.md) (this page reached its word budget).

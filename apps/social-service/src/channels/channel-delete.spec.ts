@@ -100,10 +100,18 @@ describe('ChannelService.deleteChannel', () => {
       find: jest.fn(() => Promise.resolve([channel])),
       save: jest.fn((x: unknown) => Promise.resolve(x)),
       manager: {
-        transaction: jest.fn((fn: (m: { delete: typeof mgrDelete }) => Promise<void>) => {
-          trace.push('transaction');
-          return fn({ delete: mgrDelete });
-        }),
+        transaction: jest.fn(
+          (
+            fn: (m: {
+              delete: typeof mgrDelete;
+              query: (sql: string) => Promise<unknown[]>;
+            }) => Promise<void>
+          ) => {
+            trace.push('transaction');
+            // The salon row lock (the one lock order: plaintext row, then its records).
+            return fn({ delete: mgrDelete, query: () => Promise.resolve([]) });
+          }
+        ),
       },
     };
     // Honours `In([...])`, for the reason `channel-audience.spec.ts` gives: a mock that ignores the

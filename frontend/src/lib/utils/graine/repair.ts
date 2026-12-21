@@ -35,6 +35,7 @@ import { isInEpochGap } from '$lib/utils/chat/epochGapRegistry';
 import { canonicalUserId, deviceIdOfLeaf, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import { isStateChannelId, stateScopeOf } from './stateScope';
 import { forgetStateSeedNotes } from './stateSeedNotes';
+import { forgetStateIntents } from './stateIntentJournal';
 import { describeKeyGroupFrameLosses } from '$lib/mls-client/keyGroupFrameLosses';
 import { describeKeptFrames } from '$lib/mls-client/keptKeyGroupFrames';
 import {
@@ -1947,6 +1948,7 @@ export function forgetWorkspaceRepairState(
     forgetHistoryClosedSeen(userId, workspaceId);
     forgetPagedHistoryAnswer(userId, workspaceId);
     forgetStateSeedNotes(userId, workspaceId);
+    forgetStateIntents(userId, workspaceId);
   } else {
     // Left in place: it names this community's key group and epoch, which a re-join replaces, so it
     // answers nothing then - but a leave with no runtime is worth naming.

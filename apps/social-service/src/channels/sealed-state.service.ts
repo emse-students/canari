@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { NOT_A_COMMUNITY_MEMBER, communityRefusal } from './community-refusals';
 import { channelIsListedFor, rolesGrantManageWorkspace } from './channel.service';
 import { ChannelRole } from './entities/channel-role.entity';
@@ -49,14 +49,22 @@ export class SealedStateService {
   /**
    * Every current record of `workspaceId` the caller may read.
    *
+   * `em` runs every read of the list on ONE manager (the state snapshot's transaction).
+   *
    * @throws ForbiddenException when the caller is not a member of the community.
    */
-  async listForUser(workspaceId: string, userId: string): Promise<SealedStateRecordView[]> {
+  async listForUser(
+    workspaceId: string,
+    userId: string,
+    em?: EntityManager
+  ): Promise<SealedStateRecordView[]> {
     const caller = userId.trim().toLowerCase();
     this.logger.debug(
       `[STATE] list workspace=${workspaceId.slice(0, 8)} user=${caller.slice(0, 8)}`
     );
-    const member = await this.members.findOne({ where: { workspaceId, userId: caller } });
+    const member = await (em ? em.getRepository(ChannelMember) : this.members).findOne({
+      where: { workspaceId, userId: caller },
+    });
     if (!member) {
       this.logger.warn(
         `[STATE] list refused: ${caller.slice(0, 8)} is not a member of ${workspaceId.slice(0, 8)}`
@@ -65,8 +73,10 @@ export class SealedStateService {
         communityRefusal(NOT_A_COMMUNITY_MEMBER, 'Not a member of this workspace')
       );
     }
-    const rows = await this.records.find({ where: { workspaceId, status: 'current' } });
-    const readable = await this.readableOnly(rows, caller);
+    const rows = await (em ? em.getRepository(SealedStateRecord) : this.records).find({
+      where: { workspaceId, status: 'current' },
+    });
+    const readable = await this.readableOnly(rows, caller, em);
     this.logger.debug(
       `[STATE] list workspace=${workspaceId.slice(0, 8)}: ${readable.length} of ${rows.length} record(s) readable`
     );
@@ -102,18 +112,22 @@ export class SealedStateService {
    */
   private async readableOnly(
     rows: SealedStateRecord[],
-    userId: string
+    userId: string,
+    em?: EntityManager
   ): Promise<SealedStateRecord[]> {
+    const channels = em ? em.getRepository(Channel) : this.channels;
+    const members = em ? em.getRepository(ChannelMember) : this.members;
+    const rolesRepo = em ? em.getRepository(ChannelRole) : this.roles;
     const salonRows = rows.filter((r) => r.kind === 'salon' && r.channelId);
     const salonIds = [...new Set(salonRows.map((r) => r.channelId!))];
-    const salons = salonIds.length ? await this.channels.find({ where: { id: In(salonIds) } }) : [];
+    const salons = salonIds.length ? await channels.find({ where: { id: In(salonIds) } }) : [];
     const byId = new Map(salons.map((c) => [c.id, c]));
     // Whether the caller manages each community involved, by the one rule the salon list uses.
     const workspaceIds = [...new Set(salonRows.map((r) => r.workspaceId))];
     const manages = new Set<string>();
     if (workspaceIds.length) {
-      const mine = await this.members.find({ where: { userId, workspaceId: In(workspaceIds) } });
-      const roles = await this.roles.find({ where: { workspaceId: In(workspaceIds) } });
+      const mine = await members.find({ where: { userId, workspaceId: In(workspaceIds) } });
+      const roles = await rolesRepo.find({ where: { workspaceId: In(workspaceIds) } });
       for (const m of mine) {
         const ofWorkspace = roles.filter((r) => r.workspaceId === m.workspaceId);
         if (rolesGrantManageWorkspace(m.roleIds, ofWorkspace)) manages.add(m.workspaceId);

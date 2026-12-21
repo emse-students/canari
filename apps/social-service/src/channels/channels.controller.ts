@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   HttpException,
   HttpStatus,
@@ -43,7 +44,12 @@ import {
 } from './dto/channel.dto';
 import { type SetRoleLabelDto, type SetRolePermissionDto } from './dto/channel-permission.dto';
 import { LiveGraineSessionsDto } from './dto/live-graine-sessions.dto';
+import { ConfirmSealedStateRecordDto, PutSealedStateRecordDto } from './dto/sealed-state-write.dto';
 import { SealedStateService } from './sealed-state.service';
+import {
+  SealedStateWriterService,
+  isSealedStateWriterEnabled,
+} from './sealed-state-writer.service';
 import { CHANNEL_MESSAGE_RETENTION_DAYS } from './channel-retention.scheduler';
 
 /**
@@ -69,7 +75,8 @@ export class ChannelsController {
 
   constructor(
     private readonly service: ChannelService,
-    private readonly sealedState: SealedStateService
+    private readonly sealedState: SealedStateService,
+    private readonly sealedStateWriter: SealedStateWriterService
   ) {}
 
   /** Returns the health status of the channel service. */
@@ -952,15 +959,51 @@ export class ChannelsController {
   /**
    * The sealed state records (sealed-names, slice E1) of a community the caller may read: the
    * community's and roles' records for a member, a salon's under the salon's own readability.
-   * Ciphertext only; read-only in E1a.
+   * Ciphertext only, plus what a writer seals against: the plaintext revisions, and whether the
+   * server accepts a write at all (`writerEnabled`, the deploy switch), so no client learns it by
+   * failing a PUT. `myPending` is the caller's OWN unconfirmed rows (kind, channelId, counter,
+   * sessionId; no ciphertext, none of anyone else's).
    */
   @UseGuards(NginxAuthGuard)
   @Get('workspace/:workspaceId/state-records')
-  listStateRecords(
+  async listStateRecords(
     @Headers('x-user-id') xUserId: string,
     @Param('workspaceId') workspaceId: string
   ) {
-    return this.sealedState.listForUser(workspaceId, xUserId.trim().toLowerCase());
+    const user = xUserId.trim().toLowerCase();
+    // ONE snapshot: a confirm committing between separate reads gave an old current row and no pending row.
+    const { records, plainRevs, myPending } = await this.sealedStateWriter.readSnapshot(
+      workspaceId,
+      user,
+      (em) => this.sealedState.listForUser(workspaceId, user, em)
+    );
+    return { writerEnabled: isSealedStateWriterEnabled(), records, plainRevs, myPending };
+  }
+
+  /**
+   * Stores a sealed state record as `pending` (sealed-names, slice E1b). Refused with typed codes:
+   * 503 `sealed_state_writer_off`, 403 on a missing permission, 409 `sealed_state_counter_stale` /
+   * `sealed_state_counter_jump`. Not served until confirmed.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Put('workspace/:workspaceId/state-records')
+  putStateRecord(
+    @Headers('x-user-id') xUserId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() body: PutSealedStateRecordDto
+  ) {
+    return this.sealedStateWriter.put(workspaceId, xUserId, body);
+  }
+
+  /** Promotes the caller's pending record, named by its session, to current (E1b). */
+  @UseGuards(NginxAuthGuard)
+  @Post('workspace/:workspaceId/state-records/confirm')
+  confirmStateRecord(
+    @Headers('x-user-id') xUserId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() body: ConfirmSealedStateRecordDto
+  ) {
+    return this.sealedStateWriter.confirm(workspaceId, xUserId, body);
   }
 
   /**

@@ -31,7 +31,7 @@ the owner declares done is not kept open.
    by an entry deleted on 2026-12-12 (its two CAS steps counted passed under item 4).
 6. **1.9.0 ships on Wednesday 2026-12-09 with every P1 done, and the three parts that cannot finish by
    then are SPLIT into their own entries** (owner: "Les separer"): the sealed community state, slice E
-   of the sealed names, `1.10.0` ([entry](../backlog.d/p1-sealed-community-state-slice-e.md)); the
+   of the sealed names, `1.10.0` ([entry](../protocols/sealed-names.md#the-remaining-steps-in-order---the-slicing-2026-12-01)); the
    content-free push's G6 and step 2, `1.9.1`
    ([entry](../backlog.d/push-payloads-content-free-push.md#p1---content-free-push-the-7-day-production-measure-of-wake-g6)); the
    admission fix-forward's production readings behind their two-week waits, `1.9.1`

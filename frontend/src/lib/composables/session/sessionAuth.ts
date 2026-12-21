@@ -178,6 +178,7 @@ import {
   resetGraineSweepState,
   runGraineSweep,
 } from '$lib/utils/graine/retention';
+import { installStateWriteResume, resumeStateWrites } from '$lib/utils/graine/stateWriter';
 import { endSessionStatePersister, whenEndedSessionStateWritten } from './sessionStatePersisterEnd';
 import { forgetRefusedRotationReloads } from '$lib/mls-client/refusedRotationReloads';
 import { disarmForegroundRerun, disarmStrayOwed } from '$lib/mls-client/initializeConnection';
@@ -3328,6 +3329,9 @@ export async function loginImpl(
     // swallowed inside; the catch here only exists because this call site cannot await it.
     installGraineSweepResume();
     void runGraineSweep();
+    // A sealed state write begun and not ended (a crash between its steps) is carried to its end.
+    void resumeStateWrites();
+    installStateWriteResume();
 
     for (const delay of [35_000, 70_000]) {
       setTimeout(() => {

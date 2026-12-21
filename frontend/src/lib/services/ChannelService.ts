@@ -418,10 +418,79 @@ export const CHANNEL_MESSAGE_DELETED = 'CHANNEL_MESSAGE_DELETED';
 /** The 404 code a salon read mark gets when the salon no longer exists (deleted while it was owed). */
 export const CHANNEL_NOT_FOUND = 'CHANNEL_NOT_FOUND';
 
+/** The kinds of a sealed state record (`utils/graine/stateScope.ts`). */
+export type StateRecordKind = 'community' | 'salon' | 'roles';
+
+/** A current record as the server serves it (ciphertext and clear columns only). */
+export interface StateRecordRowDto {
+  id: string;
+  kind: StateRecordKind;
+  workspaceId: string;
+  channelId: string | null;
+  counter: number;
+  sessionId: string;
+  minterUserId: string;
+  basedOnPlainRev: number;
+  originHint: 'authored' | 'mirrored';
+  nonce: string;
+  ciphertext: string;
+  signature: string;
+  updatedAt: string;
+}
+
+/** `GET workspace/:id/state-records`: the writer switch, the records and the plaintext revisions. */
+export interface StateRecordsAnswer {
+  writerEnabled: boolean;
+  records: StateRecordRowDto[];
+  plainRevs: { community: number; roles: number; salons: Record<string, number> };
+  /** The caller's OWN pending rows (no ciphertext): what a resumed write checks it still has a row for. */
+  myPending?: {
+    kind: StateRecordKind;
+    channelId: string | null;
+    counter: number;
+    sessionId: string;
+  }[];
+}
+
+/** The body of a state record write (base64 parts). */
+export interface StateRecordPutBody {
+  kind: StateRecordKind;
+  channelId?: string;
+  counter: number;
+  sessionId: string;
+  basedOnPlainRev: number;
+  originHint: 'authored' | 'mirrored';
+  nonce: string;
+  ciphertext: string;
+  signature: string;
+}
+
+/** The server's typed refusals of a state record write, by `code`. */
+export const STATE_COUNTER_STALE = 'sealed_state_counter_stale';
+export const STATE_NOT_PENDING = 'sealed_state_not_pending';
+export const STATE_PLAIN_MOVED = 'sealed_state_plain_moved';
+
 export class ChannelApiError extends ApiRefusalError {
   constructor(status: number, code: string | null, message: string) {
     super(status, code, message);
     this.name = 'ChannelApiError';
+  }
+}
+
+/**
+ * A refused state record write, classified AT THE THROW: the `code` is on the base, and the session
+ * id the server named as the current record's (a lost response is recognised by it) is parsed here
+ * once, never from the message by a caller.
+ */
+export class StateRecordRefusal extends ChannelApiError {
+  constructor(
+    status: number,
+    code: string | null,
+    message: string,
+    readonly currentSessionId: string | null
+  ) {
+    super(status, code, message);
+    this.name = 'StateRecordRefusal';
   }
 }
 
@@ -1074,7 +1143,10 @@ export class ChannelService {
     await this.handleError(res);
   }
 
-  async renameChannel(channelId: string, newName: string) {
+  async renameChannel(
+    channelId: string,
+    newName: string
+  ): Promise<{ success: boolean; channelId: string; name: string; plainRev: number }> {
     const cid = this.normalizeChannelId(channelId);
     const res = await this.fetchWithAuth(`${this.baseUrl}/api/channels/${cid}`, {
       method: 'PATCH',
@@ -1082,6 +1154,61 @@ export class ChannelService {
     });
     await this.handleError(res);
     return res.json();
+  }
+
+  /**
+   * The sealed state records of a community with the writer switch and the plaintext revisions
+   * (sealed-names, slice E1b). `writerEnabled` is the server's switch: a writer asks it first, so no
+   * client learns that writing is off by being refused.
+   */
+  async getStateRecords(workspaceId: string): Promise<StateRecordsAnswer> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspace/${encodeURIComponent(workspaceId)}/state-records`
+    );
+    await this.handleError(res);
+    return res.json() as Promise<StateRecordsAnswer>;
+  }
+
+  /** Records a sealed state record as `pending` (never served until confirmed). */
+  async putStateRecord(workspaceId: string, body: StateRecordPutBody): Promise<void> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspace/${encodeURIComponent(workspaceId)}/state-records`,
+      { method: 'PUT', body: JSON.stringify(body) }
+    );
+    await this.handleStateWriteError(res);
+  }
+
+  /** Promotes the writer's `pending` record to `current`, once its seed is distributed. */
+  async confirmStateRecord(
+    workspaceId: string,
+    body: { kind: StateRecordKind; channelId?: string; sessionId: string }
+  ): Promise<void> {
+    const res = await this.fetchWithAuth(
+      `${this.baseUrl}/api/channels/workspace/${encodeURIComponent(workspaceId)}/state-records/confirm`,
+      { method: 'POST', body: JSON.stringify(body) }
+    );
+    await this.handleStateWriteError(res);
+  }
+
+  /** `handleError` for a state write: a refusal carries the session id the server named, classified here. */
+  private async handleStateWriteError(res: Response): Promise<void> {
+    if (res.ok) return;
+    const text = await res.text();
+    let currentSessionId: string | null = null;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      const named = (parsed as { currentSessionId?: unknown } | null)?.currentSessionId;
+      if (typeof named === 'string') currentSessionId = named;
+    } catch {
+      // Not JSON (an edge page): no code and no session id, which is a valid answer.
+      console.debug(`[STATE] refusal ${res.status} with a body that is not JSON`);
+    }
+    throw new StateRecordRefusal(
+      res.status,
+      readErrorCode(text),
+      text || `API Error ${res.status}`,
+      currentSessionId
+    );
   }
 
   async deleteChannel(channelId: string) {
@@ -1594,7 +1721,14 @@ export class ChannelService {
   async setRoleLabel(
     roleId: string,
     label: string | null
-  ): Promise<{ roleId: string; roleName: string; label: string | null }> {
+  ): Promise<{
+    roleId: string;
+    roleName: string;
+    label: string | null;
+    /** The roles' plaintext revision THIS write produced, and the labels it produced (sealed as is). */
+    plainRevRoles: number;
+    labels: Record<string, string>;
+  }> {
     const res = await this.fetchWithAuth(
       `${this.baseUrl}/api/channels/roles/${encodeURIComponent(roleId)}/label`,
       {

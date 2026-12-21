@@ -120,6 +120,8 @@ import {
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { communityLedgerKey, createListingLedger } from '$lib/utils/chat/listingLedger';
 import { forgetCommunityGraine } from '$lib/utils/graine/forget';
+import { sealCommunityState, sealSalonState } from '$lib/utils/graine/stateGestures';
+import { rawChannelId } from '$lib/utils/graine/runtime';
 import { admitInvitedMember } from '$lib/utils/graine/admitNewcomer';
 import { signDirectAdmission } from '$lib/utils/graine/admissionIssue';
 import type { SelectionCause } from '$lib/utils/chat/selectionCause';
@@ -2076,6 +2078,8 @@ export function useChannelWorkspaces() {
 
     const workspace = await service.createWorkspace({ slug, name: nameRaw.trim() });
     const sidebarWorkspace = upsertWorkspaceFromDto(workspace);
+    // Its sealed twin, beside the plaintext (off unless the server's writer switch is on).
+    if (workspace.id) sealCommunityState(workspace.id, nameRaw.trim(), slug);
     // STAMPED THE MOMENT IT EXISTS LOCALLY, and before any of the awaits below: a listing already
     // in flight cannot know about it, and this is what stops that listing from deleting it.
     // Its salons are drawn below through `addChannelToWorkspace`, which dates each of them the same
@@ -2206,6 +2210,11 @@ export function useChannelWorkspaces() {
       const actualId =
         createdChannel?.id || createdChannel?._id || `${workspaceId}_${normalizedChannelName}`;
       const channelId = `channel_${actualId}`;
+      // A creation seals at revision 0, and only for a REAL id (never the local fallback below).
+      const realId = createdChannel?.id || createdChannel?._id;
+      if (realId) sealSalonState(workspaceId, realId, normalizedChannelName, 0);
+      else
+        console.warn('[STATE] a created salon came back with no id: no sealed record is written');
 
       const isPrivate = visibility === 'private';
       // Same stamp as a community, for the same window and the same prune - dated the moment the
@@ -2877,7 +2886,21 @@ export function useChannelWorkspaces() {
     const trimmed = newName.trim();
     if (!channelConversationId || !trimmed) return;
     try {
-      await service.renameChannel(channelConversationId, trimmed);
+      const renamed = await service.renameChannel(channelConversationId, trimmed);
+      const owner = channelWorkspaces.find((ws) =>
+        ws.channels.some((ch) => ch.id === channelConversationId)
+      );
+      // Sealed against the revision, and with the name, THIS rename produced (the server's answer).
+      if (owner?.workspaceDbId && typeof renamed?.plainRev === 'number') {
+        sealSalonState(
+          owner.workspaceDbId,
+          rawChannelId(channelConversationId),
+          renamed.name,
+          renamed.plainRev
+        );
+      } else {
+        console.info('[STATE] a rename answered no revision: no sealed record is written for it');
+      }
       // Update sidebar label
       channelWorkspaces = channelWorkspaces.map((ws) => ({
         ...ws,

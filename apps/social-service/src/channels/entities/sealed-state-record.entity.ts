@@ -3,8 +3,12 @@ import { Check, Column, Entity, Index, PrimaryGeneratedColumn, UpdateDateColumn 
 /** What a sealed state record is the state OF. Each kind has its own sealed text (`state1:<kind>:<id>`). */
 export type SealedStateKind = 'community' | 'salon' | 'roles';
 
-/** `current` is what readers are served; `pending` is a write whose seed is not confirmed distributed. */
-export type SealedStateStatus = 'current' | 'pending';
+/**
+ * `current` is what readers are served; `pending` is a write whose seed is not confirmed distributed;
+ * `erased` is the TOMBSTONE of an erased minter's record: only its counter (the record's floor) is
+ * kept, never served.
+ */
+export type SealedStateStatus = 'current' | 'pending' | 'erased';
 
 /**
  * One sealed community state record (migration 220; sealed-names, slice E1): the name, slug or role
@@ -33,7 +37,7 @@ export type SealedStateStatus = 'current' | 'pending';
 @Index('IDX_sealed_state_record_session', ['sessionId'])
 @Index('IDX_sealed_state_record_workspace', ['workspaceId'])
 @Check('CK_sealed_state_kind', `"kind" IN ('community', 'salon', 'roles')`)
-@Check('CK_sealed_state_status', `"status" IN ('current', 'pending')`)
+@Check('CK_sealed_state_status', `"status" IN ('current', 'pending', 'erased')`)
 @Check('CK_sealed_state_origin', `"originHint" IN ('authored', 'mirrored')`)
 @Check('CK_sealed_state_counter', `"counter" BETWEEN 1 AND 4294967295`)
 @Check('CK_sealed_state_rev', `"basedOnPlainRev" >= 0`)
@@ -84,6 +88,14 @@ export class SealedStateRecord {
 
   @Column({ type: 'varchar', length: 16, default: 'current' })
   status: SealedStateStatus;
+
+  /**
+   * When the minter's account was erased (migration 241), stamped by `account-erasure.ts`; NULL while
+   * the minter exists. A sweep deletes the row 30 days later unless a present holder re-sealed the
+   * record (the new row has no stamp). `minterUserId` itself stays: the sealed header binds it.
+   */
+  @Column({ type: 'timestamp', nullable: true, default: null })
+  minterErasedAt: Date | null;
 
   @UpdateDateColumn()
   updatedAt: Date;

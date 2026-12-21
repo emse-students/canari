@@ -40,7 +40,10 @@ import * as crypto from 'crypto';
 import { Workspace } from './entities/workspace.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
-import { SealedStateRecord } from './entities/sealed-state-record.entity';
+import {
+  deleteCommunitySealedStateRecords,
+  deleteSalonSealedStateRecords,
+} from './sealed-state-deletion';
 import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
@@ -1722,8 +1725,8 @@ export class ChannelService implements OnApplicationBootstrap {
       await this.assertDeletionPremiseLocked(mgr, workspaceId, reason, premise, 'final');
       if (groupIds.length > 0) await mgr.query(DELETE_GROUP_DEPARTURES_SQL, [groupIds]);
       await mgr.delete(ChannelMessage, { workspaceId });
-      // The community's sealed state records (migration 220): no foreign key, so named by hand.
-      await mgr.delete(SealedStateRecord, { workspaceId });
+      // The community's sealed state records: plaintext rows first, then the records (one lock order).
+      await deleteCommunitySealedStateRecords(mgr, workspaceId);
       // SALON ROWS BEFORE MEMBERSHIP ROWS, the order a private-salon grant locks them in
       // (`grantPrivateChannelAccess`): the reverse is a deadlock cycle, and losing it here would
       // abort a deletion whose distribution groups are already gone.
@@ -4147,7 +4150,22 @@ export class ChannelService implements OnApplicationBootstrap {
 
     channel.name = trimmedName;
     // The one column: a save of this unlocked copy would write back its visibility and allowlist.
-    await this.channelRepo.update({ id: channelId }, { name: trimmedName });
+    // The salon's plaintext revision moves in the SAME statement (sealed-names E1b): a sealed record
+    // of the old name falls behind it, which is how the plaintext stays the authority while newer.
+    // RETURNING hands the writer the revision THIS write produced, read atomically with it: a
+    // sealed twin is sealed against it, never against a revision read afterwards (which another
+    // admin's write may have moved: two writers would then seal against the same number).
+    const updated = await this.channelRepo
+      .createQueryBuilder()
+      .update(Channel)
+      .set({ name: trimmedName, plainRev: () => '"plainRev" + 1' })
+      .where('id = :id', { id: channelId })
+      .returning('"plainRev"')
+      .execute();
+    const plainRev = Number((updated.raw as { plainRev: string }[])[0]?.plainRev ?? 0);
+    this.logger.debug(
+      `[STATE] salon ${channelId.slice(0, 8)} renamed at plain revision ${plainRev}`
+    );
 
     // The new NAME of a private salon is not the community's business.
     const audience = await this.channelAudience(channel);
@@ -4157,7 +4175,7 @@ export class ChannelService implements OnApplicationBootstrap {
       audience
     );
 
-    return { success: true, channelId, name: channel.name };
+    return { success: true, channelId, name: channel.name, plainRev };
   }
 
   /** Returns the channel's current access settings plus the workspace's available roles. */
@@ -4683,8 +4701,8 @@ export class ChannelService implements OnApplicationBootstrap {
     // `channel_messages` is the only one keyed by channel - checked, not assumed.
     await this.channelRepo.manager.transaction(async (mgr) => {
       await mgr.delete(ChannelMessage, { channelId });
-      // The salon's sealed name record (migration 220), keyed by channel and not by a foreign key.
-      await mgr.delete(SealedStateRecord, { channelId });
+      // The salon's sealed name record: the salon row locked first (the one lock order).
+      await deleteSalonSealedStateRecords(mgr, channelId);
       await mgr.delete(Channel, { id: channelId });
     });
 
@@ -8156,20 +8174,39 @@ export class ChannelService implements OnApplicationBootstrap {
       });
       if (!locked) throw new NotFoundException(communityRefusal(ROLE_NOT_FOUND, 'Role not found'));
       locked.displayLabel = label;
-      return roles.save(locked);
+      const savedRole = await roles.save(locked);
+      // The roles' plaintext revision moves in the same transaction as the label (sealed-names E1b),
+      // and is read back, with every custom label, in that SAME transaction: the answer is exactly
+      // what this write produced, so a sealed twin cannot carry a label map a later write changed.
+      await em.getRepository(Workspace).increment({ id: workspaceId }, 'plainRevRoles', 1);
+      const ws = await em.getRepository(Workspace).findOne({ where: { id: workspaceId } });
+      const all = await roles.find({ where: { workspaceId } });
+      const labels: Record<string, string> = {};
+      for (const r of all) {
+        if (typeof r.displayLabel === 'string' && r.displayLabel.length > 0) {
+          labels[r.id] = r.displayLabel;
+        }
+      }
+      return { role: savedRole, plainRevRoles: Number(ws?.plainRevRoles ?? 0), labels };
     });
 
     this.logger.log(
       `[ROLE] renamed role=${roleId} workspace=${workspaceId} label=${label === null ? 'default' : `${Array.from(label).length} chars`} by=${actorUserId.slice(0, 8)}`
     );
     try {
-      await this.announceRoleToCommunity(saved, true);
+      await this.announceRoleToCommunity(saved.role, true);
     } catch (e) {
       this.logger.warn(
         `[ROLE] renamed but the community was not told role=${roleId}: ${e instanceof Error ? e.message : String(e)}`
       );
     }
-    return { roleId: saved.id, roleName: saved.name, label: saved.displayLabel ?? null };
+    return {
+      roleId: saved.role.id,
+      roleName: saved.role.name,
+      label: saved.role.displayLabel ?? null,
+      plainRevRoles: saved.plainRevRoles,
+      labels: saved.labels,
+    };
   }
 
   /**

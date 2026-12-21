@@ -199,14 +199,16 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // A sealed community state record (migration 220, sealed-names): the minter's id is read by a
   // reader as the session's ENDORSED minter, bound into the sealed header (the AES-GCM additional
   // data) and the endorsement, so the column is a copy of what the record itself carries. Rewriting
-  // the column would break only the reader's author check, never the sealed content; the record
-  // outlives its erased author until slice E1b settles how long an erased id may stay (a server
-  // deadline or a deletion, and a re-seal by a present device), which must be decided BEFORE the
-  // first row is written. Until then nothing writes the table, so the column is empty.
+  // the column would break only the reader's author check, never the sealed content. HOW LONG AN
+  // ERASED ID STAYS IS BOUNDED (E1b, 2026-12-20): the erasure STAMPS `minterErasedAt` on the rows
+  // (migration 241, the statement below), a present permission holder re-seals the record (the new
+  // row carries no stamp), and a daily sweep turns a stamped row into a TOMBSTONE 30 days later
+  // (`SealedStateWriterService.sweepOnce`: the counter kept as the record's floor, no id and no
+  // content).
   'sealed_state_records.minterUserId': {
     action: 'kept',
     reason:
-      'a copy of the minter bound in the sealed header; a reader checks it against the endorsed minter, so how long an erased id stays is settled by E1b before the first write',
+      'a copy of the minter bound in the sealed header; stamped minterErasedAt at the erasure and erased to a tombstone 30 days later (counter kept, no id, no content) unless a present holder re-sealed it',
   },
   // How the account's key-group departures ended (migration 108). Once the account is gone no
   // device of it can take a seat, so the outcomes have nothing left to decide.
@@ -1133,6 +1135,19 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
                    array_remove(string_to_array("allowedUsers", ','), lower($1)), ','),
                  "accessRevision" = "accessRevision" + 1
            WHERE lower($1) = ANY(string_to_array("allowedUsers", ','))`,
+  },
+  // LOCK ORDER (sealed-names E1b): the plaintext rows BEFORE sealed_state_records, everywhere. This
+  // list updates `channel_workspaces` ("channel_workspaces", above) and then `channels`
+  // ("channel_allowed_users", above), and ONLY THEN stamps the records, so it is the LAST statement
+  // touching either plaintext table: a confirm holds a salon `FOR SHARE` then its record, and a stamp
+  // placed before the salon update was a 40P01 cycle with it. Keep it after every such statement.
+  // A sealed state record outlives its erased minter, but not for ever: the stamp starts the 30 days
+  // a present holder has to re-seal it (the new row carries none), after which the daily sweep
+  // erases it to a counter-only tombstone (migration 241 and 242; `SealedStateWriterService.sweepOnce`). `minterUserId` stays: the
+  // sealed header binds it.
+  {
+    label: 'sealed_state_records_minter',
+    sql: `UPDATE sealed_state_records SET "minterErasedAt" = now() WHERE "minterUserId" = $1 AND "minterErasedAt" IS NULL`,
   },
   // Its mention on OTHER people's posts: the column (comma-joined, ids compared lower-cased) ...
   {
