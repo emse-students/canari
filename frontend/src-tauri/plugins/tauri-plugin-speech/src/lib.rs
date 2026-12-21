@@ -46,6 +46,14 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         .setup(|_app, _api| {
             #[cfg(mobile)]
             {
+                // A note left by a process that died mid-transcription is plaintext: no call exists
+                // yet, so everything in the directory is a leftover.
+                match _app.path().app_cache_dir() {
+                    Ok(dir) => {
+                        temp_audio::purge(&dir.join(temp_audio::SUBDIR));
+                    }
+                    Err(e) => log::warn!("speech: cache directory unavailable, no purge: {e}"),
+                }
                 let speech = mobile::init(_app, _api)?;
                 _app.manage(speech);
             }

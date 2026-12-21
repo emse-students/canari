@@ -33,5 +33,6 @@ android {
 }
 
 dependencies {
+    implementation("androidx.annotation:annotation:1.8.0")
     implementation(project(":tauri-android"))
 }

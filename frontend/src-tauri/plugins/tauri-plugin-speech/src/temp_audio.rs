@@ -8,6 +8,10 @@ pub struct TempAudio {
     path: PathBuf,
 }
 
+/// The cache subdirectory every note's audio lives in, and the only one `purge` touches.
+#[cfg(mobile)]
+pub const SUBDIR: &str = "speech";
+
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl TempAudio {
@@ -25,6 +29,29 @@ impl TempAudio {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// Deletes every file `TempAudio` could have left in `dir`: a process that died mid-transcription
+/// leaves a plaintext voice note there. Run at the plugin's setup, before any call can exist, so
+/// anything found is a leftover by construction (a proof, not a clock). Only `speech-*.wav` names go.
+pub fn purge(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        log::debug!("speech: no leftover directory to purge");
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("speech-") && name.ends_with(".wav") {
+            match std::fs::remove_file(entry.path()) {
+                Ok(()) => removed += 1,
+                Err(e) => log::warn!("speech: leftover audio not removed: {:?}", e.kind()),
+            }
+        }
+    }
+    log::debug!("speech: purged {removed} leftover audio file(s)");
+    removed
 }
 
 impl Drop for TempAudio {
@@ -52,6 +79,20 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"abc");
         drop(audio);
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn purge_removes_leftover_notes_and_nothing_else() {
+        let dir = scratch("purge");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("speech-1-0.wav"), b"old note").unwrap();
+        std::fs::write(dir.join("speech-1-1.wav"), b"old note").unwrap();
+        std::fs::write(dir.join("keep.txt"), b"other").unwrap();
+        assert_eq!(purge(&dir), 2);
+        assert!(!dir.join("speech-1-0.wav").exists());
+        assert!(dir.join("keep.txt").exists());
+        assert_eq!(purge(&dir.join("missing")), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

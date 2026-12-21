@@ -14,6 +14,7 @@ import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import androidx.annotation.RequiresApi
 import app.tauri.PermissionState
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -51,6 +52,21 @@ class SpeechPlugin(private val activity: Activity) : Plugin(activity) {
 
     private val main = Handler(Looper.getMainLooper())
 
+    /**
+     * The one transcription in flight, as the way to end it: a refusal plus the recogniser's
+     * destruction. Main thread only. The platform recogniser serves one request at a time, so a
+     * second call while one runs is refused, and an activity that dies ends the one in flight
+     * (a recogniser that never calls back is tied to this event, not to a timer).
+     */
+    private var endInFlight: ((String) -> Unit)? = null
+
+    override fun onDestroy() {
+        main.post {
+            if (endInFlight != null) Log.w(TAG, "onDestroy: ending the transcription in flight")
+            endInFlight?.invoke(SpeechRefusals.FAILED)
+        }
+    }
+
     private fun refuse(invoke: Invoke, refusal: String) {
         val result = JSObject()
         result.put("refusal", refusal)
@@ -78,26 +94,37 @@ class SpeechPlugin(private val activity: Activity) : Plugin(activity) {
             refuse(invoke, SpeechRefusals.OS_TOO_OLD)
             return
         }
-        if (getPermissionState(MIC_ALIAS) != PermissionState.GRANTED) {
-            Log.d(TAG, "transcribe: asking for the microphone permission first")
-            requestPermissionForAlias(MIC_ALIAS, invoke, "microphoneAnswer")
-            return
-        }
-        start(invoke, args)
+        start(invoke, args, askedForMicrophone = false)
     }
 
+    /** Runs after the system's permission dialog, which is only ever shown by [askThenRetry]. */
     @PermissionCallback
     fun microphoneAnswer(invoke: Invoke) {
         if (getPermissionState(MIC_ALIAS) == PermissionState.GRANTED) {
-            Log.d(TAG, "microphoneAnswer: granted")
-            start(invoke, invoke.parseArgs(TranscribeArgs::class.java))
+            Log.d(TAG, "microphoneAnswer: granted, retrying once")
+            start(invoke, invoke.parseArgs(TranscribeArgs::class.java), askedForMicrophone = true)
         } else {
             Log.w(TAG, "microphoneAnswer: denied")
             refuse(invoke, SpeechRefusals.PERMISSION_DENIED)
         }
     }
 
-    private fun start(invoke: Invoke, args: TranscribeArgs) {
+    /**
+     * The recogniser said it lacks a permission: ask for the microphone ONCE and retry, never up
+     * front (a file source may not need it at all). Already asked, or already granted and still
+     * refused, is a refusal the user reads.
+     */
+    private fun askThenRetry(invoke: Invoke, askedForMicrophone: Boolean) {
+        if (askedForMicrophone || getPermissionState(MIC_ALIAS) == PermissionState.GRANTED) {
+            Log.w(TAG, "askThenRetry: permission refused again, giving up")
+            refuse(invoke, SpeechRefusals.PERMISSION_DENIED)
+            return
+        }
+        Log.d(TAG, "askThenRetry: the recogniser wants the microphone permission")
+        requestPermissionForAlias(MIC_ALIAS, invoke, "microphoneAnswer")
+    }
+
+    private fun start(invoke: Invoke, args: TranscribeArgs, askedForMicrophone: Boolean) {
         // The Rust command wrote the file under our cache directory; anything else is refused.
         val file = File(args.path)
         val inCache = isUnder(activity.cacheDir.canonicalPath, file.canonicalPath)
@@ -106,61 +133,104 @@ class SpeechPlugin(private val activity: Activity) : Plugin(activity) {
             refuse(invoke, SpeechRefusals.FAILED)
             return
         }
-        main.post { checkPackThenListen(invoke, file, args.language) }
+        main.post { checkPackThenListen(invoke, file, args.language, askedForMicrophone) }
     }
 
     /** Main thread: the recogniser and its callbacks live there. */
-    private fun checkPackThenListen(invoke: Invoke, file: File, language: String) {
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun checkPackThenListen(
+        invoke: Invoke,
+        file: File,
+        language: String,
+        askedForMicrophone: Boolean,
+    ) {
+        if (endInFlight != null) {
+            Log.w(TAG, "checkPackThenListen: another transcription is running, refused")
+            refuse(invoke, SpeechRefusals.FAILED)
+            return
+        }
         if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(activity)) {
             Log.w(TAG, "checkPackThenListen: no on-device recogniser on this phone")
             refuse(invoke, SpeechRefusals.OS_TOO_OLD)
             return
         }
-        val recognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(activity)
+        val recognizer =
+            try {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(activity)
+            } catch (e: Exception) {
+                Log.e(TAG, "ERROR checkPackThenListen: the recogniser could not be created: ${e.javaClass.simpleName}")
+                refuse(invoke, SpeechRefusals.FAILED)
+                return
+            }
         val settled = AtomicBoolean(false)
-        fun settle(block: () -> Unit) {
+        /** Ends the run once: `answer` runs first (it resolves the invoke), then the recogniser dies. */
+        fun settle(answer: () -> Unit) {
             if (!settled.compareAndSet(false, true)) return
-            block()
-            recognizer.destroy()
+            endInFlight = null
+            try {
+                answer()
+            } finally {
+                try {
+                    recognizer.destroy()
+                } catch (e: Exception) {
+                    Log.w(TAG, "settle: destroy failed: ${e.javaClass.simpleName}")
+                }
+            }
         }
+        /** The run ended with a recogniser error code: a permission error asks once, the rest refuse. */
+        fun settleError(code: Int) {
+            if (refusalForError(code) == SpeechRefusals.PERMISSION_DENIED) {
+                settle { askThenRetry(invoke, askedForMicrophone) }
+            } else {
+                settle { refuse(invoke, refusalForError(code)) }
+            }
+        }
+        endInFlight = { refusal -> settle { refuse(invoke, refusal) } }
         val probe = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language)
-        recognizer.checkRecognitionSupport(
-            probe,
-            activity.mainExecutor,
-            object : RecognitionSupportCallback {
-                override fun onSupportResult(support: RecognitionSupport) {
-                    val pack =
-                        languagePackState(
-                            language,
-                            support.installedOnDeviceLanguages,
-                            support.supportedOnDeviceLanguages,
-                        )
-                    Log.d(TAG, "onSupportResult: pack=$pack") // log-safe: an enum constant naming a pack state, no language and no content
-                    if (pack != LanguagePack.INSTALLED) {
-                        Log.w(TAG, "onSupportResult: the offline language pack is not installed")
-                        settle { refuse(invoke, SpeechRefusals.LANGUAGE_PACK_MISSING) }
-                        return
+        try {
+            recognizer.checkRecognitionSupport(
+                probe,
+                activity.mainExecutor,
+                object : RecognitionSupportCallback {
+                    override fun onSupportResult(support: RecognitionSupport) {
+                        val pack =
+                            languagePackState(
+                                language,
+                                support.installedOnDeviceLanguages,
+                                support.supportedOnDeviceLanguages,
+                            )
+                        Log.d(TAG, "onSupportResult: pack=$pack") // log-safe: an enum constant naming a pack state, no language and no content
+                        if (pack != LanguagePack.INSTALLED) {
+                            Log.w(TAG, "onSupportResult: the offline language pack is not installed")
+                            settle { refuse(invoke, SpeechRefusals.LANGUAGE_PACK_MISSING) }
+                            return
+                        }
+                        listen(invoke, file, language, recognizer, ::settle, ::settleError)
                     }
-                    listen(invoke, file, language, recognizer, ::settle)
-                }
 
-                override fun onError(error: Int) {
-                    val code = error
-                    Log.e(TAG, "ERROR onError: checkRecognitionSupport failed, code=$code")
-                    settle { refuse(invoke, refusalForError(code)) }
-                }
-            },
-        )
+                    override fun onError(error: Int) {
+                        val code = error
+                        Log.e(TAG, "ERROR onError: checkRecognitionSupport failed, code=$code")
+                        settleError(code)
+                    }
+                },
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "ERROR checkPackThenListen: checkRecognitionSupport threw: ${e.javaClass.simpleName}")
+            settle { refuse(invoke, SpeechRefusals.FAILED) }
+        }
     }
 
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun listen(
         invoke: Invoke,
         file: File,
         language: String,
         recognizer: SpeechRecognizer,
         settle: (() -> Unit) -> Unit,
+        settleError: (Int) -> Unit,
     ) {
         // A pipe, so the recogniser reads raw PCM and the 44 header bytes never reach it as sound.
         val pipe = ParcelFileDescriptor.createPipe()
@@ -211,10 +281,8 @@ class SpeechPlugin(private val activity: Activity) : Plugin(activity) {
                 override fun onError(error: Int) {
                     val code = error
                     Log.w(TAG, "onError: the recogniser ended with code=$code")
-                    settle {
-                        readSide.close()
-                        refuse(invoke, refusalForError(code))
-                    }
+                    readSide.close()
+                    settleError(code)
                 }
 
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -226,7 +294,13 @@ class SpeechPlugin(private val activity: Activity) : Plugin(activity) {
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             }
         )
-        Log.d(TAG, "listen: started")
-        recognizer.startListening(intent)
+        try {
+            Log.d(TAG, "listen: started")
+            recognizer.startListening(intent)
+        } catch (e: Exception) {
+            Log.e(TAG, "ERROR listen: startListening threw: ${e.javaClass.simpleName}")
+            readSide.close()
+            settle { refuse(invoke, SpeechRefusals.FAILED) }
+        }
     }
 }

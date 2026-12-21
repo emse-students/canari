@@ -23,8 +23,15 @@ class SpeechPlugin: Plugin {
     let language: String
   }
 
-  /// The task on screen: kept alive here (it is cancelled when nothing retains it) and settled once.
-  private var task: SFSpeechRecognitionTask?
+  /// One in-flight transcription: its task (cancelled when nothing retains it) and whether it has
+  /// answered. A class, so the callback and the table share ONE `settled` flag under any Swift mode.
+  private final class Run {
+    var task: SFSpeechRecognitionTask?
+    var settled = false
+  }
+
+  /// The runs in flight, keyed per invoke: a second note must never cancel the first. Main queue only.
+  private var runs: [UUID: Run] = [:]
 
   private func refuse(_ invoke: Invoke, _ refusal: String) {
     invoke.resolve(["refusal": refusal])
@@ -81,12 +88,14 @@ class SpeechPlugin: Plugin {
     let request = SFSpeechURLRecognitionRequest(url: url)
     request.requiresOnDeviceRecognition = true
     request.shouldReportPartialResults = false
-    var settled = false
-    task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+    let id = UUID()
+    let run = Run()
+    runs[id] = run
+    run.task = recognizer.recognitionTask(with: request) { [weak self] result, error in
       DispatchQueue.main.async {
-        guard !settled else { return }
+        guard !run.settled else { return }
         if let result = result, result.isFinal {
-          settled = true
+          run.settled = true
           let text = result.bestTranscription.formattedString
             .trimmingCharacters(in: .whitespacesAndNewlines)
           SpeechLog.log.debug("recognise: done, \(text.count, privacy: .public) chars")
@@ -95,14 +104,14 @@ class SpeechPlugin: Plugin {
           } else {
             invoke.resolve(["text": text])
           }
-          self?.task = nil
+          self?.runs[id] = nil
         } else if let error = error {
-          settled = true
+          run.settled = true
           let code = (error as NSError).code
           SpeechLog.log.warning("recognise: ended with an error, code \(code, privacy: .public)")
           // kAFAssistantErrorDomain 1110: no speech detected.
           self?.refuse(invoke, code == 1110 ? "no-speech" : "failed")
-          self?.task = nil
+          self?.runs[id] = nil
         }
       }
     }

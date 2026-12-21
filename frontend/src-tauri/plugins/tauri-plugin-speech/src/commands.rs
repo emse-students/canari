@@ -58,7 +58,7 @@ pub(crate) async fn transcribe<R: Runtime>(
             .path()
             .app_cache_dir()
             .map_err(|_| crate::Error::NoCacheDir)?
-            .join("speech");
+            .join(crate::temp_audio::SUBDIR);
         let audio = crate::temp_audio::TempAudio::write(&dir, bytes)?;
         let path = audio.path().to_string_lossy().into_owned();
         let answer = app.speech().transcribe(path, language.to_string()).await;

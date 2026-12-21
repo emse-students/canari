@@ -55,15 +55,23 @@ describe('nativeSpeechAvailable', () => {
     expect(call).toHaveBeenCalledWith('plugin:speech|speech_availability');
   });
 
-  it('is false, and logged, when the question fails or the answer is not a clear yes', async () => {
+  it('is false, and logged, when the question fails, and asks again next time', async () => {
     expect(
       await nativeSpeechAvailable(async () => {
         throw new Error('boom');
       })
     ).toBe(false);
     expect(console.warn).toHaveBeenCalled();
-    resetNativeSpeechAvailability();
-    expect(await nativeSpeechAvailable(async () => ({ available: 'yes' }))).toBe(false);
+    const retry = vi.fn(async () => ({ available: true }));
+    expect(await nativeSpeechAvailable(retry)).toBe(true);
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a definite no, and treats an answer that is not a clear yes as no', async () => {
+    const call = vi.fn(async () => ({ available: 'yes' }));
+    expect(await nativeSpeechAvailable(call)).toBe(false);
+    expect(await nativeSpeechAvailable(call)).toBe(false);
+    expect(call).toHaveBeenCalledTimes(1);
   });
 });
 

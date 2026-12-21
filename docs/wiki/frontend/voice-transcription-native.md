@@ -55,9 +55,16 @@ has and keeps current. The owner chose the system recogniser (2026-12-16).
 - **The answer is `{ text }` or `{ refusal }`**, never a rejection for a refusal (a refusal is an answer):
   `language-pack-missing | permission-denied | os-too-old | no-speech | failed`. The page turns each into
   a sentence; `no-speech` shares the "nothing recognised" sentence, `failed` the generic one.
+- **Plaintext on disk, and for how long.** The note's decoded audio is a plaintext WAV in the app-private
+  cache directory (`cache/speech/`, excluded from backup: `allowBackup=false` on Android, the caches
+  directory on iOS), for the length of one call. It is deleted when the call ends, whatever the answer,
+  and again at the plugin's next start (`purge`, run before any call can exist), so a process that died
+  mid-transcription leaves it until the next launch and no longer.
 - **Android**: `createOnDeviceSpeechRecognizer`, `checkRecognitionSupport` first, the file fed through a
-  pipe so the 44 header bytes never reach the recogniser as sound, `RECORD_AUDIO` asked at the first use
-  when not granted. A pack that is supported but not installed is `language-pack-missing` for now: the
+  pipe so the 44 header bytes never reach the recogniser as sound. `RECORD_AUDIO` is NOT asked up front:
+  only when the recogniser answers `ERROR_INSUFFICIENT_PERMISSIONS`, then the run is retried once. One
+  transcription runs at a time (a second is refused), a recogniser that throws is `failed`, and one that
+  never calls back is ended by the activity's destroy, not by a timer. iOS keeps one run per call. A pack that is supported but not installed is `language-pack-missing` for now: the
   `triggerModelDownload` offer is left for after the first reading, because the system's own download UI
   and size are the system's.
 - **iOS**: `SFSpeechRecognizer` with `requiresOnDeviceRecognition = true`, only after

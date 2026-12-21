@@ -56,8 +56,8 @@ let availability: Promise<boolean> | null = null;
 
 /**
  * Whether this phone can transcribe a file offline (Android 13+ with the on-device recogniser, iOS).
- * Asked once per run of the app; a failure of the question is "no" and is logged, so the action is
- * simply absent instead of offered and broken.
+ * A definite answer is kept for the run of the app; a failure of the question is "no" for that block,
+ * logged and NOT kept, so a transient failure never hides the action until the next launch.
  */
 export function nativeSpeechAvailable(call: SpeechInvoke = invoke): Promise<boolean> {
   if (availability === null) {
@@ -65,7 +65,9 @@ export function nativeSpeechAvailable(call: SpeechInvoke = invoke): Promise<bool
     availability = call(speechCommand('speechAvailability'))
       .then((raw) => (raw as { available?: unknown } | null)?.available === true)
       .catch((err) => {
-        console.warn('[transcription] the availability question failed', err);
+        // A failed question is not an answer: forget it so the next block asks again.
+        console.warn('[transcription] the availability question failed, not cached', err);
+        availability = null;
         return false;
       });
   }
