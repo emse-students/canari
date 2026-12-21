@@ -128,12 +128,6 @@ export class MinesweeperController {
     return this.minesweeperService.promos(userId);
   }
 
-  /** The caller's own ranked record: played, won, best / average / median, recent wins, rank. */
-  @Get('stats')
-  stats(@Headers('x-user-id') userId: string) {
-    return this.minesweeperService.stats(userId);
-  }
-
   /**
    * The phone declares an event the server cannot see (only a won game reaches it): the event must be declarable and
    * the ranked challenge, when one is needed, the caller's and started. Returns what was newly earned, a secret one
