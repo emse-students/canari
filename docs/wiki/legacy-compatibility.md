@@ -36,6 +36,7 @@ reads `1.12.0` (both do).
 | The client still declaring `admin-queues-1` on the socket (`ADMIN_QUEUES_CAPABILITY`, `SOCKET_CAPABILITIES`) | both estates serve `1.8.4` or later and no rollback goes below it | **REMOVED**: the constant, its list entry and the test's expectation; the gateway still reads the name as declaring nothing |
 | A cross-tab `outbox_entry_*` event with no `conversationId` (`onTabOutboxEvent`, dated 2026-12-15) | a date, past | **REMOVED**: the shim block and its four tests; `conversationId` is required on the three event types and on their three publishers |
 | A visible system notice with no `message_id` (dated 2026-12-15) | the archive past 90 days AND a floor that mints the id | **KEPT, premise refuted 2026-12-21**: a silent `groupNamed` statement draws a notice with no id of its own, so requiring one would drop it ([entry](#2026-12-15---a-visible-system-notice-with-no-message_id)) |
+| A form editor that cannot draw a priced grid's "Obligatoire" switch (`productGridRequiredOnSave`'s `chosen = false` branch, `revisionItems`, the payload's `gridRequiredSwitch`) | floor `1.6.12` AND the `form_drafts` count of old-editor revisions at 0 | **REMOVED**, count read 0 on both estates 2026-12-21: `productGridRequiredOnSave` reads `item.required === true` alone (both copies of the contract), `ProductGridFormContext` lost its two fields, `revisionItems`, `gridRequiredPayload` and the DTO field are gone, specs updated |
 | The `DEVICE_REVOKED` accusing wording, the keyset pull's `after` date form, the `rankedFeeds`/`formAnswerEdit`/`eventReach`/`formWaitlist`/`myAnswers` client branches, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT**: each is its own pull request (the keyset form is a hot path of the delivery service and wants a deep review) |
 
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
@@ -1326,30 +1327,6 @@ check carries `waitlist.open`, which an older server never sends, and an older s
 estates deployed past it), the client branch for `false` may go; the field stays, always `true`
 ([forms](frontend/modules/forms.md#a-waiting-list-on-a-limited-form-owner-decision-of-2026-11-23-180)).
 
-### Removal once `minClientVersion` passes `1.6.12` - a form editor that cannot draw a priced grid's "Obligatoire" switch (owner, 2026-11-13)
-
-**Site:** `productGridRequiredOnSave` (`product-grid-contract.ts`, both copies), its `chosen = false`
-branch, read by `normaliseProductGridItems` (`forms/product-grid.ts`) and the editor's
-`revisionItems` (`frontend/src/lib/forms/itemsPayload.ts`); the payload field `gridRequiredSwitch`
-(`CreateFormDto`, `GRID_REQUIRED_SWITCH`).
-**What it humours:** an editor from `1.6.6` to `1.6.11` sends `required: true` on EVERY priced grid -
-the flag meant nothing then ([forms](frontend/modules/forms.md#the-priced-grid-product_grid-wp-g1-2026-11-06)).
-Honoured as sent, an old app's edit would make every grid of the form required. So a save without
-`gridRequiredSwitch: true` keeps each grid's STORED flag and stores a new grid optional, and a
-revision such an editor saved opens in a current editor with the same rule. **The cost while it
-stands:** an old app cannot change a grid's switch (the web and an updated app can).
-**A tolerated degradation beside it, no shim:** an old FILL page still holds a send on "Commandez au
-moins un article" when no visible grid holds a unit (the rule this release removed - stricter than
-the server), and does not mark a required grid on its card; the server's `FORM_ANSWER_MISSING`, which
-it words generically, holds the send instead.
-**Removal condition:** `minClientVersion` at or above `1.6.12` on both estates, AND no open revision
-saved by an old editor still holding a grid -
-`SELECT count(*) FROM form_drafts WHERE document IS NOT NULL AND NOT coalesce((document ->> 'gridRequiredSwitch')::boolean, false) AND document -> 'items' @> '[{"type":"product_grid"}]'`
-reads 0 on both. Then, in one pull request: `productGridRequiredOnSave` reads `item.required === true`
-alone (its `chosen` and `stored` parameters go, and `ProductGridFormContext`'s two fields), delete
-`revisionItems` and its call, stop sending `gridRequiredSwitch` and delete its DTO field (the
-`whitelist` pipe strips it from any client still sending it), and delete this entry.
-
 ### No date yet - a form editor newer than its server (2026-11-08)
 
 **Site:** `serverFormDrafts()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read by the
@@ -1369,7 +1346,7 @@ estates deployed past it), the client branch for `false` may go; the field stays
 
 **Site:** `gridRequiredSwitchOn()` (`frontend/src/lib/forms/gridRequiredGate.ts`, over
 `serverGridRequiredSwitch()` in `stores/appVersionCheck.svelte.ts`), read by `FormBuilder`,
-`ProductGridQuestion`, both editor pages (`gridRequiredPayload`, `toFormItemsPayload`) and both fill
+`ProductGridQuestion`, both editor pages (`toFormItemsPayload`) and both fill
 pages and `BookingSheet` (`firstMissingAnswer`'s `gridSwitch`); the server half is
 `gridRequiredSwitch: true` in core-service's `GET /api/version`. Beside it, the words of the two
 codes an older server still says (`PRODUCT_GRID_NOT_REQUIRED` in `productGridDefinitionMessage`,

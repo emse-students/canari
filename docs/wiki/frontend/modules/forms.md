@@ -3757,12 +3757,7 @@ and key, and moves the base of an open revision built on the form (so its public
 `FORM_CHANGED_SINCE_REVISION`); `product-grid-required.integration.spec.ts` proves it, the idempotence
 and the ROLLBACK statement of its header.
 
-**An editor older than the switch** (native `1.6.6`..`1.6.11`) sends `required: true` on every grid,
-meaning nothing. This editor marks its payload `gridRequiredSwitch: true` (`GRID_REQUIRED_SWITCH`,
-never stored); a save WITHOUT it keeps each grid's STORED flag and stores a new grid optional
-(`productGridRequiredOnSave`, the contract) - an old editor neither makes a grid required by surprise
-nor drops a choice a newer one made. A revision such an editor saved opens here with the same rule
-(`revisionItems`). [LEGACY] in [legacy-compatibility](../../legacy-compatibility.md). An older FILL
+**An editor older than the switch** (native `1.6.6`..`1.6.11`) sent `required: true` on every grid, meaning nothing; the floor passed it (`1.12.0`) and the server now stores `required` as sent (`productGridRequiredOnSave`, the contract). `gridRequiredSwitch` is no longer sent or read (the whitelist pipe strips it from any client still sending it). An older FILL
 page still holds a send on "Commandez au moins un article" across the grids (stricter than the server)
 and does not mark a required grid's card - the server's `FORM_ANSWER_MISSING` then words it.
 
@@ -3825,7 +3820,7 @@ personal form), `_GUEST_PRICE_MISSING` (a public form without the price a guest 
 the rest of completeness), `_PRICES_INCOMPLETE` (exactly one price per category x axis key),
 `_PRICE_INVALID` (integer cents, 0..1 000 000). The grid is STORED normalised: known fields only,
 labels trimmed, the tier criterion as the parser returned it, `required` as
-`productGridRequiredOnSave` decides (above). An edit that only opens the link or
+`productGridRequiredOnSave` reads (the manager's switch, as sent). An edit that only opens the link or
 switches payment off is judged against the stored grids. A `productGrid` sent on another type is
 dropped. The prices enter `priceFingerprint`, so a list moving a grid price meets
 `assertKindMayPrice` like any other price.
