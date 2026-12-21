@@ -640,6 +640,10 @@ infers the other's platform, and nothing is learnt by being refused.
   `openProvenStore` refuses to open the plugin store at all, and refuses again when the opened map
   disagrees with the file, so `clearNativeRefreshToken` and `writeNativeRefreshToken` can never save an
   unloaded map over the real file (a sign-out that cannot clear logs an error and goes on).
+  Every read, write and clear of the file goes through ONE queue in `nativeRefreshToken.ts`, because the
+  plugin's `save()` is a truncate-then-write: a probe landing mid-save would read a torn file as `corrupt`,
+  which is taken for a lost credential. A store that disagrees with a readable file is reloaded ONCE and
+  compared again before the refusal, so a stale cached map does not fail every later sign-in.
 - **The cookie is still SET for everyone**, including the clients that will drop it. It is unreadable
   by the page's own JavaScript, so it stays the better credential wherever it survives - and
   `tauri://localhost` is also macOS and a Linux desktop build, where nobody has measured whether it does.

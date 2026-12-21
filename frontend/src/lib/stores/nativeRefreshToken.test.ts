@@ -35,10 +35,18 @@ let storeBroken = false;
 let fileUnreadable = false;
 let storeLoadsEmpty = false;
 let saves = 0;
+let loads = 0;
+let fileCorrupt = false;
+/** Heals a store whose load failed when `reload` is asked (the file became readable). */
+let reloadHeals = false;
+/** Holds `save()` open, the way a truncate-then-write is for an instant; the file is TORN meanwhile. */
+let saveGate: Promise<void> | null = null;
+let tornWhileSaving = false;
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: async (command: string) => {
     if (command !== 'native_credential_probe') throw new Error(`unexpected command ${command}`);
     if (fileUnreadable) return { state: 'unreadable', kind: 'PermissionDenied', errno: 1 };
+    if (fileCorrupt || tornWhileSaving) return { state: 'corrupt' };
     const token = storeData.get('refresh_token');
     if (typeof token === 'string') return { state: 'present', token };
     return {
@@ -50,11 +58,22 @@ vi.mock('@tauri-apps/api/core', () => ({
 vi.mock('@tauri-apps/plugin-store', () => ({
   load: async () => {
     if (storeBroken) throw new Error('store unavailable');
+    loads++;
     return {
       get: async (k: string) => (storeLoadsEmpty ? undefined : storeData.get(k)),
       set: async (k: string, v: unknown) => void storeData.set(k, v),
       delete: async (k: string) => void storeData.delete(k),
-      save: async () => void saves++,
+      reload: async () => {
+        if (reloadHeals) storeLoadsEmpty = false;
+      },
+      save: async () => {
+        saves++;
+        if (saveGate) {
+          tornWhileSaving = true;
+          await saveGate;
+          tornWhileSaving = false;
+        }
+      },
     };
   },
 }));
@@ -212,6 +231,11 @@ describe('an unreadable credential file is not an empty one', () => {
     fileUnreadable = false;
     storeLoadsEmpty = false;
     saves = 0;
+    loads = 0;
+    fileCorrupt = false;
+    reloadHeals = false;
+    saveGate = null;
+    tornWhileSaving = false;
   });
 
   it('reads null only when the file is provably absent', async () => {
@@ -251,9 +275,51 @@ describe('an unreadable credential file is not an empty one', () => {
     vi.restoreAllMocks();
   });
 
+  it('maps a corrupt file to null in the read and to lost in the cause (it is final)', async () => {
+    fileCorrupt = true;
+    expect(await readNativeRefreshToken()).toBeNull();
+    expect(await whyNoNativeRefreshToken()).toBe('lost');
+  });
+
+  it('never opens the plugin store to read (its load is what swallows the failure)', async () => {
+    storeData.set('refresh_token', 'tok');
+    await readNativeRefreshToken();
+    await whyNoNativeRefreshToken();
+    expect(loads).toBe(0);
+  });
+
+  it('a read issued during a pending write waits for it, so it never reads a torn file', async () => {
+    storeData.set('refresh_token', 'old');
+    let release: () => void = () => {};
+    saveGate = new Promise<void>((resolve) => (release = resolve));
+    const writing = writeNativeRefreshToken('new');
+    await vi.waitFor(() => expect(tornWhileSaving).toBe(true));
+    let settled = false;
+    const reading = readNativeRefreshToken().then((t) => {
+      settled = true;
+      return t;
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(settled).toBe(false); // without the queue it answered null from the torn file
+    release();
+    await writing;
+    await expect(reading).resolves.toBe('new');
+  });
+
+  it('reloads a store that disagrees once, and goes on when it then agrees', async () => {
+    storeData.set('refresh_token', 'tok');
+    storeLoadsEmpty = true;
+    reloadHeals = true;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(clearNativeRefreshToken()).resolves.toBeUndefined();
+    expect(saves).toBe(1);
+    vi.restoreAllMocks();
+  });
+
   it('refuses when the opened store disagrees with a readable file (it did not load)', async () => {
     storeData.set('refresh_token', 'tok');
-    storeLoadsEmpty = true; // the file reads, the plugin's own load did not
+    storeLoadsEmpty = true; // the file reads, the plugin's own load did not, and a reload does not help
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await expect(clearNativeRefreshToken()).rejects.toBeInstanceOf(NativeCredentialUnreadableError);
     expect(saves).toBe(0);

@@ -155,6 +155,24 @@ export class NativeCredentialUnreadableError extends Error {
   }
 }
 
+/**
+ * THE TAIL OF THE QUEUE every access to the file goes through - see {@link exclusively}.
+ */
+let fileQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs `task` once every access queued before it has settled, and before any queued after it. The
+ * plugin's `save()` is a truncate-then-write (not atomic), so a probe landing in the middle reads a
+ * TORN file and would answer `corrupt`, which the page takes for a lost credential. Serialising this
+ * module's own reads behind its own writes is what keeps `corrupt` final: a read never overlaps the
+ * save it would tear. A failed task does not break the queue for the next.
+ */
+function exclusively<T>(task: () => Promise<T>): Promise<T> {
+  const run = fileQueue.then(task, task);
+  fileQueue = run.catch(() => undefined);
+  return run;
+}
+
 /** Asks the native side what the file holds, without touching the plugin store. */
 async function probeNativeCredential(): Promise<NativeCredentialProbe> {
   const { invoke } = await import('@tauri-apps/api/core');
@@ -168,6 +186,7 @@ async function probeNativeCredential(): Promise<NativeCredentialProbe> {
  * Throws {@link NativeCredentialUnreadableError} (logged as an error) when that cannot be proven.
  */
 async function openProvenStore(operation: string) {
+  // Called only from a task already inside {@link exclusively}.
   const probe = await probeNativeCredential();
   if (probe.state === 'unreadable') {
     const detail = `${probe.kind} errno=${probe.errno ?? 'n/a'}`;
@@ -180,8 +199,22 @@ async function openProvenStore(operation: string) {
   // `autoSave` is deliberately OFF: it debounces, and a debounced write is exactly the hazard
   // {@link writeNativeRefreshToken} exists to close. Every write here saves explicitly.
   const store = await load(NATIVE_AUTH_STORE_FILE, { autoSave: false, defaults: {} });
-  const held = (await store.get<string>(REFRESH_KEY)) ?? null;
   const expected = probe.state === 'present' ? probe.token : null;
+  let held = (await store.get<string>(REFRESH_KEY)) ?? null;
+  if (held !== expected) {
+    // A store opened earlier in this process can be stale (another writer, a partial earlier load):
+    // reload it from the file ONCE and compare again before refusing, so one disagreement does not
+    // fail every later sign-in until a restart.
+    console.warn(
+      `[NATIVE_REFRESH] ${operation}: the opened store disagrees with the file (file=${probe.state}) - reloading it once`
+    );
+    try {
+      await store.reload({ ignoreDefaults: true });
+      held = (await store.get<string>(REFRESH_KEY)) ?? null;
+    } catch (e) {
+      console.error(`[NATIVE_REFRESH] ${operation}: the reload failed: ${String(e)}`);
+    }
+  }
   if (held !== expected) {
     console.error(
       `[NATIVE_REFRESH] ${operation} refused: the opened store disagrees with the file (file=${probe.state}) - it did not load, and saving it would overwrite the file`
@@ -196,7 +229,11 @@ async function openProvenStore(operation: string) {
  * without one). Throws {@link NativeCredentialUnreadableError} when the file could not be read: that
  * is not `null`.
  */
-export async function readNativeRefreshToken(): Promise<string | null> {
+export function readNativeRefreshToken(): Promise<string | null> {
+  return exclusively(readNativeRefreshTokenNow);
+}
+
+async function readNativeRefreshTokenNow(): Promise<string | null> {
   const probe = await probeNativeCredential();
   switch (probe.state) {
     case 'present':
@@ -221,11 +258,13 @@ export async function readNativeRefreshToken(): Promise<string | null> {
  * permanently and correctly. A process death between the response and a debounced write would
  * therefore hand the next cold start a superseded token and lose the session for good.
  */
-export async function writeNativeRefreshToken(token: string): Promise<void> {
-  const store = await openProvenStore('write');
-  await store.set(REFRESH_KEY, token);
-  await store.set(LAST_EVENT_KEY, 'written');
-  await store.save();
+export function writeNativeRefreshToken(token: string): Promise<void> {
+  return exclusively(async () => {
+    const store = await openProvenStore('write');
+    await store.set(REFRESH_KEY, token);
+    await store.set(LAST_EVENT_KEY, 'written');
+    await store.save();
+  });
 }
 
 /**
@@ -233,11 +272,13 @@ export async function writeNativeRefreshToken(token: string): Promise<void> {
  * {@link NativeCredentialUnreadableError}) when the store is not proven loaded: a `save()` of an
  * unloaded map would replace a valid file with an empty one.
  */
-export async function clearNativeRefreshToken(): Promise<void> {
-  const store = await openProvenStore('clear');
-  await store.delete(REFRESH_KEY);
-  await store.set(LAST_EVENT_KEY, 'cleared');
-  await store.save();
+export function clearNativeRefreshToken(): Promise<void> {
+  return exclusively(async () => {
+    const store = await openProvenStore('clear');
+    await store.delete(REFRESH_KEY);
+    await store.set(LAST_EVENT_KEY, 'cleared');
+    await store.save();
+  });
 }
 
 /**
@@ -245,7 +286,11 @@ export async function clearNativeRefreshToken(): Promise<void> {
  * Called only when the read returned `null`; it never throws, and says `unreadable` when the file
  * cannot be read (which is not an empty store) and `never-written` when nothing can be learnt.
  */
-export async function whyNoNativeRefreshToken(): Promise<MissingCredentialCause> {
+export function whyNoNativeRefreshToken(): Promise<MissingCredentialCause> {
+  return exclusively(whyNoNativeRefreshTokenNow);
+}
+
+async function whyNoNativeRefreshTokenNow(): Promise<MissingCredentialCause> {
   try {
     const probe = await probeNativeCredential();
     if (probe.state === 'unreadable') return 'unreadable';
