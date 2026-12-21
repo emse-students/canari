@@ -297,6 +297,7 @@ describe('FormsService - product grid: the save', () => {
     expect(refusal).toBeInstanceOf(BadRequestException);
     const body = (refusal as BadRequestException).getResponse() as ProductGridRefusalBody;
     expect(body).toEqual({
+      statusCode: 400,
       code: 'PRODUCT_GRID_TIER_INVALID',
       message: expect.any(String),
       itemId: 'q-grid',
