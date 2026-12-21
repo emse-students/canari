@@ -670,9 +670,10 @@ services:
       # compose reads the .env value, true since 1.12.1 (docs/wiki/vss-reporting.md).
       VSS_ENABLED: "true"
       # The sealed community state writer (sealed-names E1b): the PUT and the confirm answer 503
-      # unless exactly `true`. OFF until minClientVersion carries the readers, dev first
-      # (docs/wiki/decisions/2026-12-20/). A LITERAL like the other deploy locks: the flip is one line.
-      SEALED_STATE_WRITER_ENABLED: "false"
+      # unless exactly `true`. ON on dev since 2026-12-21, after dev's minClientVersion was raised to
+      # 1.12.0 (the readers' floor), step 3 of docs/wiki/decisions/2026-12-20/. Production stays OFF
+      # until its own floor and the privacy policy move. A LITERAL like the other deploy locks.
+      SEALED_STATE_WRITER_ENABLED: "true"
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
       # nothing unless this is exactly `true`. render-env.sh computes it - `true` on both
       # estates (production since the measurement of 2026-12-17).

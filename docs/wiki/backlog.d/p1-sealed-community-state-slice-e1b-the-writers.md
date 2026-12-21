@@ -4,6 +4,8 @@ target: 1.12.1
 
 _2026-12-20: BUILT in its pull request, writers OFF (`SEALED_STATE_WRITER_ENABLED`, social-service, off by default; the client asks the records answer's `writerEnabled` first). What is left is the ACTIVATION, in the order the owner decided ([decision](../decisions/2026-12-20/the-sealed-state-writer-switches-on-after-the-floor-1-12-0.md)): the floor `1.12.0` on dev, the switch on dev, the floor on production, then the switch on production with the privacy policy. The entry is deleted the day the switch is on in production._
 
+_2026-12-21: steps 1 to 3 taken by the lead. Both stores serve `1.12.0` in production (App Store lookup and Play's production track, read that day); dev's `minClientVersion` is `1.12.0`; the switch is `true` in `docker-compose.dev.yml` from the next pre-release. Owed on dev once it serves that build: a rename, a role label and a creation, each opened on a second device (the server row, then the seed placed on the other device). Then the floor on production and the switch with the privacy policy._
+
 The write path of the sealed community state ([the design](../protocols/sealed-names-slice-e1-design.md), [as built](../protocols/sealed-names-slice-e1-writers.md#e1b-as-built-2026-12-20)): `PUT` pending, distribute, `POST confirm`, a durable intent journal resumed at boot, the writers (a salon rename, a salon creation, a role label, a community creation, each `origin: authored`), the revision columns, the counter bound, and the bound on an erased minter's records (30 days).
 
 What is still owed, with the activation:
