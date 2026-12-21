@@ -197,11 +197,13 @@ describe('the context of a failed end', () => {
   it('says how long the socket was quiet and how long ago the page changed screen', () => {
     expect(relayEndContext(10_000, 9_900, null, true)).toEqual({
       quietMs: 100,
+      edgeKind: null,
       edgeAgoMs: null,
       visible: true,
     });
-    expect(relayEndContext(10_000, 1_000, 9_990, false)).toEqual({
+    expect(relayEndContext(10_000, 1_000, { at: 9_990, kind: 'hidden' }, false)).toEqual({
       quietMs: 9_000,
+      edgeKind: 'hidden',
       edgeAgoMs: 10,
       visible: false,
     });
@@ -222,14 +224,47 @@ describe('the context of a failed end', () => {
       kind: 'failed',
       aliveMs: 300_040,
       quietMs: 300_040,
+      edgeKind: 'visible',
       edgeAgoMs: 40,
     });
+  });
+
+  it('a Page Lifecycle freeze/resume and `online` are edges too, the last one named', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const { sockets, pending } = opener();
+    sockets[0].accept();
+    await pending;
+    vi.advanceTimersByTime(200_000);
+    document.dispatchEvent(new Event('resume'));
+    vi.advanceTimersByTime(10);
+    window.dispatchEvent(new Event('online'));
+    vi.advanceTimersByTime(5);
+    sockets[0].shut(1006);
+    const fields = warn.mock.calls.find((c) => c[1] === 'ended')?.[2] as Record<string, unknown>;
+    expect(fields).toMatchObject({ edgeKind: 'online', edgeAgoMs: 5 });
+  });
+
+  it('a close that fires BEFORE the thaw edge reads the earlier hide edge, tab still hidden', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    const { sockets, pending } = opener();
+    sockets[0].accept();
+    await pending;
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(250_000);
+    sockets[0].shut(1006);
+    const fields = warn.mock.calls.find((c) => c[1] === 'ended')?.[2] as Record<string, unknown>;
+    expect(fields).toMatchObject({ edgeKind: 'hidden', edgeAgoMs: 250_000, visible: false });
+    hidden.mockRestore();
   });
 
   it('a frame resets the quiet clock, and the listener is gone after the end', async () => {
     vi.useFakeTimers();
     const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
     const remove = vi.spyOn(document, 'removeEventListener');
+    const removeWin = vi.spyOn(window, 'removeEventListener');
     const { sockets, pending } = opener();
     sockets[0].accept();
     await pending;
@@ -238,7 +273,9 @@ describe('the context of a failed end', () => {
     vi.advanceTimersByTime(5);
     sockets[0].shut(1006);
     const fields = warn.mock.calls.find((c) => c[1] === 'ended')?.[2] as Record<string, unknown>;
-    expect(fields).toMatchObject({ aliveMs: 60_005, quietMs: 5, edgeAgoMs: null });
-    expect(remove).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
+    expect(fields).toMatchObject({ aliveMs: 60_005, quietMs: 5, edgeKind: null, edgeAgoMs: null });
+    for (const name of ['visibilitychange', 'freeze', 'resume'])
+      expect(remove).toHaveBeenCalledWith(name, expect.any(Function));
+    expect(removeWin).toHaveBeenCalledWith('online', expect.any(Function));
   });
 });

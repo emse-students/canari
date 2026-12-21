@@ -64,22 +64,35 @@ export function mailRelayUrl(
   };
 }
 
+/** The last thing the page itself noticed about its own state, see {@link relayEndContext}. */
+export type PageEdgeKind = 'visible' | 'hidden' | 'freeze' | 'resume' | 'online';
+
 /**
  * What the page knew when a relay socket ended, for the `ended` line of a failure. The relay's own
  * line says which hop ended the socket; this says whether the PAGE was awake to see it. A socket
- * that died while the tab was hidden, frozen or the machine asleep is only DISCOVERED at the wake
- * (a close event 0-1 s after the page resumes), which no timer or hop bound explains: `quietMs`
- * far above the idle bound with `edgeAgoMs` near 0 is that case, `quietMs` near 0 is a live cut.
+ * that died while the tab was hidden, frozen or the machine asleep is only DISCOVERED at the wake.
+ *
+ * `quietMs` counts DATA frames only (the relay's 20 s keep-alive pings are control frames the page
+ * never sees), so a healthy quiet watch has a `quietMs` growing toward `aliveMs`: it is NOT a
+ * liveness clock. `edgeKind`/`edgeAgoMs` name the last visibility, lifecycle or `online` edge the
+ * socket saw (null when none); `visible` is the state at the close. The table of readings is in
+ * docs/wiki/backlog.d/p2-web-mail-relay-cut-mid-session.md.
  */
 export function relayEndContext(
   now: number,
   lastFrameAt: number,
-  lastEdgeAt: number | null,
+  lastEdge: { at: number; kind: PageEdgeKind } | null,
   visible: boolean
-): { quietMs: number; edgeAgoMs: number | null; visible: boolean } {
+): {
+  quietMs: number;
+  edgeKind: PageEdgeKind | null;
+  edgeAgoMs: number | null;
+  visible: boolean;
+} {
   return {
     quietMs: Math.max(0, now - lastFrameAt),
-    edgeAgoMs: lastEdgeAt === null ? null : Math.max(0, now - lastEdgeAt),
+    edgeKind: lastEdge === null ? null : lastEdge.kind,
+    edgeAgoMs: lastEdge === null ? null : Math.max(0, now - lastEdge.at),
     visible,
   };
 }
@@ -140,16 +153,31 @@ export function relayTransport(
       let ended = false;
       let openedAt = 0;
       let lastFrameAt = 0;
-      let lastEdgeAt: number | null = null;
+      let lastEdge: { at: number; kind: PageEdgeKind } | null = null;
       const isVisible = () =>
         typeof document === 'undefined' || document.visibilityState !== 'hidden';
-      const onEdge = () => {
-        lastEdgeAt = Date.now();
+      const edge = (kind: PageEdgeKind) => () => {
+        lastEdge = { at: Date.now(), kind };
       };
-      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onEdge);
+      // `visibilitychange` is read for its state; `freeze`/`resume` (Page Lifecycle) and `online`
+      // catch a sleep that fires no visibility edge (a lid closed with the tab visible).
+      const onVisibility = () => edge(isVisible() ? 'visible' : 'hidden')();
+      const onFreeze = edge('freeze');
+      const onResume = edge('resume');
+      const onOnline = edge('online');
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibility);
+        document.addEventListener('freeze', onFreeze);
+        document.addEventListener('resume', onResume);
+      }
+      if (typeof window !== 'undefined') window.addEventListener('online', onOnline);
       const stopEdges = () => {
-        if (typeof document !== 'undefined')
-          document.removeEventListener('visibilitychange', onEdge);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', onVisibility);
+          document.removeEventListener('freeze', onFreeze);
+          document.removeEventListener('resume', onResume);
+        }
+        if (typeof window !== 'undefined') window.removeEventListener('online', onOnline);
       };
 
       ws.onopen = () => {
@@ -205,7 +233,7 @@ export function relayTransport(
           Log.w('MAIL-RELAY', 'ended', {
             ...end,
             aliveMs,
-            ...relayEndContext(now, lastFrameAt, lastEdgeAt, isVisible()),
+            ...relayEndContext(now, lastFrameAt, lastEdge, isVisible()),
           });
         else Log.d('MAIL-RELAY', 'ended', end);
         handlers.onEnd(end);
