@@ -322,7 +322,14 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
     }
 
     expect(asked).toEqual([]);
-    expect(warnSpy.mock.calls.filter(([m]) => String(m).includes('no cursor'))).toHaveLength(3);
+    // WRITTEN ONCE per device per process: a device behind the overlay pulls on every live frame,
+    // and the refusal is answered every time but accused once.
+    const accusations = () =>
+      warnSpy.mock.calls.filter(([m]) => String(m).includes('no cursor')).length;
+    expect(accusations()).toBe(1);
+    // ... and another device is its own accusation.
+    await service.fetchMessages('u1', 'd2', 'u1', 500).catch(() => undefined);
+    expect(accusations()).toBe(2);
     warnSpy.mockRestore();
   });
 

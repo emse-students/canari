@@ -43,7 +43,7 @@ export const GAP_ROWS = {
     skip: 2050,
     send: 2100,
     what: 'W2 never sees the first 2000+ frames of an epoch: TooDistantInTheFuture, not an epoch gap; recovered through the ladder',
-    note: "not a `Debugger.pause`: a frozen page that later receives every frame IN ORDER never exceeds the forward distance (2000, mls-core `sender_ratchet_config`). What HEAL-W3 meant is a member that never sees the first 2000 frames, so W2's first pull on its return STARTS after them (`rewrite-url`)",
+    note: "not a `Debugger.pause`: a frozen page that later receives every frame IN ORDER never exceeds the forward distance (2000, mls-core `sender_ratchet_config`). What HEAL-W3 meant is a member that never sees the first 2000 frames, so W2's first pull on its return STARTS after them (`rewrite-url` of its `cursor=start` to the keyset token of the 2050th row, observed by a `rewrite` that records the first row answered)",
   },
 };
 
@@ -51,6 +51,7 @@ export const GAP_ROWS = {
 export const GAP4_SKIP =
   'not played on this build: it needs the shared-payload writer (#2260), which stays OFF for 1.4.1 (plan, "Decided by the lead")';
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const lower = (s) => String(s ?? '').toLowerCase();
 const parseRows = (text) => {
   try {
@@ -96,7 +97,7 @@ export function captureRows(predicate, into) {
 
 /**
  * A `rewrite` transform that PREPENDS `rows` to a pull page (GAP-2's replay). In front, never behind:
- * the client asks its next page `after` the LAST row's `createdAt`, and a replayed row is old - put
+ * the client resumes from the keyset token of the LAST row, and a replayed row is old - put
  * last, it would send the drain back over rows this page already delivered.
  */
 export function injectRows(rows) {
@@ -113,17 +114,64 @@ export function injectRows(rows) {
  */
 export const readdressRow = (row, { recipientId, deviceId }) => ({ ...row, recipientId, deviceId });
 
+/** The keyset token's prefix (server: `apps/chat-delivery-service/src/utils/pull-cursor.ts`). */
+export const PULL_CURSOR_PREFIX = 'k1.';
+
 /**
- * A `rewrite-url` function that makes a pull START after `createdAt` (GAP-3) - only the FIRST page,
- * which is the one without an `after` of its own; the client's own paging continues from there.
+ * The server's keyset token for a row: `k1.` + base64url(`instant|id`), the instant spelled at SIX
+ * fractional digits as the database writes it (`to_char(..., 'YYYY-MM-DD"T"HH24:MI:SS.US')`, no zone).
+ * A copy of `encodePullCursor`, because the rig cannot import the service (its Nest dependencies are
+ * not installed here); `archive/gap-selftest.mjs` and `pull-cursor.spec.ts` pin the SAME vector, so
+ * the two cannot drift apart unseen.
+ *
+ * @param {string} instant `YYYY-MM-DDTHH:MI:SS.UUUUUU`
+ * @param {string} id the row's uuid
  */
-export function startAfter(createdAt) {
+export function pullCursorToken(instant, id) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}$/.test(instant) || !UUID.test(id)) {
+    throw new Error(`unencodable pull position ${instant} ${id}`);
+  }
+  return PULL_CURSOR_PREFIX + Buffer.from(`${instant}|${id}`).toString('base64url');
+}
+
+/**
+ * A `rewrite-url` function that makes a pull START after the row `token` names (GAP-3) - only the
+ * FIRST page, which is the one still asking from `cursor=start`; the client's own paging continues
+ * from the token the server hands back. (Until 2026-12-21 this rewrote an `after` date, which the
+ * keyset server ignores beside a `cursor`: the row had been inert since 1.11.2.)
+ */
+export function startAtCursor(token) {
   return (original) => {
     const u = new URL(original);
-    if (u.searchParams.has('after')) return original;
-    u.searchParams.set('after', createdAt);
+    if (u.searchParams.get('cursor') !== 'start') return original;
+    u.searchParams.set('cursor', token);
     return u.toString();
   };
+}
+
+/**
+ * A `rewrite` transform that changes nothing and RECORDS the first row the server answered with
+ * (`record.firstId`, null for an empty page): what proves a rewritten pull MOVED.
+ */
+export function observeFirstRow(text, record) {
+  record.firstId = parseRows(text)?.[0]?.id ?? null;
+  return text;
+}
+
+/**
+ * Whether the pull GAP-3 rewrote actually moved: the request rule rewrote the cursor to a token (not
+ * `start`) AND the server's answer began somewhere other than the oldest queued row. A rewritten URL
+ * the server did not honour (or answered from the top anyway) is a fault that never happened.
+ *
+ * @param {Array<object>} records `armFault` records: the `rewrite-url` rule (0) and the `rewrite` observer (1)
+ * @param {string|null} oldestQueuedId the first row a pull from `start` would have answered with
+ */
+export function pullMoved(records, oldestQueuedId) {
+  const asked = records.find((r) => r.mode === 'rewrite-url' && r.changed);
+  const answered = records.find((r) => r.mode === 'rewrite' && r.firstId !== undefined);
+  if (!asked || !answered || !oldestQueuedId) return false;
+  const cursor = new URL(asked.gaveUrl).searchParams.get('cursor');
+  return cursor !== null && cursor.startsWith(PULL_CURSOR_PREFIX) && answered.firstId !== null && answered.firstId !== oldestQueuedId;
 }
 
 /**

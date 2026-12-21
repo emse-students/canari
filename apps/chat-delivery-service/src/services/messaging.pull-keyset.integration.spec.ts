@@ -1,8 +1,8 @@
 /**
  * THE PULL'S KEYSET CURSOR AGAINST A REAL POSTGRESQL: a queue of microsecond-spaced rows, rows
  * sharing one instant, rows acknowledged and rows inserted between two pages, at every page size -
- * each row is listed EXACTLY ONCE and none is lost. And the installed apps' date form still works
- * beside it, and migration 225 builds the index the keyset reads.
+ * each row is listed EXACTLY ONCE and none is lost. And a pull with no cursor is refused (the date
+ * form is gone), and migration 225 builds the index the keyset reads.
  *
  * GATED ON `CHAT_DELIVERY_IT_DATABASE_URL` (see `utils/queued-payload.integration.spec.ts`): skipped
  * without it, run by CI's `test-chat-delivery-integration` job, which refuses a skip. It builds its

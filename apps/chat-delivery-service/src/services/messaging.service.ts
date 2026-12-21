@@ -8926,6 +8926,14 @@ export class MessagingService {
    */
   private readonly withheldReported = new Map<string, number>();
 
+  /**
+   * The devices (`user:device`) already accused of pulling with no cursor, so the refusal is WRITTEN
+   * once per device per process and not once per live frame (a device behind the overlay pulls on
+   * every frame it is sent). IN-PROCESS for the same reason as {@link accusedTombstones}: it answers
+   * "have I already said this here"; the refusal itself is answered every time.
+   */
+  private readonly accusedCursorless = new Set<string>();
+
   async purgeOrphanGroups(
     groupIds: string[]
   ): Promise<{ deliverable: Set<string>; tombstoned: Set<string> }> {
@@ -9487,7 +9495,7 @@ export class MessagingService {
       // undeliverable (a tombstoned group), the read goes on from where it stopped, so an empty body
       // is an end whatever happens to the paging headers on the way. Each turn moves the cursor past
       // at least one row, so it ends; and the turns are COUNTED (below) so one request stays bounded.
-      if (resume?.trim() && page.rows.length === 0 && !page.end && page.next) {
+      if (page.rows.length === 0 && !page.end && page.next) {
         // BOUNDED BY A COUNT: past PULL_MAX_EMPTY_TURNS the empty page goes out WITH its cursor and
         // `end: false` (`X-Pull-End: 0`), which a client follows by design.
         if (turn >= PULL_MAX_EMPTY_TURNS) {
@@ -9527,9 +9535,14 @@ export class MessagingService {
     if (!keyset) {
       // THE DATE FORM IS GONE: a request naming no cursor is a client older than the keyset pull,
       // below `minClientVersion`. Refused loudly and typed, never answered by guessing a start.
-      this.logger.warn(
-        `[MSG_FETCH][${traceId}] REFUSED a pull with no cursor from ${safeUserId} - the date form is no longer served`
-      );
+      const key = `${safeUserId}:${safeDeviceId}`;
+      if (!this.accusedCursorless.has(key)) {
+        this.accusedCursorless.add(key);
+        this.logger.warn(
+          `[MSG_FETCH][${traceId}] REFUSED a pull with no cursor from ${safeUserId} device=${safeDeviceId} - ` +
+            `the date form is no longer served (said once per device per process)`
+        );
+      }
       throw new BadRequestException({
         error: 'pull_cursor_required',
         message: 'the pending pull takes a keyset cursor (start for the first page)',

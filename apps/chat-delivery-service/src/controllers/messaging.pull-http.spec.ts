@@ -10,7 +10,7 @@
  * in Chrome by the review of #4998). This binds a real socket and asks the way a browser does.
  */
 import * as http from 'node:http';
-import type { INestApplication } from '@nestjs/common';
+import { BadRequestException, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { MessagingController } from './messaging.controller';
 import { MessagingService, type PullPage } from '../services/messaging.service';
@@ -22,6 +22,8 @@ describe('GET /mls/messages - the paging answer over real HTTP', () => {
   let app: INestApplication;
   let base: string;
   const answer: { page: PullPage } = { page: { rows: [], next: null, end: true } };
+  /** What the controller handed the service on the last pull: the cursor, and that no `after` travels. */
+  const seen: { args: unknown[] } = { args: [] };
 
   const rows = [
     { id: 'a', proto: 'x', createdAt: '2026-01-01T00:00:00.000Z' },
@@ -31,7 +33,22 @@ describe('GET /mls/messages - the paging answer over real HTTP', () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [MessagingController],
       providers: [
-        { provide: MessagingService, useValue: { pullMessages: async () => answer.page } },
+        {
+          provide: MessagingService,
+          useValue: {
+            // The service's own rule, as the real one throws it: no cursor is a typed 400.
+            pullMessages: async (...args: unknown[]) => {
+              seen.args = args;
+              if (!args[5]) {
+                throw new BadRequestException({
+                  error: 'pull_cursor_required',
+                  message: 'the pending pull takes a keyset cursor (start for the first page)',
+                });
+              }
+              return answer.page;
+            },
+          },
+        },
       ],
     })
       .overrideGuard(HeaderAuthGuard)
@@ -53,21 +70,26 @@ describe('GET /mls/messages - the paging answer over real HTTP', () => {
    * cache headers of a conditional request, and what is asked here is what a browser's revalidation
    * sends).
    */
-  const get = (headers: Record<string, string> = {}) =>
-    new Promise<{ status: number; headers: { get: (n: string) => string | null } }>(
-      (resolve, reject) => {
-        const req = http.get(`${base}/mls/messages/u1/d1?cursor=start`, { headers }, (res) => {
-          res.resume();
-          res.on('end', () =>
-            resolve({
-              status: res.statusCode ?? 0,
-              headers: { get: (n) => (res.headers[n.toLowerCase()] as string | undefined) ?? null },
-            })
-          );
-        });
-        req.on('error', reject);
-      }
-    );
+  const get = (headers: Record<string, string> = {}, query = 'cursor=start') =>
+    new Promise<{
+      status: number;
+      body: string;
+      headers: { get: (n: string) => string | null };
+    }>((resolve, reject) => {
+      const req = http.get(`${base}/mls/messages/u1/d1?${query}`, { headers }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => (body += chunk));
+        res.on('end', () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            body,
+            headers: { get: (n) => (res.headers[n.toLowerCase()] as string | undefined) ?? null },
+          })
+        );
+      });
+      req.on('error', reject);
+    });
 
   it('never lets a stored answer stand in for a page: no-store, and an end marker that is always 0 or 1', async () => {
     answer.page = { rows, next: 'k1.one', end: false };
@@ -102,5 +124,16 @@ describe('GET /mls/messages - the paging answer over real HTTP', () => {
     const etag = (await get()).headers.get('etag') as string;
 
     expect((await get({ 'If-None-Match': etag })).status).toBe(304);
+  });
+
+  it('answers a pull with no cursor 400 with the typed code, and never hands an `after` on', async () => {
+    const refused = await get({}, 'limit=10&after=2026-01-01T00:00:00.000Z');
+
+    expect(refused.status).toBe(400);
+    expect(JSON.parse(refused.body)).toMatchObject({ error: 'pull_cursor_required' });
+    // (userId, deviceId, headerUserId, limit, caps, cursor): six arguments, no date among them.
+    expect(seen.args).toHaveLength(6);
+    expect(seen.args[5]).toBeUndefined();
+    expect(seen.args).not.toContain('2026-01-01T00:00:00.000Z');
   });
 });
