@@ -132,6 +132,7 @@ describe('MessagingService - group-info (external-join base)', () => {
         groupId: 'g1',
         groupInfo: 'Z2k=',
         baseEpoch: 5,
+        writtenBy: 'refresh',
       });
     });
 

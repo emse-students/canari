@@ -291,6 +291,10 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
     sql: "group_calls_mode IN ('off', 'mesh')",
     holds: oneOf('group_calls_mode', ['off', 'mesh']),
   },
+  CHK_platform_config_admission_gate_mode: {
+    sql: "admission_gate_mode IN ('count', 'refuse')",
+    holds: oneOf('admission_gate_mode', ['count', 'refuse'], true),
+  },
   CHK_platform_config_call_relay: {
     sql: "call_relay IN ('none', 'call-service', 'cloudflare')",
     holds: oneOf('call_relay', ['none', 'call-service', 'cloudflare']),

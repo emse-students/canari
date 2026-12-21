@@ -26,6 +26,9 @@ export function spaceFailure(e: unknown): string {
     if (e.code === 'keystore-unreadable') return m.vss_ref_keystore_unreadable();
     if (e.code === 'device-unsecured') return m.vss_ref_device_unsecured();
     if (e.code === 'stuck') return m.vss_ref_stuck();
+    if (e.code === 'rekey-first') return m.vss_ref_rekey_first();
+    if (e.code === 'key-absent' || e.code === 'device-mismatch') return m.vss_ref_key_lost();
+    if (e.code === 'locked') return m.vss_ref_locked();
   }
   return failureMessage(e);
 }

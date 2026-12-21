@@ -1,5 +1,5 @@
 # ── Build stage ──────────────────────────────────────────────────────────────
-FROM rust:slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS builder
+FROM rust:slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS builder
 
 # `--no-install-recommends` (Trivy DS-0029): the recommends add nothing these stages use (measured
 # 2026-11-11: krb5-locales, libldap-common, libsasl2-modules, publicsuffix) - except `make`, which
@@ -12,14 +12,12 @@ COPY apps/call-service ./apps/call-service
 RUN cd apps/call-service && cargo build --release
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
-# PAM MOVED PAST THE BASE (2026-11-27): Debian fixed CVE-2025-6020 (HIGH) in `libpam-modules 1.5.2-6+deb12u3`
-# while `debian:bookworm-slim` still carried deb12u2. `apt-get upgrade` takes the fix from the security
-# archive, and the `dpkg --compare-versions` fails the build if it did not, rather than ship deb12u2 under a
-# green build. The upgrade also makes the image scan BUILD this file, not the base (`image-scan-targets.sh`).
-# Delete both the day the base carries it: the scan says so (docs/wiki/cicd.md, container images are scanned).
-RUN apt-get update && apt-get upgrade -y --no-install-recommends && apt-get install -y --no-install-recommends ca-certificates curl && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libpam-modules)" ge 1.5.2-6+deb12u3 && rm -rf /var/lib/apt/lists/*
+# Debian 13 (trixie) base, 2026-12-20: it carries `libpam-modules` 1.7.0, past the CVE-2025-6020 fix that
+# bookworm's base lacked until `1.5.2-6+deb12u3`, so the `apt-get upgrade` and the `dpkg --compare-versions`
+# assertion this stage carried for it are gone, and the image scan reads the base again (`image-scan-targets.sh`).
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 COPY --from=builder /build/apps/call-service/target/release/call-service .

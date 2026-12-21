@@ -9,6 +9,7 @@ import {
   Post as HttpPost,
   UseGuards,
 } from '@nestjs/common';
+import { mutedRefusalBody } from '../common/refusal-codes';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { ModerationService } from '../moderation/moderation.service';
 import { RepublicationsService } from './republications.service';
@@ -36,7 +37,7 @@ export class RepublicationsController {
   /** A muted account may not speak, and republishing, proposing or asking is speaking. */
   private async assertNotMuted(userId: string): Promise<void> {
     if (await this.moderation.isUserMuted(userId)) {
-      throw new ForbiddenException('Your account has been restricted. You cannot post or react.');
+      throw new ForbiddenException(mutedRefusalBody());
     }
   }
 

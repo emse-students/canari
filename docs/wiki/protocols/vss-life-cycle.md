@@ -3,7 +3,8 @@
 Part of [vss-dossiers](vss-dossiers.md), split to stay under the page budget: the entry table there lists
 a single row; this page holds the nine entries and the rules around them. The product side is in
 [vss-reporting](../vss-reporting.md#life-of-a-dossier), the choices in
-[the decision](../decisions/2026-12-19/vss-the-life-cycle-of-a-dossier.md).
+[the decision](../decisions/2026-12-19/vss-the-life-cycle-of-a-dossier.md); an extension does not outlive a
+reopen ([decision](../decisions/2026-12-20/vss-an-extension-does-not-survive-a-reopen.md)).
 
 | Entry | By | Effect |
 | --- | --- | --- |
@@ -47,3 +48,42 @@ cursor `after`), each id with the `generation` of its row, and the ack takes at 
 `{id, generation}` pairs: it deletes rows of that generation or older and answers the ids it really deleted,
 which are the only ones the phone drops (it notes the listed ids in a durable ledger first). A phone forgets ONLY what is named this way, never an
 absence or a 404.
+
+## Read on dev, 2026-12-20 (1.12.1-alpha.2): PASS
+
+The dev reading of slice 4 ([#5063](https://github.com/emse-students/canari/pull/5063)), taken on the bench
+with two test accounts, a referent phone (the Mi 9T) and the dev estate. Exercised:
+
+- an anonymous deposit, whose acknowledgement states the 14-day delay;
+- take charge;
+- close: `destroyWeek` is the close week plus 5 years;
+- an extend to fewer years refused, and an extend to 7 accepted;
+- reopen;
+- consent, then a PDF export on the Mi 9T through Android's save sheet: the PDF holds the report, the
+  conversation and the consent and export entries, and one consent buys exactly one export;
+- an erase request (`eraseDueWeek` is 14 days on, rounded to a Monday) and its cancel;
+- withdraw: `destroyWeek` is the withdrawal week plus the filed 5 years;
+- a manual `sweepOnce` with a due dossier: erased 1, a tombstone with one pending device row; the phone then
+  forgot it at the next unlock ("forgot 1 dossiers") and the tombstone and device rows went to 0.
+
+NOT exercised on the bench, covered by the integration specs only: excluding a referent, re-adding and
+excluding them again; an app kill between the acknowledgement and the drop; paging past 256 ids; a restore;
+a hand-back hold.
+
+Two defects were found, both fixed in the pull request that records this reading:
+
+1. **No in-app entry into the referents' space.** `/vss/referents` was reachable only through the
+   `activity` push link. The Menu now shows an "Espace des référents" tile in Services to an account that
+   holds a seat (`listMySchemes()` not empty, a scheme whose root has not opened it yet included); a failed
+   probe hides the row and logs. It is drawn on the web too, where the space tells the referent it opens on
+   a phone.
+2. **The extension input accepted a doomed value, and the refusal said "try again".** 3 years on a closed
+   dossier kept 5 was confirmed, the core voided it (`dossier entry 3 is void: Subject`), nothing was
+   written, and the page showed the generic retry, which can never succeed. The input now refuses a value at
+   or below the current retention and anything outside 1 to 30 BEFORE the confirmation, with the minimum
+   named. And every refusal of a life cycle write has its own words, classified by its code, never by its
+   text: the core's `would-be-void`, `rekey-first`, `key-absent`, `device-mismatch`, `locked`, and the
+   server's `retention`, `not-your-device`, `idle` (and `full`, already worded). The generic retry stays
+   for transport failures. The core does not carry the void reason across the wasm and Tauri boundary (the
+   code is the bare `would-be-void`), so the wording says the act no longer fits the dossier as it stands;
+   carrying the reason as a finer code is a change of that contract and of its shared vectors, not made here.

@@ -146,9 +146,14 @@ describe('FollowsService', () => {
     });
 
     it('refuses an association that does not exist, and writes nothing', async () => {
-      await expect(service().followAssociation('u1', 'nope')).rejects.toBeInstanceOf(
-        NotFoundException
-      );
+      const refused = await service()
+        .followAssociation('u1', 'nope')
+        .catch((e: unknown) => e);
+      expect(refused).toBeInstanceOf(NotFoundException);
+      expect((refused as NotFoundException).getResponse()).toMatchObject({
+        statusCode: 404,
+        code: 'FOLLOW_ASSOCIATION_NOT_FOUND',
+      });
       expect(assoRows).toEqual([]);
     });
 
@@ -156,9 +161,14 @@ describe('FollowsService', () => {
       await service().followAssociation('u1', 'a1');
       expect(await service().unfollowAssociation('u1', 'a1')).toEqual({ ok: true });
       expect(await service().isFollowing('u1', 'a1')).toBe(false);
-      await expect(service().unfollowAssociation('u1', 'a1')).rejects.toBeInstanceOf(
-        NotFoundException
-      );
+      const refused = await service()
+        .unfollowAssociation('u1', 'a1')
+        .catch((e: unknown) => e);
+      expect(refused).toBeInstanceOf(NotFoundException);
+      expect((refused as NotFoundException).getResponse()).toMatchObject({
+        statusCode: 404,
+        code: 'FOLLOW_NOT_FOUND',
+      });
     });
 
     it("drops the reader's own feed pages when a follow begins or ends, and nothing on a refusal", async () => {

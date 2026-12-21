@@ -47,8 +47,8 @@ referent. The owner's answers of 2026-12-19 are recorded:
 **After `1.12.1` deploys on production**: one anonymous `GET https://canari.emse.fr/api/public/vss/dispositifs`
 answers `200` (an empty list), which proves the host's proxy passes `Host` through as the guard expects
 (its virtual hosts set `proxy_set_header Host $host`, read 2026-12-19). It cannot be a `Reading owed`
-entry: gate 9 would refuse the very stable that makes it readable. The dev half is
-[its own reading](vss-host-guard-reading-on-dev.md).
+entry: gate 9 would refuse the very stable that makes it readable. The dev half was read on `1.12.1-alpha.1` (2026-12-19): `200` on dev.canari-emse.fr, `404` on dev's loopback
+with `Host: canari-emse.fr` and with `Host: canari.emse.fr`.
 
 **Owed before the first REAL scheme opens** (none blocks the switch-on with no scheme, since nobody can
 deposit before a scheme exists):
@@ -56,11 +56,7 @@ deposit before a scheme exists):
 - **The host's reverse proxy writes no line for `/api/public/vss/` and `/vss`**: an exemption in the
   host's virtual hosts, asked of the school's IT department in writing BEFORE (the host is theirs,
   [durable-rules](../durable-rules.md)). The owner sends the request.
-- **Slice 4 owes its review and its readings**: the deep review of the core and the migration, the
-  migration (237, additive) applied on dev first, then a dev reading with two accounts: file a report,
-  take charge, close, reopen, extend, withdraw, ask for the erase and cancel it, consent then export on
-  a referent phone (the PDF saved, the file deleted), and the sweep run once by hand on dev with a due
-  dossier. The wasm and the Tauri build carry the new core; an older app answers `update-required`.
+- **Slice 4 is done**: merged (#5063) and read on dev on 2026-12-20, PASS ([the reading](../protocols/vss-life-cycle.md#read-on-dev-2026-12-20-1121-alpha2-pass)).
 - **The numbers the referents still owe**: the answer delay in the acknowledgement, the form's
   questions, the emergency resources. (Retention 5 years and erase delay 14 days are decided and
   changeable per scheme; the privacy policy states them.)

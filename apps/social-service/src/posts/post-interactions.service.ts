@@ -13,6 +13,7 @@ import { Repository } from 'typeorm';
 import { Post } from './entities/post.entity';
 import { sameSideOfReviewCohort } from '../review-cohort';
 import { isUnsafeObjectKey, withOwnEntry } from '../common/object-keys';
+import { commentNotFoundBody, mutedRefusalBody } from '../common/refusal-codes';
 import {
   ANONYMOUS_NOTIFICATION_ACTOR_ID,
   ANONYMOUS_NOTIFICATION_ACTOR_NAME,
@@ -67,9 +68,6 @@ import {
   mentionContent,
   previewOf,
 } from '../push/push-content';
-
-/** The 403 a muted account gets for a gesture that ADDS something (`assertNotMuted`, `likeComment`). */
-export const MUTED_REFUSAL_MESSAGE = 'Your account has been restricted. You cannot post or react.';
 
 /** Handles reactions, comments, polls, and form submissions on posts. */
 @Injectable()
@@ -552,14 +550,14 @@ export class PostInteractionsService {
     if (!post) throw new NotFoundException('Post not found');
     const comment = await writeComments(this.postRepo.manager, postId, (comments) => {
       const found = comments.find((c) => c.id === commentId);
-      if (!found) throw new NotFoundException('Comment not found');
+      if (!found) throw new NotFoundException(commentNotFoundBody());
       refuseRemovedByModeration(found, 'like');
       const likes = (found.likes as string[] | undefined) ?? [];
       const holds = likes.includes(userId);
       // `liked` is the state wanted (an owed write replayed twice lands once); absent it toggles.
       const want = opts.liked ?? !holds;
       if (opts.muted && want && !holds) {
-        throw new ForbiddenException(MUTED_REFUSAL_MESSAGE);
+        throw new ForbiddenException(mutedRefusalBody());
       }
       const liked = {
         ...found,
@@ -591,7 +589,7 @@ export class PostInteractionsService {
     if (!post) throw new NotFoundException('Post not found');
     const comment = await writeComments(this.postRepo.manager, postId, async (comments) => {
       const found = comments.find((c) => c.id === commentId);
-      if (!found) throw new NotFoundException('Comment not found');
+      if (!found) throw new NotFoundException(commentNotFoundBody());
       const viewer = await this.identity.viewerFor([found], {
         viewerId: userId,
         isGlobalAdmin,
@@ -658,7 +656,7 @@ export class PostInteractionsService {
       postId,
       async (comments, m) => {
         const found = comments.find((c) => c.id === commentId);
-        if (!found) throw new NotFoundException('Comment not found');
+        if (!found) throw new NotFoundException(commentNotFoundBody());
         const viewer = await this.identity.viewerFor([found], {
           viewerId: userId,
           isGlobalAdmin,
@@ -833,7 +831,7 @@ export class PostInteractionsService {
       postId,
       async (comments, m) => {
         const comment = comments.find((c) => c.id === commentId);
-        if (!comment) throw new NotFoundException('Comment not found');
+        if (!comment) throw new NotFoundException(commentNotFoundBody());
         // The moderator half is asked of THIS post, and of each publisher the delete meets - on the
         // rows read under the lock, so a reply that landed meanwhile is judged too.
         const viewer = await this.identity.viewerFor(comments, {

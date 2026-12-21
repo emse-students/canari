@@ -61,6 +61,7 @@ async function seedLocalStore(userId: string, deviceKeyB64: string): Promise<voi
 const ANSWERS: Record<string, ((...args: unknown[]) => unknown) | undefined> = {
   ...Object.fromEntries(QUIET.map((name) => [name, async () => undefined])),
   isDeviceRevoked: async () => false,
+  revocationVerdict: async () => 'not-revoked',
   init: async (userId, deviceKeyB64) => seedLocalStore(String(userId), String(deviceKeyB64)),
   getUserGroups: async () => [],
   isDestroyed: () => false,

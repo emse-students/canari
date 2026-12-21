@@ -49,8 +49,6 @@ let counts = $state<AdminQueueCounts>({});
 let unseen = $state<AdminQueueUnseen>({});
 /** An answer was applied for this account: before it, `unseen` being absent says nothing. */
 let answered = false;
-/** The older-server fallback was already accused for this account (once, not on every answer). */
-let accusedOlderServer = false;
 /** The request on the wire, and the account it was sent for. */
 let inFlight: { owner: string | null; sentIn: number; done: Promise<void> } | null = null;
 /** A load was asked while one was on the wire: one more is sent when it lands (trailing). */
@@ -77,7 +75,6 @@ onPeerNamesEnded(() => {
   counts = {};
   unseen = {};
   answered = false;
-  accusedOlderServer = false;
 });
 
 /**
@@ -95,9 +92,8 @@ export function readAdminQueueCounts(body: unknown): AdminQueueCounts {
 }
 
 /**
- * Keeps the seen queues' unseen counts that are whole non-negative numbers. An answer without any
- * (an older server) yields none, and {@link adminQueueCounts.news} then falls back to the whole
- * queue, which is the behaviour before the markers existed.
+ * Keeps the seen queues' unseen counts that are whole non-negative numbers. A queue the reader
+ * cannot act on is absent, and {@link adminQueueCounts.news} counts it as nothing.
  */
 export function readAdminQueueUnseen(body: unknown): AdminQueueUnseen {
   const raw = (body as { unseen?: Record<string, unknown> } | null)?.unseen ?? {};
@@ -134,14 +130,14 @@ export const adminQueueCounts = {
    * rouge ... une fois que c'est vu, rien n'est neuf"): the dot means NEW, not pending. The agenda
    * and the reported posts count only the items never listed to this reader (`unseen`, kept on the
    * server per account, so every device agrees); the other queues - corrections, Alumni duplicates -
-   * keep counting everything that waits. A queue the server sent no `unseen` for counts whole.
+   * keep counting everything that waits. A queue the server sent no `unseen` for counts nothing.
    */
   get news(): number {
     return KEYS.reduce(
       (sum, key) =>
         sum +
         ((SEEN_KEYS as readonly string[]).includes(key)
-          ? (unseen[key as SeenQueueKey] ?? counts[key] ?? 0)
+          ? (unseen[key as SeenQueueKey] ?? 0)
           : (counts[key] ?? 0)),
       0
     );
@@ -149,11 +145,7 @@ export const adminQueueCounts = {
 };
 
 /**
- * Draws an answer of the server (the counts' or a marking's: both carry `counts` and `unseen`). A
- * seen queue that comes back with a count and NO `unseen` is a server older than the markers
- * (docs/wiki/legacy-compatibility.md): the dot falls back to the whole queue, and that fallback is
- * accused once per account at error level - a current server never answers one without the other,
- * so reaching it means the primary path failed.
+ * Draws an answer of the server (the counts' or a marking's: both carry `counts` and `unseen`).
  */
 function applyAnswer(body: unknown, seq: number): void {
   if (seq < drawnSeq) {
@@ -164,13 +156,6 @@ function applyAnswer(body: unknown, seq: number): void {
   counts = readAdminQueueCounts(body);
   unseen = readAdminQueueUnseen(body);
   answered = true;
-  const fallback = SEEN_KEYS.filter((k) => counts[k] !== undefined && unseen[k] === undefined);
-  if (fallback.length > 0 && !accusedOlderServer) {
-    accusedOlderServer = true;
-    console.error(
-      `[adminQueueCounts] the server sent ${fallback.join(', ')} counts with no unseen: the dot counts the whole queue (older server)`
-    );
-  }
   Log.d('adminQueueCounts', 'loaded', { counts, unseen });
 }
 

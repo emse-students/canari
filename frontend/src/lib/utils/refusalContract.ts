@@ -100,6 +100,14 @@ export const TYPED_ELSEWHERE_CODES: readonly string[] = [
   // A group creation stating a name (sealed names, slice C): this build never sends one
   // (`createRemoteGroup(null, true)`), so a refusal is a bug of ours and is logged, never worded.
   'GROUP_NAME_REFUSED',
+  // An external commit refused by the commit gate for an entry no member made is a typed outcome of
+  // the join (`no_leaf_of_user`, BaseMlsService.externalJoin), answered by asking a member; no screen
+  // words it.
+  'EXTERNAL_ENTRY_NOT_ADMITTED',
+  // The commit gate's 503 when it could not read the base it judges an external commit on: a typed
+  // outcome of the join (`refused`, `admission_unreadable`), not retried by the join itself: `requestReAdd`
+  // (recovery.ts), re-invoked by the sync watchdog about once a minute per group, is the retry; no screen words it.
+  'ADMISSION_UNREADABLE',
 ];
 
 /**

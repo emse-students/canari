@@ -25,13 +25,24 @@ describe('FollowRequestsController', () => {
 
   it('refuses a follow of oneself, and asks nothing', async () => {
     const { ctl, ask } = controller(false);
-    await expect(ctl.followUser('me', 'me')).rejects.toBeInstanceOf(BadRequestException);
+    const refused = await ctl.followUser('me', 'me').catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(BadRequestException);
+    // A code, not a sentence: the client words the refusal by FOLLOW_SELF.
+    expect((refused as BadRequestException).getResponse()).toMatchObject({
+      statusCode: 400,
+      code: 'FOLLOW_SELF',
+    });
     expect(ask).not.toHaveBeenCalled();
   });
 
   it('refuses a muted account, and asks nothing', async () => {
     const { ctl, ask } = controller(true);
-    await expect(ctl.followUser('me', 'you')).rejects.toBeInstanceOf(ForbiddenException);
+    const refused = await ctl.followUser('me', 'you').catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(ForbiddenException);
+    expect((refused as ForbiddenException).getResponse()).toMatchObject({
+      statusCode: 403,
+      code: 'ACCOUNT_RESTRICTED',
+    });
     expect(ask).not.toHaveBeenCalled();
   });
 

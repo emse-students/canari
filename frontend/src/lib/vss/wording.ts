@@ -19,6 +19,7 @@ const UNTRUSTED: ReadonlySet<VssRefusalCode> = new Set([
 export function failureMessage(e: unknown): string {
   if (isTransportFailure(e)) return m.vss_error_offline();
   if (e instanceof VssError) {
+    if (e.code === 'would-be-void') return m.vss_error_would_be_void();
     if (e.code === 'update-required') return m.vss_error_update();
     if (e.code === 'bad-code') return m.vss_error_bad_code();
     if (e.code === 'dropped') return m.vss_error_dropped();
@@ -34,6 +35,9 @@ export function failureMessage(e: unknown): string {
   if (e instanceof ApiRefusalError) {
     if (e.code === 'full') return m.vss_error_full();
     if (e.code === 'taken') return m.vss_error_taken();
+    if (e.code === 'retention') return m.vss_error_retention();
+    if (e.code === 'not-your-device') return m.vss_error_not_your_device();
+    if (e.code === 'idle') return m.vss_error_idle();
     if (e.code === 'form') return m.vss_error_form();
     if (e.code === 'storage-full') return m.vss_error_storage_full();
     if (e.code === 'too-many-files') return m.vss_error_too_many_files();

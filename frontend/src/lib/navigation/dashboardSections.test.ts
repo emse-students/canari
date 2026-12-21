@@ -164,6 +164,18 @@ describe('the Menu grid (owner, 2026-12-09)', () => {
     expect(on.rows.at(-1)?.href).toBe('/canaquiz');
   });
 
+  it('shows the referents space in Services only to a seat holder, once probed', () => {
+    const services = (over: Partial<DashboardFacts>) =>
+      groups([], over)
+        .find((g) => g.key === 'services')!
+        .rows.map((r) => r.key);
+    expect(services({})).not.toContain('referents');
+    expect(services({ referentSeat: false })).not.toContain('referents');
+    expect(services({ referentSeat: true, probesSettled: false })).not.toContain('referents');
+    const on = groups([], { referentSeat: true }).find((g) => g.key === 'services')!;
+    expect(on.rows.find((r) => r.key === 'referents')?.href).toBe('/vss/referents');
+  });
+
   it('shows the Calendrier row in Campus only once the person switched the section on', () => {
     const campus = (over: Partial<DashboardFacts>) =>
       groups([], over)

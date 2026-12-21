@@ -63,6 +63,7 @@ import {
   isTerminalWelcomeRefusal,
   whyWelcomeUndeliverable,
   type RefusedAdmit,
+  type RevocationVerdict,
   DeviceLimitReachedError,
   type WelcomeAddressability,
   ADD_LOCK_WAIT_BOUND_MS,
@@ -105,6 +106,7 @@ import { sealedFrameEpoch } from '$lib/mls-client/sealedFrameEpoch';
 import { fingerprintKeyPackage, type DatedKeyPackage } from '$lib/mls-client/keyPackages';
 import { noteOwnLeafRefreshed, refreshLeafIfDue } from '$lib/mls-client/leafRefresh';
 import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
+import { readerFrames } from '$lib/utils/stackFrames';
 import { UnpublishedBranchError } from '$lib/mls-client/publishedBranch';
 import {
   MlsStateUnreadableNowError,
@@ -450,6 +452,26 @@ type BatchedCommitOutcome =
  */
 function isSeatClaimOvertaken(e: unknown): boolean {
   return e instanceof ApiRefusalError && e.status === 409 && e.code === 'SEAT_CLAIM_OVERTAKEN';
+}
+
+/**
+ * Whether a failed external-commit submission is the server's 403 `EXTERNAL_ENTRY_NOT_ADMITTED`: the
+ * commit gate read the served tree as holding no leaf of this user and refused the entry before the
+ * epoch moved (slice 5 of the admission fix-forward). Typed, read off the status and code.
+ */
+function isExternalEntryNotAdmitted(e: unknown): boolean {
+  return (
+    e instanceof ApiRefusalError && e.status === 403 && e.code === 'EXTERNAL_ENTRY_NOT_ADMITTED'
+  );
+}
+
+/**
+ * Whether a failed external-commit submission is the server's 503 `ADMISSION_UNREADABLE`: the commit
+ * gate could not read the base it judges the commit on. An ANSWER (nothing advanced, nothing written),
+ * never "unreachable": the same commit submitted again is the cure.
+ */
+function isAdmissionUnreadable(e: unknown): boolean {
+  return e instanceof ApiRefusalError && e.status === 503 && e.code === 'ADMISSION_UNREADABLE';
 }
 
 /**
@@ -2248,6 +2270,11 @@ export abstract class BaseMlsService implements IMlsService {
   /** @see pinResetElsewhereCallback */
   onPinResetElsewhere(callback: () => void): void {
     this.pinResetElsewhereCallback = callback;
+  }
+
+  /** @inheritdoc */
+  revocationVerdict(userId: string, deviceId: string): Promise<RevocationVerdict> {
+    return this.delivery.revocationVerdict(userId, deviceId);
   }
 
   /** Asks the server whether the named device is denylisted. `false` when the question cannot be reached. */
@@ -4611,8 +4638,10 @@ export abstract class BaseMlsService implements IMlsService {
     if (this.socketRetired) {
       // AT A LEVEL THAT ACCUSES: the caller holds a client that was let go of, exactly as `connect`
       // says of a destroyed client - a pull from it would decrypt and ack for nobody.
+      // THE CALLER IS NAMED IN THE LINE (web readings of 2026-12-04 saw it without one): the stack
+      // at this point is the asker's, so the next log says who still holds the client.
       console.error(
-        `[PENDING] pull ${when} on a DESTROYED MLS client - its caller holds a client that was let go of; nothing pulled`
+        `[PENDING] pull ${when} on a DESTROYED MLS client - its caller holds a client that was let go of; nothing pulled. Asked by ${readerFrames(new Error().stack)}`
       );
       return false;
     }
@@ -11094,12 +11123,18 @@ export abstract class BaseMlsService implements IMlsService {
             // never saw acknowledged, its base is now stale and a holder's republish is what fixes it.
             const rateLimited = e instanceof ApiRefusalError && e.status === 429;
             const overtaken = isSeatClaimOvertaken(e);
+            const notAdmitted = isExternalEntryNotAdmitted(e);
+            const unreadable = isAdmissionUnreadable(e);
             await dropGroupState(this, joined.groupId, {
               reason: rateLimited
                 ? 'the commit gate refused it under the rate limit'
-                : overtaken
-                  ? 'an unrelated eviction overtook its seat claim'
-                  : 'the commit gate could not be reached',
+                : unreadable
+                  ? 'the commit gate could not read the base it judges the commit on'
+                  : notAdmitted
+                    ? 'the commit gate refused an entry no member made'
+                    : overtaken
+                      ? 'an unrelated eviction overtook its seat claim'
+                      : 'the commit gate could not be reached',
               // Built in memory during this very call and never checkpointed: there is nothing
               // durable to undo, and a save here would cost one per failed attempt.
               checkpoint: 'never-persisted',
@@ -11113,6 +11148,26 @@ export abstract class BaseMlsService implements IMlsService {
                 reason: 'rate_limited',
                 retryAfterMs: commitRateLimitRemainingMs(),
               };
+            }
+            // A 403 EXTERNAL_ENTRY_NOT_ADMITTED IS AN ANSWER, THE SAME ONE THE SERVED TREE GIVES:
+            // this account holds no leaf, so a member's Add is its door. Nothing advanced and
+            // nothing is retried - building the commit again would be refused the same - so the
+            // caller reads the slice-3 outcome and asks a member (`askAMemberToReAddUs`).
+            if (notAdmitted) {
+              console.warn(
+                `[MLS] externalJoin for ${short}... REFUSED by the commit gate (EXTERNAL_ENTRY_NOT_ADMITTED, base ${gi.baseEpoch}) - no leaf of this account in the tree, a member's Add is the door; not retried`
+              );
+              return { joined: false, reason: 'no_leaf_of_user' };
+            }
+            // A 503 ADMISSION_UNREADABLE IS AN ANSWER TOO: the gate was reached and could not judge
+            // (a failed read of its base), and nothing advanced. NOT retried here: each round is a
+            // WASM rebuild plus a read against a database that is already failing. The caller that
+            // re-invokes the join is the retry (`requestReAdd`, on the sync watchdog's cadence).
+            if (unreadable) {
+              console.warn(
+                `[MLS] externalJoin for ${short}... the commit gate could not read its base (ADMISSION_UNREADABLE, base ${gi.baseEpoch}) - not retried now, the recovery cadence asks again`
+              );
+              return { joined: false, reason: 'refused', serverReason: 'admission_unreadable' };
             }
             // A 409 SEAT_CLAIM_OVERTAKEN IS AN ANSWER: nothing advanced, and the next attempt asks
             // for a fresh claim at once. Each refusal proves an eviction landed in between, and the

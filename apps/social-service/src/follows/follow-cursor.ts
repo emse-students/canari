@@ -1,3 +1,4 @@
+import { refusalBody } from '../common/refusal-body';
 import { BadRequestException } from '@nestjs/common';
 
 /**
@@ -103,7 +104,7 @@ export function decodeFollowCursor(
 ): FollowCursor | null {
   if (raw === undefined || raw === '') return null;
   const refuse = () =>
-    new BadRequestException({ code: FOLLOW_CURSOR_INVALID, message: 'Invalid list cursor' });
+    new BadRequestException(refusalBody(400, FOLLOW_CURSOR_INVALID, 'Invalid list cursor'));
   if (typeof raw !== 'string' || raw.length > key.maxLength) throw refuse();
   let parsed: unknown;
   try {

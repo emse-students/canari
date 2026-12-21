@@ -8,6 +8,7 @@ import {
   REQUIRED_TAGS_MAX,
   UpdateProductDto,
 } from './association.dto';
+import { POSTER_ENTRIES_MAX, SetPosterEntriesDto } from './poster.dto';
 import { AddPartnershipCodesDto, PARTNERSHIP_CODES_MAX } from './partnership.dto';
 import {
   CreatePostDto,
@@ -126,5 +127,25 @@ describe('InstitutionReachDto leaves the TYPED refusal to the reach resolver', (
   it('lets a pair missing a field and an empty spaces list through, to institution_reach_invalid', () => {
     expect(props(InstitutionReachDto, { spaces: [{ formation: 'f' }], public: 'all' })).toEqual([]);
     expect(props(InstitutionReachDto, { spaces: [], public: 'nobody' })).toEqual([]);
+  });
+});
+
+describe('SetPosterEntriesDto.entries', () => {
+  const entries = (n: number) =>
+    Array.from({ length: n }, () => ({
+      associationId: '00000000-0000-4000-8000-000000000000',
+      enabled: true,
+      zoneId: '00000000-0000-4000-8000-000000000001',
+    }));
+
+  it('accepts a body at the cap, which is under the WAF wall of 1000 leaves', () => {
+    expect(props(SetPosterEntriesDto, { entries: entries(POSTER_ENTRIES_MAX) })).toEqual([]);
+    expect(POSTER_ENTRIES_MAX * 3).toBeLessThanOrEqual(1000);
+  });
+  it('refuses a body one over the cap', () => {
+    expect(props(SetPosterEntriesDto, { entries: entries(POSTER_ENTRIES_MAX + 1) })).toContain(
+      'entries'
+    );
+    expect((POSTER_ENTRIES_MAX + 1) * 3).toBeGreaterThan(1000);
   });
 });

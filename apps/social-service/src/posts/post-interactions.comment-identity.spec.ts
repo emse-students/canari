@@ -187,6 +187,13 @@ describe('PostInteractionsService - comment identity', () => {
       await expect(
         service.likeComment('p1', 'c1', 'muted-user', false, { muted: true })
       ).rejects.toMatchObject({ status: 403 });
+      const refused = await service
+        .likeComment('p1', 'c1', 'muted-user', false, { muted: true })
+        .catch((e: unknown) => e);
+      expect((refused as { getResponse(): unknown }).getResponse()).toMatchObject({
+        statusCode: 403,
+        code: 'ACCOUNT_RESTRICTED',
+      });
       expect(post.comments[0].likes).toEqual([]);
     });
 

@@ -63,3 +63,17 @@ exactly two handlers, both `GET`.
 
 The member picker is the person's page (one person at a time). Other surfaces (institutions' own feeds,
 the calendar) are not exposed and would each need this same table.
+
+## Read on dev (1.12.1-alpha.1)
+
+Read 2026-12-19 by the lead, as a dev platform admin, against two seed members on different campuses
+and formations (Saint-Etienne ICM, Gardanne). PASS on every point:
+
+- The feeds differ as the audience rules say, in Tout, Suivis, Associations and CanaReels, and every
+  row names the door that opens it ("audience de l'association", "espace partagé avec l'auteur",
+  "auteur du post").
+- An anonymous post (one dev-only test post, deleted afterwards) shows only the neutral door, "post
+  anonyme : la porte qui l'ouvre n'est pas montrée", with no writer name or avatar, and only to the
+  member who can see it.
+- The page carries no message and no action control beyond the feed tabs and paging.
+- A non-admin account opening `/admin/people/<id>/view-as` is sent to `/dashboard` and sees nothing.
