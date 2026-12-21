@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { AssociationsService } from '../associations.service';
+import { associationRefusal } from '../../common/association-refusal-codes';
 
 /**
  * Allows the request only for platform global admins (`X-Global-Admin: true`) or
@@ -18,7 +19,7 @@ export class GlobalAdminOrBdeSuperAdminGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const userId = (request.headers['x-user-id'] as string | undefined)?.trim();
     if (!userId) {
-      throw new ForbiddenException('Missing user context');
+      throw new ForbiddenException(associationRefusal('GUARD_USER_CONTEXT_MISSING'));
     }
     if (request.headers['x-global-admin'] === 'true') {
       return true;
@@ -26,6 +27,6 @@ export class GlobalAdminOrBdeSuperAdminGuard implements CanActivate {
     if (await this.associationsService.isAssociationSuperAdmin(userId)) {
       return true;
     }
-    throw new ForbiddenException('Global admin or BDE super-admin required');
+    throw new ForbiddenException(associationRefusal('BDE_SUPER_ADMIN_REQUIRED'));
   }
 }

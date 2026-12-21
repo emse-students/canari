@@ -13,6 +13,8 @@ import { AssociationMember } from './entities/association-member.entity';
 import { Association } from './entities/association.entity';
 import { AssociationRoleHistory } from './entities/association-role-history.entity';
 import { CreateRoleHistoryDto, UpdateRoleHistoryDto } from './dto/user-profile.dto';
+import { associationRefusal } from '../common/association-refusal-codes';
+import { associationNotFoundBody } from '../common/refusal-codes';
 
 /** Public membership row for profile pages. */
 export interface UserMembershipRow {
@@ -142,7 +144,8 @@ export class UserProfileService {
       `[UserProfile] role history created user=${userId.slice(0, 8)} asso=${dto.associationId.slice(0, 8)}`
     );
     const match = (await this.listRoleHistory(userId)).find((r) => r.id === saved.id);
-    if (!match) throw new NotFoundException('Role history entry not found after create');
+    if (!match)
+      throw new NotFoundException(associationRefusal('ROLE_HISTORY_VANISHED_AFTER_CREATE'));
     return match;
   }
 
@@ -161,8 +164,9 @@ export class UserProfileService {
     dto: UpdateRoleHistoryDto
   ): Promise<UserRoleHistoryRow> {
     const entry = await this.roleHistoryRepo.findOne({ where: { id: entryId } });
-    if (!entry) throw new NotFoundException('Role history entry not found');
-    if (entry.userId !== userId) throw new ForbiddenException();
+    if (!entry) throw new NotFoundException(associationRefusal('ROLE_HISTORY_NOT_FOUND'));
+    if (entry.userId !== userId)
+      throw new ForbiddenException(associationRefusal('ROLE_HISTORY_FORBIDDEN'));
 
     const startYear = dto.startYear !== undefined ? dto.startYear : entry.startYear;
     const endYear = dto.endYear !== undefined ? dto.endYear : entry.endYear;
@@ -194,27 +198,29 @@ export class UserProfileService {
           this.logger.warn(
             `[UserProfile] role history update refused: id=${entryId.slice(0, 8)} gone since its read`
           );
-          throw new NotFoundException('Role history entry not found');
+          throw new NotFoundException(associationRefusal('ROLE_HISTORY_NOT_FOUND'));
         }
         this.logger.warn(
           `[UserProfile] role history update refused: id=${entryId.slice(0, 8)} judged year changed since its read`
         );
-        throw new ConflictException('Role history entry changed meanwhile - reload and retry');
+        throw new ConflictException(associationRefusal('ROLE_HISTORY_CHANGED'));
       }
       this.logger.log(
         `[UserProfile] role history updated id=${entryId.slice(0, 8)} fields=${Object.keys(changes).join(',')}`
       );
     }
     const match = (await this.listRoleHistory(userId)).find((r) => r.id === entryId);
-    if (!match) throw new NotFoundException('Role history entry not found after update');
+    if (!match)
+      throw new NotFoundException(associationRefusal('ROLE_HISTORY_VANISHED_AFTER_UPDATE'));
     return match;
   }
 
   /** Deletes a role history entry owned by the user. */
   async deleteRoleHistory(userId: string, entryId: string): Promise<void> {
     const entry = await this.roleHistoryRepo.findOne({ where: { id: entryId } });
-    if (!entry) throw new NotFoundException('Role history entry not found');
-    if (entry.userId !== userId) throw new ForbiddenException();
+    if (!entry) throw new NotFoundException(associationRefusal('ROLE_HISTORY_NOT_FOUND'));
+    if (entry.userId !== userId)
+      throw new ForbiddenException(associationRefusal('ROLE_HISTORY_FORBIDDEN'));
     await this.roleHistoryRepo.remove(entry);
     this.logger.log(`[UserProfile] role history deleted id=${entryId.slice(0, 8)}`);
   }
@@ -230,7 +236,7 @@ export class UserProfileService {
 
   private async assertAssociationExists(associationId: string): Promise<void> {
     const exists = await this.assoRepo.exists({ where: { id: associationId } });
-    if (!exists) throw new NotFoundException('Association not found');
+    if (!exists) throw new NotFoundException(associationNotFoundBody());
   }
 
   private assertYearRange(
@@ -238,7 +244,7 @@ export class UserProfileService {
     endYear: number | null | undefined
   ): void {
     if (startYear != null && endYear != null && startYear > endYear) {
-      throw new BadRequestException('startYear must be ≤ endYear');
+      throw new BadRequestException(associationRefusal('ROLE_HISTORY_YEARS_REVERSED'));
     }
   }
 }

@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { LYDIA_CASHIER_PHONE_IN_USE, numberHeldBy } from './lydia-cashier-claim';
+import { associationRefusal } from '../common/association-refusal-codes';
 
 /**
  * THE HAND-OVER OF THE RESPONSABLE (owner, 2026-11-19: a Responsable may not leave before handing
@@ -161,7 +162,8 @@ export function planHandover(
   const heirRow = rows.find((row) => row.userId === ask.userId) ?? null;
   if (heirRow) {
     const theirs = heirRow.phoneSealed ? open(heirRow.phoneSealed) : null;
-    if (!theirs) throw new ServiceUnavailableException("The heir's cashier number cannot be read");
+    if (!theirs)
+      throw new ServiceUnavailableException(associationRefusal('HEIR_NUMBER_UNREADABLE'));
     if (theirs !== ask.phone) {
       refuse({
         status: 409,
@@ -171,7 +173,8 @@ export function planHandover(
     }
   }
   const current = responsable.phoneSealed ? open(responsable.phoneSealed) : null;
-  if (!current) throw new ServiceUnavailableException("The Responsable's number cannot be read");
+  if (!current)
+    throw new ServiceUnavailableException(associationRefusal('RESPONSABLE_NUMBER_UNREADABLE'));
   if (current === ask.phone) {
     refuse({
       status: 409,
@@ -183,7 +186,9 @@ export function planHandover(
   if (responsable.previousPhoneSealed) {
     const other = open(responsable.previousPhoneSealed);
     if (!other)
-      throw new ServiceUnavailableException("The Responsable's other number cannot be read");
+      throw new ServiceUnavailableException(
+        associationRefusal('RESPONSABLE_OTHER_NUMBER_UNREADABLE')
+      );
     if (other !== ask.phone) {
       refuse({
         status: 409,

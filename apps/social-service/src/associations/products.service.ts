@@ -162,6 +162,8 @@ import {
 } from '../pricing/audience';
 import { cheapestCell, type CellValue, type PriceMatrix } from '../pricing/price-matrix';
 import { parsePriceMatrix, type CriteriaContext } from '../pricing/validate';
+import { associationRefusal } from '../common/association-refusal-codes';
+import { associationNotFoundBody, userNotFoundBody } from '../common/refusal-codes';
 
 /**
  * What one send of a Cercle top-up came to, classified where the answer is read (the HTTP status)
@@ -927,7 +929,7 @@ export class ProductsService {
    */
   async releaseWithheldProducts(associationId: string): Promise<number> {
     const asso = await this.assoRepo.findOne({ where: { id: associationId } });
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     return this.releaseWithheldFor(asso);
   }
 
@@ -1385,13 +1387,11 @@ export class ProductsService {
       this.logger.debug(
         `[CERCLE] rejected balance_topup creation by non-global-admin for association=${associationId.slice(0, 8)}`
       );
-      throw new ForbiddenException(
-        'Only platform global admins may create Cercle balance_topup products'
-      );
+      throw new ForbiddenException(associationRefusal('BALANCE_TOPUP_CREATE_ADMIN_ONLY'));
     }
 
     const asso = await this.assoRepo.findOne({ where: { id: associationId } });
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     assertMayCollect(this.logger, asso, 'product create');
     assertMembersOnlyGateable(
       asso,
@@ -1406,7 +1406,7 @@ export class ProductsService {
       dto.customAmountMaxCents !== undefined &&
       dto.customAmountMinCents > dto.customAmountMaxCents
     ) {
-      throw new BadRequestException('customAmountMinCents must be ≤ customAmountMaxCents');
+      throw new BadRequestException(associationRefusal('PRODUCT_CUSTOM_AMOUNT_RANGE_INVALID'));
     }
     assertCustomBoundsPayable(dto, this.logger);
     assertProductHasPrice(
@@ -1423,9 +1423,7 @@ export class ProductsService {
     const { webhookUrl, webhookSecret, deriveVariantKey, ...rest } = dto;
 
     if (deriveVariantKey && (dto.type !== 'membership' || dto.variantKey !== undefined)) {
-      throw new BadRequestException(
-        'deriveVariantKey applies to a membership tier sent without a variantKey'
-      );
+      throw new BadRequestException(associationRefusal('PRODUCT_DERIVE_VARIANT_KEY_MISUSED'));
     }
 
     // Membership tiers derive their granted tag server-side from the association's own
@@ -1435,15 +1433,13 @@ export class ProductsService {
     let tagExpiresAt: Date | null = rest.tagExpiresAt ? new Date(rest.tagExpiresAt) : null;
     if (dto.type === 'membership') {
       if (!asso.cotisationMode) {
-        throw new BadRequestException('Cotisation must be enabled before adding a tier product');
+        throw new BadRequestException(associationRefusal('COTISATION_OFF_TIER_ADD'));
       }
       if (deriveVariantKey) {
         // The key and its tag are decided under the association's tier lock, at the very end:
         // here only the refusal that needs no lock - a slug leaving no room for any named tier.
         if (variantKeyCap(asso.slug) < 1) {
-          throw new BadRequestException(
-            'The association slug is too long to name a cotisation tier within the tag length'
-          );
+          throw new BadRequestException(associationRefusal('COTISATION_SLUG_TOO_LONG'));
         }
       } else {
         await this.assertVariantKeyFree(associationId, dto.variantKey ?? null);
@@ -1642,7 +1638,7 @@ export class ProductsService {
     const product = await this.productRepo.findOne({
       where: { id: productId, associationId },
     });
-    if (!product) throw new NotFoundException('Product not found');
+    if (!product) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
     // Judged against the stored row NOW: the edit mutates it below. The audit line is written
     // only once every check has passed (see `applyEdits`), so a refused edit never logs "edited".
     const changedFields =
@@ -1676,9 +1672,7 @@ export class ProductsService {
       this.logger.debug(
         `[CERCLE] rejected balance_topup update by non-global-admin for product=${productId.slice(0, 8)}`
       );
-      throw new ForbiddenException(
-        'Only platform global admins may modify Cercle balance_topup products'
-      );
+      throw new ForbiddenException(associationRefusal('BALANCE_TOPUP_MODIFY_ADMIN_ONLY'));
     }
 
     const minCents = dto.customAmountMinCents ?? product.customAmountMinCents;
@@ -1690,7 +1684,7 @@ export class ProductsService {
       maxCents !== undefined &&
       minCents > maxCents
     ) {
-      throw new BadRequestException('customAmountMinCents must be ≤ customAmountMaxCents');
+      throw new BadRequestException(associationRefusal('PRODUCT_CUSTOM_AMOUNT_RANGE_INVALID'));
     }
     assertCustomBoundsPayable(dto, this.logger);
     // Refused only as a TRANSITION from priced to unpriced, judged on the merged result against the
@@ -1721,7 +1715,7 @@ export class ProductsService {
     const turnsGateOn = nextMembersOnly && (nextTags ?? []).length === 0 && !wasGated;
     if (turnsGateOn) {
       const asso = await this.assoRepo.findOne({ where: { id: associationId } });
-      if (!asso) throw new NotFoundException('Association not found');
+      if (!asso) throw new NotFoundException(associationNotFoundBody());
       assertMembersOnlyGateable(asso, nextMembersOnly, nextTags, this.logger, 'product');
     }
 
@@ -1732,7 +1726,7 @@ export class ProductsService {
     if (dto.isActive !== undefined) {
       if (dto.isActive) {
         const asso = await this.assoRepo.findOne({ where: { id: associationId } });
-        if (!asso) throw new NotFoundException('Association not found');
+        if (!asso) throw new NotFoundException(associationNotFoundBody());
         const paymentTarget = await this.resolvePaymentTargetFor(asso);
         if (!paymentTarget.ready) {
           throw new BadRequestException(
@@ -1776,7 +1770,7 @@ export class ProductsService {
       Object.assign(target, assignable, { currency: 'eur' });
       if (touchesMemberPricing(dto)) {
         const asso = await manager.findOne(Association, { where: { id: associationId } });
-        if (!asso) throw new NotFoundException('Association not found');
+        if (!asso) throw new NotFoundException(associationNotFoundBody());
         await this.assertMemberPricing(
           asso,
           {
@@ -1852,7 +1846,7 @@ export class ProductsService {
       const current = await manager.findOne(AssociationProduct, {
         where: { id: productId, associationId },
       });
-      if (!current) throw new NotFoundException('Product not found');
+      if (!current) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
       const retagging = await this.planTierRetag(current, dto.variantKey ?? null, manager);
       await applyEdits(current, manager);
       current.grantedTagName = retagging.newTagName;
@@ -1977,7 +1971,7 @@ export class ProductsService {
   }> {
     const asso = await manager.findOne(Association, { where: { id: product.associationId } });
     if (!asso?.cotisationMode) {
-      throw new BadRequestException('Cotisation must be enabled to change a tier');
+      throw new BadRequestException(associationRefusal('COTISATION_OFF_TIER_CHANGE'));
     }
     await this.assertVariantKeyFree(product.associationId, newVariantKey, product.id, manager);
     await assertCotisationStemFree(
@@ -2029,9 +2023,7 @@ export class ProductsService {
       this.logger.debug(
         `[SHOP] member price refused: association=${asso.id.slice(0, 8)} member=${member} full=${candidate.amountCents}`
       );
-      throw new BadRequestException(
-        'The preferential price must be more than zero and less than the full price'
-      );
+      throw new BadRequestException(associationRefusal('COTISATION_PREFERENTIAL_PRICE_INVALID'));
     }
     if (!candidate.memberPriceTag) return;
     const tiers = asso.cotisationMode
@@ -2120,7 +2112,7 @@ export class ProductsService {
     const product = await this.productRepo.findOne({
       where: { id: productId, associationId },
     });
-    if (!product) throw new NotFoundException('Product not found');
+    if (!product) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
     if (product.type !== 'membership') {
       await this.productRepo.remove(product);
       await this.associationsService.releaseMedia(product.iconMediaId, 'a product was deleted');
@@ -2132,17 +2124,15 @@ export class ProductsService {
       const current = await manager.findOne(AssociationProduct, {
         where: { id: productId, associationId },
       });
-      if (!current) throw new NotFoundException('Product not found');
+      if (!current) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
       const asso = await manager.findOne(Association, { where: { id: associationId } });
-      if (!asso) throw new NotFoundException('Association not found');
+      if (!asso) throw new NotFoundException(associationNotFoundBody());
       if (asso.cotisationMode) {
         const remaining = await manager.count(AssociationProduct, {
           where: { associationId, type: 'membership' },
         });
         if (remaining <= 1) {
-          throw new BadRequestException(
-            'Cannot delete the last cotisation tier while cotisations are enabled'
-          );
+          throw new BadRequestException(associationRefusal('COTISATION_LAST_TIER_DELETE'));
         }
       }
       // Asked with cotisations switched off too: the tags stay held while the mode is off, and
@@ -2254,15 +2244,17 @@ export class ProductsService {
     authorization: string | undefined
   ): Promise<SafeProduct> {
     const product = await this.productRepo.findOne({ where: { id: productId, associationId } });
-    if (!product) throw new NotFoundException('Product not found');
+    if (!product) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
     if (!authorization?.startsWith('Bearer ')) {
-      throw new BadRequestException('Missing authorization header');
+      throw new BadRequestException(associationRefusal('AUTHORIZATION_HEADER_MISSING'));
     }
     if (file.size > ICON_MAX_BYTES) {
-      throw new BadRequestException(`Icon must be at most ${ICON_MAX_BYTES} bytes`);
+      throw new BadRequestException(
+        associationRefusal('ICON_TOO_LARGE', `Icon must be at most ${ICON_MAX_BYTES} bytes`)
+      );
     }
     if (!ALLOWED_ICON_MIMES.has(file.mimetype?.toLowerCase() ?? '')) {
-      throw new BadRequestException('Icon must be JPEG, PNG, or WebP');
+      throw new BadRequestException(associationRefusal('ICON_TYPE_UNSUPPORTED'));
     }
 
     const oldMediaId = product.iconMediaId;
@@ -2280,7 +2272,7 @@ export class ProductsService {
   /** Removes a product's decorative icon, reverting it to the type-based fallback. */
   async clearProductIcon(associationId: string, productId: string): Promise<SafeProduct> {
     const product = await this.productRepo.findOne({ where: { id: productId, associationId } });
-    if (!product) throw new NotFoundException('Product not found');
+    if (!product) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
     const oldMediaId = product.iconMediaId;
     product.iconMediaId = null;
     product.iconUrl = null;
@@ -2312,7 +2304,7 @@ export class ProductsService {
       `[COTISATION] provisioning canonical product(s): association=${asso.id.slice(0, 8)} mode=${asso.cotisationMode}`
     );
     if (!asso.cotisationMode) {
-      throw new BadRequestException('cotisationMode is required when cotisationEnabled is true');
+      throw new BadRequestException(associationRefusal('COTISATION_MODE_REQUIRED'));
     }
     const cotisationMode = asso.cotisationMode;
     assertMayCollect(this.logger, asso, 'cotisation provisioning');
@@ -2609,7 +2601,7 @@ export class ProductsService {
         `[SHOP] checkout ${checkout.id.slice(0, 8)}: the payment service answered without a ` +
           `${resp.data?.url ? 'request id' : 'checkout URL'} - left open, to be read at Lydia by its order_ref`
       );
-      throw new BadRequestException('Payment service did not return a checkout URL');
+      throw new BadRequestException(associationRefusal('CHECKOUT_URL_MISSING'));
     }
 
     // Named columns: the request ids are the only thing this write may change.
@@ -2815,7 +2807,7 @@ export class ProductsService {
       this.logger.warn(
         `[SHOP] confirm refused: checkout ${checkoutId.slice(0, 8)} is ${row ? "not this caller's attempt of this product" : 'unknown'}`
       );
-      throw new NotFoundException('Checkout not found');
+      throw new NotFoundException(associationRefusal('CHECKOUT_NOT_FOUND'));
     }
     let status = row.status;
     if (status !== 'open') {
@@ -3050,13 +3042,13 @@ export class ProductsService {
       // Buyer and association never change on an attempt, so they can be read before any lock;
       // the buyer's tier lock comes FIRST, then the row - the order every path takes.
       const head = await manager.findOne(ProductCheckout, { where: { id: checkoutId } });
-      if (!head) throw new NotFoundException('Checkout not found');
+      if (!head) throw new NotFoundException(associationRefusal('CHECKOUT_NOT_FOUND'));
       await this.lockBuyerTiers(manager, head.associationId, head.userId);
       const row = await manager.findOne(ProductCheckout, {
         where: { id: checkoutId },
         lock: { mode: 'pessimistic_write' },
       });
-      if (!row) throw new NotFoundException('Checkout not found');
+      if (!row) throw new NotFoundException(associationRefusal('CHECKOUT_NOT_FOUND'));
       if (row.status === 'paid') {
         this.logger.log(
           `[SHOP] checkout ${row.id.slice(0, 8)} already paid - nothing recorded twice`
@@ -3490,14 +3482,14 @@ export class ProductsService {
       this.productRepo.findOne({ where: { id: productId, associationId } }),
     ]);
 
-    if (!asso) throw new NotFoundException('Association not found');
-    if (!product) throw new NotFoundException('Product not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
+    if (!product) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
     // A product a manager took off sale is not found. One WITHHELD (`activationWithheld`, set by
     // the revert that stopped its association's payments, a bridge's switch back included) is
     // judged after the readiness below, like `decidePurchase` does: the payer is owed the reason
     // (payments not active), not "not found" - the flag is the fact, carried from the revert.
     if (!product.isActive && !product.activationWithheld) {
-      throw new NotFoundException('Product not found or inactive');
+      throw new NotFoundException(associationRefusal('PRODUCT_NOT_AVAILABLE'));
     }
     this.assertNotArchived(asso, product);
     // Route to the association's own account, or an approved parent's when delegating.
@@ -3520,7 +3512,7 @@ export class ProductsService {
       this.logger.warn(
         `[SHOP] refused: product=${product.id.slice(0, 8)} - withheld while its payments read ready`
       );
-      throw new NotFoundException('Product not found or inactive');
+      throw new NotFoundException(associationRefusal('PRODUCT_NOT_AVAILABLE'));
     }
     const profileFetched = product.priceMatrix
       ? dimensionsNeedProfile(product.priceMatrix.dimensions)
@@ -3565,8 +3557,8 @@ export class ProductsService {
     const product = await manager.findOne(AssociationProduct, {
       where: { id: productId, associationId },
     });
-    if (!asso) throw new NotFoundException('Association not found');
-    if (!product) throw new NotFoundException('Product not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
+    if (!product) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
     // The payee row SHARE-locked too when it is a parent: the switch of a bridge (or a revert)
     // locks it FOR UPDATE, so the account read here is the one this attempt is issued to.
     const now = await this.routeWith(asso, prepared.provider, manager, true);
@@ -3581,7 +3573,7 @@ export class ProductsService {
       throw paymentsNotReady(now.readinessCause, now.delegated);
     }
     if (!product.isActive) {
-      throw new NotFoundException('Product not found or inactive');
+      throw new NotFoundException(associationRefusal('PRODUCT_NOT_AVAILABLE'));
     }
     if (!sameRouting(now, paymentTarget)) {
       this.logger.warn(
@@ -3637,7 +3629,7 @@ export class ProductsService {
           `[SHOP] purchase refused by the grid: product=${product.id.slice(0, 8)} user=${userId.slice(0, 8)} - ` +
             `the association marked this combination as not sold (${describeCursus(priced)})`
         );
-        throw new BadRequestException('This is not available for your situation.');
+        throw new BadRequestException(associationRefusal('PRODUCT_NOT_FOR_YOUR_SITUATION'));
       }
       amountCents = priced.cents;
       this.logger.debug(
@@ -3664,7 +3656,7 @@ export class ProductsService {
         `[SHOP] purchase refused: product=${product.id.slice(0, 8)} user=${userId.slice(0, 8)} - ` +
           `no fixed price, no grid and no amount sent (allowCustomAmount=${product.allowCustomAmount})`
       );
-      throw new BadRequestException('No amount provided for this product');
+      throw new BadRequestException(associationRefusal('PRODUCT_AMOUNT_MISSING'));
     }
 
     // What the opening decided, frozen on the row: the tier it ranked against. The settlement grants
@@ -3777,7 +3769,7 @@ export class ProductsService {
     }>
   > {
     const product = await this.productRepo.findOne({ where: { id: productId, associationId } });
-    if (!product) throw new NotFoundException('Product not found');
+    if (!product) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
 
     const records = await this.purchaseRecordService.listPaidByProduct(productId);
     return this.enrichPurchaseRecords(records);
@@ -3853,7 +3845,7 @@ export class ProductsService {
     userId: string
   ): Promise<{ isCotisant: boolean; tier: string | null; expiresAt: string | null }> {
     const asso = await this.assoRepo.findOne({ where: { slug: assoSlug } });
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     if (!asso.cotisationMode) return { isCotisant: false, tier: null, expiresAt: null };
 
     // Deliberately not filtered on `isActive`: a tier withdrawn from sale (or never put on sale,
@@ -4103,13 +4095,13 @@ export class ProductsService {
     if (product.maxPurchasesTotal != null) {
       const totalPaid = await this.purchaseRecordService.countPaidByProduct(product.id, manager);
       if (totalPaid >= product.maxPurchasesTotal) {
-        throw new BadRequestException('Ce produit est en rupture de stock');
+        throw new BadRequestException(associationRefusal('PRODUCT_OUT_OF_STOCK'));
       }
     }
 
     if (product.allowRepeatPurchase) {
       if (product.maxPurchasesPerUser != null && paidCount >= product.maxPurchasesPerUser) {
-        throw new BadRequestException("Limite d'achats atteinte pour ce produit");
+        throw new BadRequestException(associationRefusal('PRODUCT_PURCHASE_LIMIT_REACHED'));
       }
       return;
     }
@@ -4169,7 +4161,7 @@ export class ProductsService {
     lastName: string | null;
   }> {
     const product = await this.productRepo.findOne({ where: { id: productId, associationId } });
-    if (!product) throw new NotFoundException('Product not found');
+    if (!product) throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
 
     // A cash grant records a sale in Canari's books; it never credits the Cercle balance, because
     // the outbound webhook is keyed by a provider payment reference a cash sale does not have. Recording
@@ -4179,16 +4171,14 @@ export class ProductsService {
       this.logger.warn(
         `[SHOP] refused a cash grant on balance_topup product=${productId.slice(0, 8)} by=${grantedBy.slice(0, 8)}`
       );
-      throw new BadRequestException(
-        'A balance top-up cannot be granted as a cash sale: it would not credit the Cercle account. Credit the member from the Cercle instead.'
-      );
+      throw new BadRequestException(associationRefusal('BALANCE_TOPUP_CASH_GRANT_REFUSED'));
     }
 
     const userRows: { id: string }[] = await this.productRepo.manager.query(
       `SELECT id FROM users WHERE id = $1`,
       [dto.userId]
     );
-    if (userRows.length === 0) throw new NotFoundException('User not found');
+    if (userRows.length === 0) throw new NotFoundException(userNotFoundBody('User not found'));
 
     // The amount is decided INSIDE the sale's transaction, under the buyer's tier lock, so the
     // default it records is quoted from the tiers the grant itself will see. Only the profile read
@@ -4215,12 +4205,10 @@ export class ProductsService {
       }
       const quote = await quoted();
       if (quote.kind === 'not-sold') {
-        throw new BadRequestException(
-          'The pricing grid does not sell this product to that person, so there is no amount to record.'
-        );
+        throw new BadRequestException(associationRefusal('PRICING_GRID_NO_AMOUNT'));
       }
       if (quote.kind === 'typed') {
-        throw new BadRequestException('amountCents is required for this product');
+        throw new BadRequestException(associationRefusal('PRODUCT_AMOUNT_CENTS_REQUIRED'));
       }
       return quote.amountCents;
     };
@@ -4254,7 +4242,7 @@ export class ProductsService {
   ): Promise<CashSaleQuote> {
     const product = await this.productRepo.findOne({ where: { id: productId, associationId } });
     if (!product || product.type === 'balance_topup') {
-      throw new NotFoundException('Product not found');
+      throw new NotFoundException(associationRefusal('PRODUCT_NOT_FOUND'));
     }
     const quote = await this.cashSaleQuoteFor(product, userId);
     this.logger.debug(
@@ -4301,7 +4289,7 @@ export class ProductsService {
     const asso = locked
       ? await locked.manager.findOne(Association, { where: { id: associationId } })
       : await this.assoRepo.findOne({ where: { id: associationId } });
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     const price = this.fixedPriceOf(
       product,
       product.amountCents,
@@ -4376,7 +4364,7 @@ export class ProductsService {
       this.logger.warn(
         `[SHOP] closing refused: purchase=${purchaseId.slice(0, 8)} is not a purchase of association=${associationId.slice(0, 8)}`
       );
-      throw new NotFoundException('Purchase not found');
+      throw new NotFoundException(associationRefusal('PURCHASE_NOT_FOUND'));
     }
     if (head.status !== 'paid_not_granted' || !head.userId) {
       throw this.purchaseNotClosable(head);
@@ -5069,7 +5057,7 @@ export class ProductsService {
       // Read after the locks too: cotisations disabled meanwhile refuse the sale, nothing recorded.
       if (current.type === 'membership') {
         const asso = await manager.findOne(Association, { where: { id: product.associationId } });
-        if (!asso) throw new NotFoundException('Association not found');
+        if (!asso) throw new NotFoundException(associationNotFoundBody());
         this.assertMembershipGrantable(asso, current);
       }
       const granted = await this.grantPurchaseTag(
@@ -5478,14 +5466,14 @@ export class ProductsService {
    */
   async retryWebhookDelivery(associationId: string, deliveryId: string): Promise<WebhookDelivery> {
     const delivery = await this.deliveryRepo.findOne({ where: { id: deliveryId } });
-    if (!delivery) throw new NotFoundException('Webhook delivery not found');
+    if (!delivery) throw new NotFoundException(associationRefusal('WEBHOOK_DELIVERY_NOT_FOUND'));
 
     const product = await this.productRepo.findOne({
       where: { id: delivery.productId, associationId },
     });
-    if (!product) throw new NotFoundException('Webhook delivery not found');
+    if (!product) throw new NotFoundException(associationRefusal('WEBHOOK_DELIVERY_NOT_FOUND'));
     if (!product.webhookUrl || !product.webhookSecret) {
-      throw new BadRequestException('Product webhook not configured');
+      throw new BadRequestException(associationRefusal('PRODUCT_WEBHOOK_NOT_CONFIGURED'));
     }
     // A row of an ERASED account is closed by the erasure: sending it would name `[deleted]` to Le
     // Cercle, and a hand settlement of an owed top-up would credit twice. Refused, whatever its status.
@@ -5493,7 +5481,7 @@ export class ProductsService {
       this.logger.warn(
         `[CERCLE] manual retry of delivery ${deliveryId.slice(0, 8)} refused: its payer's account was erased`
       );
-      throw new BadRequestException('The payer account of this delivery was erased: it is closed');
+      throw new BadRequestException(associationRefusal('WEBHOOK_PAYER_ERASED'));
     }
     // Only a FAILED row: a delivered one is final, a parked one is held by the Cercle and re-sent by
     // the sweep. The attempt's write is conditional on `failed` too, so a row the sweep settled in
@@ -5502,7 +5490,7 @@ export class ProductsService {
       this.logger.warn(
         `[CERCLE] manual retry of delivery ${deliveryId.slice(0, 8)} refused: it is ${delivery.status}, not failed`
       );
-      throw new BadRequestException('Only a failed delivery can be retried');
+      throw new BadRequestException(associationRefusal('WEBHOOK_RETRY_NOT_FAILED'));
     }
 
     // A manual retry means an admin changed something, so the automatic ladder starts over rather
@@ -5701,15 +5689,15 @@ export class ProductsService {
    */
   async deleteWebhookDelivery(associationId: string, deliveryId: string): Promise<void> {
     const delivery = await this.deliveryRepo.findOne({ where: { id: deliveryId } });
-    if (!delivery) throw new NotFoundException('Webhook delivery not found');
+    if (!delivery) throw new NotFoundException(associationRefusal('WEBHOOK_DELIVERY_NOT_FOUND'));
 
     const product = await this.productRepo.findOne({
       where: { id: delivery.productId, associationId },
       select: { id: true },
     });
-    if (!product) throw new NotFoundException('Webhook delivery not found');
+    if (!product) throw new NotFoundException(associationRefusal('WEBHOOK_DELIVERY_NOT_FOUND'));
     if (delivery.status !== 'failed') {
-      throw new BadRequestException('Only a failed delivery can be deleted');
+      throw new BadRequestException(associationRefusal('WEBHOOK_DELETE_NOT_FAILED'));
     }
 
     // Conditional, like every status write: a retry that delivered it since the read keeps it.
@@ -5718,7 +5706,7 @@ export class ProductsService {
       this.logger.warn(
         `[CERCLE] failed delivery ${deliveryId.slice(0, 8)} not deleted: it was settled or deleted meanwhile`
       );
-      throw new BadRequestException('Only a failed delivery can be deleted');
+      throw new BadRequestException(associationRefusal('WEBHOOK_DELETE_NOT_FAILED'));
     }
     this.logger.log(
       `[CERCLE] deleted failed delivery ${deliveryId.slice(0, 8)} intent=${delivery.paymentIntentId}`

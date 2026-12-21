@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@
 import { Reflector } from '@nestjs/core';
 import { AssociationPermissionFlag } from '../entities/association-member.entity';
 import { AssociationsService } from '../associations.service';
+import { associationRefusal } from '../../common/association-refusal-codes';
 
 /**
  * Metadata key naming the `AssociationPermissionFlag` a route requires.
@@ -38,7 +39,7 @@ export class GlobalAdminOrAssociationRoleGuard implements CanActivate {
     const associationId = request.params?.id as string | undefined;
 
     if (!userId || !associationId) {
-      throw new ForbiddenException('Missing user or association context');
+      throw new ForbiddenException(associationRefusal('GUARD_ASSOCIATION_CONTEXT_MISSING'));
     }
 
     const isGlobalAdmin = request.headers['x-global-admin'] === 'true';
@@ -50,7 +51,7 @@ export class GlobalAdminOrAssociationRoleGuard implements CanActivate {
         return true;
       }
       if (await this.associationsService.isMember(userId, associationId)) return true;
-      throw new ForbiddenException('You are not a member of this association');
+      throw new ForbiddenException(associationRefusal('NOT_AN_ASSOCIATION_MEMBER'));
     }
 
     if (
@@ -62,8 +63,8 @@ export class GlobalAdminOrAssociationRoleGuard implements CanActivate {
     // Two causes, two messages: a stranger to the association and a member missing one right are
     // different problems, and a single sentence for both sends the reader after the wrong one.
     if (!(await this.associationsService.isMember(userId, associationId))) {
-      throw new ForbiddenException('You are not a member of this association');
+      throw new ForbiddenException(associationRefusal('NOT_AN_ASSOCIATION_MEMBER'));
     }
-    throw new ForbiddenException('Insufficient permissions in this association');
+    throw new ForbiddenException(associationRefusal('ASSOCIATION_PERMISSION_MISSING'));
   }
 }
