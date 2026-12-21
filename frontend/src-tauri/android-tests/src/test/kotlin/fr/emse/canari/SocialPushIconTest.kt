@@ -26,4 +26,9 @@ class SocialPushIconTest {
         assertEquals(Kind.PUBLIC_MEDIA, SocialPushIcon.decide("m1", "", "1"))
         assertEquals(Kind.USER_AVATAR, SocialPushIcon.decide("", "u1", "1"))
     }
+
+    @Test
+    fun `a public image is asked for by its true name`() {
+        assertEquals("/api/media/public/abc-1.webp", SocialPushIcon.publicMediaPath("abc-1"))
+    }
 }

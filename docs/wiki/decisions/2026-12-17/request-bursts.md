@@ -48,8 +48,18 @@ in how Canari asks, never by delaying or varying requests.
   once, and each card reads its own post (a shim, [legacy-compatibility](../../legacy-compatibility.md)).
 - The old per-role route stays on the server for builds up to `1.12.0`; the client method is deleted.
 
-## Left (see the backlog entry `request-bursts-what-is-left`)
+## Third pass (2026-12-21)
 
-Push images and other server-built bare cover addresses, and the per-opening budget tests of the
-feed, community open and settings. Built 2026-12-21: a READ body silent for 30 s is abandoned (typed
-`BodyStalledError`), and the SEO head names a cover image by its true name.
+- Push images: the native halves ask for a public image by its true name (`.webp`), as the web does
+  (`withTrueImageName`): Android through `SocialPushIcon.publicMediaPath`, iOS in the notification
+  extension; `publicImageTrueName.guard.test.ts` pins both (the native halves are verified by
+  compiling). An older image that kept another format is redirected by media-service, which the
+  native clients follow.
+- Per-opening budgets now also cover the feed (`feedOpening.requestBudget.test.ts`: shared-post
+  previews and live cards), the community open (`communityOpening.requestBudget.test.ts`: members and
+  role grid over one workspace read) and the settings sections that list people
+  (`settingsOpening.requestBudget.svelte.test.ts`: blocked people, reduced bells).
+- Built 2026-12-21 earlier: a READ body silent for 30 s is abandoned (typed `BodyStalledError`), and
+  the SEO head names a cover image by its true name.
+
+Nothing is left on this chantier.

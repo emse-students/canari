@@ -3992,7 +3992,8 @@ class NotificationService: UNNotificationServiceExtension {
   private func fetchPublicMedia(ctx: PushContext, mediaId: String) -> URL? {
     let safe = Self.sanitizeFilename(mediaId)
     return cachedRemoteFile(name: "assologo_\(safe).jpg") {
-      ("\(ctx.baseUrl)/api/media/public/\(safe)", nil)
+      // The true name (`.webp`): a bare address is one distinct dynamic address per image for the host.
+      ("\(ctx.baseUrl)/api/media/public/\(safe).webp", nil)
     }
   }
 

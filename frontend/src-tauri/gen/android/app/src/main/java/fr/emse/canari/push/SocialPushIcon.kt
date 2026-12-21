@@ -22,4 +22,12 @@ object SocialPushIcon {
         system == "1" -> Kind.CANARI_MARK
         else -> Kind.NONE
     }
+
+    /**
+     * The path of a public image by its TRUE NAME: `/api/media/public/<id>.webp`. A bare
+     * `/api/media/public/<id>` is one distinct dynamic address per image for the host's crawl
+     * protection; the suffix makes it a static one (the server redirects an older image that kept
+     * another format). The twin of `withTrueImageName` in `frontend/src/lib/utils/apiUrl.ts`.
+     */
+    fun publicMediaPath(safeMediaId: String): String = "/api/media/public/$safeMediaId.webp"
 }
