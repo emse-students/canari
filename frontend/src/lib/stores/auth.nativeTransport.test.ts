@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 const usesBodyRefreshTransport = vi.fn(() => true);
+const onlyCarriedCredentialCanExist = vi.fn(() => false);
 const whyNoNativeRefreshToken = vi.fn<() => Promise<string>>(async () => 'never-written');
 const readNativeRefreshToken = vi.fn<() => Promise<string | null>>(async () => 'stored-credential');
 
@@ -22,9 +23,12 @@ const writeNativeRefreshToken = vi.fn(async (token: string) => {
   events.push('write:' + token);
 });
 
-vi.mock('$lib/stores/nativeRefreshToken', () => ({
+vi.mock('$lib/stores/nativeRefreshToken', async (orig) => ({
+  NativeCredentialUnreadableError: (await orig<typeof import('$lib/stores/nativeRefreshToken')>())
+    .NativeCredentialUnreadableError,
   REFRESH_HEADER: 'X-Canari-Refresh',
   usesBodyRefreshTransport: () => usesBodyRefreshTransport(),
+  onlyCarriedCredentialCanExist: () => onlyCarriedCredentialCanExist(),
   readNativeRefreshToken: () => readNativeRefreshToken(),
   writeNativeRefreshToken: (t: string) => writeNativeRefreshToken(t),
   clearNativeRefreshToken: vi.fn(),
@@ -37,7 +41,9 @@ vi.mock('$lib/stores/user', () => ({
   clearUserLocally: vi.fn(),
 }));
 
-const { refresh, setToken, getToken, SessionExpiredError } = await import('$lib/stores/auth');
+const { refresh, setToken, getToken, SessionExpiredError, setSessionExpiredHandler } =
+  await import('$lib/stores/auth');
+const { NativeCredentialUnreadableError } = await import('$lib/stores/nativeRefreshToken');
 
 function jwtWith(exp: number): string {
   return 'h.' + btoa(JSON.stringify({ sub: 'user-1', exp })) + '.s';
@@ -63,6 +69,7 @@ beforeEach(() => {
   writeNativeRefreshToken.mockClear();
   readNativeRefreshToken.mockClear();
   readNativeRefreshToken.mockResolvedValue('stored-credential');
+  onlyCarriedCredentialCanExist.mockReturnValue(false);
   usesBodyRefreshTransport.mockReturnValue(true);
   vi.stubGlobal('fetch', fetchMock);
   // A live session whose access token has expired. Said explicitly because the auth store is a
@@ -245,5 +252,97 @@ describe('a refresh that carries no credential says why', () => {
 
     expect(warn.mock.calls.some((c) => String(c[0]).includes('cause=read-failed'))).toBe(true);
     warn.mockRestore();
+  });
+});
+
+// A RESUME OR PUSH-WAKE `getToken` ON AN IPHONE WHOSE STORE IS EMPTY (production, 2026-12-11: a 1.10.0
+// build sent `x-canari-refresh=absent` at night). No cookie can exist there, so the request has a
+// known answer and is not sent - whatever the caller, because `refresh()` is where all of them pass.
+describe('a refresh where only a carried credential can exist and none is held', () => {
+  beforeEach(() => {
+    onlyCarriedCredentialCanExist.mockReturnValue(true);
+    readNativeRefreshToken.mockResolvedValue(null);
+  });
+
+  it('sends nothing and ends as the 401 would have, naming the cause', async () => {
+    whyNoNativeRefreshToken.mockResolvedValue('lost');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await expect(refresh()).rejects.toBeInstanceOf(SessionExpiredError);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      warn.mock.calls.some(
+        (c) => String(c[0]).includes('not sent') && String(c[0]).includes('cause=lost')
+      )
+    ).toBe(true);
+    warn.mockRestore();
+    whyNoNativeRefreshToken.mockResolvedValue('never-written');
+  });
+
+  it('answers a later caller from the latch: no request AND no second read of the store', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await expect(getToken()).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(readNativeRefreshToken).toHaveBeenCalledTimes(1);
+    await expect(getToken()).rejects.toBeInstanceOf(SessionExpiredError);
+    // Deleting the latch makes the second call read the store again and fail this count.
+    expect(readNativeRefreshToken).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls.some((c) => String(c[0]).includes('refresh✗latched'))).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    log.mockRestore();
+  });
+
+  it('reaches the registered session-expired handler for a saved user, as the 401 does', async () => {
+    const handler = vi.fn();
+    setSessionExpiredHandler(handler);
+    try {
+      await expect(refresh()).rejects.toBeInstanceOf(SessionExpiredError);
+      expect(handler).toHaveBeenCalledTimes(1);
+    } finally {
+      setSessionExpiredHandler(null);
+    }
+  });
+
+  // THE EMPTY STORE IS FALSE EVIDENCE: an UNREADABLE file (iOS before the first unlock) is not a sign-out.
+  it('reaches NO verdict, latches nothing and sends nothing when the store is unreadable', async () => {
+    const handler = vi.fn();
+    setSessionExpiredHandler(handler);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      readNativeRefreshToken.mockRejectedValueOnce(
+        new NativeCredentialUnreadableError('read', 'PermissionDenied errno=1')
+      );
+      const err = await refresh().catch((e) => e);
+      expect(err).toBeInstanceOf(NativeCredentialUnreadableError);
+      expect(err).not.toBeInstanceOf(SessionExpiredError);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(handler).not.toHaveBeenCalled();
+      expect(warn.mock.calls.some((c) => String(c[0]).includes('not readable now'))).toBe(true);
+
+      // Read again later (the next resume), now unlocked: the credential is there and is sent.
+      readNativeRefreshToken.mockResolvedValue('stored-credential');
+      fetchMock.mockResolvedValue(rotation(true));
+      await expect(refresh()).resolves.toContain('.');
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      setSessionExpiredHandler(null);
+      warn.mockRestore();
+    }
+  });
+
+  it('still sends where a cookie may exist (the same empty store, no proof)', async () => {
+    onlyCarriedCredentialCanExist.mockReturnValue(false);
+    fetchMock.mockResolvedValue(rotation(true));
+
+    await expect(refresh()).resolves.toContain('.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('still sends when a credential IS held', async () => {
+    readNativeRefreshToken.mockResolvedValue('stored-credential');
+    fetchMock.mockResolvedValue(rotation(true));
+
+    await expect(refresh()).resolves.toContain('.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

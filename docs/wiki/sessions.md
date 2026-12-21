@@ -618,6 +618,32 @@ infers the other's platform, and nothing is learnt by being refused.
   built against `webpki-roots` with no platform verifier, so it trusts the bundled Mozilla root set
   and nothing else - not the Android system store, not a user CA, not a network security config. A
   private certificate cannot be made to work on that client at all.
+- **The guard is in `_doRefresh`, the one place every refresh passes (2026-12-20).** Where no cookie can exist
+  (`onlyCarriedCredentialCanExist`: iOS, and a `tauri.localhost` shell against a plain-HTTP API) and the store
+  PROVABLY holds no credential, nothing is sent: the refresh ends as the server's 401 would have (dead
+  credential latched, announced to a saved user, a `SessionExpiredError`), logged `refresh✗not sent ...
+  cause=`. `recoverSessionWithoutSavedUser` covers only the cold start; a resume or push-wake `getToken` of a
+  1.10.0 iPhone reached the server with `x-canari-refresh=absent` (3 of 92 lines in 34 h, 2026-12-11).
+  macOS and Linux desktop builds keep asking (their cookie was never measured). To confirm: re-count that
+  line on the first production window after the fix.
+- **ABSENT AND UNREADABLE ARE TOLD APART AT THE SOURCE (2026-12-21), because an empty store is false
+  evidence.** `tauri-plugin-store` loads with `let _ = store_inner.load();`: a failed read leaves `{}`,
+  cached for the process, and `{}` reads exactly like a sign-out. On iOS `auth-native.json` is under Data
+  Protection (complete until first user authentication), so a push that launches the app after a reboot and
+  before the first unlock cannot read it; acting on the empty map ended a live session, and the sign-out's
+  `save()` on the cached empty map overwrote the valid file after the unlock (a trap that existed before the
+  guard, through the server's 401). The native command `native_credential_probe`
+  (`src-tauri/src/commands/native_credential.rs`) reads the file itself and answers `absent` (no file, or no
+  credential, with the last event `written` or `cleared`), `present`, `unreadable` (kind and errno) or
+  `corrupt` (unparsable, a lost credential). Only the first two are evidence. On `unreadable`: nothing is
+  sent, no verdict, no latch (`NativeCredentialUnreadableError`, re-read at the next resume or process);
+  `openProvenStore` refuses to open the plugin store at all, and refuses again when the opened map
+  disagrees with the file, so `clearNativeRefreshToken` and `writeNativeRefreshToken` can never save an
+  unloaded map over the real file (a sign-out that cannot clear logs an error and goes on).
+  Every read, write and clear of the file goes through ONE queue in `nativeRefreshToken.ts`, because the
+  plugin's `save()` is a truncate-then-write: a probe landing mid-save would read a torn file as `corrupt`,
+  which is taken for a lost credential. A store that disagrees with a readable file is reloaded ONCE and
+  compared again before the refusal, so a stale cached map does not fail every later sign-in.
 - **The cookie is still SET for everyone**, including the clients that will drop it. It is unreadable
   by the page's own JavaScript, so it stays the better credential wherever it survives - and
   `tauri://localhost` is also macOS and a Linux desktop build, where nobody has measured whether it does.
@@ -633,7 +659,7 @@ infers the other's platform, and nothing is learnt by being refused.
   publishes that access token only once this write has returned. So `autoSave` is OFF on that
   store - a debounced write is precisely the hazard - and `writeNativeRefreshToken` does not return
   until `save()` has. The Android incident above is what this is copying.
-- **An empty store is NOT proof of no session.** On the same origin a desktop build may hold a working
+- **An empty store is NOT proof of no session** (and an UNREADABLE one is not an empty store, above). On the same origin a desktop build may hold a working
   HttpOnly cookie that this code cannot see by design, so the request is still made; the header is
   added only when a copy is actually held. **Except where no cookie can exist at all** - iOS, and a
   `tauri.localhost` shell against a plain-HTTP API (`onlyCarriedCredentialCanExist`): there the empty

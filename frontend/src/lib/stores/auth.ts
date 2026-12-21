@@ -93,6 +93,7 @@ import {
 } from '$lib/stores/authErrors';
 import {
   REFRESH_HEADER,
+  NativeCredentialUnreadableError,
   clearNativeRefreshToken,
   onlyCarriedCredentialCanExist,
   readNativeRefreshToken,
@@ -1674,18 +1675,26 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     return new SignOutInProgressError(stage);
   };
 
-  // On a platform whose WebView can refuse the cookie, the credential is ours to carry. An EMPTY
-  // store is not proof of no session though: `tauri://` is also the desktop origin, where the
-  // HttpOnly cookie may work perfectly and is invisible to this code by design. So the request is
-  // still made - the header is added only when we actually hold a copy, and it is authoritative
-  // when present.
+  // On a platform whose WebView can refuse the cookie, the credential is ours to carry. A store that
+  // PROVABLY holds none is not proof of no session everywhere: `tauri://` is also the desktop
+  // origin, where the HttpOnly cookie may work perfectly and is invisible to this code by design. So
+  // the request is still made there - the header is added only when we actually hold a copy, and it
+  // is authoritative when present. Where no cookie can exist (`onlyCarriedCredentialCanExist`) the
+  // proof is complete and the guard below sends nothing. A store that could NOT BE READ is not
+  // "empty" at all (`NativeCredentialUnreadableError`): it throws before anything is decided.
   const bodyTransport = usesBodyRefreshTransport();
   let carried: string | null = null;
   if (bodyTransport) {
     try {
       carried = await readNativeRefreshToken();
     } catch (e) {
-      awarn(`refresh: the carried credential could not be read (cause=read-failed): ${String(e)}`);
+      // UNREADABLE IS NO ANSWER (iOS before the first unlock, a transient I/O error): nothing is
+      // sent, no verdict is reached, no latch is set - the next resume or process reads again.
+      awarn(
+        e instanceof NativeCredentialUnreadableError
+          ? `refresh✗not sent - the carried credential is not readable now, so nothing is known about the session (no verdict, no latch): ${String(e)}`
+          : `refresh: the carried credential could not be read (cause=read-failed): ${String(e)}`
+      );
       throw e;
     }
     if (carried) alog('refresh carries=stored credential');
@@ -1694,6 +1703,27 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // The stored credential is read across an await, during which a sign-out may have begun.
   const droppedBeforeSend = supersededBySignOut('request');
   if (droppedBeforeSend) throw droppedBeforeSend;
+
+  // THE ANSWER IS KNOWN WHEN NO COOKIE CAN EXIST AND NO CREDENTIAL IS CARRIED (iOS): the server could
+  // only refuse, and it did - `Refresh refused for the NATIVE app ... x-canari-refresh=absent` from a
+  // 1.10.0 iPhone at night (2026-12-11), a resume or push-wake `getToken` that reached here with the
+  // store empty, after a sign-out or a lost credential. This is the ONE place every refresh passes,
+  // so the guard lives here and not in each caller (`recoverSessionWithoutSavedUser` covers only the
+  // cold start). It ends as the server's 401 would have: dead credential, announced to a saved user
+  // (`notifySessionExpired` is gated on one), nothing sent.
+  if (bodyTransport && !carried && onlyCarriedCredentialCanExist()) {
+    awarn(
+      `refresh✗not sent - no cookie can carry this session and no credential is held (cause=${await missingCredentialCause()}): the server could only refuse`
+    );
+    _accessToken = null;
+    clearWsSessionCookie();
+    _refreshCredentialProvenDead = true;
+    _sessionEndedByDeviceRevocation = null;
+    setAvatarToken(null);
+    noteSessionAnswered(null);
+    notifySessionExpired();
+    throw new SessionExpiredError();
+  }
 
   // The refresh is the first call of every cold start, so it is also the app's primary
   // connectivity probe. A transport failure here means "no network"; an HTTP status - any status -
@@ -2167,7 +2197,17 @@ async function clearAuthUnderway(
   // bounded because on a stalled link it used to hold the sign-out, with no feedback, for as long as
   // the engine tolerates. Past the deadline the local sign-out goes on - that is what signing out
   // IS - and the line says the server did not revoke, because the session row then lives on.
-  const carried = usesBodyRefreshTransport() ? await readNativeRefreshToken() : null;
+  // An unreadable store must not stop the sign-out: it goes on without a header, accused by name.
+  let carried: string | null = null;
+  if (usesBodyRefreshTransport()) {
+    try {
+      carried = await readNativeRefreshToken();
+    } catch (e) {
+      console.error(
+        `[A] logout: the carried credential could not be read (${String(e)}) - the revocation is sent without it`
+      );
+    }
+  }
   const t0 = Date.now();
   try {
     const res = await trackedFetch(
@@ -2196,7 +2236,16 @@ async function clearAuthUnderway(
   // resurrects a revoked cookie at the next launch.
   await flushAndroidCookies('logout');
   // And the copy we carry ourselves, which no `Set-Cookie` can clear.
-  if (usesBodyRefreshTransport()) await clearNativeRefreshToken();
+  if (usesBodyRefreshTransport()) {
+    try {
+      await clearNativeRefreshToken();
+    } catch (e) {
+      // REFUSED when the store is not proven loaded (`NativeCredentialUnreadableError`): writing it
+      // would replace a valid file with an empty one. The sign-out stands; the copy stays on disk
+      // and the server has revoked (or will expire) the session it names.
+      console.error(`[A] logout: the carried credential was NOT cleared: ${String(e)}`);
+    }
+  }
 }
 
 /** The recorded cause of an empty credential store (`whyNoNativeRefreshToken`), never throwing. */

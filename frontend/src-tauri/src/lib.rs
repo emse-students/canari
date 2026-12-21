@@ -77,6 +77,7 @@ use crate::commands::mls_account_state::{
     adopt_unsettled_user_mls_reset, commit_user_mls_reset, delete_user_mls_state,
     mls_other_accounts_present, rollback_user_mls_reset, stage_user_mls_reset,
 };
+use crate::commands::native_credential::native_credential_probe;
 use crate::commands::native_push_log::take_native_push_log;
 use crate::commands::notification_delivery_state::notification_delivery_state;
 use crate::commands::notifications::{
@@ -2241,6 +2242,7 @@ pub fn run() {
             forget_conversation_nicknames,
             store_group_names,
             forget_group_names,
+            native_credential_probe,
             store_seen_posts,
             forget_seen_posts,
             vss_referent_unlock,

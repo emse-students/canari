@@ -1,22 +1,8 @@
 ## P2 - Auth: credential-less refresh, sign-out, rotation and the sign-in return path
 
-target: 1.12.1
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
-### P2 - An iPhone on 1.10.0 still sends a refresh with no credential to production
-
-Found 2026-12-11 ([readings](../device-readings-1-10-1-prod.md)): over ~34 h of production core-service log,
-3 of the 92 `Refresh refused for the NATIVE app ... x-canari-refresh=absent` lines came from
-`client=1.10.0 origin=tauri://localhost`, a build that carries the signed-out fix
-(`recoverSessionWithoutSavedUser`, [sessions](../sessions.md#the-credential-a-client-carries-itself)), at about
-03:00 to 03:35 on two nights: probably a background or resume refresh by a session whose carried credential is
-gone, NOT the cold start the fix covers (a guess to confirm).
-
-**To do.** Name the client path that refreshes at resume or in the background without checking that a
-credential is held (compare `recoverSessionWithoutSavedUser` with the resume and push-wake paths), prove it with
-a unit test that fails without the guard, and re-count the line on the first production window after the fix
-(baseline 92 lines in 34 h, the rest web tabs and Android builds where a cookie can exist).
 
 ### P2 - An unclean kill of a browser inside ~30 s of a rotation signs the user out (KILL-2, 2026-10-25; design after the stable)
 
@@ -33,6 +19,8 @@ signed in; a rotation then a kill 5 s later is answered by the grace; a SECOND r
 presents a token two generations old (`presented=older`) and signs out, at will. **Production, 2026-11-08:** a
 multi-tab desktop browser presented the token from BEFORE a rotation 85 minutes later (`presented=previous
 rotatedAgo=5095s`), so the hole bites without a kill too (which tab held the stale copy is unread).
+
+**Decided (owner, 2026-12-21):** do not rotate when the last rotation is under 60 s old. An Opus deep review judges it against replay detection before it merges, and it ships with a stable. Planned for 1.12.2, not built in #5095.
 
 **Candidate fix (the item to build, needs an Opus security review, ships with a stable):** do not rotate when the
 last rotation is younger than the grace window, so a client cannot fall two generations behind; weigh it against
@@ -67,7 +55,9 @@ A restore key dies with the session that registered it (`ON DELETE CASCADE`), an
 session under a deadline (`clearAuthUnderway`). Past the deadline the row lives on for its 7-day idle life, and so
 does the key's copy in a Google backup taken before the sign-out: a new phone restored from it would restore a
 session its owner signed out of (the phone that signed out cannot: `canari_restore_attempted` is written at every
-sign-out). **Remedy, not built:** a durable sign-out - the revocation kept and retried until a status answers it -
+sign-out). **Decided (owner, 2026-12-21):** keep the refresh token on disk after sign-out, in the same protected store file, ONLY until the server answers the revocation, then erase it. A transport failure keeps it and retries; a status answers it. Planned for 1.12.2, not built in #5095 (it must use the typed probe and the proven-loaded store of #5095, never an unloaded map).
+
+**Remedy, not built:** a durable sign-out - the revocation kept and retried until a status answers it -
 a sessions change ([account-restore](../account-restore.md#threat-model)).
 
 ### P3 - a success-page poll during a retry is a second trigger of the self-caused cancel (review of #2210, 2026-10-21)
