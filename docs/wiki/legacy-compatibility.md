@@ -2143,33 +2143,10 @@ where the sender did read something. It corrects itself on the next watermark th
 
 ---
 
-### 2026-12-15 - a visible system notice with no `message_id`
-
-**Site:** `systemMessageHandler.ts` (the `messageId?` field of `SystemEventContext`, undefined for an
-old frame) and `historySystemEvents.ts` (`parsed.messageId || undefined`). Both then let
-`addMessageToChat` mint a `crypto.randomUUID()`, which is the pre-2026-09-16 behaviour.
-**Shim:** none is written as a branch - the shim IS the undefined, and what it buys is that an old
-frame still draws its notice instead of being dropped.
-**Replacement:** `mkVisibleSystem` (`proto/codec.ts`) mints the id at the SENDER, once, so the live
-path, the archive replay and a peer's `history_bundle` all write one row for one event. See
-[chat](frontend/modules/chat-envelope-and-events.md).
-**Two conditions, not one, and the date covers only the second.** A LIVE PEER below the version that
-ships this keeps sending id-less frames, and that half is retired by `minClientVersion`, not by a
-date. The ARCHIVE holds id-less rows written before it, and those are trimmed by `XTRIM ... MINID` at
-`RETENTION_WINDOW_MS` (90 days) - hence 2026-12-15.
-**On removal:** make `messageId` required on `SystemEventContext`, drop the `|| undefined` in the
-replay, and delete this entry.
-**Cost of keeping it:** exactly the defect this replaced, confined to old frames - a notice from
-before the change still duplicates once per replay and once per bundle. **Nothing repairs the rows
-already on disk**; see [backlog](backlog.md).
-
-**Tried 2026-12-21, NOT removable as written (the premise was wrong).** Requiring the id turns away a notice
-the sender never gave one: a SILENT `groupNamed` statement (`mkSystem`, no id) that changes the name shown
-draws a rename notice in the live handler and in the replay, and today takes an id minted on this device.
-Three tests (`systemMessageHandler.noticeTime`, `historySystemEvents.bundleAuthorship`, `.exclusion`) fail on
-a refusal, and a refusal would drop a real notice. The shim is therefore NOT only for builds below the floor.
-The removal waits for that statement to carry a derived id (as a channel invitation card does, `channelInviteMessageId`),
-which is its own change; until then keep `messageId?` and the `|| undefined`.
+Removed 2026-12-21: the id-less visible notice. A notice with no `message_id` is refused rather than
+given a random id (`writeNotice`, `applyReplaySystemEvent`); the one sender that never carried an id, a
+silent `groupNamed` statement that changes the name shown, derives it (`groupNameNoticeId`: group,
+sender, name, instant - held identically by every device and the replay).
 
 ---
 
