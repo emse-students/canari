@@ -1,3 +1,0 @@
-### Changed - the last bare refusals of the social service carry a code (feed, communities, internal routes, minesweeper, pricing, public routes, admin queues)
-
-About 250 bare English sentences of `posts/`, `channels/`, `internal/`, `minesweeper/`, `pricing/`, `public/` and `admin-queues/` now carry a stable `code` in one registry per area (status and sentence unchanged, so older clients read the same answer), and the guard that keeps them so is stricter: a local, a `{ message: 'code' }` literal or a `fooBody()` that is no builder no longer passes ([page](docs/wiki/services/social-service-posts.md#typed-refusals-of-the-other-areas)).
