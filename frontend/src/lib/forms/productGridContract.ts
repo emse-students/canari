@@ -463,6 +463,14 @@ export function productGridOrdered(answer: unknown): boolean {
   return Object.values(answer).some((value) => typeof value === 'number' && value > 0);
 }
 
+/**
+ * The `required` a grid sent for saving is STORED with - its "Obligatoire" switch (owner,
+ * 2026-11-13), off by default: the flag sent IS the manager's choice.
+ */
+export function productGridRequiredOnSave(item: { required?: unknown }): boolean {
+  return item.required === true;
+}
+
 /** An answer judged against its grid: the quantities ordered, or why it is refused. */
 export type ProductGridAnswerResult =
   | { ok: true; answer: ProductGridAnswer; units: number }
