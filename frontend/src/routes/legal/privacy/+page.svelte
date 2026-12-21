@@ -29,7 +29,7 @@
   );
 
   onMount(() => {
-    void refreshAppVersionCheck().then(() => {
+    void refreshAppVersionCheck({ reuseAnswer: true }).then(() => {
       if (serverRetention()?.live !== true) {
         console.warn(
           `[privacy] the retention durations could not be read from the server - ${serverRetention() ? 'an earlier answer of this session is shown, dated' : 'the defaults are shown'}, and the page says so`

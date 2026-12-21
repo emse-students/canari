@@ -281,10 +281,10 @@ the bytes, +40-70 % of the time); a phone's number is not measured.
 blob every platform reads: a second file or a v3 frame whose reader must ship before any writer
 (unknown versions are refused, `state_blob.rs`), a backup envelope that must carry both halves, and
 the reload guards that read KeyPackage identity across the whole store (`key_package_keys`,
-`recharger_mls_au_resume`) must agree on where a bundle lives. The cheaper alternative is to SHRINK
+`recharger_mls_au_resume`) must agree on where a bundle lives. The cheaper alternative was to SHRINK
 the pile - the unclaimed-but-handed-out bundles that only the 84-day expiry reclaims
-([key-package-pool](protocols/key-package-pool.md)) - which needs the server's claimed-at column
-that page already owes. **Options**: (a) shrink first, measure again; (b) a v3 frame with a
+([key-package-pool](protocols/key-package-pool.md)) - which a server claimed-at column was thought to
+allow; it does not (a ledger reclaims nothing past the expiry, refuted 2026-12-20, see option (a)). **Options**: (a) shrink first, measure again (REFUTED 2026-12-20 for any rule built on what the server lists or on a claim ledger: [key-package-pool](protocols/key-package-pool.md#shrinking-the-pile-by-what-the-server-no-longer-lists-is-refuted-a-claim-ledger-adds-nothing-and-a-device-join-at-the-limit-mints-nothing-2026-12-20); the census on current builds comes first); (b) a v3 frame with a
 KeyPackage segment sealed separately and cached; (c) per-group storage, the structural lever the
 [performance audit](frontend/performance-audit-2026-10-12.md) names third. Nothing is built.
 
@@ -316,6 +316,8 @@ release): 80 groups are 7.70 MB and 11.1-11.6 ms; adding 2535 bundles makes 12.5
 ceiling of a split, and it is CPU on a desktop. What a phone checkpoint spends on writing to disk and
 on IPC, against encoding, is still not measured. The Mi 9T's 1.4-2.0 s checkpoints after a sign-in
 are far above anything encoding 15 MB costs here.
+
+**Also on the table, 2026-12-20: a shorter queued-Welcome TTL** (below the 84-day bundle life) would make a claim ledger worth building, and is NOT recommended: it drops a Welcome a device was owed (principe 2, the essential is never lost).
 
 **Recommendation (for the user's go).** Do not build the split yet. Settle the phone first with the
 trace the [performance audit](frontend/performance-audit-2026-10-12.md) already owes, which splits
@@ -857,3 +859,6 @@ not, delete this entry; if so, it becomes a backlog entry.
 
 Neither phone engine exposes `getDisplayMedia`, so it is native work (Android `MediaProjection` behind a foreground service, iOS ReplayKit upload extension, both changing the store review); first a design note weighing that against the use, see [live](frontend/modules/live.md#scenes-on-a-desktop-live-owner-2026-11-14).
 
+### FINDING - the 84-day key-package expiry is safe by measurement, not by construction
+
+The client prunes a bundle at its `not_after` (84 days). A queued Welcome lives `RETENTION_WINDOW_MS` (90 days) and a bundle can be claimed on any day of its life, so a bundle claimed on day 80 can have its Welcome queued until day 170 while the private half is gone at day 84. The shipped horizon holds because the Welcome window was MEASURED at 46 days at worst on production (2026-09-12, [key-package-pool](protocols/key-package-pool.md)), not because anything bounds it. Recorded as a finding, not as work: a bound would be a server TTL on queued Welcomes under the bundle life, which drops a Welcome a device was owed (principe 2).

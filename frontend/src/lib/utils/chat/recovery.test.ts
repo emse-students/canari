@@ -1962,6 +1962,20 @@ describe('requestReAdd - a stale base asks for a republish, not for a Welcome', 
     expect(deps.mlsService.sendBaseRefreshRequest).not.toHaveBeenCalled();
   });
 
+  it('asks NOBODY when the commit gate could not read its base (503) - the next pass joins again', async () => {
+    const deps = makeDeps();
+    deps.mlsService.externalJoin = vi.fn().mockResolvedValue({
+      joined: false,
+      reason: 'refused',
+      serverReason: 'admission_unreadable',
+    });
+
+    await requestReAdd('g1', deps);
+
+    expect(deps.mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
+    expect(deps.mlsService.sendBaseRefreshRequest).not.toHaveBeenCalled();
+  });
+
   it('still asks for a Welcome when NO base is published - that one a member CAN answer', async () => {
     // The two refusals are not the same question: nothing published means nothing to republish, and
     // a Welcome is then exactly the right favour to ask for.

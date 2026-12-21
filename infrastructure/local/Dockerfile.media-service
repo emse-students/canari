@@ -49,4 +49,8 @@ COPY --from=builder /app/apps/media-service/src/migrations ./src/migrations
 
 EXPOSE 3011
 
+# NON-ROOT: the base image's `bun` account (uid 1000). Since slice 5 the service mounts no writable volume
+# (`media_meta` is read-only) and root-owned 755 directories stay readable by it, so nothing needs root (Trivy DS-0002).
+USER bun
+
 CMD ["bun", "dist/main.js"]

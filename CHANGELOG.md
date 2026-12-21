@@ -5372,7 +5372,7 @@ naming `cap` and `pushedToday` ([engagement](docs/wiki/engagement.md#the-owners-
 ### Fixed - the chat-gateway reads the client's Close after `disconnect`, so the edge logs no reset
 
 On `disconnect` the gateway now leaves routing at once and ends the socket on the client's Close; dropping it first had the frontend's nginx reset the connection, three times at the edge on 2026-11-13 - not a keepalive race ([chat-gateway](docs/wiki/services/chat-gateway.md#connection-lifecycle)).
-The replica-reload reading closed in production on `v1.6.12` ([cicd](docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)); media-service's root-owned volumes measured and the non-root plan written ([backlog](docs/wiki/backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---two-service-images-still-run-as-root-the-nginx-frontend-and-media-service-trivy-ds-0002-2026-10-23-narrowed-2026-11-11)).
+The replica-reload reading closed in production on `v1.6.12` ([cicd](docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to)); media-service's root-owned volumes measured and the non-root plan written ([backlog](docs/wiki/backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---one-miconnect-hardening-still-to-do-and-nginx-still-root-the-media-service-and-the-trixie-base-shipped-2026-12-20)).
 
 ### Fixed - the Emojis preference row no longer squeezes its description on a phone
 

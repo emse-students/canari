@@ -9,6 +9,7 @@
 import { m } from '$lib/paraglide/messages';
 import { intlLocale } from '$lib/utils/intlLocale';
 import { decodeMessage } from './content';
+import { RETENTION_YEARS_RANGE } from './document';
 
 /** Where a dossier stands (`CaseState` in the core). */
 type CaseState = 'received' | 'taken' | 'closed' | 'withdrawn';
@@ -63,6 +64,29 @@ export interface LifeLine {
   event: LifeKind;
   years: number | null;
   text: string | null;
+}
+
+/**
+ * Why a retention extension typed by a referent cannot be sent, or null when it can: a closed
+ * dossier may only be kept LONGER than it is (the core voids anything else, and a retry never helps),
+ * within the form's range. Judged before the confirmation, so a doomed act is never offered.
+ */
+export function extensionProblem(typed: string | number, current: number | null): string | null {
+  // A number input bound in Svelte holds a number (or an empty string), not the typed text.
+  const text = String(typed).trim();
+  const years = text === '' ? NaN : Number(text);
+  if (
+    !Number.isInteger(years) ||
+    years < RETENTION_YEARS_RANGE.min ||
+    years > RETENTION_YEARS_RANGE.max
+  ) {
+    return m.vss_ref_life_extend_range({
+      min: RETENTION_YEARS_RANGE.min,
+      max: RETENTION_YEARS_RANGE.max,
+    });
+  }
+  if (current !== null && years <= current) return m.vss_ref_life_extend_min({ years: current });
+  return null;
 }
 
 /** The week a Monday starts, in the reader's language: "14 December 2026". */

@@ -42,6 +42,7 @@ import { nameRankFields, type NameRank } from './groupName';
 import { forgetGroupReconciliation } from './historyReconcile';
 import { mergeMessagePage } from './messageMerge';
 import { countingReadPoint, derivedUnreadCount } from './readState';
+import { readHeldForServerTime } from './serverClock';
 import { isNoticeRow, messageTime } from './messageOrder';
 import { isChannelConversationId } from './channelCrypto';
 import { isRawId } from './rawId';
@@ -1982,6 +1983,16 @@ export async function loadExistingConversations(ctx: LoadConversationsContext) {
           return;
         }
         const derived = bootUnreadCount(id, row, ctx.userId);
+        // THE CONVERSATION BEING READ BEFORE ANY SERVER TIME: its mark could not move, so the marks
+        // held still say "unread" - counting from them would put the badge back on a thread the reader
+        // has open. It stays at its in-memory count until the clock arrives and the mark lands.
+        if (readHeldForServerTime(ctx.userId, id)) {
+          console.debug(
+            `[RESTORE] ${id.slice(0, 8)} is being read with no server time yet - badge kept at ${row.unreadCount ?? 0} (${when}), derived ${derived.count} not applied`
+          );
+          published.set(id, { ...derived, count: row.unreadCount ?? 0 });
+          return;
+        }
         published.set(id, derived);
         if ((row.unreadCount ?? 0) !== derived.count) {
           ctx.conversations.set(id, { ...row, unreadCount: derived.count });

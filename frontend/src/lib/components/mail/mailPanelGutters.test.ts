@@ -32,9 +32,8 @@ describe('the Mail panels gutters', () => {
 });
 
 describe('the Mail create button', () => {
-  it('is the "+" of the search row on phones, the big button atop the folder column on desktop', () => {
+  it('is never a floating button; the phone and wide placements are mounted in MailScreen.searchField', () => {
     expect(screen).not.toContain('data-mail-compose-fab');
-    expect(screen).toContain("onCompose={wide ? undefined : () => openCompose('new')}");
     const aside = screen.slice(screen.indexOf('<aside'), screen.indexOf('</aside>'));
     expect(aside).toContain('mail_compose_open');
   });

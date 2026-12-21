@@ -63,6 +63,8 @@ import {
   isTerminalWelcomeRefusal,
   whyWelcomeUndeliverable,
   type RefusedAdmit,
+  type RevocationVerdict,
+  DeviceLimitReachedError,
   type WelcomeAddressability,
   ADD_LOCK_WAIT_BOUND_MS,
   boundAddLockWait,
@@ -104,6 +106,7 @@ import { sealedFrameEpoch } from '$lib/mls-client/sealedFrameEpoch';
 import { fingerprintKeyPackage, type DatedKeyPackage } from '$lib/mls-client/keyPackages';
 import { noteOwnLeafRefreshed, refreshLeafIfDue } from '$lib/mls-client/leafRefresh';
 import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
+import { readerFrames } from '$lib/utils/stackFrames';
 import { UnpublishedBranchError } from '$lib/mls-client/publishedBranch';
 import {
   MlsStateUnreadableNowError,
@@ -331,7 +334,7 @@ import {
   listOwedInvitations,
   OwedInvitationNotRecordedError,
   owesInvitationIn,
-  RACE_REFUSAL_REASON,
+  lostInvitationCauseOf,
   recordOwedInvitation,
   settleOwedInvitation,
   type LostInvitationCause,
@@ -449,6 +452,26 @@ type BatchedCommitOutcome =
  */
 function isSeatClaimOvertaken(e: unknown): boolean {
   return e instanceof ApiRefusalError && e.status === 409 && e.code === 'SEAT_CLAIM_OVERTAKEN';
+}
+
+/**
+ * Whether a failed external-commit submission is the server's 403 `EXTERNAL_ENTRY_NOT_ADMITTED`: the
+ * commit gate read the served tree as holding no leaf of this user and refused the entry before the
+ * epoch moved (slice 5 of the admission fix-forward). Typed, read off the status and code.
+ */
+function isExternalEntryNotAdmitted(e: unknown): boolean {
+  return (
+    e instanceof ApiRefusalError && e.status === 403 && e.code === 'EXTERNAL_ENTRY_NOT_ADMITTED'
+  );
+}
+
+/**
+ * Whether a failed external-commit submission is the server's 503 `ADMISSION_UNREADABLE`: the commit
+ * gate could not read the base it judges the commit on. An ANSWER (nothing advanced, nothing written),
+ * never "unreachable": the same commit submitted again is the cure.
+ */
+function isAdmissionUnreadable(e: unknown): boolean {
+  return e instanceof ApiRefusalError && e.status === 503 && e.code === 'ADMISSION_UNREADABLE';
 }
 
 /**
@@ -1008,6 +1031,14 @@ export abstract class BaseMlsService implements IMlsService {
 
   /** The most recent failed round and the settle count it ended at, for the joins it concerns. */
   private lastKeyPackageRoundFailure: { settled: number; error: unknown } | null = null;
+
+  /**
+   * The device-limit refusal of the latest round, until a round succeeds. `DeviceLimitReachedError`
+   * is TERMINAL (the server refuses a 16th device identically every time), so the join gate reads
+   * this instead of starting a round it knows will be refused: each such round minted, persisted
+   * and forgot fifty bundles (two checkpoints of the whole state per `[READD]`, bench iPhone 12).
+   */
+  private deviceLimitRefusal: DeviceLimitReachedError | null = null;
 
   /**
    * Joins parked until a key package round settles (see {@link awaitOwnKeyPackagePublished}). An
@@ -2239,6 +2270,11 @@ export abstract class BaseMlsService implements IMlsService {
   /** @see pinResetElsewhereCallback */
   onPinResetElsewhere(callback: () => void): void {
     this.pinResetElsewhereCallback = callback;
+  }
+
+  /** @inheritdoc */
+  revocationVerdict(userId: string, deviceId: string): Promise<RevocationVerdict> {
+    return this.delivery.revocationVerdict(userId, deviceId);
   }
 
   /** Asks the server whether the named device is denylisted. `false` when the question cannot be reached. */
@@ -4602,8 +4638,10 @@ export abstract class BaseMlsService implements IMlsService {
     if (this.socketRetired) {
       // AT A LEVEL THAT ACCUSES: the caller holds a client that was let go of, exactly as `connect`
       // says of a destroyed client - a pull from it would decrypt and ack for nobody.
+      // THE CALLER IS NAMED IN THE LINE (web readings of 2026-12-04 saw it without one): the stack
+      // at this point is the asker's, so the next log says who still holds the client.
       console.error(
-        `[PENDING] pull ${when} on a DESTROYED MLS client - its caller holds a client that was let go of; nothing pulled`
+        `[PENDING] pull ${when} on a DESTROYED MLS client - its caller holds a client that was let go of; nothing pulled. Asked by ${readerFrames(new Error().stack)}`
       );
       return false;
     }
@@ -5664,6 +5702,15 @@ export abstract class BaseMlsService implements IMlsService {
     this.keyPackageRoundsSettled++;
     if (error !== undefined) {
       this.lastKeyPackageRoundFailure = { settled: this.keyPackageRoundsSettled, error };
+      if (error instanceof DeviceLimitReachedError) {
+        console.warn(
+          '[MLS] key package round refused for the account device limit: later joins mint nothing until a registration succeeds'
+        );
+        this.deviceLimitRefusal = error;
+      }
+    } else if (this.deviceLimitRefusal !== null) {
+      console.log('[MLS] a key package round succeeded: the device-limit refusal is lifted');
+      this.deviceLimitRefusal = null;
     }
     this.wakeKeyPackageRoundWaiters(false);
   }
@@ -5777,6 +5824,17 @@ export abstract class BaseMlsService implements IMlsService {
             : `our own round succeeded and the server still does not hold the package (${publication})`
         );
         return 'unverified';
+      }
+      if (this.deviceLimitRefusal) {
+        // A TERMINAL FACT CARRIED TO WHERE THE DECISION IS MADE: the server refused this device for
+        // the account's limit and nothing but a registration lifts it, so a new round would only
+        // mint, persist, be refused and forget again. Said once per distinct refusal (the recovery
+        // cadence asks for every group every minute), debug after that.
+        this.reportOwnKeyPackageUnverified(
+          short,
+          `this device was refused for the account device limit (${this.deviceLimitRefusal.max ?? 'unknown'}); no round is started until a registration succeeds`
+        );
+        return 'round_failed';
       }
       console.warn(
         `[MLS] externalJoin ${short}... finds NO KeyPackage published for this device (${publication}) and no round running - starting the round, the only thing that can make it true`
@@ -6750,7 +6808,29 @@ export abstract class BaseMlsService implements IMlsService {
     keyPackagesDeleted: number;
     oneTimeKeyPackagesDeleted: number;
   }> {
-    return this.delivery.deleteDevice(userId, deviceId, reason);
+    const result = await this.delivery.deleteDevice(userId, deviceId, reason);
+    this.liftDeviceLimitRefusalAfterDelete(deviceId);
+    return result;
+  }
+
+  /**
+   * A device deleted from THIS instance may be what the account's limit was waiting for: lift the
+   * refusal by starting ONE fresh round, whose success clears `deviceLimitRefusal` (and whose
+   * refusal sets it again). A deletion made from another device sends this one no frame
+   * (`device_revoked` goes to the deleted device only), so it lifts the refusal at the next
+   * connection's boot round. Best-effort, logged.
+   */
+  private liftDeviceLimitRefusalAfterDelete(deletedDeviceId: string): void {
+    if (this.deviceLimitRefusal === null || deletedDeviceId === this.deviceId) return;
+    console.log(
+      `[MLS] a device was deleted from this account while this one was refused for the device limit - starting one fresh key package round to lift it`
+    );
+    void this.generateKeyPackage(this.currentDeviceKeyB64, { fresh: true }).catch((e) =>
+      console.warn(
+        '[MLS] the key package round after a device deletion failed:',
+        sanitizeForLog(String(e))
+      )
+    );
   }
 
   // ── Shared MLS decrypt session (overridden on Web for the worker path) ─────
@@ -8746,9 +8826,11 @@ export abstract class BaseMlsService implements IMlsService {
       await this.mergeSettled(submission);
       return 'merged';
     }
-    // CLASSIFIED BY THE GATE'S TYPED REASON: `epoch_mismatch` is the race (another commit holds the
-    // epoch). Every other refusal - a business refusal in a 200 body (`departed`,
-    // `welcome_target_not_member`, ...) or a 4xx - would meet the same answer again. Recorded BEFORE
+    // CLASSIFIED BY THE GATE'S TYPED REASON (`lostInvitationCauseOf`): `epoch_mismatch` is the race
+    // (another commit holds the epoch), and a refusal of a state that can change (a Welcome target
+    // gone, an admit already answered) is re-planned the same way. Every other refusal - a business
+    // refusal in a 200 body (`committer_not_on_roster`, ...) or a 4xx - would meet the same answer
+    // again. Recorded BEFORE
     // the clear, which erases the invitation's only other copy (`owedInvitations.ts`).
     const reason =
       answer.answer?.reason ??
@@ -8764,7 +8846,7 @@ export abstract class BaseMlsService implements IMlsService {
     const owed = this.oweLostInvitation(
       read.status === 'recorded' ? read.record : null,
       submission,
-      reason === RACE_REFUSAL_REASON ? 'race' : 'refused',
+      lostInvitationCauseOf(reason),
       reason,
       refusedPeople ?? undefined
     );
@@ -11041,12 +11123,18 @@ export abstract class BaseMlsService implements IMlsService {
             // never saw acknowledged, its base is now stale and a holder's republish is what fixes it.
             const rateLimited = e instanceof ApiRefusalError && e.status === 429;
             const overtaken = isSeatClaimOvertaken(e);
+            const notAdmitted = isExternalEntryNotAdmitted(e);
+            const unreadable = isAdmissionUnreadable(e);
             await dropGroupState(this, joined.groupId, {
               reason: rateLimited
                 ? 'the commit gate refused it under the rate limit'
-                : overtaken
-                  ? 'an unrelated eviction overtook its seat claim'
-                  : 'the commit gate could not be reached',
+                : unreadable
+                  ? 'the commit gate could not read the base it judges the commit on'
+                  : notAdmitted
+                    ? 'the commit gate refused an entry no member made'
+                    : overtaken
+                      ? 'an unrelated eviction overtook its seat claim'
+                      : 'the commit gate could not be reached',
               // Built in memory during this very call and never checkpointed: there is nothing
               // durable to undo, and a save here would cost one per failed attempt.
               checkpoint: 'never-persisted',
@@ -11060,6 +11148,26 @@ export abstract class BaseMlsService implements IMlsService {
                 reason: 'rate_limited',
                 retryAfterMs: commitRateLimitRemainingMs(),
               };
+            }
+            // A 403 EXTERNAL_ENTRY_NOT_ADMITTED IS AN ANSWER, THE SAME ONE THE SERVED TREE GIVES:
+            // this account holds no leaf, so a member's Add is its door. Nothing advanced and
+            // nothing is retried - building the commit again would be refused the same - so the
+            // caller reads the slice-3 outcome and asks a member (`askAMemberToReAddUs`).
+            if (notAdmitted) {
+              console.warn(
+                `[MLS] externalJoin for ${short}... REFUSED by the commit gate (EXTERNAL_ENTRY_NOT_ADMITTED, base ${gi.baseEpoch}) - no leaf of this account in the tree, a member's Add is the door; not retried`
+              );
+              return { joined: false, reason: 'no_leaf_of_user' };
+            }
+            // A 503 ADMISSION_UNREADABLE IS AN ANSWER TOO: the gate was reached and could not judge
+            // (a failed read of its base), and nothing advanced. NOT retried here: each round is a
+            // WASM rebuild plus a read against a database that is already failing. The caller that
+            // re-invokes the join is the retry (`requestReAdd`, on the sync watchdog's cadence).
+            if (unreadable) {
+              console.warn(
+                `[MLS] externalJoin for ${short}... the commit gate could not read its base (ADMISSION_UNREADABLE, base ${gi.baseEpoch}) - not retried now, the recovery cadence asks again`
+              );
+              return { joined: false, reason: 'refused', serverReason: 'admission_unreadable' };
             }
             // A 409 SEAT_CLAIM_OVERTAKEN IS AN ANSWER: nothing advanced, and the next attempt asks
             // for a fresh claim at once. Each refusal proves an eviction landed in between, and the

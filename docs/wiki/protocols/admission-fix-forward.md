@@ -122,7 +122,7 @@ and `1.7.1`, slice 3 in `1.8.4`).
 | 2 | **The member side, read and floored** - the card for a seat that is not an ask (built 2026-11-19); its rig reading on a constructed state ([read 2026-11-26](#slice-2s-reading-on-a-built-state-2026-11-26)); `minClientVersion` raised to it once both stores serve it (**met 2026-11-29**: the floor reads `1.8.3`, and slice 2 shipped in `1.7.1`) | every client allowed to connect can answer an ask, so an asker never waits for ever | 1.8.5 |
 | 3 | **The emission side**: `no-leaf-of-user` in a group conversation asks a member, never self-joins ([built 2026-11-30](#slice-3---the-emission-side-built-2026-11-30), [entry](#slice-3---the-emission-side-built-2026-11-30)); then its floor | the gate's TEST; after 14 days at its floor, the gate's MEASUREMENT | 1.8.5 |
 | 4 | **The unfreeze path - designed as no freeze at all**: the refusal belongs to the ordering point ([designed 2026-12-01](#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01), [entry](../backlog.d/admission-fix-forward.md#p1---the-admission-fix-forward-slice-5-only-re-arm-the-refusal-at-the-commit-gate-behind-its-gate-slice-4-the-disarmed-reading-is-built-and-read)); its server reading built DISARMED, counted as (c) | a refusal leaves nothing to lift; the gate's measurement gains a word no report can lose | 1.9.2 |
-| 5 | **The re-arm**: the commit gate refuses what (c) counts, behind the gate and [its prerequisites](#slice-5s-prerequisites) ([same entry](../backlog.d/admission-fix-forward.md#p1---the-admission-fix-forward-slice-5-only-re-arm-the-refusal-at-the-commit-gate-behind-its-gate-slice-4-the-disarmed-reading-is-built-and-read)) | the end state | 1.9.2 |
+| 5 | **The re-arm**: the commit gate refuses what (c) counts, behind `platform_config.admission_gate_mode` (default `count`) and [its prerequisites](#slice-5s-prerequisites) - [built 2026-12-20](admission-fix-forward-slice-5.md), arming owed ([same entry](../backlog.d/admission-fix-forward.md#p1---the-admission-fix-forward-slice-5-only-re-arm-the-refusal-at-the-commit-gate-behind-its-gate-slice-4-the-disarmed-reading-is-built-and-read)) | the end state | 1.9.2 |
 
 Slices 1 and 2 have no dependency on each other. Slice 3 needs slice 2's floor (an older member asks
 nobody). Slice 5 needs slice 3's measurement at zero and slice 4 built - and, since slice 4, (c)
@@ -411,7 +411,8 @@ as `committer_not_member` is.
 
 ### Slice 5's prerequisites
 
-Three conditions, stated here so the re-arm cannot ship without them (review of #4363):
+Three conditions, stated here so the re-arm cannot ship without them (review of #4363); all three are
+met by [the build](admission-fix-forward-slice-5.md):
 
 - **(A) Provenance.** The gate refuses on a base only when that base is the one an ACCEPTED COMMIT
   wrote in its own transaction (COMM-22) - never one a refresh route stored. Today the row does not
@@ -464,6 +465,10 @@ on clients at slice 3's build its witness fault catches no external commit, so t
 shows no `[ADMISSION_GATE] counted` line for the row groups), then the read-only count
 `SELECT kind, count(*) FROM uninvited_entries WHERE kind LIKE 'gate-%' GROUP BY kind;`. On production,
 the same count after the stable carrying it, and (c) with (a) and (b) for the gate.
+
+## Slice 5 - the re-arm, built behind its switch (2026-12-20)
+
+Moved to its own page, [slice 5](admission-fix-forward-slice-5.md) (this page hit its length ceiling): the refusal, the three prerequisites as built, what was decided, and what is owed before the switch flips.
 
 ## Slice 2's reading on a built state (2026-11-26)
 

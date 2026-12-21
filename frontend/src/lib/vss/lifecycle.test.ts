@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   eraseText,
+  extensionProblem,
   lifeLines,
   lifeText,
   onlyMessages,
@@ -10,6 +11,7 @@ import {
   type CaseView,
   type LifeLine,
 } from './lifecycle';
+import { m } from '$lib/paraglide/messages';
 import { encodeMessage } from './content';
 
 const view = (over: Partial<CaseView> = {}): CaseView => ({
@@ -89,5 +91,23 @@ describe('stateText and eraseText', () => {
     expect(eraseText(view(), null)).toBeNull();
     const weeks = { closedWeek: null, destroyWeek: null, eraseDueWeek: '2027-01-04' };
     expect(eraseText(view({ erasePending: true }), weeks)).toContain(weekLabel('2027-01-04'));
+  });
+});
+
+describe('the retention a referent may extend to', () => {
+  it('refuses a value at or below the current retention, naming the minimum', () => {
+    expect(extensionProblem('3', 5)).toBe(m.vss_ref_life_extend_min({ years: 5 }));
+    expect(extensionProblem('5', 5)).toBe(m.vss_ref_life_extend_min({ years: 5 }));
+    expect(extensionProblem('6', 5)).toBeNull();
+    expect(extensionProblem('7', 5)).toBeNull();
+  });
+
+  it('refuses anything outside 1 to 30, and what is not a whole number', () => {
+    const range = m.vss_ref_life_extend_range({ min: 1, max: 30 });
+    for (const typed of ['0', '31', '-2', '2.5', 'abc', '', ' ']) {
+      expect(extensionProblem(typed, null)).toBe(range);
+    }
+    expect(extensionProblem('30', 5)).toBeNull();
+    expect(extensionProblem('1', null)).toBeNull();
   });
 });

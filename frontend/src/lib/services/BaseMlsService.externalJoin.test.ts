@@ -1122,6 +1122,46 @@ describe('BaseMlsService.externalJoin', () => {
     expect(ctx.mergePendingCommit).toHaveBeenCalledTimes(1);
   });
 
+  it('reads the commit gate\'s EXTERNAL_ENTRY_NOT_ADMITTED as "ask a member", and never retries', async () => {
+    const ctx = makeCtx();
+    ctx.delivery.fetchGroupInfo.mockResolvedValue({
+      groupInfo: 'AA==',
+      baseEpoch: 5,
+      activeEpoch: 5,
+    });
+    ctx.delivery.submitCommit.mockRejectedValue(
+      new ApiRefusalError(403, 'EXTERNAL_ENTRY_NOT_ADMITTED', 'Commit submission HTTP error (403)')
+    );
+
+    expect(await externalJoin(ctx, 'g')).toEqual({ joined: false, reason: 'no_leaf_of_user' });
+    // One submission only: the same commit would be refused the same, and nothing advanced.
+    expect(ctx.delivery.submitCommit).toHaveBeenCalledTimes(1);
+    // The refused external commit is dropped, never merged.
+    expect(ctx.forgetGroup).toHaveBeenCalledWith('g', 0);
+    expect(ctx.mergePendingCommit).not.toHaveBeenCalled();
+  });
+
+  it('reads the gate\'s 503 ADMISSION_UNREADABLE as an answer: a typed refusal at once, no immediate retry, never "unreachable"', async () => {
+    const ctx = makeCtx();
+    ctx.delivery.fetchGroupInfo.mockResolvedValue({
+      groupInfo: 'AA==',
+      baseEpoch: 5,
+      activeEpoch: 5,
+    });
+    ctx.delivery.submitCommit.mockRejectedValue(
+      new ApiRefusalError(503, 'ADMISSION_UNREADABLE', 'Commit submission HTTP error (503)')
+    );
+
+    expect(await externalJoin(ctx, 'g')).toEqual({
+      joined: false,
+      reason: 'refused',
+      serverReason: 'admission_unreadable',
+    });
+    // ONE submission: the recovery cadence is the retry, not a loop against a failing database.
+    expect(ctx.delivery.submitCommit).toHaveBeenCalledTimes(1);
+    expect(ctx.mergePendingCommit).not.toHaveBeenCalled();
+  });
+
   it('reports a seat claim overtaken on every attempt as a typed refusal', async () => {
     const ctx = makeCtx();
     ctx.delivery.fetchGroupInfo.mockResolvedValue({

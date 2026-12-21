@@ -87,17 +87,15 @@ _2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and
 
 _2026-12-10: retargeted from `1.10.0` (shipped 2026-12-10)._
 
-Owner feedback 2026-12-08 (flat fields, scrollable suggestions, one header) shipped; the benchmark against Gmail, Apple Mail, Outlook mobile, Spark and Material 3 ([mail-client](../mail-client.md#the-design-pass-2026-12-08)). **Built:** the profile and launcher in the common phone header (2026-12-09), configurable swipes (2026-12-10), the reader's quote behind "..." and a tap-to-expand recipient list, and (2026-12-17, [decision](../decisions/2026-12-17/mail-list-density-and-day-groups.md)) sticky day headings, a per-device preview length and thumbnails on the composer's picture chips. What is left:
+Owner feedback 2026-12-08 (flat fields, scrollable suggestions, one header) shipped; the benchmark against Gmail, Apple Mail, Outlook mobile, Spark and Material 3 ([mail-client](../mail-client.md#the-design-pass-2026-12-08)). **Built:** the profile and launcher in the common phone header (2026-12-09), configurable swipes (2026-12-10), the reader's quote behind "..." and a tap-to-expand recipient list, and (2026-12-17, [decision](../decisions/2026-12-17/mail-list-density-and-day-groups.md)) sticky day headings, a per-device preview length and thumbnails on the composer's picture chips. Search in the header (Gmail) is built (2026-12-20, [mail-client](../mail-client.md#the-design-pass-2026-12-08)); its phone reading is owed (magnifier, keyboard, close, the "+"). What is left:
 
-1. **Search IN the header** (Gmail): the folder title bar becomes a search field on tap, replacing the permanent field row under it. Needs a header state (title / searching) and the guided-help anchor kept; not a contained change even after the corners and raw-controls pull requests merged (2026-12-17): the field is `MailList`'s `SearchRow` (`#mail-search`, focused by the `/` key, the `MailScreen.searchField` tests and the guided-help anchor), the header is the shared `SidebarHeaderControls` title, so it moves the search state between two components and needs a phone reading of the result.
-2. **Snooze and "unsubscribe" affordance** for list mail (Spark, Gmail): server side work on the school mailbox.
+1. **Snooze and "unsubscribe" affordance** for list mail (Spark, Gmail): server side work on the school mailbox.
 
 Not built on purpose: collapsing a signature in the reader (no trustworthy marker, charter 2), see the decision page.
 
-### P3 - the new-mail notification's Canari face: built, two phone readings owed
+### P3 - the new-mail notification's Canari face: two phone readings owed
 
-_2026-12-20: built with the owner's design "Liste sur le telephone" (a sealed on-device address-to-member map, NO network call from the background watcher; the server door of #5070 stays shelved). The mechanism, the privacy and the limits are in [mail-client](../mail-client.md#the-new-mail-notice-draws-the-senders-face-on-android-2026-12-20); the register (C33) and the privacy policy say what the device keeps. What remains is what a build cannot show:_
+_Built and merged 2026-12-20 (#5078); the mechanism is [mail-client](../mail-client.md#the-new-mail-notice-draws-the-senders-face-on-android-2026-12-20). What remains is what a build cannot show:_
 
 - **Mi 9T (Android), the reading:** with the Mail switch on and the password remembered, draw a Canari member's face in the Mail tab (inbox or a conversation) so the photo is mirrored, leave the app (home, screen off), have that member send a mail to the mailbox: the notification's large icon is their circle-cropped face. PASS also needs: a mail from a sender never drawn in the Mail tab shows NO icon (and no request leaves the phone for it), and after blocking that member in Canari the next notice from them shows no icon. Logcat tag `MailWatchBridge` says `no face: ...` once per reason.
 - **iPhone 12, the reading:** with the app open on another tab, the same member's mail raises a banner whose thumbnail is their face (an attachment, not a circle); a stranger's mail raises the plain banner. A refused attachment must still raise the banner (warn `a mail banner with a face was refused` in the in-app log).
-- **Not built, said:** the desktop. The plugin's desktop path ignores `attachments`, so a desktop banner has no face (the web's does).

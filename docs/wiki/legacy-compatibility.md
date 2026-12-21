@@ -77,6 +77,20 @@ over 30 days (an indexed link is not retired by a floor). Until both hold, keep 
   (`bde-moderation.integration.spec.ts`, "names the actor"). Nothing at rest depends on it.
 - **Measured by.** Nothing needed; the floor is enforced by the update gate.
 
+### Request bursts, second pass: the per-role permissions route and the batch route's absence (2026-12-20)
+
+**Server shim.** `GET /api/channels/roles/:roleId/permissions` is no longer called by the app (the admin
+panel reads each role's `permissions` from the workspace read), but builds up to `1.12.0` still call it
+once per role, so the route stays. **Removal condition:** `minClientVersion` >= `1.12.1` on both estates
+(the release carrying the batch); then delete the route, `getRoleBasePermissions` and its specs. Nothing
+at rest depends on it.
+
+**Client shim.** `getPostsByIds` answers `null` after one 404 (a server older than `POST /api/posts/by-ids`),
+and `readPostCoalesced` then reads each post with `GET /api/posts/:id`. Only a dev/production version gap
+(or a rolled-back server) reaches it. **Removal condition:** both estates serve a server carrying the route
+(production at `1.12.1` or later); then drop the `null` branch, `postsByIdsRouteMissing` and its test.
+`GET /api/posts/:id` itself stays: it is the single read everything else uses.
+
 ### The revoked-leaves read by `POST` (2026-11-30)
 
 - **What.** `GET /api/mls/groups/:groupId/revoked-leaves` (`listRevokedLeaves`) answers the group's own
@@ -730,23 +744,9 @@ absent from production for a week. Then make `announcedFields` required on the m
 `assertJoinAnnounced`, the branch above, `predatesAnonymousCursusJoin`, the constant, their tests and this
 entry.
 
-### Removal once both estates serve the release carrying migration 192, 2026-12-15 at the latest - the dashboard dot counting a whole queue when the server sends no `unseen` (owner, 2026-12-01)
+### The dashboard dot counting a whole queue when the server sends no `unseen`, REMOVED (2026-12-20)
 
-`adminQueueCounts.news` (`frontend/src/lib/admin/adminQueueCounts.svelte.ts`) counts the agenda and the
-reported posts by what the reader never had listed (`unseen`, answered by `GET /api/moderation/admin-queues`
-since migration 192). A server that answers a count with NO `unseen` for one of them predates the
-markers; the dot then falls back to the WHOLE queue, which is how it behaved before, and the
-fallback is accused at error level once per account (`[adminQueueCounts] ... older server`), because a
-current server never sends one without the other. The store apps update BEFORE production does (a
-stable reaches Play and the App Store while production still runs the previous server until its
-deploy lands), so a new client meets an older production server for a while, and an estate that lags
-the other (the declared dev/prod version gap, [dev-environment](infrastructure/dev-environment.md))
-does the same.
-
-**Removed when** both estates serve the release carrying the markers, and at the latest on 2026-12-15:
-delete the `?? counts[key]` fallback in `news`, the `accusedOlderServer` branch of `applyAnswer`, and
-their test (`accuses the whole-queue fallback of an older server, once`). Nothing to wait for on the
-users' side: no installed app sends anything to this server that an old server needed.
+`adminQueueCounts.news` (`frontend/src/lib/admin/adminQueueCounts.svelte.ts`) fell back to the WHOLE agenda and reported-post queue when the server answered a count with no `unseen` (a server older than migration 192), and accused it once per account. The removal date (2026-12-15) passed, so the `?? counts[key]` fallback, the `accusedOlderServer` branch of `applyAnswer` and its test are gone: a seen queue with no `unseen` now lights nothing (`adminQueueCounts.svelte.test.ts`, "a seen queue with no unseen lights nothing"). Nothing at rest depended on it.
 
 ### Removal once `minClientVersion` passes the release carrying the keyset pull cursor - the pull's `after` date form (2026-12-17)
 

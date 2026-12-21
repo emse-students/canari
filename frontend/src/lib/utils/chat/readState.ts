@@ -677,6 +677,21 @@ export function readMarkTarget(
 }
 
 /**
+ * Whether reading `msgs` would move a DM or group mark if only the server had stated a time: the mark
+ * is blocked BY THE MISSING CLOCK and by nothing else (`serverSeen <= 0`). That reading is held, not
+ * dropped (`holdReadForServerTime`, serverClock.ts).
+ */
+export function readBlockedByMissingServerTime(
+  msgs: Parameters<typeof readMarkTarget>[0],
+  current: number,
+  isSalon: boolean,
+  serverSeen: number
+): boolean {
+  if (isSalon || serverSeen > 0) return false;
+  return readMarkTarget(msgs, current, false, Number.MAX_SAFE_INTEGER) > current;
+}
+
+/**
  * THE HIGHEST A SERVER-CLOCK MARK MAY GO: the newest `serverTimestamp` the conversation holds, and
  * never above what the server itself has said to this account on this device (`serverSeen`,
  * serverClock.ts, durable). 0 - the mark does not move - while the server has said nothing.

@@ -24,6 +24,8 @@ const state = vi.hoisted(() => ({
   canaquiz: false,
   /** The switch probe itself fails (a 500 or a dead link): not an answer about the switch. */
   canaquizFails: false,
+  /** The schemes this account serves (`listMySchemes`), `null` makes the probe fail. */
+  schemes: [] as unknown[] | null,
 }));
 const signOutByChoice = vi.hoisted(() => vi.fn());
 
@@ -64,6 +66,12 @@ vi.mock('$lib/canaquiz/api', () => ({
     return state.canaquiz;
   },
 }));
+vi.mock('$lib/vss/referent/api', () => ({
+  hasReferentSeat: async () => {
+    if (state.schemes === null) throw new Error('500');
+    return state.schemes.length > 0;
+  },
+}));
 vi.mock('$lib/admin/access', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/admin/access')>()),
   ensureMayOpenAdmin: () =>
@@ -97,6 +105,7 @@ beforeEach(() => {
     adminHangs: false,
     canaquiz: false,
     canaquizFails: false,
+    schemes: [],
   });
   signOutByChoice.mockReset().mockResolvedValue(undefined);
   vi.spyOn(console, 'debug').mockImplementation(() => {});
@@ -145,6 +154,27 @@ describe('dashboard hub', () => {
     state.canaquizFails = true;
     await render();
     expect(keys()).not.toContain('canaquiz');
+    expect(keys()).toContain('games');
+  });
+
+  it('shows the referents row to an account serving a scheme, not yet opened by its root included', async () => {
+    state.schemes = [{ id: 's', name: 'Scheme', opened: false }];
+    await render();
+    expect(rows().find(([k]) => k === 'referents')?.[1]).toBe('/vss/referents');
+  });
+
+  it('hides the referents row without a seat, and when the probe fails (warned like its siblings)', async () => {
+    await render();
+    expect(keys()).not.toContain('referents');
+    document.body.innerHTML = '';
+    state.schemes = null;
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await render();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('referent seat probe failed'),
+      expect.anything()
+    );
+    expect(keys()).not.toContain('referents');
     expect(keys()).toContain('games');
   });
 

@@ -1,4 +1,5 @@
-import { getPost, isReel, type PostEntity, type PostMediaRef } from '$lib/posts/api';
+import { isReel, type PostEntity, type PostMediaRef } from '$lib/posts/api';
+import { readPostCoalesced } from '$lib/posts/postReadBatch';
 import { postAuthorName } from '$lib/posts/postAuthorName';
 import { refusalStatus } from '$lib/utils/apiRefusal';
 import { isTransportFailure } from '$lib/utils/transportFailure';
@@ -167,9 +168,9 @@ export function clearSharedPostPreviews(): void {
  * `unavailable` for the session, which is as long as that answer is true; any other failure (no
  * network, a 5xx, a 401) is `failed` and NOT cached, so the next mount asks again - a dead link must
  * not turn a post into a tombstone for the session. An id that is no UUID is `unavailable` with no
- * request: the server refuses that shape (`ParseUUIDPipe`), and would on every mount. No batched
- * post read exists on the server, so the one-request-per-visible-card rule is kept by the card's own
- * viewport gate and by this cache.
+ * request: the server refuses that shape (`ParseUUIDPipe`), and would on every mount. The reads of one
+ * turn (the cards that became near together) leave as ONE `POST /api/posts/by-ids`
+ * (`readPostCoalesced`); the card's viewport gate and this cache bound how many ask at all.
  */
 export function fetchSharedPostPreview(postId: string): Promise<SharedPostPreview> {
   if (!isUuidLike(postId)) {
@@ -185,7 +186,7 @@ export function fetchSharedPostPreview(postId: string): Promise<SharedPostPrevie
   Log.d('SHARED_POST', `reading the shared post ${postId.slice(0, 8)}`);
   const work = (async (): Promise<SharedPostPreview> => {
     try {
-      const preview = sharedPostReady(await getPost(postId));
+      const preview = sharedPostReady(await readPostCoalesced(postId));
       if (key) remember(key, preview);
       return preview;
     } catch (error) {

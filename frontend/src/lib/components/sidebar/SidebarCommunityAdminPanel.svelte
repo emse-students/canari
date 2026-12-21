@@ -52,6 +52,7 @@
   import { membersByFamilyName, removeControlDisabled } from '$lib/utils/users/memberOrder.svelte';
   import { userDisplayNames } from '$lib/utils/users/displayNames.svelte';
   import { Log } from '$lib/utils/Log';
+  import { rolePermissionsOf } from '$lib/utils/chat/rolePermissionsOf';
   import { confirmMemberRemoval } from '$lib/utils/users/memberRemovalConfirm';
   import { copyText } from '$lib/utils/clipboard';
   import Picker from '../ui/Picker.svelte';
@@ -356,21 +357,17 @@
           name: string;
           displayLabel?: string | null;
           priority?: number;
+          permissions?: string[];
         }>;
       };
-      applyListedRoles(wsData.roles ?? []);
-      const roles = workspaceRoles;
+      const listed = wsData.roles ?? [];
+      applyListedRoles(listed);
 
-      // A ROLE WHOSE PERMISSIONS COULD NOT BE READ IS NOT A ROLE THAT GRANTS NOTHING. A failed read
-      // used to be drawn as an empty row, silently - the grid then showed a role stripped of every
-      // permission it held, which is indistinguishable from the real thing (a Moderateur role
-      // emptied by hand, production 2026-11-10). It now fails the whole load, out loud, below.
-      const perms: Record<string, string[]> = {};
-      for (const role of roles) {
-        const data = await channelService.getRolePermissions(role.id);
-        perms[role.id] = data.permissions ?? [];
-      }
-      globalChannels.setRolePermissions(perms);
+      // ONE READ FOR EVERY ROLE: the workspace read carries each role's permissions, where this
+      // used to ask once per role (5 to 15 distinct addresses). A role WITHOUT its list is not a
+      // role that grants nothing (a Moderateur role drawn as emptied, production 2026-11-10): the
+      // helper throws, and the whole load fails out loud, below.
+      globalChannels.setRolePermissions(rolePermissionsOf(listed));
     } catch (e) {
       Log.i('communityAdmin.loadRolesAndPermissions failed - the grid is not drawn', e);
       console.warn('[COMMUNITY] roles and permissions not loaded - the grid is not drawn', e);

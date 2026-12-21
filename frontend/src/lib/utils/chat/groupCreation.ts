@@ -1557,8 +1557,8 @@ export type LostInvitationOutcome =
    */
   | { kind: 'waiting'; on: 'add-lock' | 'tree-unconfirmed' | 'connection' }
   /**
-   * The gate refused the lost commit for something other than a race - `reason` is its token
-   * (`committer_not_member`, `welcome_target_not_member`, ...). Not re-planned: the same invitation
+   * The gate refused the lost commit for something other than a race or a state that can change -
+   * `reason` is its token (`committer_not_on_roster`, ...). Not re-planned: the same invitation
    * meets the same answer, so the member is told, never asked to invite again.
    */
   | { kind: 'refused'; reason: string | undefined }
@@ -1575,8 +1575,8 @@ export type LostInvitationOutcome =
  * - one who already holds a leaf - another member's Add - is not added twice (`already-in-tree`);
  * - a tree that cannot be confirmed, or a roster that cannot be read, adds nobody.
  *
- * A `refused` loss (the gate refused it for anything but a race, its typed reason recorded) is not
- * re-planned: the same invitation would meet the same refusal, so the member is told. Another
+ * A `refused` loss (the gate refused it for a reason about the commit itself, its typed reason
+ * recorded; a state that can flip is re-planned as a race) is not re-planned: the same invitation would meet the same refusal, so the member is told. Another
  * device's add lock (`add-lock-busy`) is `waiting`: nothing was staged and the invitation is not
  * over, so the entry stays for the next drain.
  *

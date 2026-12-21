@@ -10,29 +10,11 @@
  * map can name them). The warning itself is never muted. A no-op once installed.
  */
 import { Log } from './Log';
+import { readerFrames } from './stackFrames';
 import { observeConsoleWarnings } from './logTruncate';
 
 /** The warning's own id, in both the dev ("[svelte] derived_inert") and production (a URL) form. */
 const WARNING = /derived_inert/;
-
-/** How many frames after the audit's own are kept. */
-const FRAMES = 6;
-
-/** A stack line that is a frame ("at f (url)" in V8, "f@url" in WebKit), not the header line. */
-const FRAME = /\bat\s|@/;
-
-/**
- * The reader's frames out of a stack: the header and the audit's own frames dropped by content,
- * never by a fixed count (a minified build has another depth), every host removed.
- */
-export function readerFrames(stack: string | undefined): string {
-  return String(stack ?? '')
-    .split('\n')
-    .filter((line) => FRAME.test(line) && !line.includes('svelteWarningAudit'))
-    .slice(0, FRAMES)
-    .map((line) => line.trim().replace(/\(?https?:\/\/[^/]+/g, '('))
-    .join(' < ');
-}
 
 let installed = false;
 
@@ -43,7 +25,7 @@ export function installSvelteWarningAudit(): void {
   observeConsoleWarnings(({ args, callerStack }) => {
     if (typeof args[0] !== 'string' || !WARNING.test(args[0])) return;
     // The warning above IS the accusation; this line is its evidence, so it is not a second warning.
-    Log.i('SVELTE', `derived_inert read by ${readerFrames(callerStack)}`);
+    Log.i('SVELTE', `derived_inert read by ${readerFrames(callerStack, ['svelteWarningAudit'])}`);
   });
 }
 

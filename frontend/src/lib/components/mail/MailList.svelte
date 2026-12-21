@@ -11,9 +11,8 @@
    * (`claimTouchMove`), because WebKit applies the vertical drift of a horizontal stroke to the
    * scroller otherwise.
    */
-  import { Inbox, LoaderCircle, Plus } from '@lucide/svelte';
+  import { Inbox, LoaderCircle } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
-  import SearchRow from '$lib/components/search/SearchRow.svelte';
   import MailRow from './MailRow.svelte';
   import MailRowMenu from './MailRowMenu.svelte';
   import type { MailRowMenuKey } from '$lib/mail/mailRowMenu';
@@ -79,11 +78,6 @@
      * refusal (4005), the only message whose remedy is not a retry.
      */
     onActivate: () => Promise<void>;
-    /**
-     * The "+" beside the search field, as Discussions: opens the composer. PHONES ONLY: on desktop
-     * the folder column keeps the big "Écrire un mail" button (owner, 2026-12-09), so it is omitted.
-     */
-    onCompose?: () => void;
   }
 
   let {
@@ -92,7 +86,7 @@
     sides,
     previewLines = DEFAULT_MAIL_PREVIEW_LINES,
     activeId,
-    search = $bindable(),
+    search,
     filter,
     onQuery,
     onMarkAllRead,
@@ -103,7 +97,6 @@
     onSwipe,
     onRefresh,
     onActivate,
-    onCompose,
   }: Props = $props();
 
   /** The reference instant of the row dates, taken when the list is (re)listed - never ticking. */
@@ -184,18 +177,6 @@
     };
   }
 
-  function submitSearch(event: SubmitEvent) {
-    event.preventDefault();
-    onQuery(search, filter);
-  }
-
-  /** The field emptied (the native clear button, or the text deleted): the list is not left filtered. */
-  function clearedSearch() {
-    if (search.trim() !== '' || store.searchText === '') return;
-    Log.d('MAIL-UI', 'the search field was emptied: the list is listed without it');
-    onQuery('', filter);
-  }
-
   /** Headings only where they are true: a list that is not newest first (a local move, another source) has none. */
   const headed = $derived(newestFirst(store.conversations.map((c) => c.date)));
 
@@ -209,33 +190,7 @@
 {/snippet}
 
 <div class="flex min-h-0 flex-1 flex-col" data-mail-list>
-  <!-- THE SHARED SEARCH ROW (owner, 2026-12-08): the same field as Fil and Discussions. -->
-  <form role="search" onsubmit={submitSearch}>
-    <SearchRow
-      bind:value={search}
-      placeholder={m.mail_search_placeholder()}
-      id="mail-search"
-      oninput={clearedSearch}
-      onclear={clearedSearch}
-    >
-      {#snippet trailing()}
-        {#if onCompose}
-          <Button
-            variant="secondary"
-            icon
-            class="rounded-full"
-            onclick={onCompose}
-            title={m.mail_compose_open()}
-            aria-label={m.mail_compose_open()}
-            data-mail-compose
-          >
-            <Plus size={16} />
-          </Button>
-        {/if}
-      {/snippet}
-    </SearchRow>
-  </form>
-
+  <!-- THE SEARCH FIELD is the screen's header while it is open (MailScreen); this list shows what it found. -->
   <div class="flex gap-2 overflow-x-auto px-4 pb-2" data-mail-filters>
     {#each MAIL_LIST_FILTERS as option (option)}
       <Button
