@@ -118,8 +118,7 @@ export interface CreateFormPayload {
   maxSubmissions?: number;
   /**
    * A limited form's waiting list (migration 183, owner decision of 2026-11-23): past the capacity,
-   * a member's answer waits in line and a freed place registers the first. Sent only to an estate
-   * that serves it (`serverFormWaitlist`).
+   * a member's answer waits in line and a freed place registers the first.
    */
   waitlistEnabled?: boolean;
   /** ISO 8601 - submissions blocked until this instant. */
@@ -597,12 +596,6 @@ export async function keepFormOpen(id: string): Promise<{ id: string; changed: b
 export async function deleteFormImage(id: string): Promise<Form> {
   const res = await apiFetch(`${socialUrl()}/api/forms/${id}/image`, { method: 'DELETE' });
   if (!res.ok) throw await refusal(res, 'Failed to delete form image');
-  return res.json();
-}
-
-export async function getSubmission(formId: string): Promise<any> {
-  const res = await apiFetch(`${socialUrl()}/api/forms/${formId}/submission`);
-  if (!res.ok) throw await refusal(res, 'Failed to fetch submission');
   return res.json();
 }
 

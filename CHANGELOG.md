@@ -7242,7 +7242,7 @@ answer. If the check ends with no answer, Pour toi is still asked as `foryou` (a
 refuses it, shown as an error, never as other rows); only an estate that says `rankedFeeds: false`
 is asked `followed`, and its pages are then kept like any other. A stored copy of the old rows on a
 ranked estate is deleted alone, not the other tabs' pages
-([legacy-compatibility](docs/wiki/legacy-compatibility.md#no-date-yet---a-feed-client-newer-than-its-server---rankedfeeds-2026-11-10)).
+([legacy-compatibility](docs/wiki/legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
 
 ### Fixed - a failed membership probe is retried instead of denying the BDE flags for the whole session
 

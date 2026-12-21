@@ -4024,8 +4024,8 @@ by `eventReachesSpaceMatchingSql` (the ticked spaces). **The signed ONE-event li
 intended**: it is minted for one event by a reader who saw it, and shares that event as a forwarded
 invitation would.
 
-**Version skew.** The event form offers the reach only on an estate that advertises `eventReach` in
-`/api/version` (`eventReachOffered`); an old app on a new server meets `400
+**Version skew.** The event form offers the reach to an institution (`institutionReachOffered`; the `eventReach`
+capability gate went with the 1.12.0 floor); an old app on a new server meets `400
 institution_reach_required` on an institution's create (accepted, the posts' precedent). Both are in
 [legacy-compatibility](legacy-compatibility.md).
 

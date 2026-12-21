@@ -9,7 +9,6 @@ const body = vi.hoisted(() => ({ rows: [] as unknown[] }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   isVersionVerdictSettled: () => true,
   serverLiveReplaysMode: () => 'off',
-  serverRankedFeeds: () => false,
 }));
 vi.mock('$lib/utils/apiFetch', () => ({
   apiFetch: vi.fn(

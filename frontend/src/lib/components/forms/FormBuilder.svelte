@@ -49,7 +49,6 @@
   } from '$lib/forms/questionMenus';
   import { ensureMatrixAxes } from '$lib/forms/matrixEditor';
   import { PRODUCT_GRID_TYPE } from '$lib/forms/productGridContract';
-  import { gridRequiredSwitchOn } from '$lib/forms/gridRequiredGate';
   import { newProductGrid, type ProductGridTierDimension } from '$lib/forms/productGridEditor';
   import {
     formBlockProblem,
@@ -253,12 +252,6 @@
   );
   /** A priced grid: its own editor, and its "Obligatoire" switch like every question's. */
   const isPricedGrid = $derived(item.type === PRODUCT_GRID_TYPE);
-  /**
-   * Whether this card draws the switch and the asterisk: every question's, a priced grid's only on an
-   * estate that stores its switch ([LEGACY] `gridRequiredSwitchOn`: an older one saves every grid
-   * required and means nothing by it, so the card says nothing).
-   */
-  const drawsRequired = $derived(!isPricedGrid || gridRequiredSwitchOn());
 
   /**
    * The type menu's choice. A kind already on screen changes nothing (a "Grille de choix" keeps
@@ -443,8 +436,7 @@
             : 'text-text-muted/60 italic'}"
           >{isBlock
             ? rowTitle || currentType?.label()
-            : item.label ||
-              m.form_builder_title_placeholder()}{#if item.required && drawsRequired && !isBlock}<span
+            : item.label || m.form_builder_title_placeholder()}{#if item.required && !isBlock}<span
               class="ml-0.5 text-red-500"
               data-testid="required-mark">*</span
             >{/if}</span
@@ -804,7 +796,7 @@
       role="toolbar"
       aria-label={m.form_builder_settings_row_aria()}
     >
-      {#if drawsRequired && !isBlock}
+      {#if !isBlock}
         <Button
           variant={item.required ? 'soft' : 'ghost'}
           icon

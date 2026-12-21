@@ -71,7 +71,6 @@ vi.mock('$lib/forms/api', async (orig) => ({
       isPublic: false,
     }),
   checkSubmission: () => api.check(),
-  getSubmission: () => Promise.resolve(null),
   submitForm: () => api.submit(),
   confirmSubmissionPayment: (id: string) => api.confirm(id),
 }));

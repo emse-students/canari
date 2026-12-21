@@ -75,7 +75,7 @@ Two more the same day, after the review of #3299:
 
 Server: `apps/social-service/src/posts/for-you-feed.ts` (the design note), `PostsService.listRankedRows`
 and `rankWindow`, `republished-feed-sql.ts` `forYouFollowedSql`, `suggested-posts.ts` (`peopleOnly`).
-Client: `lib/posts/rankedFeeds.ts` (`nextListPage`), `buildListPostsSearchParams` (`wireFeed`).
+Client: `lib/posts/rankedFeeds.ts` (`nextListPage`), `buildListPostsSearchParams`.
 
 - **The candidates.** A non-anonymous personal post of an account the reader follows (accepted), or
   any post a followed person reposted (WP-F6), an entity's included (decision A) - never an entity's
@@ -136,10 +136,8 @@ Client: `lib/posts/rankedFeeds.ts` (`nextListPage`), `buildListPostsSearchParams
     a slice of. The feed shows "La suite n'a pas pu etre chargee" with a retry (`loadMoreFailed`),
     never the end of the list; the CanaReels viewer keeps its toast.
   - `400 RANKING_PAGE_INVALID` - a later page without `asOf`, a cursor inside the window, or an
-    offset past it without a cursor: a client that mixed two shapes of one list. The client fixes a
-    list's shape from its FIRST page (`nextListPage` returns `rankedFeeds: false` for rows served
-    without ranking facts - a first launch that asked before `/api/version` was read), and keeps it
-    until a refresh.
+    offset past it without a cursor: a client that mixed two shapes of one list. The client pages a
+    ranked list by its snapshot (`nextListPage`) and a list with no ranking facts by its offset.
 - **Proven on PostgreSQL** by `for-you-feed.integration.spec.ts` (17 cases, 2026-11-10): the order
   against a hand computation; three pages that neither repeat nor skip while a post gains 80
   reactions, a new post appears and a ranked post is hidden; a block between pages; a students-only
@@ -161,9 +159,8 @@ Client: `lib/posts/rankedFeeds.ts` (`nextListPage`), `buildListPostsSearchParams
 
 Nothing changes for them: `feed=followed` (their Suivis) and `feed=all` (their Mon espace) answer
 exactly as before, `GET /posts/me/suggested-posts` still serves the suggestions they interleave in
-Mon espace, `feed=reels` without `ranked` is still newest first. A 1.6.9 client facing an estate older
-than the `rankedFeeds` capability asks Pour toi as `followed` and the CanaReels list in its older shape
-([legacy-compatibility](../../legacy-compatibility.md#no-date-yet---a-feed-client-newer-than-its-server---rankedfeeds-2026-11-10)).
+Mon espace, `feed=reels` without `ranked` is still newest first. The 1.6.9 client's fallback for an estate older than the `rankedFeeds` capability (Pour toi asked as `followed`)
+was retired with the 1.12.0 floor ([legacy-compatibility](../../legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
 
 **A republication is an association publishing, so the feeds of what associations publish carry it
 (user, 2026-10-24).** The Associations and Suivis arms of `listPosts` read `posts."associationId"`

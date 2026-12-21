@@ -23,10 +23,6 @@ vi.mock('$app/state', () => ({
 }));
 vi.mock('$lib/stores/user', () => ({ currentUserId: () => 'u1' }));
 vi.mock('$lib/stores/auth', () => ({ getToken: () => Promise.resolve('token') }));
-vi.mock('$lib/stores/appVersionCheck.svelte', async (orig) => ({
-  ...(await orig<typeof import('$lib/stores/appVersionCheck.svelte')>()),
-  serverFormAnswerEdit: () => true,
-}));
 vi.mock('$lib/associations/activePaymentProvider.svelte', () => ({
   activePaymentProvider: { current: 'lydia' },
   loadActivePaymentProvider: () => Promise.resolve(),
@@ -64,7 +60,6 @@ vi.mock('$lib/forms/api', async (orig) => ({
       hiddenItemIds: [],
       maySubmit: true,
     }),
-  getSubmission: () => Promise.resolve(null),
   getMyEditableAnswers: () =>
     Promise.resolve(
       state.hasSubmitted

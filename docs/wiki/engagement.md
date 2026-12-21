@@ -901,7 +901,7 @@ Built 2026-11-09 to decision 8 and L13. The server is `GET /api/posts/me/suggest
   Marked "Suggestion" as plain small muted text on the post header's meta line
   (`suggestion_post_badge`, `PostHeader`), no longer a yellow corner badge (owner, 2026-11-10).
 - **`GET /posts/me/suggested-posts` stays** for the installed clients (1.6.8 and older), which still
-  interleave it in their Mon espace ([legacy-compatibility](legacy-compatibility.md#no-date-yet---a-feed-client-newer-than-its-server---rankedfeeds-2026-11-10)).
+  interleave it in their Mon espace ([legacy-compatibility](legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
 - **Proof**: `posts/suggested-posts.integration.spec.ts` on PostgreSQL (visible by the space rule;
   never through a read grant nor through the follower door; never an author blocked either way;
   not the viewer's own, not followed or requested, not an entity they follow or belong to; the

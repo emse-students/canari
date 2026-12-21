@@ -27,14 +27,8 @@
     type CreateFormPayload,
   } from '$lib/forms/api';
   import { draftRefusalMessage, FORM_CREATE_KEY_REUSED, publishBlocker } from '$lib/forms/publish';
-  import {
-    serverFormAnswerEdit,
-    serverFormDrafts,
-    serverFormWaitlist,
-  } from '$lib/stores/appVersionCheck.svelte';
+  import { serverFormDrafts } from '$lib/stores/appVersionCheck.svelte';
   import { waitlistPayload } from '$lib/forms/waitlist';
-  import { answerEditPayload } from '$lib/forms/answerEditGate';
-  import { gridRequiredSwitchOn } from '$lib/forms/gridRequiredGate';
   import { deviceCopyOf, formDraftCopyStore, holdFormEditor } from '$lib/forms/draftCopies';
   import { currentUserId } from '$lib/stores/user';
   import { FormAutosave } from '$lib/forms/autosave.svelte';
@@ -113,12 +107,8 @@
   let allowMultipleSubmissions = $state(false);
   /** Whether a respondent may change their own answer while the form is open (migration 166). */
   let allowAnswerEdit = $state(false);
-  /** Whether this estate serves it (`formAnswerEdit`): an older server drops the switch. */
-  const answerEditAvailable = serverFormAnswerEdit() === true;
   /** The waiting list past the capacity (migration 183), off by default. */
   let waitlistEnabled = $state(false);
-  /** Whether this estate keeps it (`formWaitlist`): an older server drops the switch. */
-  const waitlistAvailable = serverFormWaitlist() === true;
   let anonymous = $state(false);
   let isPublic = $state(false);
   /** What a public form asks a guest (`guestIdentity.ts`); none by default. */
@@ -313,8 +303,6 @@
    * always did, one "Enregistrer" that publishes (docs/wiki/legacy-compatibility.md).
    */
   const formDrafts = serverFormDrafts() === true;
-  /** Whether this estate stores each priced grid's own switch ([LEGACY] gate, `gridRequiredGate.ts`). */
-  const gridSwitch = $derived(gridRequiredSwitchOn());
 
   /**
    * The draft this page is building, created at the first autosave once the form has a title
@@ -427,11 +415,11 @@
       submitCondition,
       ...cotisationPayload(cotisation, requiresPayment),
       currency: 'eur',
-      items: toFormItemsPayload(items, gridSwitch),
+      items: toFormItemsPayload(items),
       maxSubmissions,
       allowMultipleSubmissions,
-      ...answerEditPayload(answerEditAvailable, allowAnswerEdit),
-      ...waitlistPayload(waitlistAvailable, waitlistEnabled, {
+      allowAnswerEdit,
+      ...waitlistPayload(waitlistEnabled, {
         maxSubmissions,
         anonymous,
         allowMultipleSubmissions,
@@ -691,9 +679,7 @@
         }
       }
       bind:allowAnswerEdit
-      {answerEditAvailable}
       bind:waitlistEnabled
-      {waitlistAvailable}
       bind:anonymous
       anonymousFixed={false}
       bind:isPublic

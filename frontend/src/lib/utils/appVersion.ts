@@ -160,16 +160,6 @@ export type ServerVersionInfo = {
   queuedWrites: boolean;
   /** Whether this estate builds forms as drafts - see {@link AppVersionCheckResult}. */
   formDrafts: boolean;
-  /** Whether this estate stores each priced grid's own switch - see {@link AppVersionCheckResult}. */
-  gridRequiredSwitch: boolean;
-  /** Whether this estate serves the ranked lists - see {@link AppVersionCheckResult}. */
-  rankedFeeds: boolean;
-  /** Whether this estate lets a respondent change their answer - see {@link AppVersionCheckResult}. */
-  formAnswerEdit: boolean;
-  /** Whether this estate stores an institution event's reach - see {@link AppVersionCheckResult}. */
-  eventReach: boolean;
-  /** Whether this estate keeps a form's waiting list - see {@link AppVersionCheckResult}. */
-  formWaitlist: boolean;
   /** The retention durations in force (`retention`), `null` from a server older than the field. */
   retention: RetentionDays | null;
 };
@@ -241,46 +231,6 @@ export type AppVersionCheckResult = {
    * deploys. `false` for every server older than the field.
    */
   formDrafts: boolean;
-  /**
-   * A CAPABILITY of the estate, not a switch: social-service stores each priced grid's own
-   * "Obligatoire" switch and demands a unit only of a REQUIRED grid, with no rule over the whole
-   * order (owner, 2026-11-13). The editor draws the switch, and the fill pages drop the order rule,
-   * only when this is true: an older server refuses a grid sent optional
-   * (`PRODUCT_GRID_NOT_REQUIRED`) and demands one unit across the order (`PRODUCT_GRID_EMPTY`) - and
-   * a store build reaches phones before production deploys. `false` for every server older than the
-   * field.
-   */
-  gridRequiredSwitch: boolean;
-  /**
-   * Whether this estate's social-service serves the RANKED lists (`rankedFeeds`): Pour toi
-   * (`feed=foryou`) and the CanaReels viewer asked `ranked=true`, with their `asOf` pages. An older
-   * one refuses `feed=foryou` `400` and drops `ranked` - and a store build reaches phones before
-   * production deploys. `false` for every server older than the field.
-   */
-  rankedFeeds: boolean;
-  /**
-   * Whether this estate's social-service lets a respondent change their own answer
-   * (`formAnswerEdit`, migration 166). An older one answers the answer routes `404` and strips the
-   * form's switch from a save - and a store build reaches phones before production deploys, so the
-   * switch and "Modifier ma reponse" are offered only when this is true. `false` for every server
-   * older than the field.
-   */
-  formAnswerEdit: boolean;
-  /**
-   * A CAPABILITY of the estate, not a switch: social-service stores an institution calendar event's
-   * reach and serves its options route. The event form draws the reach picker, and requires a
-   * choice, only when this is true: an older server answers the options route `404` and cannot store
-   * a reach, so requiring one there would block every institution's event - and a store build
-   * reaches phones before production deploys. `false` for every server older than the field.
-   */
-  eventReach: boolean;
-  /**
-   * Whether this estate's social-service keeps a limited form's waiting list (`formWaitlist`,
-   * migration 183). An older one strips the form's switch from a save - and a store build reaches
-   * phones before production deploys, so the switch is drawn only when this is true. `false` for
-   * every server older than the field.
-   */
-  formWaitlist: boolean;
   /**
    * The retention durations the server applies to new content (`retention`, core migration 025),
    * which the privacy policy and the live texts render; `null` until a server has said so, and for
@@ -408,11 +358,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     publishQueue?: unknown;
     queuedWrites?: unknown;
     formDrafts?: unknown;
-    gridRequiredSwitch?: unknown;
-    rankedFeeds?: unknown;
-    formAnswerEdit?: unknown;
-    eventReach?: unknown;
-    formWaitlist?: unknown;
     retention?: unknown;
   };
   const version = typeof obj.version === 'string' ? obj.version.trim() : '';
@@ -436,11 +381,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     publishQueue: obj.publishQueue === true,
     queuedWrites: obj.queuedWrites === true,
     formDrafts: obj.formDrafts === true,
-    gridRequiredSwitch: obj.gridRequiredSwitch === true,
-    rankedFeeds: obj.rankedFeeds === true,
-    formAnswerEdit: obj.formAnswerEdit === true,
-    eventReach: obj.eventReach === true,
-    formWaitlist: obj.formWaitlist === true,
     retention: parseRetention(obj.retention),
   };
 }
@@ -467,11 +407,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   publishQueue: boolean;
   queuedWrites: boolean;
   formDrafts: boolean;
-  gridRequiredSwitch: boolean;
-  rankedFeeds: boolean;
-  formAnswerEdit: boolean;
-  eventReach: boolean;
-  formWaitlist: boolean;
   retention?: RetentionDays;
 } {
   return {
@@ -490,11 +425,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     publishQueue: info.publishQueue,
     queuedWrites: info.queuedWrites,
     formDrafts: info.formDrafts,
-    gridRequiredSwitch: info.gridRequiredSwitch,
-    rankedFeeds: info.rankedFeeds,
-    formAnswerEdit: info.formAnswerEdit,
-    eventReach: info.eventReach,
-    formWaitlist: info.formWaitlist,
     ...(info.retention ? { retention: info.retention } : {}),
   };
 }
@@ -631,11 +561,6 @@ export function buildAppVersionCheckResult(
     publishQueue: serverInfo?.publishQueue ?? false,
     queuedWrites: serverInfo?.queuedWrites ?? false,
     formDrafts: serverInfo?.formDrafts ?? false,
-    gridRequiredSwitch: serverInfo?.gridRequiredSwitch ?? false,
-    rankedFeeds: serverInfo?.rankedFeeds ?? false,
-    formAnswerEdit: serverInfo?.formAnswerEdit ?? false,
-    eventReach: serverInfo?.eventReach ?? false,
-    formWaitlist: serverInfo?.formWaitlist ?? false,
     retention: serverInfo?.retention ?? null,
   };
 }

@@ -121,14 +121,8 @@
   } from '$lib/forms/draftCopies';
   import { tellCopyDropped } from '$lib/forms/draftResend';
   import { FORM_CHANGED_SINCE_REVISION, openingNotifiesMessage } from '$lib/forms/publish';
-  import {
-    serverFormAnswerEdit,
-    serverFormDrafts,
-    serverFormWaitlist,
-  } from '$lib/stores/appVersionCheck.svelte';
+  import { serverFormDrafts } from '$lib/stores/appVersionCheck.svelte';
   import { waitlistPayload } from '$lib/forms/waitlist';
-  import { answerEditPayload } from '$lib/forms/answerEditGate';
-  import { gridRequiredSwitchOn } from '$lib/forms/gridRequiredGate';
   import { currentUserId } from '$lib/stores/user';
   import { m } from '$lib/paraglide/messages';
   import { isTauriRuntime } from '$lib/utils/tauriRuntime';
@@ -143,8 +137,6 @@
    * (docs/wiki/legacy-compatibility.md).
    */
   const formDrafts = serverFormDrafts() === true;
-  /** Whether this estate stores each priced grid's own switch ([LEGACY] gate, `gridRequiredGate.ts`). */
-  const gridSwitch = $derived(gridRequiredSwitchOn());
 
   let form = $state<Form | null>(null);
   let loadError = $state('');
@@ -159,12 +151,8 @@
   let allowMultipleSubmissions = $state(false);
   /** Whether a respondent may change their own answer while the form is open (migration 166). */
   let allowAnswerEdit = $state(false);
-  /** Whether this estate serves it (`formAnswerEdit`): an older server drops the switch. */
-  const answerEditAvailable = serverFormAnswerEdit() === true;
   /** The waiting list past the capacity (migration 183), off by default. */
   let waitlistEnabled = $state(false);
-  /** Whether this estate keeps it (`formWaitlist`): an older server drops the switch. */
-  const waitlistAvailable = serverFormWaitlist() === true;
   let anonymous = $state(false);
   let isPublic = $state(false);
   /** What a public form asks a guest (`guestIdentity.ts`); none by default. */
@@ -720,11 +708,11 @@
       submitCondition,
       ...cotisationPayload(cotisation, requiresPayment),
       currency: 'eur',
-      items: toFormItemsPayload(items, gridSwitch),
+      items: toFormItemsPayload(items),
       maxSubmissions,
       allowMultipleSubmissions,
-      ...answerEditPayload(answerEditAvailable, allowAnswerEdit),
-      ...waitlistPayload(waitlistAvailable, waitlistEnabled, {
+      allowAnswerEdit,
+      ...waitlistPayload(waitlistEnabled, {
         maxSubmissions,
         anonymous,
         allowMultipleSubmissions,
@@ -1100,9 +1088,7 @@
         }
       }
       bind:allowAnswerEdit
-      {answerEditAvailable}
       bind:waitlistEnabled
-      {waitlistAvailable}
       bind:anonymous
       anonymousFixed={!isDraft}
       bind:isPublic

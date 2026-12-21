@@ -169,7 +169,6 @@ describe('Pour toi on the feed page', () => {
         feed: 'foryou',
         offset: 21,
         asOf: '2026-11-10T12:00:00.000000Z',
-        rankedFeeds: true,
       })
     );
   });
@@ -198,9 +197,7 @@ describe('Pour toi on the feed page', () => {
     ] as PostEntity[]);
     await draw('foryou', forYouFull());
     await reachBottom();
-    expect(listPosts).toHaveBeenCalledWith(
-      expect.objectContaining({ feed: 'foryou', offset: 0, rankedFeeds: true })
-    );
+    expect(listPosts).toHaveBeenCalledWith(expect.objectContaining({ feed: 'foryou', offset: 0 }));
     const ids = drawnIds();
     expect(ids.filter((id) => id === 'f0')).toHaveLength(1);
     expect(ids.at(-1)).toBe('n1');

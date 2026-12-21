@@ -42,21 +42,14 @@
     allowMultipleSubmissions: boolean;
     /**
      * The waiting list past the capacity (migration 183, owner decision of 2026-11-23), off by
-     * default. Drawn only on an estate that keeps it (`waitlistAvailable`).
+     * default.
      */
     waitlistEnabled?: boolean;
-    /** Whether this estate keeps a waiting list (`formWaitlist` in `/api/version`). */
-    waitlistAvailable?: boolean;
     /**
      * Whether a respondent with an account may change their own answer while the form is open, the
      * price-affecting questions locked (migration 166). Shut on an anonymous form.
      */
     allowAnswerEdit: boolean;
-    /**
-     * Whether this estate serves the change of an answer (`formAnswerEdit` in `/api/version`): an
-     * older server would drop the switch, so it is not drawn there (`answerEditGate.ts`).
-     */
-    answerEditAvailable?: boolean;
     /** Whether answers are stored without their author. */
     anonymous: boolean;
     /** True once the form exists: anonymity is fixed at creation and shown, not offered. */
@@ -103,9 +96,7 @@
     maxSubmissions = $bindable(),
     allowMultipleSubmissions = $bindable(),
     waitlistEnabled = $bindable(false),
-    waitlistAvailable = false,
     allowAnswerEdit = $bindable(),
-    answerEditAvailable = false,
     anonymous = $bindable(),
     anonymousFixed,
     isPublic = $bindable(),
@@ -195,26 +186,22 @@
     />
 
     <!-- The waiting list past the capacity: only where a line makes sense, the reason said when not. -->
-    {#if waitlistAvailable}
-      <Toggle
-        bind:checked={waitlistEnabled}
-        disabled={!waitlistSettableNow}
-        label={m.form_waitlist_label()}
-        hint={waitlistSettableNow ? m.form_waitlist_hint() : m.form_waitlist_hint_unavailable()}
-      />
-    {/if}
+    <Toggle
+      bind:checked={waitlistEnabled}
+      disabled={!waitlistSettableNow}
+      label={m.form_waitlist_label()}
+      hint={waitlistSettableNow ? m.form_waitlist_hint() : m.form_waitlist_hint_unavailable()}
+    />
 
     <!-- An anonymous answer names nobody who could reopen it: the switch is shut beside anonymity,
          with the reason as its hint (the shared option rule, `FORM_ANONYMOUS_ANSWER_EDIT`). -->
-    {#if answerEditAvailable}
-      <Toggle
-        bind:checked={allowAnswerEdit}
-        disabled={answerEditBlocker != null}
-        label={m.form_answer_edit_label()}
-        hint={answerEditBlocker ??
-          (optionState.takesPayment ? m.form_answer_edit_hint() : m.form_answer_edit_hint_free())}
-      />
-    {/if}
+    <Toggle
+      bind:checked={allowAnswerEdit}
+      disabled={answerEditBlocker != null}
+      label={m.form_answer_edit_label()}
+      hint={answerEditBlocker ??
+        (optionState.takesPayment ? m.form_answer_edit_hint() : m.form_answer_edit_hint_free())}
+    />
 
     <!-- Anonymity is a promise about what is STORED, so it is chosen once: turning it on later would
          promise it to answers already written with a name. Said in the hint, not left to a refusal. -->

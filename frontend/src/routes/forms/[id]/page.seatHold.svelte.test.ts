@@ -62,7 +62,6 @@ vi.mock('$lib/forms/api', async (orig) => ({
       guestFields: null,
     }),
   checkSubmission: () => Promise.resolve(state.check()),
-  getSubmission: () => Promise.resolve(null),
   getMyEditableAnswers: () => Promise.resolve([]),
   holdSeat: () => state.hold(),
   releaseSeatHold: () => state.release(),

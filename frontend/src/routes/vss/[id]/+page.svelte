@@ -170,7 +170,7 @@
 
   async function finishForm(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    missing = firstMissingAnswer(items, selections, true);
+    missing = firstMissingAnswer(items, selections);
     if (missing) {
       document
         .getElementById(`q-${missing.itemId}`)

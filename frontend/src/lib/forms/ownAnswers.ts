@@ -23,17 +23,14 @@ export interface OwnAnswer {
 }
 
 /**
- * The respondent's own answers as served, or `null` when the estate does not serve them (older than
- * `myAnswers`: the page then draws what it drew before).
+ * The respondent's own answers as served (`myAnswers` of the check, asked with `answers=1`; every
+ * estate serves it since the 1.12.0 floor). An ABSENT field is a defect of the answer, not a legacy
+ * estate: it is logged and read as no answer of theirs.
  */
-export function ownAnswersOf(served: readonly EditableAnswer[] | undefined): OwnAnswer[] | null {
+export function ownAnswersOf(served: readonly EditableAnswer[] | undefined): OwnAnswer[] {
   if (!served) {
-    // A fallback is a signal: this tag is what says an estate older than `myAnswers` is still served
-    // (legacy-compatibility.md, its removal condition).
-    console.warn(
-      '[LEGACY] myAnswers not served: the single answer is read through GET :id/submission'
-    );
-    return null;
+    console.warn('[FormView] the check carried no myAnswers although it was asked for them');
+    return [];
   }
   return served.map((row) => ({
     id: row.id,

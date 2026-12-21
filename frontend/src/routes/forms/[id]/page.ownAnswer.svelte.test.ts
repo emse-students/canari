@@ -18,7 +18,6 @@ import { statusLabel } from '$lib/forms/paymentStatus';
 const state = vi.hoisted(() => ({
   form: {} as Record<string, unknown>,
   check: {} as Record<string, unknown>,
-  legacySubmission: null as unknown,
   submitted: [] as Record<string, unknown>[],
 }));
 
@@ -31,10 +30,6 @@ vi.mock('$lib/stores/user', () => ({
   getSavedDisplayName: () => 'Alice',
 }));
 vi.mock('$lib/stores/auth', () => ({ getToken: () => Promise.resolve('token') }));
-vi.mock('$lib/stores/appVersionCheck.svelte', async (orig) => ({
-  ...(await orig<typeof import('$lib/stores/appVersionCheck.svelte')>()),
-  serverFormAnswerEdit: () => true,
-}));
 vi.mock('$lib/associations/activePaymentProvider.svelte', () => ({
   activePaymentProvider: { current: 'lydia' },
   loadActivePaymentProvider: () => Promise.resolve(),
@@ -51,7 +46,6 @@ vi.mock('$lib/forms/api', async (orig) => ({
   ...(await orig<typeof import('$lib/forms/api')>()),
   getForm: () => Promise.resolve(state.form),
   checkSubmission: () => Promise.resolve(state.check),
-  getSubmission: () => Promise.resolve(state.legacySubmission),
   getMyEditableAnswers: () => Promise.resolve([]),
   // A pending answer is read once on load: still pending, so the page keeps it as it is.
   confirmSubmissionPayment: (id: string) =>
@@ -123,7 +117,6 @@ const mounted: (() => void)[] = [];
 beforeEach(() => {
   vi.spyOn(console, 'debug').mockImplementation(() => {});
   state.submitted = [];
-  state.legacySubmission = null;
 });
 afterEach(async () => {
   while (mounted.length) mounted.pop()!();
@@ -231,20 +224,6 @@ describe('a named form', () => {
       byTestId('form-own-answer-banner')?.querySelector('[data-testid="form-own-answer-status"]')
         ?.textContent
     ).toContain(statusLabel('pending_cash'));
-  });
-
-  it('an estate older than myAnswers: the single answer is read as before', async () => {
-    state.form = formOf();
-    state.check = checkOf({ hasSubmitted: true, paymentStatus: 'free' });
-    state.legacySubmission = { answers: { q1: 'Ancien' } };
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await render();
-    // The fallback accuses, under the tag the removal condition is read from.
-    expect(
-      warn.mock.calls.some((c) => String(c[0]).startsWith('[LEGACY] myAnswers not served'))
-    ).toBe(true);
-    expect(textInput()?.value).toBe('Ancien');
-    expect(textInput()?.disabled).toBe(true);
   });
 });
 

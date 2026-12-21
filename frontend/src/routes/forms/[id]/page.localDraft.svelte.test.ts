@@ -67,7 +67,6 @@ vi.mock('$lib/forms/api', async (orig) => ({
       hiddenItemIds: [],
       maySubmit: true,
     }),
-  getSubmission: () => Promise.resolve(null),
   getMyEditableAnswers: () => Promise.resolve([]),
   submitForm: (_id: string, payload: Record<string, unknown>) => state.submit!(payload),
 }));

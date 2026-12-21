@@ -54,7 +54,7 @@
   import { pushHistoryOverlay, closeHistoryOverlayFromUi } from '$lib/utils/historyOverlayStack';
   import CalendarScheduleList from '$lib/components/calendar/CalendarScheduleList.svelte';
   import { createEventPoster } from '$lib/calendar/eventPoster.svelte';
-  import { eventReachOffered } from '$lib/calendar/eventReach';
+  import { institutionReachOffered } from '$lib/posts/institutionReach';
   import { createSubscriptionLink } from '$lib/calendar/subscriptionLink.svelte';
   import { fromPostOf, openEventLinkedToPost } from '$lib/calendar/postEventLink';
   import { Log } from '$lib/utils/Log';
@@ -155,7 +155,7 @@
     canSetPresentation: canPresentNeutral && formValues.targetAssociationId === associationId,
     // Only this institution's OWN events: one it co-organises is another owner's to reach.
     canSetReach:
-      eventReachOffered(associationType) && formValues.targetAssociationId === associationId,
+      institutionReachOffered(associationType) && formValues.targetAssociationId === associationId,
   });
 
   let showSubscribeModal = $state(false);
