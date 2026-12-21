@@ -290,6 +290,9 @@ rotation_write() {
   else
     ROTATION_CHANGED=yes
   fi
+  # World-readable: the nginx behind this list runs as an unprivileged user, and the file keeps the
+  # deploy account's umask otherwise.
+  chmod 644 "$tmp" || return 1
   mv -f "$tmp" "$file" || return 1
   rotation_side_write "$proxy" "$target" "$block"
 }
@@ -318,6 +321,7 @@ rotation_side_write() {
       [ -z "$entry" ] || printf '%s\n' "$entry"
     } >"$tmp" || return 1
     if [ ! -f "$sfile" ] || ! cmp -s "$sfile" "$tmp"; then ROTATION_CHANGED=yes; fi
+    chmod 644 "$tmp" || return 1 # readable by the unprivileged nginx, whatever the deploy umask
     mv -f "$tmp" "$sfile" || return 1
   done <<<"$ROTATION_ROUTES"
 }
