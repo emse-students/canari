@@ -310,6 +310,8 @@ describe('touch and drag targets', () => {
     const dup = target.querySelector<HTMLElement>(
       `button[aria-label="${m.form_builder_duplicate_aria()}"]`
     )!;
+    // happy-dom lays nothing out: the 44px of a coarse pointer is the app.css floor on this class,
+    // asserted where it is written (ui/Button.svelte.test.ts).
     expect(dup.className).toContain('ui-control--icon');
   });
 });

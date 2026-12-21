@@ -235,9 +235,7 @@
         variant="bare"
         onclick={() => add(item.kind)}
         aria-disabled={item.note !== null}
-        class="hover:bg-cn-bg flex min-h-11 flex-col items-start justify-center rounded-lg px-3 py-1.5 text-left text-sm font-semibold {item.note
-          ? 'text-text-muted'
-          : 'text-text-main'}"
+        class="hover:bg-cn-bg text-text-main flex min-h-11 flex-col items-start justify-center rounded-lg px-3 py-1.5 text-left text-sm font-semibold"
       >
         <span>{item.label}</span>
         {#if item.note}

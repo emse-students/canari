@@ -490,8 +490,9 @@
         {@attach fromAction(focusOnMount, () => ({ select: selectTitleOnOpen }))}
         aria-label={blockTitleLabel ?? m.form_builder_question_label()}
         placeholder={blockTitleLabel ?? m.form_builder_title_placeholder()}
+        quiet
         class="min-w-0 flex-1"
-        inputClass="font-semibold"
+        inputClass="text-base font-semibold sm:text-lg"
       />
       {#if isBlock && currentType}
         {@const BlockIcon = currentType.Icon}

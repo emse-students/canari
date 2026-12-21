@@ -393,6 +393,7 @@
         ? m.form_guest_view_answer_placeholder()
         : m.form_view_answer_placeholder()}
       {disabled}
+      inputClass="bg-cn-bg! rounded-2xl border-2 px-4 py-3 text-sm"
     />
   {:else if item.type === 'long_text'}
     <!-- The server's bound, told before the send (D2): a cover letter past it was an English 400. -->
