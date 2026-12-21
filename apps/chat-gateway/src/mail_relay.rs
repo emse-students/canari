@@ -767,7 +767,7 @@ pub async fn mail_relay_handler(
 
     // THE PLACE IS TAKEN BEFORE ANYTHING IS ASKED OF ANYONE: an account at a cap is refused
     // without a question to core-service or a connect to the upstream. Every line about an account
-    // names it by `short` (the first 8 characters of its Canari id), so an abuse window seen from
+    // names it by `short` (the first 8 characters of its Canari id, then `/<tag>` when the client sent one), so an abuse window seen from
     // the egress address can be put on the account that made it.
     let place = match relay.admit(&account, purpose, Instant::now()) {
         Ok(place) => place,
