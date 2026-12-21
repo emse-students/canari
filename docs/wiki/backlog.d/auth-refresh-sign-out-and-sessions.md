@@ -1,6 +1,6 @@
 ## P2 - Auth: credential-less refresh, sign-out, rotation and the sign-in return path
 
-target: 1.12.1
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -19,6 +19,8 @@ signed in; a rotation then a kill 5 s later is answered by the grace; a SECOND r
 presents a token two generations old (`presented=older`) and signs out, at will. **Production, 2026-11-08:** a
 multi-tab desktop browser presented the token from BEFORE a rotation 85 minutes later (`presented=previous
 rotatedAgo=5095s`), so the hole bites without a kill too (which tab held the stale copy is unread).
+
+**Decided (owner, 2026-12-21):** do not rotate when the last rotation is under 60 s old. An Opus deep review judges it against replay detection before it merges, and it ships with a stable. Planned for 1.12.2, not built in #5095.
 
 **Candidate fix (the item to build, needs an Opus security review, ships with a stable):** do not rotate when the
 last rotation is younger than the grace window, so a client cannot fall two generations behind; weigh it against
@@ -53,7 +55,9 @@ A restore key dies with the session that registered it (`ON DELETE CASCADE`), an
 session under a deadline (`clearAuthUnderway`). Past the deadline the row lives on for its 7-day idle life, and so
 does the key's copy in a Google backup taken before the sign-out: a new phone restored from it would restore a
 session its owner signed out of (the phone that signed out cannot: `canari_restore_attempted` is written at every
-sign-out). **Remedy, not built:** a durable sign-out - the revocation kept and retried until a status answers it -
+sign-out). **Decided (owner, 2026-12-21):** keep the refresh token on disk after sign-out, in the same protected store file, ONLY until the server answers the revocation, then erase it. A transport failure keeps it and retries; a status answers it. Planned for 1.12.2, not built in #5095 (it must use the typed probe and the proven-loaded store of #5095, never an unloaded map).
+
+**Remedy, not built:** a durable sign-out - the revocation kept and retried until a status answers it -
 a sessions change ([account-restore](../account-restore.md#threat-model)).
 
 ### P3 - a success-page poll during a retry is a second trigger of the self-caused cancel (review of #2210, 2026-10-21)
