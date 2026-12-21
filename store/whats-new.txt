@@ -1,7 +1,5 @@
-version: 1.12.1
+version: 1.12.2
 Nouveau :
-- Démineur : les 37 succès deviennent des médailles dessinées, à gagner
-- Ta vitrine de médailles : celles qui restent à gagner sont grisées
-- Cinq médailles de ton choix sur ton profil, et tu peux en cacher aux autres
-- Sur chaque médaille, la part des joueurs qui l'ont
-- Démineur : l'appui long se déclenche plus vite
+- Sur téléphone, l'agenda s'ouvre en liste : la semaine en haut, puis les jours à venir
+- Le mois en affiche s'ouvre d'un geste depuis son titre
+- Deux calendriers bien nommés : Événements (les associations) et Emploi du temps (le tien)
