@@ -70,6 +70,7 @@ import {
 import {
   clearPersonalLayerLost,
   markPersonalLayerLost,
+  personalLayerLostToken,
   personalLayerWasLost,
 } from './personalLayerLost';
 
@@ -204,6 +205,25 @@ function notify(userId: string): void {
   }
 }
 
+let noLocksSaid = false;
+/**
+ * The browser's Web Locks, or `null` where there are none (happy-dom, WebKitGTK): then this document is
+ * the one realm, the reading `deviceKeyGate.ts` and `tabLeader.ts` already make of the same absence, and
+ * the chains alone order the jobs. Said ONCE at warn: a fallback is a signal, never silent.
+ */
+function webLocks(): LockManager | null {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (locks && typeof locks.request === 'function') return locks;
+  if (!noLocksSaid) {
+    noLocksSaid = true;
+    Log.w(
+      'timetable',
+      'personal layer: no Web Locks here, jobs are ordered inside this realm only (one realm, as deviceKeyGate)'
+    );
+  }
+  return null;
+}
+
 /**
  * The read-modify-writes of the sealed copy, one after the other on this document and under a Web Lock
  * across the tabs. A job is SHORT: it reads, decides and writes, and never waits on the network.
@@ -211,7 +231,7 @@ function notify(userId: string): void {
 let chain: Promise<unknown> = Promise.resolve();
 function rmw<T>(job: () => Promise<T>): Promise<T> {
   const locked = (): Promise<T> => {
-    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    const locks = webLocks();
     return locks ? locks.request(LOCK_NAME, () => job()) : job();
   };
   const run = chain.then(locked, locked);
@@ -253,7 +273,7 @@ function sendFresh(
   // Encode and enqueue under ONE lock across the tabs: a snapshot encoded in one tab cannot be enqueued
   // after a newer one of another tab and supersede it.
   const locked = (): Promise<{ sent: boolean; json: string; size: number }> => {
-    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    const locks = webLocks();
     return locks ? locks.request(SEND_LOCK_NAME, () => step()) : step();
   };
   const run = sendChain.then(locked, locked);
@@ -594,10 +614,18 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
     // Without a change owed, only the Calendrier's own opening (or a dropped snapshot) announces: an
     // account that never uses it sends nothing.
     if (!held.dirty && !opts.announce && !lost) return null;
-    return { userId, c, deviceKey, held, lost, gen: carrierGen };
+    return {
+      userId,
+      c,
+      deviceKey,
+      held,
+      lost,
+      gen: carrierGen,
+      lostSeen: personalLayerLostToken(userId),
+    };
   });
   if (!plan) return;
-  const { userId, c, deviceKey, held, lost, gen } = plan;
+  const { userId, c, deviceKey, held, lost, gen, lostSeen } = plan;
   // A flush that stands down keeps what it was asked for: the flush of the new carrier does it.
   const standDown = (): void => {
     if (carrier) flushAgain = { announce: opts.announce || foldedAnnounce() };
@@ -645,7 +673,8 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
     return same;
   });
   if (stillSame === null) return standDown();
-  clearPersonalLayerLost(userId);
+  // Only the mark this flush saw: one set after the snapshot was encoded is still owed.
+  clearPersonalLayerLost(userId, lostSeen);
   if (!stillSame) flushAgain = { announce: false };
   Log.d('timetable', `personal layer: snapshot of ${size} entries told on the self thread`);
 }
@@ -669,6 +698,7 @@ export async function receivePersonalSnapshot(
   /** The device the delivery says sent the frame, when it says: it must be the snapshot's own `d`. */
   leafDevice?: string
 ): Promise<{ merged: boolean; answered: boolean; dropped: number } | { refused: string }> {
+  const entryGen = carrierGen;
   const parsed = parseSnapshot(data);
   if (!parsed.ok) return { refused: 'a snapshot format this build does not read' };
   const sender = typeof (data as { d?: unknown }).d === 'string' ? (data as { d: string }).d : '';
@@ -731,16 +761,18 @@ export async function receivePersonalSnapshot(
     }
   );
   if ('refused' in step) return step;
-  // 2. Answer, with no lock held.
+  // 2. Answer, with no lock held. The session may have changed during the merge: A's snapshot never goes
+  // through B's carrier.
   let answered = false;
   const c = carrier;
-  const gen = carrierGen;
-  if (step.answer && c) {
+  const moved =
+    carrierMoved(entryGen, 'the merge of a received snapshot') || currentUserId() !== userId;
+  if (step.answer && c && !moved) {
     try {
       // Only a thread confirmed from its MLS members is answered on.
       const confirmed = await c.findSelf();
       if (confirmed === selfKey) {
-        answered = (await sendFresh(userId, deviceKey, selfKey, c, gen)).sent;
+        answered = (await sendFresh(userId, deviceKey, selfKey, c, entryGen)).sent;
       } else {
         Log.w(
           'timetable',
@@ -751,7 +783,12 @@ export async function receivePersonalSnapshot(
       Log.w('timetable', `personal layer: the answer was not sent: ${String(e)}`);
     }
   } else if (step.answer) {
-    Log.w('timetable', 'personal layer: holding newer than a peer but no carrier to answer with');
+    Log.w(
+      'timetable',
+      moved
+        ? 'personal layer: the session changed while merging, no answer'
+        : 'personal layer: holding newer than a peer but no carrier to answer with'
+    );
   }
   if (step.answer && !answered) {
     // The peer lacks something this device holds and its frame is consumed: nothing else would ever tell
@@ -762,9 +799,12 @@ export async function receivePersonalSnapshot(
       'personal layer: the answer was not sent, the full snapshot is owed at the next flush'
     );
     markPersonalLayerLost(userId);
+    // Folds into a flush that runs: the peer does not wait for the next edit.
+    void flushPersonalLayer();
   }
   if (answered && step.held.announcedIn !== selfKey) {
     await rmw(async () => {
+      if (carrierMoved(entryGen, 'the record of an answer')) return;
       const now = await loadPersisted(userId, deviceKey);
       if (now.status === 'ok') await persist(userId, deviceKey, { ...now, announcedIn: selfKey });
     });
@@ -983,6 +1023,7 @@ export function resetPersonalLayerSyncForTests(): void {
   chain = Promise.resolve();
   sendChain = Promise.resolve();
   carrierGen = 0;
+  noLocksSaid = false;
   flushing = null;
   flushAgain = null;
   owedAnnounce = false;

@@ -281,3 +281,148 @@ describe('a flush that outlives its session (nit: the carrier moved)', () => {
     expect(heard).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('the screen store reloads through the lock (nit: it must not read around a write)', () => {
+  it('waits for a job holding the layer lock before it shows the layer', async () => {
+    const sync = await openTab();
+    sync.setPersonalCarrier(carrierOf('dev'));
+    await sync.editPersonalLayer(HIDE, { at: AT });
+    await sync.flushPersonalLayer();
+    sync.dropPersonalLayerCache();
+    const store = await import('./personalLayerStore.svelte');
+
+    // Another tab is in the middle of a read-modify-write: it holds the layer lock.
+    const hold = gate();
+    const holding = gate();
+    void navigator.locks.request('canari-calendar-personal-layer', async () => {
+      holding.open();
+      await hold.wait;
+    });
+    await holding.wait;
+    const attaching = store.attachPersonalLayer();
+    await turns();
+    // A reload that read around the lock (plain loadPersisted) would already show the hide.
+    expect(store.isHidden(sessionIdOf('l1', 'u1', 't1')!)).toBe(false);
+    hold.open();
+    await attaching;
+    expect(store.isHidden(sessionIdOf('l1', 'u1', 't1')!)).toBe(true);
+  });
+});
+
+describe('a mark set after the snapshot was encoded (nit: the clear names the mark it saw)', () => {
+  it('stays owed when the mark is raised during the send', async () => {
+    const a = await openTab();
+    const { markPersonalLayerLost } = await import('./personalLayerLost');
+    markPersonalLayerLost('me');
+    const sending = gate();
+    const entered = gate();
+    let sends = 0;
+    a.setPersonalCarrier(
+      carrierOf('dev', {
+        send: async () => {
+          if (sends++ > 0) return false; // the queue is down for any later send
+          entered.open();
+          await sending.wait;
+          return true;
+        },
+      })
+    );
+    const flushing = a.flushPersonalLayer();
+    await entered.wait;
+    markPersonalLayerLost('me'); // a dropped snapshot, after this flush planned and encoded
+    sending.open();
+    await flushing;
+    // The flush cleared only the mark it saw; the later one made it send again (it failed) and is still owed.
+    expect(personalLayerWasLost('me')).toBe(true);
+  });
+});
+
+describe('the answer of a received snapshot (nits)', () => {
+  const NOTE_ENTRY = { k: NOTE, r: 1, d: 'devB', v: { at: AT, t: 'from peer' } };
+
+  it('announces by itself after a failed answer, without waiting for an edit', async () => {
+    const a = await openTab();
+    const sent: string[] = [];
+    let lookups = 0;
+    a.setPersonalCarrier(
+      carrierOf('devA', {
+        findSelf: async () => (lookups++ === 0 ? null : 'self-1'),
+        send: async (_k, j) => (sent.push(j), true),
+      })
+    );
+    await a.editPersonalLayer(HIDE, { at: AT });
+    await a.flushPersonalLayer();
+    sent.length = 0;
+    lookups = 0;
+    await a.receivePersonalSnapshot('me', KEY, 'self-1', { v: 1, d: 'devB', e: [] }, 'devB');
+    await turns();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('never answers through the carrier of another account when the session changed during the merge', async () => {
+    const a = await openTab();
+    const send = vi.fn(async () => true);
+    const findSelf = vi.fn(async () => 'self-1');
+    a.setPersonalCarrier(carrierOf('devA', { send, findSelf }));
+    await a.editPersonalLayer(HIDE, { at: AT });
+    await a.flushPersonalLayer();
+    send.mockClear();
+    findSelf.mockClear();
+    // The merge changes the layer, which tells the listeners: one of them is the account switch.
+    a.onPersonalLayerChanged(() => {
+      session.userId = 'other';
+    });
+    const out = await a.receivePersonalSnapshot(
+      'me',
+      KEY,
+      'self-1',
+      { v: 1, d: 'devB', e: [NOTE_ENTRY] },
+      'devB'
+    );
+    expect(out).toMatchObject({ answered: false });
+    expect(send).not.toHaveBeenCalled();
+    expect(findSelf).not.toHaveBeenCalled();
+    expect(personalLayerWasLost('me')).toBe(true);
+  });
+
+  it('does not record the announcement under a session that ended after the answer', async () => {
+    const a = await openTab();
+    let arm = false;
+    a.setPersonalCarrier(
+      carrierOf('devA', {
+        findSelf: async () => 'self-2',
+        ensureSelf: async () => 'self-1', // the flush announces on ANOTHER thread than the answer below
+        send: async () => {
+          if (arm) a.setPersonalCarrier(null); // sign-out right after the answer went out
+          return true;
+        },
+      })
+    );
+    await a.editPersonalLayer(HIDE, { at: AT });
+    await a.flushPersonalLayer();
+    arm = true;
+    const out = await a.receivePersonalSnapshot(
+      'me',
+      KEY,
+      'self-2',
+      { v: 1, d: 'devB', e: [] },
+      'devB'
+    );
+    expect(out).toMatchObject({ answered: true });
+    expect((await a.loadPersisted('me', KEY)).announcedIn).toBe('self-1');
+  });
+});
+
+describe('no Web Locks here (nit: a fallback is a signal)', () => {
+  it('says so once, however many jobs run', async () => {
+    Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
+    const warn = vi.spyOn(console, 'warn');
+    const a = await openTab();
+    a.setPersonalCarrier(carrierOf('devA'));
+    await a.editPersonalLayer(HIDE, { at: AT });
+    await a.editPersonalLayer(NOTE, { at: AT, t: 'x' });
+    await a.flushPersonalLayer();
+    const said = warn.mock.calls.filter((c) => String(c.join(' ')).includes('no Web Locks'));
+    expect(said).toHaveLength(1);
+  });
+});
