@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 /**
- * OPENING A COMMUNITY (its members and its role grid), counted the way the host in front of Canari
- * counts: the distinct non-static last path segments asked for (`utils/crawlBudget.ts`).
+ * THE ROLE GRID'S READ OF A COMMUNITY, counted the way the host in front of Canari counts: the
+ * distinct non-static last path segments asked for (`utils/crawlBudget.ts`).
  *
- * The admin panel loads members and then roles/permissions; both read the ONE workspace detail
- * (`getWorkspaceBySlug`), which carries every role WITH its permissions (`rolePermissionsOf`). The
- * grid used to ask `GET /api/channels/roles/:id/permissions` once per role (5 to 15 distinct
- * addresses). The REAL service and helper run here over a counting `apiFetch`: a role read per row
- * brings 15 distinct addresses back and fails this file.
+ * What is guarded: `readCommunityRoles`, the read step `SidebarCommunityAdminPanel.loadRolesAndPermissions`
+ * calls (`rolePermissionsOf.test.ts` pins that the panel calls it), over the REAL `ChannelService`
+ * and a counting `apiFetch`. The workspace read carries every role with its permissions; the grid
+ * used to ask `GET /api/channels/roles/:id/permissions` once per role (5 to 15 distinct addresses),
+ * and a return to that fails here. NOT guarded: the panel's rendering, which is not mounted
+ * (it needs the MLS session).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { distinctDynamicSegments, OPENING_CEILING } from '$lib/utils/crawlBudget';
@@ -35,24 +36,17 @@ vi.mock('$lib/utils/apiFetch', () => ({
   }),
 }));
 
-import { channelService } from '$lib/services/ChannelService';
-import { rolePermissionsOf } from './rolePermissionsOf';
+import { readCommunityRoles } from './communityRolesRead';
 
 beforeEach(() => {
   requests.list = [];
 });
 
-describe('the community opening - request budget', () => {
-  it('members and the role grid together cost one distinct address, 15 roles or not', async () => {
-    // The two loaders of SidebarCommunityAdminPanel: members, then roles with their permissions.
-    const members = (await channelService.getWorkspaceBySlug('club')) as unknown as {
-      roles: Array<{ id: string; permissions?: string[] }>;
-    };
-    const roles = (await channelService.getWorkspaceBySlug('club')) as unknown as {
-      roles: Array<{ id: string; permissions?: string[] }>;
-    };
-    expect(members.roles).toHaveLength(ROLES);
-    expect(Object.keys(rolePermissionsOf(roles.roles))).toHaveLength(ROLES);
+describe('the community role grid read - request budget', () => {
+  it('15 roles cost one distinct address and no per-role route', async () => {
+    const { roles, permissions } = await readCommunityRoles('club');
+    expect(roles).toHaveLength(ROLES);
+    expect(Object.keys(permissions)).toHaveLength(ROLES);
     const distinct = distinctDynamicSegments(requests.list);
     expect(distinct.length).toBeLessThanOrEqual(OPENING_CEILING);
     expect(distinct).toEqual(['club']);

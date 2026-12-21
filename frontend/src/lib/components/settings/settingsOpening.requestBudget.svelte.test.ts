@@ -14,8 +14,10 @@ import { distinctDynamicSegments, OPENING_CEILING } from '$lib/utils/crawlBudget
 
 const requests = vi.hoisted(() => ({ list: [] as Array<{ method?: string; url: string }> }));
 
+const ROWS = 60;
+
 function answer(url: string): Response {
-  const rows = Array.from({ length: 60 }, (_, i) => ({
+  const rows = Array.from({ length: ROWS }, (_, i) => ({
     id: `row-${i}`,
     userId: `user-${i}`,
     targetId: `target-${i}`,
@@ -68,9 +70,21 @@ describe('the settings sections - request budget', () => {
       document.body.appendChild(target);
       handles.push(mount(SECTION[key], { target, props: {} }));
       flushSync();
-      await vi.waitFor(() => expect(requests.list.length).toBeGreaterThan(0));
-      for (let i = 0; i < 10; i++) await tick();
+      // Settled when the component has DRAWN its 60 rows (its own loading flag is over); the
+      // effects the rows start run in the flush below, so a late per-row read cannot be missed.
+      await vi.waitFor(() => expect(target.querySelectorAll('li')).toHaveLength(ROWS));
+      flushSync();
+      await tick();
+      expect(requests.list.length).toBeGreaterThan(0);
       expect(distinctDynamicSegments(requests.list).length).toBeLessThanOrEqual(OPENING_CEILING);
+      // `/api/users/*` is not counted by the host's rule, but a profile read PER ROW is still a
+      // burst: those reads are counted by their whole path here (avatars are mocked out above).
+      const userReads = new Set(
+        requests.list
+          .filter((r) => (r.method ?? 'GET') === 'GET' && r.url.includes('/api/users/'))
+          .map((r) => new URL(r.url, 'https://canari.invalid').pathname)
+      );
+      expect(userReads.size).toBeLessThanOrEqual(OPENING_CEILING);
     });
   }
 });
