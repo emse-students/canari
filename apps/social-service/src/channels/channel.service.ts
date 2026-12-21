@@ -40,7 +40,10 @@ import * as crypto from 'crypto';
 import { Workspace } from './entities/workspace.entity';
 import { Channel } from './entities/channel.entity';
 import { ChannelRole } from './entities/channel-role.entity';
-import { SealedStateRecord } from './entities/sealed-state-record.entity';
+import {
+  deleteCommunitySealedStateRecords,
+  deleteSalonSealedStateRecords,
+} from './sealed-state-deletion';
 import { ChannelMember } from './entities/channel-member.entity';
 import { ChannelMessage } from './entities/channel-message.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
@@ -1722,14 +1725,8 @@ export class ChannelService implements OnApplicationBootstrap {
       await this.assertDeletionPremiseLocked(mgr, workspaceId, reason, premise, 'final');
       if (groupIds.length > 0) await mgr.query(DELETE_GROUP_DEPARTURES_SQL, [groupIds]);
       await mgr.delete(ChannelMessage, { workspaceId });
-      // The community's sealed state records (migration 220): no foreign key, so named by hand.
-      // LOCK ORDER (sealed-names E1b): the plaintext rows (the community's and every salon's) BEFORE
-      // the records, the order a record's confirm and an account erasure take them in.
-      await mgr.query(`SELECT 1 FROM channel_workspaces WHERE "id" = $1 FOR UPDATE`, [workspaceId]);
-      await mgr.query(`SELECT 1 FROM channels WHERE "workspaceId" = $1 ORDER BY "id" FOR UPDATE`, [
-        workspaceId,
-      ]);
-      await mgr.delete(SealedStateRecord, { workspaceId });
+      // The community's sealed state records: plaintext rows first, then the records (one lock order).
+      await deleteCommunitySealedStateRecords(mgr, workspaceId);
       // SALON ROWS BEFORE MEMBERSHIP ROWS, the order a private-salon grant locks them in
       // (`grantPrivateChannelAccess`): the reverse is a deadlock cycle, and losing it here would
       // abort a deletion whose distribution groups are already gone.
@@ -4704,10 +4701,8 @@ export class ChannelService implements OnApplicationBootstrap {
     // `channel_messages` is the only one keyed by channel - checked, not assumed.
     await this.channelRepo.manager.transaction(async (mgr) => {
       await mgr.delete(ChannelMessage, { channelId });
-      // The salon's sealed name record (migration 220), keyed by channel and not by a foreign key.
-      // The salon row is locked first (the one lock order: plaintext row, then records).
-      await mgr.query(`SELECT 1 FROM channels WHERE "id" = $1 FOR UPDATE`, [channelId]);
-      await mgr.delete(SealedStateRecord, { channelId });
+      // The salon's sealed name record: the salon row locked first (the one lock order).
+      await deleteSalonSealedStateRecords(mgr, channelId);
       await mgr.delete(Channel, { id: channelId });
     });
 

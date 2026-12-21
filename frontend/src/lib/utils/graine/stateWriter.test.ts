@@ -57,6 +57,8 @@ let putBodies: Parameters<StateWriterDeps['api']['putStateRecord']>[1][];
 let leader: boolean;
 let confirmFails: (() => unknown) | null;
 let distributeFails: boolean;
+let deleteFails: boolean;
+let onDistribute: (() => void) | null;
 
 function deps(): StateWriterDeps {
   return {
@@ -71,6 +73,7 @@ function deps(): StateWriterDeps {
       getGraineSessions: async (channelId: string) =>
         [...sessions.values()].filter((s) => s.channelId === channelId),
       deleteGraineSessions: async (ids: readonly string[]) => {
+        if (deleteFails) throw new Error('disk');
         calls.push(`delete:${ids.join(',')}`);
         ids.forEach((id) => sessions.delete(id));
         return ids.length;
@@ -82,6 +85,12 @@ function deps(): StateWriterDeps {
       putStateRecord: async (_ws, body) => {
         calls.push('put');
         putBodies.push(body);
+        answer.myPending?.push({
+          kind: body.kind,
+          channelId: body.channelId ?? null,
+          counter: body.counter,
+          sessionId: body.sessionId,
+        });
       },
       confirmStateRecord: async () => {
         calls.push('confirm');
@@ -101,6 +110,8 @@ beforeEach(async () => {
   leader = true;
   confirmFails = null;
   distributeFails = false;
+  deleteFails = false;
+  onDistribute = null;
   answer = {
     writerEnabled: true,
     records: [],
@@ -109,6 +120,7 @@ beforeEach(async () => {
   const mod = await import('./seedDistribution');
   vi.mocked(mod.distributeGraineSeed).mockImplementation(async () => {
     calls.push('distribute');
+    onDistribute?.();
     if (distributeFails) throw new Error('network down');
     return { groupId: 'g1', protoB64: 'AAAA' };
   });
@@ -337,5 +349,65 @@ describe('concurrent resumes and the switch going off', () => {
     expect(await writeStateRecord(request, deps())).toBe('writer-off');
     expect(pendingStateIntents('carol')).toEqual([]);
     expect(sessions.size).toBe(0);
+  });
+});
+
+describe('termination, orphans and the single flight', () => {
+  const stuck = () => {
+    answer.myPending = [];
+    distributeFails = true;
+  };
+
+  it('keeps an intent the server still shows a pending row for', async () => {
+    stuck();
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    expect(pendingStateIntents('carol')).toHaveLength(1);
+  });
+
+  it('ends the intent and drops the secret when a distribution failure meets a row that is gone', async () => {
+    stuck();
+    onDistribute = () => {
+      answer.myPending = [];
+    };
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+
+  it('distributes nothing for a pending row the server no longer holds', async () => {
+    stuck();
+    await writeStateRecord(request, deps());
+    answer.myPending = [];
+    distributeFails = false;
+    calls.length = 0;
+    await resumeStateWrites(deps());
+    expect(calls).not.toContain('distribute');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+
+  it('drops a session whose drop failed after the intent ended, at the next resume', async () => {
+    confirmFails = () => new StateRecordRefusal(409, 'sealed_state_plain_moved', '{}', null);
+    deleteFails = true;
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect([...sessions.values()].some((x) => x.v2?.signingSecretKeyB64)).toBe(true);
+    deleteFails = false;
+    await resumeStateWrites(deps());
+    expect(sessions.size).toBe(0);
+  });
+
+  it('single flight: two resumes fired together run the resume once', async () => {
+    let runs = 0;
+    const d = { ...deps(), isLeader: () => (runs++, true) };
+    await Promise.all([resumeStateWrites(d), resumeStateWrites(d)]);
+    expect(runs).toBe(1);
+  });
+
+  it('the single flight is per account: another account is not joined to the first one', async () => {
+    let runs = 0;
+    const d = { ...deps(), isLeader: () => (runs++, true) };
+    await Promise.all([resumeStateWrites(d), resumeStateWrites({ ...d, userId: 'dave' })]);
+    expect(runs).toBe(2);
   });
 });

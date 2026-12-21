@@ -961,7 +961,8 @@ export class ChannelsController {
    * community's and roles' records for a member, a salon's under the salon's own readability.
    * Ciphertext only, plus what a writer seals against: the plaintext revisions, and whether the
    * server accepts a write at all (`writerEnabled`, the deploy switch), so no client learns it by
-   * failing a PUT.
+   * failing a PUT. `myPending` is the caller's OWN unconfirmed rows (kind, channelId, counter,
+   * sessionId; no ciphertext, none of anyone else's).
    */
   @UseGuards(NginxAuthGuard)
   @Get('workspace/:workspaceId/state-records')
@@ -972,7 +973,8 @@ export class ChannelsController {
     const user = xUserId.trim().toLowerCase();
     const records = await this.sealedState.listForUser(workspaceId, user);
     const plainRevs = await this.sealedStateWriter.plainRevsFor(workspaceId, user);
-    return { writerEnabled: isSealedStateWriterEnabled(), records, plainRevs };
+    const myPending = await this.sealedStateWriter.myPendingFor(workspaceId, user);
+    return { writerEnabled: isSealedStateWriterEnabled(), records, plainRevs, myPending };
   }
 
   /**

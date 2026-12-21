@@ -1072,16 +1072,6 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'channel_workspaces',
     sql: `UPDATE channel_workspaces SET "createdBy" = $2 WHERE "createdBy" = $1`,
   },
-  // LOCK ORDER (sealed-names E1b): the plaintext row (workspace, channel) BEFORE sealed_state_records,
-  // everywhere; this list runs the workspace update above first, so the stamp below follows it.
-  // A sealed state record outlives its erased minter, but not for ever: the stamp starts the 30 days
-  // a present holder has to re-seal it (the new row carries none), after which the daily sweep
-  // erases it to a counter-only tombstone (migration 241 and 242; `SealedStateWriterService.sweepOnce`). `minterUserId` stays: the
-  // sealed header binds it.
-  {
-    label: 'sealed_state_records_minter',
-    sql: `UPDATE sealed_state_records SET "minterErasedAt" = now() WHERE "minterUserId" = $1 AND "minterErasedAt" IS NULL`,
-  },
   {
     label: 'channel_member_nickname_setters',
     sql: `UPDATE channel_members SET "nicknameSetBy" = $2 WHERE "nicknameSetBy" = $1`,
@@ -1145,6 +1135,19 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
                    array_remove(string_to_array("allowedUsers", ','), lower($1)), ','),
                  "accessRevision" = "accessRevision" + 1
            WHERE lower($1) = ANY(string_to_array("allowedUsers", ','))`,
+  },
+  // LOCK ORDER (sealed-names E1b): the plaintext rows BEFORE sealed_state_records, everywhere. This
+  // list updates `channel_workspaces` ("channel_workspaces", above) and then `channels`
+  // ("channel_allowed_users", above), and ONLY THEN stamps the records, so it is the LAST statement
+  // touching either plaintext table: a confirm holds a salon `FOR SHARE` then its record, and a stamp
+  // placed before the salon update was a 40P01 cycle with it. Keep it after every such statement.
+  // A sealed state record outlives its erased minter, but not for ever: the stamp starts the 30 days
+  // a present holder has to re-seal it (the new row carries none), after which the daily sweep
+  // erases it to a counter-only tombstone (migration 241 and 242; `SealedStateWriterService.sweepOnce`). `minterUserId` stays: the
+  // sealed header binds it.
+  {
+    label: 'sealed_state_records_minter',
+    sql: `UPDATE sealed_state_records SET "minterErasedAt" = now() WHERE "minterUserId" = $1 AND "minterErasedAt" IS NULL`,
   },
   // Its mention on OTHER people's posts: the column (comma-joined, ids compared lower-cased) ...
   {

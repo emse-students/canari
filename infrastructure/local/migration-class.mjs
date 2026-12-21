@@ -88,9 +88,29 @@ export function statements(sql) {
 
 const DROP_RE =
   /^ALTER TABLE (IF EXISTS )?(ONLY )?("[^"]+"|[A-Za-z_][A-Za-z0-9_$.]*) DROP CONSTRAINT IF EXISTS ("[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)$/i;
-/** One CHECK constraint and nothing else in the statement. */
-const ADD_CHECK_RE =
-  /^ALTER TABLE (IF EXISTS )?(ONLY )?("[^"]+"|[A-Za-z_][A-Za-z0-9_$.]*) ADD CONSTRAINT ("[^"]+"|[A-Za-z_][A-Za-z0-9_$]*) CHECK \(.*\)$/i;
+/** The head of one ADD CONSTRAINT ... CHECK ( ; the parenthesis must close at the END of the statement. */
+const ADD_CHECK_HEAD_RE =
+  /^ALTER TABLE (IF EXISTS )?(ONLY )?("[^"]+"|[A-Za-z_][A-Za-z0-9_$.]*) ADD CONSTRAINT ("[^"]+"|[A-Za-z_][A-Za-z0-9_$]*) CHECK \(/i;
+
+/**
+ * One CHECK constraint and nothing else in the statement: the `(` opening the CHECK closes exactly
+ * at the last character. A greedy `.*\)` crossed commas, so `CHECK (a > 0), DROP COLUMN x` (a column
+ * dropped next to the constraint) matched. Strings and comments are already gone from `s`.
+ * @returns the head's match, or null
+ */
+function matchAddCheck(s) {
+  const head = s.match(ADD_CHECK_HEAD_RE);
+  if (!head) return null;
+  let depth = 1;
+  for (let i = head[0].length; i < s.length; i++) {
+    if (s[i] === '(') depth++;
+    else if (s[i] === ')') {
+      depth--;
+      if (depth === 0) return i === s.length - 1 ? head : null;
+    }
+  }
+  return null;
+}
 
 const ALLOWED = [
   [/^CREATE TABLE IF NOT EXISTS /i, 'CREATE TABLE', (s) => !/\bAS SELECT\b/i.test(s)],
@@ -128,16 +148,17 @@ export function classify(sql) {
   const closes = list.filter((s) => /^COMMIT/i.test(s)).length;
   if (opens !== closes) return { kind: 'other', reason: 'an unbalanced BEGIN/COMMIT would leak a transaction into the session' };
   const kinds = new Set();
-  const dropped = new Set(); // `<table>|<constraint>` pairs dropped IF EXISTS earlier in the file
+  const dropped = new Set(); // `<transaction>|<table>|<constraint>`, dropped IF EXISTS in THAT transaction
   let depth = 0;
+  let txn = 0; // which transaction a statement is in: an ADD may only follow a DROP of its own
   for (const s of list) {
-    if (/^(BEGIN|START TRANSACTION)/i.test(s)) depth++;
+    if (/^(BEGIN|START TRANSACTION)/i.test(s)) (depth++, txn++);
     else if (/^COMMIT/i.test(s)) depth--;
     const drop = s.match(DROP_RE);
-    if (drop) dropped.add(`${drop[3]}|${drop[4]}`.toLowerCase());
-    const add = s.match(ADD_CHECK_RE);
+    if (drop && depth > 0) dropped.add(`${txn}|${drop[3]}|${drop[4]}`.toLowerCase());
+    const add = matchAddCheck(s);
     if (add) {
-      if (depth > 0 && dropped.has(`${add[3]}|${add[4]}`.toLowerCase())) {
+      if (depth > 0 && dropped.has(`${txn}|${add[3]}|${add[4]}`.toLowerCase())) {
         kinds.add('DROP + ADD CHECK in a transaction');
         continue;
       }

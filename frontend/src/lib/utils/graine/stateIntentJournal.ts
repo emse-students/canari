@@ -188,3 +188,51 @@ export function endStateIntent(
 export function forgetStateIntents(userId: string, workspaceId: string): void {
   forgetWorkspaceRecord(userId, workspaceId, readAll, (id, records) => void writeAll(id, records));
 }
+
+function readDrops(userId: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(
+      localStorage.getItem(ACCOUNT_KEY.stateSessionDrops(userId)) ?? '[]'
+    );
+    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : [];
+  } catch (error) {
+    console.warn(`[STATE] the session drop list could not be read, read as none: ${String(error)}`);
+    return [];
+  }
+}
+
+function writeDrops(userId: string, ids: string[]): boolean {
+  try {
+    if (ids.length === 0) localStorage.removeItem(ACCOUNT_KEY.stateSessionDrops(userId));
+    else localStorage.setItem(ACCOUNT_KEY.stateSessionDrops(userId), JSON.stringify(ids));
+    return true;
+  } catch (error) {
+    console.error(`[STATE] the session drop list could not be written: ${String(error)}`);
+    return false;
+  }
+}
+
+/**
+ * Names a session of an ended write that MUST be dropped from the store (its signing secret with it),
+ * BEFORE the intent ends: a drop that then fails leaves a name the next resume drains, never an
+ * unnamed session holding a secret.
+ */
+export function queueSessionDrop(userId: string, sessionId: string): void {
+  const ids = readDrops(userId);
+  if (!ids.includes(sessionId)) writeDrops(userId, [...ids, sessionId]);
+}
+
+/** The sessions still owed a drop, for the resume. */
+export function pendingSessionDrops(userId: string): string[] {
+  return readDrops(userId);
+}
+
+/** The session was dropped: its name leaves the list. */
+export function clearSessionDrop(userId: string, sessionId: string): void {
+  const ids = readDrops(userId);
+  if (ids.includes(sessionId))
+    writeDrops(
+      userId,
+      ids.filter((s) => s !== sessionId)
+    );
+}

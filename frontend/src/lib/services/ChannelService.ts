@@ -443,6 +443,13 @@ export interface StateRecordsAnswer {
   writerEnabled: boolean;
   records: StateRecordRowDto[];
   plainRevs: { community: number; roles: number; salons: Record<string, number> };
+  /** The caller's OWN pending rows (no ciphertext): what a resumed write checks it still has a row for. */
+  myPending?: {
+    kind: StateRecordKind;
+    channelId: string | null;
+    counter: number;
+    sessionId: string;
+  }[];
 }
 
 /** The body of a state record write (base64 parts). */

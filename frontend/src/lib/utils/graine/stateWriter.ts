@@ -48,8 +48,11 @@ import { requireGraineRuntime, cacheGraineSession, isGraineReady } from './runti
 import { distributeGraineSeed, readDistributionEpoch, readKeyGroupRun } from './seedDistribution';
 import { sealStateRecord, type StateRecordBody } from './stateRecord';
 import {
+  clearSessionDrop,
   endStateIntent,
+  pendingSessionDrops,
   pendingStateIntents,
+  queueSessionDrop,
   saveStateIntent,
   stateIntentOf,
   type StateWriteIntent,
@@ -303,6 +306,8 @@ async function resumeIntent(
     console.warn(
       `[STATE] write ${stateChannelId.slice(0, 20)} counter ${intent.counter} ended: ${why}`
     );
+    // The drop is NAMED before the intent ends: a drop that fails leaves a name the next resume drains.
+    queueSessionDrop(deps.userId, intent.sessionId);
     endStateIntent(deps.userId, workspaceId, stateChannelId, intent.sessionId);
     await dropSession(deps, intent.sessionId);
     return outcome;
@@ -344,6 +349,12 @@ async function resumeIntent(
     if (intent.phase === 'put') {
       const session = await deps.storage.getGraineSession(intent.sessionId, deps.deviceKey());
       if (!session) return await end('lost', 'the session of the intent is gone');
+      // TERMINATION: the pending row the seed is for may be gone (replaced, swept); distributing for it
+      // would only keep the intent and its signing secret alive for a record nobody can confirm.
+      const verdict = await serverVerdict(deps, workspaceId, scope, intent.sessionId);
+      if (verdict === 'gone')
+        return await end('lost', 'the server holds no pending row of this write');
+      if (verdict === 'off') return await end('writer-off', 'the server switch is off');
       const frame = await distributeGraineSeed(deps.mls, workspaceScope(workspaceId), session);
       await deps.storage.saveGraineSession(
         { ...session, distributionFrame: frame },
@@ -401,8 +412,14 @@ async function resumeIntent(
     // A failure that is not a refusal (a network error, a 503, a distribution that cannot happen): kept
     // for a retry, UNLESS the server says writing is off, in which case no retry can ever succeed and
     // the intent ends here, its signing secret dropped (never kept for a year for a switch that is off).
-    if (await serverSaysWriterOff(deps, workspaceId)) {
+    const verdict = await serverVerdict(deps, workspaceId, scope, intent.sessionId);
+    if (verdict === 'off') {
       return end('writer-off', `the server switch is off (after: ${String(e)})`);
+    }
+    // Past the PUT the server must still hold this write's pending row (or its current row): a
+    // distribution that cannot happen (a key group that cannot be sent on) must not outlive it.
+    if (verdict === 'gone' && intent.phase !== 'sealed') {
+      return end('lost', `the server holds no pending row of this write (after: ${String(e)})`);
     }
     console.warn(
       `[STATE] write ${stateChannelId.slice(0, 20)} counter ${intent.counter} kept for a retry at phase ${intent.phase}: ${String(e)}`
@@ -411,20 +428,40 @@ async function resumeIntent(
   }
 }
 
-/** Whether the server ANSWERS that its writer switch is off; an unreachable server answers nothing. */
-async function serverSaysWriterOff(deps: StateWriterDeps, workspaceId: string): Promise<boolean> {
+/**
+ * What the server ANSWERS about one write: `off` (switch off), `gone` (it names no pending row and no
+ * current row of this session), `alive`, or `unknown` (unreachable, or an answer without `myPending`).
+ * An unreachable server answers nothing, so nothing is ended on it.
+ */
+async function serverVerdict(
+  deps: StateWriterDeps,
+  workspaceId: string,
+  scope: StateScope,
+  sessionId: string
+): Promise<'off' | 'gone' | 'alive' | 'unknown'> {
+  let answer: StateRecordsAnswer;
   try {
-    return !(await deps.api.getStateRecords(workspaceId)).writerEnabled;
+    answer = await deps.api.getStateRecords(workspaceId);
   } catch (e) {
-    console.debug(`[STATE] the writer switch could not be probed: ${String(e)}`);
-    return false;
+    console.debug(`[STATE] the server's view of a write could not be read: ${String(e)}`);
+    return 'unknown';
   }
+  if (!answer.writerEnabled) return 'off';
+  if (!answer.myPending) return 'unknown';
+  if (currentRowOf(answer, scope)?.sessionId === sessionId) return 'alive';
+  const id = recordIdentity(scope);
+  const named = answer.myPending.some(
+    (p) =>
+      p.sessionId === sessionId && p.kind === id.kind && (p.channelId ?? undefined) === id.channelId
+  );
+  return named ? 'alive' : 'gone';
 }
 
 async function dropSession(deps: StateWriterDeps, sessionId: string): Promise<void> {
   try {
     await deps.storage.deleteGraineSessions([sessionId]);
     await forgetGraineMirroredSessions([sessionId], deps.userId);
+    clearSessionDrop(deps.userId, sessionId);
   } catch (e) {
     console.warn(
       `[STATE] the session ${sessionId.slice(0, 8)} of an ended write was not dropped: ${String(e)}`
@@ -473,7 +510,7 @@ async function finalize(
   return outcome;
 }
 
-let resumeFlight: Promise<number> | null = null;
+const resumeFlights = new Map<string, Promise<number>>();
 
 /**
  * Resumes every unended intent of this account: at boot, and on the foreground, `online` and visible
@@ -483,19 +520,31 @@ let resumeFlight: Promise<number> | null = null;
  * Never throws.
  */
 export function resumeStateWrites(deps?: StateWriterDeps): Promise<number> {
-  if (resumeFlight) return resumeFlight;
-  const run = resumeAll(deps).finally(() => {
-    if (resumeFlight === run) resumeFlight = null;
+  let d: StateWriterDeps;
+  try {
+    if (!deps && !isGraineReady()) return Promise.resolve(0);
+    d = deps ?? defaultStateWriterDeps();
+  } catch (e) {
+    console.error(`[STATE] the resume of the state writes has no runtime: ${String(e)}`);
+    return Promise.resolve(0);
+  }
+  // One flight PER ACCOUNT: a second account on this device never joins the first one's list.
+  const flight = resumeFlights.get(d.userId);
+  if (flight) return flight;
+  const run = resumeAll(d).finally(() => {
+    if (resumeFlights.get(d.userId) === run) resumeFlights.delete(d.userId);
   });
-  resumeFlight = run;
+  resumeFlights.set(d.userId, run);
   return run;
 }
 
-async function resumeAll(deps?: StateWriterDeps): Promise<number> {
+async function resumeAll(d: StateWriterDeps): Promise<number> {
   try {
-    if (!deps && !isGraineReady()) return 0;
-    const d = deps ?? defaultStateWriterDeps();
     if (!d.isLeader()) return 0;
+    for (const sessionId of pendingSessionDrops(d.userId)) {
+      console.info(`[STATE] dropping session ${sessionId.slice(0, 8)} of an ended write`);
+      await dropSession(d, sessionId);
+    }
     const intents = pendingStateIntents(d.userId);
     console.debug(`[STATE] resume: ${intents.length} unended write(s)`);
     for (const { workspaceId, stateChannelId } of intents) {

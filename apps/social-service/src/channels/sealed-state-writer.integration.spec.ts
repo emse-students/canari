@@ -23,6 +23,7 @@ import { ChannelRole } from './entities/channel-role.entity';
 import { SealedStateRecord } from './entities/sealed-state-record.entity';
 import { Workspace } from './entities/workspace.entity';
 import { WorkspaceInvite } from './entities/workspace-invite.entity';
+import { deleteCommunitySealedStateRecords } from './sealed-state-deletion';
 import {
   SEALED_STATE_MAX_COUNTER_STEP,
   SealedStateWriterService,
@@ -613,6 +614,73 @@ maybe('the sealed state writer against PostgreSQL', () => {
       warned(1);
     });
 
+    it('an account erasure of a salon ALLOWLIST member who minted its record: the salon row, then the records (no 40P01)', async () => {
+      // MUTATION: moving `sealed_state_records_minter` BEFORE `channel_allowed_users` in
+      // ERASURE_ROW_STATEMENTS restores the cycle: the erasure holds the record and waits for the
+      // salon row, the confirm holds the salon row `FOR SHARE` and waits for the record (40P01).
+      await writer.put(ws, 'chm', salonBody(publicSalon, { sessionId: 'AL', counter: 1 }));
+      await q(`UPDATE channels SET "isPrivate" = true, "allowedUsers" = 'chm' WHERE id = $1`, [
+        publicSalon,
+      ]);
+      const labels = ['channel_workspaces', 'channel_allowed_users', 'sealed_state_records_minter'];
+      const statements = labels
+        .map((label) => ERASURE_ROW_STATEMENTS.findIndex((st) => st.label === label))
+        .map((i) => ERASURE_ROW_STATEMENTS[i]);
+      // The list's own order is what the erasure runs: the records come after both plaintext tables.
+      const order = labels.map((l) => ERASURE_ROW_STATEMENTS.findIndex((st) => st.label === l));
+      expect(order[2]).toBeGreaterThan(order[0]);
+      expect(order[2]).toBeGreaterThan(order[1]);
+      const inListOrder = [...statements].sort(
+        (a, b) => ERASURE_ROW_STATEMENTS.indexOf(a) - ERASURE_ROW_STATEMENTS.indexOf(b)
+      );
+      const erasure = ds.createQueryRunner();
+      await erasure.connect();
+      await erasure.startTransaction();
+      try {
+        let confirm: Promise<{ status: number; code?: string }> | undefined;
+        for (const [i, st] of inListOrder.entries()) {
+          await erasure.query(st.sql, st.sql.includes('$2') ? ['chm', 'deleted'] : ['chm']);
+          if (i === 0) {
+            // The confirm starts after the erasure's first write and meets whatever it holds.
+            confirm = outcome(
+              writer.confirm(ws, 'chm', { kind: 'salon', channelId: publicSalon, sessionId: 'AL' })
+            );
+            await new Promise((r) => setTimeout(r, 400));
+          }
+        }
+        await erasure.commitTransaction();
+        expect(await confirm).toEqual({ status: 200 });
+      } finally {
+        if (erasure.isTransactionActive) await erasure.rollbackTransaction();
+        await erasure.release();
+      }
+    });
+
+    it('a community deletion locks the workspace and every salon row before the records (no 40P01)', async () => {
+      // MUTATION: removing the two locks from `deleteCommunitySealedStateRecords` makes the deletion
+      // hold the record and then wait for the salon row the confirm holds `FOR SHARE` (40P01).
+      await writer.put(ws, 'chm', salonBody(publicSalon, { sessionId: 'CD', counter: 1 }));
+      const deletion = ds.createQueryRunner();
+      await deletion.connect();
+      await deletion.startTransaction();
+      try {
+        await deleteCommunitySealedStateRecords(deletion.manager, ws);
+        const confirm = outcome(
+          writer.confirm(ws, 'chm', { kind: 'salon', channelId: publicSalon, sessionId: 'CD' })
+        );
+        await new Promise((r) => setTimeout(r, 400));
+        // What the service does next: the salon rows go (needs the lock the confirm may hold).
+        await deletion.query(`DELETE FROM channels WHERE "workspaceId" = $1`, [ws]);
+        await deletion.commitTransaction();
+        // The salon went with the community: a refusal, and above all no deadlock.
+        expect((await confirm).status).toBe(404);
+      } finally {
+        if (deletion.isTransactionActive) await deletion.rollbackTransaction();
+        await deletion.release();
+      }
+      warned({ min: 0, max: 1 });
+    });
+
     it('reads a salon revision from the salon, not the community', async () => {
       await writer.put(ws, 'chm', salonBody(publicSalon, { sessionId: 's1', basedOnPlainRev: 0 }));
       await q(`UPDATE channels SET "plainRev" = 2 WHERE id = $1`, [publicSalon]);
@@ -693,6 +761,41 @@ maybe('the sealed state writer against PostgreSQL', () => {
         roles: 0,
         salons: {},
       });
+    });
+  });
+
+  describe("the caller's own pending rows (myPending)", () => {
+    it("lists the caller's own pending rows only, with no ciphertext, and nothing of anyone else's", async () => {
+      // MUTATION: dropping the minterUserId filter lists another member's unconfirmed write.
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'mine-c' }));
+      await writer.put(ws, 'adm', salonBody(privateSalon, { counter: 1, sessionId: 'mine-s' }));
+      await writer.put(ws, 'chm', salonBody(publicSalon, { counter: 1, sessionId: 'theirs' }));
+      const mine = await writer.myPendingFor(ws, ' ADM ');
+      expect(mine).toEqual([
+        { kind: 'community', channelId: null, counter: 1, sessionId: 'mine-c' },
+        { kind: 'salon', channelId: privateSalon, counter: 1, sessionId: 'mine-s' },
+      ]);
+      expect(Object.keys(mine[0]).sort()).toEqual(['channelId', 'counter', 'kind', 'sessionId']);
+      expect(await writer.myPendingFor(ws, 'plain')).toEqual([]);
+      expect(await writer.myPendingFor(ws, 'stranger')).toEqual([]);
+    });
+
+    it('does not list a confirmed row, nor a pending row of a salon the caller can no longer read', async () => {
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'done' }));
+      await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'done' });
+      await writer.put(ws, 'chm', salonBody(publicSalon, { counter: 1, sessionId: 'gone' }));
+      expect(await writer.myPendingFor(ws, 'chm')).toHaveLength(1);
+      // The salon turns private and its allowlist no longer names the minter, who manages channels
+      // by role, so make them a plain member first.
+      await q(
+        `UPDATE channel_members SET "roleIds" = $1 WHERE "workspaceId" = $2 AND "userId" = 'chm'`,
+        [plainRole, ws]
+      );
+      await q(`UPDATE channels SET "isPrivate" = true, "allowedUsers" = 'insider' WHERE id = $1`, [
+        publicSalon,
+      ]);
+      expect(await writer.myPendingFor(ws, 'chm')).toEqual([]);
+      expect(await writer.myPendingFor(ws, 'adm')).toEqual([]);
     });
   });
 

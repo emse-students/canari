@@ -139,6 +139,9 @@ describe('ChannelsController - the sealed state routes (sealed-names, slice E1a)
     };
     const sealedStateWriter = {
       plainRevsFor: jest.fn().mockResolvedValue({ community: 2, roles: 1, salons: { c1: 3 } }),
+      myPendingFor: jest
+        .fn()
+        .mockResolvedValue([{ kind: 'community', channelId: null, counter: 4, sessionId: 'p' }]),
       put: jest.fn().mockResolvedValue({ status: 'pending' }),
       confirm: jest.fn().mockResolvedValue({ status: 'current' }),
     };
@@ -172,10 +175,12 @@ describe('ChannelsController - the sealed state routes (sealed-names, slice E1a)
       writerEnabled: false,
       records: [{ id: 'r1' }],
       plainRevs: { community: 2, roles: 1, salons: { c1: 3 } },
+      myPending: [{ kind: 'community', channelId: null, counter: 4, sessionId: 'p' }],
     });
 
     expect(sealedState.listForUser).toHaveBeenCalledWith('ws1', 'u1');
     expect(sealedStateWriter.plainRevsFor).toHaveBeenCalledWith('ws1', 'u1');
+    expect(sealedStateWriter.myPendingFor).toHaveBeenCalledWith('ws1', 'u1');
   });
 
   it('says writerEnabled only when the deploy switch is exactly true', async () => {
