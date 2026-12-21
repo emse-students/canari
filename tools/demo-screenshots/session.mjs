@@ -57,23 +57,11 @@ export async function emulateFocusedWindow(cdp) {
 }
 
 /**
- * Opens a Chrome on `url` as a fresh profile, frozen as described above.
- * @param {{ url: string, profileDir: string, theme: 'light'|'dark', viewport: keyof typeof VIEWPORTS,
- *   live: Set<unknown>, log?: (s: string) => void }} opts
- * @returns the launched side; `side.cdp` is the page session.
+ * Pins everything that would make two runs differ on the launched page: zone, locale, focus, viewport,
+ * media, the demo's console gaps, the front tab and the stylesheet that stills motion. Split from
+ * {@link openDemo} so a test can drive it with a fake session.
  */
-export async function openDemo({ url, profileDir, theme, viewport, live, log = console.log }) {
-  const vp = VIEWPORTS[viewport];
-  log(`demo-shots: opening ${url} theme=${theme} viewport=${viewport}`);
-  const side = await launchChrome({
-    name: `demo-${theme}-${viewport}`,
-    profile: join(profileDir, `${theme}-${viewport}`),
-    url: 'about:blank',
-    readyTitle: '',
-    live,
-    log,
-    extraArgs: RASTER_FLAGS,
-  });
+export async function configurePage(side, { theme, vp }) {
   const { cdp } = side;
   await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Paris' });
   await cdp.send('Emulation.setLocaleOverride', { locale: 'fr-FR' });
@@ -103,9 +91,33 @@ export async function openDemo({ url, profileDir, theme, viewport, live, log = c
   });
   await cdp.send('Runtime.enable');
   await cdp.send('Page.enable');
+  // Brings the tab to the front, so a headless target is never left to be assumed visible (the stall
+  // evidence reports `visibilityState` if it ever is not).
+  await cdp.send('Page.bringToFront');
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
     source: `try{localStorage.setItem('canari-theme',${JSON.stringify(theme)});localStorage.setItem('PARAGLIDE_LOCALE','fr')}catch(e){};document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent=${JSON.stringify(STILL_CSS)};document.head.appendChild(s)})`,
   });
+}
+
+/**
+ * Opens a Chrome on `url` as a fresh profile, frozen as described above.
+ * @param {{ url: string, profileDir: string, theme: 'light'|'dark', viewport: keyof typeof VIEWPORTS,
+ *   live: Set<unknown>, log?: (s: string) => void }} opts
+ * @returns the launched side; `side.cdp` is the page session.
+ */
+export async function openDemo({ url, profileDir, theme, viewport, live, log = console.log }) {
+  const vp = VIEWPORTS[viewport];
+  log(`demo-shots: opening ${url} theme=${theme} viewport=${viewport}`);
+  const side = await launchChrome({
+    name: `demo-${theme}-${viewport}`,
+    profile: join(profileDir, `${theme}-${viewport}`),
+    url: 'about:blank',
+    readyTitle: '',
+    live,
+    log,
+    extraArgs: RASTER_FLAGS,
+  });
+  await configurePage(side, { theme, vp });
   return side;
 }
 
@@ -142,6 +154,11 @@ export async function unlockIfGated(side, log = console.log, waitMs = 20_000) {
   // DevTools `Input` domain waits for a focused, visible page and can wait for ever on a fresh profile.
   await side.cdp.eval(`(()=>{const el=document.querySelector("#encryption-pin");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el,${JSON.stringify(DEMO_PIN)});el.dispatchEvent(new Event("input",{bubbles:true}));el.form.requestSubmit()})()`);
   await until(async () => !(await side.cdp.eval(gate)), "the gate to close", 30_000);
+  // EVERY STALL OF THE SHOOTER (30 of 30 in the CI logs of 2026-12-20) WAS THE FIRST PICTURE AFTER A PIN
+  // TYPED: the caller reloads the page right after this returns, over an unlock whose last frames the page
+  // had not drawn. The unlock is finished by PROOF (two frames drawn), not left half-done behind the reload.
+  await pageDrawsFrames(side.cdp, log);
+  log('demo-shots: unlock settled (two frames drawn)');
   return true;
 }
 
@@ -157,6 +174,72 @@ export function sendWithin(cdp, method, params = {}, ms = 30_000) {
       timer = setTimeout(() => reject(new Error(`${method} did not answer in ${ms / 1000} s`)), ms);
     }),
   ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * What the page says about itself, bounded: the evidence that separates the causes of a screenshot
+ * that never answers (a page that is hidden, one that is mid-navigation, one whose main thread or
+ * compositor is dead). Every field is read on its own so one failure never hides the others.
+ */
+export async function pageVitals(cdp, ms = 5_000) {
+  const read = async (expr) => {
+    try {
+      const r = await sendWithin(cdp, 'Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, ms);
+      return r.exceptionDetails ? `exception: ${r.exceptionDetails.text}` : r.result.value;
+    } catch (e) {
+      return `no answer (${e.message})`;
+    }
+  };
+  const vitals = {
+    visibility: await read('document.visibilityState'),
+    focused: await read('document.hasFocus()'),
+    readyState: await read('document.readyState'),
+    sinceNavigationMs: await read('Math.round(performance.now())'),
+    // Two animation frames: the page's own proof that the compositor still asks it for pictures.
+    frames: await read(TWO_FRAMES),
+  };
+  try {
+    const { targetInfos } = await sendWithin(cdp, 'Target.getTargets', {}, ms);
+    vitals.targets = targetInfos.map((t) => t.type).join(',');
+  } catch (e) {
+    vitals.targets = `no answer (${e.message})`;
+  }
+  return vitals;
+}
+
+/** Page side: resolves once the page has drawn two animation frames, the proof the compositor still asks it for pictures. */
+const TWO_FRAMES = 'new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(()=>r("two frames drawn"))))';
+
+/**
+ * Waits, bounded, for the page to draw two frames. A page that does not fails as THAT ("drew no frame")
+ * with {@link pageVitals}, never as a screenshot or an eval that merely "did not answer".
+ */
+export async function pageDrawsFrames(cdp, log = console.log, { frameMs = 10_000, vitalsMs = 5_000 } = {}) {
+  try {
+    await sendWithin(cdp, 'Runtime.evaluate', { expression: TWO_FRAMES, awaitPromise: true, returnByValue: true }, frameMs);
+  } catch (e) {
+    const vitals = await pageVitals(cdp, vitalsMs);
+    log(`demo-shots: no frame drawn (${e.message}); page vitals ${JSON.stringify(vitals)}`);
+    throw new Error(`page drew no frame within ${frameMs / 1000} s; page vitals ${JSON.stringify(vitals)}`, { cause: e });
+  }
+}
+
+/**
+ * The shooter's one screenshot: a PNG as base64, or an error that carries {@link pageVitals}. Before
+ * asking for the picture the page must prove it still draws frames (two animation frames, a bounded
+ * wait): a page that does not is named as that, never as a "screenshot that did not answer", so the
+ * first stall of a run says WHICH layer died instead of only that one did.
+ */
+export async function captureScreenshot(cdp, log = console.log, { frameMs = 10_000, shotMs = 30_000, vitalsMs = 5_000 } = {}) {
+  await pageDrawsFrames(cdp, log, { frameMs, vitalsMs });
+  try {
+    const { data } = await sendWithin(cdp, 'Page.captureScreenshot', { format: 'png' }, shotMs);
+    return data;
+  } catch (e) {
+    const vitals = await pageVitals(cdp, vitalsMs);
+    log(`demo-shots: capture failed (${e.message}); page vitals ${JSON.stringify(vitals)}`);
+    throw new Error(`${e.message}; page vitals ${JSON.stringify(vitals)}`, { cause: e });
+  }
 }
 
 /**

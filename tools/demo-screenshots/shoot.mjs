@@ -14,7 +14,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { serveSpa } from './serve.mjs';
 import { SCREENS, centerOfText, textShown } from './screens.mjs';
-import { VIEWPORTS, closeChrome, openDemo, realClick, sendWithin, unlockIfGated, until, visit } from './session.mjs';
+import { VIEWPORTS, captureScreenshot, closeChrome, openDemo, realClick, unlockIfGated, until, visit } from './session.mjs';
 
 const THEMES = ['light', 'dark'];
 
@@ -34,7 +34,7 @@ async function settledShot(cdp, frames = 6) {
   let previous = null;
   let same = 1;
   for (let attempt = 0; attempt < 40 + frames; attempt++) {
-    const { data } = await sendWithin(cdp, 'Page.captureScreenshot', { format: 'png' });
+    const data = await captureScreenshot(cdp);
     same = data === previous ? same + 1 : 1;
     if (same >= frames) return Buffer.from(data, 'base64');
     previous = data;
