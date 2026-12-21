@@ -352,8 +352,7 @@ describe('AssociationsService - the grant ceiling on a member write', () => {
         { userId: 'sec', isGlobalAdmin: false }
       )
     );
-    expect(outcome).toBeInstanceOf(HttpException);
-    expect((outcome as HttpException).message).toBe('User is already a member');
+    expect(outcome).toBe('MEMBER_ALREADY');
   });
 
   it('leaves the platform administrator unrestricted', async () => {
@@ -682,8 +681,7 @@ describe('AssociationsService.leaveAssociation - the "Quitter" button (owner, 20
       { userId: 'pres', associationId: ASSO, permissions: MANAGE_MEMBERS },
     ]);
     const outcome = await settle(service.leaveAssociation(ASSO, 'stranger'));
-    expect(outcome).toBeInstanceOf(HttpException);
-    expect((outcome as HttpException).getStatus()).toBe(404);
+    expect(outcome).toBe('MEMBER_NOT_FOUND');
     expect(remove).not.toHaveBeenCalled();
   });
 });

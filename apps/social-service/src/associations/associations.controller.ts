@@ -109,6 +109,8 @@ import {
   withoutAccountIds,
 } from './agenda-signature';
 import type { AgendaSubscriptionRow } from './associations.service';
+import { associationRefusal } from '../common/association-refusal-codes';
+import { eventNotFoundBody } from '../common/refusal-codes';
 
 const LOGO_UPLOAD_MB = 2;
 
@@ -450,7 +452,7 @@ export class AssociationsController {
       includePending: await this.mayIncludePending(userId, ga),
       viewer: { userId: userId.trim(), isGlobalAdmin: ga === 'true' },
     });
-    if (!event) throw new NotFoundException('Event not found');
+    if (!event) throw new NotFoundException(eventNotFoundBody());
     return withOneEventIcsSig(event);
   }
 
@@ -687,7 +689,7 @@ export class AssociationsController {
       isBde = await this.service.isUserBdeAdmin(userId);
       const can = isBde || (await this.service.canViewPendingCalendarEvents(userId));
       if (!can) {
-        throw new ForbiddenException('Association admin or global admin required');
+        throw new ForbiddenException(associationRefusal('ASSOCIATION_ADMIN_REQUIRED'));
       }
     }
     const events = await this.service.listPendingCalendarEvents(userId, { isGlobalAdmin });
@@ -828,7 +830,7 @@ export class AssociationsController {
     const allowed = await this.service.canManagePayoutAccount(userId, id, { isGlobalAdmin });
     if (!allowed) {
       this.logger.debug(`[PERM] payout account read refused on ${sanitizeLog(id)}`);
-      throw new ForbiddenException('MANAGE_PAYOUT_ACCOUNT permission required');
+      throw new ForbiddenException(associationRefusal('PAYOUT_ACCOUNT_PERMISSION_REQUIRED'));
     }
     // A global admin also reads a bridge's both states (lydia-account-bridge.ts).
     return this.service.getPayoutAccount(id, { isGlobalAdmin });
@@ -912,7 +914,7 @@ export class AssociationsController {
     const isGlobalAdmin = ga === 'true';
     if (dto.type === 'institution' && !isGlobalAdmin) {
       // D20/D24: a BDE's MANAGE_ASSO scopes to its own space; institutions are cross-space.
-      throw new ForbiddenException('Only a global admin creates an institution');
+      throw new ForbiddenException(associationRefusal('INSTITUTION_CREATE_ADMIN_ONLY'));
     }
     if (!isGlobalAdmin) {
       // isUserBdeAdmin checks VALIDATE_EVENTS; MANAGE_ASSO is a separate flag
@@ -921,7 +923,7 @@ export class AssociationsController {
         AssociationPermissionFlag.MANAGE_ASSO
       );
       if (!canCreateAsso) {
-        throw new ForbiddenException('Global admin or BDE MANAGE_ASSO permission required');
+        throw new ForbiddenException(associationRefusal('BDE_MANAGE_ASSO_REQUIRED'));
       }
     }
     return toAssociationView(await this.service.create(dto, userId, isGlobalAdmin));
@@ -962,9 +964,7 @@ export class AssociationsController {
         this.logger.debug(
           `[PERM] delete association refused: no BDE MANAGE_ASSO over ${sanitizeLog(id)}`
         );
-        throw new ForbiddenException(
-          "Global admin or MANAGE_ASSO in the association's parent BDE required"
-        );
+        throw new ForbiddenException(associationRefusal('PARENT_BDE_MANAGE_ASSO_REQUIRED'));
       }
       const target = await this.service.findById(id);
       if (target.type === 'institution') {
@@ -1049,7 +1049,7 @@ export class AssociationsController {
       }
     }
     if (asked.flags.size === 0 && asked.platformAdmin.length === 0) {
-      throw new BadRequestException('Nothing to update');
+      throw new BadRequestException(associationRefusal('UPDATE_EMPTY'));
     }
     const touchesCotisation = asked.flags.has(AssociationPermissionFlag.MANAGE_PRODUCTS);
 
@@ -1117,7 +1117,7 @@ export class AssociationsController {
     @Query('slot') slot?: string
   ) {
     if (!file?.buffer) {
-      throw new BadRequestException('Missing file');
+      throw new BadRequestException(associationRefusal('UPLOAD_FILE_MISSING'));
     }
     return toAssociationView(
       await this.service.setLogoFromUpload(
@@ -1255,9 +1255,7 @@ export class AssociationsController {
       this.logger.debug(
         `[PERM] deposit refused: no BDE VALIDATE_EVENTS over target ${sanitizeLog(target)}`
       );
-      throw new ForbiddenException(
-        "VALIDATE_EVENTS in the BDE of the target association's space required"
-      );
+      throw new ForbiddenException(associationRefusal('EVENT_TARGET_VALIDATE_REQUIRED'));
     }
     return this.service.createCalendarEvent(id, dto, userId, { isGlobalAdmin, isBde });
   }
@@ -1380,9 +1378,7 @@ export class AssociationsController {
     this.logger.debug(
       `[PERM] verdict refused on event ${sanitizeLog(eventId)}: no BDE governing its association`
     );
-    throw new ForbiddenException(
-      "VALIDATE_EVENTS in the BDE of the event association's space, or global admin, required"
-    );
+    throw new ForbiddenException(associationRefusal('EVENT_VALIDATE_OR_ADMIN_REQUIRED'));
   }
 
   /**
@@ -1435,7 +1431,7 @@ export class AssociationsController {
     @UploadedFile() file: Express.Multer.File,
     @Headers('authorization') authorization: string | undefined
   ) {
-    if (!file) throw new BadRequestException('No file provided');
+    if (!file) throw new BadRequestException(associationRefusal('UPLOAD_NO_FILE'));
     const tier = await this.assertMayRewriteEvent(userId, ga, id, eventId);
     return this.service.setEventImageFromUpload(id, eventId, file, authorization, tier);
   }
@@ -1880,7 +1876,7 @@ export class AssociationsController {
     @UploadedFile() file: { buffer: Buffer; mimetype: string; size: number } | undefined
   ) {
     if (!file?.buffer) {
-      throw new BadRequestException('Missing file');
+      throw new BadRequestException(associationRefusal('UPLOAD_FILE_MISSING'));
     }
     return this.productsService.setProductIcon(
       id,
@@ -2036,7 +2032,7 @@ export class AssociationsController {
     @UploadedFile() file: { buffer: Buffer; mimetype: string; size: number } | undefined
   ) {
     if (!file?.buffer) {
-      throw new BadRequestException('Missing file');
+      throw new BadRequestException(associationRefusal('UPLOAD_FILE_MISSING'));
     }
     return this.partnershipsService.setCardIcon(
       id,
@@ -2265,7 +2261,7 @@ export class AssociationsController {
     assertInternalSecret(internalSecret);
     const vendorToken = await this.service.lydiaVendorTokenOf(id);
     if (!vendorToken) {
-      throw new BadRequestException('No Lydia account is linked to this association');
+      throw new BadRequestException(associationRefusal('LYDIA_ACCOUNT_NOT_LINKED'));
     }
     await this.productsService.markLydiaReady(vendorToken, 'admin', { path: 'admin', id });
   }
@@ -2302,7 +2298,7 @@ export class AssociationsController {
       this.logger.warn(
         `[SHOP] purchase-completed refused: invalid checkoutId, requestId or vendorToken`
       );
-      throw new BadRequestException('checkoutId, requestId and vendorToken are required');
+      throw new BadRequestException(associationRefusal('LYDIA_CHECKOUT_FIELDS_REQUIRED'));
     }
     return this.productsService.handlePurchaseCompleted(
       productId,

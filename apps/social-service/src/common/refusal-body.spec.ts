@@ -2,6 +2,8 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { refusalBody } from './refusal-body';
+import * as shared from './refusal-codes';
+import { ASSOCIATION_REFUSALS, associationRefusal } from './association-refusal-codes';
 import {
   ACCOUNT_RESTRICTED,
   ASSOCIATION_NOT_FOUND,
@@ -54,7 +56,8 @@ function proseThrows(source: string): string[] {
   // A no-argument built-in carries its generic reason phrase, no code; a project class (`ReviewCohortBoundaryException`) has its own.
   const bare =
     /(?:throw|return) new (?:BadRequest|Unauthorized|Forbidden|NotFound|Conflict|Gone|Unprocessable|InternalServerError|ServiceUnavailable|Http)Exception\(\s*(['"`][^'"`]*['"`]|)\s*\)/g;
-  const prose = /(?:throw|return) new \w+Exception\(\s*(['"`][^'"`]*['"`])/g;
+  const prose =
+    /(?:throw|return) new (?:BadRequest|Unauthorized|Forbidden|NotFound|Conflict|Gone|Unprocessable|InternalServerError|ServiceUnavailable|PayloadTooLarge|GatewayTimeout|Http)Exception\(\s*(['"`][^'"`]*['"`])/g;
   const found = new Set<string>();
   for (const m of source.matchAll(prose)) found.add(m[1]);
   for (const m of source.matchAll(bare)) found.add(m[1] || '(no argument)');
@@ -201,6 +204,36 @@ describe('every builder of refusal-codes', () => {
   });
 });
 
+describe('every refusal of the associations area', () => {
+  const rows = Object.entries(ASSOCIATION_REFUSALS);
+
+  it.each(rows)('%s: status, code and sentence', (code, [status, sentence]) => {
+    expect(associationRefusal(code as keyof typeof ASSOCIATION_REFUSALS)).toEqual({
+      statusCode: status,
+      code,
+      message: sentence,
+    });
+  });
+
+  it('keeps a site sentence for logs without moving the code', () => {
+    expect(associationRefusal('LOGO_TOO_LARGE', 'Logo must be at most 5 bytes')).toEqual({
+      statusCode: 400,
+      code: 'LOGO_TOO_LARGE',
+      message: 'Logo must be at most 5 bytes',
+    });
+  });
+
+  it('never reuses a code of the shared registry, and carries a status an exception can', () => {
+    const sharedCodes = new Set<string>(
+      Object.values(shared).filter((v) => typeof v === 'string') as string[]
+    );
+    for (const [code, [status]] of rows) {
+      expect(sharedCodes.has(code)).toBe(false);
+      expect([400, 403, 404, 409, 413, 500, 503]).toContain(status);
+    }
+  });
+});
+
 describe('refusals told by prose alone', () => {
   it('control: the scan finds a bare sentence and ignores a coded body', () => {
     expect(proseThrows("throw new NotFoundException('Gone');")).toEqual(["'Gone'"]);
@@ -208,6 +241,7 @@ describe('refusals told by prose alone', () => {
     expect(proseThrows('throw new ForbiddenException({ code: X });')).toEqual([]);
     expect(proseThrows("return new NotFoundException('Gone');")).toEqual(["'Gone'"]);
     expect(proseThrows('throw new NotFoundException();')).toEqual(['(no argument)']);
+    expect(proseThrows("throw new ReviewCohortBoundaryException('Typed already.');")).toEqual([]);
     expect(proseThrows('return new ConflictException( );')).toEqual(['(no argument)']);
   });
 
@@ -222,6 +256,7 @@ describe('refusals told by prose alone', () => {
     'spaces',
     'users',
     'read-grants',
+    'associations',
   ])('%s throws no bare sentence', (area) => {
     const offenders = sources(join(__dirname, '..', area)).flatMap((file) =>
       proseThrows(readFileSync(file, 'utf8')).map((sentence) => `${file}: ${sentence}`)
