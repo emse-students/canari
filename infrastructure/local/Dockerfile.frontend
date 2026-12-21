@@ -1770,13 +1770,13 @@ RUN nginx -t
 
 # NOT ROOT (2026-12-21, Trivy DS-0002): the master and its workers run as `nginx`, port 80 kept so the
 # edge, both compose files and the rolling scripts change nothing. Three things root gave, given back:
-# the right to bind a port below 1024 (a file capability on the binary; the container's default
-# bounding set carries it), the pid file (moved to /tmp), and the cache and config directories nginx
-# writes (owned by `nginx`). The `user` directive is dropped: it only means something to a root master.
-RUN apk add --no-cache libcap-setcap \
-    && setcap cap_net_bind_service=+ep /usr/sbin/nginx \
-    && apk del libcap-setcap \
-    && sed -i -e '/^user /d' -e 's#^pid .*#pid /tmp/nginx.pid;#' /etc/nginx/nginx.conf \
+# the right to bind a port below 1024 (NOT a file capability: the compose `sysctls`
+# `net.ipv4.ip_unprivileged_port_start: 0` lowers the floor per container, and a capability on the
+# binary puts CapPrm on every worker, which the rolling pairing read, run as a bare uid, is refused by
+# the kernel's ptrace check - measured on dev, alpha.7), the pid file (moved to /tmp), and the cache
+# and config directories nginx writes (owned by `nginx`). The `user` directive is dropped: it only
+# means something to a root master.
+RUN sed -i -e '/^user /d' -e 's#^pid .*#pid /tmp/nginx.pid;#' /etc/nginx/nginx.conf \
     && chown -R nginx:nginx /var/cache/nginx /etc/nginx/conf.d \
     && nginx -t \
     && rm -f /tmp/nginx.pid

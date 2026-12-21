@@ -58,6 +58,9 @@ services:
       canari.deploy.replace: overlap
       canari.deploy.rotation: edge:80
     image: rolltest/frontend:${TAG:?TAG is required}
+    # Production's: the non-root nginx binds 80 through the container's lowered port floor.
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
     # The target lists rolling.sh writes, mounted as production mounts them - and the `upstream` lists
     # of 1.6.2 beside them, which a frontend of that release reads: one file runs both eras here,
     # where production's compose of each release mounts its own (a container keeps the mounts it was

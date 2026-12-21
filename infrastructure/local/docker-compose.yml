@@ -670,6 +670,8 @@ services:
     build:
       context: ../../
       dockerfile: infrastructure/local/Dockerfile.frontend
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
     ports:
       # 8081 rather than 80: port 80 is taken often enough on a workstation, and the number is read
       # from `CANARI_LOCAL_API_PORT` on the vite side so a second estate can move it.
