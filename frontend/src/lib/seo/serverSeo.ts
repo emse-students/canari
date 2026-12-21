@@ -7,6 +7,7 @@ import {
   type JsonLdNode,
 } from '$lib/seo/jsonLd';
 import { m } from '$lib/paraglide/messages';
+import { withTrueImageName } from '$lib/utils/apiUrl';
 import { wordingFor, type AssociationKind } from '$lib/associations/kindWording';
 import {
   ASSOCIATION_EDIT_PATH,
@@ -81,7 +82,9 @@ function publicMediaUrl(pathOrUrl: string | null | undefined): string | undefine
   const value = pathOrUrl?.trim();
   if (!value) return undefined;
   if (value.startsWith('http')) return value;
-  return `${siteOrigin()}${value.startsWith('/') ? value : `/${value}`}`;
+  // The true name (`.webp`), as every other emitter: a bare address is one distinct dynamic address
+  // per image for the host's crawl protection, and an unfurler or a push shows many of them.
+  return `${siteOrigin()}${withTrueImageName(value.startsWith('/') ? value : `/${value}`)}`;
 }
 
 /**

@@ -478,9 +478,12 @@ the socket and the replay have all finished) and it should be its own package wi
   the source: `read` 20 s (a GET is ~16 ms good, ~960 ms on the 2G-like profile; 20 s is twenty times
   that), `write` 30 s plus the time the body needs to leave at an assumed 4 kB/s uplink (below the
   2G-like 6.25 kB/s, so an upload is never cut for being big), `probe` 6 s. It bounds the wait for the
-  HEAD only: after the head the server has answered and the rest is transfer, honest at any speed (the
-  same reasoning as `progressDeadline.ts`, which cannot be used here because `apiFetch` returns a live
-  `Response`). `deadlineMs` overrides per call (`0` disables).
+  HEAD, and for a READ the SILENCE of its body afterwards (`guardBodySilence`, `BODY_STALL_MS` = 30 s,
+  2026-12-21): a transfer is honest at any speed, so every chunk buys a new window and the timer runs
+  only while the consumer waits for a chunk; a body silent for the whole window errors with
+  `BodyStalledError`, a `RequestDeadlineError` subtype (a transport failure, never an answer). Writes
+  are not guarded. 30 s is longer than the 20 s head deadline plus a margin and never reached by a bounded server page (assembled before its head is sent); a choice, not a measurement. If it is wrong a read is CUT: a transport failure, no retry (the `apiFetch` single retry covers the head only), and body stalls do not count toward `STALLS_BEFORE_UNREACHABLE`; intended, the caller retries by its own rules. A caller `signal` aborted after the head still cancels the body (the caller's reason, not a stall), a consumer cancel releases the source silently, and the media reader (`MEDIA_BODY_STALL_MS` is the same constant) reports the guard's error as its own typed stall: one number, one error type. The wrapper is a constructed `Response` carrying the original `url`, `redirected`
+  and `type`. `deadlineMs` overrides per call (`0` disables, body guard included).
 - **Expiry is a TYPED transport failure**, `RequestDeadlineError`, raised where the timer is armed
   (a caller's own abort is not one). `isTransportFailure` recognises it by type. It is never a status,
   so it can never reach a 401/403 branch and **never logs anyone out**. Two expiries in a row with

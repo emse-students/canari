@@ -62,7 +62,10 @@ describe('fetchOrUnreachable', () => {
     const res = new Response('nope', { status: 500 });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(res));
 
-    await expect(fetchOrUnreachable('https://x/api', {}, UNREACHABLE)).resolves.toBe(res);
+    // The body is guarded against silence, so the Response is a copy: same status, same body.
+    const got = await fetchOrUnreachable('https://x/api', {}, UNREACHABLE);
+    expect(got.status).toBe(500);
+    expect(await got.text()).toBe('nope');
   });
 
   it('passes a good answer through untouched, and hands `init` on as given', async () => {
