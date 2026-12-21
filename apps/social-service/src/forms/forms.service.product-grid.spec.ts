@@ -358,6 +358,39 @@ describe('FormsService - product grid: the save', () => {
     ]);
   });
 
+  it('a stored revision still carrying a stale gridRequiredSwitch is read without it, each grid keeping its flag', async () => {
+    const { service, formRepo } = makeService({
+      form: baseForm({
+        items: [
+          gridItem(SINGLE_TIERED, { required: true }),
+          gridItem(SINGLE_TIERED, { id: 'q-2', required: false }),
+        ],
+      }),
+    });
+    const document = {
+      ...createInput({
+        items: [
+          gridItem(SINGLE_TIERED, { required: true }),
+          gridItem(SINGLE_TIERED, { id: 'q-2', required: false }),
+        ],
+      }),
+      gridRequiredSwitch: true,
+    };
+    const dto = await (service as any).validatedRevision(document);
+    expect(dto).not.toHaveProperty('gridRequiredSwitch');
+    expect(dto.items.map((item: any) => [item.id, item.required])).toEqual([
+      ['q-grid', true],
+      ['q-2', false],
+    ]);
+    await service.update('f1', dto, 'u-owner', false);
+    const written = formRepo.save.mock.calls.at(-1)[0];
+    expect(written).not.toHaveProperty('gridRequiredSwitch');
+    expect(written.items.map((item: any) => [item.id, item.required])).toEqual([
+      ['q-grid', true],
+      ['q-2', false],
+    ]);
+  });
+
   it('an edit that only switches payment off is judged against the stored grid', async () => {
     const { service } = makeService();
     expect(
