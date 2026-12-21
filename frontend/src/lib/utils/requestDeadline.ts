@@ -76,6 +76,14 @@ export class RequestDeadlineError extends Error {
  * The longest silence a READ body may have once its head is in. It bounds silence, never transfer:
  * every chunk buys another full window, so a big answer on a bad link is never cut for its size.
  * Armed only while the consumer is waiting for a chunk, so a slow consumer is not charged for it.
+ *
+ * WHAT 30 s MEANS. Longer than the 20 s head deadline plus a margin, and never reached by a bounded
+ * server page (a page is assembled before its head is sent, so a quiet stretch inside a body is a
+ * dead socket, not work). A choice, not a measurement. IF IT IS WRONG a read is cut: a transport
+ * failure ({@link BodyStalledError}), no retry (the `apiFetch` single retry covers the head only),
+ * and it does NOT count toward `STALLS_BEFORE_UNREACHABLE` (the connectivity store has already
+ * recorded the answer). Intended: the caller refreshes or retries by its own rules, as for any
+ * transport failure.
  */
 export const BODY_STALL_MS = 30_000;
 
@@ -102,35 +110,63 @@ export class BodyStalledError extends RequestDeadlineError {
  * The same response with a body that errors with {@link BodyStalledError} after `stallMs` of silence.
  * A response with no body (204, 304) is returned as is. `url`, `redirected` and `type` are carried
  * over because a constructed `Response` has none of them.
+ *
+ * `signal` is the CALLER's: aborting it after the head still reaches the body (the request's own
+ * controller is released with the head), cancels the source and errors the body with the caller's
+ * reason - an abandoned read, never reported as a stall. A consumer that cancels the body releases
+ * the source the same way and gets no error line.
  */
 export function guardBodySilence(
   res: Response,
   stallMs: number,
-  describe: { requestClass: RequestClass; method: string; path: string }
+  describe: { requestClass: RequestClass; method: string; path: string },
+  signal?: AbortSignal | null
 ): Response {
   const source = res.body;
   if (!source) return res;
   const reader = source.getReader();
+  const label = `[REQUEST] ${describe.method} ${describe.path}`;
   let received = 0;
+  let finished = false;
+  let abandon: (() => void) | undefined;
+  const release = (why: string, reason?: unknown): void => {
+    // Not awaited: a source that never settles its cancel must not hang the consumer.
+    reader
+      .cancel(reason)
+      .catch((e: unknown) => console.debug(`${label} cancel (${why}) failed:`, e));
+  };
+  const finish = (): void => {
+    finished = true;
+    if (abandon) signal?.removeEventListener('abort', abandon);
+  };
   const guarded = new ReadableStream<Uint8Array>(
     {
+      start(controller) {
+        if (!signal) return;
+        abandon = () => {
+          if (finished) return;
+          finish();
+          console.debug(`${label} body abandoned by the caller after ${received} byte(s)`);
+          controller.error(signal.reason);
+          release('caller abort', signal.reason);
+        };
+        if (signal.aborted) abandon();
+        else signal.addEventListener('abort', abandon, { once: true });
+      },
       async pull(controller) {
+        if (finished) return;
         let timer: ReturnType<typeof setTimeout> | undefined;
         const silence = new Promise<'stalled'>((resolve) => {
           timer = setTimeout(() => resolve('stalled'), stallMs);
         });
         try {
           const next = await Promise.race([reader.read(), silence]);
+          if (finished) return; // cancelled or aborted while waiting: nothing left to report
           if (next === 'stalled') {
+            finish();
             console.warn(
-              `[REQUEST] ${describe.method} ${describe.path} body silent for ${stallMs} ms after ${received} byte(s), abandoned`
+              `${label} body silent for ${stallMs} ms after ${received} byte(s), abandoned`
             );
-            await reader.cancel().catch((e: unknown) => {
-              console.debug(
-                `[REQUEST] ${describe.method} ${describe.path} cancel after stall failed:`,
-                e
-              );
-            });
             controller.error(
               new BodyStalledError(
                 describe.requestClass,
@@ -140,21 +176,29 @@ export function guardBodySilence(
                 received
               )
             );
+            release('stall');
             return;
           }
-          if (next.done) controller.close();
-          else {
+          if (next.done) {
+            finish();
+            controller.close();
+          } else {
             received += next.value.byteLength;
             controller.enqueue(next.value);
           }
         } catch (e) {
-          console.debug(`[REQUEST] ${describe.method} ${describe.path} body read failed:`, e);
+          if (finished) return;
+          finish();
+          console.debug(`${label} body read failed:`, e);
           controller.error(e);
         } finally {
           clearTimeout(timer);
         }
       },
-      cancel: (reason) => reader.cancel(reason),
+      cancel(reason) {
+        finish();
+        release('consumer cancel', reason);
+      },
     },
     // Pull only when the consumer asks: the silence timer is for a consumer that is WAITING.
     { highWaterMark: 0 }
@@ -238,11 +282,16 @@ export async function fetchUnderDeadline(
     // A READ's body is guarded by silence once the head is in; a write answers a short body and a
     // probe none that matters.
     if (requestClass !== 'read') return res;
-    return guardBodySilence(res, BODY_STALL_MS, {
-      requestClass,
-      method: (init.method ?? 'GET').toUpperCase(),
-      path: loggedRequestPath(url),
-    });
+    return guardBodySilence(
+      res,
+      BODY_STALL_MS,
+      {
+        requestClass,
+        method: (init.method ?? 'GET').toUpperCase(),
+        path: loggedRequestPath(url),
+      },
+      caller
+    );
   } catch (e) {
     // The abort this function raised is indistinguishable from a caller's at the catch site, so
     // the classification is made HERE, where the reason is known, and travels as a type.

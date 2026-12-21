@@ -1,13 +1,16 @@
 import { swallowed } from '$lib/utils/swallowed';
+import { BODY_STALL_MS, BodyStalledError } from '$lib/utils/requestDeadline';
 import { BodyInterruptedError, StalledRequestError } from '$lib/mls-client/progressDeadline';
 
 /**
  * The longest SILENCE tolerated in a media body. It measures silence, never total time: the timer is
  * re-armed on every chunk, so a slow link that keeps delivering is never cut, whatever the size. A
  * choice, not a measurement; wrong, it cuts a stall late or a very quiet link early, and the retry
- * is one tap.
+ * is one tap. The SAME number as the guard every read body already lives under
+ * (`requestDeadline.ts`), which can fire first: its {@link BodyStalledError} is reported here as the
+ * same stall, so one failure type reaches the caller whichever timer wins.
  */
-export const MEDIA_BODY_STALL_MS = 30_000;
+export const MEDIA_BODY_STALL_MS = BODY_STALL_MS;
 
 /**
  * Reads a media body to its end under a PROGRESS deadline, because the body is read INSIDE the
@@ -64,7 +67,7 @@ export async function readBodyUnderProgressDeadline(
     await reader
       .cancel()
       .catch(swallowed('MEDIA', 'cancelling the body reader after a failed read', 'd'));
-    if (stalled) {
+    if (stalled || err instanceof BodyStalledError) {
       console.warn(
         `[mediaBody] no byte for ${stallMs} ms after ${bytes} byte(s) - the transfer is stopped and its slot freed`
       );

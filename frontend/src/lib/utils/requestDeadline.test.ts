@@ -279,4 +279,92 @@ describe('a read body that goes silent after its head is abandoned, typed', () =
     expect(kept.url).toBe('https://x.test/api/u');
     expect(await kept.json()).toEqual({});
   });
+
+  /** A body that stays silent after one chunk and records whether its source was cancelled. */
+  function watchedBody(cancelSettles = true): { res: Response; cancelled: () => boolean } {
+    let cancelled = false;
+    let sent = false;
+    const res = new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent) return new Promise<void>(() => {});
+          sent = true;
+          controller.enqueue(new TextEncoder().encode('ab'));
+        },
+        cancel() {
+          cancelled = true;
+          return cancelSettles ? undefined : new Promise<void>(() => {});
+        },
+      }),
+      { status: 200 }
+    );
+    return { res, cancelled: () => cancelled };
+  }
+
+  it('errors the consumer even when the source never settles its cancel', async () => {
+    vi.useFakeTimers();
+    const { res, cancelled } = watchedBody(false);
+    const got = await fetchUnderDeadline(
+      (async () => res) as unknown as typeof fetch,
+      '/api/s',
+      {},
+      'read',
+      20_000
+    );
+    const reader = got.body!.getReader();
+    await reader.read();
+    const reading = reader.read().catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(BODY_STALL_MS + 1);
+    expect(await reading).toBeInstanceOf(BodyStalledError);
+    expect(cancelled()).toBe(true);
+  });
+
+  it("a caller abort after the head cancels the source and is the caller's abort, not a stall", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { res, cancelled } = watchedBody();
+    const caller = new AbortController();
+    const got = await fetchUnderDeadline(
+      (async () => res) as unknown as typeof fetch,
+      '/api/a',
+      { signal: caller.signal },
+      'read',
+      20_000
+    );
+    const reader = got.body!.getReader();
+    await reader.read();
+    const reading = reader.read().catch((e: unknown) => e);
+    const reason = new Error('left the screen');
+    caller.abort(reason);
+    expect(await reading).toBe(reason);
+    expect(cancelled()).toBe(true);
+    await vi.advanceTimersByTimeAsync(BODY_STALL_MS + 1);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('a consumer cancel releases the source and is never reported as a stall', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const { res, cancelled } = watchedBody();
+    const got = await fetchUnderDeadline(
+      (async () => res) as unknown as typeof fetch,
+      '/api/c',
+      {},
+      'read',
+      20_000
+    );
+    const reader = got.body!.getReader();
+    await reader.read();
+    const pending = reader.read().catch((e: unknown) => e);
+    await reader.cancel();
+    await pending;
+    expect(cancelled()).toBe(true);
+    await vi.advanceTimersByTimeAsync(BODY_STALL_MS + 1);
+    expect(warn).not.toHaveBeenCalled();
+    expect(debug).not.toHaveBeenCalled();
+    warn.mockRestore();
+    debug.mockRestore();
+  });
 });

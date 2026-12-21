@@ -482,7 +482,7 @@ the socket and the replay have all finished) and it should be its own package wi
   2026-12-21): a transfer is honest at any speed, so every chunk buys a new window and the timer runs
   only while the consumer waits for a chunk; a body silent for the whole window errors with
   `BodyStalledError`, a `RequestDeadlineError` subtype (a transport failure, never an answer). Writes
-  are not guarded. The wrapper is a constructed `Response` carrying the original `url`, `redirected`
+  are not guarded. 30 s is longer than the 20 s head deadline plus a margin and never reached by a bounded server page (assembled before its head is sent); a choice, not a measurement. If it is wrong a read is CUT: a transport failure, no retry (the `apiFetch` single retry covers the head only), and body stalls do not count toward `STALLS_BEFORE_UNREACHABLE`; intended, the caller retries by its own rules. A caller `signal` aborted after the head still cancels the body (the caller's reason, not a stall), a consumer cancel releases the source silently, and the media reader (`MEDIA_BODY_STALL_MS` is the same constant) reports the guard's error as its own typed stall: one number, one error type. The wrapper is a constructed `Response` carrying the original `url`, `redirected`
   and `type`. `deadlineMs` overrides per call (`0` disables, body guard included).
 - **Expiry is a TYPED transport failure**, `RequestDeadlineError`, raised where the timer is armed
   (a caller's own abort is not one). `isTransportFailure` recognises it by type. It is never a status,
