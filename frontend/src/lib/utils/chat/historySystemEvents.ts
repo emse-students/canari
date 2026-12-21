@@ -358,7 +358,7 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
             conversationId,
             senderNorm,
             outcome.row.name,
-            appMessageSentAtMs(parsed.sentAt) ?? parseServerTimestampMs(msg.timestamp)
+            appMessageSentAtMs(parsed.sentAt)
           );
         }
       } else if (outcome && 'refused' in outcome) {
@@ -955,8 +955,12 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
 
   if (systemContent && !systemMessageId) {
     // The live writer's verdict (`writeNotice`): an id minted here would duplicate on the next replay.
+    const dated = receivedNoticeTime(
+      appMessageSentAtMs(parsed.sentAt),
+      parseServerTimestampMs(msg.timestamp)
+    );
     console.error(
-      `[HISTORY_REPLAY] REFUSED to draw '${parsed.system.event}' in ${conversationId.slice(0, 8)}...: the frame carries no message id and none is derivable`
+      `[HISTORY_REPLAY] REFUSED to draw '${parsed.system.event}' in ${conversationId.slice(0, 8)}...: ${dated ? 'the frame carries no message id and none is derivable' : 'there is no date to derive an id from (no sentAt, no server time)'}`
     );
     return;
   }

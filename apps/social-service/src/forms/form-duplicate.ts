@@ -102,8 +102,7 @@ export function inputFromForm(form: Form): Record<string, unknown> {
  * The create that makes the copy of `source` (a stored form's `inputFromForm`, or the editor's
  * unpublished revision of it): every question under a new id with every reference to it following,
  * no opening and no closing date, a DRAFT, under `title`, owned by the caller, in the same
- * association. The banner is not part of it (`forms.md`), and `gridRequiredSwitch` is set so a
- * priced grid keeps the required flag it was saved with.
+ * association. The banner is not part of it (`forms.md`).
  */
 export function duplicateInput(
   source: Record<string, unknown>,
@@ -129,7 +128,6 @@ export function duplicateInput(
     opensAt: undefined,
     closedAt: null,
     draft: true,
-    gridRequiredSwitch: true,
     clientCreateId: params.clientCreateId,
   } as unknown as CreateFormDto;
 }

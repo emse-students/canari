@@ -592,8 +592,8 @@ export function channelInviteMessageId(channelId: string, inviteeId: string): st
  * yet the day it changes the name every device writes a notice, and so does every replay and every
  * peer's `history_bundle`: with no shared id each minted its own and stacked a duplicate. The id is
  * derived from what EVERY device holds identically about the frame - the group, its MLS sender, the
- * name stated and the instant (the frame's own `sentAt`, else the server's acceptance, both the same
- * on the live path and on the replay) - so two devices and a replay compute the same string.
+ * name stated and the instant (the frame's own signed `sentAt`, the same on the live path and
+ * on the replay; a name statement without one is refused upstream, `readRenameFrame`) - so two devices and a replay compute the same string.
  *
  * Returns undefined when no instant is known: such a notice is refused for want of a date anyway.
  */

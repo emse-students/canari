@@ -1047,8 +1047,7 @@ export class FormsService {
     if (grids.length > 0) {
       const required = grids.filter((g) => (g as { required?: unknown }).required === true).length;
       this.logger.debug(
-        `[FORMS] save: ${grids.length} product grid(s) judged and normalised, ${required} required` +
-          (form.requiredSwitch ? '' : ' (an editor without the switch: stored flags kept)')
+        `[FORMS] save: ${grids.length} product grid(s) judged and normalised, ${required} required`
       );
     }
     return normalised;
@@ -1207,8 +1206,6 @@ export class FormsService {
         isPublic: input.isPublic === true,
         requiresPayment: input.requiresPayment === true,
         associationId: input.associationId?.trim() || null,
-        requiredSwitch: input.gridRequiredSwitch === true,
-        storedItems: null,
       }),
     };
     // Whether the association may collect, and collect NOW, is judged at PUBLICATION for a draft
@@ -1220,14 +1217,7 @@ export class FormsService {
       userId: input.ownerId!,
       isGlobalAdmin,
     });
-    // `gridRequiredSwitch` is read by the save (`normalisedProductGrids`), never stored.
-    const {
-      opensAt: opensAtRaw,
-      closedAt: closedAtRaw,
-      draft: _draft,
-      gridRequiredSwitch: _gridRequiredSwitch,
-      ...rest
-    } = input;
+    const { opensAt: opensAtRaw, closedAt: closedAtRaw, draft: _draft, ...rest } = input;
     assertWindowOrdered(
       opensAtRaw ? new Date(opensAtRaw) : null,
       closedAtRaw ? new Date(closedAtRaw) : null
@@ -2155,9 +2145,6 @@ export class FormsService {
       isPublic: input.isPublic ?? form.isPublic,
       requiresPayment: input.requiresPayment ?? form.requiresPayment,
       associationId,
-      // An absent list re-judges the stored grids, which keep their flag either way.
-      requiredSwitch: input.gridRequiredSwitch === true,
-      storedItems: form.items,
     });
     if (input.items !== undefined) input = { ...input, items: gridItems };
 
@@ -2197,7 +2184,6 @@ export class FormsService {
       ownerId: _ownerId,
       associationId: _associationId,
       anonymous: _anonymous,
-      gridRequiredSwitch: _gridRequiredSwitch,
       ...rest
     } = input;
     // The END is the manager's close as much as a date typed here (`setClosed`), and the editor

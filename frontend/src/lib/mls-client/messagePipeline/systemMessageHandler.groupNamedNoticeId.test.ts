@@ -21,7 +21,7 @@ const SENT_AT = 1_700_000_000_000;
 const SERVER_AT = SENT_AT + 500;
 const NAME = 'Nouveau nom';
 
-function liveCtx(deviceName: string) {
+function liveCtx(deviceName: string, times: { sentAt?: number; serverAt?: number } = {}) {
   const convo = { id: 'g1', isGroup: true, lifecycle: 'active', messages: [], name: 'Liste' };
   const conversations = new Map<string, any>([['g1', convo]]);
   return {
@@ -44,26 +44,34 @@ function liveCtx(deviceName: string) {
     senderNorm: 'bob',
     // The silent statement: no frame id, the frame's own clock and the server's acceptance.
     messageId: undefined,
-    sentAt: SENT_AT,
-    deliveryMeta: { queuedCreatedAt: SERVER_AT },
+    sentAt: 'sentAt' in times ? times.sentAt : SENT_AT,
+    deliveryMeta: { queuedCreatedAt: 'serverAt' in times ? times.serverAt : SERVER_AT },
     persistMlsStateNow: vi.fn(),
   };
 }
 
-async function liveId(deviceName: string): Promise<string | undefined> {
-  const ctx = liveCtx(deviceName);
+async function liveId(
+  deviceName: string,
+  times?: { sentAt?: number; serverAt?: number }
+): Promise<string | undefined> {
+  const ctx = liveCtx(deviceName, times);
   await handleSystemEvent('groupNamed', { name: NAME }, ctx as any);
   expect(ctx.addMessageToChat).toHaveBeenCalledTimes(1);
   return ctx.addMessageToChat.mock.calls[0][3].messageId;
 }
 
-async function replayId(): Promise<string | undefined> {
+async function replayId(
+  times: { sentAt?: number; serverIso?: string } = {
+    sentAt: SENT_AT,
+    serverIso: new Date(SERVER_AT).toISOString(),
+  }
+): Promise<string | undefined> {
   const frame = mkSystem('groupNamed', JSON.stringify({ name: NAME }));
   const pushed: any[] = [];
   const row = { id: 'g1', isGroup: true, messages: [], name: 'Liste' } as any;
   await applyReplaySystemEvent({
-    parsed: { system: frame.system, messageId: '', sentAt: SENT_AT },
-    msg: { sender_id: 'bob', timestamp: new Date(SERVER_AT).toISOString() },
+    parsed: { system: frame.system, messageId: '', sentAt: times.sentAt },
+    msg: { sender_id: 'bob', timestamp: times.serverIso },
     contactName: 'g1',
     userId: 'alice',
     conversationId: 'g1',
@@ -79,8 +87,7 @@ async function replayId(): Promise<string | undefined> {
     pushPendingMessage: (entry: any) => pushed.push(entry),
     dropOwnExcluded: async (messages: any) => messages,
   } as any);
-  expect(pushed).toHaveLength(1);
-  return pushed[0].messageId;
+  return pushed[0]?.messageId;
 }
 
 describe('the notice of a silent groupNamed statement has a derived id', () => {
@@ -107,6 +114,39 @@ describe('the notice of a silent groupNamed statement has a derived id', () => {
     expect(groupNameNoticeId('g1', 'bob', NAME, SENT_AT + 1)).not.toBe(base);
     expect(groupNameNoticeId('g2', 'bob', NAME, SENT_AT)).not.toBe(base);
     expect(groupNameNoticeId('g1', 'bob', NAME, undefined)).toBeUndefined();
+  });
+
+  it('a statement with NO sentAt is refused upstream: no name change, no notice, in either path', async () => {
+    // `readRenameFrame` demands the signed `sentAt`, so the id never needs a server-time fallback
+    // (whose live number and replay ISO-string forms could otherwise diverge).
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = liveCtx('phone', { sentAt: undefined });
+    await handleSystemEvent('groupNamed', { name: NAME }, ctx as any);
+    expect(ctx.addMessageToChat).not.toHaveBeenCalled();
+    expect(ctx.convo.name).toBe('Liste');
+    const iso = new Date(SERVER_AT + 0.123).toISOString();
+    expect(await replayId({ sentAt: undefined, serverIso: iso })).toBeUndefined();
+    warn.mockRestore();
+  });
+
+  it('a notice with no id and no date at all says there is no date to derive one from', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ctx = liveCtx('phone', { sentAt: undefined, serverAt: undefined });
+    await handleSystemEvent('memberAdded', { newUsers: ['carol'] }, ctx as any);
+    expect(ctx.addMessageToChat).not.toHaveBeenCalled();
+    expect(error.mock.calls.map((c) => String(c[0])).join('\n')).toContain(
+      'no date to derive an id from'
+    );
+    error.mockRestore();
+  });
+
+  it('with a date but no id, the line says the frame carries no id', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const ctx = liveCtx('phone');
+    await handleSystemEvent('memberAdded', { newUsers: ['carol'] }, ctx as any);
+    expect(ctx.addMessageToChat).not.toHaveBeenCalled();
+    expect(error.mock.calls.map((c) => String(c[0])).join('\n')).toContain('carries no message id');
+    error.mockRestore();
   });
 
   it('a frame that carries its own id keeps it', async () => {

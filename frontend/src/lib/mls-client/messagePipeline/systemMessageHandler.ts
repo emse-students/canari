@@ -966,16 +966,16 @@ export async function handleSystemEvent(
    * build omits the server time, so reaching it means a route lost it, and the fix belongs there.
    */
   const writeNotice = async (content: string, id: string | undefined): Promise<void> => {
+    const dated = receivedNoticeTime(sentAt, deliveryMeta?.queuedCreatedAt);
     if (!id) {
       // No id-less notice is drawn any more (floor 1.12.0, legacy-compatibility): a random id here is
       // exactly the row a replay and a bundle would duplicate. The senders mint one (`mkVisibleSystem`)
       // or derive one both ends compute alike (`groupNameNoticeId`); reaching this means a route lost it.
       console.error(
-        `[NOTICE] REFUSED to draw '${event}' from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}...: the frame carries no message id and none is derivable - an id minted on this device would duplicate on every replay`
+        `[NOTICE] REFUSED to draw '${event}' from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}...: ${dated ? 'the frame carries no message id and none is derivable' : 'there is no date to derive an id from (no sentAt, no server time)'} - an id minted on this device would duplicate on every replay`
       );
       return;
     }
-    const dated = receivedNoticeTime(sentAt, deliveryMeta?.queuedCreatedAt);
     if (!dated) {
       console.error(
         `[NOTICE] REFUSED to draw '${event}' from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}… (id ${id?.slice(0, 8) ?? 'none'}): the frame carries no sentAt and its delivery no server time - no durable instant dates it, and this device's clock is not one`
@@ -1587,7 +1587,9 @@ export async function handleSystemEvent(
             convoKey,
             senderNorm,
             outcome.row.name,
-            sentAt ?? deliveryMeta?.queuedCreatedAt
+            // The signed `sentAt` alone: `applyNameStatement` refuses a frame without it, so a
+            // statement that reaches here always has one, and no server-time form can diverge.
+            sentAt
           );
         log(`[GROUP_NAME] notice id ${noticeId ?? 'none'} (${messageId ? 'frame' : 'derived'})`);
         if (text) await writeNotice(text, noticeId);
