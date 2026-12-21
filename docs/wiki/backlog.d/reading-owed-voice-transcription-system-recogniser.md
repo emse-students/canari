@@ -1,8 +1,0 @@
-## P2 - Reading deferred to 1.12.2 (becomes "Reading owed" when 1.12.1 ships) - "Transcrire" through the phone's own offline recogniser (Android and iOS)
-
-target: 1.12.2
-reading-bucket: D
-reading-when: next-alpha
-reading-procedure: The action ships DARK, so build the alpha with `VOICE_TRANSCRIPTION_COMPILED = true` for the reading only. (1) Mi 9T (Android 10, below 13): a voice note shows NO "Transcrire" (the availability answer is false); `adb logcat -s SpeechPlugin` shows `availability: sdk=29 available=false`. (2) A phone or image on Android 13 or later with the French offline pack installed: "Transcrire" on a 10 second and a 2 minute note answers the text, the cache directory holds no `speech/` file afterwards, and a cancel mid-run returns to the button; with the pack removed the sentence names the phone's settings and NO network traffic is seen (a proxy log or airplane mode both pass); the 2 minute note tells whether the recogniser reads to the end of the file or stops at the first pause. (3) iPhone 12: the speech permission sheet shows the new purpose text once, a short and a long note transcribe in airplane mode, and a language with no offline model refuses with the same sentence instead of working online. PASS on all three deletes this entry and lets the switch flip; a recogniser that stops at the first pause is a slice, not a failure.
-
-Built 2026-12-21 ([the plugin](../frontend/voice-transcription-native.md), entry [voice-note-transcription-on-device](voice-note-transcription-on-device.md)). The bench has no Android 13 phone: if no image or phone can host the offline pack, say so here and leave step (2) owed; steps (1) and (3) can be taken alone.
