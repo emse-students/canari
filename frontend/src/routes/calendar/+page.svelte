@@ -62,6 +62,7 @@
   import AgendaUpcoming from '$lib/components/calendar/AgendaUpcoming.svelte';
   import AgendaDetailPane from '$lib/components/calendar/AgendaDetailPane.svelte';
   import AgendaDrawer from '$lib/components/calendar/AgendaDrawer.svelte';
+  import AgendaModerateButton from '$lib/components/calendar/AgendaModerateButton.svelte';
   import AgendaPhone from '$lib/components/calendar/AgendaPhone.svelte';
   import AgendaAssociationList from '$lib/components/calendar/AgendaAssociationList.svelte';
   import FloatingSurface from '$lib/components/ui/FloatingSurface.svelte';
@@ -100,7 +101,6 @@
     ChevronRight,
     CalendarCheck,
     CalendarPlus,
-    ShieldAlert,
     FileDown,
     Filter,
     Ellipsis,
@@ -908,30 +908,8 @@
       </div>
     {/snippet}
 
-    <!-- THE MODERATION QUEUE IS A SHIELD WITH ITS COUNT, beside "..." (owner, 2026-12-21): it was a
-         full-width banner that pushed the agenda down on every visit, for the few who moderate. -->
     {#snippet moderateButton()}
-      {#if canModerateAgenda}
-        <div class="relative">
-          <Button
-            variant="ghost"
-            icon
-            href={resolve('/admin/agenda')}
-            aria-label={pendingCount > 0
-              ? m.calendar_moderate_count({ count: pendingCount })
-              : m.calendar_moderate_label()}
-            data-agenda-moderate
-          >
-            <ShieldAlert size={20} />
-          </Button>
-          {#if pendingCount > 0}
-            <span
-              class="text-2xs text-on-accent bg-accent pointer-events-none absolute top-0.5 right-0.5 min-w-4 rounded-full px-1 text-center leading-4 font-bold"
-              aria-hidden="true">{pendingCount}</span
-            >
-          {/if}
-        </div>
-      {/if}
+      <AgendaModerateButton canModerate={canModerateAgenda} {pendingCount} />
     {/snippet}
 
     {#snippet toolbarActions()}

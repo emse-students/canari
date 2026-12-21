@@ -4,6 +4,7 @@ import { SvelteDate } from 'svelte/reactivity';
 import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 import { calendarDayOf } from '$lib/calendar/feedEvents';
 import { readAgendaWindow } from '$lib/calendar/agendaCopy';
+import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
 import {
   SCHEDULE_AGENDA_QUERY,
@@ -100,6 +101,13 @@ export function rollingChunkRangeISO(
  * it is being scrolled moves the rows under the reader's thumb, which is worse than a phone left
  * open overnight showing one day it could have dropped.
  */
+/** The real local date, at midnight: "today" as a reader says it, never shifted by the 05:00 rule. */
+function localToday(): Date {
+  const now = new Date();
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- returned, never mutated
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
 function currentCalendarDay(): Date {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once, returned, never mutated
   return calendarDayOf(new Date());
@@ -172,8 +180,18 @@ export interface AgendaMonthContext {
  * Nothing here exists in grid mode - `null` is how a surface knows which shape it is drawing.
  */
 export interface AgendaRollingWindow {
-  /** First day drawn: local midnight of the day the window was opened on. */
+  /**
+   * First day FETCHED: the calendar day (it ends at 05:00) the window was opened in, so a party still
+   * on at 01:00 stays in the answer.
+   */
   readonly from: Date;
+  /** The real local date the window was opened on: what a reader calls "today", even at 04:00. */
+  readonly today: Date;
+  /**
+   * Counts every `reload()`. A surface keeping state tied to ONE window (the phone's week strip)
+   * keys it on this, so a restart is explicit rather than a side effect of unmounting.
+   */
+  readonly generation: number;
   /** Last day drawn - the end of the last chunk fetched. Grows with every step. */
   readonly to: Date;
   /** True once the horizon is reached: there is nothing further to ask for. */
@@ -292,12 +310,28 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
   // ── The rolling window (schedule layout only) ─────────────────────────────
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- replaced wholesale, never mutated
   let windowStart = $state<Date>(currentCalendarDay());
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- replaced wholesale, never mutated
+  let windowToday = $state<Date>(localToday());
+  /**
+   * BUMPED BY EVERY `reload()`. A `loadMore` that left before a reload came back under another
+   * filter or another window: its chunk answers a question nobody asks any more, and merging it
+   * would mark months loaded that were never fetched for the new filter.
+   */
+  let generation = $state(0);
   let loadedMonths = $state(0);
   let loadingMore = $state(false);
   let stalled = $state(false);
 
   const windowEnd = $derived(rollingWindowEnd(windowStart, loadedMonths));
   const windowComplete = $derived(loadedMonths >= ROLLING_HORIZON_MONTHS);
+
+  /** A step whose window was restarted while it was in flight: its answer is dropped, and said so. */
+  function dropStale(step: string): void {
+    Log.d(
+      'calendar.rolling',
+      `a stale ${step} answer was dropped: the window was restarted meanwhile`
+    );
+  }
 
   /** How many months the next step may ask for - the chunk, clipped by the horizon. */
   function nextChunkSize(): number {
@@ -313,12 +347,16 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
    * are still exactly what they claim to be, so they stay.
    */
   async function reload(): Promise<void> {
+    generation += 1;
+    const mine = generation;
+    loadingMore = false;
     loading = true;
     loadError = '';
     fromCopy = false;
     stalled = false;
     if (rollingActive) {
       windowStart = currentCalendarDay();
+      windowToday = localToday();
       focusDate = new SvelteDate(windowStart.getTime());
       selectedDay = null;
       loadedMonths = 0;
@@ -329,6 +367,7 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
         const read = await readAgendaWindow(`${ctx.copyKey()}|list|0`, () =>
           ctx.load(rollingChunkRangeISO(windowStart, 0, count))
         );
+        if (mine !== generation) return dropStale('reload');
         events = read.events;
         fromCopy = read.fromCopy;
         loadedMonths = count;
@@ -337,15 +376,17 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
         const read = await readAgendaWindow(`${ctx.copyKey()}|grid|${month}`, () =>
           ctx.load(monthRangeISO(focusDate))
         );
+        if (mine !== generation) return dropStale('reload');
         events = read.events;
         fromCopy = read.fromCopy;
       }
     } catch {
+      if (mine !== generation) return dropStale('reload');
       loadError = m.common_load_error();
       events = [];
       loadedMonths = 0;
     } finally {
-      loading = false;
+      if (mine === generation) loading = false;
     }
   }
 
@@ -353,26 +394,35 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
   async function loadMore(): Promise<void> {
     if (!rollingActive || loading || loadingMore || stalled || windowComplete) return;
     loadingMore = true;
+    const mine = generation;
     const count = nextChunkSize();
     try {
       const read = await readAgendaWindow(`${ctx.copyKey()}|list|${loadedMonths}`, () =>
         ctx.load(rollingChunkRangeISO(windowStart, loadedMonths, count))
       );
+      if (mine !== generation) return dropStale('loadMore');
       if (read.fromCopy) fromCopy = true;
       events = mergeEventsById(events, read.events);
       loadedMonths += count;
       loadError = '';
     } catch {
+      if (mine !== generation) return dropStale('loadMore');
       loadError = m.common_load_error();
       stalled = true;
     } finally {
-      loadingMore = false;
+      if (mine === generation) loadingMore = false;
     }
   }
 
   const rolling: AgendaRollingWindow = {
     get from() {
       return windowStart;
+    },
+    get today() {
+      return windowToday;
+    },
+    get generation() {
+      return generation;
     },
     get to() {
       return windowEnd;

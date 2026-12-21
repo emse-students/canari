@@ -100,6 +100,13 @@ rapport au planning d'avant". Decision: [agenda-phone-list-first](../../decision
   A tapped day closes the sheet and scrolls the list there. The fold handle of 2026-12-18 is gone.
 - **Moderation** is `moderateButton`, a shield with the pending count beside "...", on the phone AND the desktop
   toolbar (the banner is gone); it links to `/admin/agenda` and only a moderator sees it.
+- **A reload restarts the window, and a late answer is dropped.** `reload()` bumps a generation; a `loadMore` or a slower
+  `reload` that finds it moved drops its answer (merging it would mark months loaded that were fetched for another
+  filter). The strip keys its position on that generation, and starts from `rolling.today`, the real date: the window's
+  `from` follows the 05:00 day rule (yesterday before 05:00) and only decides what is fetched.
+- **The association filter lists what the window has loaded.** On the phone "the period" of `associationsWithEvents` is
+  the rolling window (three months at first), so an association whose events all lie in later months appears in the menu
+  only once the reader has scrolled there. Accepted: the alternative is a server call for who has events.
 - `focusDate` follows the strip's month (`setVisibleMonth`), so the PDF export and the month downloads in the "..." menu
   keep naming the month on screen.
 

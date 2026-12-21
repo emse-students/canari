@@ -65,14 +65,24 @@ function ev(id: string, y: number, m: number, d: number, kind = 'event') {
 }
 
 /** A rolling window that grows by three months a `loadMore`, as the real one does. */
-function stubWindow(from: Date, loadedMonths: number) {
+function stubWindow(from: Date, loadedMonths: number, today: Date = from) {
   let months = $state(loadedMonths);
+  let loadingMore = $state(false);
+  let stalled = $state(false);
+  let generation = $state(0);
   const loadMore = vi.fn(() => {
     months += 3;
   });
+  const retry = vi.fn();
   const window: AgendaRollingWindow = {
     get from() {
       return from;
+    },
+    get today() {
+      return today;
+    },
+    get generation() {
+      return generation;
     },
     get to() {
       return rollingWindowEnd(from, months);
@@ -81,16 +91,29 @@ function stubWindow(from: Date, loadedMonths: number) {
       return months >= 12;
     },
     get loadingMore() {
-      return false;
+      return loadingMore;
     },
     get stalled() {
-      return false;
+      return stalled;
     },
     loadMore,
-    retry: vi.fn(),
+    retry,
     setVisibleMonth: vi.fn(),
   };
-  return { window, loadMore };
+  return {
+    window,
+    loadMore,
+    retry,
+    set loadingMore(v: boolean) {
+      loadingMore = v;
+    },
+    set stalled(v: boolean) {
+      stalled = v;
+    },
+    restart() {
+      generation += 1;
+    },
+  };
 }
 
 function render(window: AgendaRollingWindow, events: AssociationCalendarFeedEvent[]) {
@@ -199,5 +222,67 @@ describe('the month sheet', () => {
     flushSync();
     expect(root.querySelector('[data-day="2027-04-15"]')).not.toBeNull();
     expect(scrolled.mock.contexts.at(-1)).toBe(root.querySelector('[data-day="2027-04-15"]'));
+  });
+});
+
+describe('today is the real date, not the window start', () => {
+  it('opens the strip and the list on the real today when the window began the day before', () => {
+    // 04:00 on Monday 21: the window starts on Sunday 20 (the 05:00 rule), the reader's today is the 21st.
+    const { window } = stubWindow(new Date(2026, 11, 20), 3, new Date(2026, 11, 21));
+    const { root } = render(window, [ev('Soiree', 2026, 12, 24)]);
+    const first = root.querySelector('[data-agenda-week-day] span:nth-child(2)')!;
+    expect(first.textContent?.trim()).toBe('21');
+    expect(root.querySelector('[data-day="2026-12-20"]')).toBeNull();
+    expect(root.querySelector('[data-day="2026-12-21"]')).not.toBeNull();
+  });
+});
+
+describe('the window restarts the strip explicitly', () => {
+  it('goes back to today when the store reloads, even under the same window start', () => {
+    const w = stubWindow(FROM, 3);
+    const { root } = render(w.window, []);
+    root.querySelector<HTMLButtonElement>('button[aria-label="Next week"]')!.click();
+    flushSync();
+    const firstDay = () =>
+      root.querySelector('[data-agenda-week-day] span:nth-child(2)')!.textContent?.trim();
+    expect(firstDay()).toBe('28');
+    w.restart();
+    flushSync();
+    expect(firstDay()).toBe('21');
+  });
+});
+
+describe('the foot of the list', () => {
+  it('shows the spinner while a chunk is on its way, and the retry once it stalled', () => {
+    const w = stubWindow(FROM, 3);
+    const { root } = render(w.window, [ev('Soiree', 2026, 12, 24)]);
+    w.loadingMore = true;
+    flushSync();
+    expect(root.querySelector('[data-agenda-foot] [aria-live]')).not.toBeNull();
+    w.stalled = true;
+    flushSync();
+    expect(root.querySelector('[data-agenda-foot] [aria-live]')).toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-agenda-foot] button')!.click();
+    expect(w.retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets a tap that a stalled window cannot honour, so a retry never jumps to it', () => {
+    const w = stubWindow(FROM, 3);
+    const { root } = render(w.window, [ev('Gala', 2027, 4, 15)]);
+    w.stalled = true;
+    flushSync();
+    root.querySelector<HTMLButtonElement>('[data-agenda-month-title]')!.click();
+    flushSync();
+    for (let i = 0; i < 4; i++) {
+      document.querySelector<HTMLButtonElement>('button[aria-label="Next month"]')!.click();
+      flushSync();
+    }
+    document.querySelector<HTMLElement>('[role="gridcell"][aria-label^="15"]')!.click();
+    flushSync();
+    expect(w.loadMore).not.toHaveBeenCalled();
+    scrolled.mockClear();
+    w.stalled = false; // the reader pressed Retry and the window grew
+    flushSync();
+    expect(scrolled).not.toHaveBeenCalled();
   });
 });

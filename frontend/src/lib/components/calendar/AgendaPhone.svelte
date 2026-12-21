@@ -63,13 +63,14 @@
   let { rolling, events, onEventClick, actions }: Props = $props();
 
   /**
-   * WHERE THE STRIP IS, keyed on the window it was made for: a reload (a new filter, a new day)
-   * restarts the window and so restarts the strip on today, with no effect to remember to reset.
+   * WHERE THE STRIP IS, keyed on the window's reload generation: every `reload()` (a new filter, a new
+   * space, a retry after an error) bumps it, so the strip restarts on today by that count and not
+   * because the page happens to unmount this component while it loads.
    */
   let nav = $state<{ windowKey: number; weekStart: Date; selected: Date | null } | null>(null);
-  const windowKey = $derived(rolling.from.getTime());
+  const windowKey = $derived(rolling.generation);
   const weekStart = $derived(
-    nav && nav.windowKey === windowKey ? nav.weekStart : weekStartOf(rolling.from)
+    nav && nav.windowKey === windowKey ? nav.weekStart : weekStartOf(rolling.today)
   );
   const selectedDay = $derived(nav && nav.windowKey === windowKey ? nav.selected : null);
 
@@ -82,7 +83,7 @@
 
   const visible = $derived(events.filter((event) => event.kind !== 'break'));
   const groups = $derived(
-    withEmptyFirstDay(groupEventsByDayInRange(visible, rolling.from, rolling.to), rolling.from)
+    withEmptyFirstDay(groupEventsByDayInRange(visible, rolling.today, rolling.to), rolling.today)
   );
   /** No event at all in the whole horizon: the only state that is genuinely empty. */
   const nothingAhead = $derived(
@@ -131,7 +132,8 @@
   function onSelectSheetDay(day: number) {
     const date = new Date(sheetMonth.getFullYear(), sheetMonth.getMonth(), day);
     // The window has no past: a tapped day before today is today.
-    const kept = date.getTime() < squareOf(rolling.from).getTime() ? squareOf(rolling.from) : date;
+    const kept =
+      date.getTime() < squareOf(rolling.today).getTime() ? squareOf(rolling.today) : date;
     Log.d(`calendar.phone: day ${dayKey(date)} picked in the month sheet`);
     sheetOpen = false;
     go(weekStartOf(kept), kept, kept);
@@ -172,7 +174,11 @@
       complete: rolling.complete,
     });
     if (plan.kind === 'load') {
-      if (!rolling.stalled) rolling.loadMore();
+      if (rolling.stalled) {
+        // A tap that cannot be honoured is forgotten: a later Retry must not jump to it.
+        Log.d('calendar.phone: the window is stalled, the pending scroll is dropped');
+        scrollTarget = null;
+      } else rolling.loadMore();
       return;
     }
     scrollTarget = null;
@@ -203,7 +209,7 @@
         <Button
           variant="ghost"
           icon
-          disabled={!canShowPreviousWeek(weekStart, rolling.from)}
+          disabled={!canShowPreviousWeek(weekStart, rolling.today)}
           onclick={() => moveWeek(-1)}
           aria-label={m.calendar_prev_week()}
         >
@@ -211,7 +217,7 @@
         </Button>
         <Button
           variant="bare"
-          class="text-text-main flex min-h-10 shrink-0 items-center gap-1 rounded-xl px-1 text-base font-bold whitespace-nowrap capitalize"
+          class="text-text-main flex min-h-11 shrink-0 items-center gap-1 rounded-xl px-1 text-base font-bold whitespace-nowrap capitalize"
           onclick={openSheet}
           aria-label={m.calendar_phone_open_month({ month: monthLabel })}
           data-agenda-month-title
@@ -325,7 +331,7 @@
       <Button
         variant="ghost"
         icon
-        disabled={!canShowPreviousMonth(sheetMonth, rolling.from)}
+        disabled={!canShowPreviousMonth(sheetMonth, rolling.today)}
         onclick={() => moveSheet(-1)}
         aria-label={m.calendar_prev_month()}
       >

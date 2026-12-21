@@ -46,6 +46,11 @@ export function applyAssociationFilter(
  * nothing were hidden, so a hidden association with events stays listed (unchecked) and one without
  * is not listed, its hidden state kept untouched by the caller. `associations` keeps its order.
  * Breaks and neutral "Campus" events own no listed association.
+ *
+ * "THE PERIOD" IS WHAT IS LOADED: a month on the desktop grid, but on the phone the rolling window,
+ * which grows by three months as the reader scrolls. An association whose events all lie in months
+ * the window has not reached yet is missing from the menu until the reader scrolls there (accepted,
+ * owner brief 2026-12-21: asking the server for who has events would be a second endpoint for a menu).
  */
 export function associationsWithEvents<T extends { id: string }>(
   associations: readonly T[],

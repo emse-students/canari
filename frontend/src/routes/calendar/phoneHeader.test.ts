@@ -36,19 +36,13 @@ describe('the month title never wraps', () => {
   });
 });
 
-describe('the moderation queue is a shield with its count, not a banner', () => {
-  it('has no full-width banner left on the page', () => {
+describe('the moderation queue is a shield, not a banner', () => {
+  it('has no full-width banner left on the page, and draws the shield component', () => {
     expect(page).not.toContain('calendar_moderate_open');
     expect(page).not.toMatch(/color-mix\(in_srgb,var\(--color-amber-warn\)/);
-  });
-
-  it('links to the same queue, names the count for a screen reader, and shows only to moderators', () => {
-    const snippet = page.slice(page.indexOf('{#snippet moderateButton()}'));
-    const body = snippet.slice(0, snippet.indexOf('{/snippet}'));
-    expect(body).toContain('{#if canModerateAgenda}');
-    expect(body).toContain("resolve('/admin/agenda')");
-    expect(body).toContain('m.calendar_moderate_count({ count: pendingCount })');
-    expect(body).toContain('{pendingCount}');
+    expect(page).toContain(
+      '<AgendaModerateButton canModerate={canModerateAgenda} {pendingCount} />'
+    );
   });
 
   it('sits beside "..." on the desktop toolbar too', () => {
