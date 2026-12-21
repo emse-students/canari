@@ -126,7 +126,7 @@ describe('the anchors follow what the page draws', () => {
     expect(week).toContain('{#if !weekDrawn}');
     expect(week).toContain("mode === 'book' && loaded && weekDrawn && !narrow");
     expect(src('lib/components/bookings/booker/PlanningList.svelte')).toContain(
-      'use:guideAnchorWhen={guideAnchorId}'
+      '{@attach fromAction(guideAnchorWhen, () => guideAnchorId)}'
     );
   });
 
