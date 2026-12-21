@@ -11,7 +11,7 @@ Recorded so that no question answered here is asked again. The owner took them i
    - no trace: *"c'est juste un outil de tests"*;
    - target `1.7.2`.
 
-   Its entry is [admin-view-feeds-as-a-member](../backlog.d/admin-people-and-observatory.md#admin-tool---voir-en-tant-que-a-platform-admin-sees-the-feeds-as-one-chosen-member-sees-them).
+   Its entry is [admin-view-feeds-as-a-member](../decisions/2026-12-19/admin-view-as-no-trace.md).
 
 5. **CanaQuiz: designed, to be built for `1.8.0`.** It is a live quiz with points and a ranking.
    - **Who:** anyone can run one, with the same rules as a form (public or restricted to the

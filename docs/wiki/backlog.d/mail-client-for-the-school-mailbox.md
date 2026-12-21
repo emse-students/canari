@@ -19,9 +19,6 @@ the only copy.
 [mail-client](../mail-client.md#the-lots)). What no phone or production reading has closed yet is the three
 sections below and the eligibility readings.
 
-**How it was run** (owner, 2026-11-27): a dedicated session led it in full autonomy, one draft PR per lot.
-The whole is built behind a server switch ([entry](a-desktop-app-for-windows-macos-and-linux.md) for the desktop).
-
 **Lot 0 (the design) ships inside lot 1's pull request** (#4198, lead, 2026-11-28: no standalone docs
 pull request). The production relay is on from this change (`compute_mail_relay_enabled` unconditional, 2026-12-08). The lead then switches `mail_mode` on for everyone by itself once the stable carries it, watches Partage refusals for 48 h and switches off if needed (owner, 2026-12-05).
 The RENATER per-IP limits and the D2 re-measure were dropped (owner, 2026-12-05, [decisions](../decisions/owner-decisions-of-2026-12-05.md)). Owed after the stable that applies the claim: [the eligibility readings](mail-client-for-the-school-mailbox.md#the-mail-eligibility-readings-owed-once-lot-1-and-its-claim-ship-real-miconnect-sign-ins-and-the-activer-le-mail-button-lead-2026-11-28).
