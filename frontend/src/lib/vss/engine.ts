@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasmLoader';
 
 /**
@@ -62,12 +63,63 @@ export type VssRefusalCode =
   | 'attachment-not-cleanable'
   | 'attachment-not-same';
 
+/**
+ * The rule a `would-be-void` refusal names (the core's `VoidReason`): the act's author is not in post,
+ * its object is not in the state it needs, and so on. Unknown from an older core.
+ */
+export type VoidReason =
+  | 'payload'
+  | 'signature'
+  | 'author'
+  | 'authority'
+  | 'subject'
+  | 'device'
+  | 'proposal'
+  | 'head'
+  | 'generation'
+  | 'readers';
+
+const VOID_REASONS: ReadonlySet<string> = new Set<VoidReason>([
+  'payload',
+  'signature',
+  'author',
+  'authority',
+  'subject',
+  'device',
+  'proposal',
+  'head',
+  'generation',
+  'readers',
+]);
+
 /** A refusal decided on this device, carried as a code. */
 export class VssError extends Error {
-  constructor(readonly code: VssRefusalCode) {
-    super(`reporting scheme: ${code}`);
+  constructor(
+    readonly code: VssRefusalCode,
+    /** Only for `would-be-void`: the rule that voided the act, when the core said which. */
+    readonly reason?: VoidReason
+  ) {
+    super(`reporting scheme: ${code}${reason ? `:${reason}` : ''}`);
     this.name = 'VssError';
   }
+}
+
+/**
+ * Splits a code the core or the native side sent: `would-be-void:<rule>` carries the rule that voided
+ * the act after a colon, every other code is bare. The part before the colon stays the code every
+ * caller tests, so an old core sending the bare code still works.
+ */
+export function parseRefusal(text: string): { code: string; reason?: VoidReason } {
+  const at = text.indexOf(':');
+  if (at < 0) return { code: text };
+  const code = text.slice(0, at);
+  const reason = text.slice(at + 1);
+  if (code === 'would-be-void' && VOID_REASONS.has(reason)) {
+    return { code, reason: reason as VoidReason };
+  }
+  // A suffix this client does not know is dropped, and said: the act is still known to be void.
+  Log.d('VSS', `refusal ${text} carries no known rule, read as ${code}`);
+  return { code };
 }
 
 /** Runs a call into the core, whose refusals cross as bare codes, and types them here. */
@@ -75,7 +127,9 @@ export function judged<T>(run: () => T): T {
   try {
     return run();
   } catch (e) {
-    throw typeof e === 'string' ? new VssError(e as VssRefusalCode) : e;
+    if (typeof e !== 'string') throw e;
+    const { code, reason } = parseRefusal(e);
+    throw new VssError(code as VssRefusalCode, reason);
   }
 }
 

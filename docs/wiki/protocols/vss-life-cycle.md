@@ -84,9 +84,9 @@ Two defects were found, both fixed in the pull request that records this reading
    named. And every refusal of a life cycle write has its own words, classified by its code, never by its
    text: the core's `would-be-void`, `rekey-first`, `key-absent`, `device-mismatch`, `locked`, and the
    server's `retention`, `not-your-device`, `idle` (and `full`, already worded). The generic retry stays
-   for transport failures. The core does not carry the void reason across the wasm and Tauri boundary (the
-   code is the bare `would-be-void`), so the wording says the act no longer fits the dossier as it stands;
-   carrying the reason as a finer code is a change of that contract and of its shared vectors, not made here.
+   for transport failures. The core carries the void reason across the wasm and Tauri boundary since 2026-12-21: the code is
+   `would-be-void:<rule>` (the core's `VoidReason`, kebab-cased), parsed by `parseRefusal`, and the wording
+   gives `author`, `authority` and `proposal` their own message, any other rule the "the dossier moved on" one.
 
 ## Read on dev, 2026-12-21 (1.12.1-alpha.3): the referent menu entry, PASS
 

@@ -10,7 +10,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Log } from '$lib/utils/Log';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
-import { VssError, type VssRefusalCode } from '../engine';
+import { VssError, parseRefusal, type VssRefusalCode } from '../engine';
 import type { CaseView, SealedText } from '../lifecycle';
 
 /** A device as the team list shows it. */
@@ -200,7 +200,10 @@ async function call<T>(command: string, args: Record<string, unknown> = {}): Pro
     return await invoke<T>(command, args);
   } catch (e) {
     // The native side rejects with a bare code, or with a sentence for a failure it did not name.
-    if (typeof e === 'string' && NATIVE_CODES.has(e)) throw new VssError(e as VssRefusalCode);
+    if (typeof e === 'string') {
+      const { code, reason } = parseRefusal(e);
+      if (NATIVE_CODES.has(code)) throw new VssError(code as VssRefusalCode, reason);
+    }
     Log.d('VSS', `${command} failed: ${String(e)}`);
     throw e instanceof Error ? e : new Error(String(e));
   }

@@ -1,4 +1,5 @@
 import { m } from '$lib/paraglide/messages';
+import { Log } from '$lib/utils/Log';
 import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 import { VssError, type VssRefusalCode } from './engine';
@@ -15,11 +16,23 @@ const UNTRUSTED: ReadonlySet<VssRefusalCode> = new Set([
   'document',
 ]);
 
+/**
+ * What a voided act is told in: who may act, a proposal already settled, or (the rest, `subject`
+ * included) a dossier that moved on. Classified by the rule the core named, never by a text.
+ */
+function voidMessage(e: VssError): string {
+  Log.d('VSS', `an act would be void: ${e.reason ?? 'no rule named'}`);
+  if (e.reason === 'author') return m.vss_error_void_author();
+  if (e.reason === 'authority') return m.vss_error_void_authority();
+  if (e.reason === 'proposal') return m.vss_error_void_proposal();
+  return m.vss_error_would_be_void();
+}
+
 /** Why something did not work, in words somebody can act on. */
 export function failureMessage(e: unknown): string {
   if (isTransportFailure(e)) return m.vss_error_offline();
   if (e instanceof VssError) {
-    if (e.code === 'would-be-void') return m.vss_error_would_be_void();
+    if (e.code === 'would-be-void') return voidMessage(e);
     if (e.code === 'update-required') return m.vss_error_update();
     if (e.code === 'bad-code') return m.vss_error_bad_code();
     if (e.code === 'dropped') return m.vss_error_dropped();

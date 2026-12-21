@@ -90,7 +90,7 @@ impl VssError {
             Self::SealFault => "seal-fault",
             Self::BadCode => "bad-code",
             Self::RekeyFirst => "rekey-first",
-            Self::WouldBeVoid(_) => "would-be-void",
+            Self::WouldBeVoid(reason) => reason.wire_code(),
             Self::Randomness => "randomness",
             Self::Diverged => "diverged",
         }
@@ -122,9 +122,62 @@ pub enum VoidReason {
     Readers,
 }
 
+impl VoidReason {
+    /// The code a would-be-void refusal crosses the wasm and Tauri boundary as: `would-be-void:` and
+    /// the rule's kebab name, so the UI words each rule and a reader of the log tells them apart.
+    /// The part before the colon is the stable code every older client already knows.
+    pub fn wire_code(self) -> &'static str {
+        match self {
+            Self::Payload => "would-be-void:payload",
+            Self::Signature => "would-be-void:signature",
+            Self::Author => "would-be-void:author",
+            Self::Authority => "would-be-void:authority",
+            Self::Subject => "would-be-void:subject",
+            Self::Device => "would-be-void:device",
+            Self::Proposal => "would-be-void:proposal",
+            Self::Head => "would-be-void:head",
+            Self::Generation => "would-be-void:generation",
+            Self::Readers => "would-be-void:readers",
+        }
+    }
+}
+
 /// What an entry did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     Applied,
     Void(VoidReason),
+}
+
+#[cfg(test)]
+mod wire_code_tests {
+    use super::*;
+
+    const ALL: [VoidReason; 10] = [
+        VoidReason::Payload,
+        VoidReason::Signature,
+        VoidReason::Author,
+        VoidReason::Authority,
+        VoidReason::Subject,
+        VoidReason::Device,
+        VoidReason::Proposal,
+        VoidReason::Head,
+        VoidReason::Generation,
+        VoidReason::Readers,
+    ];
+
+    #[test]
+    fn each_void_reason_crosses_as_its_own_code_under_the_stable_prefix() {
+        let mut seen = std::collections::HashSet::new();
+        for reason in ALL {
+            let code = VssError::WouldBeVoid(reason).code();
+            assert!(code.starts_with("would-be-void:"), "{reason:?} -> {code}");
+            assert_eq!(
+                code.trim_start_matches("would-be-void:"),
+                format!("{reason:?}").to_lowercase(),
+                "the suffix is the rule's own name"
+            );
+            assert!(seen.insert(code), "{code} names two rules");
+        }
+    }
 }

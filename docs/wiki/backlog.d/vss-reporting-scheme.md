@@ -60,3 +60,31 @@ deposit before a scheme exists):
 - **The numbers the referents still owe**: the answer delay in the acknowledgement, the form's
   questions, the emergency resources. (Retention 5 years and erase delay 14 days are decided and
   changeable per scheme; the privacy policy states them.)
+
+## What still blocks the switch-on, read 2026-12-21 (`1.12.2` is the stable that ships it)
+
+The switch is already MERGED: `VSS_ENABLED` is `literal:true` on both estates in
+`infrastructure/deploy/env-manifest.tsv` (#5060), so the next stable that production deploys opens the
+routes, with no scheme. Nothing below blocks the DEPLOY by a gate; each line is a condition to meet before
+the owner's go, or a reason to set that row back to `false` for the cut.
+
+**Code (this pull request removes the first line; the rest is not blocking):**
+
+1. ~~The void reason crossed the boundary as the bare `would-be-void`~~ - carried as `would-be-void:<rule>`
+   since this pull request (core, wasm, Tauri, the three worded rules). A referent hitting a void entry was
+   told a specific message that was wrong for author, authority and proposal; with no scheme this cannot
+   reach a user, but with a real scheme it would.
+2. Nothing else in the code is open for the switch-on with no scheme: slices 1 to 4 are merged, read on dev
+   (slice 4 PASS 2026-12-20, the menu entry PASS 2026-12-21).
+
+**Readings:** none owed against the version in the plan (gate 9 would refuse the stable). The one
+production check cannot be a `Reading owed` entry (see above): after `1.12.2` deploys,
+`GET https://canari.emse.fr/api/public/vss/dispositifs` must answer `200` with an empty list.
+
+**Owner-only steps, none blocking the switch-on with no scheme, all blocking the FIRST REAL scheme:**
+
+- The written request to the school's IT department to exempt `/api/public/vss/` and `/vss` from the host
+  proxy's access log (the host is theirs).
+- Creating the school's scheme with the real salaried referent as root, and shipping its root fingerprint
+  in an app release ([why](../protocols/vss-dossiers.md#the-referent-chain)).
+- The numbers the referents owe: the answer delay, the form's questions, the emergency resources.
