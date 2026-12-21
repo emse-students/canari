@@ -117,6 +117,7 @@ export class CanaquizService {
           `[CANAQUIZ] create refused: user=${userId.slice(0, 8)} does not manage the forms of association ${dto.associationId.slice(0, 8)}`
         );
         throw new ForbiddenException({
+          statusCode: 403,
           code: CANAQUIZ_ASSOCIATION_NOT_YOURS,
           message: "Only a member allowed to manage this association's forms may create its quiz.",
         });
@@ -174,6 +175,7 @@ export class CanaquizService {
           `[CANAQUIZ] update of ${quizId.slice(0, 8)} refused: stale revision ${String(dto.revision)}`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: CANAQUIZ_REVISION_CONFLICT,
           message: 'The quiz was saved by someone else since this editor was opened.',
         });
@@ -266,6 +268,7 @@ export class CanaquizService {
       `[CANAQUIZ] rewrite of ${quiz.id.slice(0, 8)} refused: user=${userId.slice(0, 8)} regulates it but is not its organiser's own member`
     );
     throw new ForbiddenException({
+      statusCode: 403,
       code: CANAQUIZ_REWRITE_OWNER_ONLY,
       message:
         "Only the organising association's members allowed to manage its forms, or a personal quiz's owner, may rewrite a quiz.",

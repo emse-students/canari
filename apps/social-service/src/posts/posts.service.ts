@@ -214,6 +214,7 @@ import {
   republishersOf,
   type Republisher,
 } from './republication-sql';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 /** What the writer rule (`viewerSeesWriter`) reads of a reader: the moderation half of the context. */
 type WriterViewer = Pick<PostViewerContext, 'viewerId' | 'isGlobalAdmin' | 'moderatedIds'>;
@@ -1415,7 +1416,7 @@ export class PostsService {
           e instanceof Error ? e.message : String(e)
         }`
       );
-      throw new ServiceUnavailableException('The reel video could not be verified, try again');
+      throw new ServiceUnavailableException(postAreaRefusal('REEL_VIDEO_UNVERIFIABLE'));
     }
     if (refused.length > 0) {
       this.logger.warn(
@@ -1429,15 +1430,14 @@ export class PostsService {
           `[REEL] ${authorId.slice(0, 8)}: all ${refused.length} refused blob(s) are their own pending upload past its window - answered ${REEL_MEDIA_EXPIRED}`
         );
         throw new BadRequestException({
+          statusCode: 400,
           code: REEL_MEDIA_EXPIRED,
           message: "the reel's upload expired before it was published - upload it again",
         });
       }
       // The pending window is the MEDIA service's (MEDIA_PENDING_REEL_TTL_MS), so it is not spelled
       // here: a duration written in this sentence is one env change away from a lie.
-      throw new BadRequestException(
-        "a reel's video must be a file you uploaded yourself that still exists - an unclaimed upload ('reel-pending') expires after the media service's pending window, upload it again"
-      );
+      throw new BadRequestException(postAreaRefusal('REEL_VIDEO_NOT_OWN_UPLOAD'));
     }
   }
 
@@ -1484,7 +1484,7 @@ export class PostsService {
     const post = await this.postRepo.findOne({ where: { id: postId } });
     if (!post) {
       this.logger.debug(`${intent} ${postId} withheld: no such post`);
-      throw new NotFoundException('Post not found');
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     }
     const blockedIds = await this.assertOpenable(post, { ...opts, viewerId }, intent);
     return { post, blockedIds };
@@ -1645,7 +1645,7 @@ export class PostsService {
       );
       await this.postRepo.delete({ id: clientId });
       await this.mediaRetention.release(postMediaIds({ media: data.media }));
-      throw new GoneException('This post was deleted');
+      throw new GoneException(postAreaRefusal('POST_DELETED'));
     }
     await this.invalidateListCache();
     // The usage dashboard's daily total (docs/wiki/usage-dashboard.md): a post or a CanaReel MADE
@@ -1723,7 +1723,7 @@ export class PostsService {
   async withdrawPost(postId: string, userId: string, mediaIds: string[] = []) {
     const before = await this.postRepo.findOne({ where: { id: postId } });
     if (before && before.authorId !== userId) {
-      throw new ConflictException("This post id is another author's");
+      throw new ConflictException(postAreaRefusal('POST_ID_ANOTHER_AUTHOR'));
     }
     await this.postRepo.query(
       'INSERT INTO deleted_post_ids (id) VALUES ($1) ON CONFLICT (id) DO NOTHING',
@@ -1736,7 +1736,7 @@ export class PostsService {
       this.logger.warn(
         `[POST-WITHDRAW] post ${postId.slice(0, 8)}: another author's row appeared - left, tombstone taken back`
       );
-      throw new ConflictException("This post id is another author's");
+      throw new ConflictException(postAreaRefusal('POST_ID_ANOTHER_AUTHOR'));
     }
     // The ids the queue names are NOT released to the idle window first: released, they would no
     // longer be `archive`, media-service would refuse to delete them, and they would wait out the
@@ -2363,7 +2363,7 @@ export class PostsService {
     if (!(VIEW_AS_FEEDS as readonly string[]).includes(params.feed)) {
       // A ranked feed WRITES its snapshot: refused here whatever the caller's validation did.
       this.logger.warn(`[VIEW_AS] refused feed ${String(params.feed)}: not a read-only feed`);
-      throw new BadRequestException('This feed cannot be read as a member');
+      throw new BadRequestException(postAreaRefusal('FEED_NOT_MEMBER_READABLE'));
     }
     this.logger.debug(`[VIEW_AS] list ${params.feed}: read-only, no cache, no snapshot`);
     const listParams: ListPostsParams = {
@@ -2870,6 +2870,7 @@ export class PostsService {
         `[RANKED] ${arm.list}: a page at offset ${offset} without the asOf of its ranking - refused`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: RANKING_PAGE_INVALID,
         message: 'A later page of a ranked list names the asOf of its first page',
       });
@@ -2884,6 +2885,7 @@ export class PostsService {
           `[RANKED] ${arm.list}: the ranking of ${params.asOf} could not be read - 503: ${e instanceof Error ? e.message : String(e)}`
         );
         throw new ServiceUnavailableException({
+          statusCode: 503,
           code: RANKING_UNAVAILABLE,
           message: 'The ranking could not be read',
         });
@@ -2894,7 +2896,11 @@ export class PostsService {
         this.logger.log(
           `[RANKED] ${arm.list}: the ranking of ${params.asOf} is gone (offset ${offset}) - 410`
         );
-        throw new GoneException({ code: RANKING_GONE, message: 'The ranking is gone' });
+        throw new GoneException({
+          statusCode: 410,
+          code: RANKING_GONE,
+          message: 'The ranking is gone',
+        });
       }
     } else {
       snapshot = await this.rankWindow(arm);
@@ -2911,6 +2917,7 @@ export class PostsService {
           `[RANKED] ${arm.list}: the ranking of ${snapshot.asOf} could not be kept - 503: ${e instanceof Error ? e.message : String(e)}`
         );
         throw new ServiceUnavailableException({
+          statusCode: 503,
           code: RANKING_UNAVAILABLE,
           message: 'The ranking could not be kept',
         });
@@ -2925,6 +2932,7 @@ export class PostsService {
         `[RANKED] ${arm.list}: offset ${offset} ${params.cursor ? 'with' : 'without'} a tail cursor, window of ${kept.ids.length} - refused`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: RANKING_PAGE_INVALID,
         message: 'A tail page names the cursor of the last tail row, and only past the window',
       });
@@ -3146,7 +3154,7 @@ export class PostsService {
     reason?: string
   ): Promise<{ ok: boolean }> {
     const exists = await this.postRepo.exists({ where: { id: postId } });
-    if (!exists) throw new NotFoundException('Post not found');
+    if (!exists) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     // A CONDITIONAL write, as an unhide's: of two concurrent hides one changes the row, and only that
     // one drops the republications and is journaled.
     await this.moderatePostFlag(
@@ -3377,12 +3385,12 @@ export class PostsService {
     }
   ) {
     const post = await this.postRepo.findOne({ where: { id } });
-    if (!post) throw new NotFoundException('Post not found');
+    if (!post) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     if (post.kind === 'replay' && opts?.withReplays !== true) {
       this.logger.debug(
         `[VISIBILITY] ${id} is a replay, withheld from a client that cannot draw one`
       );
-      throw new NotFoundException('Post not found');
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     }
     const allowHidden = opts?.allowHidden ?? (await this.moderatesPost(post.id, opts));
     // THE ONE PURE READ that opens a post moderation hid to the person whose content it is, read-only
@@ -3505,8 +3513,9 @@ export class PostsService {
       `[VISIBILITY] ${intent} ${post.id} withheld from ${opts.viewerId?.slice(0, 8)}: ${verdict.why}`
     );
     // The 403 only ever follows a passed audience term, so it confirms nothing to an outsider.
-    if (verdict.refusal === 'hidden') throw new ForbiddenException('Post not available');
-    throw new NotFoundException('Post not found');
+    if (verdict.refusal === 'hidden')
+      throw new ForbiddenException(postAreaRefusal('POST_NOT_AVAILABLE'));
+    throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
   }
 
   /**
@@ -3676,7 +3685,7 @@ export class PostsService {
       const locked = await m
         .getRepository(Post)
         .findOne({ where: { id: postId }, lock: { mode: 'pessimistic_write' } });
-      if (!locked) throw new NotFoundException('Post not found');
+      if (!locked) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
       if (editId && (await enterEdit(m, editId, postId, userId)) === 'replay') {
         return { post: locked, applied: false };
       }
@@ -3709,7 +3718,7 @@ export class PostsService {
     if (data.editId)
       await assertEditNotWithdrawn(this.postRepo.manager, data.editId, postId, userId);
     const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
+    if (!post) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     await this.assertMayEdit(post, userId, isGlobalAdmin);
     const proven = new Set(postMediaIds(post));
     if (post.kind === 'reel' || post.kind === 'replay') return proven;
@@ -3777,7 +3786,7 @@ export class PostsService {
     // A reel - and a live replay, whose shape the server wrote (docs/wiki/live-replays.md) - is
     // edited by its caption alone; a post's text-or-media rule is the DTO's.
     if (post.kind === 'reel' || post.kind === 'replay') {
-      if (isExpiredPost(post)) throw new NotFoundException('Post not found');
+      if (isExpiredPost(post)) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
       assertReelEditShape(data);
       post.markdown = data.markdown;
       return repo.save(post);
@@ -3799,6 +3808,7 @@ export class PostsService {
           `[EDIT-QUEUE] post ${post.id.slice(0, 8)} changed between the proofs and the lock: ${unproven.length} media not proven, edit refused`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: POST_EDIT_STALE,
           message: 'This post changed while the edit was sent',
         });
@@ -3898,6 +3908,7 @@ export class PostsService {
       // offered on it, whatever the association's type.
       this.logger.warn(`[STUDENTS_ONLY] refused on live replay ${post.id.slice(0, 8)} (D8)`);
       throw new BadRequestException({
+        statusCode: 400,
         code: STUDENTS_ONLY_NOT_OFFERED,
         message: 'A live replay keeps the audience of its live.',
       });
@@ -3930,6 +3941,7 @@ export class PostsService {
     if (post.kind === 'replay') {
       this.logger.warn(`[INSTITUTION_REACH] refused on live replay ${post.id.slice(0, 8)} (D8)`);
       throw new BadRequestException({
+        statusCode: 400,
         code: INSTITUTION_REACH_CODES.notOffered,
         message: 'A live replay keeps the audience of its live.',
       });
@@ -3967,7 +3979,7 @@ export class PostsService {
       this.logger.debug(
         `[INSTITUTION_REACH] options of ${associationId.slice(0, 8)}: not a publisher`
       );
-      throw new ForbiddenException('You may not publish as this association');
+      throw new ForbiddenException(postAreaRefusal('PUBLISH_AS_ASSOCIATION_FORBIDDEN'));
     }
     // The not-offered refusal and the statement are the shared module's, which the event form's
     // options route asks too (owner, 2026-11-13: one model with posts).
@@ -4012,6 +4024,7 @@ export class PostsService {
       if (post.hiddenByModeration === true) {
         this.logger.log(`[PERM] edit of post ${post.id} refused: moderation hid it (read-only)`);
         throw new ForbiddenException({
+          statusCode: 403,
           code: POST_HIDDEN_READ_ONLY,
           message: 'This post was hidden by moderation and can only be read',
         });
@@ -4022,6 +4035,7 @@ export class PostsService {
       `[PERM] edit of post ${post.id} refused to ${userId ? userId.slice(0, 8) : 'anonymous'} (admin=${isGlobalAdmin}): the author alone edits`
     );
     throw new ForbiddenException({
+      statusCode: 403,
       code: POST_EDIT_PUBLISHER_ONLY,
       message: "Only a post's author may change its text",
     });
@@ -4044,7 +4058,7 @@ export class PostsService {
     isGlobalAdmin: boolean
   ): Promise<'publisher' | 'moderator'> {
     if (isGlobalAdmin) return post.authorId === userId ? 'publisher' : 'moderator';
-    if (!userId) throw new UnauthorizedException('Not your post');
+    if (!userId) throw new UnauthorizedException(postAreaRefusal('NOT_YOUR_POST'));
     if (await this.isPublisherOf(post, userId)) return 'publisher';
     if (await this.associationsService.mayModeratePost(userId, post.id)) return 'moderator';
     this.logger.debug(
@@ -4066,7 +4080,7 @@ export class PostsService {
     } = {}
   ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
+    if (!post) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     const capacity = await this.assertMayManage(post, userId, isAdmin);
     // Read before the row goes: its media ids are only in the row.
     const orphanedMedia = [...postMediaIds(post), ...commentMediaIds(post.comments)];

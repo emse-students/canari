@@ -42,6 +42,7 @@ export interface ValidQuestion {
 /** The refusal of one question, carrying the rule it broke (`reason`) and where (`index`). */
 export function questionRefusal(reason: CanaquizReason, index?: number): BadRequestException {
   return new BadRequestException({
+    statusCode: 400,
     code: CANAQUIZ_INVALID,
     reason,
     ...(index === undefined ? {} : { index }),

@@ -115,7 +115,7 @@ export function dependencyRefusal(
 
 /** The typed 409 a refusal reaches the client as. */
 export function dependencyConflict(code: string, message: string): ConflictException {
-  return new ConflictException({ code, message });
+  return new ConflictException({ statusCode: 409, code, message });
 }
 
 /**

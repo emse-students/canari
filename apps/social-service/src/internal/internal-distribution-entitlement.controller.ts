@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { ChannelService } from '../channels/channel.service';
 import { assertInternalSecret } from './internal-secret.util';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
 
 interface EntitlementBody {
   /** Which kind of scope owns the key-distribution group: a community, or a private salon. */
@@ -50,7 +51,7 @@ export class InternalDistributionEntitlementController {
       .toLowerCase();
     if ((kind !== 'workspace' && kind !== 'channel') || !scopeId || !userId) {
       this.logger.warn(`[DISTRIBUTION_GROUP] entitlement refused: malformed body kind=${kind}`);
-      throw new BadRequestException('kind (workspace|channel), scopeId and userId are required');
+      throw new BadRequestException(internalAreaRefusal('ENTITLEMENT_SCOPE_REQUIRED'));
     }
     const verdict = await this.channels.distributionGroupEntitlement(kind, scopeId, userId);
     const entitled = verdict.entitled;
@@ -101,9 +102,7 @@ export class InternalDistributionEntitlementController {
       departure < 1
     ) {
       this.logger.warn(`[DISTRIBUTION_GROUP] departure outcome refused: malformed body`);
-      throw new BadRequestException(
-        'groupId (uuid), userId and departure (integer >= 1) are required'
-      );
+      throw new BadRequestException(internalAreaRefusal('ENTITLEMENT_DEPARTURE_REQUIRED'));
     }
     return { outcome: await this.channels.decideDistributionDeparture(groupId, userId, departure) };
   }

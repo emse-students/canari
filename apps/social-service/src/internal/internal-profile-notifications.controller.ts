@@ -12,6 +12,7 @@ import { PostNotificationsService } from '../posts/post-notifications.service';
 import { SYSTEM_ACTOR_ID, SYSTEM_ACTOR_NAME } from '../posts/system-actor';
 import { assertInternalSecret } from './internal-secret.util';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
 
 /** The two answers an admin can give to a profile correction request (D10). */
 export const PROFILE_CORRECTION_OUTCOMES = ['applied', 'refused'] as const;
@@ -88,7 +89,7 @@ export class InternalProfileNotificationsController {
     assertInternalSecret(secret);
     if (!body?.requestId || !body.requesterId) {
       this.logger.warn('[PROFILE_NOTIFY] filed notice refused: malformed body');
-      throw new BadRequestException('requestId and requesterId are required');
+      throw new BadRequestException(internalAreaRefusal('PROFILE_NOTIFICATION_REQUEST_REQUIRED'));
     }
     const told = await this.adminQueues.announceProfileCorrection(body.requestId, body.requesterId);
     return { told };
@@ -109,7 +110,7 @@ export class InternalProfileNotificationsController {
       this.logger.warn(
         `[PROFILE_NOTIFY] refused: malformed body (outcome=${String(body?.outcome)})`
       );
-      throw new BadRequestException('recipientId, requestId and a known outcome are required');
+      throw new BadRequestException(internalAreaRefusal('PROFILE_NOTIFICATION_OUTCOME_REQUIRED'));
     }
     // The request left the admins' queue: every global admin recounts (never throws: logged).
     await this.adminQueues.queueChanged({ queue: 'profile-corrections' });
@@ -143,7 +144,7 @@ export class InternalProfileNotificationsController {
     assertInternalSecret(secret);
     if (!body?.recipientId || !body.mergeId) {
       this.logger.warn('[ALUMNI_MERGE_NOTIFY] refused: malformed body');
-      throw new BadRequestException('recipientId and mergeId are required');
+      throw new BadRequestException(internalAreaRefusal('PROFILE_NOTIFICATION_MERGE_REQUIRED'));
     }
     await this.notifications.createNotification({
       recipientId: body.recipientId,

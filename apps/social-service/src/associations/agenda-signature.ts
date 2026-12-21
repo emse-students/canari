@@ -88,6 +88,7 @@ export function assertAgendaSignature(sel: SignedSelection, sig: string | undefi
   const received = sig?.trim();
   if (!received) {
     throw new ForbiddenException({
+      statusCode: 403,
       code: AGENDA_SIGNATURE_REQUIRED,
       message: 'This agenda selection needs a signed link: subscribe again from the Canari app',
     });
@@ -97,6 +98,7 @@ export function assertAgendaSignature(sel: SignedSelection, sig: string | undefi
   if (got.length !== expected.length || !crypto.timingSafeEqual(expected, got)) {
     logger.warn(`[AGENDA_SIG] refused a signature for ${canonicalAgendaSelection(sel)}`);
     throw new ForbiddenException({
+      statusCode: 403,
       code: AGENDA_SIGNATURE_INVALID,
       message: 'The signature does not match this agenda selection',
     });

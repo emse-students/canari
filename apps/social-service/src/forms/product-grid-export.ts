@@ -46,6 +46,7 @@ export function productGridExportLabels(
   if (productGridItems(items).length === 0) return null;
   if (!labels.productGrid) {
     throw new BadRequestException({
+      statusCode: 400,
       code: 'EXPORT_LABELS_PRODUCT_GRID_MISSING',
       message: 'export labels "productGrid" are required for a form with a product grid',
     });
@@ -171,6 +172,7 @@ export function parseExportFormat(raw: string | undefined): SubmissionsExportFor
   if ((SUBMISSIONS_EXPORT_FORMATS as readonly string[]).includes(raw))
     return raw as SubmissionsExportFormat;
   throw new BadRequestException({
+    statusCode: 400,
     code: 'EXPORT_FORMAT_UNKNOWN',
     message: `export format "${raw}" is not one of ${SUBMISSIONS_EXPORT_FORMATS.join(', ')}`,
   });
@@ -186,6 +188,7 @@ export function assertExportFormatFits(
 ): void {
   if (format === 'xlsx' || gridWords) return;
   throw new BadRequestException({
+    statusCode: 400,
     code: 'EXPORT_FORMAT_NEEDS_PRODUCT_GRID',
     message: `export format "${format}" needs a form with a product grid`,
   });

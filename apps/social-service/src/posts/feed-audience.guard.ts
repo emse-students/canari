@@ -10,6 +10,7 @@ import { Repository } from 'typeorm';
 import type { Request } from 'express';
 import { Post } from './entities/post.entity';
 import { readInFeedAudience } from '../spaces/reader-spaces';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 /**
  * REFUSES A READ OF THE SOCIAL FEED TO ANYBODY OUTSIDE ITS AUDIENCE.
@@ -55,12 +56,12 @@ export class FeedAudienceGuard implements CanActivate {
     // none means the pair was not applied - a wiring mistake, refused rather than guessed at.
     if (!userId) {
       this.logger.warn('[FEED_GATE] no x-user-id behind the guard - NginxAuthGuard not applied?');
-      throw new ForbiddenException('The social feed is not available to this account');
+      throw new ForbiddenException(postAreaRefusal('SOCIAL_FEED_NOT_AVAILABLE'));
     }
 
     if (!(await readInFeedAudience(this.postRepo.manager, userId))) {
       this.logger.debug(`[FEED_GATE] refused ${userId.slice(0, 8)}: no space, no association`);
-      throw new ForbiddenException('The social feed is not available to this account');
+      throw new ForbiddenException(postAreaRefusal('SOCIAL_FEED_NOT_AVAILABLE'));
     }
     return true;
   }

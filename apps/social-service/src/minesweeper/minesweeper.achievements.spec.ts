@@ -155,7 +155,10 @@ describe('the replay tally', () => {
       const i = play.cells.findIndex((c, k) => {
         if (c.state !== 'revealed' || c.adjacent === 0) return false;
         const around = [-1, 0, 1].flatMap((dy) =>
-          [-1, 0, 1].map((dx) => ({ x: (k % play.width) + dx, y: Math.floor(k / play.width) + dy }))
+          [-1, 0, 1].map((dx) => ({
+            x: (k % play.width) + dx,
+            y: Math.floor(k / play.width) + dy,
+          }))
         );
         const hid = around.filter(
           (p) =>

@@ -4,6 +4,7 @@ import type { DataSource } from 'typeorm';
 import { assertInternalSecret } from './internal-secret.util';
 import { queueMediaDeletes } from './media-delete-outbox';
 import { UnclassifiedMediaPass, type PassSummary } from './unclassified-media-pass.service';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
 
 /** `MEDIA_CLASSIFY_APPLY=1`: the classification pass may write classes. Anything else: dry run only. */
 export const classifyApplyOn = (): boolean => process.env.MEDIA_CLASSIFY_APPLY === '1';
@@ -57,7 +58,7 @@ export class UnclassifiedMediaPassController {
     assertInternalSecret(secret);
     const ids = body?.mediaIds;
     if (!Array.isArray(ids) || ids.length === 0 || ids.length > 50) {
-      throw new BadRequestException('mediaIds must hold 1 to 50 ids');
+      throw new BadRequestException(internalAreaRefusal('MEDIA_IDS_INVALID'));
     }
     const reason =
       typeof body?.reason === 'string' ? body.reason.slice(0, 80) : 'queued by a peer service';

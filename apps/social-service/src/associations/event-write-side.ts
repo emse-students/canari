@@ -51,6 +51,7 @@ const PARTNER_REFUSED_WHAT: Record<PartnerRefusedAction, string> = {
 /** The ONE refusal of a partner doing what only the organiser may (403, typed at the throw). */
 export function partnerOrganiserOnlyRefusal(action: PartnerRefusedAction): ForbiddenException {
   return new ForbiddenException({
+    statusCode: 403,
     code: CALENDAR_PARTNER_ORGANISER_ONLY,
     message: `Only the organiser of an event may change ${PARTNER_REFUSED_WHAT[action]}.`,
   });
@@ -68,6 +69,7 @@ export const CALENDAR_EVENT_REWRITE_ORGANISER_ONLY = 'CALENDAR_EVENT_REWRITE_ORG
 /** The ONE refusal of a rewrite by someone who is not the organiser's own `PROPOSE_EVENT` holder. */
 export function eventRewriteRefusal(): ForbiddenException {
   return new ForbiddenException({
+    statusCode: 403,
     code: CALENDAR_EVENT_REWRITE_ORGANISER_ONLY,
     message:
       'Only a member of the organising association holding PROPOSE_EVENT may rewrite an event; a validator regulates it (validate, reject, delete) but never rewrites it.',

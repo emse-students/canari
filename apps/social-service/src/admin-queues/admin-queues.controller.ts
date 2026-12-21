@@ -19,6 +19,7 @@ import {
   type AdminQueueUnseen,
   type SeenQueueKey,
 } from './admin-queues.service';
+import { adminQueueRefusal } from '../common/admin-queue-refusal-codes';
 
 /**
  * `GET /api/moderation/admin-queues`: the pending counts behind every admin badge (owner,
@@ -63,7 +64,9 @@ export class AdminQueuesController {
     @Headers('x-global-admin') ga?: string
   ): Promise<{ marked: number; counts: AdminQueueCounts; unseen: AdminQueueUnseen }> {
     if (!(SEEN_QUEUE_KEYS as readonly string[]).includes(queue)) {
-      throw new BadRequestException(`No seen marker for the queue "${queue}"`);
+      throw new BadRequestException(
+        adminQueueRefusal('ADMIN_QUEUE_NO_SEEN_MARKER', `No seen marker for the queue "${queue}"`)
+      );
     }
     const ids = body?.ids;
     if (
@@ -71,7 +74,12 @@ export class AdminQueuesController {
       ids.length > MAX_SEEN_IDS ||
       ids.some((i) => typeof i !== 'string')
     ) {
-      throw new BadRequestException(`"ids" must be a list of at most ${MAX_SEEN_IDS} ids`);
+      throw new BadRequestException(
+        adminQueueRefusal(
+          'ADMIN_QUEUE_IDS_INVALID',
+          `"ids" must be a list of at most ${MAX_SEEN_IDS} ids`
+        )
+      );
     }
     return this.queues.markSeen(userId, ga === 'true', queue as SeenQueueKey, ids);
   }

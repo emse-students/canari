@@ -160,6 +160,7 @@ export function sameAnswer(a: unknown, b: unknown): boolean {
 /** The refusal of an edit on a form whose answers cannot be changed. */
 export function answerEditOff(): ForbiddenException {
   return new ForbiddenException({
+    statusCode: 403,
     code: FORM_ANSWER_EDIT_OFF,
     message: 'The answers to this form cannot be changed.',
   });
@@ -168,6 +169,7 @@ export function answerEditOff(): ForbiddenException {
 /** The refusal of an edit changing a price-affecting question, naming it. */
 export function answerLocked(itemId: string): ConflictException {
   return new ConflictException({
+    statusCode: 409,
     code: FORM_ANSWER_LOCKED,
     message: 'This question decides the price and cannot be changed once the answer is sent.',
     itemId,
@@ -177,6 +179,7 @@ export function answerLocked(itemId: string): ConflictException {
 /** The refusal of an edit of a row that is no longer an answer. */
 export function answerNotEditable(): ConflictException {
   return new ConflictException({
+    statusCode: 409,
     code: FORM_ANSWER_NOT_EDITABLE,
     message: 'This answer was cancelled or has expired: there is nothing left to change.',
   });
@@ -188,5 +191,9 @@ export function answerNotEditable(): ConflictException {
  * caller learns nothing about an answer that is not theirs.
  */
 export function answerNotFound(): NotFoundException {
-  return new NotFoundException({ code: FORM_ANSWER_NOT_FOUND, message: 'Answer not found.' });
+  return new NotFoundException({
+    statusCode: 404,
+    code: FORM_ANSWER_NOT_FOUND,
+    message: 'Answer not found.',
+  });
 }

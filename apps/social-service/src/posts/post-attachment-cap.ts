@@ -18,6 +18,7 @@ export const POST_ATTACHMENTS_TOO_MANY = 'POST_ATTACHMENTS_TOO_MANY';
 /** The refusal of a write that would leave a post with more than {@link POST_ATTACHMENTS_MAX}. */
 export function postAttachmentsTooManyRefusal(count: number): BadRequestException {
   return new BadRequestException({
+    statusCode: 400,
     code: POST_ATTACHMENTS_TOO_MANY,
     max: POST_ATTACHMENTS_MAX,
     message: `A post has at most ${POST_ATTACHMENTS_MAX} attachments (asked for ${count}).`,

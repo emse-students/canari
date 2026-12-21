@@ -92,9 +92,9 @@ export interface HandoverPlan {
 type Refusal = { status: 400 | 403 | 409; code: string; message: string };
 
 function refuse({ status, code, message }: Refusal): never {
-  if (status === 403) throw new ForbiddenException({ code, message });
-  if (status === 400) throw new BadRequestException({ code, message });
-  throw new ConflictException({ code, message });
+  if (status === 403) throw new ForbiddenException({ statusCode: 403, code, message });
+  if (status === 400) throw new BadRequestException({ statusCode: 400, code, message });
+  throw new ConflictException({ statusCode: 409, code, message });
 }
 
 /**

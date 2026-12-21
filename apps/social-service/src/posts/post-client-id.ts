@@ -1,4 +1,5 @@
 import { ConflictException, GoneException } from '@nestjs/common';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 /**
  * A POST CREATED TWICE IS ONE POST: the id is the client's, so a resend is recognised by DURABLE
@@ -37,8 +38,8 @@ export function clientIdVerdict(
 ): ClientIdVerdict {
   if (existing) {
     if (existing.authorId === authorId) return 'replay';
-    throw new ConflictException('This post id is already taken');
+    throw new ConflictException(postAreaRefusal('POST_ID_TAKEN'));
   }
-  if (deleted) throw new GoneException('This post was deleted');
+  if (deleted) throw new GoneException(postAreaRefusal('POST_DELETED'));
   return 'create';
 }

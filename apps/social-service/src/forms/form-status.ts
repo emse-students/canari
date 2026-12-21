@@ -59,6 +59,7 @@ export async function assertFormNotDraft(
   );
   if (rows[0]?.status !== FORM_DRAFT) return;
   throw new BadRequestException({
+    statusCode: 400,
     code: FORM_IS_DRAFT,
     message: `A draft form cannot be attached to ${what}: publish it first.`,
   });

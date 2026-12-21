@@ -85,12 +85,14 @@ export function paymentsNotReady(
 ): ConflictException {
   if (cause === 'request-blocked' || cause === 'request-refused') {
     return new ConflictException({
+      statusCode: 409,
       code: PAYMENTS_BLOCKED,
       delegated,
       message: 'Lydia refused the payment account of this association',
     });
   }
   return new ConflictException({
+    statusCode: 409,
     code: PAYMENTS_NOT_ACTIVATED,
     delegated,
     message: 'This association cannot receive online payments yet',

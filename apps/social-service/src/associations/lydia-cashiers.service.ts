@@ -154,7 +154,7 @@ const LIVE_ROWS_SQL = `SELECT id, "userId", role, "phoneSealed", "previousPhoneS
  FOR UPDATE`;
 
 function conflict(code: string, message: string): ConflictException {
-  return new ConflictException({ code, message });
+  return new ConflictException({ statusCode: 409, code, message });
 }
 
 /** The claim token of a body, or the 400 that says it is missing. */
@@ -528,6 +528,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
     if (!(await this.associations.isMember(input.userId, id))) {
       this.logger.warn(`[LYDIA-CASHIER] add refused on ${sanitizeLog(id)}: not a member`);
       throw new BadRequestException({
+        statusCode: 400,
         code: LYDIA_CASHIER_NOT_A_MEMBER,
         message: 'A cashier must be a member of the association',
       });
@@ -573,7 +574,11 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
       const row = rows.find((r) => r.id === input.cashierId);
       if (!row) {
         this.logger.warn(`[LYDIA-CASHIER] role change refused on ${sanitizeLog(id)}: no such row`);
-        throw new NotFoundException({ code: LYDIA_CASHIER_NOT_FOUND, message: 'No such cashier' });
+        throw new NotFoundException({
+          statusCode: 404,
+          code: LYDIA_CASHIER_NOT_FOUND,
+          message: 'No such cashier',
+        });
       }
       if (row.role === 'responsable') {
         this.logger.warn(`[LYDIA-CASHIER] role change refused on ${sanitizeLog(id)}: Responsable`);
@@ -605,6 +610,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
       this.logger.warn(`[LYDIA-CASHIER] role change refused on ${sanitizeLog(id)}: not a member`);
       await this.release(id, claimed.claimToken);
       throw new BadRequestException({
+        statusCode: 400,
         code: LYDIA_CASHIER_NOT_A_MEMBER,
         message: 'A cashier must be a member of the association',
       });
@@ -1076,6 +1082,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
           if (rows.length === 0) {
             this.logger.warn(`[LYDIA-CASHIER] record refused on ${sanitizeLog(id)}: row gone`);
             throw new NotFoundException({
+              statusCode: 404,
               code: LYDIA_CASHIER_NOT_FOUND,
               message: 'No such cashier',
             });
@@ -1224,7 +1231,11 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
     const row = rows.find((r) => r.id === input.cashierId);
     if (!row || (input.number === 'previous' && !row.previousPhoneSealed)) {
       this.logger.warn(`[LYDIA-CASHIER] revoke refused on ${sanitizeLog(id)}: no such number`);
-      throw new NotFoundException({ code: LYDIA_CASHIER_NOT_FOUND, message: 'No such cashier' });
+      throw new NotFoundException({
+        statusCode: 404,
+        code: LYDIA_CASHIER_NOT_FOUND,
+        message: 'No such cashier',
+      });
     }
     if (input.number === 'current' && row.role === 'responsable') {
       this.logger.warn(

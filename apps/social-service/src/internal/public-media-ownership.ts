@@ -2,6 +2,8 @@ import { ForbiddenException, Logger, ServiceUnavailableException } from '@nestjs
 import type { EntityManager } from 'typeorm';
 import { lockMediaReferences } from './media-delete-outbox';
 import { mediaUrl } from './service-urls';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
+import { associationRefusal } from '../common/association-refusal-codes';
 
 const logger = new Logger('PublicMediaOwnership');
 
@@ -37,7 +39,7 @@ export async function refusedPublicMediaOf(mediaIds: string[], ownerId: string):
         err instanceof Error ? err.message : String(err)
       }`
     );
-    throw new ServiceUnavailableException('The image could not be checked, try again');
+    throw new ServiceUnavailableException(internalAreaRefusal('IMAGE_UNCHECKABLE'));
   }
   const ownedSet = new Set(owned as string[]);
   return unique.filter((id) => !ownedSet.has(id));
@@ -63,6 +65,6 @@ export async function citePublicMediaInTx(
   const refused = await refusedPublicMediaOf(mediaIds, actorId);
   if (refused.length > 0) {
     log.warn(`[PUBLIC_MEDIA] ${what}: image refused, not uploaded by the actor`);
-    throw new ForbiddenException('That image is not yours to use');
+    throw new ForbiddenException(associationRefusal('IMAGE_NOT_YOURS'));
   }
 }

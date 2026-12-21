@@ -1,25 +1,8 @@
-## P2 - Server hardening: WAF body leaves, typed refusals, id validators and standing readers
+## P2 - Server hardening: WAF body leaves, id validators and standing readers
 
 target: 1.12.1
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
-### P2 - NO REFUSAL CAN BE TOLD FROM ANOTHER, BECAUSE ONLY SOME ENDPOINTS CLASSIFY AT THE THROW
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
-
-The English-on-a-French-screen sweep is finished ([durable-rules](../durable-rules.md), [social-service](../services/social-service.md)).
-Every frontend API module and the delivery and core services now classify at the throw (2026-10-10 to 2026-10-19: `ApiRefusalError`, `refusalFromResponse`, one stable code per actionable refusal worded by `describeRefusalCode`, [table](../services/chat-delivery-api.md#refusal-codes)). Worded but waiting for a caller that types the refusal: `NOT_A_MEMBER` on notification settings, `USER_BLOCKED` on add-member, `ADMIN_SELF_DEMOTE` (no admin screen calls it).
-**2026-11-30, first slice shipped:** the ten answers every community and salon route shares are coded ([social-service](../services/social-service-channels.md#refusal-codes)). **2026-12-20, second slice shipped:** `follows` and `moderation` have no bare sentence left (a test keeps it so), and the four mute sites and four comment-not-found sites of `posts` share one code each ([social-service-posts](../services/social-service-posts.md#a-follow-of-a-person-is-a-request-first)). **2026-12-21, third slice shipped:** `coorganisation`, `proposals`, `canaquiz`, `spaces`, `users` and `read-grants` (45 sites). **2026-12-21, fourth slice shipped:** `associations` (about 220 sites, one registry `common/association-refusal-codes.ts`). **2026-12-21, fifth slice shipped:** `forms` (about 130 sites, one registry `common/form-refusal-codes.ts`). **Still owed:** the rest of the social-service refusals, about 50 sites (`posts`, `channels`, `internal`, `minesweeper`, `pricing`, `public`, `admin-queues`), one registry and wording per service area, each area ending with the same guard (`refusal-body.spec.ts`: add its directory to the list). Build them with `refusalBody`, which repeats `statusCode` so `refusalOrigin` keeps reading a destructive 404 as the gateway's. The
-`sessionAuth.ts` site closed with step 2 of the damaged-MLS-state P1 (PK1): the init throws typed errors,
-and `serverProse.test.ts`'s allowlist is empty.
 
 ### P2 - burn down the request bodies the WAF guard records as debts
 

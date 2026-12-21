@@ -218,6 +218,7 @@ export class FormItemImagesService {
           `[FORM_IMAGE] save refused: media=${id.slice(0, 8)} is ${row ? `form=${row.formId?.slice(0, 8) ?? 'unbound'}'s` : 'not a recorded question image'}, cited by user=${callerId.slice(0, 8)} on form=${formId?.slice(0, 8) ?? 'new'}`
         );
         throw new BadRequestException({
+          statusCode: 400,
           code: 'QUESTION_IMAGE_NOT_YOURS',
           message: 'A question may show only an image uploaded for this form.',
         });

@@ -68,6 +68,7 @@ import {
   mentionContent,
   previewOf,
 } from '../push/push-content';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 /** Handles reactions, comments, polls, and form submissions on posts. */
 @Injectable()
@@ -108,12 +109,13 @@ export class PostInteractionsService {
    */
   async addReaction(postId: string, userId: string, reactionType: string, opened?: Post) {
     if (isUnsafeObjectKey(userId)) {
-      throw new BadRequestException('Invalid userId');
+      throw new BadRequestException(postAreaRefusal('USER_ID_INVALID'));
     }
     const post = opened ?? (await this.postRepo.findOne({ where: { id: postId } }));
     // A reel past its expiry is dead to every reader until the worker removes it; a reaction on it
     // would be content nobody can ever see.
-    if (!post || isExpiredPost(post)) throw new NotFoundException('Post not found');
+    if (!post || isExpiredPost(post))
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     const reactions = this.sanitizeReactions(post.reactions);
     const isNew = !reactions[userId];
     reactions[userId] = reactionType;
@@ -184,10 +186,10 @@ export class PostInteractionsService {
   /** Removes the user's reaction from a post. */
   async removeReaction(postId: string, userId: string) {
     if (isUnsafeObjectKey(userId)) {
-      throw new BadRequestException('Invalid userId');
+      throw new BadRequestException(postAreaRefusal('USER_ID_INVALID'));
     }
     const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
+    if (!post) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     const reactions = this.sanitizeReactions(post.reactions);
     delete reactions[userId];
     post.reactions = reactions;
@@ -224,7 +226,8 @@ export class PostInteractionsService {
     isGlobalAdmin = false
   ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post || isExpiredPost(post)) throw new NotFoundException('Post not found');
+    if (!post || isExpiredPost(post))
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
 
     // The picture must be the writer's own upload: deleting this comment releases the blob it names.
     if (data.media?.mediaId) {
@@ -283,7 +286,7 @@ export class PostInteractionsService {
         }
         const found = data.parentId ? existing.find((c) => c.id === data.parentId) : undefined;
         if (data.parentId) {
-          if (!found) throw new NotFoundException('Parent comment not found');
+          if (!found) throw new NotFoundException(postAreaRefusal('PARENT_COMMENT_NOT_FOUND'));
           refuseRemovedByModeration(found, 'reply');
           // Enforce max nesting depth of 3 to prevent DoS via deeply nested threads.
           let depth = 1;
@@ -292,8 +295,7 @@ export class PostInteractionsService {
             const parentId: string = current.parentId;
             current = existing.find((c) => c.id === parentId);
             depth++;
-            if (depth >= 3)
-              throw new BadRequestException('Comment nesting limit reached (max 3 levels)');
+            if (depth >= 3) throw new BadRequestException(postAreaRefusal('COMMENT_NESTING_LIMIT'));
           }
         }
         const replyToId = resolveReplyToId(existing, data.parentId, data.replyToId);
@@ -547,7 +549,7 @@ export class PostInteractionsService {
     opts: { muted?: boolean; liked?: boolean } = {}
   ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
+    if (!post) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     const comment = await writeComments(this.postRepo.manager, postId, (comments) => {
       const found = comments.find((c) => c.id === commentId);
       if (!found) throw new NotFoundException(commentNotFoundBody());
@@ -586,7 +588,7 @@ export class PostInteractionsService {
     isGlobalAdmin = false
   ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
+    if (!post) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     const comment = await writeComments(this.postRepo.manager, postId, async (comments) => {
       const found = comments.find((c) => c.id === commentId);
       if (!found) throw new NotFoundException(commentNotFoundBody());
@@ -600,6 +602,7 @@ export class PostInteractionsService {
           `[PERM] comment edit refused: not its author user=${userId.slice(0, 8)} post=${postId.slice(0, 8)} moderator=${viewer.isModerator}`
         );
         throw new ForbiddenException({
+          statusCode: 403,
           code: COMMENT_EDIT_AUTHOR_ONLY,
           message: "Only a comment's author may change its text",
         });
@@ -650,7 +653,7 @@ export class PostInteractionsService {
     hide: boolean
   ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
+    if (!post) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     const { comment, changed } = await writeComments(
       this.postRepo.manager,
       postId,
@@ -670,6 +673,7 @@ export class PostInteractionsService {
             `[PERM] comment ${hide ? 'hide' : 'restore'} refused user=${userId.slice(0, 8)} post=${postId.slice(0, 8)} comment=${commentId.slice(0, 12)}`
           );
           throw new ForbiddenException({
+            statusCode: 403,
             code: hide ? COMMENT_HIDE_FORBIDDEN : COMMENT_RESTORE_FORBIDDEN,
             message: hide
               ? "Only the post's publisher may hide a comment under it"
@@ -736,7 +740,7 @@ export class PostInteractionsService {
     // The route's comment id is opaque (other routes carry server-minted ids): only a client-minted
     // uuid can have been queued, so anything else is not a thing this route can take back.
     if (!isClaimableCommentId(commentId)) {
-      throw new BadRequestException('Not a queued comment id');
+      throw new BadRequestException(postAreaRefusal('COMMENT_ID_NOT_QUEUED'));
     }
     // THE CHECK AND THE RETIREMENT ARE ONE LOCKED STEP: an add of this id holds the same post lock
     // for its own claim and append (`addComment`), so either it landed first - and is seen here, then
@@ -752,19 +756,19 @@ export class PostInteractionsService {
           this.logger.warn(
             `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: another writer's or post's id - refused`
           );
-          throw new ConflictException('This comment id is not yours on this post');
+          throw new ConflictException(postAreaRefusal('COMMENT_ID_NOT_YOURS'));
         }
         if (held?.removedByModeration === true) {
           this.logger.log(
             `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: removed by moderation`
           );
-          throw new GoneException('This comment was removed by moderation');
+          throw new GoneException(postAreaRefusal('COMMENT_ID_REMOVED_BY_MODERATION'));
         }
         if (held && held.userId !== userId) {
           this.logger.warn(
             `[COMMENT-WITHDRAW] comment ${commentId.slice(0, 8)}: another writer's id - refused`
           );
-          throw new ConflictException("This comment id is another writer's");
+          throw new ConflictException(postAreaRefusal('COMMENT_ID_ANOTHER_WRITER'));
         }
         await retireCommentIds(m, postId, [{ id: commentId, userId }]);
         return { result: held };
@@ -825,7 +829,7 @@ export class PostInteractionsService {
     precondition?: { seenReplyIds: readonly string[]; blockedIds: readonly string[] }
   ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
+    if (!post) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     const { plan, asWriter } = await writeComments(
       this.postRepo.manager,
       postId,
@@ -853,6 +857,7 @@ export class PostInteractionsService {
             });
           }
           throw new ForbiddenException({
+            statusCode: 403,
             code: COMMENT_DELETE_FORBIDDEN,
             message: 'You may not delete this comment',
           });
@@ -886,6 +891,7 @@ export class PostInteractionsService {
               `[OWED] comment delete refused: ${unseen.length} reply(ies) not seen by the writer post=${postId.slice(0, 8)}`
             );
             throw new ConflictException({
+              statusCode: 409,
               code: COMMENT_CHANGED,
               message: 'The comment received replies since you asked to delete it',
             });
@@ -963,19 +969,19 @@ export class PostInteractionsService {
         .where('post.id = :postId', { postId })
         .setLock('pessimistic_write')
         .getOne();
-      if (!post) throw new NotFoundException('Poll not found');
+      if (!post) throw new NotFoundException(postAreaRefusal('POLL_NOT_FOUND'));
 
       let updated = false;
       for (const poll of (post as any).polls ?? []) {
         if (poll.id !== pollId) continue;
 
         if (poll.endsAt && new Date(poll.endsAt).getTime() <= Date.now()) {
-          throw new BadRequestException('Poll closed');
+          throw new BadRequestException(postAreaRefusal('POLL_CLOSED'));
         }
         // The channel poll has refused this since CodeQL #2477/#2476; the post poll kept only the
         // null-prototype map, which stops the shadowing and not the key being CARRIED.
         if (isUnsafeObjectKey(data.userId)) {
-          throw new BadRequestException('Invalid userId');
+          throw new BadRequestException(postAreaRefusal('USER_ID_INVALID'));
         }
         // An id this poll does not have is not a refusal, it is nothing: it can only come from a
         // stale option list, and dropping it leaves the rest of the selection standing.
@@ -990,7 +996,7 @@ export class PostInteractionsService {
             : poll.options.length
           : 1;
         if (selectedIds.length > allowed) {
-          throw new BadRequestException('Too many options selected');
+          throw new BadRequestException(postAreaRefusal('POLL_TOO_MANY_OPTIONS'));
         }
         // An anonymous poll cannot be changed or retracted - that needs the previous choice, which
         // it does not keep - so it takes the vote once and is done (see `anonymous-poll.ts`).
@@ -998,7 +1004,9 @@ export class PostInteractionsService {
           try {
             recordAnonymousVote(poll, data.userId, selectedIds);
           } catch (e) {
-            throw new BadRequestException((e as Error).message);
+            throw new BadRequestException(
+              postAreaRefusal('ANONYMOUS_VOTE_REFUSED', (e as Error).message)
+            );
           }
           updated = true;
           continue;
@@ -1021,7 +1029,7 @@ export class PostInteractionsService {
       // poll of this post has that id: a vote on nothing, answered as such.
       if (!updated) {
         this.logger.debug(`votePoll ${postId.slice(0, 8)}: no poll ${pollId.slice(0, 8)}`);
-        throw new NotFoundException('Poll not found');
+        throw new NotFoundException(postAreaRefusal('POLL_NOT_FOUND'));
       }
       const saved = await manager.save(post as any);
       result = Array.isArray(saved) ? saved[0] : saved;

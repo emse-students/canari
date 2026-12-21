@@ -401,6 +401,7 @@ export class AssociationsController {
     if (token?.trim()) {
       this.logger.warn(`${AGENDA_SUBSCRIPTION_REFUSED_TAG} a token on the JSON feed: refused`);
       throw new BadRequestException({
+        statusCode: 400,
         code: AGENDA_TOKEN_NOT_ALONE,
         message: 'A subscription token is read by calendar/feed.ics only',
       });
@@ -655,6 +656,7 @@ export class AssociationsController {
     const associationId = body?.associationId?.trim().toLowerCase() || null;
     if (selection.campus === null && selection.formation === null && !associationId) {
       throw new BadRequestException({
+        statusCode: 400,
         code: AGENDA_SELECTION_REQUIRED,
         message: 'Name a campus, a formation or an association to subscribe to',
       });
@@ -972,6 +974,7 @@ export class AssociationsController {
           `[PERM] delete institution ${sanitizeLog(id)} refused to a BDE caller: global admin only`
         );
         throw new ForbiddenException({
+          statusCode: 403,
           code: INSTITUTION_DELETE_ADMIN_ONLY,
           message: 'Only a global admin may delete an institution',
         });
@@ -1018,6 +1021,7 @@ export class AssociationsController {
         `[PERM] update ${sanitizeLog(id)}: no right for ${asked.unknown.join(',')}`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: ASSOCIATION_FIELD_RIGHT_MISSING,
         message: `No right is defined for ${asked.unknown.join(', ')}`,
       });
@@ -1029,6 +1033,7 @@ export class AssociationsController {
         `[PERM] update ${sanitizeLog(id)} refused for ${sanitizeLog(userId)}: ${asked.platformAdmin.join(',')} is platform-admin only`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: ASSOCIATION_FIELD_PLATFORM_ADMIN_ONLY,
         message: `${asked.platformAdmin.join(', ')} may be changed by a platform administrator only`,
         fields: asked.platformAdmin,
@@ -1041,6 +1046,7 @@ export class AssociationsController {
           `[PERM] update ${sanitizeLog(id)} refused for ${sanitizeLog(userId)}: ${fields.join(',')} asks ${name}`
         );
         throw new ForbiddenException({
+          statusCode: 403,
           code: ASSOCIATION_FIELD_RIGHT_MISSING,
           message: `${name} permission required to change ${fields.join(', ')}`,
           right: name,

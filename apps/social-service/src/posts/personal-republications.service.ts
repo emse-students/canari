@@ -33,6 +33,8 @@ import { PostRepublication } from './entities/post-republication.entity';
 import { PostNotificationsService } from './post-notifications.service';
 import { lockPostRow, PERSONAL_REPUBLISHING_ASSOCIATION_TYPES } from './republication-sql';
 import { RepublicationsService, assertNotReplay, isWithheldPost } from './republications.service';
+import { associationNotFoundBody } from '../common/refusal-codes';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 /**
  * At most this many requests may wait for ONE author's answer at once (D38b): an inbox a few
@@ -168,7 +170,7 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
     const post = await this.republications.loadPostRow(postId, manager);
     if (!post || isWithheldPost(post)) {
       this.logger.debug(`[REPOST-P] ${postId.slice(0, 8)} refused: absent or withheld`);
-      throw new NotFoundException('Post not found');
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     }
     // Seen FIRST, so nothing below confirms a post the proposer cannot see - not even that it is
     // anonymous. Grant-free and without the admin's by-id reach: the proposer reads it in their feed.
@@ -217,7 +219,8 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
   ): Promise<AfterCommit> {
     // Judged again, NOW: the post may have been hidden, or its author restricted, since the ask.
     const post = await this.republications.loadPostRow(proposal.subjectId, manager);
-    if (!post || isWithheldPost(post)) throw new NotFoundException('Post not found');
+    if (!post || isWithheldPost(post))
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     assertNotReplay(post, this.logger);
     if (post.associationId) {
       throw refusal(BadRequestException, PERSONAL_REPOST_CODES.notPersonal, 'Not a personal post');
@@ -524,7 +527,7 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
     );
     if (rows[0]?.visible !== true) {
       this.logger.debug(`[REPOST-P] ${postId.slice(0, 8)} not visible to ${actorId.slice(0, 8)}`);
-      throw new NotFoundException('Post not found');
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     }
   }
 
@@ -545,7 +548,7 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
     const association = await this.loadAssociation(manager, id);
     if (!association) {
       this.logger.debug(`[REPOST-P] ${id.slice(0, 8)} may not ask: no such association`);
-      throw new NotFoundException('Association not found');
+      throw new NotFoundException(associationNotFoundBody());
     }
     if (
       !PERSONAL_REPUBLISHING_ASSOCIATION_TYPES.includes(association.type) ||

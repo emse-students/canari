@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { assertInternalSecret } from './internal-secret.util';
 import { AdminQueuesService } from '../admin-queues/admin-queues.service';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
 
 /** A MiConnect uuid, the identity of an Alumni duplicate. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -50,7 +51,12 @@ export class InternalAlumniDuplicatesController {
       !list.every((u) => typeof u === 'string' && UUID_RE.test(u))
     ) {
       this.logger.warn('[ALUMNI_QUEUE] found notice refused: malformed body');
-      throw new BadRequestException(`duplicateUuids must be 1 to ${MAX_FOUND} uuids`);
+      throw new BadRequestException(
+        internalAreaRefusal(
+          'DUPLICATE_UUIDS_INVALID',
+          `duplicateUuids must be 1 to ${MAX_FOUND} uuids`
+        )
+      );
     }
     return this.adminQueues.announceAlumniDuplicates(list as string[]);
   }

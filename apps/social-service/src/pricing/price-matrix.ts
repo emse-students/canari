@@ -9,6 +9,7 @@ import {
   type Dimension,
   type PricingFacts,
 } from './audience';
+import { pricingAreaRefusal } from '../common/pricing-refusal-codes';
 
 /**
  * The price matrix: a form's dimensions and one price per combination.
@@ -105,7 +106,9 @@ export function resolveCellPrice(
 ): CellValue {
   const key = cellKeyFor(matrix, facts);
   if (!hasCell(matrix.cells, key)) {
-    throw new BadRequestException(NO_CELL_MESSAGE[subject](key));
+    throw new BadRequestException(
+      pricingAreaRefusal('PRICING_CELL_UNKNOWN', NO_CELL_MESSAGE[subject](key))
+    );
   }
   return matrix.cells[key];
 }
@@ -145,36 +148,55 @@ export function assertMatrixValid(
 ): void {
   const { dimensions, cells } = matrix;
   if (dimensions.length === 0) {
-    throw new BadRequestException('A pricing grid needs at least one criterion.');
+    throw new BadRequestException(pricingAreaRefusal('PRICING_NO_CRITERION'));
   }
   const seenDimensionIds = new Set<string>();
   for (const d of dimensions) {
     if (seenDimensionIds.has(d.id)) {
-      throw new BadRequestException(`Duplicate criterion "${d.id}" in the pricing grid.`);
+      throw new BadRequestException(
+        pricingAreaRefusal(
+          'PRICING_CRITERION_DUPLICATE',
+          `Duplicate criterion "${d.id}" in the pricing grid.`
+        )
+      );
     }
     seenDimensionIds.add(d.id);
     if (d.buckets.length === 0) {
       throw new BadRequestException(
-        `Criterion "${d.id}" has no group, so it separates nobody. Remove it or add a group.`
+        pricingAreaRefusal(
+          'PRICING_CRITERION_NO_GROUP',
+          `Criterion "${d.id}" has no group, so it separates nobody. Remove it or add a group.`
+        )
       );
     }
     const ids = new Set<string>();
     for (const b of d.buckets) {
       if (b.id === OTHERS_BUCKET_ID) {
         throw new BadRequestException(
-          `"${OTHERS_BUCKET_ID}" is reserved: every criterion already ends with an "everyone else" group.`
+          pricingAreaRefusal(
+            'PRICING_OTHERS_RESERVED',
+            `"${OTHERS_BUCKET_ID}" is reserved: every criterion already ends with an "everyone else" group.`
+          )
         );
       }
       if (ids.has(b.id)) {
-        throw new BadRequestException(`Duplicate group "${b.id}" in criterion "${d.id}".`);
+        throw new BadRequestException(
+          pricingAreaRefusal(
+            'PRICING_GROUP_DUPLICATE',
+            `Duplicate group "${b.id}" in criterion "${d.id}".`
+          )
+        );
       }
       ids.add(b.id);
     }
     const clashes = findOverlappingBuckets(d);
     if (clashes.length > 0) {
       throw new BadRequestException(
-        `Groups "${clashes[0][0]}" and "${clashes[0][1]}" of criterion "${d.id}" can both apply to ` +
-          'the same person, so the price would depend on their order. Make them exclusive.'
+        pricingAreaRefusal(
+          'PRICING_GROUPS_OVERLAP',
+          `Groups "${clashes[0][0]}" and "${clashes[0][1]}" of criterion "${d.id}" can both apply to ` +
+            'the same person, so the price would depend on their order. Make them exclusive.'
+        )
       );
     }
   }
@@ -182,34 +204,50 @@ export function assertMatrixValid(
   const expected = expectedCellCount(dimensions);
   if (expected > maxCells) {
     throw new BadRequestException(
-      `This grid would have ${expected} prices to fill (limit ${maxCells}). Use fewer groups.`
+      pricingAreaRefusal(
+        'PRICING_GRID_TOO_LARGE',
+        `This grid would have ${expected} prices to fill (limit ${maxCells}). Use fewer groups.`
+      )
     );
   }
   const required = allCellKeys(dimensions);
   const missing = required.filter((k) => !hasCell(cells, k));
   if (missing.length > 0) {
     throw new BadRequestException(
-      `The pricing grid is incomplete: ${missing.length} price(s) missing, starting with "${missing[0]}".`
+      pricingAreaRefusal(
+        'PRICING_GRID_INCOMPLETE',
+        `The pricing grid is incomplete: ${missing.length} price(s) missing, starting with "${missing[0]}".`
+      )
     );
   }
   const extra = Object.keys(cells).filter((k) => !required.includes(k));
   if (extra.length > 0) {
     throw new BadRequestException(
-      `The pricing grid has ${extra.length} price(s) that match no combination, starting with "${extra[0]}".`
+      pricingAreaRefusal(
+        'PRICING_GRID_EXTRA_PRICES',
+        `The pricing grid has ${extra.length} price(s) that match no combination, starting with "${extra[0]}".`
+      )
     );
   }
   for (const [key, value] of Object.entries(cells)) {
     // `null` is a decision, checked above by `hasCell` - only a number has to be a valid amount.
     if (value === null) continue;
     if (!Number.isInteger(value) || value < 0) {
-      throw new BadRequestException(`Price "${key}" must be a whole number of cents, at least 0.`);
+      throw new BadRequestException(
+        pricingAreaRefusal(
+          'PRICING_PRICE_INVALID',
+          `Price "${key}" must be a whole number of cents, at least 0.`
+        )
+      );
     }
   }
   // A grid where every combination is unavailable is a form nobody may answer, or a product
   // nobody may buy. That is a closed thing, not a priced one, and saying so once here beats every
   // person meeting the same refusal one at a time.
   if (required.every((k) => cells[k] === null)) {
-    throw new BadRequestException(ALL_UNAVAILABLE_MESSAGE[subject]);
+    throw new BadRequestException(
+      pricingAreaRefusal('PRICING_ALL_UNAVAILABLE', ALL_UNAVAILABLE_MESSAGE[subject])
+    );
   }
 }
 

@@ -376,6 +376,7 @@ import {
   sheetAsCsv,
   type SubmissionsExportFormat,
 } from './product-grid-export';
+import { refusalBody } from '../common/refusal-body';
 
 /** The typed 400 refusing a `draft` flag on an edit: publishing is its own route. */
 export const FORM_DRAFT_FLAG_ON_EDIT = 'FORM_DRAFT_FLAG_ON_EDIT';
@@ -791,11 +792,13 @@ export class FormsService {
     this.logger.log(`[FORMS] ${what} refused: ${code} (association ${id?.slice(0, 8) ?? 'none'})`);
     if (code === FORM_NO_PAYMENT_METHOD) {
       throw new BadRequestException({
+        statusCode: 400,
         code,
         message: 'A paid form must accept online payment, cash, or both.',
       });
     }
     throw new ConflictException({
+      statusCode: 409,
       code,
       message:
         'This association cannot receive online payments yet: accept cash, or wait for its setup.',
@@ -1071,6 +1074,7 @@ export class FormsService {
     if (code === null) return;
     this.logger.debug(`[FORMS] submit refused by audience condition ${formTag(form)} code=${code}`);
     throw new ForbiddenException({
+      statusCode: 403,
       code,
       message:
         code === FORM_COTISATION_HELD
@@ -1137,6 +1141,7 @@ export class FormsService {
         `[FORMS] create ${key} repeated for another association than form ${existing.id.slice(0, 8)}'s: refused`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: FORM_CREATE_KEY_REUSED,
         message: 'This create key already made a form for another association.',
         formId: existing.id,
@@ -1147,6 +1152,7 @@ export class FormsService {
         `[FORMS] create ${key} repeated: form ${existing.id.slice(0, 8)} is archived`
       );
       throw new GoneException({
+        statusCode: 410,
         code: FORM_CREATE_KEY_GONE,
         message: 'The form this create made was deleted.',
       });
@@ -1285,6 +1291,7 @@ export class FormsService {
       `[FORMS] opening of ${form.id.slice(0, 8)} moved earlier refused: ${askers} asker(s) to be told, confirmed ${confirmedAskers ?? 'none'}`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: FORM_OPENING_NOTIFIES,
       askers,
       // The wording is the editor's, and it must be true: told right away, or at the new opening.
@@ -1719,6 +1726,7 @@ export class FormsService {
       `[FORMS] rewrite of ${formId.slice(0, 8)} refused: user=${userId.slice(0, 8)} is not its organiser's own member (admin=${isGlobalAdmin})`
     );
     throw new ForbiddenException({
+      statusCode: 403,
       code: FORM_REWRITE_OWNER_ONLY,
       message:
         "Only the organising association's members allowed to manage its forms, or a personal form's owner, may rewrite a form.",
@@ -1770,6 +1778,7 @@ export class FormsService {
       `[FORMS] ${what} refused: user=${userId.slice(0, 8)} does not manage the forms of ${assocLabel(associationId)}`
     );
     throw new ForbiddenException({
+      statusCode: 403,
       code: FORM_ASSOCIATION_NOT_YOURS,
       message: "Only a member allowed to manage this association's forms may create or move one.",
     });
@@ -1807,6 +1816,7 @@ export class FormsService {
     if (form.status !== FORM_DRAFT) {
       this.logger.log(`[FORMS] edit of ${formLabel} refused: a published form stays put (${move})`);
       throw new BadRequestException({
+        statusCode: 400,
         code: FORM_ASSOCIATION_FIXED,
         message:
           'A published form stays with the association it was published under: its answers, ' +
@@ -1821,6 +1831,7 @@ export class FormsService {
     ) {
       this.logger.log(`[FORMS] draft ${formLabel} not moved (${move}): no such association`);
       throw new BadRequestException({
+        statusCode: 400,
         code: FORM_ASSOCIATION_UNKNOWN,
         message: 'The association this draft is moved to does not exist.',
       });
@@ -1958,12 +1969,14 @@ export class FormsService {
         // The ORIGINAL's id (the copy's is new): the page finds the question in the form it listed.
         const question = originals[at] as { id?: string; label?: string } | undefined;
         throw new UnprocessableEntityException({
+          statusCode: 422,
           code: FORM_DUPLICATE_IMAGE_UNAVAILABLE,
           message: `The image of question "${question?.label ?? '?'}" is gone, is not an image or is too large to copy; nothing was duplicated.`,
           itemId: question?.id,
         });
       }
       throw new ServiceUnavailableException({
+        statusCode: 503,
         code: FORM_DUPLICATE_IMAGE_COPY_FAILED,
         message: 'A question image could not be copied; nothing was duplicated. Try again.',
       });
@@ -1998,6 +2011,7 @@ export class FormsService {
     if (input.draft !== undefined) {
       this.logger.log(`[FORMS] edit of ${formId.slice(0, 8)} refused: it carried \`draft\``);
       throw new BadRequestException({
+        statusCode: 400,
         code: FORM_DRAFT_FLAG_ON_EDIT,
         message: 'A form is published through POST /forms/:id/draft/publish, never by an edit.',
       });
@@ -2007,6 +2021,7 @@ export class FormsService {
     if (input.clientCreateId !== undefined) {
       this.logger.log(`[FORMS] edit of ${formId.slice(0, 8)} refused: it carried a create key`);
       throw new BadRequestException({
+        statusCode: 400,
         code: FORM_CREATE_KEY_ON_EDIT,
         message: 'clientCreateId is sent with a create only.',
       });
@@ -2255,6 +2270,7 @@ export class FormsService {
             `[FORMS] draft ${formId.slice(0, 8)} not moved: it was published during the edit`
           );
           throw new BadRequestException({
+            statusCode: 400,
             code: FORM_ASSOCIATION_FIXED,
             message: 'This form was published during the edit: it stays with its association.',
           });
@@ -2351,6 +2367,7 @@ export class FormsService {
         `[FORM_DRAFT] ${formId.slice(0, 8)} save refused: not one JSON object within the size bound`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: FORM_DRAFT_MALFORMED,
         message: 'A form revision is the editor payload, as one JSON object.',
       });
@@ -2475,6 +2492,7 @@ export class FormsService {
         `[FORM_DRAFT] ${formId.slice(0, 8)} revision ${revision} not published: the form was written since it started`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: FORM_CHANGED_SINCE_REVISION,
         message:
           'This form was changed outside its unpublished revision since the revision started.',
@@ -2485,6 +2503,7 @@ export class FormsService {
         `[FORM_DRAFT] ${formId.slice(0, 8)} publish of revision ${revision} refused: no unpublished change`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: FORM_DRAFT_EMPTY,
         message: 'This form holds no unpublished changes.',
       });
@@ -2511,7 +2530,11 @@ export class FormsService {
     if (errors.length > 0) {
       const messages = validationMessages(errors);
       this.logger.log(`[FORM_DRAFT] revision refused by validation: ${messages.join('; ')}`);
-      throw new BadRequestException({ code: FORM_DRAFT_INVALID, message: messages });
+      throw new BadRequestException({
+        statusCode: 400,
+        code: FORM_DRAFT_INVALID,
+        message: messages,
+      });
     }
     return dto;
   }
@@ -2523,6 +2546,7 @@ export class FormsService {
       `[FORM_DRAFT] ${formId.slice(0, 8)} ${what} on revision ${base} refused: it is at ${current.revision}`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: FORM_DRAFT_CONFLICT,
       message: 'This form was changed elsewhere since it was opened.',
       revision: current.revision,
@@ -2634,6 +2658,7 @@ export class FormsService {
     if (!written.affected) {
       this.logger.log(`[FORMS] closing date form=${formId.slice(0, 8)} refused: not open any more`);
       throw new ConflictException({
+        statusCode: 409,
         code: FORM_CLOSING_DATE_NOT_OPEN,
         message: 'This form is closed, not published or already has an end: a date cannot be set.',
       });
@@ -2711,7 +2736,7 @@ export class FormsService {
         `[Forms] submit refused (${disabled.code}): form=${form.id.slice(0, 8)} grants a cotisation ` +
           `of assoc=${form.associationId.slice(0, 8)}, whose cotisations are disabled`
       );
-      throw new ConflictException(disabled);
+      throw new ConflictException(refusalBody(409, disabled.code, disabled.message));
     }
     const rank = await this.formTierRank(form.associationId, userId, form.cotisationVariantKey);
     const refusal = formTierRefusal(rank);
@@ -2724,7 +2749,7 @@ export class FormsService {
       `[Forms] submit refused (${refusal.code}): form=${form.id.slice(0, 8)} user=${userId.slice(0, 8)} ` +
         `tier=${form.cotisationVariantKey ?? 'base'} cannot be granted (rank=${rank})`
     );
-    throw new ConflictException(refusal);
+    throw new ConflictException(refusalBody(409, refusal.code, refusal.message));
   }
 
   /**
@@ -3413,6 +3438,7 @@ export class FormsService {
           `questions ${sameLocks ? 'same' : 'differ'}) ${formTag(form)}`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: PAYMENT_PRICE_CHANGED,
         message: 'The price of this answer has changed: fill in the form again.',
       });
@@ -3650,6 +3676,7 @@ export class FormsService {
     ) {
       this.logger.log(`[Forms] online answer refused on ${formTag(form)}: online not offered`);
       throw new ConflictException({
+        statusCode: 409,
         code: FORM_ONLINE_PAYMENT_NOT_OFFERED,
         message: 'This form is paid in cash only.',
       });
@@ -3798,6 +3825,7 @@ export class FormsService {
             );
             throw new HttpException(
               {
+                statusCode: 429,
                 code: GUEST_PENDING_LIMIT,
                 message: `This visitor already has ${GUEST_PENDING_CEILING} answers waiting for payment on this form. Pay or let one expire first.`,
               },
@@ -3829,6 +3857,7 @@ export class FormsService {
             );
             if (inserted.length === 0) {
               throw new ConflictException({
+                statusCode: 409,
                 code: ALREADY_ANSWERED,
                 message: 'You have already answered this form.',
               });
@@ -4165,6 +4194,7 @@ export class FormsService {
     if (!acceptsOnline(form)) {
       this.logger.log(`[Forms] resume refused on ${formTag(form)}: online not offered`);
       throw new ConflictException({
+        statusCode: 409,
         code: FORM_ONLINE_PAYMENT_NOT_OFFERED,
         message: 'This form is paid in cash only.',
       });
@@ -4412,6 +4442,7 @@ export class FormsService {
           (guest ? ' (a guest needs a cash deadline)' : '')
       );
       throw new ConflictException({
+        statusCode: 409,
         code: FORM_CASH_NOT_OFFERED,
         message: 'This form does not take payment in person.',
       });
@@ -4584,6 +4615,7 @@ export class FormsService {
         `${full ? 'the form or an option filled up after the hold lapsed' : 'the form or its association closed'} mid-call`
     );
     return new ConflictException({
+      statusCode: 409,
       code: CASH_SWITCH_LOST_AFTER_CANCEL,
       message:
         'Your card payment was cancelled, but the cash payment could not be kept: the form or your option filled up, or the form closed, meanwhile. Nothing was charged.',
@@ -4793,6 +4825,7 @@ export class FormsService {
           `(request ${read.paymentRequestId ?? 'none'} -> ${locked.paymentRequestId ?? 'none'}): another payment of this answer is in progress`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: PAYMENT_IN_PROGRESS,
         message: 'A payment of this answer is already in progress.',
       });
@@ -4816,6 +4849,7 @@ export class FormsService {
       `[Forms] switchToCash ${row.id} refused: pending and naming no request - being issued`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: PAYMENT_IN_PROGRESS,
       message: 'A payment of this answer is already in progress.',
     });
@@ -4847,6 +4881,7 @@ export class FormsService {
     );
     throw new HttpException(
       {
+        statusCode: 429,
         code: GUEST_PENDING_LIMIT,
         message: `This visitor already has ${GUEST_PENDING_CEILING} answers waiting for payment on this form. Pay or let one expire first.`,
       },
@@ -4926,6 +4961,7 @@ export class FormsService {
       `[Forms] switchToCash ${submissionId} refused: ${why} -> ${PAYMENT_NOT_SWITCHABLE}`
     );
     return new ConflictException({
+      statusCode: 409,
       code: PAYMENT_NOT_SWITCHABLE,
       message: 'This answer has no online payment to settle in person.',
     });
@@ -4983,6 +5019,7 @@ export class FormsService {
     if (baseCents === null) {
       this.logger.debug(`[FORMS] ${path} refused by an unavailable grid cell ${formTag(form)}`);
       throw new ForbiddenException({
+        statusCode: 403,
         code: FORM_COMBINATION_UNAVAILABLE,
         message: 'This combination is not available on this form.',
       });
@@ -5080,6 +5117,7 @@ export class FormsService {
   ): ConflictException {
     this.logger.log(`[Forms] resumePayment ${submissionId} refused: ${status} -> ${code}`);
     return new ConflictException({
+      statusCode: 409,
       code,
       message:
         code === PAYMENT_IN_PROGRESS
@@ -5368,10 +5406,12 @@ export class FormsService {
     return new ConflictException(
       issuedFor === 'resume'
         ? {
+            statusCode: 409,
             code: PAYMENT_NOT_RESUMABLE,
             message: 'This answer is no longer waiting for an online payment.',
           }
         : {
+            statusCode: 409,
             code: PAYMENT_ISSUE_WITHDRAWN,
             message: 'Your answer changed while its payment was being prepared.',
           }
@@ -5819,6 +5859,7 @@ export class FormsService {
     read: UnpaidRead
   ): Promise<ConflictException> {
     const refusal = new ConflictException({
+      statusCode: 409,
       code: PREVIOUS_PAYMENT_UNVERIFIED,
       message: 'A previous payment of this answer could not be verified with Lydia.',
     });
@@ -6094,6 +6135,7 @@ export class FormsService {
       `[Forms] submit refused on form ${formId}: submission ${other.id} (${other.paymentStatus}) already answers for this person - no request issued`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: ALREADY_ANSWERED,
       message: 'You have already answered this form.',
     });
@@ -6150,6 +6192,7 @@ export class FormsService {
           `unseen, the payer is sent to the organisers`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: PREVIOUS_PAYMENT_UNVERIFIED,
         message: 'A previous payment of this answer could not be verified with Lydia.',
       });
@@ -6188,6 +6231,7 @@ export class FormsService {
       `[Forms] submission ${submissionId}: previous payment request still open (${reason}) - refused`
     );
     return new ConflictException({
+      statusCode: 409,
       code: PREVIOUS_PAYMENT_OPEN,
       message:
         'The previous payment request is still open. Try again once it has expired, at most 30 minutes after it was started.',
@@ -6353,6 +6397,7 @@ export class FormsService {
       );
       if (read === 'paid') {
         throw new ConflictException({
+          statusCode: 409,
           code: FORM_ANSWER_PAID,
           message: 'This answer was paid: refund or cancel it instead of deleting it.',
         });
@@ -6377,6 +6422,7 @@ export class FormsService {
           );
         }
         throw new ConflictException({
+          statusCode: 409,
           code: PREVIOUS_PAYMENT_UNVERIFIED,
           message: 'A previous payment of this answer could not be verified with Lydia.',
         });
@@ -6427,6 +6473,7 @@ export class FormsService {
           `(${now.paymentStatus}) - refund or cancel it instead`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: FORM_ANSWER_PAID,
         message: 'This answer was paid: refund or cancel it instead of deleting it.',
       });
@@ -7223,6 +7270,7 @@ export class FormsService {
     if (outcome === 'claimed' && origin !== 'provider') {
       // A person's cancel during their own switch to cash: the switch is the payment in progress.
       throw new ConflictException({
+        statusCode: 409,
         code: PAYMENT_IN_PROGRESS,
         message: 'A payment of this answer is already in progress.',
       });
@@ -7484,6 +7532,7 @@ export class FormsService {
         `[WAITLIST] ${submissionId.slice(0, 8)} not left: it is ${row.paymentStatus}, no longer waiting`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: WAITLIST_ANSWER_NOT_WAITING,
         message: 'This answer is no longer on the waiting list.',
       });
@@ -7680,6 +7729,7 @@ export class FormsService {
           `[WAITLIST] by-hand promotion of ${submissionId.slice(0, 8)} refused: not waiting on form ${formId.slice(0, 8)}`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: WAITLIST_ANSWER_NOT_WAITING,
           message: 'This answer is no longer on the waiting list.',
         });
@@ -7696,10 +7746,12 @@ export class FormsService {
         throw new ConflictException(
           twin
             ? {
+                statusCode: 409,
                 code: WAITLIST_PAID_TWIN_FULL,
                 message: 'This person already paid when their option was full: a refund is owed.',
               }
             : {
+                statusCode: 409,
                 code: WAITLIST_OPTION_FULL,
                 message: 'No place is left on the option this answer picked.',
               }
@@ -7712,6 +7764,7 @@ export class FormsService {
             `and form ${formId.slice(0, 8)} can take no such payment now`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: WAITLIST_NO_PAYMENT_PATH,
           message: 'This answer would owe a payment the form cannot take now.',
         });
@@ -7770,6 +7823,7 @@ export class FormsService {
             `already paid online (${current.paymentStatus}) - if the payer also handed over cash, a refund is owed`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: CASH_ALREADY_PAID_ONLINE,
           message: 'This answer was already paid online.',
         });
@@ -8287,6 +8341,7 @@ export class FormsService {
     if (refusal) {
       this.logger.log(`[FORMS] respondents of form ${formId.slice(0, 8)} refused: ${refusal}`);
       throw new ConflictException({
+        statusCode: 409,
         code: refusal,
         message: 'The respondents of this form cannot be grouped.',
       });
@@ -8712,7 +8767,7 @@ export class FormsService {
         `[FORM_IMAGE] upload media=${mediaId.slice(0, 8)} stored but its row was not written - deleting it: ${err instanceof Error ? err.message : String(err)}`
       );
       await this.formItemImages.deleteUnrecorded(mediaId);
-      throw new ServiceUnavailableException({ code: 'try-again' });
+      throw new ServiceUnavailableException({ statusCode: 503, code: 'try-again' });
     }
     return { imageUrl: questionImageUrl(mediaId) };
   }

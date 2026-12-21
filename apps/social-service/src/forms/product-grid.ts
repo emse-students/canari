@@ -118,6 +118,7 @@ const MESSAGES: Record<ProductGridDefinitionCode | ProductGridAnswerCode, string
  * association does not sell) included.
  */
 export interface ProductGridRefusalBody {
+  statusCode: number;
   code: ProductGridDefinitionCode | ProductGridAnswerCode;
   message: string;
   itemId: string | null;
@@ -129,12 +130,12 @@ export function productGridRefused(
   refusal: ProductGridRefusal<ProductGridDefinitionCode | ProductGridAnswerCode>
 ): BadRequestException {
   const where = refusal.detail ? ` (${refusal.detail})` : '';
-  const body: ProductGridRefusalBody = {
+  return new BadRequestException({
+    statusCode: 400,
     code: refusal.code,
     message: `${MESSAGES[refusal.code]}${where}`,
     itemId: item.id ?? null,
-  };
-  return new BadRequestException(body);
+  });
 }
 
 /** The form-level facts a grid definition is judged with. */

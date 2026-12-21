@@ -29,6 +29,7 @@ import { MinesweeperMedalsService } from './minesweeper.medals.service';
 import { MinesweeperPlayerService } from './minesweeper.player.service';
 import { MinesweeperService } from './minesweeper.service';
 import { RouteParams } from '../common/route-params';
+import { minesweeperAreaRefusal } from '../common/minesweeper-refusal-codes';
 
 /** The events one player may declare a minute: a game sends a handful, a loop is refused. */
 const DECLARE_PER_MINUTE = 30;
@@ -76,7 +77,8 @@ export class MinesweeperController {
   ) {
     if (dto.packedMoves !== undefined) {
       const moves = unpackMoves(dto.packedMoves);
-      if (!moves) throw new BadRequestException('packedMoves is not a valid move log');
+      if (!moves)
+        throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_MOVE_LOG_INVALID'));
       dto.moves = moves;
     } else {
       // The removal condition of docs/wiki/legacy-compatibility.md reads this line at INFO level, which
@@ -109,7 +111,7 @@ export class MinesweeperController {
       promoYear = Number.parseInt(promo, 10);
       // A promo is an entry year: anything else is a client defect, refused rather than ignored.
       if (!Number.isInteger(promoYear) || promoYear < 1816 || promoYear > 3000) {
-        throw new BadRequestException('promo must be an entry year');
+        throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_PROMO_INVALID'));
       }
     }
     return this.minesweeperService.leaderboard(

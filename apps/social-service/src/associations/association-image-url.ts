@@ -52,6 +52,7 @@ export function assertAssociationImageUrl(value: string): void {
     `[ASSOCIATION] refused an image URL that is neither an own media reference nor https (length ${value.length})`
   );
   throw new BadRequestException({
+    statusCode: 400,
     code: ASSOCIATION_IMAGE_URL_CODE,
     message: 'An association image URL must be an https URL or an uploaded media reference.',
   });
@@ -99,6 +100,7 @@ export async function assertNotQuestionImage(
     `[ASSOCIATION] refused a logo naming question image media=${mediaId.slice(0, 8)} - it would be deleted with its form`
   );
   throw new BadRequestException({
+    statusCode: 400,
     code: ASSOCIATION_IMAGE_QUESTION_IMAGE_CODE,
     message: "An association image may not be a form question's image.",
   });

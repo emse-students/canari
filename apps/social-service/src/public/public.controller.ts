@@ -25,6 +25,9 @@ import { coreUrl } from '../internal/service-urls';
 import { PostPreviewService, type PostSharePreview } from '../posts/post-preview.service';
 import { RouteParams } from '../common/route-params';
 import { assertCercleApiKey } from './cercle-api-key';
+import { publicAreaRefusal } from '../common/public-refusal-codes';
+import { postAreaRefusal } from '../common/post-refusal-codes';
+import { associationNotFoundBody } from '../common/refusal-codes';
 
 /**
  * Public projection of an association/list for the read-only showcase.
@@ -181,7 +184,7 @@ export class PublicController {
       this.logger.debug(
         `public getBySlug ${slug}: not offered by ${space.formation}:${space.campus} - 404`
       );
-      throw new NotFoundException('Association not found');
+      throw new NotFoundException(associationNotFoundBody());
     }
     const members = await this.associations.listMembersPublic(a.id);
     return { ...toPublic(a), members };
@@ -293,7 +296,7 @@ export class PublicController {
   @Header('Cache-Control', 'public, max-age=300')
   async getPostPreview(@Param('postId') postId: string): Promise<PostSharePreview> {
     const preview = await this.postPreviews.getSharePreview(postId);
-    if (!preview) throw new NotFoundException('Post not found');
+    if (!preview) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     this.logger.debug(`public post preview ${postId}`);
     return preview;
   }
@@ -319,7 +322,7 @@ export class PublicController {
   @Get('posts/:postId/preview-image')
   async getPostPreviewImage(@Param('postId') postId: string, @Res() res: Response): Promise<void> {
     const image = await this.postPreviews.readShareableImage(postId);
-    if (!image) throw new NotFoundException('Post image not found');
+    if (!image) throw new NotFoundException(publicAreaRefusal('PUBLIC_POST_IMAGE_NOT_FOUND'));
     this.logger.debug(`public post preview image ${postId} (${image.data.length} bytes)`);
     res.setHeader('Content-Type', image.contentType);
     res.setHeader('Content-Length', image.data.length);
@@ -357,11 +360,12 @@ export class PublicController {
     let carte: PublishedCarteResponse | null;
     if (space) {
       carte = await this.poster.getPublished(space);
-      if (!carte) throw new NotFoundException('No published carte for this space');
+      if (!carte) throw new NotFoundException(publicAreaRefusal('PUBLIC_CARTE_NOT_FOUND'));
     } else {
       carte = await this.poster.getSoleLegacyPublished();
       if (!carte) {
         throw new BadRequestException({
+          statusCode: 400,
           code: CARTE_ERROR.PUBLIC_SPACE_REQUIRED,
           message: 'space is required: name it as <formation>:<campus>, e.g. ICM:saint-etienne',
         });
@@ -411,7 +415,7 @@ export class PublicController {
       sub = sub[0];
     }
     if (!assoSlug || !sub) {
-      throw new BadRequestException('assoSlug and sub are required');
+      throw new BadRequestException(publicAreaRefusal('PUBLIC_SLUG_AND_SUB_REQUIRED'));
     }
     this.logger.debug(`[CERCLE] cotisant-status assoSlug=${assoSlug} sub=${sub.slice(0, 8)}`);
     return this.products.getCotisantStatusBySlug(assoSlug, sub);

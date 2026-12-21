@@ -226,6 +226,7 @@ export class CalendarMonthsService {
         `[AGENDA_MONTH] ${caller.userId.slice(0, 8)} named a space it does not manage - answered 404`
       );
       throw new NotFoundException({
+        statusCode: 404,
         code: CALENDAR_MONTH_ERROR.SPACE_UNKNOWN,
         message: 'Space not found',
       });
@@ -634,6 +635,7 @@ export class CalendarMonthsService {
         `[AGENDA_MONTH] ${month}: refused for ${caller.userId.slice(0, 8)} - the ticked spaces are not the saved ones (${spaceIds.length} ticked, ${project.spaceIds.length} saved, ${covering.length} project(s))`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: CALENDAR_MONTH_ERROR.SPACES_NOT_SAVED,
         message: `The spaces of ${month} changed since it was saved; save it before publishing`,
       });
@@ -704,6 +706,7 @@ export class CalendarMonthsService {
         const [from] = await this.coveringProjects(manager, spaceIds, source.month);
         if (!from) {
           throw new ConflictException({
+            statusCode: 409,
             code: CALENDAR_MONTH_ERROR.PHOTO_SOURCE_INVALID,
             message: `No saved month ${source.month} covering these spaces to take the photo from`,
           });
@@ -781,6 +784,7 @@ function toPublicationView(row: PublicationRow): MonthPublicationView {
 
 function notSaved(month: string): ConflictException {
   return new ConflictException({
+    statusCode: 409,
     code: CALENDAR_MONTH_ERROR.NOT_SAVED,
     message: `Month ${month} was never saved; save it before publishing`,
   });

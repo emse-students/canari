@@ -125,6 +125,12 @@ import {
 import { hasInvisibleCharacter } from './visible-text';
 import { validateCommunityName, validateCommunitySlug, validateDisplayName } from './display-name';
 import { COMMUNITY_CREATIONS_PER_HOUR, communityOwnedMax } from './community-limits';
+import {
+  CHANNEL_NAME_INVALID,
+  ERASURE_WORKSPACE_REPAIR_FAILED,
+  channelAreaRefusal,
+} from '../common/channel-refusal-codes';
+import { refusalBody } from '../common/refusal-body';
 
 /** One person to cut off one key-distribution group, in a departure. */
 interface DepartureCut {
@@ -344,7 +350,7 @@ export const MAX_CHANNEL_NAME_LENGTH = 80;
  * the sidebar is refused: nothing once trimmed, too long, or a control character.
  */
 export function validateChannelName(raw: unknown): string {
-  return validateDisplayName(raw, MAX_CHANNEL_NAME_LENGTH, 'Channel');
+  return validateDisplayName(raw, MAX_CHANNEL_NAME_LENGTH, 'Channel', CHANNEL_NAME_INVALID);
 }
 
 /** Longest role display name, counted in characters a person sees (code points). Mirrored by the client's input. */
@@ -372,18 +378,24 @@ export function roleLabelHasForbiddenCharacter(label: string): boolean {
 export function validateRoleLabel(raw: unknown): string | null {
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== 'string') {
-    throw new BadRequestException({ code: ROLE_LABEL_INVALID, message: 'Role name must be text.' });
+    throw new BadRequestException({
+      statusCode: 400,
+      code: ROLE_LABEL_INVALID,
+      message: 'Role name must be text.',
+    });
   }
   const label = raw.trim();
   if (!label) return null;
   if (Array.from(label).length > MAX_ROLE_LABEL_LENGTH) {
     throw new BadRequestException({
+      statusCode: 400,
       code: ROLE_LABEL_INVALID,
       message: `Role name too long (max ${MAX_ROLE_LABEL_LENGTH} characters).`,
     });
   }
   if (roleLabelHasForbiddenCharacter(label)) {
     throw new BadRequestException({
+      statusCode: 400,
       code: ROLE_LABEL_INVALID,
       message: 'Role name cannot contain control or invisible formatting characters.',
     });
@@ -399,6 +411,7 @@ export function validateRoleLabel(raw: unknown): string | null {
 export function roleLabelOfBody(body: unknown): unknown {
   if (typeof body !== 'object' || body === null || !('label' in body)) {
     throw new BadRequestException({
+      statusCode: 400,
       code: ROLE_LABEL_INVALID,
       message: 'The request must carry a "label" (null or blank resets it).',
     });
@@ -803,6 +816,7 @@ export class ChannelService implements OnApplicationBootstrap {
       `[WORKSPACE] refused removal of the last admin workspace=${workspaceId} target=${targetUserId.slice(0, 8)} members=${memberIds.length}`
     );
     throw new BadRequestException({
+      statusCode: 400,
       code: 'WORKSPACE_WOULD_HAVE_NO_ADMIN',
       message: 'The community would be left with no administrator.',
     });
@@ -843,6 +857,7 @@ export class ChannelService implements OnApplicationBootstrap {
         `the admin set changed after the early check`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: 'WORKSPACE_WOULD_HAVE_NO_ADMIN',
       message: 'The community would be left with no administrator.',
     });
@@ -867,6 +882,7 @@ export class ChannelService implements OnApplicationBootstrap {
       `[INVITE] REFUSED under the removal lock - workspace=${workspaceId} has no members left door=${door}`
     );
     throw new NotFoundException({
+      statusCode: 404,
       code: 'WORKSPACE_HAS_NO_MEMBERS',
       message: 'This community no longer exists.',
     });
@@ -1019,6 +1035,7 @@ export class ChannelService implements OnApplicationBootstrap {
                 `user=${b.userId.slice(0, 8)} departure=${b.departure} reason=${reason} - rolled back, retryable`
             );
             throw new ConflictException({
+              statusCode: 409,
               code: DEPARTURE_SUPERSEDED,
               message: 'The departure could not be completed, retry.',
             });
@@ -1162,7 +1179,7 @@ export class ChannelService implements OnApplicationBootstrap {
       this.logger.error(
         `[KEY_DISTRIBUTION] departure outcome UNREADABLE group=${groupId} user=${userId.slice(0, 8)} departure=${departure}`
       );
-      throw new ServiceUnavailableException('The departure outcome could not be read.');
+      throw new ServiceUnavailableException(channelAreaRefusal('DEPARTURE_OUTCOME_UNREADABLE'));
     }
     this.logger.log(
       `[KEY_DISTRIBUTION] departure outcome group=${groupId} user=${userId.slice(0, 8)} departure=${departure} outcome=${outcome}`
@@ -1598,6 +1615,7 @@ export class ChannelService implements OnApplicationBootstrap {
             `workspace=${workspaceId} user=${userId.slice(0, 8)} reason=${reason} salons=${late.length}`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: DEPARTURE_SUPERSEDED,
           message: 'The departure could not be completed, retry.',
         });
@@ -1815,15 +1833,19 @@ export class ChannelService implements OnApplicationBootstrap {
       }
     }
     if (failed.length > 0) {
-      const body = {
-        code: 'ERASURE_WORKSPACE_REPAIR_FAILED',
-        message: `account removal incomplete: ${failed.length}/${workspaceIds.length} communities failed`,
-        failedWorkspaces: failed,
-      };
+      const message = `account removal incomplete: ${failed.length}/${workspaceIds.length} communities failed`;
       // 503 when ANY failure was infrastructure (chat-delivery down, a database blip): the queue
       // retries it as transient. 409 only when every failure was a refusal no retry is expected to fix.
-      if (transient) throw new ServiceUnavailableException(body);
-      throw new ConflictException(body);
+      if (transient) {
+        throw new ServiceUnavailableException({
+          ...refusalBody(503, ERASURE_WORKSPACE_REPAIR_FAILED, message),
+          failedWorkspaces: failed,
+        });
+      }
+      throw new ConflictException({
+        ...refusalBody(409, ERASURE_WORKSPACE_REPAIR_FAILED, message),
+        failedWorkspaces: failed,
+      });
     }
     return workspaceIds.length;
   }
@@ -2196,12 +2218,14 @@ export class ChannelService implements OnApplicationBootstrap {
     const parsed = new Date(raw);
     if (Number.isNaN(parsed.getTime())) {
       throw new BadRequestException({
+        statusCode: 400,
         code: 'INVITE_EXPIRY_INVALID',
         message: 'expiresAt is not a valid date',
       });
     }
     if (parsed.getTime() <= Date.now()) {
       throw new BadRequestException({
+        statusCode: 400,
         code: 'INVITE_EXPIRY_IN_THE_PAST',
         message: 'expiresAt is already in the past',
       });
@@ -2214,6 +2238,7 @@ export class ChannelService implements OnApplicationBootstrap {
     if (raw === undefined || raw === null) return null;
     if (!Number.isInteger(raw) || raw < 1) {
       throw new BadRequestException({
+        statusCode: 400,
         code: 'INVITE_MAX_USES_INVALID',
         message: 'maxUses must be a positive integer',
       });
@@ -2284,6 +2309,7 @@ export class ChannelService implements OnApplicationBootstrap {
     if (memberIdsBeforeJoin.length === 0) {
       this.logger.warn(`[INVITE] refused - workspace=${ws.id} has no members left`);
       throw new NotFoundException({
+        statusCode: 404,
         code: 'WORKSPACE_HAS_NO_MEMBERS',
         message: 'This community no longer exists.',
       });
@@ -2410,7 +2436,10 @@ export class ChannelService implements OnApplicationBootstrap {
     if (sessionIds.length === 0) return [];
     if (sessionIds.length > MAX_LIVE_SESSION_QUERY) {
       throw new BadRequestException(
-        `At most ${MAX_LIVE_SESSION_QUERY} session ids per request, got ${sessionIds.length}`
+        channelAreaRefusal(
+          'LIVE_SESSION_IDS_TOO_MANY',
+          `At most ${MAX_LIVE_SESSION_QUERY} session ids per request, got ${sessionIds.length}`
+        )
       );
     }
 
@@ -2471,6 +2500,7 @@ export class ChannelService implements OnApplicationBootstrap {
       );
       throw new HttpException(
         {
+          statusCode: 429,
           code: 'COMMUNITY_CREATION_RATE',
           message: 'Too many communities created in the last hour',
         },
@@ -2483,6 +2513,7 @@ export class ChannelService implements OnApplicationBootstrap {
         `[WORKSPACE] create REFUSED by=${by} - holds ${owned} of ${this.communityOwnedMax} communities`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: 'COMMUNITY_OWNED_LIMIT',
         message: `An account may hold ${this.communityOwnedMax} communities at most`,
       });
@@ -2759,6 +2790,7 @@ export class ChannelService implements OnApplicationBootstrap {
         `[DISTRIBUTION_GROUP] workspace=${workspaceId} has NO distribution group - salons in it cannot be encrypted`
       );
       throw new NotFoundException({
+        statusCode: 404,
         code: 'WORKSPACE_HAS_NO_DISTRIBUTION_GROUP',
         message: 'This community has no key distribution group.',
       });
@@ -3098,6 +3130,7 @@ export class ChannelService implements OnApplicationBootstrap {
 
     if (!channel.isPrivate) {
       throw new BadRequestException({
+        statusCode: 400,
         code: 'CHANNEL_HAS_NO_DISTRIBUTION_GROUP',
         message: 'A public salon uses the community distribution group.',
       });
@@ -3142,6 +3175,7 @@ export class ChannelService implements OnApplicationBootstrap {
         `[CHANNEL_GRAINE] channel=${channelId} is private with NO distribution group - it cannot be encrypted`
       );
       throw new NotFoundException({
+        statusCode: 404,
         code: 'CHANNEL_HAS_NO_DISTRIBUTION_GROUP',
         message: 'This salon has no key distribution group.',
       });
@@ -3282,6 +3316,7 @@ export class ChannelService implements OnApplicationBootstrap {
       throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
     if (!channel.isPrivate) {
       throw new BadRequestException({
+        statusCode: 400,
         code: 'CHANNEL_IS_PUBLIC',
         message: 'A public salon is already readable by every member.',
       });
@@ -3328,6 +3363,7 @@ export class ChannelService implements OnApplicationBootstrap {
       throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
     if (granted.outcome === 'public') {
       throw new BadRequestException({
+        statusCode: 400,
         code: 'CHANNEL_IS_PUBLIC',
         message: 'A public salon is already readable by every member.',
       });
@@ -3556,7 +3592,7 @@ export class ChannelService implements OnApplicationBootstrap {
   async reorderWorkspacesForUser(userId: string, orderedIds: string[]): Promise<void> {
     if (!Array.isArray(orderedIds) || orderedIds.some((id) => typeof id !== 'string')) {
       this.logger.warn(`[RAIL_ORDER] REFUSED malformed order user=${userId.slice(0, 8)}`);
-      throw new BadRequestException('orderedIds must be an array of workspace ids');
+      throw new BadRequestException(channelAreaRefusal('COMMUNITY_ORDER_NOT_AN_ARRAY'));
     }
     this.logger.debug(`reorder ${orderedIds.length} workspaces for user=${userId.slice(0, 8)}`);
     await this.memberRepo.manager.transaction(async (m) => {
@@ -3629,10 +3665,10 @@ export class ChannelService implements OnApplicationBootstrap {
       `[CHANNEL_ORDER] reorder workspace=${workspaceId} count=${orderedIds?.length} by=${actorUserId.slice(0, 8)}`
     );
     if (!Array.isArray(orderedIds) || orderedIds.some((id) => typeof id !== 'string')) {
-      throw new BadRequestException('orderedIds must be a list of channel ids');
+      throw new BadRequestException(channelAreaRefusal('SALON_ORDER_NOT_A_LIST'));
     }
     if (new Set(orderedIds).size !== orderedIds.length) {
-      throw new BadRequestException('orderedIds contains a duplicate');
+      throw new BadRequestException(channelAreaRefusal('ORDER_HAS_DUPLICATE'));
     }
     const actorMember = await this.memberRepo.findOne({
       where: { workspaceId, userId: actorUserId },
@@ -3659,7 +3695,7 @@ export class ChannelService implements OnApplicationBootstrap {
       this.logger.warn(
         `[CHANNEL_ORDER] refused workspace=${workspaceId}: ${unknown.length} id(s) not visible salons of it`
       );
-      throw new BadRequestException('orderedIds names a salon that is not in this community');
+      throw new BadRequestException(channelAreaRefusal('ORDER_NAMES_FOREIGN_SALON'));
     }
 
     const named = new Set(orderedIds);
@@ -3870,7 +3906,7 @@ export class ChannelService implements OnApplicationBootstrap {
   /** Updates the workspace's cover image and broadcasts a workspace.updated event to all members. */
   async updateWorkspaceImage(workspaceId: string, actorUserId: string, mediaId: string) {
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId)) {
-      throw new ForbiddenException('Invalid mediaId format');
+      throw new ForbiddenException(channelAreaRefusal('MEDIA_ID_INVALID'));
     }
 
     const workspace = await this.workspaceRepo.findOne({ where: { id: workspaceId } });
@@ -3962,6 +3998,7 @@ export class ChannelService implements OnApplicationBootstrap {
   ) {
     if (historyVisibility !== 'shared' && historyVisibility !== 'joined') {
       throw new BadRequestException({
+        statusCode: 400,
         code: 'HISTORY_VISIBILITY_INVALID',
         message: `historyVisibility must be 'shared' or 'joined'`,
       });
@@ -4100,6 +4137,7 @@ export class ChannelService implements OnApplicationBootstrap {
         `[WORKSPACE] delete refused, name mismatch workspace=${workspaceId} by=${actorUserId.slice(0, 8)}`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: 'WORKSPACE_CONFIRMATION_MISMATCH',
         message: 'The confirmation does not match the community name.',
       });
@@ -4596,6 +4634,7 @@ export class ChannelService implements OnApplicationBootstrap {
         `by=${actorUserId.slice(0, 8)} base=${base} current=${current.accessRevision}`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: CHANNEL_ACCESS_CHANGED,
       message: 'The salon access changed meanwhile, retry.',
       current: channelAccessState(current),
@@ -4631,6 +4670,7 @@ export class ChannelService implements OnApplicationBootstrap {
         `revision=${channel.accessRevision} locked=${locked}`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: CHANNEL_GRANTEE_NOT_MEMBER,
       message: 'Someone this list grants is not a member of the community.',
       current: channelAccessState(channel),
@@ -4856,6 +4896,7 @@ export class ChannelService implements OnApplicationBootstrap {
       `[INVITE] refused - role=${role.id} not grantable by actor workspace=${workspaceId} by=${actorUserId.slice(0, 8)}`
     );
     throw new ForbiddenException({
+      statusCode: 403,
       code: INVITE_ROLE_NOT_GRANTABLE,
       message: 'This invitation cannot grant that role.',
     });
@@ -4921,6 +4962,7 @@ export class ChannelService implements OnApplicationBootstrap {
         `[INVITE] refused, block between actor=${sanitizeLog(input.actorUserId)} target=${sanitizeLog(input.targetUserId)}`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: 'USER_BLOCKED',
         message: 'This person cannot be added.',
       });
@@ -4946,6 +4988,7 @@ export class ChannelService implements OnApplicationBootstrap {
     const hasDevices = await this.userHasMlsDevices(input.targetUserId);
     if (!hasDevices) {
       throw new BadRequestException({
+        statusCode: 400,
         code: 'USER_HAS_NO_DEVICE',
         message: `User ${input.targetUserId} has not yet set up Canari on any device.`,
       });
@@ -5022,6 +5065,7 @@ export class ChannelService implements OnApplicationBootstrap {
         // Removed since their row was written: nobody to announce to, and nothing granted.
         if (granted.outcome === 'not_member') {
           throw new ConflictException({
+            statusCode: 409,
             code: CHANNEL_ACCESS_CHANGED,
             message: 'The salon access changed meanwhile, retry.',
           });
@@ -5089,9 +5133,7 @@ export class ChannelService implements OnApplicationBootstrap {
       this.logger.debug(
         `[CHANNEL] refused leave of public channel=${channelId} by=${input.userId.slice(0, 8)}`
       );
-      throw new BadRequestException(
-        'A public channel is readable by every member of the community and cannot be left on its own. Leave the community instead.'
-      );
+      throw new BadRequestException(channelAreaRefusal('PUBLIC_CHANNEL_CANNOT_BE_LEFT'));
     }
 
     // One departure, the same as a community's: once `allowedUsers` no longer names them, nothing
@@ -5195,13 +5237,13 @@ export class ChannelService implements OnApplicationBootstrap {
   ): Promise<{ success: true }> {
     const releasedByDevice = committingDevice(actorDevice).actorDeviceId;
     if (!releasedByDevice) {
-      throw new BadRequestException('actorDevice must name the releasing device');
+      throw new BadRequestException(channelAreaRefusal('RELEASE_ACTOR_DEVICE_MISSING'));
     }
     await this.assertActorMayRemoveMembers(workspaceId, actorUserId, [], 'skip');
     let audience: string[];
     if (channel) {
       if (channelIsReadableBy(channel, removedUserId)) {
-        throw new ConflictException('This person can still read this salon - nothing to release');
+        throw new ConflictException(channelAreaRefusal('RELEASE_PERSON_CAN_STILL_READ'));
       }
       audience = await this.channelAudience(channel);
     } else {
@@ -5210,7 +5252,7 @@ export class ChannelService implements OnApplicationBootstrap {
         throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
       audience = await this.getWorkspaceMemberIds(workspaceId);
       if (audience.some((u) => u.trim().toLowerCase() === removedUserId)) {
-        throw new ConflictException('This person is still a member - nothing to release');
+        throw new ConflictException(channelAreaRefusal('RELEASE_PERSON_STILL_MEMBER'));
       }
     }
     try {
@@ -5229,7 +5271,7 @@ export class ChannelService implements OnApplicationBootstrap {
       this.logger.error(
         `[CHANNEL] release of the removal of ${removedUserId.slice(0, 8)} workspace=${workspaceId} channel=${channel?.id ?? '-'} NOT announced: ${String(e)}`
       );
-      throw new ServiceUnavailableException('The release could not be announced');
+      throw new ServiceUnavailableException(channelAreaRefusal('RELEASE_NOT_ANNOUNCED'));
     }
     this.logger.log(
       `[CHANNEL] removal of ${removedUserId.slice(0, 8)} released by ${actorUserId.slice(0, 8)} workspace=${workspaceId} channel=${channel?.id ?? '-'} - its remaining members elect a committer`
@@ -5258,7 +5300,7 @@ export class ChannelService implements OnApplicationBootstrap {
     if (!channel)
       throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
     if (!channel.isPrivate) {
-      throw new BadRequestException('A public salon has no key group of its own');
+      throw new BadRequestException(channelAreaRefusal('PUBLIC_SALON_HAS_NO_KEY_GROUP'));
     }
     return this.releaseRemoval(
       channel.workspaceId,
@@ -5365,6 +5407,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `[WORKSPACE] refused removal - target holds more than the actor workspace=${workspaceId} target=${targetUserId.slice(0, 8)} by=${actorUserId.slice(0, 8)} locked=${m !== undefined}`
         );
         throw new ForbiddenException({
+          statusCode: 403,
           code: REMOVAL_EXCEEDS_ACTOR,
           message: 'This member holds permissions you do not have.',
         });
@@ -5501,6 +5544,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `[WORKSPACE] refused demotion of the last admin workspace=${workspaceId} target=${targetUserId.slice(0, 8)} by=${actorUserId.slice(0, 8)}`
         );
         throw new BadRequestException({
+          statusCode: 400,
           code: 'WORKSPACE_WOULD_HAVE_NO_ADMIN',
           message: 'The community would be left with no administrator.',
         });
@@ -5538,6 +5582,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `[WORKSPACE] role NOT set, membership changed or gone since its read workspace=${workspaceId} target=${targetUserId.slice(0, 8)} by=${actorUserId.slice(0, 8)}`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: MEMBER_CHANGED_MEANWHILE,
           message: 'This member changed meanwhile, retry.',
         });
@@ -5571,6 +5616,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `[WORKSPACE] role NOT set under the removal lock workspace=${workspaceId} target=${targetUserId.slice(0, 8)} affected=${updated.affected ?? 'unknown'}`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: MEMBER_CHANGED_MEANWHILE,
           message: 'This member changed meanwhile, retry.',
         });
@@ -5869,16 +5915,17 @@ export class ChannelService implements OnApplicationBootstrap {
   private buildPollMeta(input: NonNullable<SendChannelMessageDto['poll']>): ChannelPollMeta {
     const optionIds = Array.isArray(input.optionIds) ? input.optionIds : [];
     if (optionIds.length < 2) {
-      throw new BadRequestException('A poll needs at least 2 options');
+      throw new BadRequestException(channelAreaRefusal('POLL_OPTIONS_TOO_FEW'));
     }
     if (new Set(optionIds).size !== optionIds.length) {
-      throw new BadRequestException('Poll option IDs must be unique');
+      throw new BadRequestException(channelAreaRefusal('POLL_OPTION_IDS_DUPLICATE'));
     }
     let endsAt: string | null = null;
     if (input.endsAt) {
       const ts = new Date(input.endsAt).getTime();
-      if (Number.isNaN(ts)) throw new BadRequestException('Invalid poll endsAt');
-      if (ts <= Date.now()) throw new BadRequestException('Poll deadline must be in the future');
+      if (Number.isNaN(ts))
+        throw new BadRequestException(channelAreaRefusal('POLL_ENDS_AT_INVALID'));
+      if (ts <= Date.now()) throw new BadRequestException(channelAreaRefusal('POLL_DEADLINE_PAST'));
       endsAt = new Date(ts).toISOString();
     }
     return {
@@ -5933,6 +5980,7 @@ export class ChannelService implements OnApplicationBootstrap {
       );
       // TYPED, so the client says who may write here instead of a generic "no permission".
       throw new ForbiddenException({
+        statusCode: 403,
         code: writeRefusalCode(write.policy),
         message: 'Not allowed to post in this channel',
       });
@@ -5946,12 +5994,14 @@ export class ChannelService implements OnApplicationBootstrap {
     // nothing about a Graine session but its name, so a sender can never be behind it.
     if (typeof input.senderSessionId !== 'string' || input.senderSessionId.length === 0) {
       throw new BadRequestException({
+        statusCode: 400,
         code: 'CHANNEL_SESSION_REQUIRED',
         message: 'senderSessionId is required for channel messages',
       });
     }
     if (!Number.isInteger(input.messageIndex) || input.messageIndex < 0) {
       throw new BadRequestException({
+        statusCode: 400,
         code: 'CHANNEL_MESSAGE_INDEX_REQUIRED',
         message: 'messageIndex must be a non-negative integer',
       });
@@ -6365,6 +6415,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `- every client admitted since minClientVersion 1.0.3 signs: a modified client, or a process unlocked before the floor rose`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: CHANNEL_SIGNATURE_REQUIRED,
         message: 'signature is required: every salon row is a Graine v2 row',
       });
@@ -6379,6 +6430,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `signature=${typeof signature === 'string' ? `${signature.length}ch` : typeof signature}`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: 'CHANNEL_SIGNATURE_INVALID',
         message: `signature is a 64-byte Ed25519 signature, base64 in ${SIGNATURE_BASE64_CHARS} characters`,
       });
@@ -6420,6 +6472,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `session=${input.senderSessionId.slice(0, 8)} index=${input.messageIndex} - a replay or a key sealed twice`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: 'CHANNEL_MESSAGE_KEY_REUSED',
         message: 'a message under this session and index already exists',
       });
@@ -6441,6 +6494,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `messageId is not a UUID (${typeof messageId === 'string' ? `${messageId.length}ch` : typeof messageId})`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: 'CHANNEL_CLIENT_MESSAGE_ID_INVALID',
         message: 'messageId is the UUID the client minted for this message',
       });
@@ -6466,6 +6520,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `reelMediaId is not a UUID (${typeof reelMediaId === 'string' ? `${reelMediaId.length}ch` : typeof reelMediaId})`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: 'CHANNEL_REEL_MEDIA_ID_INVALID',
         message: 'reelMediaId is the media id of the reel this message carries',
       });
@@ -6566,6 +6621,7 @@ export class ChannelService implements OnApplicationBootstrap {
         `sender=${authorId.slice(0, 8)} refused - the message was removed after its first send landed`
     );
     throw new GoneException({
+      statusCode: 410,
       code: CHANNEL_MESSAGE_DELETED,
       message: 'this message was deleted: a repeat of it is not posted again',
     });
@@ -6600,6 +6656,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `group=${typeof seedGroupId}`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: 'CHANNEL_SEED_FRAME_INVALID',
         message: `seedFrame and seedGroupId travel together; seedFrame is base64 of at most ${MAX_SEED_FRAME_CHARS} characters`,
       });
@@ -6618,6 +6675,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `group=${seedGroupId} expected=${expected ?? 'none'} private=${channel.isPrivate}`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: 'CHANNEL_SEED_FRAME_GROUP_MISMATCH',
         message: 'seedGroupId is not the key group of this channel',
       });
@@ -6868,7 +6926,7 @@ export class ChannelService implements OnApplicationBootstrap {
     serverAt?: number
   ): Promise<{ at: number } | null> {
     if (!Number.isSafeInteger(at) || at <= 0) {
-      throw new BadRequestException('at must be a positive integer (epoch ms)');
+      throw new BadRequestException(channelAreaRefusal('READ_AT_INVALID'));
     }
     // THE READER'S INSTANT AND THE SERVER'S CAN BE TWO CLOCKS. A client before 2026-10-12 sent as
     // `at` the AUTHOR's `sentAt` of the newest message read, earlier than the row's `createdAt` when
@@ -7183,7 +7241,7 @@ export class ChannelService implements OnApplicationBootstrap {
     upTo: number
   ): Promise<{ cleared: Record<string, number> }> {
     if (!Number.isSafeInteger(upTo) || upTo <= 0) {
-      throw new BadRequestException('upTo must be a positive integer (epoch ms)');
+      throw new BadRequestException(channelAreaRefusal('READ_UP_TO_INVALID'));
     }
     const member = await this.memberRepo.findOne({ where: { workspaceId, userId } });
     if (!member)
@@ -7460,6 +7518,7 @@ export class ChannelService implements OnApplicationBootstrap {
         `[PIN] refused channel=${channelId} message=${messageId} user=${userId.slice(0, 8)} pinned=${pinned} own=${msg.authorId === userId}: no moderation grant`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: PIN_REQUIRES_MODERATION,
         message: 'Missing channel.moderate permission to pin a message',
       });
@@ -7517,17 +7576,17 @@ export class ChannelService implements OnApplicationBootstrap {
         );
 
       const meta = (msg.metadata as { poll?: ChannelPollMeta } | null)?.poll;
-      if (!meta) throw new BadRequestException('This message is not a poll');
+      if (!meta) throw new BadRequestException(channelAreaRefusal('MESSAGE_NOT_A_POLL'));
 
       if (this.pollIsOver(meta)) {
-        throw new ForbiddenException('This poll is closed');
+        throw new ForbiddenException(channelAreaRefusal('POLL_VOTE_ON_CLOSED'));
       }
       const unknown = selected.filter((id) => !meta.optionIds.includes(id));
       if (unknown.length > 0) {
-        throw new BadRequestException('Vote references unknown option(s)');
+        throw new BadRequestException(channelAreaRefusal('POLL_VOTE_OPTION_UNKNOWN'));
       }
       if (!meta.multipleChoice && selected.length > 1) {
-        throw new BadRequestException('This poll is single-choice');
+        throw new BadRequestException(channelAreaRefusal('POLL_SINGLE_CHOICE'));
       }
 
       // Null-prototype map prevents prototype pollution via a crafted userId key.
@@ -7536,7 +7595,7 @@ export class ChannelService implements OnApplicationBootstrap {
       }
       // Security: mitigates CodeQL alerts #2477/#2476 - reject dangerous property keys
       if (isUnsafeObjectKey(userId)) {
-        throw new BadRequestException('Invalid user identifier');
+        throw new BadRequestException(channelAreaRefusal('USER_IDENTIFIER_INVALID'));
       }
       if (selected.length === 0) {
         delete meta.votesByUser[userId];
@@ -7602,15 +7661,15 @@ export class ChannelService implements OnApplicationBootstrap {
         );
 
       const meta = (msg.metadata as { poll?: ChannelPollMeta } | null)?.poll;
-      if (!meta) throw new BadRequestException('This message is not a poll');
+      if (!meta) throw new BadRequestException(channelAreaRefusal('MESSAGE_NOT_A_POLL'));
 
       // Non-authors must hold a moderation permission to close someone else's poll.
       if (msg.authorId !== userId && !(await this.memberCanModerateMessages(member))) {
-        throw new ForbiddenException('Only the poll author or a moderator can close this poll');
+        throw new ForbiddenException(channelAreaRefusal('POLL_CLOSE_FORBIDDEN'));
       }
 
       if (this.pollIsOver(meta)) {
-        throw new BadRequestException('This poll is already closed');
+        throw new BadRequestException(channelAreaRefusal('POLL_ALREADY_CLOSED'));
       }
 
       meta.endsAt = new Date().toISOString();
@@ -8031,6 +8090,7 @@ export class ChannelService implements OnApplicationBootstrap {
       `[ROLE] refused ${what} - beyond the actor's own permissions workspace=${workspaceId} by=${actorUserId.slice(0, 8)}`
     );
     throw new ForbiddenException({
+      statusCode: 403,
       code: ROLE_CHANGE_EXCEEDS_ACTOR,
       message: 'This role change goes beyond your own permissions.',
     });
@@ -8163,6 +8223,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `[ROLE] REFUSED rename role=${roleId} - not an administrator workspace=${workspaceId} by=${actorUserId.slice(0, 8)}`
         );
         throw new ForbiddenException({
+          statusCode: 403,
           code: ROLE_RENAME_REQUIRES_ADMIN,
           message: 'Only an administrator may rename a role.',
         });
@@ -8239,7 +8300,9 @@ export class ChannelService implements OnApplicationBootstrap {
 
     const validPermissions = Object.values(CHANNEL_PERMISSIONS) as string[];
     if (!validPermissions.includes(key)) {
-      throw new BadRequestException(`Invalid permission: ${key}`);
+      throw new BadRequestException(
+        channelAreaRefusal('PERMISSION_KEY_INVALID', `Invalid permission: ${key}`)
+      );
     }
 
     // THE DELTA IS APPLIED WHERE THE ROW LIVES, NOT WHERE THIS PROCESS HAPPENS TO HOLD A COPY.
@@ -8297,6 +8360,7 @@ export class ChannelService implements OnApplicationBootstrap {
               `workspace=${role.workspaceId} members=${memberIds.length} by=${actorUserId.slice(0, 8)}`
           );
           throw new ConflictException({
+            statusCode: 409,
             code: 'WORKSPACE_WOULD_HAVE_NO_ADMIN',
             message: 'The community would be left with no administrator.',
           });

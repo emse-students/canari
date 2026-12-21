@@ -31,6 +31,7 @@ import {
 import { isInReviewCohort } from '../review-cohort';
 import { associationRefusal } from '../common/association-refusal-codes';
 import { spaceNotFoundBody } from '../common/refusal-codes';
+import { refusalBody } from '../common/refusal-body';
 
 /** The published map plus the metadata the showcase displays alongside it. */
 export interface PublishedCarteResponse extends PublishedCarte {
@@ -269,6 +270,7 @@ export class PosterService {
       if (project.spaceId !== null) {
         this.logger.warn(`[CARTE] map ${id} asked to move from ${project.spaceId} - refused`);
         throw new ConflictException({
+          statusCode: 409,
           code: CARTE_ERROR.ALREADY_ATTACHED,
           message: 'This map already belongs to a space; a map never moves between spaces.',
         });
@@ -408,6 +410,7 @@ export class PosterService {
         `[CARTE] reorder of map ${id} refused: ${orderedIds.length} ids for ${known.size} zones`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: CARTE_ERROR.ZONE_ORDER_INCOMPLETE,
         message: 'orderedIds must name every zone of this map exactly once',
       });
@@ -440,6 +443,7 @@ export class PosterService {
     const project = await this.get(id, caller);
     if (project.spaceId === null) {
       throw new ConflictException({
+        statusCode: 409,
         code: CARTE_ERROR.NOT_ATTACHED,
         message: 'Attach this map to a space before choosing its associations.',
       });
@@ -451,6 +455,7 @@ export class PosterService {
         `[CARTE] switches of map ${id} refused: ${outside.length} association(s) not of space ${project.spaceId}`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: CARTE_ERROR.ASSOCIATION_OUTSIDE_SPACE,
         message: "An association named here is not one of this map's space.",
       });
@@ -461,6 +466,7 @@ export class PosterService {
     if (entries.some((e) => typeof e.zoneId === 'string' && !zoneIds.has(e.zoneId))) {
       this.logger.warn(`[CARTE] switches of map ${id} refused: a zone that is not the map's`);
       throw new BadRequestException({
+        statusCode: 400,
         code: CARTE_ERROR.ZONE_UNKNOWN,
         message: "A zone named here is not one of this map's zones.",
       });
@@ -606,6 +612,7 @@ export class PosterService {
         `[CARTE] publish of map ${id} refused: ${CARTE_ERROR.ROSTER_UNSTRUCTURED} (${unstructured} directory line(s) with no roster - a client older than the structured roster)`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: CARTE_ERROR.ROSTER_UNSTRUCTURED,
         message: 'Every directory line must carry its roster; reload the editor and publish again.',
       });
@@ -614,10 +621,9 @@ export class PosterService {
     const refusal = await this.refuseUnitsOutsideMap(project, publication);
     if (refusal) {
       this.logger.warn(`[CARTE] publish of map ${id} refused: ${refusal.code} (${refusal.detail})`);
-      const payload = { code: refusal.code, message: refusal.message };
       throw refusal.code === CARTE_ERROR.NOT_ATTACHED
-        ? new ConflictException(payload)
-        : new BadRequestException(payload);
+        ? new ConflictException(refusalBody(409, refusal.code, refusal.message))
+        : new BadRequestException(refusalBody(400, refusal.code, refusal.message));
     }
     const spaceId = project.spaceId as string;
     return this.posterRepo.manager.transaction(async (manager) => {
@@ -716,6 +722,7 @@ export class PosterService {
       `[CARTE] publish of map ${id} refused: ${CARTE_ERROR.ROSTER_MISSING} (${withMembers.length} association(s) with members sent with an empty roster: ${withMembers.join(',')})`
     );
     throw new BadRequestException({
+      statusCode: 400,
       code: CARTE_ERROR.ROSTER_MISSING,
       message: 'A roster was sent empty for an association that has members; reload the editor.',
       associationIds: withMembers,

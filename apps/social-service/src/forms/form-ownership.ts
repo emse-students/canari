@@ -41,6 +41,7 @@ async function readFormOwnership(manager: EntityManager, formId: string): Promis
 function notOfEntity(formId: string, what: string): BadRequestException {
   logger.log(`[FORMS] ${what} refused: form ${formId.slice(0, 8)} is not its entity's own`);
   return new BadRequestException({
+    statusCode: 400,
     code: FORM_NOT_OF_ENTITY,
     message: 'Form must belong to this association',
   });

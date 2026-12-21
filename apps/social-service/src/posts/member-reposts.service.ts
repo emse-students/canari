@@ -25,6 +25,7 @@ import { MEMBER_REPOST_NOTIFICATION, PostNotificationsService } from './post-not
 import { invalidatePostListCacheFor } from './post-list-cache';
 import { dropMemberRepostsOf, lockPostRow } from './republication-sql';
 import { assertNotReplay, isWithheldPost, type PostRow } from './republications.service';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 /**
  * The stable codes a member-repost refusal carries, which the client maps to its own sentence -
@@ -136,7 +137,7 @@ export async function severMemberRepostsBetween(
  * `moderation-and-blocking.md`).
  */
 function postNotFound(): NotFoundException {
-  return new NotFoundException('Post not found');
+  return new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
 }
 
 /**
@@ -277,7 +278,7 @@ export class MemberRepostsService {
          SELECT p."authorId", p."associationId" FROM gone JOIN posts p ON p.id = gone."postId"`,
         [postId, actorId]
       );
-    if (gone.length === 0) throw new NotFoundException('Repost not found');
+    if (gone.length === 0) throw new NotFoundException(postAreaRefusal('REPOST_NOT_FOUND'));
     this.logger.log(`[REPOST-M] ${postId.slice(0, 8)} unreposted by ${actorId.slice(0, 8)}`);
     await this.dropFeedCacheOf([actorId]);
     if (!gone[0].associationId) await this.dropAuthorCountOf(gone[0].authorId);
@@ -371,6 +372,7 @@ export class MemberRepostsService {
       if (gone.length === 0) {
         this.logger.debug(`[REPOST-M] ${postId.slice(0, 8)} author removal: no listed repost`);
         throw new NotFoundException({
+          statusCode: 404,
           code: MEMBER_REPOST_CODES.notListed,
           message: 'Repost not found',
         });

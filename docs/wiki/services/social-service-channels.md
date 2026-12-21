@@ -156,6 +156,11 @@ as `{ code, message }` (`communityRefusal`); a missing permission also carries `
 (`permissionMissingRefusal`). The client words them in `describeCommunityRefusal`
 (`utils/chat/communityErrors.ts`).
 
+Every other refusal of `channels/` (poll rules, salon and community ordering, the key release, the
+distribution-group reads, an invalid permission key) is a row of `common/channel-refusal-codes.ts`,
+built by `channelAreaRefusal(code, message?)`; the area has no bare sentence left
+([typed refusals](social-service-posts.md#typed-refusals-of-the-other-areas)).
+
 ## Rules in force
 
 - A salon row without session id, index and signature is refused, because nobody (its author

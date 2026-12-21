@@ -299,7 +299,11 @@ maybe('the shop and the partnerships follow the campus (PostgreSQL)', () => {
       const refused = await refusal(partnerships.claimCard(SE_CARD, ISMIN_GA));
       expect(refused).toEqual({
         status: 404,
-        body: { code: PARTNERSHIP_ERROR_CODES.NOT_FOUND, message: 'Partnership not found' },
+        body: {
+          statusCode: 404,
+          code: PARTNERSHIP_ERROR_CODES.NOT_FOUND,
+          message: 'Partnership not found',
+        },
       });
 
       await expect(partnerships.claimCard(SE_CARD, ICM_SE)).resolves.toEqual({

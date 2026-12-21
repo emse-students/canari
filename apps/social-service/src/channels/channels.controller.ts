@@ -51,6 +51,8 @@ import {
   isSealedStateWriterEnabled,
 } from './sealed-state-writer.service';
 import { CHANNEL_MESSAGE_RETENTION_DAYS } from './channel-retention.scheduler';
+import { CHANNEL_SEND_FAILED, channelAreaRefusal } from '../common/channel-refusal-codes';
+import { refusalBody } from '../common/refusal-body';
 
 /**
  * Releases one user may announce per minute. A release is one per key group a removal touched and
@@ -223,13 +225,22 @@ export class ChannelsController {
     @Body() body: PublishDistributionGroupInfoDto
   ) {
     if (typeof body?.groupInfo !== 'string' || body.groupInfo.length === 0) {
-      throw new HttpException('groupInfo (base64) is required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_GROUP_INFO_MISSING'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     if (!Number.isInteger(body?.baseEpoch) || body.baseEpoch < 0) {
-      throw new HttpException('baseEpoch must be a non-negative integer', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_BASE_EPOCH_INVALID'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     if (typeof body?.deviceId !== 'string' || body.deviceId.length === 0) {
-      throw new HttpException('deviceId is required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_DEVICE_ID_MISSING'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     return this.service.publishDistributionGroupInfoForMember(
       workspaceId,
@@ -291,7 +302,10 @@ export class ChannelsController {
       .trim()
       .toLowerCase();
     if (!forUserId) {
-      throw new HttpException('forUser is required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_FOR_USER_MISSING'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     const sessionIds = String(sessions ?? '')
       .split(',')
@@ -314,13 +328,22 @@ export class ChannelsController {
     @Body() body: PublishDistributionGroupInfoDto
   ) {
     if (typeof body?.groupInfo !== 'string' || body.groupInfo.length === 0) {
-      throw new HttpException('groupInfo (base64) is required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_GROUP_INFO_MISSING'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     if (!Number.isInteger(body?.baseEpoch) || body.baseEpoch < 0) {
-      throw new HttpException('baseEpoch must be a non-negative integer', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_BASE_EPOCH_INVALID'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     if (typeof body?.deviceId !== 'string' || body.deviceId.length === 0) {
-      throw new HttpException('deviceId is required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_DEVICE_ID_MISSING'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     return this.service.publishChannelDistributionGroupInfoForMember(
       channelId,
@@ -673,15 +696,12 @@ export class ChannelsController {
     @Body() body: UpdateChannelAccessDto
   ) {
     if (body.writePolicy && !CHANNEL_WRITE_POLICIES.includes(body.writePolicy)) {
-      throw new HttpException(
-        { statusCode: HttpStatus.BAD_REQUEST, message: 'Invalid write policy' },
-        HttpStatus.BAD_REQUEST
-      );
+      throw new HttpException(channelAreaRefusal('WRITE_POLICY_INVALID'), HttpStatus.BAD_REQUEST);
     }
     const base = body.baseAccessRevision;
     if (base !== undefined && !(Number.isSafeInteger(base) && base >= 0)) {
       throw new HttpException(
-        { statusCode: HttpStatus.BAD_REQUEST, message: 'Invalid base access revision' },
+        channelAreaRefusal('BASE_ACCESS_REVISION_INVALID'),
         HttpStatus.BAD_REQUEST
       );
     }
@@ -737,10 +757,7 @@ export class ChannelsController {
       if (err instanceof HttpException) throw err;
       this.logger.error(`[CHANNEL] send failed channel=${channelId}: ${err?.message ?? err}`);
       throw new HttpException(
-        {
-          statusCode: err.status || 500,
-          message: err.message || 'Internal server error',
-        },
+        refusalBody(err.status || 500, CHANNEL_SEND_FAILED, err.message || 'Internal server error'),
         err.status ? Number(err.status) : HttpStatus.INTERNAL_SERVER_ERROR
       );
     }
@@ -782,7 +799,7 @@ export class ChannelsController {
   ) {
     if (!CHANNEL_NOTIFICATION_LEVELS.includes(body?.level)) {
       throw new HttpException(
-        { statusCode: HttpStatus.BAD_REQUEST, message: 'Invalid notification level' },
+        channelAreaRefusal('NOTIFICATION_LEVEL_INVALID'),
         HttpStatus.BAD_REQUEST
       );
     }
@@ -1056,11 +1073,14 @@ function parseBatchIds(ids: string | undefined): string[] {
     .map((id) => id.trim())
     .filter((id) => id.length > 0);
   if (list.length === 0) {
-    throw new HttpException('ids is required', HttpStatus.BAD_REQUEST);
+    throw new HttpException(channelAreaRefusal('BOOT_READ_IDS_MISSING'), HttpStatus.BAD_REQUEST);
   }
   if (list.length > COMMUNITY_BOOT_READS_MAX) {
     throw new HttpException(
-      `at most ${COMMUNITY_BOOT_READS_MAX} ids per request`,
+      channelAreaRefusal(
+        'BOOT_READ_IDS_TOO_MANY',
+        `at most ${COMMUNITY_BOOT_READS_MAX} ids per request`
+      ),
       HttpStatus.BAD_REQUEST
     );
   }

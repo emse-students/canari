@@ -1750,8 +1750,8 @@ export async function listDocuments(associationId: string): Promise<DocumentVaul
 
 /**
  * Registers a new document in the vault.
- * Throws a 409 error object `{ conflict: true, existingDocId }` on name collision.
- * Throws a 413 error on quota exceeded.
+ * Throws a `SocialApiError` with status 409 and code `DOCUMENT_NAME_TAKEN` on name collision, and
+ * one with status 413 on quota exceeded (the caller tells them apart by status and code).
  */
 export async function createDocument(
   associationId: string,

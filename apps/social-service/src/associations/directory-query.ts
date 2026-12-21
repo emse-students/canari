@@ -99,6 +99,7 @@ export function assertAgendaAccess(args: {
   const associationId = args.associationId?.trim() || null;
   if (args.selection.campus === null && args.selection.formation === null && !associationId) {
     throw new BadRequestException({
+      statusCode: 400,
       code: AGENDA_SELECTION_REQUIRED,
       message:
         'The public agenda needs a selection: pass campus and/or formation (or associationId)',
@@ -129,6 +130,7 @@ export function assertSubscriptionTokenAlone(args: {
   );
   if (others.length === 0) return;
   throw new BadRequestException({
+    statusCode: 400,
     code: AGENDA_TOKEN_NOT_ALONE,
     message: `A subscription token takes no other selection: drop ${others.join(', ')}`,
   });

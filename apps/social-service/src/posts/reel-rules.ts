@@ -5,6 +5,7 @@ import {
   REEL_VERTICAL_MAX_DURATION_MS,
   isReelVideo,
 } from './reel.constants';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 /** What the create request says about a post's KIND, as `CreatePostDto` carries it. */
 interface KindedCreateBody {
@@ -43,7 +44,7 @@ export function assertCreateKindShape(body: KindedCreateBody): void {
 
   if (!isReel) {
     if (present(body.durationMs)) {
-      throw new BadRequestException('durationMs belongs to a reel (kind: "reel")');
+      throw new BadRequestException(postAreaRefusal('REEL_FIELD_ON_NON_REEL'));
     }
     return;
   }
@@ -56,26 +57,30 @@ export function assertCreateKindShape(body: KindedCreateBody): void {
     duration > REEL_VERTICAL_MAX_DURATION_MS
   ) {
     throw new BadRequestException(
-      `a reel needs an integer durationMs between 1 and ${REEL_VERTICAL_MAX_DURATION_MS}`
+      postAreaRefusal(
+        'REEL_DURATION_INVALID',
+        `a reel needs an integer durationMs between 1 and ${REEL_VERTICAL_MAX_DURATION_MS}`
+      )
     );
   }
 
   const media = Array.isArray(body.media) ? body.media : [];
   if (media.length !== 1 || present(body.images)) {
-    throw new BadRequestException('a reel carries exactly one media (in `media`)');
+    throw new BadRequestException(postAreaRefusal('REEL_MEDIA_COUNT_INVALID'));
   }
   const [video] = media;
   if (video.type !== 'video' || !(video.mimeType ?? '').toLowerCase().startsWith('video/')) {
-    throw new BadRequestException(
-      'a reel\'s media must be a video (type "video", mimeType "video/*")'
-    );
+    throw new BadRequestException(postAreaRefusal('REEL_MEDIA_NOT_VIDEO'));
   }
   // THE RULE (owner, 2026-11-14): a reel is a VERTICAL video, or a SHORT one whatever its frame. The
   // dimensions are the prepared file's, rotation baked in, as the client declared them and as the
   // media stores them - the same kind of declaration as the duration.
   if (!isReelVideo(duration, video.width, video.height)) {
     throw new BadRequestException(
-      `a reel's video is vertical (width / height at most ${REEL_MAX_ASPECT_RATIO}, 4:5, declared) or at most ${REEL_MAX_DURATION_MS} ms long`
+      postAreaRefusal(
+        'REEL_VIDEO_SHAPE_INVALID',
+        `a reel's video is vertical (width / height at most ${REEL_MAX_ASPECT_RATIO}, 4:5, declared) or at most ${REEL_MAX_DURATION_MS} ms long`
+      )
     );
   }
 
@@ -87,7 +92,9 @@ export function assertCreateKindShape(body: KindedCreateBody): void {
     ['scheduledAt', body.scheduledAt],
   ] as const) {
     if (present(value)) {
-      throw new BadRequestException(`a reel cannot carry ${field}`);
+      throw new BadRequestException(
+        postAreaRefusal('REEL_FIELD_NOT_ALLOWED', `a reel cannot carry ${field}`)
+      );
     }
   }
 }
@@ -121,7 +128,10 @@ export function assertReelEditShape(body: KindedUpdateBody): void {
   ] as const) {
     if (present(value)) {
       throw new BadRequestException(
-        `a reel's caption is the only thing that can be edited (got ${field})`
+        postAreaRefusal(
+          'REEL_EDIT_CAPTION_ONLY',
+          `a reel's caption is the only thing that can be edited (got ${field})`
+        )
       );
     }
   }

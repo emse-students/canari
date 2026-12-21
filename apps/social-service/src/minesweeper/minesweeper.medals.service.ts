@@ -11,6 +11,7 @@ import {
   type MedalChoice,
   type RarityShares,
 } from './minesweeper.medals';
+import { minesweeperAreaRefusal } from '../common/minesweeper-refusal-codes';
 
 /** An achievements view with what the medals add: the strip, the hidden list (own view only) and the rarity. */
 export interface MedalsView extends AchievementsView {
@@ -144,15 +145,15 @@ export class MinesweeperMedalsService {
       new Set(maskedIds).size !== maskedIds.length
     ) {
       this.logger.warn(`minesweeper medal choice refused user=${userId}: duplicate`);
-      throw new BadRequestException('A medal is named twice in the choice');
+      throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_MEDAL_DUPLICATE'));
     }
     if (stripIds && stripIds.length > STRIP_SIZE) {
       this.logger.warn(`minesweeper medal strip refused user=${userId}: too long`);
-      throw new BadRequestException('The strip holds at most five medals');
+      throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_MEDAL_STRIP_FULL'));
     }
     if ([...(stripIds ?? []), ...maskedIds].some((id) => !held.has(id))) {
       this.logger.warn(`minesweeper medal choice refused user=${userId}: not held`);
-      throw new BadRequestException('A medal of the choice is not earned');
+      throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_MEDAL_NOT_EARNED'));
     }
     await this.prefs.upsert({ userId, strip: stripIds, masked: maskedIds, updatedAt: new Date() }, [
       'userId',
