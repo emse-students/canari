@@ -68,7 +68,7 @@ reason, no history (the changelog and git keep that).
 
 - [legacy compatibility](legacy-compatibility.md) - every shim and the condition that retires it
 - Stores: [store listings](store-listings.md), [review checklist](store-review-live-checklist.md), [UGC answers](store-ugc-answers.md)
-- GDPR: [register of processing](compliance/register-of-processing.md), [data subject requests](compliance/data-subject-requests.md), [breach procedure](compliance/breach-procedure.md), [DPO dossier](compliance/dso-dossier.md), [MiGallery DPIA](compliance/dpia-migallery-faces.md)
+- GDPR: [register of processing](compliance/register-of-processing.md), [data subject requests](compliance/data-subject-requests.md), [breach procedure](compliance/breach-procedure.md), [DPO dossier](compliance/dso-dossier.md), [MiGallery DPIA](compliance/dpia-migallery-faces.md) and [its new-photos notice](compliance/dpia-migallery-new-photos-notice.md)
 
 ## Work in progress and records
 
