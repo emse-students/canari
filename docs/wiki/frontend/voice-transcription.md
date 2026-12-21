@@ -9,8 +9,8 @@ Google. The owner's decision, and the split by platform:
 | Platform | Engine | State |
 | --- | --- | --- |
 | Web (browser, PWA) | a small Whisper model, downloaded once after the user's consent, run in a worker | **built and hosted by the pipeline, behind `VOICE_TRANSCRIPTION_COMPILED = false`** until a phone reading; what is left is in [what is left](#what-is-left) |
-| Android | the system's offline recogniser, fed the note as a file | [designed](voice-transcription-native.md) |
-| iOS | `SFSpeechRecognizer` with `requiresOnDeviceRecognition`, fed the note as a file | [designed](voice-transcription-native.md) |
+| Android | the system's offline recogniser, fed the note as a file | [plugin written, never run on a phone, dark behind the same switch](voice-transcription-native.md) |
+| iOS | `SFSpeechRecognizer` with `requiresOnDeviceRecognition`, fed the note as a file | [plugin written, never run on a phone, dark behind the same switch](voice-transcription-native.md) |
 
 ## Measured (2026-12-17)
 
@@ -141,8 +141,9 @@ VoiceTranscript.svelte (under the note)        lib/transcription/
   message, and `transcriptErasure.ts` asks the message store after every write whether the note is
   still there (deleted for everyone, a tombstone, a retention sweep, a conversation left or erased);
   a read that fails erases its candidates.
-- **Not offered** on the native shells (the system recogniser is their path) and where there is no
-  worker, WebAssembly or Cache Storage (`voiceTranscriptionAvailable`).
+- **Not offered** on the native shells through THIS engine (the system recogniser is their path, asked
+  through `nativeTranscriptionAvailable`) and where there is no worker, WebAssembly or Cache Storage
+  (`voiceTranscriptionAvailable`).
 
 ## What is left
 

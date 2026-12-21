@@ -1,6 +1,6 @@
 ## A "Transcrire" action on voice notes, transcribed on the device only (owner, 2026-12-16)
 
-target: 1.12.1
+target: 1.12.2
 
 **Decided by the owner on 2026-12-16:** a voice note, received or sent, gets a "Transcrire" action.
 The transcription runs ON THE DEVICE and nowhere else
@@ -21,8 +21,12 @@ serves `/transcription/` unlogged). The kit ships DARK (266 MB in the image, one
 - **Readings owed on a phone browser** (Chrome Android, Safari iOS): the 266 MB download, a short and
   a long note, memory, a spontaneous note's accuracy, cancel, offline after the download, removing the
   model, and a note deleted for everyone loses its text.
-- **Android and iOS apps: the system's OFFLINE recogniser**, a Tauri plugin (Kotlin and Swift)
-  designed on [the page](../frontend/voice-transcription-native.md)
-  and not written, so the action is absent in the apps: Android 13+ for a file source, iOS
-  `requiresOnDeviceRecognition`. A missing language pack is a refusal the user reads, never a
-  fallback to a server. Its readings: an Android 13+ phone, one on 12 or earlier, the iPhone 12.
+- **Android and iOS apps: the system's OFFLINE recogniser, written 2026-12-21** (`tauri-plugin-speech`,
+  [the page](../frontend/voice-transcription-native.md)): the Rust crate is tested and checked for the
+  Android target, the Kotlin rules have a JVM suite, the web wiring is tested; the Kotlin class and the
+  Swift file are NOT compiled here (CI's Android and iOS builds compile them) and nothing ran on a phone.
+  The action stays dark on the phones behind the same switch. Its readings are
+  [their own entry](reading-owed-voice-transcription-system-recogniser.md).
+- **Left after those readings**: the system's language-pack download offer on Android
+  (`triggerModelDownload`), cutting a long note at its silences if the recogniser stops at the first
+  pause, and `SpeechAnalyzer` on iOS 26.

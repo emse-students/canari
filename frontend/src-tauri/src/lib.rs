@@ -1795,6 +1795,8 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_customtabs::init())
         .plugin(tauri_plugin_gallery::init())
+        // The system's OFFLINE speech recogniser, for "Transcrire" on voice notes (audio never leaves the phone).
+        .plugin(tauri_plugin_speech::init())
         // Android's Restore Credentials (WP-RESTORE-1); its commands answer Unsupported on iOS.
         .plugin(tauri_plugin_restore::init());
 

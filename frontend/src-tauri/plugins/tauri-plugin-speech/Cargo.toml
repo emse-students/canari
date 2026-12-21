@@ -1,0 +1,24 @@
+[package]
+name = "tauri-plugin-speech"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77.2"
+links = "tauri-plugin-speech"
+description = "Transcribes a voice note with the phone's OWN offline speech recogniser (Android SpeechRecognizer on-device, iOS SFSpeechRecognizer on-device). The audio never leaves the device."
+license = "Apache-2.0"
+
+[lib]
+name = "tauri_plugin_speech"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = { version = "2" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+log = "0.4"
+
+[dev-dependencies]
+serde_json = "1"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

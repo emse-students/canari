@@ -1,9 +1,8 @@
-# Voice-note transcription on Android and iOS: the design (nothing built, nothing run)
+# Voice-note transcription on Android and iOS: the design, and the plugin written from it (2026-12-21, compiled where it can be, never run on a phone)
 
-Split from [voice-transcription](voice-transcription.md) (the web build, the measurements, the decision) to keep both pages short. The first version is the web one; this is the next pull request.
+Split from [voice-transcription](voice-transcription.md) (the web build, the measurements, the decision) to keep both pages short. The first version is the web one; the plugin below is the second.
 
-Written from the platform documentation and checked against nothing: no phone was touched and the
-Kotlin and Swift are not compiled here. **The contract is the same on both**: a plugin command
+Written from the platform documentation. **What was checked, 2026-12-21:** the Rust crate (`cargo test` and `clippy` on the host, `cargo check` for the Android target), the pure Kotlin rules (JVM suite `SpeechRulesTest`), and every web file. **What was not:** the Kotlin class and the Swift file are not compiled here (no Android SDK, no Xcode), and no phone was touched. **The contract is the same on both**: a plugin command
 `transcribe({ path, language })` where `path` is a temporary file the web side wrote from the
 decrypted note, answering `{ text }` or a typed refusal
 `language-pack-missing | permission-denied | os-too-old | no-speech | failed`. The page deletes the
@@ -46,7 +45,33 @@ silent fallback to the network recogniser.
 266 MB model in a phone's web view, on a CPU with no threads, against a recogniser the phone already
 has and keeps current. The owner chose the system recogniser (2026-12-16).
 
-**To build it**: a Tauri plugin next to `tauri-plugin-gallery`, the two native files above, the
-command contract above, and a `voiceTranscriptionAvailable` branch for `isTauriRuntime()` that asks the
-plugin. Readings: an Android phone on 13 or later AND one on 12 or earlier (where `os-too-old` is the
+**What was built** (`frontend/src-tauri/plugins/tauri-plugin-speech`, plugin name `speech`):
+- **Two commands.** `speech_availability` answers `{ available }` (Android 13+ with an on-device recogniser,
+  iOS 16+): the action is absent where it is `false`, never offered and broken. `transcribe` takes the
+  note as the RAW BODY of the call (a 16 kHz mono 16 bit WAV, `encodeWav16`; a base64 string would add a
+  third to a file that can be tens of megabytes) and the language as a `language` header. Rust checks both
+  (`check_wav`, `check_language`), writes the WAV under the app's cache directory, hands the path to the
+  platform and DELETES the file when the call ends, whatever the answer (`TempAudio`'s `Drop`).
+- **The answer is `{ text }` or `{ refusal }`**, never a rejection for a refusal (a refusal is an answer):
+  `language-pack-missing | permission-denied | os-too-old | no-speech | failed`. The page turns each into
+  a sentence; `no-speech` shares the "nothing recognised" sentence, `failed` the generic one.
+- **Android**: `createOnDeviceSpeechRecognizer`, `checkRecognitionSupport` first, the file fed through a
+  pipe so the 44 header bytes never reach the recogniser as sound, `RECORD_AUDIO` asked at the first use
+  when not granted. A pack that is supported but not installed is `language-pack-missing` for now: the
+  `triggerModelDownload` offer is left for after the first reading, because the system's own download UI
+  and size are the system's.
+- **iOS**: `SFSpeechRecognizer` with `requiresOnDeviceRecognition = true`, only after
+  `supportsOnDeviceRecognition`; `NSSpeechRecognitionUsageDescription` (fr, en and the base plist, naming
+  that the sound stays on the device: **App Review reads it**). `SpeechAnalyzer` (iOS 26) is not used yet.
+- **The web side** keeps one flow (`VoiceTranscription`) and swaps its deps: `nativeTranscriptionDeps`
+  answers "no model to fetch, no consent, nothing to remove" (`managesModel: false`) and the block shows an
+  indeterminate "Transcription..." since the platform reports no progress. A cancel stops WAITING; the
+  platform call has no abort, so it finishes and its answer is dropped.
+- **Same switch as the web build**: `VOICE_TRANSCRIPTION_COMPILED` gates the lazy chunk for both, so the
+  action ships DARK on the phones too and is flipped once, after the readings.
+- **Open questions only a phone answers**: does the recogniser read a LONG file to its end or stop at the
+  first pause (then the note must be cut at silences, and that is a second slice); does a file source
+  want the microphone permission on this build; what `isFinal` looks like on iOS for a note over a minute.
+
+**Readings**: an Android phone on 13 or later AND one on 12 or earlier (where `os-too-old` is the
 real answer, and the bench phones decide which is which), and the iPhone 12.
