@@ -61,7 +61,7 @@ deposit before a scheme exists):
   questions, the emergency resources. (Retention 5 years and erase delay 14 days are decided and
   changeable per scheme; the privacy policy states them.)
 
-## What still blocks the switch-on, read 2026-12-21 (`1.12.2` is the stable that ships it)
+### What still blocks the switch-on, read 2026-12-21 (`1.12.2` is the stable that ships it)
 
 The switch is already MERGED: `VSS_ENABLED` is `literal:true` on both estates in
 `infrastructure/deploy/env-manifest.tsv` (#5060), so the next stable that production deploys opens the
