@@ -51,17 +51,73 @@ function sources(dir: string): string[] {
   });
 }
 
-/** Every `throw new XxxException('a sentence')` of `source`: a refusal told by its prose alone. */
+/** Every class that extends a built-in exception: it carries its own code, so it is not a bare sentence. */
+const PROJECT_CLASSES = new Set(
+  sources(join(__dirname, '..')).flatMap((file) =>
+    [...readFileSync(file, 'utf8').matchAll(/class (\w+Exception) extends/g)].map((m) => m[1])
+  )
+);
+
+/**
+ * Every `throw new XxxException('a sentence')` of `source`: a refusal told by its prose alone. ANY
+ * `\w+Exception` counts but a project class found by `extends` (it has its own code), so a built-in
+ * class nobody listed cannot slip through.
+ */
 function proseThrows(source: string): string[] {
-  // A no-argument built-in carries its generic reason phrase, no code; a project class (`ReviewCohortBoundaryException`) has its own.
-  const bare =
-    /(?:throw|return) new (?:BadRequest|Unauthorized|Forbidden|NotFound|Conflict|Gone|Unprocessable|InternalServerError|ServiceUnavailable|Http)Exception\(\s*(['"`][^'"`]*['"`]|)\s*\)/g;
-  const prose =
-    /(?:throw|return) new (?:BadRequest|Unauthorized|Forbidden|NotFound|Conflict|Gone|Unprocessable|InternalServerError|ServiceUnavailable|PayloadTooLarge|GatewayTimeout|Http)Exception\(\s*(['"`][^'"`]*['"`])/g;
   const found = new Set<string>();
-  for (const m of source.matchAll(prose)) found.add(m[1]);
-  for (const m of source.matchAll(bare)) found.add(m[1] || '(no argument)');
+  const prose = /(?:throw|return) new (\w+Exception)\(\s*(['"`][^'"`]*['"`])/g;
+  // A no-argument built-in carries its generic reason phrase, no code.
+  const bare = /(?:throw|return) new (\w+Exception)\(\s*(['"`][^'"`]*['"`]|)\s*\)/g;
+  for (const m of source.matchAll(prose)) if (!PROJECT_CLASSES.has(m[1])) found.add(m[2]);
+  for (const m of source.matchAll(bare))
+    if (!PROJECT_CLASSES.has(m[1])) found.add(m[2] || '(no argument)');
   return [...found];
+}
+
+/** The status each built-in exception class carries. */
+const CLASS_STATUS: Record<string, number> = {
+  BadRequestException: 400,
+  UnauthorizedException: 401,
+  ForbiddenException: 403,
+  NotFoundException: 404,
+  ConflictException: 409,
+  GoneException: 410,
+  PayloadTooLargeException: 413,
+  UnprocessableEntityException: 422,
+  InternalServerErrorException: 500,
+  BadGatewayException: 502,
+  ServiceUnavailableException: 503,
+  GatewayTimeoutException: 504,
+};
+
+/** The status each `xxxBody` builder of refusal-codes.ts answers (called with placeholder arguments). */
+const BUILDER_STATUS = new Map<string, number>(
+  Object.entries(shared)
+    .filter(([name, v]) => name.endsWith('Body') && typeof v === 'function')
+    .map(([name, fn]) => [
+      name,
+      (fn as (...a: string[]) => { statusCode: number })('x', 'a person').statusCode,
+    ])
+);
+
+/**
+ * Every site of `source` whose exception class carries another status than the body it is given:
+ * `new NotFoundException(associationRefusal('X'))` with X a 400 row, or a `xxxBody()` builder of
+ * another status. The status is the one thing a table row cannot check against its call site.
+ */
+function statusMismatches(source: string): string[] {
+  const out: string[] = [];
+  const registry = ASSOCIATION_REFUSALS as Record<string, readonly [number, string]>;
+  for (const m of source.matchAll(/new (\w+Exception)\(\s*associationRefusal\(\s*'(\w+)'/g)) {
+    const row = registry[m[2]];
+    if (CLASS_STATUS[m[1]] !== row?.[0]) out.push(`${m[1]}(${m[2]}) vs ${row?.[0]}`);
+  }
+  for (const m of source.matchAll(/new (\w+Exception)\(\s*(\w+Body)\(/g)) {
+    const status = BUILDER_STATUS.get(m[2]);
+    if (status !== undefined && CLASS_STATUS[m[1]] !== status)
+      out.push(`${m[1]}(${m[2]}) vs ${status}`);
+  }
+  return out;
 }
 
 describe('refusalBody', () => {
@@ -234,6 +290,26 @@ describe('every refusal of the associations area', () => {
   });
 });
 
+describe('the status of an exception matches the body it carries', () => {
+  it('control: the scan finds a mismatch and accepts a match', () => {
+    expect(
+      statusMismatches("throw new NotFoundException(associationRefusal('MEMBER_ALREADY'));")
+    ).toHaveLength(1);
+    expect(
+      statusMismatches("throw new BadRequestException(associationRefusal('MEMBER_ALREADY'));")
+    ).toEqual([]);
+    expect(statusMismatches('throw new ConflictException(eventNotFoundBody());')).toHaveLength(1);
+    expect(statusMismatches('throw new NotFoundException(eventNotFoundBody());')).toEqual([]);
+  });
+
+  it('holds at every site of the service', () => {
+    const offenders = sources(join(__dirname, '..')).flatMap((file) =>
+      statusMismatches(readFileSync(file, 'utf8')).map((m) => `${file}: ${m}`)
+    );
+    expect(offenders).toEqual([]);
+  });
+});
+
 describe('refusals told by prose alone', () => {
   it('control: the scan finds a bare sentence and ignores a coded body', () => {
     expect(proseThrows("throw new NotFoundException('Gone');")).toEqual(["'Gone'"]);
@@ -242,6 +318,7 @@ describe('refusals told by prose alone', () => {
     expect(proseThrows("return new NotFoundException('Gone');")).toEqual(["'Gone'"]);
     expect(proseThrows('throw new NotFoundException();')).toEqual(['(no argument)']);
     expect(proseThrows("throw new ReviewCohortBoundaryException('Typed already.');")).toEqual([]);
+    expect(proseThrows("throw new BadGatewayException('Upstream.');")).toEqual(["'Upstream.'"]);
     expect(proseThrows('return new ConflictException( );')).toEqual(['(no argument)']);
   });
 

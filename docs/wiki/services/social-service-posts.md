@@ -150,7 +150,7 @@ The fourth slice (2026-12-21): `associations/` (about 220 sites: the shop and it
   carries its own code (`ReviewCohortBoundaryException`) is not a bare sentence, and the guard no longer
   scans project classes. `refusal-body.spec.ts` tests every row (status, code, sentence) and that no code
   repeats one of `refusal-codes.ts`. Still bare: `forms/`, `posts`, `channels`, `internal`, `minesweeper`,
-  `pricing`, `public`, `admin-queues`.
+  `pricing`, `public`, `admin-queues`. **The table form (`association-refusal-codes.ts`: one registry of `[status, sentence]` rows and one builder) is the template for those areas**; the guard also fails when an exception class carries another status than the row or builder it is given, and it flags any built-in `\w+Exception` with a bare sentence, a project class carrying its own code excepted.
 
 ### A post created twice is the same post
 
