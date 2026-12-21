@@ -24,6 +24,7 @@ import {
 } from './dto/poster.dto';
 import type { CarteCaller } from './poster-scope';
 import { RouteParams } from '../common/route-params';
+import { associationRefusal } from '../common/association-refusal-codes';
 
 const logger = new Logger('PosterController');
 
@@ -37,11 +38,11 @@ export function parseLayoutText(text: string): Record<string, unknown> {
     parsed = JSON.parse(text);
   } catch {
     logger.warn(`[CARTE] layoutText refused: not valid JSON (${text.length} chars)`);
-    throw new BadRequestException('layoutText is not valid JSON');
+    throw new BadRequestException(associationRefusal('POSTER_LAYOUT_INVALID_JSON'));
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     logger.warn(`[CARTE] layoutText refused: not a JSON object (${text.length} chars)`);
-    throw new BadRequestException('layoutText must be a JSON object');
+    throw new BadRequestException(associationRefusal('POSTER_LAYOUT_NOT_OBJECT'));
   }
   return parsed as Record<string, unknown>;
 }

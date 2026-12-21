@@ -1,5 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { AssociationsService } from '../associations.service';
+import { associationRefusal } from '../../common/association-refusal-codes';
 
 /**
  * Allows the request for anyone entitled to review associations' public documents:
@@ -14,7 +15,7 @@ export class ReviewerAccessGuard implements CanActivate {
     const request = context.switchToHttp().getRequest();
     const userId = (request.headers['x-user-id'] as string | undefined)?.trim();
     if (!userId) {
-      throw new ForbiddenException('Missing user context');
+      throw new ForbiddenException(associationRefusal('GUARD_USER_CONTEXT_MISSING'));
     }
     if (request.headers['x-global-admin'] === 'true') {
       return true;
@@ -25,6 +26,6 @@ export class ReviewerAccessGuard implements CanActivate {
     if (await this.associationsService.isDocumentReviewer(userId)) {
       return true;
     }
-    throw new ForbiddenException('Document reviewer access required');
+    throw new ForbiddenException(associationRefusal('DOCUMENT_REVIEWER_REQUIRED'));
   }
 }

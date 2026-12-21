@@ -62,7 +62,7 @@ The query also carries `device_id` (else a UUID; only `[A-Za-z0-9_-]`, at most 2
 `admit_origin` runs before the token is read. A present `Origin` must be an entry of `ALLOW_ORIGIN`,
 compared exactly as the CORS layer does, or the answer is `403`; an absent `Origin` is accepted (a
 native socket client sends none). `ALLOW_ORIGIN=*` is not a list: every upgrade that names an origin
-is refused and the boot logs an ERROR. A wrong origin parses and simply matches nothing (a `HeaderValue` takes almost any ASCII); only an empty list stops the boot, so read the header back off the deployed gateway after a change. The capability name `admin-queues-1` is still declared by clients but is read as nothing (the edge-only filter is gone, the admin badges' frame reaches every session of the user), so a socket declaring it is harmless and an unknown name is never recorded. A refusal is logged with the origin, once per distinct value
+is refused and the boot logs an ERROR. A wrong origin parses and simply matches nothing (a `HeaderValue` takes almost any ASCII); only an empty list stops the boot, so read the header back off the deployed gateway after a change. The capability name `admin-queues-1` is no longer declared by any build (the edge-only filter is gone, the admin badges' frame reaches every session of the user), and a socket still naming it is read as declaring nothing: an unknown name is never recorded. A refusal is logged with the origin, once per distinct value
 and then at each power of ten (`[ws] upgrade REFUSED: origin ...`), which is the reading to take
 after a deploy.
 

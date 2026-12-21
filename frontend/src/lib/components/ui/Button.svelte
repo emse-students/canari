@@ -124,8 +124,9 @@
    * (`disabled:opacity-40`, `focus-visible:ring-2`) wins, because Tailwind emits competing utilities
    * in scale order and the default would otherwise be the later rule (the lesson of controlClasses.ts).
    */
-  const BARE_BASE =
-    'cursor-pointer outline-none aria-disabled:pointer-events-none disabled:cursor-not-allowed';
+  const BARE_BASE = 'outline-none aria-disabled:pointer-events-none disabled:cursor-not-allowed';
+  /** The pointer cursor is a default too: a drag handle spells `cursor-grab` and must win it. */
+  const BARE_CURSOR = 'cursor-pointer';
   const BARE_RING = 'focus-visible:ring-4 focus-visible:ring-inset focus-visible:ring-accent/50';
   const BARE_DIMMING = 'aria-disabled:opacity-50 disabled:opacity-50';
 
@@ -136,7 +137,16 @@
     const ownDimming = tokens.some(
       (t) => t.startsWith('disabled:opacity-') || t.startsWith('aria-disabled:opacity-')
     );
-    return [BARE_BASE, ownRing ? '' : BARE_RING, ownDimming ? '' : BARE_DIMMING, caller]
+    const ownCursor = tokens.some(
+      (t) => /^(?:[a-z-]+:)*cursor-/.test(t) && !t.includes('not-allowed')
+    );
+    return [
+      BARE_BASE,
+      ownCursor ? '' : BARE_CURSOR,
+      ownRing ? '' : BARE_RING,
+      ownDimming ? '' : BARE_DIMMING,
+      caller,
+    ]
       .filter(Boolean)
       .join(' ');
   }

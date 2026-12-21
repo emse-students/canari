@@ -1,7 +1,9 @@
 <script lang="ts">
   import { Plus, Trash2, X } from '@lucide/svelte';
   import Select from '$lib/components/ui/Select.svelte';
-  import { CONTROL_HINT_CLASS, controlClass } from '$lib/components/ui/controlClasses';
+  import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
+  import { CONTROL_HINT_CLASS } from '$lib/components/ui/controlClasses';
   import type { Bucket, Dimension } from '$lib/pricing/priceMatrix';
   import { isPromoYear } from '$lib/pricing/criteriaOptions';
   import {
@@ -103,15 +105,15 @@
       {axisLabel}
     </span>
     <span class="text-text-main min-w-0 flex-1 truncate text-sm font-bold">{title}</span>
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      icon
       onclick={onRemove}
       aria-label={m.form_criterion_remove_named({ name: title })}
       title={m.form_criterion_remove_named({ name: title })}
-      class="ui-icon-button text-text-muted hover:bg-red-err/10 hover:text-red-err rounded-lg transition-colors"
     >
       <Trash2 size={16} />
-    </button>
+    </Button>
   </div>
 
   {#if dimension.kind === 'answer'}
@@ -139,12 +141,14 @@
     {#each dimension.buckets as bucket (bucket.id)}
       {@const values = bucketValues(dimension, bucket, sources)}
       <li class="flex items-start gap-2 py-1.5" data-testid="group-row">
-        <input
+        <Input
           bind:value={bucket.label}
           oninput={onChange}
           aria-label={m.form_criterion_group_name_label()}
-          class="group-name text-text-main w-28 shrink-0 bg-transparent px-1 text-sm font-bold"
-          class:group-name-missing={!bucket.label.trim()}
+          invalid={!bucket.label.trim()}
+          density="compact"
+          class="w-28 shrink-0"
+          inputClass="font-bold"
         />
         <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           {#each values as v (String(v.value))}
@@ -152,52 +156,51 @@
               class="bg-cn-bg text-text-main inline-flex items-center gap-1 rounded-full py-0.5 pr-1 pl-2.5 text-xs font-bold"
             >
               {v.label}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 onclick={() => removeValue(bucket, v.value)}
                 aria-label={m.form_criterion_remove_value({ value: v.label })}
                 class="tap-target text-text-muted hover:text-red-err flex h-5 w-5 items-center justify-center rounded-full"
               >
                 <X size={12} />
-              </button>
+              </Button>
             </span>
           {/each}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             onclick={() => (suggestingFor = suggestingFor === bucket.id ? null : bucket.id)}
             aria-expanded={suggestingFor === bucket.id}
             aria-label={m.form_criterion_add_value({ group: bucket.label })}
             class="tap-target border-cn-border text-text-main hover:bg-cn-bg flex h-7 w-7 items-center justify-center rounded-full border border-dashed"
           >
             <Plus size={14} />
-          </button>
+          </Button>
           {#if suggestingFor === bucket.id}
             {#each remaining as v (String(v.value))}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 onclick={() => addValue(bucket, v.value)}
                 class="tap-target border-cn-border text-text-main hover:bg-cn-bg rounded-full border px-2.5 py-0.5 text-xs font-semibold"
               >
                 + {v.label}
-              </button>
+              </Button>
             {/each}
             {#if dimension.kind === 'promo'}
-              <span class="w-28">
-                <input
-                  bind:value={typedYear}
-                  inputmode="numeric"
-                  placeholder={m.form_criterion_other_year()}
-                  aria-label={m.form_criterion_other_year()}
-                  onkeydown={(e) => {
-                    // Enter adds the year; without this it submits the form the grid sits in.
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      addTypedYear(bucket);
-                    }
-                  }}
-                  class={controlClass(false, 'compact')}
-                />
-              </span>
+              <Input
+                bind:value={typedYear}
+                inputmode="numeric"
+                placeholder={m.form_criterion_other_year()}
+                aria-label={m.form_criterion_other_year()}
+                onkeydown={(e) => {
+                  // Enter adds the year; without this it submits the form the grid sits in.
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addTypedYear(bucket);
+                  }
+                }}
+                density="compact"
+                class="w-28"
+              />
             {:else if dimension.kind === 'answer' && !dimension.questionId}
               <!-- Nothing to offer because no question is chosen yet - not because all is placed. -->
               <span class="text-text-muted text-xs">{m.form_criterion_no_options()}</span>
@@ -206,15 +209,16 @@
             {/if}
           {/if}
         </div>
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="compact"
+          icon
           onclick={() => onRemoveBucket(bucket.id)}
           aria-label={m.form_criterion_group_remove()}
           title={m.form_criterion_group_remove()}
-          class="ui-icon-button text-text-muted hover:bg-red-err/10 hover:text-red-err shrink-0 rounded-lg transition-colors"
         >
           <X size={14} />
-        </button>
+        </Button>
       </li>
     {/each}
     <!-- Generated by the server, shown because it is what makes the grid a partition: everybody who
@@ -227,28 +231,11 @@
           >{m.form_criterion_multiple_choice_one_group()}</span
         >
       {:else}
-        <button
-          type="button"
-          onclick={addGroup}
-          class="tap-target border-cn-border text-text-main hover:bg-cn-bg inline-flex shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold"
-        >
+        <Button variant="secondary" size="compact" onclick={addGroup}>
           <Plus size={13} />
           {m.form_criterion_add_group_short()}
-        </button>
+        </Button>
       {/if}
     </li>
   </ul>
 </div>
-
-<style>
-  /* An underlined name, not a boxed field: a group line stays one line high. */
-  .group-name {
-    min-height: 2.25rem;
-    border: 0;
-    border-bottom: 1px solid var(--cn-border);
-  }
-
-  .group-name-missing {
-    border-bottom-color: var(--red-err);
-  }
-</style>

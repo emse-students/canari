@@ -83,8 +83,8 @@ it, never inside. A deleted account (`isAbsentUser`) is plain text. The moderato
 game, behind the bar-chart button) is another thing and is untouched. The "Demineur #n" badge of the Canari profile still opens the
 ranking; the "N succes" counter still opens the player page.
 
-`GET minesweeper/stats` stays on the server for installed builds that call it ([legacy](../../legacy-compatibility.md)); this
-build does not.
+`GET minesweeper/stats` stayed on the server for installed builds that called it, and went with the `1.12.0` floor on
+2026-12-21 ([legacy](../../legacy-compatibility.md)); this build never called it.
 
 ## "You'll be back" (owner, 2026-12-17)
 

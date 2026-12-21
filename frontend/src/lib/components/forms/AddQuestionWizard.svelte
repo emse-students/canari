@@ -4,13 +4,15 @@
   import Modal from '$lib/components/shared/Modal.svelte';
   import MenuList from '$lib/components/ui/MenuList.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import ChoiceOptionsEditor from './ChoiceOptionsEditor.svelte';
   import ScaleEditor from './ScaleEditor.svelte';
   import MatrixGridEditor from './MatrixGridEditor.svelte';
   import ProductGridEditor from './ProductGridEditor.svelte';
   import type { MembershipTier } from '$lib/associations/api';
   import type { FormationOption } from '$lib/pricing/criteriaOptions';
-  import { CONTROL_LABEL_CLASS, controlClass } from '$lib/components/ui/controlClasses';
+  import { CONTROL_LABEL_CLASS } from '$lib/components/ui/controlClasses';
   import {
     AUTHORABLE_QUESTION_TYPES,
     editorQuestionFamilies,
@@ -146,25 +148,25 @@
   <div bind:this={bodyEl} data-testid="add-question-wizard" data-step={kind ? 'details' : 'type'}>
     <div class="mb-3 flex items-center gap-2">
       {#if kind}
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          icon
           onclick={back}
           aria-label={m.form_add_wizard_back()}
           title={m.form_add_wizard_back()}
           data-testid="wizard-back"
-          class="ui-icon-button text-text-muted hover:text-text-main -ml-2 shrink-0 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
-          ><ArrowLeft size={18} /></button
+          class="-ml-2"><ArrowLeft size={18} /></Button
         >
         {@const Icon = kind.Icon}
         <Icon size={18} aria-hidden="true" class="text-text-muted shrink-0" />
       {/if}
       <h2 class="text-text-main min-w-0 flex-1 text-base font-bold">{title}</h2>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        icon
         onclick={onCancel}
         aria-label={m.common_close_label()}
-        class="ui-icon-button text-text-muted hover:text-text-main -mr-2 shrink-0 rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
-        ><X size={18} /></button
+        class="-mr-2"><X size={18} /></Button
       >
     </div>
 
@@ -176,13 +178,11 @@
           <label for="wizard-title-{draft.id}" class={CONTROL_LABEL_CLASS}
             >{m.form_add_wizard_label()}</label
           >
-          <input
+          <Input
             id="wizard-title-{draft.id}"
             data-wizard-title
-            type="text"
             bind:value={draft.label}
             placeholder={m.form_add_wizard_label_placeholder()}
-            class={controlClass(false)}
             onkeydown={(e) => {
               // Enter in the title adds a question that needs nothing else (a text, a file).
               if (e.key === 'Enter' && !e.isComposing && (isText || draft?.type === 'file')) {
@@ -219,20 +219,9 @@
   </div>
 
   {#snippet footer()}
-    <button
-      type="button"
-      onclick={onCancel}
-      class="text-text-main hover:bg-cn-bg min-h-11 rounded-lg px-4 text-sm font-bold"
-      >{m.common_cancel_button()}</button
-    >
+    <Button variant="secondary" onclick={onCancel}>{m.common_cancel_button()}</Button>
     {#if draft}
-      <button
-        type="button"
-        onclick={add}
-        data-testid="wizard-add"
-        class="bg-accent text-on-accent min-h-11 rounded-lg px-5 text-sm font-bold"
-        >{m.form_add_wizard_add()}</button
-      >
+      <Button onclick={add} data-testid="wizard-add">{m.form_add_wizard_add()}</Button>
     {/if}
   {/snippet}
 </Modal>

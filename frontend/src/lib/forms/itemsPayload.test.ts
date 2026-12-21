@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  GRID_REQUIRED_SWITCH,
-  fromFormItems,
-  gridRequiredPayload,
-  revisionItems,
-  toFormItemsPayload,
-} from './itemsPayload';
+import { fromFormItems, toFormItemsPayload } from './itemsPayload';
 
 describe('toFormItemsPayload', () => {
   it('turns a choice option supplement into cents', () => {
@@ -153,13 +147,6 @@ describe('a priced grid on the wire', () => {
     expect(on.required).toBe(true);
   });
 
-  it('a payload says it carries the switch only on an estate that stores it', () => {
-    expect(GRID_REQUIRED_SWITCH).toEqual({ gridRequiredSwitch: true });
-    expect(gridRequiredPayload(true)).toEqual({ gridRequiredSwitch: true });
-    // [LEGACY] An older estate's ValidationPipe would drop the marker anyway; it is not sent.
-    expect(gridRequiredPayload(false)).toEqual({});
-  });
-
   // [LEGACY] A store build reaches phones days before production deploys: the server before the
   // switch refuses a grid sent optional (`PRODUCT_GRID_NOT_REQUIRED`), so every grid goes required.
   it('before the switch, sends every grid required whatever its card holds', () => {
@@ -175,31 +162,6 @@ describe('a priced grid on the wire', () => {
     expect(on.required).toBe(true);
     // Only a grid is forced: every other question keeps its own flag.
     expect(text.required).toBe(false);
-  });
-
-  it('[LEGACY] opens a revision an older editor saved with the STORED flag of each grid', () => {
-    const stored = [
-      { id: 'on', type: 'product_grid', label: 'Sweat', required: true },
-      { id: 'off', type: 'product_grid', label: 'Veste', required: false },
-    ] as any[];
-    const document = {
-      items: [
-        { id: 'on', type: 'product_grid', label: 'Sweat', required: true },
-        { id: 'off', type: 'product_grid', label: 'Veste', required: true },
-        { id: 'new', type: 'product_grid', label: 'Mug', required: true },
-        { id: 'nom', type: 'short_text', label: 'Nom', required: true },
-      ],
-    };
-    expect(revisionItems(document, stored)?.map((item) => [item.id, item.required])).toEqual([
-      ['on', true],
-      ['off', false],
-      ['new', false],
-      ['nom', true],
-    ]);
-    // A revision this editor saved carries the switch: its flags are the manager's, as typed.
-    const marked = { ...document, gridRequiredSwitch: true };
-    expect(revisionItems(marked, stored)).toBe(document.items);
-    expect(revisionItems({ title: 'x' } as any, stored)).toBeUndefined();
   });
 
   it('drops the definition of a question that is no longer a grid', () => {

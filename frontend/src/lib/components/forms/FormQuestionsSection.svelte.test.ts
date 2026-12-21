@@ -304,14 +304,15 @@ describe('touch and drag targets', () => {
     expect(card.getAttribute('draggable')).toBe('true');
   });
 
-  it('the collapsed row and its duplicate icon are at least 44 px', () => {
+  it('the collapsed row is at least 44 px and its duplicate icon is the shared icon button', () => {
     const { target } = render();
     expect(rowButton(target, 1).className).toContain('min-h-11');
     const dup = target.querySelector<HTMLElement>(
       `button[aria-label="${m.form_builder_duplicate_aria()}"]`
     )!;
-    expect(dup.className).toContain('min-h-11');
-    expect(dup.className).toContain('min-w-11');
+    // happy-dom lays nothing out: the 44px of a coarse pointer is the app.css floor on this class,
+    // asserted where it is written (ui/Button.svelte.test.ts).
+    expect(dup.className).toContain('ui-control--icon');
   });
 });
 

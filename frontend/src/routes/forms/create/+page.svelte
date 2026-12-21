@@ -78,7 +78,7 @@
     firstItemsFaultQuestion,
     refusedProductGridFault,
   } from '$lib/forms/questionFault';
-  import { gridRequiredPayload, toFormItemsPayload } from '$lib/forms/itemsPayload';
+  import { toFormItemsPayload } from '$lib/forms/itemsPayload';
   import {
     firstProductGridProblem,
     multipleSubmissionsAfterGridAdded,
@@ -420,8 +420,6 @@
   /** The new form's payload: what the autosave stores and the publication applies. */
   function buildPayload(): CreateFormPayload {
     return {
-      // Each priced grid's "Obligatoire" switch is the manager's, on an estate that stores it.
-      ...gridRequiredPayload(gridSwitch),
       title,
       description,
       basePrice: requiresPayment ? Math.round(basePrice * 100) : 0,

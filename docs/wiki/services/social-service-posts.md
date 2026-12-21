@@ -141,6 +141,17 @@ The third slice (2026-12-21): `coorganisation/`, `proposals/`, `canaquiz/`, `spa
   `COTISATION_TIER_REQUIRED`) and `CANAQUIZ_DISABLED` (the switched-off 404). All are builders in
   `common/refusal-codes.ts`; no client words them yet.
 
+The fourth slice (2026-12-21): `associations/` (about 220 sites: the shop and its checkout, the vault,
+  the Lydia cashiers and the Responsable handover, payment delegation, partnerships, posters, refunds,
+  role history, the calendar range, the three guards) has no bare sentence left. Its 126 codes live in ONE
+  registry, `common/association-refusal-codes.ts` (`ASSOCIATION_REFUSALS`, each row `[status, sentence]`,
+  built by `associationRefusal(code, message?)`; a site with a detail passes it as `message`); the
+  association, event, space and user not-found answers reuse the shared builders. A class that already
+  carries its own code (`ReviewCohortBoundaryException`) is not a bare sentence, and the guard no longer
+  scans project classes. `refusal-body.spec.ts` tests every row (status, code, sentence) and that no code
+  repeats one of `refusal-codes.ts`. Still bare: `forms/`, `posts`, `channels`, `internal`, `minesweeper`,
+  `pricing`, `public`, `admin-queues`. **The table form (`association-refusal-codes.ts`: one registry of `[status, sentence]` rows and one builder) is the template for those areas**; the guard also fails when an exception class carries another status than the row or builder it is given, and it flags any built-in `\w+Exception` with a bare sentence, a project class carrying its own code excepted.
+
 ### A post created twice is the same post
 
 `POST /api/posts` takes an optional `id` (`CreatePostDto.id`, a random UUID v4, `@IsUUID('4')`); the

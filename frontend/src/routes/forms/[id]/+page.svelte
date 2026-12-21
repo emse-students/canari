@@ -1907,29 +1907,18 @@
 <PageContainer width="reading">
   <!-- Back + Share -->
   <div class="mb-6 flex items-center justify-between">
-    <button
-      class="text-text-muted hover:text-text-main inline-flex items-center gap-1.5 text-sm font-semibold transition-colors"
-      onclick={leaveForm}
-    >
+    <Button variant="ghost" size="compact" onclick={leaveForm}>
       <ArrowLeft size={15} />
       {m.common_back()}
-    </button>
+    </Button>
     {#if form}
       <div class="flex items-center gap-1">
-        <button
-          type="button"
-          onclick={copyFormLink}
-          class="text-text-muted hover:text-text-main hover:bg-cn-border/30 inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors"
-        >
+        <Button variant="ghost" size="compact" onclick={copyFormLink}>
           <Link size={13} />{m.form_view_share()}
-        </button>
-        <button
-          type="button"
-          onclick={() => (qrOpen = true)}
-          class="text-text-muted hover:text-text-main hover:bg-cn-border/30 inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors"
-        >
+        </Button>
+        <Button variant="ghost" size="compact" onclick={() => (qrOpen = true)}>
           <QrCode size={13} />{m.qr_button()}
-        </button>
+        </Button>
       </div>
     {/if}
   </div>
@@ -1943,9 +1932,7 @@
   {:else if error && !form}
     <div class="border-cn-border space-y-3 rounded-3xl border bg-(--cn-surface) p-10 text-center">
       <p class="text-red-err font-semibold">{error}</p>
-      <button class="text-text-muted text-sm hover:underline" onclick={leaveForm}
-        >{m.common_back()}</button
-      >
+      <Button variant="ghost" size="compact" onclick={leaveForm}>{m.common_back()}</Button>
     </div>
   {:else if form}
     {#if fromCopy}
@@ -2028,20 +2015,18 @@
           {m.form_view_opens_at({ date: formatFormOpensAt(form.opensAt) })}
         </p>
         {#if reminder.loaded}
-          <button
-            type="button"
+          <Button
+            variant={reminder.subscribed ? 'primary' : 'secondary'}
+            size="compact"
             onclick={reminder.toggle}
             disabled={reminder.toggling}
-            class="flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors {reminder.subscribed
-              ? 'text-on-accent bg-accent hover:bg-accent-hover'
-              : 'bg-amber-warn/20 text-amber-warn-text hover:bg-amber-warn/30'}"
           >
             {#if reminder.subscribed}
               <BellOff size={13} />{m.form_view_reminder_active()}
             {:else}
               <Bell size={13} />{m.form_view_remind_me()}
             {/if}
-          </button>
+          </Button>
         {/if}
       </div>
     {/if}

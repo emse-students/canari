@@ -4,6 +4,8 @@
  * that is one tap and has no address, an attachment card's PDF row). Neither wears `.ui-control`, so
  * a call site never has to cancel the control box with overrides it is not allowed to spell.
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRawSnippet, flushSync, mount, unmount } from 'svelte';
 import Button from './Button.svelte';
@@ -59,6 +61,13 @@ describe('Button variant="bare"', () => {
     expect(plain.className).toContain('focus-visible:ring-4');
   });
 
+  it('lets a drag handle spell its own cursor instead of the pointer default', () => {
+    expect(render({ variant: 'bare', class: 'cursor-grab' }).className).not.toContain(
+      'cursor-pointer'
+    );
+    expect(render({ variant: 'bare', class: 'flex' }).className).toContain('cursor-pointer');
+  });
+
   it('leaves every boxed variant on the control box', () => {
     expect(render({ variant: 'ghost' }).className).toContain('ui-control');
   });
@@ -70,5 +79,27 @@ describe('Button variant="success"', () => {
     expect(b.className).toContain('bg-green-solid');
     expect(b.className).toContain('text-white');
     expect(b.className).toContain('ui-control');
+  });
+});
+
+describe('the 44px touch floor of a small boxed button', () => {
+  const css = readFileSync(resolve(import.meta.dirname, '../../../app.css'), 'utf8');
+
+  it('draws an icon and a compact button on the classes the floor is written for', () => {
+    expect(render({ icon: true }).className).toContain('ui-control--icon');
+    expect(render({ size: 'compact' }).className).toContain('ui-control--compact');
+  });
+
+  it('makes an icon square a real 44px on a coarse pointer, never an overlapping hit area', () => {
+    // happy-dom measures nothing, so the rule itself is asserted: removing it fails here. An invisible
+    // ::before was refused: neighbours 4px apart overlapped and the later one stole the earlier one's edge.
+    const media =
+      /@media \(pointer: coarse\) \{\s*:is\(button, a\)\.ui-control--icon \{([^}]*)\}\s*\}/.exec(
+        css
+      );
+    expect(media).not.toBeNull();
+    expect(media![1]).toContain('width: 2.75rem');
+    expect(media![1]).toContain('min-height: 2.75rem');
+    expect(css).not.toMatch(/ui-control--(icon|compact)::before/);
   });
 });

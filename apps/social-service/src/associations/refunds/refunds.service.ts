@@ -43,6 +43,8 @@ import {
   type RefundSideEffect,
   type RefundWithdrawal,
 } from './refund-codes';
+import { associationRefusal } from '../../common/association-refusal-codes';
+import { associationNotFoundBody } from '../../common/refusal-codes';
 
 /** How long social waits on core's refund route: over core's own 60 s bound on Lydia. */
 export const CORE_REFUND_TIMEOUT_MS = 90_000;
@@ -203,7 +205,7 @@ export class RefundsService implements OnApplicationBootstrap {
     });
     if (!allowed) {
       this.logger.debug(`[LYDIA-REFUND] refused: not a payout manager of ${associationId}`);
-      throw new ForbiddenException('MANAGE_PAYOUT_ACCOUNT permission required');
+      throw new ForbiddenException(associationRefusal('PAYOUT_ACCOUNT_PERMISSION_REQUIRED'));
     }
   }
 
@@ -406,7 +408,7 @@ export class RefundsService implements OnApplicationBootstrap {
     });
     if (!record) {
       this.logger.warn(`[LYDIA-REFUND] refused: payment ${purchaseRecordId} not found`);
-      throw new NotFoundException('Payment not found');
+      throw new NotFoundException(associationRefusal('PAYMENT_NOT_FOUND'));
     }
     // EXPLICIT OWNERSHIP: the payment is this association's own, or its Business TOOK it - a
     // delegate's payment received through this association's account. Ownership follows the account
@@ -421,7 +423,7 @@ export class RefundsService implements OnApplicationBootstrap {
         `[LYDIA-REFUND] refused: payment ${purchaseRecordId} is neither ${associationId}'s nor ` +
           'taken by its Business'
       );
-      throw new NotFoundException('Payment not found');
+      throw new NotFoundException(associationRefusal('PAYMENT_NOT_FOUND'));
     }
     const own = await manager.findOne(LydiaRefund, {
       where: { purchaseRecordId, idempotencyKey: input.idempotencyKey },
@@ -522,7 +524,7 @@ export class RefundsService implements OnApplicationBootstrap {
       this.logger.warn(
         `[LYDIA-REFUND] check refused: refund ${refundId} not found for ${associationId}`
       );
-      throw new NotFoundException('Refund not found');
+      throw new NotFoundException(associationRefusal('REFUND_NOT_FOUND'));
     }
     if (row.status !== 'pending') {
       this.logger.warn(`[LYDIA-REFUND] ${refundId}: settle refused, it is already ${row.status}`);
@@ -778,7 +780,7 @@ export class RefundsService implements OnApplicationBootstrap {
     const promoted: PromotedAnswer[] = [];
     const result = await on.transaction('READ COMMITTED', async (manager) => {
       const head = await manager.findOne(LydiaRefund, { where: { id: refundId } });
-      if (!head) throw new NotFoundException('Refund not found');
+      if (!head) throw new NotFoundException(associationRefusal('REFUND_NOT_FOUND'));
       const record = await manager.findOne(PurchaseRecord, {
         where: { id: head.purchaseRecordId },
       });
@@ -1070,7 +1072,7 @@ export class RefundsService implements OnApplicationBootstrap {
     const [row] = (await manager.query(`SELECT id FROM associations WHERE id = $1`, [
       associationId,
     ])) as { id: string }[];
-    if (!row) throw new NotFoundException('Association not found');
+    if (!row) throw new NotFoundException(associationNotFoundBody());
     return vendorTokensHeldBy((sql, params) => manager.query(sql, params), associationId);
   }
 

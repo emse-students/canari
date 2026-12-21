@@ -1,7 +1,10 @@
 <script lang="ts">
   import { Ban, TriangleAlert, Undo2, X } from '@lucide/svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
-  import { CONTROL_HINT_CLASS, controlClass } from '$lib/components/ui/controlClasses';
+  import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
+  import { fromAction } from 'svelte/attachments';
+  import { CONTROL_HINT_CLASS } from '$lib/components/ui/controlClasses';
   import { longPress } from '$lib/actions/longPress';
   import { formatAmount } from '$lib/forms/fillAnswers';
   import {
@@ -200,44 +203,38 @@
       </span>
       <label class="text-text-main flex items-center gap-2 text-sm">
         {m.form_grid_same_price()}
-        <span class="flex w-28 items-center gap-1">
-          <input
-            bind:value={bulk}
-            inputmode="decimal"
-            class={controlClass(bulk.trim() !== '' && bulkValue === null, 'compact')}
-            onkeydown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                applyBulk();
-              }
-            }}
-          />
-          <span aria-hidden="true">€</span>
-        </span>
+        <Input
+          bind:value={bulk}
+          inputmode="decimal"
+          density="compact"
+          class="w-28"
+          invalid={bulk.trim() !== '' && bulkValue === null}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              applyBulk();
+            }
+          }}
+        >
+          {#snippet trailing()}<span aria-hidden="true">€</span>{/snippet}
+        </Input>
       </label>
-      <button
-        type="button"
-        onclick={applyBulk}
-        disabled={bulkValue === null}
-        class="tap-target bg-text-main rounded-full px-3 py-1.5 text-xs font-bold text-(--cn-surface-solid) disabled:opacity-40"
-      >
+      <Button size="compact" onclick={applyBulk} disabled={bulkValue === null}>
         {m.form_grid_apply()}
-      </button>
-      <button
-        type="button"
-        onclick={closeSelection}
-        class="tap-target border-cn-border text-text-main hover:bg-cn-surface rounded-full border px-3 py-1.5 text-xs font-bold"
-      >
+      </Button>
+      <Button variant="secondary" size="compact" onclick={closeSelection}>
         {m.form_grid_close_all()}
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="ghost"
+        size="compact"
+        icon
         onclick={() => (selection = null)}
         aria-label={m.form_grid_close_selection()}
-        class="ui-icon-button text-text-muted ml-auto rounded-lg"
+        class="ml-auto"
       >
         <X size={16} />
-      </button>
+      </Button>
     </div>
   {/if}
 
@@ -266,16 +263,15 @@
                   {columnLabel(column)}
                 </span>
               {:else}
-                <button
-                  type="button"
+                <Button
+                  variant="bare"
                   onclick={() => select('column', column.key)}
                   aria-pressed={picked}
                   title={m.form_grid_select_column()}
-                  class="price-header"
-                  class:price-header-picked={picked}
+                  class="price-header {picked ? 'price-header-picked' : ''}"
                 >
                   {columnLabel(column)}
-                </button>
+                </Button>
               {/if}
             </th>
           {/each}
@@ -286,17 +282,16 @@
           {@const picked = selection?.axis === 'row' && selection.key === row.key}
           <tr data-testid="price-row">
             <th scope="row">
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 onclick={() => select('row', row.key)}
                 aria-pressed={picked}
                 title={m.form_grid_select_row()}
-                class="price-header text-left"
-                class:price-header-picked={picked}
+                class="price-header text-left {picked ? 'price-header-picked' : ''}"
               >
                 <span class="block truncate">{lineLabel(row)}</span>
                 <span class="price-header-sub block truncate">{rowSub(row)}</span>
-              </button>
+              </Button>
             </th>
             {#each axes.columns as column (column.key)}
               {@const key = crossKey(row, column)}
@@ -319,20 +314,22 @@
                     >
                       <span class="sr-only">{m.form_grid_cell_price_label({ cell: label })}</span>
                       <span class="flex items-baseline gap-0.5">
-                        <input
+                        <Input
                           value={shown(key)}
                           inputmode="decimal"
                           placeholder="-"
                           onchange={(e) => commit(key, e.currentTarget)}
-                          class="price-input"
+                          density="compact"
+                          quiet
+                          inputClass="price-input"
                         />
                         <span class="text-text-muted text-xs" aria-hidden="true">€</span>
                       </span>
                       {@render cellNote(key)}
                     </label>
                   {/if}
-                  <button
-                    type="button"
+                  <Button
+                    variant="bare"
                     onclick={() => toggle(key)}
                     aria-label={closed
                       ? m.form_grid_cell_restore_named({ cell: label })
@@ -340,11 +337,10 @@
                     title={closed
                       ? m.form_grid_cell_restore_named({ cell: label })
                       : m.form_grid_cell_disable_named({ cell: label })}
-                    class="price-corner tap-target"
-                    class:cell-action={!closed}
+                    class="price-corner tap-target {closed ? '' : 'cell-action'}"
                   >
                     {#if closed}<Undo2 size={14} />{:else}<Ban size={14} />{/if}
-                  </button>
+                  </Button>
                 </div>
               </td>
             {/each}
@@ -367,16 +363,16 @@
           {#each axes.columns as column (column.key)}
             {@const key = crossKey(row, column)}
             {@const value = matrix.cells[key]}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               onclick={() => (editingKey = editingKey === key ? null : key)}
-              use:longPress={holdToToggle(key)}
+              {@attach fromAction(longPress, () => holdToToggle(key))}
               aria-expanded={editingKey === key}
-              class="price-pill"
-              class:price-cell-closed={value === null}
-              class:price-pill-free={value === 0}
-              class:price-cell-guest={key === guestFreeKey}
-              class:price-cell-picked={editingKey === key}
+              class="price-pill {value === null ? 'price-cell-closed' : ''} {value === 0
+                ? 'price-pill-free'
+                : ''} {key === guestFreeKey ? 'price-cell-guest' : ''} {editingKey === key
+                ? 'price-cell-picked'
+                : ''}"
               data-testid="price-pill"
             >
               <span class="text-text-muted text-xs">{columnLabel(column)}</span>
@@ -387,7 +383,7 @@
                     ? m.form_grid_free()
                     : formatAmount(Math.round(value * 100))}</b
               >
-            </button>
+            </Button>
           {/each}
         </div>
         {#if editing}
@@ -396,28 +392,24 @@
           <div class="mt-2 flex flex-wrap items-center gap-2" data-testid="pill-editor">
             <span class="text-text-muted text-xs font-bold">{label}</span>
             {#if matrix.cells[key] !== null}
-              <span class="flex w-32 items-center gap-1">
-                <input
-                  value={shown(key)}
-                  inputmode="decimal"
-                  placeholder="-"
-                  aria-label={m.form_grid_cell_price_label({ cell: label })}
-                  onchange={(e) => commit(key, e.currentTarget)}
-                  class={controlClass(false, 'compact')}
-                />
-                <span aria-hidden="true">€</span>
-              </span>
+              <Input
+                value={shown(key)}
+                inputmode="decimal"
+                placeholder="-"
+                aria-label={m.form_grid_cell_price_label({ cell: label })}
+                onchange={(e) => commit(key, e.currentTarget)}
+                density="compact"
+                class="w-32"
+              >
+                {#snippet trailing()}<span aria-hidden="true">€</span>{/snippet}
+              </Input>
               {@render cellNote(key)}
             {/if}
-            <button
-              type="button"
-              onclick={() => toggle(key)}
-              class="tap-target border-cn-border text-text-main rounded-full border px-3 py-1.5 text-xs font-bold"
-            >
+            <Button variant="secondary" size="compact" onclick={() => toggle(key)}>
               {matrix.cells[key] === null
                 ? m.form_grid_make_available()
                 : m.form_grid_make_unavailable()}
-            </button>
+            </Button>
           </div>
         {/if}
       </div>

@@ -5,6 +5,7 @@
   import type { ProductGridLine } from '$lib/forms/productGridContract';
   import { orderLineLabel, orderUnitCount } from '$lib/forms/productGridFill';
   import { ChevronUp } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
 
@@ -63,8 +64,8 @@
     </ul>
   {/if}
   <div class="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:gap-3 sm:pl-5">
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-1 text-left sm:px-0"
       aria-expanded={open}
       onclick={toggle}
@@ -82,7 +83,7 @@
         size={16}
         class="text-text-muted shrink-0 transition-transform {open ? 'rotate-180' : ''}"
       />
-    </button>
+    </Button>
     <!-- Full width under the total on a phone, as in the mockup; beside it from 640px. -->
     <div class="flex *:flex-1 sm:*:flex-none">{@render action()}</div>
   </div>
