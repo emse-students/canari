@@ -46,6 +46,7 @@
     formatWeekTitle,
     monthGrid,
     startOfDay,
+    stepAnchor,
     toCalEvents,
     weekDays,
     type CalEvent,
@@ -131,11 +132,10 @@
           : formatWeekTitle([anchor, addDays(anchor, LIST_DAYS - 1)])
   );
 
+  /** The arrows: one week (the month view: one month), see `stepAnchor`. */
   function step(direction: 1 | -1): void {
-    if (view === 'week' || view === 'list') anchor = addDays(anchor, 7 * direction);
-    else if (view === 'month')
-      anchor = new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1);
-    else anchor = addDays(anchor, direction);
+    Log.d('timetable', `step ${direction} in the ${view} view`);
+    anchor = stepAnchor(view, anchor, direction);
   }
 
   function goToday(): void {
@@ -329,25 +329,29 @@
     <div class="mb-3 flex items-center gap-2" data-timetable-toolbar>
       <h2 class="text-text-main min-w-0 flex-1 text-lg font-bold capitalize">{title}</h2>
       <div class="flex shrink-0 items-center gap-2" data-timetable-stepper>
-        <Button
-          variant="secondary"
-          size="compact"
-          icon
-          aria-label={m.timetable_prev()}
-          onclick={() => step(-1)}
-        >
-          <ChevronLeft size={16} />
-        </Button>
+        {#if view !== 'day'}
+          <Button
+            variant="secondary"
+            size="compact"
+            icon
+            aria-label={view === 'month' ? m.timetable_prev() : m.timetable_prev_week()}
+            onclick={() => step(-1)}
+          >
+            <ChevronLeft size={16} />
+          </Button>
+        {/if}
         <Button variant="secondary" size="compact" onclick={goToday}>{m.timetable_today()}</Button>
-        <Button
-          variant="secondary"
-          size="compact"
-          icon
-          aria-label={m.timetable_next()}
-          onclick={() => step(1)}
-        >
-          <ChevronRight size={16} />
-        </Button>
+        {#if view !== 'day'}
+          <Button
+            variant="secondary"
+            size="compact"
+            icon
+            aria-label={view === 'month' ? m.timetable_next() : m.timetable_next_week()}
+            onclick={() => step(1)}
+          >
+            <ChevronRight size={16} />
+          </Button>
+        {/if}
       </div>
     </div>
     <div class="mb-3">
@@ -394,6 +398,7 @@
         {events}
         {now}
         onSelect={(day) => (anchor = day)}
+        onStep={step}
         onOpen={open}
       />
     {:else}

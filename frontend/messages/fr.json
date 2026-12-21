@@ -9376,6 +9376,8 @@
   "timetable_view_day": "Jour",
   "timetable_view_list": "Liste",
   "timetable_prev": "Précédent",
+  "timetable_prev_week": "Semaine précédente",
+  "timetable_next_week": "Semaine suivante",
   "timetable_next": "Suivant",
   "timetable_today": "Aujourd'hui",
   "timetable_my_links": "Mes liens",
