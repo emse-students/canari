@@ -129,12 +129,11 @@ export function productGridRefused(
   refusal: ProductGridRefusal<ProductGridDefinitionCode | ProductGridAnswerCode>
 ): BadRequestException {
   const where = refusal.detail ? ` (${refusal.detail})` : '';
-  const body: ProductGridRefusalBody = {
+  return new BadRequestException({
     code: refusal.code,
     message: `${MESSAGES[refusal.code]}${where}`,
     itemId: item.id ?? null,
-  };
-  return new BadRequestException(body);
+  });
 }
 
 /** The form-level facts a grid definition is judged with. */

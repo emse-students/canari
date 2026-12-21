@@ -29,6 +29,10 @@ describe('AssociationsService.assertPaymentsReady when the platform disables pay
     const err = await service.assertPaymentsReady('club').catch((e: unknown) => e);
     expect(err).toBeInstanceOf(BadRequestException);
     expect((err as BadRequestException).message).toBe(PAYMENTS_DISABLED_MESSAGE);
+    expect((err as BadRequestException).getResponse()).toMatchObject({
+      statusCode: 400,
+      code: 'PAYMENTS_DISABLED',
+    });
     await expect(service.getPaymentAccountId('club')).resolves.toBeNull();
   });
 

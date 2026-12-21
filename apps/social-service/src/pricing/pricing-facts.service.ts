@@ -3,6 +3,8 @@ import { UserTagService } from '../users/user-tag.service';
 import { NO_CURSUS, type CursusView, type PricingFacts } from './audience';
 import { coreUrl } from '../internal/service-urls';
 import type { AccountIdentity } from '../forms/respondent-identity';
+import { pricingAreaRefusal } from '../common/pricing-refusal-codes';
+import { refusalBody } from '../common/refusal-body';
 
 /**
  * What core-service's internal profile route answers with - the part read here. `cursusViews` is
@@ -155,9 +157,7 @@ export class PricingFactsService {
         `[PRICING] profile fetch FAILED ${who} - a price depends on it, so the ` +
           `operation is refused rather than priced wrongly: ${e instanceof Error ? e.message : String(e)}`
       );
-      throw new ServiceUnavailableException(
-        'Cannot check your profile right now, so this cannot be priced. Please try again in a moment.'
-      );
+      throw new ServiceUnavailableException(pricingAreaRefusal('PRICING_PROFILE_UNAVAILABLE'));
     }
     if (res.status === 404) {
       this.logger.warn(
@@ -169,9 +169,7 @@ export class PricingFactsService {
       this.logger.error(
         `[PRICING] profile fetch returned ${res.status} ${who} - refusing rather than pricing wrongly`
       );
-      throw new ServiceUnavailableException(
-        'Cannot check your profile right now, so this cannot be priced. Please try again in a moment.'
-      );
+      throw new ServiceUnavailableException(pricingAreaRefusal('PRICING_PROFILE_UNAVAILABLE'));
     }
     const profile = (await res.json()) as InternalPublicProfile;
     if (!Array.isArray(profile.cursusViews)) {
@@ -218,10 +216,15 @@ export class PricingFactsService {
     const who = context.anonymous ? 'an anonymous respondent' : `user=${userId.slice(0, 8)}`;
     const url = coreUrl(`internal/users/${encodeURIComponent(userId)}/respondent-identity`);
     const refuse = (code?: string) =>
-      new ServiceUnavailableException({
-        ...(code ? { code } : {}),
-        message: 'Cannot read your profile right now. Please try again in a moment.',
-      });
+      new ServiceUnavailableException(
+        code
+          ? refusalBody(
+              503,
+              code,
+              'Cannot read your profile right now. Please try again in a moment.'
+            )
+          : pricingAreaRefusal('PRICING_PROFILE_UNREADABLE')
+      );
     let res: Response;
     try {
       res = await fetch(url, {
@@ -289,15 +292,11 @@ export class PricingFactsService {
       this.logger.error(
         `[PRICING] formations listing failed: ${e instanceof Error ? e.message : String(e)}`
       );
-      throw new ServiceUnavailableException(
-        'Cannot list formations right now. Try again in a moment.'
-      );
+      throw new ServiceUnavailableException(pricingAreaRefusal('PRICING_FORMATIONS_UNAVAILABLE'));
     }
     if (!res.ok) {
       this.logger.error(`[PRICING] formations listing returned ${res.status}`);
-      throw new ServiceUnavailableException(
-        'Cannot list formations right now. Try again in a moment.'
-      );
+      throw new ServiceUnavailableException(pricingAreaRefusal('PRICING_FORMATIONS_UNAVAILABLE'));
     }
     return (await res.json()) as { value: string; count: number }[];
   }

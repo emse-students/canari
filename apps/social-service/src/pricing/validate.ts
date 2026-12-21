@@ -7,6 +7,7 @@ import {
   type PriceMatrix,
   type PricedSubject,
 } from './price-matrix';
+import { pricingAreaRefusal } from '../common/pricing-refusal-codes';
 
 /**
  * Turns the untyped documents a client sends into the typed criteria this module evaluates, or
@@ -55,16 +56,23 @@ export function criteriaContextFor(
 
 function asRecord(value: unknown, where: string): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new BadRequestException(`${where} must be an object.`);
+    throw new BadRequestException(
+      pricingAreaRefusal('PRICING_NOT_AN_OBJECT', `${where} must be an object.`)
+    );
   }
   return value as Record<string, unknown>;
 }
 
 function asStringArray(value: unknown, where: string): string[] {
   if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) {
-    throw new BadRequestException(`${where} must be a list of strings.`);
+    throw new BadRequestException(
+      pricingAreaRefusal('PRICING_NOT_A_STRING_LIST', `${where} must be a list of strings.`)
+    );
   }
-  if (value.length === 0) throw new BadRequestException(`${where} cannot be empty.`);
+  if (value.length === 0)
+    throw new BadRequestException(
+      pricingAreaRefusal('PRICING_LIST_EMPTY', `${where} cannot be empty.`)
+    );
   return value as string[];
 }
 
@@ -96,16 +104,27 @@ function asFormationValues(value: unknown, where: string): string[] {
 /** Cotisation keys: strings, or `null` for the base tier - which is a value, not a missing one. */
 function asTierKeys(value: unknown, where: string, ctx: CriteriaContext): (string | null)[] {
   if (!Array.isArray(value) || value.some((v) => v !== null && typeof v !== 'string')) {
-    throw new BadRequestException(`${where} must be a list of cotisation tiers.`);
+    throw new BadRequestException(
+      pricingAreaRefusal(
+        'PRICING_TIER_LIST_INVALID',
+        `${where} must be a list of cotisation tiers.`
+      )
+    );
   }
-  if (value.length === 0) throw new BadRequestException(`${where} cannot be empty.`);
+  if (value.length === 0)
+    throw new BadRequestException(
+      pricingAreaRefusal('PRICING_LIST_EMPTY', `${where} cannot be empty.`)
+    );
   const keys = value as (string | null)[];
   for (const key of keys) {
     if (!ctx.tierKeys.some((k) => k === key)) {
       throw new BadRequestException(
         key
-          ? `Unknown cotisation tier "${key}" for this association.`
-          : 'This association has no base cotisation tier, so a tier must be named.'
+          ? pricingAreaRefusal(
+              'PRICING_TIER_UNKNOWN',
+              `Unknown cotisation tier "${key}" for this association.`
+            )
+          : pricingAreaRefusal('PRICING_TIER_REQUIRED')
       );
     }
   }
@@ -123,14 +142,22 @@ export const FIRST_PROMO_YEAR = 1816;
 
 function asPromoValues(value: unknown, where: string, now: Date = new Date()): number[] {
   if (!Array.isArray(value) || value.some((v) => !Number.isInteger(v))) {
-    throw new BadRequestException(`${where} must be a list of whole years.`);
+    throw new BadRequestException(
+      pricingAreaRefusal('PRICING_YEAR_LIST_INVALID', `${where} must be a list of whole years.`)
+    );
   }
-  if (value.length === 0) throw new BadRequestException(`${where} cannot be empty.`);
+  if (value.length === 0)
+    throw new BadRequestException(
+      pricingAreaRefusal('PRICING_LIST_EMPTY', `${where} cannot be empty.`)
+    );
   const lastYear = now.getFullYear();
   for (const year of value as number[]) {
     if (year < FIRST_PROMO_YEAR || year > lastYear) {
       throw new BadRequestException(
-        `${where} holds ${year}, which is not a promo: they run from ${FIRST_PROMO_YEAR} to ${lastYear}.`
+        pricingAreaRefusal(
+          'PRICING_PROMO_OUT_OF_RANGE',
+          `${where} holds ${year}, which is not a promo: they run from ${FIRST_PROMO_YEAR} to ${lastYear}.`
+        )
       );
     }
   }
@@ -141,7 +168,10 @@ function asPromoValues(value: unknown, where: string, now: Date = new Date()): n
 function assertSellsCotisation(ctx: CriteriaContext, where: string): void {
   if (ctx.tierKeys.length === 0) {
     throw new BadRequestException(
-      `${where} refers to a cotisation, but this association has none: enable it and add a tier first.`
+      pricingAreaRefusal(
+        'PRICING_COTISATION_NOT_ENABLED',
+        `${where} refers to a cotisation, but this association has none: enable it and add a tier first.`
+      )
     );
   }
 }
@@ -212,13 +242,21 @@ export function parseAudienceCondition(
     const questionId = typeof a.questionId === 'string' ? a.questionId : '';
     const options = ctx.questions.get(questionId);
     if (!options) {
-      throw new BadRequestException(`${where}.answer names a question that does not exist here.`);
+      throw new BadRequestException(
+        pricingAreaRefusal(
+          'PRICING_ANSWER_QUESTION_UNKNOWN',
+          `${where}.answer names a question that does not exist here.`
+        )
+      );
     }
     const optionIds = asStringArray(a.optionIds, `${where}.answer.optionIds`);
     for (const id of optionIds) {
       if (!options.has(id)) {
         throw new BadRequestException(
-          `${where}.answer names an option that question does not offer.`
+          pricingAreaRefusal(
+            'PRICING_ANSWER_OPTION_UNKNOWN',
+            `${where}.answer names an option that question does not offer.`
+          )
         );
       }
     }
@@ -227,7 +265,10 @@ export function parseAudienceCondition(
 
   if (Object.keys(condition).length === 0) {
     throw new BadRequestException(
-      `${where} has no criterion, so it would apply to everybody. Remove it instead.`
+      pricingAreaRefusal(
+        'PRICING_RULE_NO_CRITERION',
+        `${where} has no criterion, so it would apply to everybody. Remove it instead.`
+      )
     );
   }
   return condition;
@@ -241,22 +282,39 @@ export function parseAudienceCondition(
 export function parseDimension(raw: unknown, ctx: CriteriaContext, where: string): Dimension {
   const doc = asRecord(raw, where);
   const id = typeof doc.id === 'string' && doc.id.trim() ? doc.id : '';
-  if (!id) throw new BadRequestException(`${where}.id is required.`);
+  if (!id)
+    throw new BadRequestException(
+      pricingAreaRefusal('PRICING_ID_REQUIRED', `${where}.id is required.`)
+    );
   if (!Array.isArray(doc.buckets)) {
-    throw new BadRequestException(`${where}.buckets must be a list.`);
+    throw new BadRequestException(
+      pricingAreaRefusal('PRICING_BUCKETS_NOT_A_LIST', `${where}.buckets must be a list.`)
+    );
   }
 
   const base = (raw: unknown, i: number) => {
     const b = asRecord(raw, `${where}.buckets[${i}]`);
     const bucketId = typeof b.id === 'string' && b.id.trim() ? b.id : '';
-    if (!bucketId) throw new BadRequestException(`${where}.buckets[${i}].id is required.`);
+    if (!bucketId)
+      throw new BadRequestException(
+        pricingAreaRefusal('PRICING_BUCKET_ID_REQUIRED', `${where}.buckets[${i}].id is required.`)
+      );
     if (bucketId === OTHERS_BUCKET_ID) {
       throw new BadRequestException(
-        `"${OTHERS_BUCKET_ID}" is reserved: every criterion already ends with an "everyone else" group.`
+        pricingAreaRefusal(
+          'PRICING_OTHERS_RESERVED',
+          `"${OTHERS_BUCKET_ID}" is reserved: every criterion already ends with an "everyone else" group.`
+        )
       );
     }
     const label = typeof b.label === 'string' ? b.label.trim() : '';
-    if (!label) throw new BadRequestException(`${where}.buckets[${i}].label is required.`);
+    if (!label)
+      throw new BadRequestException(
+        pricingAreaRefusal(
+          'PRICING_BUCKET_LABEL_REQUIRED',
+          `${where}.buckets[${i}].label is required.`
+        )
+      );
     return { doc: b, id: bucketId, label };
   };
 
@@ -310,12 +368,18 @@ export function parseDimension(raw: unknown, ctx: CriteriaContext, where: string
       const options = ctx.questions.get(questionId);
       if (!options) {
         throw new BadRequestException(
-          `${where}.questionId names a question that does not exist here.`
+          pricingAreaRefusal(
+            'PRICING_QUESTION_UNKNOWN',
+            `${where}.questionId names a question that does not exist here.`
+          )
         );
       }
       if (options.size === 0) {
         throw new BadRequestException(
-          `${where} prices on a question that offers no options, so it separates nobody.`
+          pricingAreaRefusal(
+            'PRICING_QUESTION_NO_OPTIONS',
+            `${where} prices on a question that offers no options, so it separates nobody.`
+          )
         );
       }
       return {
@@ -328,7 +392,10 @@ export function parseDimension(raw: unknown, ctx: CriteriaContext, where: string
           for (const v of values) {
             if (!options.has(v)) {
               throw new BadRequestException(
-                `${where}.buckets[${i}] names an option that question does not offer.`
+                pricingAreaRefusal(
+                  'PRICING_BUCKET_OPTION_UNKNOWN',
+                  `${where}.buckets[${i}] names an option that question does not offer.`
+                )
               );
             }
           }
@@ -338,7 +405,10 @@ export function parseDimension(raw: unknown, ctx: CriteriaContext, where: string
     }
     default:
       throw new BadRequestException(
-        `${where}.kind must be one of: cotisation, promo, formation, answer.`
+        pricingAreaRefusal(
+          'PRICING_KIND_INVALID',
+          `${where}.kind must be one of: cotisation, promo, formation, answer.`
+        )
       );
   }
 }
@@ -357,7 +427,7 @@ export function parsePriceMatrix(
 ): PriceMatrix {
   const doc = asRecord(raw, 'priceMatrix');
   if (!Array.isArray(doc.dimensions)) {
-    throw new BadRequestException('priceMatrix.dimensions must be a list.');
+    throw new BadRequestException(pricingAreaRefusal('PRICING_DIMENSIONS_NOT_A_LIST'));
   }
   const cells = asRecord(doc.cells, 'priceMatrix.cells');
   // Values are checked by `assertMatrixValid`, which is the one place that knows a cell may be a

@@ -11,6 +11,7 @@ import {
 import * as crypto from 'crypto';
 import { FormsService } from '../forms/forms.service';
 import { RouteParams } from '../common/route-params';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
 
 /**
  * Internal form-submission endpoints for core-service (payment callbacks).
@@ -36,7 +37,7 @@ export class InternalFormsController {
       received.length !== expected.length ||
       !crypto.timingSafeEqual(expected, received)
     ) {
-      throw new ForbiddenException();
+      throw new ForbiddenException(internalAreaRefusal('INTERNAL_SECRET_INVALID'));
     }
   }
 
@@ -45,7 +46,7 @@ export class InternalFormsController {
     const vendorToken = typeof body?.vendorToken === 'string' ? body.vendorToken : '';
     if (!vendorToken) {
       this.logger.warn(`[INTERNAL_FORMS] ${route} refused: no vendorToken`);
-      throw new BadRequestException('vendorToken is required');
+      throw new BadRequestException(internalAreaRefusal('LYDIA_VENDOR_TOKEN_REQUIRED'));
     }
     return vendorToken;
   }

@@ -1,4 +1,5 @@
 import { ConflictException, GoneException, Logger } from '@nestjs/common';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 const logger = new Logger('CommentClaim');
 
@@ -58,19 +59,19 @@ export function commentClientIdVerdict(
   const { claim, held } = facts;
   if (claim) {
     if (claim.postId !== postId || claim.userId !== writerId) {
-      throw new ConflictException('This comment id is already taken');
+      throw new ConflictException(postAreaRefusal('COMMENT_ID_TAKEN'));
     }
-    if (claim.deletedAt) throw new GoneException('This comment was deleted');
+    if (claim.deletedAt) throw new GoneException(postAreaRefusal('COMMENT_DELETED'));
     // Claimed and live but no row: it left without being retired. Gone, never recreated.
-    if (!held) throw new GoneException('This comment was deleted');
+    if (!held) throw new GoneException(postAreaRefusal('COMMENT_DELETED'));
     if (held.removedByModeration === true) {
-      throw new GoneException('This comment was removed by moderation');
+      throw new GoneException(postAreaRefusal('COMMENT_ID_REMOVED_BY_MODERATION'));
     }
     return 'replay';
   }
   if (held) {
     if (held.userId === writerId && held.removedByModeration !== true) return 'replay';
-    throw new ConflictException('This comment id is already taken');
+    throw new ConflictException(postAreaRefusal('COMMENT_ID_TAKEN'));
   }
   return 'create';
 }

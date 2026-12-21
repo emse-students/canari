@@ -144,6 +144,7 @@ additive: the old `message` text stays beside the code.
 Core-service keeps its own registry (`src/common/refusal-codes.ts`), social-service its own
 ([social-service](social-service.md)). Not coded on purpose: header and shape validation (a client
 bug), shared-secret guards, push-token and link-preview failures.
+Worded but waiting for a caller that types the refusal: `NOT_A_MEMBER` on notification settings, `USER_BLOCKED` on add-member, `ADMIN_SELF_DEMOTE` (no admin screen calls it).
 
 ## No platform-admin bypass on conversation data
 

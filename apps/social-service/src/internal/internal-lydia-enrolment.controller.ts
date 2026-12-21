@@ -19,6 +19,7 @@ import { LYDIA_ENROLMENT_PENDING } from '../associations/lydia-readiness';
 import { assertInternalSecret } from './internal-secret.util';
 import { claimTokenOf } from '../associations/lydia-cashier-claim';
 import { RouteParams } from '../common/route-params';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
 
 /** What a `vendor_token` may look like before it is used for a lookup: printable ASCII, bounded. */
 const VENDOR_TOKEN_SHAPE = /^[\x21-\x7e]{1,256}$/;
@@ -72,7 +73,7 @@ export class InternalLydiaEnrolmentController {
       body?.cause !== 'webhook-validated'
     ) {
       this.logger.warn('[LYDIA-READINESS] internal readiness refused: malformed body');
-      throw new BadRequestException('Only {vendorToken, ready: true, cause: webhook-validated}');
+      throw new BadRequestException(internalAreaRefusal('LYDIA_ENROLMENT_BODY_INVALID'));
     }
     const outcome = await this.productsService.markLydiaReady(vendorToken, 'webhook-validated', {
       path: 'webhook',
@@ -124,7 +125,7 @@ export class InternalLydiaEnrolmentController {
   ): Promise<{ ok: true }> {
     assertInternalSecret(headerSecret);
     if (body?.why !== 'refused' && body?.why !== 'admin') {
-      throw new BadRequestException('why must be refused or admin');
+      throw new BadRequestException(internalAreaRefusal('LYDIA_WHY_INVALID'));
     }
     await this.associationsService.releaseLydiaEnrolment(id, body.why);
     return { ok: true };
@@ -155,7 +156,8 @@ export class InternalLydiaEnrolmentController {
     assertInternalSecret(headerSecret);
     const userId = typeof body?.userId === 'string' ? body.userId.trim() : '';
     const phone = typeof body?.phone === 'string' ? body.phone.trim() : '';
-    if (!userId || !phone) throw new BadRequestException('userId and phone are required');
+    if (!userId || !phone)
+      throw new BadRequestException(internalAreaRefusal('LYDIA_USER_AND_PHONE_REQUIRED'));
     return this.associationsService.claimLydiaResponsable(id, userId, phone, {
       mode: body?.mode === 'add' || body?.mode === 'record' ? body.mode : undefined,
       allowNumberChange: body?.allowNumberChange === true,
@@ -173,7 +175,8 @@ export class InternalLydiaEnrolmentController {
   ): Promise<{ ok: true; released: boolean }> {
     assertInternalSecret(headerSecret);
     const claimToken = claimTokenOf(body?.claimToken);
-    if (!claimToken) throw new BadRequestException('claimToken is required');
+    if (!claimToken)
+      throw new BadRequestException(internalAreaRefusal('LYDIA_CLAIM_TOKEN_REQUIRED'));
     try {
       return {
         ok: true,
@@ -202,7 +205,7 @@ export class InternalLydiaEnrolmentController {
     const vendorToken = typeof body?.vendorToken === 'string' ? body.vendorToken : '';
     if (!VENDOR_TOKEN_SHAPE.test(vendorToken)) {
       this.logger.warn('[LYDIA] pending enrolment token refused: malformed body');
-      throw new BadRequestException('vendorToken is required');
+      throw new BadRequestException(internalAreaRefusal('LYDIA_VENDOR_TOKEN_REQUIRED'));
     }
     return {
       recorded: await this.associationsService.recordLydiaEnrolmentVendorToken(id, vendorToken),

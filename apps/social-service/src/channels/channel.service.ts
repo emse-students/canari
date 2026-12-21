@@ -125,6 +125,12 @@ import {
 import { hasInvisibleCharacter } from './visible-text';
 import { validateCommunityName, validateCommunitySlug, validateDisplayName } from './display-name';
 import { COMMUNITY_CREATIONS_PER_HOUR, communityOwnedMax } from './community-limits';
+import {
+  CHANNEL_NAME_INVALID,
+  ERASURE_WORKSPACE_REPAIR_FAILED,
+  channelAreaRefusal,
+} from '../common/channel-refusal-codes';
+import { refusalBody } from '../common/refusal-body';
 
 /** One person to cut off one key-distribution group, in a departure. */
 interface DepartureCut {
@@ -344,7 +350,7 @@ export const MAX_CHANNEL_NAME_LENGTH = 80;
  * the sidebar is refused: nothing once trimmed, too long, or a control character.
  */
 export function validateChannelName(raw: unknown): string {
-  return validateDisplayName(raw, MAX_CHANNEL_NAME_LENGTH, 'Channel');
+  return validateDisplayName(raw, MAX_CHANNEL_NAME_LENGTH, 'Channel', CHANNEL_NAME_INVALID);
 }
 
 /** Longest role display name, counted in characters a person sees (code points). Mirrored by the client's input. */
@@ -1162,7 +1168,7 @@ export class ChannelService implements OnApplicationBootstrap {
       this.logger.error(
         `[KEY_DISTRIBUTION] departure outcome UNREADABLE group=${groupId} user=${userId.slice(0, 8)} departure=${departure}`
       );
-      throw new ServiceUnavailableException('The departure outcome could not be read.');
+      throw new ServiceUnavailableException(channelAreaRefusal('DEPARTURE_OUTCOME_UNREADABLE'));
     }
     this.logger.log(
       `[KEY_DISTRIBUTION] departure outcome group=${groupId} user=${userId.slice(0, 8)} departure=${departure} outcome=${outcome}`
@@ -1815,15 +1821,19 @@ export class ChannelService implements OnApplicationBootstrap {
       }
     }
     if (failed.length > 0) {
-      const body = {
-        code: 'ERASURE_WORKSPACE_REPAIR_FAILED',
-        message: `account removal incomplete: ${failed.length}/${workspaceIds.length} communities failed`,
-        failedWorkspaces: failed,
-      };
+      const message = `account removal incomplete: ${failed.length}/${workspaceIds.length} communities failed`;
       // 503 when ANY failure was infrastructure (chat-delivery down, a database blip): the queue
       // retries it as transient. 409 only when every failure was a refusal no retry is expected to fix.
-      if (transient) throw new ServiceUnavailableException(body);
-      throw new ConflictException(body);
+      if (transient) {
+        throw new ServiceUnavailableException({
+          ...refusalBody(503, ERASURE_WORKSPACE_REPAIR_FAILED, message),
+          failedWorkspaces: failed,
+        });
+      }
+      throw new ConflictException({
+        ...refusalBody(409, ERASURE_WORKSPACE_REPAIR_FAILED, message),
+        failedWorkspaces: failed,
+      });
     }
     return workspaceIds.length;
   }
@@ -2410,7 +2420,10 @@ export class ChannelService implements OnApplicationBootstrap {
     if (sessionIds.length === 0) return [];
     if (sessionIds.length > MAX_LIVE_SESSION_QUERY) {
       throw new BadRequestException(
-        `At most ${MAX_LIVE_SESSION_QUERY} session ids per request, got ${sessionIds.length}`
+        channelAreaRefusal(
+          'LIVE_SESSION_IDS_TOO_MANY',
+          `At most ${MAX_LIVE_SESSION_QUERY} session ids per request, got ${sessionIds.length}`
+        )
       );
     }
 
@@ -3556,7 +3569,7 @@ export class ChannelService implements OnApplicationBootstrap {
   async reorderWorkspacesForUser(userId: string, orderedIds: string[]): Promise<void> {
     if (!Array.isArray(orderedIds) || orderedIds.some((id) => typeof id !== 'string')) {
       this.logger.warn(`[RAIL_ORDER] REFUSED malformed order user=${userId.slice(0, 8)}`);
-      throw new BadRequestException('orderedIds must be an array of workspace ids');
+      throw new BadRequestException(channelAreaRefusal('COMMUNITY_ORDER_NOT_AN_ARRAY'));
     }
     this.logger.debug(`reorder ${orderedIds.length} workspaces for user=${userId.slice(0, 8)}`);
     await this.memberRepo.manager.transaction(async (m) => {
@@ -3629,10 +3642,10 @@ export class ChannelService implements OnApplicationBootstrap {
       `[CHANNEL_ORDER] reorder workspace=${workspaceId} count=${orderedIds?.length} by=${actorUserId.slice(0, 8)}`
     );
     if (!Array.isArray(orderedIds) || orderedIds.some((id) => typeof id !== 'string')) {
-      throw new BadRequestException('orderedIds must be a list of channel ids');
+      throw new BadRequestException(channelAreaRefusal('SALON_ORDER_NOT_A_LIST'));
     }
     if (new Set(orderedIds).size !== orderedIds.length) {
-      throw new BadRequestException('orderedIds contains a duplicate');
+      throw new BadRequestException(channelAreaRefusal('ORDER_HAS_DUPLICATE'));
     }
     const actorMember = await this.memberRepo.findOne({
       where: { workspaceId, userId: actorUserId },
@@ -3659,7 +3672,7 @@ export class ChannelService implements OnApplicationBootstrap {
       this.logger.warn(
         `[CHANNEL_ORDER] refused workspace=${workspaceId}: ${unknown.length} id(s) not visible salons of it`
       );
-      throw new BadRequestException('orderedIds names a salon that is not in this community');
+      throw new BadRequestException(channelAreaRefusal('ORDER_NAMES_FOREIGN_SALON'));
     }
 
     const named = new Set(orderedIds);
@@ -3870,7 +3883,7 @@ export class ChannelService implements OnApplicationBootstrap {
   /** Updates the workspace's cover image and broadcasts a workspace.updated event to all members. */
   async updateWorkspaceImage(workspaceId: string, actorUserId: string, mediaId: string) {
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(mediaId)) {
-      throw new ForbiddenException('Invalid mediaId format');
+      throw new ForbiddenException(channelAreaRefusal('MEDIA_ID_INVALID'));
     }
 
     const workspace = await this.workspaceRepo.findOne({ where: { id: workspaceId } });
@@ -5089,9 +5102,7 @@ export class ChannelService implements OnApplicationBootstrap {
       this.logger.debug(
         `[CHANNEL] refused leave of public channel=${channelId} by=${input.userId.slice(0, 8)}`
       );
-      throw new BadRequestException(
-        'A public channel is readable by every member of the community and cannot be left on its own. Leave the community instead.'
-      );
+      throw new BadRequestException(channelAreaRefusal('PUBLIC_CHANNEL_CANNOT_BE_LEFT'));
     }
 
     // One departure, the same as a community's: once `allowedUsers` no longer names them, nothing
@@ -5195,13 +5206,13 @@ export class ChannelService implements OnApplicationBootstrap {
   ): Promise<{ success: true }> {
     const releasedByDevice = committingDevice(actorDevice).actorDeviceId;
     if (!releasedByDevice) {
-      throw new BadRequestException('actorDevice must name the releasing device');
+      throw new BadRequestException(channelAreaRefusal('RELEASE_ACTOR_DEVICE_MISSING'));
     }
     await this.assertActorMayRemoveMembers(workspaceId, actorUserId, [], 'skip');
     let audience: string[];
     if (channel) {
       if (channelIsReadableBy(channel, removedUserId)) {
-        throw new ConflictException('This person can still read this salon - nothing to release');
+        throw new ConflictException(channelAreaRefusal('RELEASE_PERSON_CAN_STILL_READ'));
       }
       audience = await this.channelAudience(channel);
     } else {
@@ -5210,7 +5221,7 @@ export class ChannelService implements OnApplicationBootstrap {
         throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
       audience = await this.getWorkspaceMemberIds(workspaceId);
       if (audience.some((u) => u.trim().toLowerCase() === removedUserId)) {
-        throw new ConflictException('This person is still a member - nothing to release');
+        throw new ConflictException(channelAreaRefusal('RELEASE_PERSON_STILL_MEMBER'));
       }
     }
     try {
@@ -5229,7 +5240,7 @@ export class ChannelService implements OnApplicationBootstrap {
       this.logger.error(
         `[CHANNEL] release of the removal of ${removedUserId.slice(0, 8)} workspace=${workspaceId} channel=${channel?.id ?? '-'} NOT announced: ${String(e)}`
       );
-      throw new ServiceUnavailableException('The release could not be announced');
+      throw new ServiceUnavailableException(channelAreaRefusal('RELEASE_NOT_ANNOUNCED'));
     }
     this.logger.log(
       `[CHANNEL] removal of ${removedUserId.slice(0, 8)} released by ${actorUserId.slice(0, 8)} workspace=${workspaceId} channel=${channel?.id ?? '-'} - its remaining members elect a committer`
@@ -5258,7 +5269,7 @@ export class ChannelService implements OnApplicationBootstrap {
     if (!channel)
       throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Channel not found'));
     if (!channel.isPrivate) {
-      throw new BadRequestException('A public salon has no key group of its own');
+      throw new BadRequestException(channelAreaRefusal('PUBLIC_SALON_HAS_NO_KEY_GROUP'));
     }
     return this.releaseRemoval(
       channel.workspaceId,
@@ -5869,16 +5880,17 @@ export class ChannelService implements OnApplicationBootstrap {
   private buildPollMeta(input: NonNullable<SendChannelMessageDto['poll']>): ChannelPollMeta {
     const optionIds = Array.isArray(input.optionIds) ? input.optionIds : [];
     if (optionIds.length < 2) {
-      throw new BadRequestException('A poll needs at least 2 options');
+      throw new BadRequestException(channelAreaRefusal('POLL_OPTIONS_TOO_FEW'));
     }
     if (new Set(optionIds).size !== optionIds.length) {
-      throw new BadRequestException('Poll option IDs must be unique');
+      throw new BadRequestException(channelAreaRefusal('POLL_OPTION_IDS_DUPLICATE'));
     }
     let endsAt: string | null = null;
     if (input.endsAt) {
       const ts = new Date(input.endsAt).getTime();
-      if (Number.isNaN(ts)) throw new BadRequestException('Invalid poll endsAt');
-      if (ts <= Date.now()) throw new BadRequestException('Poll deadline must be in the future');
+      if (Number.isNaN(ts))
+        throw new BadRequestException(channelAreaRefusal('POLL_ENDS_AT_INVALID'));
+      if (ts <= Date.now()) throw new BadRequestException(channelAreaRefusal('POLL_DEADLINE_PAST'));
       endsAt = new Date(ts).toISOString();
     }
     return {
@@ -6868,7 +6880,7 @@ export class ChannelService implements OnApplicationBootstrap {
     serverAt?: number
   ): Promise<{ at: number } | null> {
     if (!Number.isSafeInteger(at) || at <= 0) {
-      throw new BadRequestException('at must be a positive integer (epoch ms)');
+      throw new BadRequestException(channelAreaRefusal('READ_AT_INVALID'));
     }
     // THE READER'S INSTANT AND THE SERVER'S CAN BE TWO CLOCKS. A client before 2026-10-12 sent as
     // `at` the AUTHOR's `sentAt` of the newest message read, earlier than the row's `createdAt` when
@@ -7183,7 +7195,7 @@ export class ChannelService implements OnApplicationBootstrap {
     upTo: number
   ): Promise<{ cleared: Record<string, number> }> {
     if (!Number.isSafeInteger(upTo) || upTo <= 0) {
-      throw new BadRequestException('upTo must be a positive integer (epoch ms)');
+      throw new BadRequestException(channelAreaRefusal('READ_UP_TO_INVALID'));
     }
     const member = await this.memberRepo.findOne({ where: { workspaceId, userId } });
     if (!member)
@@ -7517,17 +7529,17 @@ export class ChannelService implements OnApplicationBootstrap {
         );
 
       const meta = (msg.metadata as { poll?: ChannelPollMeta } | null)?.poll;
-      if (!meta) throw new BadRequestException('This message is not a poll');
+      if (!meta) throw new BadRequestException(channelAreaRefusal('MESSAGE_NOT_A_POLL'));
 
       if (this.pollIsOver(meta)) {
-        throw new ForbiddenException('This poll is closed');
+        throw new ForbiddenException(channelAreaRefusal('POLL_VOTE_ON_CLOSED'));
       }
       const unknown = selected.filter((id) => !meta.optionIds.includes(id));
       if (unknown.length > 0) {
-        throw new BadRequestException('Vote references unknown option(s)');
+        throw new BadRequestException(channelAreaRefusal('POLL_VOTE_OPTION_UNKNOWN'));
       }
       if (!meta.multipleChoice && selected.length > 1) {
-        throw new BadRequestException('This poll is single-choice');
+        throw new BadRequestException(channelAreaRefusal('POLL_SINGLE_CHOICE'));
       }
 
       // Null-prototype map prevents prototype pollution via a crafted userId key.
@@ -7536,7 +7548,7 @@ export class ChannelService implements OnApplicationBootstrap {
       }
       // Security: mitigates CodeQL alerts #2477/#2476 - reject dangerous property keys
       if (isUnsafeObjectKey(userId)) {
-        throw new BadRequestException('Invalid user identifier');
+        throw new BadRequestException(channelAreaRefusal('USER_IDENTIFIER_INVALID'));
       }
       if (selected.length === 0) {
         delete meta.votesByUser[userId];
@@ -7602,15 +7614,15 @@ export class ChannelService implements OnApplicationBootstrap {
         );
 
       const meta = (msg.metadata as { poll?: ChannelPollMeta } | null)?.poll;
-      if (!meta) throw new BadRequestException('This message is not a poll');
+      if (!meta) throw new BadRequestException(channelAreaRefusal('MESSAGE_NOT_A_POLL'));
 
       // Non-authors must hold a moderation permission to close someone else's poll.
       if (msg.authorId !== userId && !(await this.memberCanModerateMessages(member))) {
-        throw new ForbiddenException('Only the poll author or a moderator can close this poll');
+        throw new ForbiddenException(channelAreaRefusal('POLL_CLOSE_FORBIDDEN'));
       }
 
       if (this.pollIsOver(meta)) {
-        throw new BadRequestException('This poll is already closed');
+        throw new BadRequestException(channelAreaRefusal('POLL_ALREADY_CLOSED'));
       }
 
       meta.endsAt = new Date().toISOString();
@@ -8239,7 +8251,9 @@ export class ChannelService implements OnApplicationBootstrap {
 
     const validPermissions = Object.values(CHANNEL_PERMISSIONS) as string[];
     if (!validPermissions.includes(key)) {
-      throw new BadRequestException(`Invalid permission: ${key}`);
+      throw new BadRequestException(
+        channelAreaRefusal('PERMISSION_KEY_INVALID', `Invalid permission: ${key}`)
+      );
     }
 
     // THE DELTA IS APPLIED WHERE THE ROW LIVES, NOT WHERE THIS PROCESS HAPPENS TO HOLD A COPY.

@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { apiKeyMatches } from '../common/api-key-matches';
+import { publicAreaRefusal } from '../common/public-refusal-codes';
 
 /**
  * THE ONE CREDENTIAL LE CERCLE PRESENTS TO CANARI: `X-Api-Key`, matched against `CERCLE_API_KEY`
@@ -12,6 +13,6 @@ import { apiKeyMatches } from '../common/api-key-matches';
  */
 export function assertCercleApiKey(key: string | undefined): void {
   if (!apiKeyMatches(process.env.CERCLE_API_KEY, key)) {
-    throw new ForbiddenException();
+    throw new ForbiddenException(publicAreaRefusal('PUBLIC_API_KEY_INVALID'));
   }
 }

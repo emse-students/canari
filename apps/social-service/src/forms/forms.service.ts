@@ -376,6 +376,7 @@ import {
   sheetAsCsv,
   type SubmissionsExportFormat,
 } from './product-grid-export';
+import { refusalBody } from '../common/refusal-body';
 
 /** The typed 400 refusing a `draft` flag on an edit: publishing is its own route. */
 export const FORM_DRAFT_FLAG_ON_EDIT = 'FORM_DRAFT_FLAG_ON_EDIT';
@@ -2711,7 +2712,7 @@ export class FormsService {
         `[Forms] submit refused (${disabled.code}): form=${form.id.slice(0, 8)} grants a cotisation ` +
           `of assoc=${form.associationId.slice(0, 8)}, whose cotisations are disabled`
       );
-      throw new ConflictException(disabled);
+      throw new ConflictException(refusalBody(409, disabled.code, disabled.message));
     }
     const rank = await this.formTierRank(form.associationId, userId, form.cotisationVariantKey);
     const refusal = formTierRefusal(rank);
@@ -2724,7 +2725,7 @@ export class FormsService {
       `[Forms] submit refused (${refusal.code}): form=${form.id.slice(0, 8)} user=${userId.slice(0, 8)} ` +
         `tier=${form.cotisationVariantKey ?? 'base'} cannot be granted (rank=${rank})`
     );
-    throw new ConflictException(refusal);
+    throw new ConflictException(refusalBody(409, refusal.code, refusal.message));
   }
 
   /**

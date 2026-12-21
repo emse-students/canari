@@ -164,6 +164,7 @@ import { cheapestCell, type CellValue, type PriceMatrix } from '../pricing/price
 import { parsePriceMatrix, type CriteriaContext } from '../pricing/validate';
 import { associationRefusal } from '../common/association-refusal-codes';
 import { associationNotFoundBody, userNotFoundBody } from '../common/refusal-codes';
+import { refusalBody } from '../common/refusal-body';
 
 /**
  * What one send of a Cercle top-up came to, classified where the answer is read (the HTTP status)
@@ -4030,7 +4031,7 @@ export class ProductsService {
       `[SHOP] refused (${refusal.code}): product=${product.id.slice(0, 8)} user=${userId.slice(0, 8)} ` +
         `holds tier ${held?.variantKey ?? 'base'}`
     );
-    throw new ConflictException(refusal);
+    throw new ConflictException(refusalBody(409, refusal.code, refusal.message));
   }
 
   /** Returns true when the user holds at least one of the given tag names. */
@@ -4722,7 +4723,7 @@ export class ProductsService {
       `[SHOP] closing refused (${refusal.code}): purchase=${purchaseId.slice(0, 8)} - ${verdict.detail}; ` +
         'only a refund can be recorded'
     );
-    return new ConflictException(refusal);
+    return new ConflictException(refusalBody(409, refusal.code, refusal.message));
   }
 
   /** The typed 409 of a `granted` closing whose delivered state is no longer the one confirmed. */
@@ -4955,7 +4956,7 @@ export class ProductsService {
       `[SHOP] refused (${refusal.code}): membership product=${product.id.slice(0, 8)} of ` +
         `assoc=${asso.id.slice(0, 8)}: ${refusal.message}`
     );
-    throw new ConflictException(refusal);
+    throw new ConflictException(refusalBody(409, refusal.code, refusal.message));
   }
 
   /**

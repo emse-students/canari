@@ -18,6 +18,7 @@ import type { LydiaCashierNumber, LydiaCashierView } from '../associations/lydia
 import { claimTokenOf } from '../associations/lydia-cashier-claim';
 import { assertInternalSecret } from './internal-secret.util';
 import { RouteParams } from '../common/route-params';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
 
 /** The text of a body field, trimmed; '' when absent or not a string. */
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
@@ -25,21 +26,22 @@ const text = (value: unknown): string => (typeof value === 'string' ? value.trim
 /** A row id from the body, or a 400. */
 function cashierIdOf(body: { cashierId?: unknown } | undefined): string {
   const cashierId = text(body?.cashierId);
-  if (!isUUID(cashierId)) throw new BadRequestException('cashierId is required');
+  if (!isUUID(cashierId))
+    throw new BadRequestException(internalAreaRefusal('LYDIA_CASHIER_ID_REQUIRED'));
   return cashierId;
 }
 
 /** The claim token of a body, or a 400. */
 function claimTokenOrThrow(body: { claimToken?: unknown } | undefined): string {
   const token = claimTokenOf(body?.claimToken);
-  if (!token) throw new BadRequestException('claimToken is required');
+  if (!token) throw new BadRequestException(internalAreaRefusal('LYDIA_CLAIM_TOKEN_REQUIRED'));
   return token;
 }
 
 /** `current` or `previous`, or a 400. */
 function numberOf(body: { number?: unknown } | undefined): LydiaCashierNumber {
   if (body?.number === 'current' || body?.number === 'previous') return body.number;
-  throw new BadRequestException('number must be current or previous');
+  throw new BadRequestException(internalAreaRefusal('LYDIA_NUMBER_INVALID'));
 }
 
 /**
@@ -64,7 +66,7 @@ export class InternalLydiaCashiersController {
   ): Promise<{ vendorToken: string; claimToken: string }> {
     assertInternalSecret(headerSecret);
     const userId = text(body?.userId);
-    if (!userId) throw new BadRequestException('userId is required');
+    if (!userId) throw new BadRequestException(internalAreaRefusal('USER_ID_REQUIRED'));
     return this.cashiers.claimAdd(id, { userId, phone: text(body?.phone), role: text(body?.role) });
   }
 
@@ -247,9 +249,11 @@ export class InternalLydiaCashiersController {
     }
   ): Promise<{ ok: true }> {
     assertInternalSecret(headerSecret);
-    if (typeof body?.verified !== 'boolean') throw new BadRequestException('verified is required');
+    if (typeof body?.verified !== 'boolean')
+      throw new BadRequestException(internalAreaRefusal('LYDIA_VERIFIED_REQUIRED'));
     const cashierPhone = text(body?.cashierPhone);
-    if (!cashierPhone) throw new BadRequestException('cashierPhone is required');
+    if (!cashierPhone)
+      throw new BadRequestException(internalAreaRefusal('LYDIA_CASHIER_PHONE_REQUIRED'));
     try {
       await this.cashiers.recordRevoke(id, {
         cashierId: cashierIdOf(body),

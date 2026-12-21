@@ -4,6 +4,7 @@ import type { StoredComment } from './comment-identity';
 import { refuseUnpublishedPost } from './comment-publication';
 import { PUBLISHED_SQL } from './publication-time';
 import { retireCommentIds } from './comment-client-id';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 const logger = new Logger('CommentWrite');
 
@@ -53,7 +54,7 @@ export async function writeComments<T>(
     );
     if (rows.length === 0) {
       logger.debug(`writeComments ${postId.slice(0, 8)}: no post`);
-      throw new NotFoundException('Post not found');
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     }
     if (opts.requirePublished && rows[0].published === false) refuseUnpublishedPost(postId);
     const current = rows[0].comments ?? [];

@@ -1,5 +1,6 @@
 import { Logger, ServiceUnavailableException } from '@nestjs/common';
 import { callDelivery } from '../internal/delivery.client';
+import { channelAreaRefusal } from '../common/channel-refusal-codes';
 
 /**
  * THE ONE PLACE THIS SERVICE TALKS TO CHAT-DELIVERY ABOUT A COMMUNITY'S GRAINE DISTRIBUTION GROUP.
@@ -146,7 +147,7 @@ export async function createDistributionGroup(
   const groupId = typeof payload?.groupId === 'string' ? payload.groupId : '';
   if (!groupId) {
     logger.error(`[DISTRIBUTION_GROUP] create ${label(scope)} answered no groupId`);
-    throw new ServiceUnavailableException('Key distribution is unavailable.');
+    throw new ServiceUnavailableException(channelAreaRefusal('KEY_DISTRIBUTION_UNAVAILABLE'));
   }
   return groupId;
 }

@@ -31,6 +31,7 @@ import {
 import { isInReviewCohort } from '../review-cohort';
 import { associationRefusal } from '../common/association-refusal-codes';
 import { spaceNotFoundBody } from '../common/refusal-codes';
+import { refusalBody } from '../common/refusal-body';
 
 /** The published map plus the metadata the showcase displays alongside it. */
 export interface PublishedCarteResponse extends PublishedCarte {
@@ -614,10 +615,9 @@ export class PosterService {
     const refusal = await this.refuseUnitsOutsideMap(project, publication);
     if (refusal) {
       this.logger.warn(`[CARTE] publish of map ${id} refused: ${refusal.code} (${refusal.detail})`);
-      const payload = { code: refusal.code, message: refusal.message };
       throw refusal.code === CARTE_ERROR.NOT_ATTACHED
-        ? new ConflictException(payload)
-        : new BadRequestException(payload);
+        ? new ConflictException(refusalBody(409, refusal.code, refusal.message))
+        : new BadRequestException(refusalBody(400, refusal.code, refusal.message));
     }
     const spaceId = project.spaceId as string;
     return this.posterRepo.manager.transaction(async (manager) => {

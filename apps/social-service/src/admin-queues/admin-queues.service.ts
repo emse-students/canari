@@ -32,6 +32,7 @@ import {
   profileCorrectionPendingSql,
   reportPendingSql,
 } from './admin-queue-sql';
+import { adminQueueRefusal } from '../common/admin-queue-refusal-codes';
 
 /**
  * The admin queues a pending count is kept for, named by the key of their entry in the client's
@@ -257,7 +258,9 @@ export class AdminQueuesService {
   ): Promise<{ marked: number; counts: AdminQueueCounts; unseen: AdminQueueUnseen }> {
     const doors = await this.seenQueueDoors(userId, isGlobalAdmin);
     if (!doors[queue]) {
-      throw new ForbiddenException(`The ${queue} queue is not open to this account`);
+      throw new ForbiddenException(
+        adminQueueRefusal('ADMIN_QUEUE_NOT_OPEN', `The ${queue} queue is not open to this account`)
+      );
     }
     const ids = [...new Set(itemIds.filter((id) => UUID_RE.test(id)))].slice(0, MAX_SEEN_IDS);
     const q = SEEN_QUEUES[queue];

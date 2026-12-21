@@ -14,6 +14,7 @@ import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throt
 import { RouteParams } from '../common/route-params';
 import { ViewAsExplainQueryDto, ViewAsListQueryDto } from './admin-view-as.dto';
 import { PostsService } from './posts.service';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 /** Reads per admin per minute: a person checking audiences pages by hand, a loop does not. */
 const READS_PER_MINUTE = 60;
@@ -62,7 +63,7 @@ export class AdminViewAsController {
   async explain(@Param('postId') postId: string, @Query() query: ViewAsExplainQueryDto) {
     this.logger.debug('view-as explain one post');
     const answer = await this.service.explainPostAsMember(query.asUserId, postId);
-    if (!answer) throw new NotFoundException('Post or member not found');
+    if (!answer) throw new NotFoundException(postAreaRefusal('POST_OR_MEMBER_NOT_FOUND'));
     return answer;
   }
 }

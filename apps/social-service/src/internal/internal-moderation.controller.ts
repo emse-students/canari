@@ -17,6 +17,7 @@ import {
 } from '../moderation/moderation-notice';
 import { RouteParams } from '../common/route-params';
 import { assertInternalSecret } from './internal-secret.util';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
 
 /** A `bio_erasures` row id: a UUID. */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -57,7 +58,7 @@ export class InternalModerationController {
     const moderatorId = typeof body?.moderatorId === 'string' ? body.moderatorId.trim() : '';
     if (!moderatorId) {
       this.logger.warn('[MODERATION_SCOPE] refused: no moderatorId in the question');
-      throw new BadRequestException('moderatorId is required');
+      throw new BadRequestException(internalAreaRefusal('MODERATOR_ID_REQUIRED'));
     }
     // The ids are stored lowercase (`NginxAuthGuard`). The question is asked WITHOUT the admin override:
     // core-service answers the platform admin itself, so an admin id asked here is judged as a member.
@@ -88,7 +89,7 @@ export class InternalModerationController {
     const erasureId = typeof body?.erasureId === 'string' ? body.erasureId.trim() : '';
     if (!UUID_RE.test(erasureId)) {
       this.logger.warn('[MODERATION_NOTICE] bio-erased refused: erasureId malformed');
-      throw new BadRequestException('erasureId (uuid) is required');
+      throw new BadRequestException(internalAreaRefusal('ERASURE_ID_REQUIRED'));
     }
     const rawPlace = body.place as { kind?: unknown; name?: unknown } | null | undefined;
     const place =

@@ -32,6 +32,8 @@ import { invalidatePostListCache } from './post-list-cache';
 import { lockPostRow, REPUBLISHING_ASSOCIATION_TYPES } from './republication-sql';
 import { isExpiredPost, type StoredPostKind } from './reel.constants';
 import { describeError } from '../common/log.utils';
+import { postAreaRefusal } from '../common/post-refusal-codes';
+import { associationNotFoundBody } from '../common/refusal-codes';
 
 /** The columns of a post a republication decides on. */
 export interface PostRow {
@@ -132,7 +134,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       this.logger.debug(
         `[REPOST] ${actorId.slice(0, 8)} may not publish as ${associationId.slice(0, 8)}`
       );
-      throw new ForbiddenException('You may not publish in this association name');
+      throw new ForbiddenException(postAreaRefusal('REPUBLISH_FORBIDDEN'));
     }
     await this.assertVisibleTo(postId, actorId);
     let newlyReached = 0;
@@ -173,7 +175,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       this.logger.debug(
         `[REPOST] ${actorId.slice(0, 8)} may not withdraw ${associationId.slice(0, 8)}'s republication`
       );
-      throw new ForbiddenException('You may not publish in this association name');
+      throw new ForbiddenException(postAreaRefusal('REPUBLISH_FORBIDDEN'));
     }
     await this.repo.manager.transaction(async (manager) => {
       // The post first, then the proposal it closes below: see `lockPostRow`.
@@ -183,7 +185,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
         [postId, associationId]
       );
       const count = Array.isArray(removed) && typeof removed[1] === 'number' ? removed[1] : 0;
-      if (count === 0) throw new NotFoundException('Republication not found');
+      if (count === 0) throw new NotFoundException(postAreaRefusal('REPUBLICATION_NOT_FOUND'));
       if (post && !post.associationId) {
         await manager.query(
           `UPDATE proposals SET status = $4, "decidedBy" = $3, "decidedAt" = now()
@@ -216,7 +218,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       [postId, toAssociationId]
     );
     if (existing.length > 0) {
-      throw new ConflictException('This association has already republished this post');
+      throw new ConflictException(postAreaRefusal('REPUBLICATION_ALREADY'));
     }
     // `loadRepublishable` refused a personal post, so the publisher is an association.
     return post.associationId as string;
@@ -372,7 +374,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       this.logger.debug(
         `[REPOST] ${post.id.slice(0, 8)} already republished by ${associationId.slice(0, 8)}`
       );
-      throw new ConflictException('This association has already republished this post');
+      throw new ConflictException(postAreaRefusal('REPUBLICATION_ALREADY'));
     }
     let newly: { id: string }[] = [];
     if (personal) {
@@ -399,7 +401,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       this.logger.debug(
         `[REPOST] ${post.id.slice(0, 8)} already republished by ${associationId.slice(0, 8)}`
       );
-      throw new ConflictException('This association has already republished this post');
+      throw new ConflictException(postAreaRefusal('REPUBLICATION_ALREADY'));
     }
     await manager.query(
       `UPDATE proposals SET status = 'accepted', "decidedBy" = $3, "decidedAt" = now()
@@ -451,7 +453,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
           `SELECT 1 FROM posts WHERE id = $1 AND NOT "hiddenByModeration" FOR KEY SHARE`,
           [postId]
         );
-        if (shared.length === 0) throw new NotFoundException('Post not found');
+        if (shared.length === 0) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
         return true;
       }
     }
@@ -459,7 +461,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
       `SELECT "feedNotifiedAt" FROM posts WHERE id = $1 AND NOT "hiddenByModeration" FOR UPDATE`,
       [postId]
     );
-    if (locked.length === 0) throw new NotFoundException('Post not found');
+    if (locked.length === 0) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     return locked[0].feedNotifiedAt !== null;
   }
 
@@ -574,12 +576,12 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
     const post = await this.loadPostRow(postId, manager);
     if (!post || isWithheldPost(post)) {
       this.logger.debug(`[REPOST] ${postId.slice(0, 8)} is not republishable (absent or withheld)`);
-      throw new NotFoundException('Post not found');
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     }
     assertNotReplay(post, this.logger);
     if (!post.associationId) {
       this.logger.debug(`[REPOST] ${postId.slice(0, 8)} refused: a personal post`);
-      throw new BadRequestException('A personal post is republished only with its author consent');
+      throw new BadRequestException(postAreaRefusal('REPUBLISH_PERSONAL_NEEDS_CONSENT'));
     }
     return post;
   }
@@ -595,13 +597,13 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
   /** The receiving association: it exists, it is a kind that republishes, it is not the post's own. */
   private async assertTarget(post: PostRow, associationId: string): Promise<void> {
     if (associationId === post.associationId) {
-      throw new BadRequestException('A post is already in its own association');
+      throw new BadRequestException(postAreaRefusal('REPUBLISH_OWN_ASSOCIATION'));
     }
     const target = await this.loadAssociation(associationId);
-    if (!target) throw new NotFoundException('Association not found');
+    if (!target) throw new NotFoundException(associationNotFoundBody());
     if (!REPUBLISHING_ASSOCIATION_TYPES.includes(target.type)) {
       this.logger.debug(`[REPOST] ${associationId.slice(0, 8)} refused: type ${target.type}`);
-      throw new BadRequestException('Only an association republishes a post');
+      throw new BadRequestException(postAreaRefusal('REPUBLISH_ASSOCIATION_ONLY'));
     }
   }
 
@@ -621,7 +623,7 @@ export class RepublicationsService implements OnModuleInit, ProposalKindHandler 
     );
     if (rows[0]?.visible !== true) {
       this.logger.debug(`[REPOST] ${postId.slice(0, 8)} not visible to ${actorId.slice(0, 8)}`);
-      throw new NotFoundException('Post not found');
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     }
   }
 

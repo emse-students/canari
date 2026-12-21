@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { refusalBody } from '../common/refusal-body';
 
 /**
  * A DISPLAY name - a salon's, a community's: stored exactly as typed (case, accents, emoji,
@@ -7,17 +8,12 @@ import { BadRequestException } from '@nestjs/common';
  * units), or a control character.
  *
  * @param what - the word the refusal names the thing by ("Channel", "Community")
- * @param code - the stable code the refusal carries, for a client that names it to its user
+ * @param code - the stable code the refusal carries (`CHANNEL_NAME_INVALID`, `COMMUNITY_NAME_INVALID`), for a client that names it to its user
  * @returns the trimmed name
  * @throws BadRequestException for a name that is not one
  */
-export function validateDisplayName(
-  raw: unknown,
-  max: number,
-  what: string,
-  code?: string
-): string {
-  const refuse = (message: string) => new BadRequestException(code ? { code, message } : message);
+export function validateDisplayName(raw: unknown, max: number, what: string, code: string): string {
+  const refuse = (message: string) => new BadRequestException(refusalBody(400, code, message));
   const name = typeof raw === 'string' ? raw.trim() : '';
   if (!name) throw refuse(`${what} name cannot be empty`);
   if (Array.from(name).length > max) throw refuse(`${what} name too long (max ${max} characters)`);

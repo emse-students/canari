@@ -31,3 +31,18 @@ export function refusalBody<Code extends string>(
 ): RefusalBody<Code> {
   return { statusCode, code, message };
 }
+
+/**
+ * Binds one area's `{ CODE: [status, sentence] }` table to its builder: `build('CODE')` is the body
+ * of that refusal, `build('CODE', detail)` keeps a site's own sentence (a key, a number) for logs
+ * without moving the code. The status is the one the exception class carries
+ * (`refusal-body.spec.ts` checks every site against its row).
+ */
+export function defineRefusals<Rows extends Record<string, readonly [number, string]>>(
+  rows: Rows
+): (code: keyof Rows & string, message?: string) => RefusalBody<keyof Rows & string> {
+  return (code, message) => {
+    const [statusCode, sentence] = rows[code];
+    return refusalBody(statusCode, code, message ?? sentence);
+  };
+}
