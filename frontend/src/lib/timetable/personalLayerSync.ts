@@ -70,6 +70,7 @@ import {
 import {
   clearPersonalLayerLost,
   markPersonalLayerLost,
+  personalLayerLostToken,
   personalLayerWasLost,
 } from './personalLayerLost';
 
@@ -78,6 +79,12 @@ const SLOT = 'layer';
 const PARKED_SLOTS = ['parked-1', 'parked-2', 'parked-3'] as const;
 /** The Web Lock the tabs of one browser take around a read-modify-write of the sealed copy. */
 const LOCK_NAME = 'canari-calendar-personal-layer';
+/**
+ * The Web Lock the tabs of one browser take around ONE send (encode + enqueue together): the outbox is
+ * shared by every tab and a newer snapshot supersedes an older one, so the order of the enqueues must be
+ * the order of the states across tabs, not only inside this document.
+ */
+const SEND_LOCK_NAME = 'canari-calendar-personal-send';
 
 const store = sealedDraftStore({
   keyOf: ACCOUNT_KEY.timetablePersonal,
@@ -111,7 +118,7 @@ export interface Persisted {
    * about what the copy holds.
    */
   status: 'ok' | 'unreadable';
-  /** The floors this device holds (a deleted note, a removed link): a grow-only set, never released ({@link Floors}). */
+  /** The floors this device holds (a deleted note, a removed link): a grow-only set, only ever raised by a merge ({@link Floors}). */
   floors: Floors;
 }
 
@@ -134,6 +141,14 @@ export interface PersonalCarrier {
 }
 
 let carrier: PersonalCarrier | null = null;
+/** Counts every registration or drop of the carrier: what a flush captured at its start is compared to it. */
+let carrierGen = 0;
+/** Whether the carrier (so the session, the user and the device key) changed since `gen` was read. */
+function carrierMoved(gen: number, where: string): boolean {
+  if (gen === carrierGen) return false;
+  Log.d('timetable', `personal layer: the carrier changed during ${where}, standing down`);
+  return true;
+}
 // A plain Set: a registry of listeners, not state a screen reads.
 // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a registry
 const listeners = new Set<(userId: string) => void>();
@@ -154,7 +169,11 @@ export function onPersonalNotesLostToDeletion(listener: (count: number) => void)
 
 /** Registers (or, with `null`, drops) the way to reach "Mes notes", tells the screens, then flushes. */
 export function setPersonalCarrier(next: PersonalCarrier | null): void {
+  Log.d('timetable', `personal layer: carrier ${next ? 'registered' : 'dropped'}`);
   if (next === null) cache = null;
+  // A flush still in flight holds the PREVIOUS carrier, user and device key: it re-checks this before it
+  // sends or records anything, and stands down when it moved ({@link carrierMoved}).
+  carrierGen += 1;
   carrier = next;
   if (next) {
     // A cold start has no device key before the session unlocks: a screen opened by then loads the
@@ -186,6 +205,25 @@ function notify(userId: string): void {
   }
 }
 
+let noLocksSaid = false;
+/**
+ * The browser's Web Locks, or `null` where there are none (happy-dom, WebKitGTK): then this document is
+ * the one realm, the reading `deviceKeyGate.ts` and `tabLeader.ts` already make of the same absence, and
+ * the chains alone order the jobs. Said ONCE at warn: a fallback is a signal, never silent.
+ */
+function webLocks(): LockManager | null {
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (locks && typeof locks.request === 'function') return locks;
+  if (!noLocksSaid) {
+    noLocksSaid = true;
+    Log.w(
+      'timetable',
+      'personal layer: no Web Locks here, jobs are ordered inside this realm only (one realm, as deviceKeyGate)'
+    );
+  }
+  return null;
+}
+
 /**
  * The read-modify-writes of the sealed copy, one after the other on this document and under a Web Lock
  * across the tabs. A job is SHORT: it reads, decides and writes, and never waits on the network.
@@ -193,7 +231,7 @@ function notify(userId: string): void {
 let chain: Promise<unknown> = Promise.resolve();
 function rmw<T>(job: () => Promise<T>): Promise<T> {
   const locked = (): Promise<T> => {
-    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    const locks = webLocks();
     return locks ? locks.request(LOCK_NAME, () => job()) : job();
   };
   const run = chain.then(locked, locked);
@@ -216,15 +254,29 @@ function sendFresh(
   userId: string,
   deviceKey: string,
   selfKey: string,
-  c: PersonalCarrier
+  c: PersonalCarrier,
+  gen: number
 ): Promise<{ sent: boolean; json: string; size: number }> {
   const step = async (): Promise<{ sent: boolean; json: string; size: number }> => {
+    const none = { sent: false, json: '', size: 0 };
+    if (carrierMoved(gen, 'a send')) return none;
     const now = await rmw(() => loadPersisted(userId, deviceKey));
-    if (now.status !== 'ok') return { sent: false, json: '', size: 0 };
+    if (now.status !== 'ok') {
+      Log.w('timetable', 'personal layer: the layer cannot be read, nothing sent');
+      return none;
+    }
+    // The load awaited: a session that ended meanwhile must not have its snapshot sent by this flush.
+    if (carrierMoved(gen, 'the read before a send')) return none;
     const json = encodeSnapshot(now.layer, c.deviceId, now.floors);
     return { sent: await c.send(selfKey, json), json, size: now.layer.size };
   };
-  const run = sendChain.then(step, step);
+  // Encode and enqueue under ONE lock across the tabs: a snapshot encoded in one tab cannot be enqueued
+  // after a newer one of another tab and supersede it.
+  const locked = (): Promise<{ sent: boolean; json: string; size: number }> => {
+    const locks = webLocks();
+    return locks ? locks.request(SEND_LOCK_NAME, () => step()) : step();
+  };
+  const run = sendChain.then(locked, locked);
   // The caller gets the rejection; the chain only has to go on.
   sendChain = run.catch((e: unknown) =>
     Log.w('timetable', `a personal layer send failed: ${String(e)}`)
@@ -262,6 +314,14 @@ const rawOf = (userId: string): string | null => {
   }
 };
 
+/**
+ * {@link loadPersisted} as a job of the same chain and Web Lock as every write, for the screens: what a
+ * screen reads cannot interleave with a read-modify-write of this or another tab.
+ */
+export function readPersistedLocked(userId: string, deviceKey: string): Promise<Persisted> {
+  return rmw(() => loadPersisted(userId, deviceKey));
+}
+
 /** Forgets the memory copy: the next read opens the sealed one. */
 export function dropPersonalLayerCache(): void {
   cache = null;
@@ -296,11 +356,15 @@ export async function loadPersisted(userId: string, deviceKey: string): Promise<
   ) {
     return cache.held;
   }
+  // The sealed text is read BEFORE it is opened: the open awaits, and a tab that writes meanwhile must make
+  // this copy look STALE (its `raw` is older than the entry), never pass an older `held` off as the newer
+  // text. `held` is at least as new as `raw`; the cache check then misses and the next read opens again.
+  const raw = rawOf(userId);
   const held = await openPersisted(userId, deviceKey);
   // Aged in memory at every read (logged once per batch): an entry a stale copy brought back is never shown.
   // A pure reader persists nothing, so the same sealed text must not log its drops again at every cache miss.
-  if (held.status === 'ok') held.layer = agedHeld(held, 'read', rawOf(userId)).held.layer;
-  cache = held.status === 'ok' ? { userId, deviceKey, raw: rawOf(userId), held } : null;
+  if (held.status === 'ok') held.layer = agedHeld(held, 'read', raw).held.layer;
+  cache = held.status === 'ok' ? { userId, deviceKey, raw, held } : null;
   return held;
 }
 
@@ -550,10 +614,23 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
     // Without a change owed, only the Calendrier's own opening (or a dropped snapshot) announces: an
     // account that never uses it sends nothing.
     if (!held.dirty && !opts.announce && !lost) return null;
-    return { userId, c, deviceKey, held, lost };
+    return {
+      userId,
+      c,
+      deviceKey,
+      held,
+      lost,
+      gen: carrierGen,
+      lostSeen: personalLayerLostToken(userId),
+    };
   });
   if (!plan) return;
-  const { userId, c, deviceKey, held, lost } = plan;
+  const { userId, c, deviceKey, held, lost, gen, lostSeen } = plan;
+  // A flush that stands down keeps what it was asked for: the flush of the new carrier does it.
+  const standDown = (): void => {
+    if (carrier) flushAgain = { announce: opts.announce || foldedAnnounce() };
+    else owedAnnounce = opts.announce || foldedAnnounce();
+  };
   // 2. The network, with NO lock held: a slow `ensureSelf` or `send` blocks no edit and no other tab.
   let selfKey: string | null = null;
   try {
@@ -562,6 +639,7 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
   } catch (e) {
     Log.w('timetable', `personal layer: no self thread to carry it: ${String(e)}`);
   }
+  if (carrierMoved(gen, 'the self thread lookup')) return standDown();
   if (!selfKey) {
     Log.d('timetable', 'personal layer: no self thread yet, the change stays owed');
     return;
@@ -571,13 +649,19 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
   let sent = false;
   let size = held.layer.size;
   try {
-    ({ sent, json, size } = await sendFresh(userId, deviceKey, selfKey, c));
+    ({ sent, json, size } = await sendFresh(userId, deviceKey, selfKey, c, gen));
   } catch (e) {
     Log.w('timetable', `personal layer: not sent: ${String(e)}`);
   }
-  if (!sent) return;
+  if (!sent) {
+    if (carrierMoved(gen, 'the send')) standDown();
+    return;
+  }
   // 3. Record it, under the lock: `dirty` clears only when the layer is still the one that was sent.
   const stillSame = await rmw(async () => {
+    // The snapshot is on the old thread already; recording it under a key that is no longer this
+    // session's would write a stale seal. `dirty` stays, and the new carrier's flush sends again.
+    if (carrierMoved(gen, 'the record of a send')) return null;
     const now = await loadPersisted(userId, deviceKey);
     if (now.status !== 'ok') return true;
     const same = encodeSnapshot(now.layer, c.deviceId, now.floors) === json;
@@ -588,7 +672,9 @@ async function flushOnce(opts: { announce: boolean }): Promise<void> {
     });
     return same;
   });
-  clearPersonalLayerLost(userId);
+  if (stillSame === null) return standDown();
+  // Only the mark this flush saw: one set after the snapshot was encoded is still owed.
+  clearPersonalLayerLost(userId, lostSeen);
   if (!stillSame) flushAgain = { announce: false };
   Log.d('timetable', `personal layer: snapshot of ${size} entries told on the self thread`);
 }
@@ -612,6 +698,7 @@ export async function receivePersonalSnapshot(
   /** The device the delivery says sent the frame, when it says: it must be the snapshot's own `d`. */
   leafDevice?: string
 ): Promise<{ merged: boolean; answered: boolean; dropped: number } | { refused: string }> {
+  const entryGen = carrierGen;
   const parsed = parseSnapshot(data);
   if (!parsed.ok) return { refused: 'a snapshot format this build does not read' };
   const sender = typeof (data as { d?: unknown }).d === 'string' ? (data as { d: string }).d : '';
@@ -655,7 +742,13 @@ export async function receivePersonalSnapshot(
           'timetable',
           `personal layer: ${lostOwn.length} note(s) this device wrote were removed by a deletion made elsewhere`
         );
-        for (const l of noticeListeners) l(lostOwn.length);
+        for (const l of noticeListeners) {
+          try {
+            l(lostOwn.length);
+          } catch (e) {
+            Log.w('timetable', `a personal layer notice listener failed: ${String(e)}`);
+          }
+        }
       }
       // AN ANSWER is owed only when the sender lacks something this device holds: an entry it claims
       // lower, or a floor it lacks. Floors only grow, so the exchange ends.
@@ -668,15 +761,18 @@ export async function receivePersonalSnapshot(
     }
   );
   if ('refused' in step) return step;
-  // 2. Answer, with no lock held.
+  // 2. Answer, with no lock held. The session may have changed during the merge: A's snapshot never goes
+  // through B's carrier.
   let answered = false;
   const c = carrier;
-  if (step.answer && c) {
+  const moved =
+    carrierMoved(entryGen, 'the merge of a received snapshot') || currentUserId() !== userId;
+  if (step.answer && c && !moved) {
     try {
       // Only a thread confirmed from its MLS members is answered on.
       const confirmed = await c.findSelf();
       if (confirmed === selfKey) {
-        answered = (await sendFresh(userId, deviceKey, selfKey, c)).sent;
+        answered = (await sendFresh(userId, deviceKey, selfKey, c, entryGen)).sent;
       } else {
         Log.w(
           'timetable',
@@ -687,10 +783,28 @@ export async function receivePersonalSnapshot(
       Log.w('timetable', `personal layer: the answer was not sent: ${String(e)}`);
     }
   } else if (step.answer) {
-    Log.w('timetable', 'personal layer: holding newer than a peer but no carrier to answer with');
+    Log.w(
+      'timetable',
+      moved
+        ? 'personal layer: the session changed while merging, no answer'
+        : 'personal layer: holding newer than a peer but no carrier to answer with'
+    );
+  }
+  if (step.answer && !answered) {
+    // The peer lacks something this device holds and its frame is consumed: nothing else would ever tell
+    // it. A durable mark makes the next flush announce the full snapshot, which the devices holding more
+    // answer.
+    Log.w(
+      'timetable',
+      'personal layer: the answer was not sent, the full snapshot is owed at the next flush'
+    );
+    markPersonalLayerLost(userId);
+    // Folds into a flush that runs: the peer does not wait for the next edit.
+    void flushPersonalLayer();
   }
   if (answered && step.held.announcedIn !== selfKey) {
     await rmw(async () => {
+      if (carrierMoved(entryGen, 'the record of an answer')) return;
       const now = await loadPersisted(userId, deviceKey);
       if (now.status === 'ok') await persist(userId, deviceKey, { ...now, announcedIn: selfKey });
     });
@@ -802,7 +916,7 @@ export async function linkEntryKeys(linkId: string): Promise<string[] | null> {
   const userId = currentUserId();
   const deviceKey = carrier?.deviceKey() ?? null;
   if (!userId || !deviceKey) return null;
-  const loaded = await rmw(() => loadPersisted(userId, deviceKey));
+  const loaded = await readPersistedLocked(userId, deviceKey);
   return loaded.status === 'ok' ? keysOfLink(loaded.layer, linkId) : null;
 }
 
@@ -908,6 +1022,8 @@ export function resetPersonalLayerSyncForTests(): void {
   noticeListeners.clear();
   chain = Promise.resolve();
   sendChain = Promise.resolve();
+  carrierGen = 0;
+  noLocksSaid = false;
   flushing = null;
   flushAgain = null;
   owedAnnounce = false;

@@ -9,7 +9,9 @@ import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
  */
 export function markPersonalLayerLost(userId: string): void {
   try {
-    localStorage.setItem(ACCOUNT_KEY.timetablePersonalLost(userId), '1');
+    // Every mark is a NEW value (a counter, no clock), so a clear can name the mark it saw.
+    const n = Number(localStorage.getItem(ACCOUNT_KEY.timetablePersonalLost(userId))) || 0;
+    localStorage.setItem(ACCOUNT_KEY.timetablePersonalLost(userId), String(n + 1));
   } catch (e) {
     console.error(`[CAL-PERSONAL] the dropped-snapshot mark could not be kept: ${String(e)}`);
   }
@@ -24,9 +26,22 @@ export function personalLayerWasLost(userId: string): boolean {
   }
 }
 
-/** Ends the mark once this device's snapshot is on the self thread. */
-export function clearPersonalLayerLost(userId: string): void {
+/** The value of the current mark (changes with every mark), or `null` when there is none. */
+export function personalLayerLostToken(userId: string): string | null {
   try {
+    return localStorage.getItem(ACCOUNT_KEY.timetablePersonalLost(userId));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ends the mark once this device's snapshot is on the self thread. With `seen` (the token read when the
+ * snapshot was planned) it ends only THAT mark: one set after the snapshot was encoded stays owed.
+ */
+export function clearPersonalLayerLost(userId: string, seen?: string | null): void {
+  try {
+    if (seen !== undefined && personalLayerLostToken(userId) !== seen) return;
     localStorage.removeItem(ACCOUNT_KEY.timetablePersonalLost(userId));
   } catch (e) {
     console.error(`[CAL-PERSONAL] the dropped-snapshot mark could not be cleared: ${String(e)}`);
