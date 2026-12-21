@@ -4181,7 +4181,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val safe = safeMediaId(mediaId)
             return cachedRemoteIcon("fetchPublicMediaIcon", safe, mediaCacheFile(safe)) {
                 val ctx = MlsContextLoader.loadPushContext(this) ?: return@cachedRemoteIcon null
-                "${ctx.baseUrl}/api/media/public/$safe" to null
+                "${ctx.baseUrl}${SocialPushIcon.publicMediaPath(safe)}" to null
             }
         }
 
