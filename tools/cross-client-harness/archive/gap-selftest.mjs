@@ -21,8 +21,11 @@ import {
   linesAbout,
   ownEchoLine,
   pastFrameOwn,
+  observeFirstRow,
+  pullCursorToken,
+  pullMoved,
   readdressRow,
-  startAfter,
+  startAtCursor,
   tooDistantOwn,
 } from '../gaprows.mjs';
 
@@ -78,13 +81,38 @@ console.log('captureRows / injectRows / readdressRow');
 }
 
 // ── GAP-3: the first page starts after the cut ──────────────────────────────────────────────────
-console.log('startAfter');
+console.log('startAtCursor / pullCursorToken / pullMoved');
 {
-  const at = '2026-10-25T10:00:00.123Z';
-  const moved = new URL(startAfter(at)('https://h/api/mls/messages/u/d?limit=500&caps=x'));
-  ok('the first page is asked after the cut point', moved.searchParams.get('after') === at && moved.searchParams.get('limit') === '500' && moved.searchParams.get('caps') === 'x');
-  const later = 'https://h/api/mls/messages/u/d?limit=500&after=2026-10-25T11%3A00%3A00.000Z';
-  ok("a later page keeps the client's own paging", startAfter(at)(later) === later);
+  // THE SAME VECTOR as apps/chat-delivery-service/src/utils/pull-cursor.spec.ts ("pins the token's wire form").
+  const T = '2026-12-17T10:00:00.123456';
+  const ID = '0f0f0f0f-0000-4000-8000-00000000a1b2';
+  const VECTOR = 'k1.MjAyNi0xMi0xN1QxMDowMDowMC4xMjM0NTZ8MGYwZjBmMGYtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBhMWIy';
+  const token = pullCursorToken(T, ID);
+  ok("the token is the server's wire form", token === VECTOR);
+  ok('an instant at millisecond resolution is refused, as the server would', (() => { try { pullCursorToken('2026-12-17T10:00:00.123', ID); return false; } catch { return true; } })());
+  ok('a malformed id is refused', (() => { try { pullCursorToken(T, 'not-a-uuid'); return false; } catch { return true; } })());
+
+  const first = 'https://h/api/mls/messages/u/d?limit=500&cursor=start&caps=x';
+  const moved = new URL(startAtCursor(token)(first));
+  ok('the first page (cursor=start) is asked after the cut row', moved.searchParams.get('cursor') === token && moved.searchParams.get('limit') === '500' && moved.searchParams.get('caps') === 'x');
+  ok('no date parameter is added (the server ignores one)', !moved.searchParams.has('after'));
+  const later = 'https://h/api/mls/messages/u/d?limit=500&cursor=k1.abc';
+  ok("a later page keeps the client's own paging", startAtCursor(token)(later) === later);
+
+  const rec = {};
+  ok('the observer returns the page untouched', observeFirstRow('[{"id":"r5"},{"id":"r6"}]', rec) === '[{"id":"r5"},{"id":"r6"}]');
+  ok('... and records the first row answered', rec.firstId === 'r5');
+  const empty = {};
+  observeFirstRow('[]', empty);
+  ok('an empty page records no first row', empty.firstId === null);
+
+  const asked = { mode: 'rewrite-url', changed: true, gaveUrl: moved.toString() };
+  ok('the pull MOVED: a token was asked and the answer began past the oldest row', pullMoved([asked, { mode: 'rewrite', firstId: 'r2051' }], 'r1') === true);
+  ok('NOT moved when the server still answered from the oldest row', pullMoved([asked, { mode: 'rewrite', firstId: 'r1' }], 'r1') === false);
+  ok('NOT moved when the URL was not rewritten', pullMoved([{ ...asked, changed: false }, { mode: 'rewrite', firstId: 'r2051' }], 'r1') === false);
+  ok('NOT moved when only `start` was asked (a changed url that carries no token)', pullMoved([{ ...asked, gaveUrl: first }, { mode: 'rewrite', firstId: 'r2051' }], 'r1') === false);
+  ok('NOT moved when the answer was empty', pullMoved([asked, { mode: 'rewrite', firstId: null }], 'r1') === false);
+  ok('NOT moved when the answer was never observed', pullMoved([asked], 'r1') === false);
 }
 
 // ── the lines a GAP row reads ───────────────────────────────────────────────────────────────────

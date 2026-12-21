@@ -12,6 +12,12 @@ describe('pull cursor token', () => {
     expect(decodePullCursor(token)).toEqual({ instant: T, id: ID });
   });
 
+  it("pins the token's wire form (the cross-client harness mints the same one: gap-selftest.mjs holds this vector)", () => {
+    expect(encodePullCursor({ instant: T, id: ID })).toBe(
+      'k1.MjAyNi0xMi0xN1QxMDowMDowMC4xMjM0NTZ8MGYwZjBmMGYtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDBhMWIy'
+    );
+  });
+
   it('refuses what it did not mint, as a client error', () => {
     const good = encodePullCursor({ instant: T, id: ID });
     const bad = [

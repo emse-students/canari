@@ -27,7 +27,9 @@ describe('the community admin panel reads the roles in ONE request', () => {
       new URL('../../services/ChannelService.ts', import.meta.url),
       'utf8'
     );
-    expect(panel).toContain('rolePermissionsOf(');
+    const read = readFileSync(new URL('./communityRolesRead.ts', import.meta.url), 'utf8');
+    expect(panel).toContain('readCommunityRoles(');
+    expect(read).toContain('rolePermissionsOf(');
     expect(panel).not.toMatch(/getRolePermissions|roles\/.*\/permissions/);
     expect(service).not.toContain('getRolePermissions');
   });

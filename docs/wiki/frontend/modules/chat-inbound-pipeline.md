@@ -123,14 +123,7 @@ the serial of the ack naming it, and a pull records its flush's serial as `liste
 
 ### The pull cursor
 
-The current form is a keyset ([chat-pull-keyset-cursor](chat-pull-keyset-cursor.md)); the date form below serves the installed apps.
-
-- `fetchMessages` pages with `after=<createdAt of the last row>`, a JSON date with MILLISECOND resolution; `queued_message.createdAt`
-  has microseconds.
-- The comparison is made at the resolution the cursor was handed out in: `date_trunc('milliseconds', q.createdAt) > :after`, with
-  ORDER BY keeping microseconds and `q.id`.
-- Known edge of this date form: a row committed into the cursor's own millisecond after the page was served waits for the next pull; nothing is lost.
-  The keyset cursor removes it: [chat-pull-keyset-cursor](chat-pull-keyset-cursor.md).
+The pull is a keyset ([chat-pull-keyset-cursor](chat-pull-keyset-cursor.md)). The date form it replaced (`after=<createdAt>` at millisecond resolution, with its edge of a row committed into the cursor's own millisecond waiting for the next pull) was removed 2026-12-21.
 
 ### One pull at a time, and the one asked meanwhile is owed
 

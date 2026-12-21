@@ -52,7 +52,7 @@
   import { membersByFamilyName, removeControlDisabled } from '$lib/utils/users/memberOrder.svelte';
   import { userDisplayNames } from '$lib/utils/users/displayNames.svelte';
   import { Log } from '$lib/utils/Log';
-  import { rolePermissionsOf } from '$lib/utils/chat/rolePermissionsOf';
+  import { readCommunityRoles } from '$lib/utils/chat/communityRolesRead';
   import { confirmMemberRemoval } from '$lib/utils/users/memberRemovalConfirm';
   import { copyText } from '$lib/utils/clipboard';
   import Picker from '../ui/Picker.svelte';
@@ -351,23 +351,13 @@
     rolesLoading = true;
     rolesError = '';
     try {
-      const wsData = (await channelService.getWorkspaceBySlug(selectedWorkspace.id)) as {
-        roles?: Array<{
-          id: string;
-          name: string;
-          displayLabel?: string | null;
-          priority?: number;
-          permissions?: string[];
-        }>;
-      };
-      const listed = wsData.roles ?? [];
+      // ONE READ FOR EVERY ROLE (`readCommunityRoles`): the workspace read carries each role's
+      // permissions, where this used to ask once per role (5 to 15 distinct addresses). A role
+      // WITHOUT its list is not a role that grants nothing (a Moderateur role drawn as emptied,
+      // production 2026-11-10): the helper throws, and the whole load fails out loud, below.
+      const { roles: listed, permissions } = await readCommunityRoles(selectedWorkspace.id);
       applyListedRoles(listed);
-
-      // ONE READ FOR EVERY ROLE: the workspace read carries each role's permissions, where this
-      // used to ask once per role (5 to 15 distinct addresses). A role WITHOUT its list is not a
-      // role that grants nothing (a Moderateur role drawn as emptied, production 2026-11-10): the
-      // helper throws, and the whole load fails out loud, below.
-      globalChannels.setRolePermissions(rolePermissionsOf(listed));
+      globalChannels.setRolePermissions(permissions);
     } catch (e) {
       Log.i('communityAdmin.loadRolesAndPermissions failed - the grid is not drawn', e);
       console.warn('[COMMUNITY] roles and permissions not loaded - the grid is not drawn', e);

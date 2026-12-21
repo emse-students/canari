@@ -8926,6 +8926,14 @@ export class MessagingService {
    */
   private readonly withheldReported = new Map<string, number>();
 
+  /**
+   * The devices (`user:device`) already accused of pulling with no cursor, so the refusal is WRITTEN
+   * once per device per process and not once per live frame (a device behind the overlay pulls on
+   * every frame it is sent). IN-PROCESS for the same reason as {@link accusedTombstones}: it answers
+   * "have I already said this here"; the refusal itself is answered every time.
+   */
+  private readonly accusedCursorless = new Set<string>();
+
   async purgeOrphanGroups(
     groupIds: string[]
   ): Promise<{ deliverable: Set<string>; tombstoned: Set<string> }> {
@@ -9452,56 +9460,42 @@ export class MessagingService {
     deviceId: string,
     headerUserId: string | undefined,
     limit = 500,
-    after?: string,
     caps?: string,
     cursor?: string
   ): Promise<QueuedMessage[]> {
-    return (await this.pullMessages(userId, deviceId, headerUserId, limit, after, caps, cursor))
-      .rows;
+    return (await this.pullMessages(userId, deviceId, headerUserId, limit, caps, cursor)).rows;
   }
 
   /**
    * One page of the queued (undelivered) messages of a device, oldest first, and the answer to
    * "where does the next page start, and is there one".
    *
-   * TWO WAYS TO RESUME, SIDE BY SIDE (docs/wiki/legacy-compatibility.md, "Removal once `minClientVersion` passes the release carrying the keyset pull cursor"):
-   *  - `cursor`: the opaque KEYSET token this method hands back ({@link PullPage.next}), or
-   *    `start` for the first page (a request with no cursor is an installed app's), the
-   *    position `(createdAt at full resolution, id)` of the last row served. The next page is the
-   *    rows strictly after that pair, so a row is never listed twice and never skipped, whatever
-   *    shares an instant and whatever was acknowledged or inserted between two pages. A page may
-   *    end anywhere, tie groups included.
-   *  - `after`: the date an INSTALLED APP still sends (the last row's `createdAt` as a JSON date,
-   *    milliseconds). It cannot name a row, so its page keeps the rule that never ends inside a
-   *    group of rows sharing one instant, and compares at the resolution it was handed out in.
-   * `cursor` wins when both are sent. Inside one request the table is read in chunks by KEYSET too
-   * (never OFFSET), for both forms: a row deleted while a request is filling its page moves nothing.
+   * ONE WAY TO RESUME, THE KEYSET (docs/wiki/legacy-compatibility.md, "The keyset pull cursor is the only form"):
+   * `cursor` is the opaque token this method hands back ({@link PullPage.next}), or `start` for
+   * the first page. It names the position `(createdAt at full resolution, id)` of the last row
+   * served. The next page is the rows strictly after that pair, so a row is never listed twice and
+   * never skipped, whatever shares an instant and whatever was acknowledged or inserted between two
+   * pages. A page may end anywhere, tie groups included. A request with NO cursor is refused
+   * (`pull_cursor_required`, 400): the date form it used to mean was an installed app's, and no
+   * client that may connect speaks it any more. Inside one request the table is read in chunks by
+   * KEYSET too (never OFFSET): a row deleted while a request is filling its page moves nothing.
    */
   async pullMessages(
     userId: string,
     deviceId: string,
     headerUserId: string | undefined,
     limit = 500,
-    after?: string,
     caps?: string,
     cursor?: string
   ): Promise<PullPage> {
     let resume = cursor;
     for (let turn = 1; ; turn++) {
-      const page = await this.pullOnePage(
-        userId,
-        deviceId,
-        headerUserId,
-        limit,
-        after,
-        caps,
-        resume
-      );
+      const page = await this.pullOnePage(userId, deviceId, headerUserId, limit, caps, resume);
       // A KEYSET PAGE IS EMPTY ONLY AT AN END, EXCEPT PAST A CAP: when every row read was dropped as
       // undeliverable (a tombstoned group), the read goes on from where it stopped, so an empty body
       // is an end whatever happens to the paging headers on the way. Each turn moves the cursor past
       // at least one row, so it ends; and the turns are COUNTED (below) so one request stays bounded.
-      if (resume?.trim() && page.rows.length === 0 && !page.end && page.next) {
+      if (page.rows.length === 0 && !page.end && page.next) {
         // BOUNDED BY A COUNT: past PULL_MAX_EMPTY_TURNS the empty page goes out WITH its cursor and
         // `end: false` (`X-Pull-End: 0`), which a client follows by design.
         if (turn >= PULL_MAX_EMPTY_TURNS) {
@@ -9523,7 +9517,6 @@ export class MessagingService {
     deviceId: string,
     headerUserId: string | undefined,
     limit: number,
-    after: string | undefined,
     caps: string | undefined,
     cursor: string | undefined
   ): Promise<PullPage> {
@@ -9539,22 +9532,35 @@ export class MessagingService {
 
     const safeLimit = Math.min(Math.max(limit, 1), 1000);
     const keyset = cursor?.trim() ? cursor.trim() : undefined;
-    let position: PullPosition | null = null;
-    if (keyset) {
-      try {
-        position = keyset === PULL_CURSOR_START ? null : decodePullCursor(keyset);
-      } catch (e) {
+    if (!keyset) {
+      // THE DATE FORM IS GONE: a request naming no cursor is a client older than the keyset pull,
+      // below `minClientVersion`. Refused loudly and typed, never answered by guessing a start.
+      const key = `${safeUserId}:${safeDeviceId}`;
+      if (!this.accusedCursorless.has(key)) {
+        this.accusedCursorless.add(key);
         this.logger.warn(
-          `[MSG_FETCH][${traceId}] REFUSED a malformed pull cursor from ${safeUserId}`
+          `[MSG_FETCH][${traceId}] REFUSED a pull with no cursor from ${safeUserId} device=${safeDeviceId} - ` +
+            `the date form is no longer served (said once per device per process)`
         );
-        throw e;
       }
+      throw new BadRequestException({
+        error: 'pull_cursor_required',
+        message: 'the pending pull takes a keyset cursor (start for the first page)',
+      });
     }
-    const legacyAfter = keyset ? undefined : after?.trim() || undefined;
+    let position: PullPosition | null = null;
+    try {
+      position = keyset === PULL_CURSOR_START ? null : decodePullCursor(keyset);
+    } catch (e) {
+      this.logger.warn(
+        `[MSG_FETCH][${traceId}] REFUSED a malformed pull cursor from ${safeUserId}`
+      );
+      throw e;
+    }
 
     this.logger.log(
       `[MSG_FETCH][${traceId}] START user=${safeUserId} device=${safeDeviceId} limit=${safeLimit} ` +
-        `form=${keyset ? 'cursor' : legacyAfter ? 'after' : 'legacy-first'}`
+        `form=cursor`
     );
 
     // Fill the page up to a BYTE budget, reading the table in small chunks.
@@ -9588,16 +9594,6 @@ export class MessagingService {
         .addOrderBy('q.id', 'ASC')
         .limit(PENDING_FETCH_CHUNK_ROWS);
 
-      if (legacyAfter) {
-        // The installed app's cursor travelled as a JSON date, which is MILLISECONDS; a row written
-        // with the database default (`now()`, microseconds) is strictly greater than its own
-        // truncation, so `createdAt > :after` listed the last row of every capped page AGAIN at the
-        // head of the next one - and a device that had acknowledged it meanwhile saw a delivered
-        // row come back. Compare at the resolution the cursor was given.
-        qb.andWhere("date_trunc('milliseconds', q.createdAt) > :after", {
-          after: new Date(legacyAfter),
-        });
-      }
       if (position) {
         // THE KEYSET: strictly after the pair, in the order of the ORDER BY. Compared as a
         // zone-less `timestamp` against the column, never through a JS Date.
@@ -9637,8 +9633,6 @@ export class MessagingService {
 
       for (const row of served) {
         const size = row.proto?.length ?? 0;
-        const last = messages[messages.length - 1];
-        const sameInstant = last !== undefined && +row.createdAt === +last.createdAt;
 
         // ALWAYS at least one row: a frame bigger than the whole budget must still be deliverable,
         // or it blocks its device's queue permanently - which is the failure being fixed, not a
@@ -9648,12 +9642,8 @@ export class MessagingService {
           else if (messages.length >= safeLimit) cappedBy = 'rows';
         }
 
-        // A KEYSET PAGE MAY END ANYWHERE: the cursor names the last row, not an instant. The date
-        // form cannot, so its page never ends inside a group of rows sharing one `createdAt` (the
-        // client resumes with `createdAt > <last row seen>`, strict, and a split group would lose
-        // the rest of it permanently): such rows are taken even past the cap, so a page can exceed
-        // its budget by one group and never by more.
-        if (cappedBy !== null && (keyset !== undefined || !sameInstant)) {
+        // A KEYSET PAGE MAY END ANYWHERE: the cursor names the last row, not an instant.
+        if (cappedBy !== null) {
           done = true;
           break;
         }

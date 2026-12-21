@@ -744,16 +744,13 @@ absent from production for a week. Then make `announcedFields` required on the m
 `assertJoinAnnounced`, the branch above, `predatesAnonymousCursusJoin`, the constant, their tests and this
 entry.
 
+### The keyset pull cursor is the only form: the pull's `after` date form, REMOVED (2026-12-21)
+
+`MessagingService.pullMessages` no longer serves the date form (`legacyAfter`, the `date_trunc('milliseconds', ...)` comparison and the `sameInstant` tie rule are gone, and so is the `after` parameter of the service methods): a request with no `cursor` is a 400 typed `pull_cursor_required` (`cursor=start` asks a first page), and an `after` query parameter is ignored. The client's date fallback in `MlsDeliveryApi.pullPendingMessagesJson` (`afterCreatedAt`, the one-millisecond relist, `olderServerReported`) is gone too: a page with rows and no paging header ends the pull as `PendingPullIncompleteError`, never a fallback. Removal condition met: `minClientVersion` is 1.12.0 on both estates (2026-12-21), and the keyset client shipped in 1.11.2 (`e96ed2dbb4`, #4998; every client at or above the floor sends `cursor` on every page). No other caller of the route exists in the repo (the harness's GAP-3 rewrite added an `after` that the keyset server already ignored, which left the row inert since 1.11.2; it now rewrites `cursor=start` to the keyset token of the 2050th row and counts as fired only when the answer began past the oldest queued row, `gaprows.mjs` `pullMoved`). Tests: `messaging.pending-page.spec.ts` and `messaging.pull-keyset.integration.spec.ts` (a pull with no cursor is refused), `mlsDeliveryApi.pending.test.ts` (no fallback). A server rolled back below 1.11.2 would meet a client that cannot page it: no rollback goes there. Page: [chat-pull-keyset-cursor](frontend/modules/chat-pull-keyset-cursor.md).
+
 ### The dashboard dot counting a whole queue when the server sends no `unseen`, REMOVED (2026-12-20)
 
 `adminQueueCounts.news` (`frontend/src/lib/admin/adminQueueCounts.svelte.ts`) fell back to the WHOLE agenda and reported-post queue when the server answered a count with no `unseen` (a server older than migration 192), and accused it once per account. The removal date (2026-12-15) passed, so the `?? counts[key]` fallback, the `accusedOlderServer` branch of `applyAnswer` and its test are gone: a seen queue with no `unseen` now lights nothing (`adminQueueCounts.svelte.test.ts`, "a seen queue with no unseen lights nothing"). Nothing at rest depended on it.
-
-### Removal once `minClientVersion` passes the release carrying the keyset pull cursor - the pull's `after` date form (2026-12-17)
-
-**Sites:** server, `MessagingService.pullMessages` (`legacyAfter`, the `date_trunc('milliseconds', ...)` comparison and the `sameInstant` tie rule) and the `after` query parameter of `GET /api/mls/messages/:userId/:deviceId`; client, the date fallback at the end of `MlsDeliveryApi.pullPendingMessagesJson` (`afterCreatedAt`, `olderServerReported`), pinned by `messaging.pending-page.spec.ts`, `messaging.pull-keyset.integration.spec.ts` and `mlsDeliveryApi.pending.test.ts`.
-**What it humours:** an installed app older than the release carrying the keyset cursor resumes its pull with `after=<createdAt of the last row as a JSON date>` and knows no `cursor`; and a current client talking to a server older than that release gets no `X-Pull-Cursor` and pages by date. The date form cannot name a row, so its pages keep the rule that never ends inside a group of rows sharing one instant.
-**The cost while it stands:** one query branch and one comparison on the server, one fallback branch and one warning on the client, and the two test groups.
-**Removal condition:** `minClientVersion` is raised past the release carrying the cursor (planned `1.12.0`, [roadmap](roadmap.md)), per the floor rule above, and no rollback can go below it. Then delete the `after` parameter, the legacy comparison and tie rule, the client's date fallback and its warning, and the date-form tests; `cursor` becomes required.
 
 ### REMOVED with sealed names slice C - a group invite link with no name in its fragment (2026-11-21, removed 2026-12-06)
 
@@ -2013,33 +2010,10 @@ where the sender did read something. It corrects itself on the next watermark th
 
 ---
 
-### 2026-12-15 - a visible system notice with no `message_id`
-
-**Site:** `systemMessageHandler.ts` (the `messageId?` field of `SystemEventContext`, undefined for an
-old frame) and `historySystemEvents.ts` (`parsed.messageId || undefined`). Both then let
-`addMessageToChat` mint a `crypto.randomUUID()`, which is the pre-2026-09-16 behaviour.
-**Shim:** none is written as a branch - the shim IS the undefined, and what it buys is that an old
-frame still draws its notice instead of being dropped.
-**Replacement:** `mkVisibleSystem` (`proto/codec.ts`) mints the id at the SENDER, once, so the live
-path, the archive replay and a peer's `history_bundle` all write one row for one event. See
-[chat](frontend/modules/chat-envelope-and-events.md).
-**Two conditions, not one, and the date covers only the second.** A LIVE PEER below the version that
-ships this keeps sending id-less frames, and that half is retired by `minClientVersion`, not by a
-date. The ARCHIVE holds id-less rows written before it, and those are trimmed by `XTRIM ... MINID` at
-`RETENTION_WINDOW_MS` (90 days) - hence 2026-12-15.
-**On removal:** make `messageId` required on `SystemEventContext`, drop the `|| undefined` in the
-replay, and delete this entry.
-**Cost of keeping it:** exactly the defect this replaced, confined to old frames - a notice from
-before the change still duplicates once per replay and once per bundle. **Nothing repairs the rows
-already on disk**; see [backlog](backlog.md).
-
-**Tried 2026-12-21, NOT removable as written (the premise was wrong).** Requiring the id turns away a notice
-the sender never gave one: a SILENT `groupNamed` statement (`mkSystem`, no id) that changes the name shown
-draws a rename notice in the live handler and in the replay, and today takes an id minted on this device.
-Three tests (`systemMessageHandler.noticeTime`, `historySystemEvents.bundleAuthorship`, `.exclusion`) fail on
-a refusal, and a refusal would drop a real notice. The shim is therefore NOT only for builds below the floor.
-The removal waits for that statement to carry a derived id (as a channel invitation card does, `channelInviteMessageId`),
-which is its own change; until then keep `messageId?` and the `|| undefined`.
+Removed 2026-12-21: the id-less visible notice. A notice with no `message_id` is refused rather than
+given a random id (`writeNotice`, `applyReplaySystemEvent`); the one sender that never carried an id, a
+silent `groupNamed` statement that changes the name shown, derives it (`groupNameNoticeId`: group,
+sender, name, instant - held identically by every device and the replay).
 
 ---
 

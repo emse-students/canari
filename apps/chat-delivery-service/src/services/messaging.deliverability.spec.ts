@@ -89,7 +89,7 @@ describe('MessagingService - a tombstone is not a destination', () => {
     keys: jest.fn().mockResolvedValue([]),
   };
 
-  const fetch = () => service.fetchMessages('u1', 'd1', 'u1', 500, undefined);
+  const fetch = () => service.fetchMessages('u1', 'd1', 'u1', 500, undefined, 'start');
 
   beforeEach(async () => {
     jest.clearAllMocks();

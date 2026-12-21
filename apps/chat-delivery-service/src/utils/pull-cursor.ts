@@ -18,10 +18,8 @@ import { BadRequestException } from '@nestjs/common';
 export const PULL_CURSOR_PREFIX = 'k1.';
 
 /**
- * The cursor of a FIRST page: "I speak the keyset form, from the beginning of the queue". A request
- * with no cursor at all is an installed app's, and gets the date form's rules (a page never ends
- * inside a tie group) - the server cannot tell the two apart by the absence of a token, so the
- * keyset form announces itself.
+ * The cursor of a FIRST page: "from the beginning of the queue". A request with no cursor at all
+ * is refused (`pull_cursor_required`): the date form it used to mean is no longer served.
  */
 export const PULL_CURSOR_START = 'start';
 

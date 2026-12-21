@@ -213,6 +213,7 @@ describe('a notice drawn from a received frame is dated by the frame', () => {
     await handleSystemEvent('memberAdded', { newUsers: ['carol'] }, {
       ...phone.ctx,
       senderNorm: 'bob',
+      messageId: 'frame-id',
       deliveryMeta: { queuedCreatedAt: T0 + ACCEPT_LAG_MS },
     } as never);
     const options = phone.addMessageToChat.mock.calls[0][3];

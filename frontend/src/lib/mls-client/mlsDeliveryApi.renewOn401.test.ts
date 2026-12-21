@@ -220,7 +220,15 @@ describe('the other MLS delivery writes answered 401', () => {
  * smaller, but a renewal is not a page - a slow one must not halve, a failed one is thrown as itself.
  */
 describe('the pending pull answered 401', () => {
-  const page = (rows: unknown[]) => answer(200, rows);
+  // A keyset answer: a page with rows names its resume token, as a current server always does.
+  const page = (rows: unknown[]) => {
+    const res = answer(200, rows);
+    if (rows.length > 0) {
+      res.headers.set('X-Pull-Cursor', 'k1.token');
+      res.headers.set('X-Pull-End', '0');
+    }
+    return res;
+  };
   const limits = (f: ReturnType<typeof vi.fn>) =>
     f.mock.calls.map((c) => new URL(String(c[0])).searchParams.get('limit'));
 

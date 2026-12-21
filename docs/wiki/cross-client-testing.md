@@ -93,7 +93,7 @@ signed out, and nothing signs it in until the owner decides; every `+I1` row sta
 | --- | --- | --- | --- |
 | GAP-1 | Application frames of epoch N+2 arrive before the commits N+1, N+2 | W1 W2 W4 - U | `PASS` on `1.4.1-alpha.4` (dev.f49f499); predates rig 93100c071abc |
 | GAP-2 | A frame from a PAST epoch (own and others') | W1 W2 - U | `PASS` on `1.4.1-alpha.4` (dev.f49f499); predates rig 93100c071abc |
-| GAP-3 | 2000+ frames in one epoch while one member is frozen (old HEAL-W3) | W1 W2 - U | `pending` - not yet played: it sends 2100 messages first (an estimate of about forty minutes, never measured), so it runs alone, not in the GAP phase |
+| GAP-3 | 2000+ frames in one epoch while one member is frozen (old HEAL-W3) | W1 W2 - U | `pending` - not yet played: it sends 2100 messages first (an estimate of about forty minutes, never measured), so it runs alone, not in the GAP phase. Its pull rewrite was inert from 1.11.2 to 2026-12-21 (it rewrote a date the keyset server ignores); it now rewrites the cursor and counts as fired only when the answer moved |
 | GAP-4 | A key-group frame stored ONCE, read by every seat (#2260): a community with five seats, two of them offline | W1 W2 W4 W5 +A1 - U+B | `SKIPPED` - not played on this build: the shared-payload writer stays OFF for 1.4.1 |
 
 ## RM - removal while a commit is in flight, and the removal bound
