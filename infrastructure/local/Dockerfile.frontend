@@ -1768,4 +1768,18 @@ server {\n\
 # image. The snippets this conf includes are written by an earlier layer.
 RUN nginx -t
 
+# NOT ROOT (2026-12-21, Trivy DS-0002): the master and its workers run as `nginx`, port 80 kept so the
+# edge, both compose files and the rolling scripts change nothing. Three things root gave, given back:
+# the right to bind a port below 1024 (a file capability on the binary; the container's default
+# bounding set carries it), the pid file (moved to /tmp), and the cache and config directories nginx
+# writes (owned by `nginx`). The `user` directive is dropped: it only means something to a root master.
+RUN apk add --no-cache libcap-setcap \
+    && setcap cap_net_bind_service=+ep /usr/sbin/nginx \
+    && apk del libcap-setcap \
+    && sed -i -e '/^user /d' -e 's#^pid .*#pid /tmp/nginx.pid;#' /etc/nginx/nginx.conf \
+    && chown -R nginx:nginx /var/cache/nginx /etc/nginx/conf.d \
+    && nginx -t \
+    && rm -f /tmp/nginx.pid
+USER nginx
+
 EXPOSE 80

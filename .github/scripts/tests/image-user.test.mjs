@@ -25,10 +25,7 @@ const LOCAL = join(ROOT, 'infrastructure', 'local');
  * The images still root, and why. Each reason is the thing that must change first - see the backlog
  * fragment `infrastructure-images-pins-and-dated-drift.md`.
  */
-const ROOT_ALLOWED = {
-  'Dockerfile.frontend':
-    'nginx binds port 80 and writes its cache and pid under root-owned paths; moving it means a port above 1024 across the edge, both compose files and the rotation',
-};
+const ROOT_ALLOWED = {};
 
 const COMPOSE_FILES = [
   'infrastructure/docker-compose.prod.yml',
@@ -121,6 +118,18 @@ for (const file of dockerfiles) {
 for (const name of Object.keys(ROOT_ALLOWED)) {
   if (!dockerfiles.includes(name))
     fail(`ROOT_ALLOWED names ${name}, which no longer exists - delete it`);
+}
+
+console.log('\nthe nginx image keeps the right to bind port 80 without root');
+{
+  const text = readFileSync(join(LOCAL, 'Dockerfile.frontend'), 'utf8');
+  // Non-root cannot bind below 1024 unless the binary carries the capability; losing the setcap
+  // line builds a green image that exits at start, and the whole site is that image.
+  if (/listen 80;/.test(text) && !/setcap\s+cap_net_bind_service=\+ep\s+\/usr\/sbin\/nginx/.test(text))
+    fail('Dockerfile.frontend listens on 80 as non-root without setcap cap_net_bind_service');
+  else ok('Dockerfile.frontend listens on 80 with cap_net_bind_service on the binary');
+  if (!/pid \/tmp\/nginx\.pid/.test(text)) fail('Dockerfile.frontend does not move the pid file to /tmp');
+  else ok('Dockerfile.frontend writes its pid under /tmp');
 }
 
 console.log('\ndeployed compose files');

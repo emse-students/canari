@@ -13,11 +13,11 @@ Left:
 
 Check: a merged digest bump on `main` produces a server-only release with no store build, and a failing health check rolls back.
 
-### P3 - one MiConnect hardening still to do, and nginx still root (the media-service and the trixie base shipped 2026-12-20)
+### P3 - one MiConnect hardening still to do, and the nginx image's first run as non-root to check
 
 (1) Under MiConnect, impersonation is to be disabled; it is not set anywhere in `infrastructure/authentik/`, so the first step is to state where it is set ([decisions](../decisions/decided-by-the-user-on-2026-10-23-bookings-redesign-sharing-reels-calls.md)).
 
-(2) **`Dockerfile.frontend` (nginx) still runs as root** (Trivy DS-0002), and is the one row left in `ROOT_ALLOWED` of `.github/scripts/tests/image-user.test.mjs` (the test fails the day it gains a `USER`, until its row is deleted). It binds port 80 and writes its pid and temp files under root-owned paths. The move: listen above 1024 (`nginx-unprivileged` does 8080) and change that port together in the edge's upstream lists, both compose files, the rolling-replace scripts and their fixture.
+(2) `Dockerfile.frontend` (nginx) now runs as `nginx` (2026-12-21), still on port 80: a file capability (`setcap cap_net_bind_service`) on the binary and the pid file under `/tmp`, so the edge, both compose files and the rolling scripts are unchanged; `ROOT_ALLOWED` of `image-user.test.mjs` is empty. Built and run locally (non-root master and workers, `/nginx-health` 200, a reload works). **Check on dev once the next alpha is deployed:** the frontend container is healthy under the compose healthcheck, and a release replaces it with overlap as before (`docker top` shows no root process).
 
 (3) Check on dev once the next alpha is deployed: `media-service` reads uid 1000 (`id`), the one-time legacy import still reads `media_meta`, one upload and one live segment pass; `chat-gateway` and `call-service` answer their healthchecks on the trixie base.
 
