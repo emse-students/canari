@@ -22,7 +22,7 @@ log = "0.4.29"
 zeroize = { version = "1", features = ["zeroize_derive"] }
 # The VSS keys: a signing pair rebuilt from a derived seed, which the MLS provider cannot do (it only
 # draws new ones). Already in the tree through `openmls_rust_crypto`, at this version.
-ed25519-dalek = { version = "2.2", features = ["zeroize"] }
+ed25519-dalek = { version = "3.0", features = ["zeroize"] }
 
 [features]
 test-keystore = []
