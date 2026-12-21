@@ -297,3 +297,16 @@ export function formatMonthTitle(d: Date): string {
 export function formatTime(d: Date): string {
   return new Intl.DateTimeFormat(intlLocale(), { hour: '2-digit', minute: '2-digit' }).format(d);
 }
+
+/** The views the page can show; the step below depends on which one is on screen. */
+export type TimetableView = 'week' | 'month' | 'day' | 'list';
+
+/**
+ * Where the previous / next arrows take the anchor. EVERY view but the month moves by ONE WEEK
+ * (7 days), the phone's Jour included: the selected day moves by 7, so the same weekday stays
+ * selected (owner, 2026-12-21). The month view moves by one calendar month, to its first day.
+ */
+export function stepAnchor(view: TimetableView, anchor: Date, direction: 1 | -1): Date {
+  if (view === 'month') return new Date(anchor.getFullYear(), anchor.getMonth() + direction, 1);
+  return addDays(anchor, 7 * direction);
+}

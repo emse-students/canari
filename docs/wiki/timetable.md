@@ -31,6 +31,9 @@ and shows no association event. Decisions: [calendrier-ics](decisions/2026-12-18
 - **Device snapshot**: the last parsed read is kept in localStorage (`ACCOUNT_KEY.timetableSnapshot`, wiped
   with the account) for instant and offline display; every opening re-reads. There is no refresh button.
 - **Views**: desktop Semaine (default), Mois, Liste; phone Jour (default, 7-day strip, swipe) and Liste.
+  **Previous / next move by one week in every view but Mois** (`stepAnchor`); on the phone Jour they flank the
+  week strip and keep the weekday, the grid swipe still moves by one day
+  ([decision](decisions/2026-12-21/calendrier-week-arrows.md)).
   "Mes liens" shows or hides each link, remembered on the account.
 - **A lesson on a desktop**: hovering shows a card beside it (`TimetableHoverCard`, portalled to the body
   because a backdrop ancestor would offset a `fixed` card); a CLICK pins it (interactive, focused, with the

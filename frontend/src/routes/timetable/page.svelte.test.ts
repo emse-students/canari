@@ -394,7 +394,7 @@ describe('a click on a lesson', () => {
     const root = await render();
     lessons(root)[0].click();
     await settle();
-    root.querySelector<HTMLElement>(`[aria-label="${m.timetable_next()}"]`)!.click();
+    root.querySelector<HTMLElement>(`[aria-label="${m.timetable_next_week()}"]`)!.click();
     await settle();
     expect(card()).toBeNull();
   });
@@ -431,9 +431,49 @@ describe('the header', () => {
       const toolbar = root.querySelector('[data-timetable-toolbar]')!;
       expect(toolbar.querySelector('[data-my-links]')).toBeNull();
       expect(toolbar.querySelector('h2')).not.toBeNull();
+      // Phone Jour: only "Aujourd'hui" here, the week arrows flank the strip; desktop keeps all three.
       expect(
         toolbar.querySelector('[data-timetable-stepper]')!.querySelectorAll('button')
-      ).toHaveLength(3);
+      ).toHaveLength(desktop ? 3 : 1);
     });
   }
+});
+
+describe('the week arrows of the phone Jour view', () => {
+  beforeEach(() =>
+    api.fetchTimetableAccount.mockResolvedValue({ enabled: true, links: [link('a')] })
+  );
+  const selectedDay = (root: HTMLElement) =>
+    root.querySelector('[data-day-strip] [aria-pressed="true"]')!.getAttribute('data-strip-day');
+
+  it('flank the strip and move the selected day by seven days', async () => {
+    viewport(false);
+    const root = await render();
+    const row = root.querySelector('[data-day-strip-row]')!;
+    const prev = row.querySelector<HTMLElement>('[data-week-prev]')!;
+    const next = row.querySelector<HTMLElement>('[data-week-next]')!;
+    expect(prev.getAttribute('aria-label')).toBe(m.timetable_prev_week());
+    expect(next.getAttribute('aria-label')).toBe(m.timetable_next_week());
+    // Arrow, strip, arrow: in that order.
+    expect(row.firstElementChild).toBe(prev);
+    expect(row.lastElementChild).toBe(next);
+    const today = selectedDay(root);
+    const weekdayIndex = () =>
+      [...root.querySelectorAll('[data-day-strip] button')].findIndex(
+        (b) => b.getAttribute('aria-pressed') === 'true'
+      );
+    const weekday = weekdayIndex();
+    next.click();
+    await settle();
+    // A week later: another date, the same column of the strip (the same weekday).
+    expect(selectedDay(root)).not.toBe(today);
+    expect(weekdayIndex()).toBe(weekday);
+    prev.click();
+    await settle();
+    expect(selectedDay(root)).toBe(today);
+    prev.click();
+    await settle();
+    expect(selectedDay(root)).not.toBe(today);
+    expect(weekdayIndex()).toBe(weekday);
+  });
 });
