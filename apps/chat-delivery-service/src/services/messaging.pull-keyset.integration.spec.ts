@@ -217,15 +217,7 @@ maybe('the pull keyset cursor against PostgreSQL', () => {
     const pages: string[][] = [];
     let cursor = 'start';
     for (let pageNo = 0; pageNo < 2000; pageNo++) {
-      const page = await service.pullMessages(
-        USER,
-        DEVICE,
-        USER,
-        limit,
-        undefined,
-        undefined,
-        cursor
-      );
+      const page = await service.pullMessages(USER, DEVICE, USER, limit, undefined, cursor);
       pages.push(nameOf(page.rows));
       if (page.end || !page.next) return pages;
       cursor = page.next;
@@ -359,15 +351,7 @@ maybe('the pull keyset cursor against PostgreSQL', () => {
       expected.push(name);
     }
 
-    const first = await service.pullMessages(
-      USER,
-      DEVICE,
-      USER,
-      500,
-      undefined,
-      undefined,
-      'start'
-    );
+    const first = await service.pullMessages(USER, DEVICE, USER, 500, undefined, 'start');
     expect(first.end).toBe(false);
     expect(first.rows.length).toBeLessThan(25);
     expect(first.next).not.toBeNull();
@@ -386,47 +370,17 @@ maybe('the pull keyset cursor against PostgreSQL', () => {
     await insert('m', 1);
 
     await expect(
-      service.pullMessages(USER, DEVICE, USER, 500, undefined, undefined, 'k1.not-a-token')
+      service.pullMessages(USER, DEVICE, USER, 500, undefined, 'k1.not-a-token')
     ).rejects.toThrow(BadRequestException);
     expect(Number((await ds.query(`SELECT count(*) AS n FROM queued_message`))[0].n)).toBe(1);
   });
 
-  describe("the installed apps' date form, side by side", () => {
-    it("still pages a queue by the last row's createdAt as a JSON date, relisting and losing nothing", async () => {
-      // Rows a millisecond or more apart (the date form cannot name a row inside one millisecond:
-      // that is the shape it was written for), with microsecond fractions the date cannot carry.
-      const expected: string[] = [];
-      for (let i = 0; i < 60; i++) {
-        const name = `d${String(i).padStart(2, '0')}`;
-        await insert(name, i * 2000 + 456);
-        expected.push(name);
-      }
+  it('refuses a pull with no cursor (the date form is gone) and leaves the table alone', async () => {
+    await insert('m', 1);
 
-      const seen: string[] = [];
-      let after: string | undefined;
-      for (let guard = 0; guard < 100; guard++) {
-        const rows = await service.fetchMessages(USER, DEVICE, USER, 7, after);
-        if (rows.length === 0) break;
-        seen.push(...nameOf(rows));
-        after = new Date(rows[rows.length - 1].createdAt).toISOString();
-      }
-
-      expect(seen).toEqual(expected);
-    });
-
-    it('keeps its tie rule: a page never ends inside a group sharing one instant', async () => {
-      await insert('a', 0);
-      await insert('t1', 5000);
-      await insert('t2', 5000);
-      await insert('t3', 5000);
-      await insert('z', 9000);
-
-      const rows = await service.fetchMessages(USER, DEVICE, USER, 2);
-
-      // The limit of 2 would cut after 'a' + one tie row; the whole group travels.
-      const served = nameOf(rows);
-      expect(served[0]).toBe('a');
-      expect(served.slice(1).sort()).toEqual(['t1', 't2', 't3']);
-    });
+    await expect(service.pullMessages(USER, DEVICE, USER, 500)).rejects.toThrow(
+      BadRequestException
+    );
+    expect(Number((await ds.query(`SELECT count(*) AS n FROM queued_message`))[0].n)).toBe(1);
   });
 });

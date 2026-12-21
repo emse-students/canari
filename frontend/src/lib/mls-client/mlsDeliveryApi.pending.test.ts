@@ -17,10 +17,17 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
   const page = (n: number, at: string) =>
     Array.from({ length: n }, (_, i) => ({ id: `${at}-${i}`, createdAt: at }));
 
+  /** The keyset answer of a faithful server: a page with rows names its resume token and says more may follow. */
+  let tokenSeq = 0;
   const json = (body: unknown) =>
     new Response(JSON.stringify(body), {
       status: 200,
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(Array.isArray(body) && body.length > 0
+          ? { 'X-Pull-Cursor': `k1.t${++tokenSeq}`, 'X-Pull-End': '0' }
+          : {}),
+      },
     });
 
   const api = (fetchFn: ReturnType<typeof vi.fn>) => {
@@ -116,7 +123,7 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
     expect(pages).toEqual([2]);
   });
 
-  it('hands every page to onPage as it lands, and follows the createdAt cursor one millisecond early', async () => {
+  it('hands every page to onPage as it lands, and resumes by the token, never by a date', async () => {
     const fetchFn = vi
       .fn()
       .mockResolvedValueOnce(json(page(500, '2026-01-01T00:00:00.000Z')))
@@ -127,9 +134,12 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
     await api(fetchFn).pullPendingMessagesJson({ onPage: (rows) => void pages.push(rows.length) });
 
     expect(pages).toEqual([500, 2]);
-    expect(String(fetchFn.mock.calls[1][0])).toContain(
-      `after=${encodeURIComponent('2025-12-31T23:59:59.999Z')}`
+    expect(new URL(String(fetchFn.mock.calls[1][0])).searchParams.get('cursor')).toMatch(
+      /^k1\.t\d+$/
     );
+    for (const [url] of fetchFn.mock.calls) {
+      expect(new URL(String(url)).searchParams.has('after')).toBe(false);
+    }
   });
 
   /**
@@ -356,7 +366,10 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
         return Promise.resolve({
           ok: true,
           status: 200,
-          headers: new Headers({ 'content-type': 'application/json' }),
+          headers: new Headers({
+            'content-type': 'application/json',
+            ...(first ? { 'x-pull-cursor': 'k1.slow', 'x-pull-end': '0' } : {}),
+          }),
           body: new ReadableStream<Uint8Array>({
             start(controller) {
               const parts = first ? slices : ['[]'];
@@ -415,8 +428,8 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
       expect(params(fetchFn.mock.calls[0]).get('cursor')).toBe('start');
       expect(params(fetchFn.mock.calls[0]).has('after')).toBe(false);
       expect(params(fetchFn.mock.calls[1]).get('cursor')).toBe('k1.one');
-      // BOTH forms beside each other: an older replica that ignores `cursor` resumes from `after`.
-      expect(params(fetchFn.mock.calls[1]).get('after')).toBe('a');
+      // The date form is gone: no `after` on any page.
+      expect(params(fetchFn.mock.calls[1]).has('after')).toBe(false);
       // Never from a stored answer: the paging answer rides in headers a 304 would not refresh.
       for (const call of fetchFn.mock.calls) {
         expect((call[1] as RequestInit).cache).toBe('no-store');
@@ -500,155 +513,29 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
       error.mockRestore();
     });
 
-    /**
-     * MIXED VERSIONS IN ONE PULL (rolling deploy): a keyset page may end between two rows of ONE
-     * millisecond, and an older replica answering the next request ignores `cursor` and applies
-     * `after` STRICTLY - which would skip the rest of that millisecond, to be delivered behind newer
-     * frames. The client therefore sends `after` one millisecond early whenever the date form could
-     * be the one answering, and drops the relisted rows by id. Both servers below are faithful.
-     */
-    describe('a pull answered by two versions', () => {
-      type Row = { id: string; createdAt: string };
-      const MS = '2026-01-01T00:00:00.123Z';
-      const ROWS: Row[] = Array.from({ length: 5 }, (_, i) => ({ id: `r${i}`, createdAt: MS }));
-
-      /** The older server: date form only, `createdAt > after` at millisecond resolution, the tie rule. */
-      const oldServer = (rows: Row[], url: string): Row[] => {
-        const q = new URL(url).searchParams;
-        const limit = Number(q.get('limit'));
-        const after = q.get('after');
-        const rest = rows.filter(
-          (r) => after === null || Date.parse(r.createdAt) > Date.parse(after)
-        );
-        const page = rest.slice(0, limit);
-        // A page never ends inside a group sharing one instant.
-        while (
-          page.length < rest.length &&
-          rest[page.length].createdAt === page[page.length - 1]?.createdAt
-        ) {
-          page.push(rest[page.length]);
-        }
-        return page;
-      };
-
-      /** The current server: a keyset over (createdAt, id), cut after `cap` rows. */
-      const newServer = (
-        rows: Row[],
-        url: string,
-        cap: number,
-        stripHeaders: boolean
-      ): Response => {
-        const q = new URL(url).searchParams;
-        const from = q.get('cursor');
-        const after = from && from !== 'start' ? from.slice('k1.'.length) : null;
-        const key = (r: Row) => `${r.createdAt}|${r.id}`;
-        const rest = rows.filter((r) => after === null || key(r) > after);
-        const page = rest.slice(0, Math.min(cap, Number(q.get('limit'))));
-        const headers: Record<string, string> = stripHeaders
-          ? {}
-          : {
-              'X-Pull-End': page.length === rest.length ? '1' : '0',
-              ...(page.length > 0 ? { 'X-Pull-Cursor': `k1.${key(page[page.length - 1])}` } : {}),
-            };
-        return withHeaders(page, headers);
-      };
-
-      const run = async (serve: (url: string, call: number) => Response | Row[]) => {
-        const seen: string[] = [];
-        let call = 0;
-        const fetchFn = vi.fn().mockImplementation(async (url: string) => {
-          const out = serve(String(url), call++);
-          return out instanceof Response ? out : json(out);
+    it('never falls back to a date form: a page with rows and no paging header ends the pull as INCOMPLETE, rows kept', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      // A server that predates the keyset form, or a proxy that stripped both headers.
+      const bare = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
         });
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-        await api(fetchFn).pullPendingMessagesJson({
-          onPage: (rows) => void seen.push(...(rows as Row[]).map((r) => r.id)),
-        });
-        warn.mockRestore();
-        error.mockRestore();
-        log.mockRestore();
-        return { seen, calls: fetchFn.mock.calls.map((c) => new URL(String(c[0])).searchParams) };
-      };
+      const fetchFn = vi.fn().mockResolvedValueOnce(bare(page(2, '2026-01-01T00:00:00.000Z')));
+      const pages: number[] = [];
 
-      it('page 1 from the new server (cut inside a millisecond), page 2 from an older replica: no row skipped, none twice', async () => {
-        const { seen, calls } = await run((url, call) =>
-          call === 0 ? newServer(ROWS, url, 2, false) : oldServer(ROWS, url)
-        );
+      const failure = await api(fetchFn)
+        .pullPendingMessagesJson({ onPage: (rows) => void pages.push(rows.length) })
+        .catch((e: unknown) => e);
 
-        expect(seen).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
-        // The older replica was asked one millisecond early, and so relisted the cut millisecond.
-        expect(calls[1].get('after')).toBe('2026-01-01T00:00:00.122Z');
-      });
-
-      it('a page that is nothing but one millisecond cannot loop: the relist is dropped, then the request is strict', async () => {
-        const { seen, calls } = await run((url, call) =>
-          call === 0 ? newServer(ROWS, url, 2, false) : oldServer(ROWS, url)
-        );
-
-        expect(seen).toHaveLength(new Set(seen).size);
-        // keyset page, older replica's whole millisecond, the relist (all repeats), the strict end.
-        expect(calls.length).toBeLessThanOrEqual(4);
-        expect(calls[calls.length - 1].get('after')).toBe(MS);
-      });
-
-      it('headers stripped from a keyset page: the fallback relists the cut millisecond, so no row is skipped', async () => {
-        const { seen } = await run((url, call) =>
-          call === 0 ? newServer(ROWS, url, 2, true) : oldServer(ROWS, url)
-        );
-
-        expect(seen).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
-      });
-
-      it('a relisting request that stalls is asked again as a relist, so no row is skipped', async () => {
-        const { seen, calls } = await run((url, call) => {
-          if (call === 0) return newServer(ROWS, url, 2, true);
-          if (call === 1) throw new Error('the page stalled');
-          return oldServer(ROWS, url);
-        });
-
-        expect(seen).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
-        expect(calls[2].get('after')).toBe('2026-01-01T00:00:00.122Z');
-      });
-
-      it('a millisecond spanning several keyset pages, then relisted: every row reaches the drain once', async () => {
-        const { seen } = await run((url, call) =>
-          call < 2 ? newServer(ROWS, url, 2, false) : oldServer(ROWS, url)
-        );
-
-        expect(seen).toEqual(['r0', 'r1', 'r2', 'r3', 'r4']);
-      });
-
-      it('drops the relisted rows before the drain, not by the delivery memory', async () => {
-        const { seen } = await run((url, call) =>
-          call === 0 ? newServer(ROWS, url, 3, false) : oldServer(ROWS, url)
-        );
-
-        // Each row reached `onPage` once: nothing was left for `admitDelivery` to call a repeat.
-        expect(seen.filter((id) => id === 'r0')).toHaveLength(1);
-      });
-    });
-
-    it('falls back to the date form against a server that sends no token, and says so ONCE', async () => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      const fetchFn = vi
-        .fn()
-        .mockResolvedValueOnce(json(page(2, '2026-01-01T00:00:00.000Z')))
-        .mockResolvedValueOnce(json(page(2, '2026-01-01T00:01:00.000Z')))
-        .mockResolvedValueOnce(json([]));
-
-      await api(fetchFn).pullPendingMessagesJson();
-
-      // One millisecond EARLY, once: this page may have been a keyset page cut inside it.
-      expect(params(fetchFn.mock.calls[1]).get('after')).toBe('2025-12-31T23:59:59.999Z');
-      expect(params(fetchFn.mock.calls[1]).has('cursor')).toBe(false);
-      // ...and strict from then on.
-      expect(params(fetchFn.mock.calls[2]).get('after')).toBe('2026-01-01T00:01:00.000Z');
+      expect(failure).toBeInstanceOf(PendingPullIncompleteError);
+      // The page already read stays handed on, and NO second request (no date form) was made.
+      expect(pages).toEqual([2]);
+      expect(fetchFn).toHaveBeenCalledTimes(1);
       expect(
-        warn.mock.calls.filter(([m]) => String(m).includes('predates the keyset form'))
+        error.mock.calls.filter(([m]) => String(m).includes('neither X-Pull-Cursor nor X-Pull-End'))
       ).toHaveLength(1);
-      warn.mockRestore();
+      error.mockRestore();
     });
 
     /**

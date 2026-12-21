@@ -269,7 +269,7 @@ describe('an orphan group - one repair, three paths', () => {
             { id: queuedRowId('m1'), groupId, proto: 'x'.repeat(64), createdAt: new Date(0) },
           ];
         },
-        run: () => service.fetchMessages('u1', 'd1', 'u1', 500, undefined),
+        run: () => service.fetchMessages('u1', 'd1', 'u1', 500, undefined, 'start'),
       },
       {
         name: 'a history read',
