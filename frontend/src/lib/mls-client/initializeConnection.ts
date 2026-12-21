@@ -31,6 +31,7 @@ import {
   type AbsentGroupVerdicts,
 } from '$lib/utils/chat/groupSweep';
 import { removeStrayLeaves } from '$lib/utils/chat/strayLeaves';
+import { swallowed } from '$lib/utils/swallowed';
 import { inPageDocument } from '$lib/utils/pageScope';
 import {
   closeOpenSweep,
@@ -446,6 +447,7 @@ export async function syncConnectionAfterWsOpen(
         continue;
       }
       // requestReAdd handles its own logging, based on the actual outcome.
+      // Another reader: `requestReAdd` classifies and logs its own failure; nothing more to add here.
       await deps.onGroupMissing(g.groupId).catch(() => {});
       continue;
     }
@@ -546,7 +548,9 @@ export async function syncConnectionAfterWsOpen(
   // `null`: this is the connection edge itself, about every group and inside no decrypt session.
   await mlsService.waitForMessageQueueIdle('connection sync', null).catch(() => {});
 
-  processDeviceInvitationsLocally().catch(() => {});
+  processDeviceInvitationsLocally().catch(
+    swallowed('[SYNC]', 'device invitation sweep after the drain')
+  );
 
   // 5. Reconciliation. LAST, and after the drain above for a reason that is the whole shape of this
   // mechanism: a device comparing what it holds while its own mailbox is still being applied

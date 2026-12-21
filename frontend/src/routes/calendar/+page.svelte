@@ -369,6 +369,12 @@
 
   afterNavigate((n) => {
     if (!n.to) return;
+    // A shallow `goto` replaces `replaceState` and is not an arrival at the agenda: nothing on this
+    // page writes one, so a shallow update comes from shared chrome and says nothing about the filter.
+    if (n.shallow && n.type === 'goto') {
+      Log.d('calendar: a shallow update, filter and named event left alone');
+      return;
+    }
     const path = n.to.url.pathname;
     if (!path.startsWith('/calendar')) return;
     const next = n.to.url.searchParams.get('association')?.trim() ?? '';

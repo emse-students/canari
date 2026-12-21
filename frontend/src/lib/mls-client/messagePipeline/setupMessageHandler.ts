@@ -103,6 +103,7 @@ import { workspaceForChannel } from '$lib/utils/graine/runtime';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
 import { recordRekey } from '$lib/utils/chat/endedConversations';
 import { recordConversationMove } from '$lib/utils/chat/conversationMoves';
+import { swallowed } from '$lib/utils/swallowed';
 export type { MessageHandlerDeps } from './deps';
 
 /**
@@ -821,7 +822,9 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     const convo = deps.conversations.get(terminalId);
     if (convo && convo.lifecycle !== 'active') {
       deps.conversations.set(terminalId, { ...convo, lifecycle: 'active' });
-      await saveConversation(terminalId).catch(() => {});
+      await saveConversation(terminalId).catch(
+        swallowed('[SYNC]', 'save of the re-activated conversation, the next write persists it')
+      );
     }
     if (!findConversationKeyByGroupId(deps.conversations, terminalId)) {
       await writeRowForHeldGroup(
@@ -952,7 +955,9 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
             admittedAt: seed,
           })
         );
-        saveConversation(joinedGroupId).catch(() => {});
+        saveConversation(joinedGroupId).catch(
+          swallowed('[SYNC]', 'save of the seeded joined conversation, the next write persists it')
+        );
       }
 
       // FIX 4 - Drain the orphan messages that arrived before the conversation was in the map

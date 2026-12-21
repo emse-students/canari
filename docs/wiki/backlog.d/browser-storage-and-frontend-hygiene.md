@@ -32,15 +32,14 @@ Each line is deleted when it ships.
 
 ### P3 - about a hundred promise rejections in the frontend end in an empty handler: triage owed, no fix yet
 
-`silentCatchRatchet.test.ts` holds the count of the remaining shapes per file and fails on a new one (`git grep -nE '\.catch\(\(\) => (\{\}|undefined|null)\)' -- frontend/src`, tests excluded: 76 on 2026-12-16). The rule: ask of each handler whether it is the ONLY reader of the rejection. Another reader has it: leave it, with a comment naming that reader when not on the next line. A value the caller branches on: the branch logs. Nobody else reads it: `swallowed(tag, what)` (`utils/swallowed.ts`).
+`silentCatchRatchet.test.ts` holds the count of the remaining shapes per file and fails on a new one (`git grep -nE '\.catch\(\(\) => (\{\}|undefined|null)\)' -- frontend/src`, tests excluded: 76 on 2026-12-16, 70 on 2026-12-21). The rule: ask of each handler whether it is the ONLY reader of the rejection. Another reader has it: leave it, with a comment naming that reader when not on the next line. A value the caller branches on: the branch logs. Nobody else reads it: `swallowed(tag, what)` (`utils/swallowed.ts`).
 
-**Left:** `BaseMlsService.ts` (11), `mlsDeliveryApi.ts` (8), `progressDeadline.ts` (4), `initializeConnection.ts`, `setupMessageHandler.ts` (MLS worker area), the mail files, `callGroupCurrent.ts` and the `.catch(() => null)` values of the calendar and forms routes. Each row becomes a one-line comment naming the other reader, or `swallowed`; lower the ratchet count with each pass.
+**Left (2026-12-21 pass done: the prekey prune, the wasm prefetch, the dead-socket close, the invitation sweep and two conversation saves now log; the rest of `mlsDeliveryApi.ts` are `res.json().catch(() => null)` values the caller branches on and the others are promise-chain tails):** `BaseMlsService.ts` (11), `progressDeadline.ts` (4), the mail files, `callGroupCurrent.ts`, `TauriMlsService.ts` queue tails and the `.catch(() => null)` values of the calendar and forms routes. Each row becomes a one-line comment naming the other reader, or `swallowed`; lower the ratchet count with each pass.
 
 ### P3 - SvelteKit 3: what the audit of #2613 left open (2026-10-28)
 
 1. **`version.pollInterval: 0` does not stop Kit 3's version check** (a `visibilitychange` to visible and every window `focus` call `updated.check()`), so every resume fetches `/_app/version.json` once: a second owner of the stale-build question `staleBuild.ts` answers. **Closes** when `staleBuild` reads `updated.current` (one owner) or the fetch is measured and accepted here.
 2. **The history-state format changed** (`sveltekit:metadata`): one Back after a deploy onto an entry written by the OLD build changes the URL and not the page (read, not reproduced). **Closes** with one reproduction on dev across a pre-release, then nothing or a reload on an entry without the new metadata.
-6. **A shallow `goto` replaced `replaceState`**, is async, runs `beforeNavigate` / `onNavigate` / `afterNavigate` and can abort a navigation in flight. NOT guarded: `reels/ReelCapture.svelte`'s `afterNavigate` (a shallow update resets `leaving`), `routes/calendar/+page.svelte`'s `afterNavigate` (re-reads `?association=` on a shallow update), and the shop's `onMount` shallow `goto`. **Closes** with each guarded on `nav.shallow` or shown harmless by a test.
 
 ### P3 - the mention list fed from a conversation's roster tells no homonyms apart and shows a merging duplicate
 

@@ -303,7 +303,14 @@
 
   // A navigation that completed with this screen still mounted did not leave it: the camera is
   // wanted again. A navigation that left it unmounted this callback with the screen.
-  afterNavigate(() => {
+  // A shallow `goto` (a query or state update on this very page) neither drains the take (the layout's
+  // `beforeNavigate` returns early for it) nor leaves the screen, so it must not clear a `leaving`
+  // that a real navigation set and has not finished.
+  afterNavigate(({ shallow, type }) => {
+    if (shallow && type === 'goto') {
+      console.debug('[reel-capture] a shallow update ended: not a navigation of this screen');
+      return;
+    }
     if (!leaving) return;
     console.debug('[reel-capture] a navigation ended on this screen: the camera may open again');
     leaving = false;
