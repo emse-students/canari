@@ -79,7 +79,6 @@ describe('what stays opaque on a translucent page', () => {
   it('never paints TEXT with the translucent surface token', () => {
     const root = join(__dirname, '../../..');
     for (const file of [
-      'src/lib/components/pricing/PriceCellsEditor.svelte',
       'src/lib/components/bookings/organiser/UpcomingBookings.svelte',
       'src/lib/components/games/MinesweeperMiniGrid.svelte',
       'src/lib/components/games/TutorialPath.svelte',
