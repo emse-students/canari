@@ -18,9 +18,7 @@ button becomes `{@attach fromAction(action, () => params)}`.
 and commit the lowered ratchet file; every file of the zone must be gone from it, or the pull request says
 which component is missing. Zones 1/8 (posts and channels) and 2/8 to 6/8 (associations and shop, chat and sidebar, messages, live and notifications, forms and pricing, bookings and reels) shipped; in the reels zone the controls over a camera or a video picture (glass chips, tool bars, the rail) are `bare` Buttons wearing their own look, and a long-press or double-tap action is a `{@attach fromAction(...)}`; in the forms zone a dense grid cell (the column chip, the stepper halves, the price corner) is a `bare` Button wearing its layout, listed in `iconButtonScale.test.ts`, and the price boxes are `Input density="compact"` with the euro sign in its `trailing` snippet; `animate:` and `transition:` cannot sit on a component, so the element carrying them is a wrapping `div`.
 
-### P2 - Controls drain 7/8: administration, settings, moderation (98 raw controls, 30 files)
-
-Zone: administration, settings, moderation (partly shipped: the moderation components and most settings sections, same changelog fragment; still raw: the monospace text input of `SettingsBackupSection` and `SettingsDangerZone`, which `ui/Input` does not offer yet, and the Minesweeper cell and modal). Done when its files are gone from the ratchet file.
+Zone 7/8 (administration, settings, moderation) shipped too: the monospace fields are `Input` with `inputClass="font-mono"`, a search field's icon and clear button sit in `Input`'s `leading` and `trailing` snippets, an admin icon button is a `bare` Button wearing `ui-icon-button`, and the Minesweeper cell and the modal's chips and tiles are `bare` Buttons whose `.ms-cell`, `.ms-chip` and `.ms-tile` rules became `:global` (a class handed to a component never reaches a scoped rule).
 
 ### P2 - Controls drain 8/8: shared, profile, calendar, auth and the long tail (123 raw controls, 50 files)
 

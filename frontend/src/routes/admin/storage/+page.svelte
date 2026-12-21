@@ -1,6 +1,7 @@
 <script lang="ts">
   import { needsConnectionNow } from '$lib/utils/needsConnection';
   import { resolve } from '$app/paths';
+  import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
@@ -167,15 +168,16 @@
 <div class="space-y-4">
   <div class="flex items-center justify-between">
     <p class="text-text-muted text-sm">{m.admin_storage_desc()}</p>
-    <button
+    <Button
+      variant="secondary"
+      size="compact"
       type="button"
       onclick={() => void load()}
       disabled={loading || needsConnectionNow()}
-      class="border-cn-border text-text-main hover:border-accent/40 inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm font-bold transition-all disabled:opacity-50"
     >
       <RefreshCw size={14} class={loading ? 'animate-spin' : ''} />
       {m.common_refresh_button()}
-    </button>
+    </Button>
   </div>
 
   {#if loading && !usage}

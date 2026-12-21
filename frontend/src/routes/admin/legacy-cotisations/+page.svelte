@@ -14,6 +14,8 @@
     type LegacyCotisationStatus,
   } from '$lib/associations/api';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import { RefreshCw, Search, TriangleAlert } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
 
@@ -138,13 +140,10 @@
 {#if ready}
   <PageHeader title={m.admin_legacy_title()} subtitle={m.admin_legacy_subtitle()}>
     {#snippet actions()}
-      <button
-        onclick={() => void load(0, true)}
-        class="border-cn-border text-text-muted hover:border-accent-icon hover:text-text-main flex items-center gap-1.5 rounded-lg border bg-(--cn-surface) px-3 py-1.5 text-sm transition-colors"
-      >
+      <Button variant="secondary" size="compact" onclick={() => void load(0, true)}>
         <RefreshCw size={14} />
         {m.common_refresh_button()}
-      </button>
+      </Button>
     {/snippet}
   </PageHeader>
 
@@ -162,17 +161,9 @@
     tone="yellow"
   />
 
-  <div class="relative">
-    <span class="text-text-muted pointer-events-none absolute top-1/2 left-3 -translate-y-1/2">
-      <Search size={15} />
-    </span>
-    <input
-      type="text"
-      bind:value={search}
-      placeholder={m.admin_legacy_search_placeholder()}
-      class="border-cn-border w-full rounded-xl border bg-(--cn-surface) py-2.5 pr-4 pl-9 text-sm outline-none"
-    />
-  </div>
+  <Input type="text" bind:value={search} placeholder={m.admin_legacy_search_placeholder()}>
+    {#snippet leading()}<Search size={15} />{/snippet}
+  </Input>
 
   {#if tab === 'collisions' && counts.collisions > 0}
     <div

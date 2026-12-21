@@ -1173,14 +1173,10 @@
                 unlocked={[...winAchievements, ...declaredAchievements]}
               />
             {/if}
-            <button
-              type="button"
-              onclick={newGame}
-              class="bg-accent text-on-accent hover:bg-accent-hover mt-1 flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-bold transition-colors"
-            >
+            <Button type="button" onclick={newGame} class="mt-1">
               <RotateCcw size={15} strokeWidth={2.5} />
               {m.minesweeper_new_game()}
-            </button>
+            </Button>
           </div>
         </div>
       {/if}
@@ -1230,7 +1226,8 @@
               <Trophy size={14} class="text-accent-icon" />
             </span>
           {/if}
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={newGame}
             aria-label={m.minesweeper_new_game()}
@@ -1238,11 +1235,12 @@
             class="ui-icon-button text-cn-dark hover:bg-accent/20 rounded-full transition-colors"
           >
             <RotateCcw size={16} strokeWidth={2.5} />
-          </button>
+          </Button>
         </div>
       </div>
       <div class="flex items-center gap-2">
-        <button
+        <Button
+          variant="bare"
           type="button"
           onclick={() => (showSettings = true)}
           aria-label={m.minesweeper_settings()}
@@ -1250,7 +1248,7 @@
           class="ui-icon-button ms-chip text-text-main pointer-events-auto rounded-full shadow-sm backdrop-blur-sm"
         >
           <Settings size={18} />
-        </button>
+        </Button>
         <!-- The ranking is the Games page, the one leaderboard (owner, 2026-11-13). -->
         <a
           href={resolve('/games')}
@@ -1287,7 +1285,8 @@
 
     <!-- Mode button, within thumb reach: what a short press does (a long press does the other). -->
     <div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center gap-2 p-3">
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={toggleFlagPrimary}
         aria-pressed={flagPrimary}
@@ -1303,10 +1302,11 @@
           <Pickaxe size={18} strokeWidth={2.5} />
           {m.minesweeper_mode_dig()}
         {/if}
-      </button>
+      </Button>
       <!-- ONE pastille for the mode (owner, 2026-11-26): the current mode, a tap opens the mode modal.
            After the first dig it only reminds (the board was generated for it), so it loses its chevron. -->
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={() => (showModeModal = true)}
         disabled={modeLocked}
@@ -1321,26 +1321,20 @@
         {playModeShortLabel(mode)}
         <!-- The chevron keeps its room once the mode is locked, so the pill and the bar do not re-centre at the first dig (D7). -->
         <ChevronUp size={16} strokeWidth={2.5} class={modeLocked ? 'invisible' : ''} />
-      </button>
+      </Button>
       {#if hintOffered}
         <!-- The miner's lamp (unranked only; owner, 2026-11-27, was a bulb): lights what justifies the next certain move, never the move.
-             The chip is the wrapper because `.ms-chip` is scoped here and cannot reach into `Button`. -->
-        <div
-          class="ms-chip pointer-events-auto rounded-full shadow-md backdrop-blur-sm {hintReady
-            ? ''
-            : 'opacity-50'}"
+             Disabled while no move is certain: the bare Button dims itself. -->
+        <Button
+          variant="bare"
+          onclick={showHint}
+          disabled={!hintReady}
+          aria-label={m.minesweeper_hint()}
+          title={m.minesweeper_hint()}
+          class="ms-chip text-text-main pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full shadow-md backdrop-blur-sm"
         >
-          <Button
-            variant="bare"
-            onclick={showHint}
-            disabled={!hintReady}
-            aria-label={m.minesweeper_hint()}
-            title={m.minesweeper_hint()}
-            class="text-text-main flex h-12 w-12 items-center justify-center rounded-full"
-          >
-            <MinerLamp lit={hint !== null} size={26} />
-          </Button>
-        </div>
+          <MinerLamp lit={hint !== null} size={26} />
+        </Button>
       {/if}
     </div>
 
@@ -1351,14 +1345,15 @@
         transition:fade={{ duration: animationMs(150, settings.animations) }}
       >
         <div class="flex shrink-0 items-center gap-2 p-2">
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={() => (showSettings = false)}
             aria-label={m.minesweeper_leaderboard_back()}
             class="ui-icon-button text-text-main hover:bg-cn-bg rounded-full transition-colors"
           >
             <ArrowLeft size={20} />
-          </button>
+          </Button>
           <h2 class="text-cn-dark text-base font-semibold">{m.minesweeper_settings()}</h2>
         </div>
         <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4">
@@ -1375,7 +1370,8 @@
               {m.minesweeper_controls_keys()}
             </p>
           {/if}
-          <button
+          <Button
+            variant="bare"
             type="button"
             role="switch"
             aria-checked={settings.doubleTapZoom}
@@ -1397,9 +1393,10 @@
             >
               {settings.doubleTapZoom ? m.minesweeper_setting_on() : m.minesweeper_setting_off()}
             </span>
-          </button>
+          </Button>
 
-          <button
+          <Button
+            variant="bare"
             type="button"
             role="switch"
             aria-checked={settings.haptics}
@@ -1416,7 +1413,7 @@
             >
               {settings.haptics ? m.minesweeper_setting_on() : m.minesweeper_setting_off()}
             </span>
-          </button>
+          </Button>
 
           <div class="ms-tile rounded-lg px-3 py-3">
             <label class="flex items-center justify-between gap-3" for="ms-long-press">
@@ -1446,7 +1443,8 @@
             </p>
             <div role="radiogroup" class="bg-cn-surface flex gap-1 rounded-full p-1">
               {#each ANIMATION_SPEEDS as speed (speed)}
-                <button
+                <Button
+                  variant="bare"
                   type="button"
                   role="radio"
                   aria-checked={settings.animations === speed}
@@ -1457,7 +1455,7 @@
                     : 'text-text-muted hover:text-text-main'}"
                 >
                   {animationLabel(speed)}
-                </button>
+                </Button>
               {/each}
             </div>
           </div>
@@ -1480,12 +1478,12 @@
 <style>
   /* FLAT TONAL, like the cells (user's pick, 2026-11-04): no borders anywhere in the section. A tile is
      the surface pulled 7% toward the text colour, so one rule follows both themes. */
-  .ms-tile {
+  :global(.ms-tile) {
     background: color-mix(in srgb, var(--text-main) 7%, var(--cn-surface));
   }
 
   /* The same tone for what floats over the board, a little translucent so the board shows through. */
-  .ms-chip {
+  :global(.ms-chip) {
     background: color-mix(
       in srgb,
       color-mix(in srgb, var(--text-main) 9%, var(--cn-surface)) 92%,
