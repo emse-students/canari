@@ -465,24 +465,24 @@
       <div>
         <dt>Notification « Nouvelles photos de toi » (MiGallery)</dt>
         <dd>
-          Si vous activez la notification « Nouvelles photos de toi sur MiGallery » dans Paramètres
-          &gt; Notifications, MiGallery (association MiTV) peut dire à Canari que de nouvelles
-          photos vous concernent. Pour cela, MiGallery envoie à Canari votre identifiant MiConnect
-          et deux nombres : celui des nouvelles photos et celui des photos à confirmer de votre
-          côté. Aucune photo, aucune donnée de visage, aucun nom d'album ne quitte MiGallery. Canari
-          vérifie ces nombres puis les jette : ils ne sont ni enregistrés ni écrits dans les
-          journaux, pour aucune personne. Canari garde seulement un reçu par envoi de MiGallery (la
-          source, une clé qui évite d'envoyer deux fois, le nombre de destinataires, aucune
-          personne), 90 jours, et, pour les seules personnes qui ont activé cette notification, une
-          ligne d'attente avec l'identifiant du compte, supprimée dès que la notification est remise
-          et avec le compte à son effacement. La notification est une phrase fixe (« Nouvelles
-          photos de toi »), sans nombre, sans photo et sans nom : Google et Apple n'en voient rien
-          d'autre. Elle n'est envoyée qu'à un téléphone en notifications sans contenu. Elle est
-          désactivée par défaut ; vous la coupez en un geste, dans les mêmes réglages, et rien n'est
-          alors envoyé. De son côté, MiGallery garde la liste des couples (membre, photo) déjà
-          annoncés, pour ne pas annoncer deux fois la même photo ; cette liste est effacée au
-          retrait de votre accord de reconnaissance faciale et à la suppression de votre compte
-          MiGallery.
+          Quand de nouvelles photos vous concernent, MiGallery (association MiTV) le dit à Canari,
+          qui ne vous prévient que si vous avez activé la notification « Nouvelles photos de toi sur
+          MiGallery » dans Paramètres &gt; Notifications. MiGallery ne sait pas si vous l'avez
+          activée : il envoie à Canari votre identifiant MiConnect et deux nombres, celui des
+          nouvelles photos et celui des photos à confirmer de votre côté. Aucune photo, aucune
+          donnée de visage, aucun nom d'album ne quitte MiGallery. Canari vérifie ces nombres puis
+          les jette : ils ne sont ni enregistrés ni écrits dans les journaux, pour aucune personne.
+          Canari garde seulement un reçu par envoi de MiGallery (la source, une clé qui évite
+          d'envoyer deux fois, le nombre de destinataires, aucune personne), 90 jours, et, pour les
+          seules personnes qui ont activé cette notification, une ligne d'attente avec l'identifiant
+          du compte, supprimée dès que la notification est remise et avec le compte à son
+          effacement. La notification est une phrase fixe (« Nouvelles photos de toi »), sans
+          nombre, sans photo et sans nom : Google et Apple n'en voient rien d'autre. Elle n'est
+          envoyée qu'à un téléphone en notifications sans contenu. Elle est désactivée par défaut ;
+          vous la coupez en un geste, dans les mêmes réglages, et Canari ne vous envoie alors plus
+          rien. De son côté, MiGallery garde la liste des couples (membre, photo) déjà annoncés,
+          pour ne pas annoncer deux fois la même photo ; cette liste est effacée au retrait de votre
+          accord de reconnaissance faciale et à la suppression de votre compte MiGallery.
         </dd>
       </div>
       <div>
