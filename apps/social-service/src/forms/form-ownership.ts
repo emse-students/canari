@@ -1,3 +1,4 @@
+import { formAreaRefusal } from '../common/form-refusal-codes';
 import { BadRequestException, Logger } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
@@ -31,7 +32,7 @@ async function readFormOwnership(manager: EntityManager, formId: string): Promis
   });
   if (!form) {
     logger.debug(`[FORMS] attach refused: form ${formId.slice(0, 8)} does not exist`);
-    throw new BadRequestException('Linked form not found');
+    throw new BadRequestException(formAreaRefusal('FORM_LINKED_NOT_FOUND'));
   }
   return form;
 }

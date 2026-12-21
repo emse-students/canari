@@ -1,9 +1,10 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { refusalBody } from './refusal-body';
 import * as shared from './refusal-codes';
 import { ASSOCIATION_REFUSALS, associationRefusal } from './association-refusal-codes';
+import { FORM_REFUSALS, formAreaRefusal } from './form-refusal-codes';
 import {
   ACCOUNT_RESTRICTED,
   ASSOCIATION_NOT_FOUND,
@@ -90,6 +91,12 @@ const CLASS_STATUS: Record<string, number> = {
   GatewayTimeoutException: 504,
 };
 
+/** The status a `new HttpException(body, HttpStatus.X)` carries, read from its second argument. */
+function httpExceptionStatus(call: string): number | undefined {
+  const named = call.match(/HttpStatus\.(\w+)/)?.[1];
+  return named === undefined ? undefined : (HttpStatus as unknown as Record<string, number>)[named];
+}
+
 /** The status each `xxxBody` builder of refusal-codes.ts answers (called with placeholder arguments). */
 const BUILDER_STATUS = new Map<string, number>(
   Object.entries(shared)
@@ -107,10 +114,18 @@ const BUILDER_STATUS = new Map<string, number>(
  */
 function statusMismatches(source: string): string[] {
   const out: string[] = [];
-  const registry = ASSOCIATION_REFUSALS as Record<string, readonly [number, string]>;
-  for (const m of source.matchAll(/new (\w+Exception)\(\s*associationRefusal\(\s*'(\w+)'/g)) {
-    const row = registry[m[2]];
-    if (CLASS_STATUS[m[1]] !== row?.[0]) out.push(`${m[1]}(${m[2]}) vs ${row?.[0]}`);
+  const registries: Array<[string, Record<string, readonly [number, string]>]> = [
+    ['associationRefusal', ASSOCIATION_REFUSALS],
+    ['formAreaRefusal', FORM_REFUSALS],
+  ];
+  for (const [builder, registry] of registries) {
+    const site = new RegExp(`new (\\w+Exception)\\(\\s*${builder}\\(\\s*'(\\w+)'`, 'g');
+    for (const m of source.matchAll(site)) {
+      const row = registry[m[2]];
+      const tail = source.slice(m.index + m[0].length, m.index + m[0].length + 400).split(';')[0];
+      const status = m[1] === 'HttpException' ? httpExceptionStatus(tail) : CLASS_STATUS[m[1]];
+      if (status !== row?.[0]) out.push(`${m[1]}(${m[2]}) vs ${row?.[0]}`);
+    }
   }
   for (const m of source.matchAll(/new (\w+Exception)\(\s*(\w+Body)\(/g)) {
     const status = BUILDER_STATUS.get(m[2]);
@@ -290,6 +305,37 @@ describe('every refusal of the associations area', () => {
   });
 });
 
+describe('every refusal of the forms area', () => {
+  const rows = Object.entries(FORM_REFUSALS);
+
+  it.each(rows)('%s: status, code and sentence', (code, [status, sentence]) => {
+    expect(formAreaRefusal(code as keyof typeof FORM_REFUSALS)).toEqual({
+      statusCode: status,
+      code,
+      message: sentence,
+    });
+  });
+
+  it('keeps a site sentence for logs without moving the code', () => {
+    expect(formAreaRefusal('EXPORT_LABEL_MISSING', 'export label "date" is missing')).toEqual({
+      statusCode: 400,
+      code: 'EXPORT_LABEL_MISSING',
+      message: 'export label "date" is missing',
+    });
+  });
+
+  it('never reuses a code of another registry, and carries a status an exception can', () => {
+    const taken = new Set<string>([
+      ...(Object.values(shared).filter((v) => typeof v === 'string') as string[]),
+      ...Object.keys(ASSOCIATION_REFUSALS),
+    ]);
+    for (const [code, [status]] of rows) {
+      expect(taken.has(code)).toBe(false);
+      expect([400, 403, 404, 409, 410, 413, 429, 502]).toContain(status);
+    }
+  });
+});
+
 describe('the status of an exception matches the body it carries', () => {
   it('control: the scan finds a mismatch and accepts a match', () => {
     expect(
@@ -300,6 +346,22 @@ describe('the status of an exception matches the body it carries', () => {
     ).toEqual([]);
     expect(statusMismatches('throw new ConflictException(eventNotFoundBody());')).toHaveLength(1);
     expect(statusMismatches('throw new NotFoundException(eventNotFoundBody());')).toEqual([]);
+    expect(
+      statusMismatches("throw new ConflictException(formAreaRefusal('FORM_NOT_FOUND'));")
+    ).toHaveLength(1);
+    expect(
+      statusMismatches("throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));")
+    ).toEqual([]);
+    expect(
+      statusMismatches(
+        "throw new HttpException(formAreaRefusal('FILE_PENDING_LIMIT'), HttpStatus.BAD_GATEWAY);"
+      )
+    ).toHaveLength(1);
+    expect(
+      statusMismatches(
+        "throw new HttpException(formAreaRefusal('FILE_PENDING_LIMIT'), HttpStatus.TOO_MANY_REQUESTS);"
+      )
+    ).toEqual([]);
   });
 
   it('holds at every site of the service', () => {
@@ -334,6 +396,7 @@ describe('refusals told by prose alone', () => {
     'users',
     'read-grants',
     'associations',
+    'forms',
   ])('%s throws no bare sentence', (area) => {
     const offenders = sources(join(__dirname, '..', area)).flatMap((file) =>
       proseThrows(readFileSync(file, 'utf8')).map((sentence) => `${file}: ${sentence}`)

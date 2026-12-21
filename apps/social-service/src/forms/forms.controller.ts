@@ -1,3 +1,4 @@
+import { formAreaRefusal } from '../common/form-refusal-codes';
 import {
   BadRequestException,
   Body,
@@ -107,7 +108,10 @@ export class FormsController {
     // `?ids=a&ids=b` parses to an array: a malformed request is a 400, never a TypeError's 500.
     if (typeof ids !== 'string')
       throw new BadRequestException(
-        `ids must be 1 to ${FORM_SUMMARIES_MAX} comma-separated form ids`
+        formAreaRefusal(
+          'FORM_SUMMARY_IDS_INVALID',
+          `ids must be 1 to ${FORM_SUMMARIES_MAX} comma-separated form ids`
+        )
       );
     const list = ids.split(',').filter(Boolean);
     if (
@@ -116,7 +120,10 @@ export class FormsController {
       !list.every((i) => UUID_RE.test(i))
     )
       throw new BadRequestException(
-        `ids must be 1 to ${FORM_SUMMARIES_MAX} comma-separated form ids`
+        formAreaRefusal(
+          'FORM_SUMMARY_IDS_INVALID',
+          `ids must be 1 to ${FORM_SUMMARIES_MAX} comma-separated form ids`
+        )
       );
     return {
       forms: await this.service.summaries(list, {
@@ -357,7 +364,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('authorization') authorization?: string
   ): Promise<{ imageUrl: string }> {
-    if (!file) throw new BadRequestException('No file provided');
+    if (!file) throw new BadRequestException(formAreaRefusal('FORM_NO_FILE_PROVIDED'));
     return this.service.uploadItemImage(null, file, xUserId, false, authorization);
   }
 
@@ -372,7 +379,7 @@ export class FormsController {
     @Headers('x-global-admin') ga?: string,
     @Headers('authorization') authorization?: string
   ) {
-    if (!file) throw new BadRequestException('No file provided');
+    if (!file) throw new BadRequestException(formAreaRefusal('FORM_NO_FILE_PROVIDED'));
     return this.service.setImageFromUpload(id, file, xUserId, ga === 'true', authorization);
   }
 
@@ -387,7 +394,7 @@ export class FormsController {
     @Headers('x-global-admin') ga?: string,
     @Headers('authorization') authorization?: string
   ): Promise<{ imageUrl: string }> {
-    if (!file) throw new BadRequestException('No file provided');
+    if (!file) throw new BadRequestException(formAreaRefusal('FORM_NO_FILE_PROVIDED'));
     return this.service.uploadItemImage(id, file, xUserId, ga === 'true', authorization);
   }
 
@@ -408,7 +415,7 @@ export class FormsController {
     @Headers('x-user-id') xUserId: string,
     @Headers('authorization') authorization?: string
   ): Promise<UploadedFormFile> {
-    if (!file) throw new BadRequestException('No file provided');
+    if (!file) throw new BadRequestException(formAreaRefusal('FORM_NO_FILE_PROVIDED'));
     await this.service.assertMayUploadAnswerFile(id, xUserId);
     // The member's own token travels on to the media service, which dates the upload from it.
     return this.formFiles.upload(id, itemId, file, xUserId, authorization);

@@ -149,8 +149,10 @@ The fourth slice (2026-12-21): `associations/` (about 220 sites: the shop and it
   association, event, space and user not-found answers reuse the shared builders. A class that already
   carries its own code (`ReviewCohortBoundaryException`) is not a bare sentence, and the guard no longer
   scans project classes. `refusal-body.spec.ts` tests every row (status, code, sentence) and that no code
-  repeats one of `refusal-codes.ts`. Still bare: `forms/`, `posts`, `channels`, `internal`, `minesweeper`,
+  repeats one of `refusal-codes.ts`. Still bare: `posts`, `channels`, `internal`, `minesweeper`,
   `pricing`, `public`, `admin-queues`. **The table form (`association-refusal-codes.ts`: one registry of `[status, sentence]` rows and one builder) is the template for those areas**; the guard also fails when an exception class carries another status than the row or builder it is given, and it flags any built-in `\w+Exception` with a bare sentence, a project class carrying its own code excepted.
+
+The fifth slice (2026-12-21): `forms/` (about 130 sites: the publish rules of the editor, the answer files and their retention, the export labels, the form and submission lookups, the guest receipt and the payment hand-off) has no bare sentence left. Its 51 codes live in ONE registry, `common/form-refusal-codes.ts` (`FORM_REFUSALS`, rows `[status, sentence]`, built by `formAreaRefusal(code, message?)`; the name differs from `formRefusal` of `answer-bounds.ts`, which builds the answer-validation 400). One code per cause: every missing export label is `EXPORT_LABEL_MISSING` with the key in `message`; all the "Form not found" answers are `FORM_NOT_FOUND`, the submission ones `FORM_SUBMISSION_NOT_FOUND`. Refusals that already carried a code (`submit-refusal.ts`, `answer-edit.ts`, the product grid, the guest limits) were left alone. The guard now checks the class status against the row of BOTH registries, reading an `HttpException` status from its `HttpStatus.X` argument, and no code repeats one of `refusal-codes.ts` or of the associations registry.
 
 ### A post created twice is the same post
 
