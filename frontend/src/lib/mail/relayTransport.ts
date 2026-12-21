@@ -64,6 +64,26 @@ export function mailRelayUrl(
   };
 }
 
+/**
+ * What the page knew when a relay socket ended, for the `ended` line of a failure. The relay's own
+ * line says which hop ended the socket; this says whether the PAGE was awake to see it. A socket
+ * that died while the tab was hidden, frozen or the machine asleep is only DISCOVERED at the wake
+ * (a close event 0-1 s after the page resumes), which no timer or hop bound explains: `quietMs`
+ * far above the idle bound with `edgeAgoMs` near 0 is that case, `quietMs` near 0 is a live cut.
+ */
+export function relayEndContext(
+  now: number,
+  lastFrameAt: number,
+  lastEdgeAt: number | null,
+  visible: boolean
+): { quietMs: number; edgeAgoMs: number | null; visible: boolean } {
+  return {
+    quietMs: Math.max(0, now - lastFrameAt),
+    edgeAgoMs: lastEdgeAt === null ? null : Math.max(0, now - lastEdgeAt),
+    visible,
+  };
+}
+
 /** What a close event says, as a {@link TransportEnd}; `ours` when this side asked for it. */
 export function relayEnd(code: number, ours: boolean): TransportEnd {
   if (ours) return { kind: 'closed_by_us' };
@@ -119,10 +139,23 @@ export function relayTransport(
       let closedByUs = false;
       let ended = false;
       let openedAt = 0;
+      let lastFrameAt = 0;
+      let lastEdgeAt: number | null = null;
+      const isVisible = () =>
+        typeof document === 'undefined' || document.visibilityState !== 'hidden';
+      const onEdge = () => {
+        lastEdgeAt = Date.now();
+      };
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onEdge);
+      const stopEdges = () => {
+        if (typeof document !== 'undefined')
+          document.removeEventListener('visibilitychange', onEdge);
+      };
 
       ws.onopen = () => {
         opened = true;
         openedAt = Date.now();
+        lastFrameAt = openedAt;
         Log.d('MAIL-RELAY', 'open');
         resolve({
           send(bytes) {
@@ -146,6 +179,7 @@ export function relayTransport(
         });
       };
       ws.onmessage = (event: MessageEvent) => {
+        lastFrameAt = Date.now();
         if (event.data instanceof ArrayBuffer) {
           handlers.onBytes(new Uint8Array(event.data));
           return;
@@ -155,6 +189,7 @@ export function relayTransport(
         ws.close(1002);
       };
       ws.onclose = (event: CloseEvent) => {
+        stopEdges();
         if (!opened) {
           Log.w('MAIL-RELAY', `could not open ${redacted} (close code ${event.code})`);
           reject(new MailTransportError('unreachable', `relay refused or unreachable`));
@@ -164,9 +199,14 @@ export function relayTransport(
         ended = true;
         const end = relayEnd(event.code, closedByUs);
         // `aliveMs` tells a cut at a hop's idle bound (a round number) from a reset or a refusal (near 0).
-        const aliveMs = Date.now() - openedAt;
+        const now = Date.now();
+        const aliveMs = now - openedAt;
         if (end.kind === 'failed' || end.kind === 'refused')
-          Log.w('MAIL-RELAY', 'ended', { ...end, aliveMs });
+          Log.w('MAIL-RELAY', 'ended', {
+            ...end,
+            aliveMs,
+            ...relayEndContext(now, lastFrameAt, lastEdgeAt, isVisible()),
+          });
         else Log.d('MAIL-RELAY', 'ended', end);
         handlers.onEnd(end);
       };

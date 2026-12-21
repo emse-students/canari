@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Log } from '$lib/utils/Log';
 import {
   RELAY_CLOSE,
   RELAY_MAX_MESSAGE_BYTES,
   mailRelayUrl,
   relayEnd,
+  relayEndContext,
   relayTransport,
 } from './relayTransport';
 import type { TransportEnd } from './transport';
@@ -182,5 +185,60 @@ describe('relayTransport', () => {
     expect(sockets[0].closedWith).toBe(1000);
     sockets[0].shut(1000);
     expect(ends).toEqual([{ kind: 'closed_by_us' }]);
+  });
+});
+
+describe('the context of a failed end', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('says how long the socket was quiet and how long ago the page changed screen', () => {
+    expect(relayEndContext(10_000, 9_900, null, true)).toEqual({
+      quietMs: 100,
+      edgeAgoMs: null,
+      visible: true,
+    });
+    expect(relayEndContext(10_000, 1_000, 9_990, false)).toEqual({
+      quietMs: 9_000,
+      edgeAgoMs: 10,
+      visible: false,
+    });
+  });
+
+  it('a socket that died while the tab was away reads quiet for long, with an edge just behind', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const { sockets, pending } = opener();
+    sockets[0].accept();
+    await pending;
+    vi.advanceTimersByTime(300_000);
+    document.dispatchEvent(new Event('visibilitychange'));
+    vi.advanceTimersByTime(40);
+    sockets[0].shut(1006);
+    const fields = warn.mock.calls.find((c) => c[1] === 'ended')?.[2] as Record<string, unknown>;
+    expect(fields).toMatchObject({
+      kind: 'failed',
+      aliveMs: 300_040,
+      quietMs: 300_040,
+      edgeAgoMs: 40,
+    });
+  });
+
+  it('a frame resets the quiet clock, and the listener is gone after the end', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const remove = vi.spyOn(document, 'removeEventListener');
+    const { sockets, pending } = opener();
+    sockets[0].accept();
+    await pending;
+    vi.advanceTimersByTime(60_000);
+    sockets[0].onmessage?.({ data: new ArrayBuffer(1) });
+    vi.advanceTimersByTime(5);
+    sockets[0].shut(1006);
+    const fields = warn.mock.calls.find((c) => c[1] === 'ended')?.[2] as Record<string, unknown>;
+    expect(fields).toMatchObject({ aliveMs: 60_005, quietMs: 5, edgeAgoMs: null });
+    expect(remove).toHaveBeenCalledWith('visibilitychange', expect.any(Function));
   });
 });
