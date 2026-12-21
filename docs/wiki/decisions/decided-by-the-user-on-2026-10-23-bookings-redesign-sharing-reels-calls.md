@@ -1,7 +1,6 @@
 ## Decided by the user on 2026-10-23 - what is still open, and the rules not written elsewhere (trimmed 2026-11-19)
 
-**Still open from that day:** the Debian trixie base for the two Rust runtimes (`FROM debian:bookworm-slim`
-today; the non-root half of the containers lot is done, [backlog](../backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---two-service-images-still-run-as-root-the-nginx-frontend-and-media-service-trivy-ds-0002-2026-10-23-narrowed-2026-11-11));
+**Still open from that day:** the Debian trixie base for the two Rust runtimes (DONE 2026-12-20); the non-root half of the containers lot is done but for nginx, [backlog](../backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---one-miconnect-hardening-still-to-do-and-nginx-still-root-the-media-service-and-the-trixie-base-shipped-2026-12-20);
 and, under MiConnect, impersonation to be disabled and the profile-editor token restricted to non-admin
 accounts, neither visible in `infrastructure/authentik/`. The Pixel 6a is the user's personal phone,
 looked at only when the user asks.

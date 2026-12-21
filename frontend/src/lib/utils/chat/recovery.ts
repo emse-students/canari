@@ -1234,6 +1234,16 @@ export async function requestReAdd(
     return;
   }
 
+  // THE COMMIT GATE COULD NOT READ ITS BASE (503 ADMISSION_UNREADABLE): the server's own fault, not a
+  // missing seat, so asking a member for a Welcome would change the tree to work around it. The
+  // watchdog's next pass joins again.
+  if (outcome.reason === 'refused' && outcome.serverReason === 'admission_unreadable') {
+    deps.log(
+      `[READD] ${groupId.slice(0, 8)}... not asking a member to re-add us: the commit gate could not read its base - the next pass joins again`
+    );
+    return;
+  }
+
   // WHAT REACHES HERE IS THEREFORE BOUNDED BY SOMETHING: a group whose base is unpublished has a
   // member who will publish one, or a peer who can send a Welcome. Nothing that reaches this line
   // any longer has a server-side answer proving the request is hopeless.

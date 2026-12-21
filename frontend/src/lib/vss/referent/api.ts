@@ -8,6 +8,7 @@ import { apiFetch, type ApiFetchOptions } from '$lib/utils/apiFetch';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
+import { currentUserId } from '$lib/stores/user';
 
 /** A scheme this account serves, or one waiting for its root to sign the first entry. */
 export interface MyScheme {
@@ -51,15 +52,64 @@ async function json<T>(path: string, init?: ApiFetchOptions): Promise<T> {
 
 const post = (body: unknown): ApiFetchOptions => ({ method: 'POST', body: JSON.stringify(body) });
 
-/** The schemes this account serves. */
-export function listMySchemes(): Promise<MyScheme[]> {
+/**
+ * The account the Menu last learned HOLDS a referent seat, for the app session. Only a TRUE is kept: a
+ * stale true is harmless (the space itself refuses a removed referent), while a remembered false would
+ * hide the entry for days if the root appoints this account from another phone, and the entry is the
+ * only way to a fresh list. So a non-referent asks the server on each Menu open. Keyed by account, so a
+ * sign-out and a different account never read the other's answer.
+ */
+let seatAccount: string | null = null;
+
+/** Bumped wherever a seat can change: an answer that was asked before it is stale and is dropped. */
+let seatGeneration = 0;
+
+/** Stores an answer asked under `generation` for `account`, unless a seat changed since it was asked. */
+function rememberSeat(account: string | null, generation: number, seat: boolean): void {
+  if (generation !== seatGeneration) {
+    Log.d('VSS', 'seat check: a seat changed while asking, the answer is not kept');
+    return;
+  }
+  seatAccount = seat ? account : null;
+}
+
+/** Forgets the memo and drops the answers in flight: called wherever a seat can change. */
+function forgetSeat(): void {
+  seatGeneration += 1;
+  seatAccount = null;
+}
+
+/** The schemes this account serves, asked FRESH (the referents' pages); the seat memo is refreshed from it. */
+export async function listMySchemes(): Promise<MyScheme[]> {
   Log.d('VSS', 'listing the schemes this account serves');
-  return json('dispositifs');
+  const account = currentUserId();
+  const generation = seatGeneration;
+  const list = await json<MyScheme[]>('dispositifs');
+  rememberSeat(account, generation, list.length > 0);
+  return list;
+}
+
+/**
+ * Whether this account serves at least one scheme, for the Menu. A TRUE is remembered for the session
+ * (until a call that changes a seat, {@link forgetSeat}); a false is never served from memory.
+ */
+export async function hasReferentSeat(): Promise<boolean> {
+  const account = currentUserId();
+  if (seatAccount !== null && seatAccount === account) {
+    Log.d('VSS', 'seat check: answered from the session memo');
+    return true;
+  }
+  Log.d('VSS', 'seat check: asking the server');
+  const generation = seatGeneration;
+  const list = await json<MyScheme[]>('dispositifs');
+  rememberSeat(account, generation, list.length > 0);
+  return list.length > 0;
 }
 
 /** An administrator creates a scheme; its root then signs the first entry from their phone. */
 export function createScheme(scheme: NewScheme): Promise<{ id: string }> {
   Log.d('VSS', 'creating a scheme');
+  forgetSeat();
   return json('dispositifs', post(scheme));
 }
 
@@ -70,6 +120,7 @@ export function appendTeamEntry(
   document?: string
 ): Promise<{ length: number }> {
   Log.d('VSS', 'appending to a referent chain');
+  forgetSeat();
   return json(`dispositifs/${encodeURIComponent(id)}/chain`, post({ entry, document }));
 }
 
@@ -201,6 +252,7 @@ export function restoreNoteEntries(
 
 /** Hands back to a restored server the chain entries it lost, in order. */
 export function restoreTeamEntries(id: string, entries: string[]): Promise<{ length: number }> {
+  forgetSeat();
   Log.d('VSS', 'handing back lost chain entries');
   return json(`dispositifs/${encodeURIComponent(id)}/chain/restore`, post({ entries }));
 }

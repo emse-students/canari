@@ -549,7 +549,9 @@ export async function fetchServerAppVersion(
   try {
     const res = await fetchFn(`${coreUrl()}/api/version`, {
       method: 'GET',
-      cache: 'no-store',
+      // `no-cache`, not `no-store`: the answer decides the minimum version and maintenance, so it is
+      // revalidated EVERY time, but the server's ETag turns an unchanged one into a bodiless 304.
+      cache: 'no-cache',
       signal,
     });
     if (!res.ok) return null;

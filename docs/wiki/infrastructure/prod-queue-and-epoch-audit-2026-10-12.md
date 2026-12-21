@@ -455,7 +455,8 @@ were broadcast to every member (F1 and F3 in section 7). #1768 addresses each an
 that asked. It shipped in `v1.2.6` on 2026-10-13, so the rate should fall as clients update. The
 24 h / 72 h re-measure planned here was never taken, and can no longer be read in its own terms: the
 third and fourth passes below revoked the devices holding most of those rows (backlog entry closed
-2026-11-11; the regrowth is watched daily, [closure decision](../decisions/2026-12-13/backlog-closures-of-2026-12-13.md)).
+2026-11-11; the regrowth is watched daily, [closure decision](../decisions/2026-12-13/backlog-closures-of-2026-12-13.md)). What still reads #1768 is copies per payload,
+and [the read of 2026-11-09](repair-answer-reaches-the-asking-device-2026-11-09.md) finds 1.
 No deletion is proposed: these rows belong to live devices.
 
 ## How to re-measure
@@ -616,3 +617,7 @@ A pass is the owner's decision each time.
 7. **One device first**, checked in the database, the Redis routing set and the logs; then the rest.
 8. **Re-count afterwards**: 0 queued rows, 0 seats and 0 key packages for every revoked device, one
    `revoked_device` row each, and the rows of every OTHER device unchanged.
+
+## Closed since
+
+- [A repair answer reaches the device that asked, and nobody else](repair-answer-reaches-the-asking-device-2026-11-09.md) (2026-11-09).

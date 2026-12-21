@@ -1,3 +1,4 @@
+import { refusalBody } from '../common/refusal-body';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
@@ -247,7 +248,7 @@ export class SuggestionsService {
       (kind === 'user' ? targetId !== viewerId : UUID.test(targetId));
     if (!valid) {
       this.logger.debug(`[SUGGESTIONS] ${short(viewerId)} dismiss refused: invalid target`);
-      throw new BadRequestException({ code: SUGGESTION_DISMISS_INVALID });
+      throw new BadRequestException(refusalBody(400, SUGGESTION_DISMISS_INVALID));
     }
     await this.db.query(DISMISS_SQL, [
       viewerId,

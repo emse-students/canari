@@ -131,14 +131,16 @@
   });
 
   onMount(() => {
-    void refreshAppVersionCheck();
+    // A reader: the root layout's mount read is the request, this joins it (or takes its answer).
+    void refreshAppVersionCheck({ reuseAnswer: true });
 
     // Reset isLoggingIn when the user returns to the page (e.g. after a failed
     // navigation to Authentik or after a biometric prompt).
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         isLoggingIn = false;
-        void refreshAppVersionCheck();
+        // No read here: the root layout asks ONCE per return (`watchVersionReturns`), and the
+        // sign-in below needs no fresher answer than that one.
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -151,7 +153,7 @@
 
     // 2. Unified session + biometric check.
     const initAuth = async () => {
-      await refreshAppVersionCheck();
+      await refreshAppVersionCheck({ reuseAnswer: true });
       if (isBelowMinClientVersion()) return;
 
       const isTauri = isTauriRuntime();

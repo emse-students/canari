@@ -13,16 +13,13 @@ Left:
 
 Check: a merged digest bump on `main` produces a server-only release with no store build, and a failing health check rolls back.
 
-### P3 - the Debian trixie base for the two Rust runtimes, and one MiConnect hardening still to do
+### P3 - one MiConnect hardening still to do, and nginx still root (the media-service and the trixie base shipped 2026-12-20)
 
-(1) `Dockerfile.chat-gateway` and `Dockerfile.call-service` still build `FROM debian:bookworm-slim`; the target is the trixie base. (2) Under MiConnect, impersonation is to be disabled; it is not set anywhere in `infrastructure/authentik/`, so the first step is to state where it is set ([decisions](../decisions/decided-by-the-user-on-2026-10-23-bookings-redesign-sharing-reels-calls.md)).
+(1) Under MiConnect, impersonation is to be disabled; it is not set anywhere in `infrastructure/authentik/`, so the first step is to state where it is set ([decisions](../decisions/decided-by-the-user-on-2026-10-23-bookings-redesign-sharing-reels-calls.md)).
 
-### P3 - two service images still run as root: the nginx frontend and media-service (Trivy DS-0002, 2026-10-23, narrowed 2026-11-11)
+(2) **`Dockerfile.frontend` (nginx) still runs as root** (Trivy DS-0002), and is the one row left in `ROOT_ALLOWED` of `.github/scripts/tests/image-user.test.mjs` (the test fails the day it gains a `USER`, until its row is deleted). It binds port 80 and writes its pid and temp files under root-owned paths. The move: listen above 1024 (`nginx-unprivileged` does 8080) and change that port together in the edge's upstream lists, both compose files, the rolling-replace scripts and their fixture.
 
-Both are in `ROOT_ALLOWED` of `.github/scripts/tests/image-user.test.mjs`; the test fails the day one gains a `USER`, until its row is deleted.
-
-- **`Dockerfile.frontend` (nginx).** It binds port 80 and writes its pid and temp files under root-owned paths. The move: listen above 1024 (`nginx-unprivileged` does 8080) and change that port together in the edge's upstream lists, both compose files, the rolling-replace scripts and their fixture.
-- **`Dockerfile.media-service`.** Since slice 5 the service mounts no writable volume: `live_segments` and `upload_sessions` are gone and `media_meta` is read-only (`docker-compose.prod.yml`, `docker-compose.dev.yml`). The re-own plan this entry once carried is obsolete: root-owned 755 directories stay readable by uid 1000, so the move is a `USER bun` line at the end of `infrastructure/local/Dockerfile.media-service` plus deleting its `ROOT_ALLOWED` row. Check on dev: `id` reads uid 1000, the one-time legacy import still reads `media_meta`, one upload and one live segment pass. Removing the legacy import (see the media entry) makes it moot.
+(3) Check on dev once the next alpha is deployed: `media-service` reads uid 1000 (`id`), the one-time legacy import still reads `media_meta`, one upload and one live segment pass; `chat-gateway` and `call-service` answer their healthchecks on the trixie base.
 
 ### Watch - two dev chunk URLs answered 522 at the Cloudflare edge for a while (2026-12-14)
 

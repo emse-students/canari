@@ -18,7 +18,9 @@ import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throttler.guard';
 import { ModerationService } from '../moderation/moderation.service';
 import { FOLLOW_PAGE_MAX, FollowRequestsService } from './follow-requests.service';
-import { FollowsService } from './follows.service';
+import { FOLLOW_CODES, FollowsService } from './follows.service';
+import { refusalBody } from '../common/refusal-body';
+import { mutedRefusalBody } from '../common/refusal-codes';
 import { sameSideOfReviewCohort } from '../review-cohort';
 import { RouteParams } from '../common/route-params';
 
@@ -68,9 +70,11 @@ export class FollowRequestsController {
   @UseGuards(UserResourceThrottlerGuard)
   @Throttle({ default: { limit: FOLLOW_ASKS_PER_MINUTE, ttl: 60_000 } })
   async followUser(@Headers('x-user-id') xUserId: string, @Param('userId') userId: string) {
-    if (userId === xUserId) throw new BadRequestException('Cannot follow yourself');
+    if (userId === xUserId) {
+      throw new BadRequestException(refusalBody(400, FOLLOW_CODES.self, 'Cannot follow yourself'));
+    }
     if (await this.moderation.isUserMuted(xUserId)) {
-      throw new ForbiddenException('Your account has been restricted. You cannot post or react.');
+      throw new ForbiddenException(mutedRefusalBody());
     }
     return this.requests.ask(xUserId, userId);
   }
@@ -120,10 +124,10 @@ export class FollowRequestsController {
   async statuses(@Headers('x-user-id') xUserId: string, @Body() body: { userIds?: unknown }) {
     const ids = body?.userIds;
     if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && id.length > 0)) {
-      throw new BadRequestException({ code: FOLLOW_STATUS_BATCH_INVALID });
+      throw new BadRequestException(refusalBody(400, FOLLOW_STATUS_BATCH_INVALID));
     }
     if (ids.length > FOLLOW_STATUS_BATCH_MAX) {
-      throw new BadRequestException({ code: FOLLOW_STATUS_BATCH_TOO_LARGE });
+      throw new BadRequestException(refusalBody(400, FOLLOW_STATUS_BATCH_TOO_LARGE));
     }
     return { statuses: await this.follows.userFollowStatuses(xUserId, ids as string[]) };
   }

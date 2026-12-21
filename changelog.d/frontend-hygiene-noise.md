@@ -1,0 +1,3 @@
+### Fixed - closing the message store waits for the background reads a loaded page started; the revocation line on an ended session is explained
+
+Scrolling back and then signing out inside the read window made a background settle read run on a closing store and log "could not be read": `close()` now waits for it. A device-revoked frame met on an already ended session logs "the server was not asked" instead of a false "server disagrees", and the revocation check says so at info. The pull-on-a-destroyed-client line now names its asker (instrumented, not yet fixed) ([entry](docs/wiki/backlog.d/browser-storage-and-frontend-hygiene.md)).

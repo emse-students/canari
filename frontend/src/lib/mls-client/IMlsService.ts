@@ -31,6 +31,7 @@ import type {
   RefusedAdmit,
   SentFrame,
   WelcomeAddressability,
+  RevocationVerdict,
 } from './mlsDeliveryApi';
 
 /**
@@ -2519,6 +2520,12 @@ export interface IMlsService {
    * reached. Ids are explicit because the answer gates a wipe and must not depend on init order.
    */
   isDeviceRevoked(userId: string, deviceId: string): Promise<boolean>;
+
+  /**
+   * {@link isDeviceRevoked} with the answer "nothing was asked" told apart from "the server said
+   * no": `not-asked` is an ended session (no request left). For a caller that logs a disagreement.
+   */
+  revocationVerdict(userId: string, deviceId: string): Promise<RevocationVerdict>;
 
   /**
    * Ask the server to elect ONE online member to reconcile a conversation's history with us. The

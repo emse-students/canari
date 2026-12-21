@@ -178,7 +178,7 @@ function session(userId = 'alice') {
   });
   const mls = {
     resolveDeviceId: async () => localDevice,
-    isDeviceRevoked: (u: string, d: string) => api.isDeviceRevoked(u, d),
+    revocationVerdict: (u: string, d: string) => api.revocationVerdict(u, d),
   };
   // As the app shell wires it: the session-expired reaction settles a revocation first, reading the
   // account the refused credential belonged to (the saved user when no login has named one).
@@ -412,7 +412,9 @@ describe('what never resets anything', () => {
     await expect(s.settled()).resolves.toBe(false);
 
     expect(wipeDeviceToFactory).not.toHaveBeenCalled();
-    expect(s.logs()).toContain('server disagrees');
+    // Nothing was asked of the server, so the line must not claim it disagreed.
+    expect(s.logs()).toContain('the session had already ended - the server was not asked');
+    expect(s.logs()).not.toContain('server disagrees');
   });
 });
 

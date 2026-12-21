@@ -102,6 +102,9 @@ describe.each([
     '059_push_token_destination_indexes.sql',
     /^\s*CREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+"?\w+"?\s+ON\s+"?push_token"?/im,
   ],
+  // `mls_group_info` is locked by every external commit (the admission gate's reading) and read by
+  // every join: the provenance column of the commit gate's refusal.
+  ['241_mls_group_info_written_by.sql', /^\s*ALTER\s+TABLE\s+"?mls_group_info"?/im],
 ])('a migration that locks another hot table: %s', (file, alters) => {
   it('sets a lock_timeout before it alters the table', () => {
     const sql = read(file);

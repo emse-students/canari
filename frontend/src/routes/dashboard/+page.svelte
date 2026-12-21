@@ -10,6 +10,7 @@
   import { adminScopeLabels, ensureMayOpenAdmin } from '$lib/admin/access';
   import { adminQueueCounts, loadAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
   import { isCanaquizAvailable } from '$lib/canaquiz/api';
+  import { hasReferentSeat } from '$lib/vss/referent/api';
   import { timetableTabVisible, watchTimetableTab } from '$lib/timetable/timetableStore.svelte';
   import { fetchBureauLiveChatReports } from '$lib/moderation/api';
   import { dashboardHubGroups } from '$lib/navigation/dashboardSections';
@@ -27,6 +28,7 @@
   let memberships = $state<Association[]>([]);
   let canaquizAvailable = $state(false);
   let bureauLiveChatPending = $state(0);
+  let referentSeat = $state(false);
   let probesSettled = $state(false);
   const signOut = createGuardedSignOut('dashboard');
   // The Calendrier row follows the account's switch; the phone's bar draws no entry for it.
@@ -45,6 +47,9 @@
       // The bureau's reported live chat lines still visible: the server answers [] to a reader who
       // speaks for no association, so only a holder with a line waiting gets the entry.
       fetchBureauLiveChatReports().then((list) => (bureauLiveChatPending = list.length)),
+      // A referent seat (memoized for the session: the server replays chains to answer). A failure
+      // goes through the handler below like its siblings and keeps the row hidden.
+      hasReferentSeat().then((v) => (referentSeat = v)),
       // The SAME predicate `/admin` admits on, so no console is offered that would refuse its reader.
       ensureMayOpenAdmin().then((v) => {
         mayOpenAdmin = v;
@@ -60,6 +65,7 @@
             'memberships',
             'CanaQuiz switch',
             'bureau live reports',
+            'referent seat',
             'admin tier',
           ][i];
           console.warn(
@@ -84,6 +90,7 @@
         adminScope: adminScopeLabels(isGlobalAdmin()),
         isReviewer,
         canaquizAvailable,
+        referentSeat,
         timetableEnabled: timetableTabVisible(),
         memberships,
         probesSettled,
