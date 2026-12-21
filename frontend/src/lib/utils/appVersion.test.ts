@@ -95,11 +95,6 @@ describe('parseServerVersionInfo', () => {
       publishQueue: false,
       queuedWrites: false,
       formDrafts: false,
-      gridRequiredSwitch: false,
-      rankedFeeds: false,
-      formAnswerEdit: false,
-      eventReach: false,
-      formWaitlist: false,
       retention: null,
     });
   });
@@ -134,49 +129,6 @@ describe('parseServerVersionInfo', () => {
     expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.formDrafts).toBe(true);
     expect(parseServerVersionInfo({ version: '1.2.3' })?.formDrafts).toBe(false);
     expect(parseServerVersionInfo({ version: '1.2.3', formDrafts: 1 })?.formDrafts).toBe(false);
-    // Each priced grid's own switch: the same rule, `true` only, kept through the cache.
-    const grid = parseServerVersionInfo({ version: '1.2.3', gridRequiredSwitch: true });
-    expect(grid?.gridRequiredSwitch).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(grid!))?.gridRequiredSwitch).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.2.3' })?.gridRequiredSwitch).toBe(false);
-    expect(
-      parseServerVersionInfo({ version: '1.2.3', gridRequiredSwitch: 'yes' })?.gridRequiredSwitch
-    ).toBe(false);
-    const ranked = parseServerVersionInfo({ version: '1.6.9', rankedFeeds: true });
-    expect(ranked?.rankedFeeds).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(ranked!))?.rankedFeeds).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.6.8' })?.rankedFeeds).toBe(false);
-  });
-
-  it('reads the answer-edit capability, absent or non-true as none, and stores it round-trip', () => {
-    const info = parseServerVersionInfo({ version: '1.6.12', formAnswerEdit: true });
-    expect(info?.formAnswerEdit).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.formAnswerEdit).toBe(true);
-    // 1.6.6 to 1.6.11 never sent it: the switch and "Modifier ma reponse" stay hidden there.
-    expect(parseServerVersionInfo({ version: '1.6.11' })?.formAnswerEdit).toBe(false);
-    expect(
-      parseServerVersionInfo({ version: '1.6.12', formAnswerEdit: 'yes' })?.formAnswerEdit
-    ).toBe(false);
-  });
-
-  it('reads the waiting list capability, absent or non-true as none, and stores it round-trip', () => {
-    const info = parseServerVersionInfo({ version: '1.8.0', formWaitlist: true });
-    expect(info?.formWaitlist).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.formWaitlist).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.7.3' })?.formWaitlist).toBe(false);
-    expect(parseServerVersionInfo({ version: '1.8.0', formWaitlist: 'yes' })?.formWaitlist).toBe(
-      false
-    );
-  });
-
-  it('reads the event reach capability, absent or non-true as none, and stores it round-trip', () => {
-    const info = parseServerVersionInfo({ version: '1.6.12', eventReach: true });
-    expect(info?.eventReach).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.eventReach).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.6.11' })?.eventReach).toBe(false);
-    expect(parseServerVersionInfo({ version: '1.6.12', eventReach: 'yes' })?.eventReach).toBe(
-      false
-    );
   });
 
   it('reads the retention durations in force, absent as null, and stores them round-trip', () => {
@@ -321,11 +273,6 @@ describe('buildAppVersionCheckResult', () => {
       publishQueue: false,
       queuedWrites: false,
       formDrafts: false,
-      gridRequiredSwitch: false,
-      rankedFeeds: false,
-      formAnswerEdit: false,
-      eventReach: false,
-      formWaitlist: false,
       retention: null,
     });
     expect(result.callsMode).toBe('audio');
@@ -355,11 +302,6 @@ describe('buildAppVersionCheckResult', () => {
       publishQueue: false,
       queuedWrites: false,
       formDrafts: false,
-      gridRequiredSwitch: false,
-      rankedFeeds: false,
-      formAnswerEdit: false,
-      eventReach: false,
-      formWaitlist: false,
       retention: null,
     });
     expect(result.belowMinVersion).toBe(true);
@@ -448,11 +390,6 @@ describe('fetchServerAppVersionReliable', () => {
       publishQueue: false,
       queuedWrites: false,
       formDrafts: false,
-      gridRequiredSwitch: false,
-      rankedFeeds: false,
-      formAnswerEdit: false,
-      eventReach: false,
-      formWaitlist: false,
       retention: null,
     });
     expect(fetchFn).toHaveBeenCalledTimes(2);

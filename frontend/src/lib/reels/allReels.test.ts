@@ -37,7 +37,6 @@ it('serves the first page it was handed, then asks the same ranking after its la
     ...BASE,
     offset: 3,
     asOf: 'T',
-    rankedFeeds: true,
     limit: REEL_PAGE,
   });
   await load(3, REEL_PAGE);
@@ -45,7 +44,6 @@ it('serves the first page it was handed, then asks the same ranking after its la
     ...BASE,
     offset: 4,
     asOf: 'T',
-    rankedFeeds: true,
     limit: REEL_PAGE,
   });
 });
@@ -65,7 +63,6 @@ it('a ranking gone between two pages is ranked anew, and a reel already held is 
   expect(listPosts).toHaveBeenLastCalledWith({
     ...BASE,
     offset: 0,
-    rankedFeeds: true,
     limit: REEL_PAGE,
   });
   warn.mockRestore();
@@ -86,14 +83,8 @@ it('the list that ends at the opened post asks nothing', async () => {
   expect(listPosts).not.toHaveBeenCalled();
 });
 
-it('an unranked answer (an older estate) is paged by the viewer count, as before', async () => {
+it('a list with no ranking facts is paged by the viewer count', async () => {
   const load = allReelsLoader([row('a'), row('b')]);
   await load(2, REEL_PAGE);
-  // In the shape its first page was served in, never a ranked page 2 of an unranked page 1.
-  expect(listPosts).toHaveBeenLastCalledWith({
-    ...BASE,
-    offset: 2,
-    rankedFeeds: false,
-    limit: REEL_PAGE,
-  });
+  expect(listPosts).toHaveBeenLastCalledWith({ ...BASE, offset: 2, limit: REEL_PAGE });
 });

@@ -37,7 +37,8 @@ reads `1.12.0` (both do).
 | A cross-tab `outbox_entry_*` event with no `conversationId` (`onTabOutboxEvent`, dated 2026-12-15) | a date, past | **REMOVED**: the shim block and its four tests; `conversationId` is required on the three event types and on their three publishers |
 | A visible system notice with no `message_id` (dated 2026-12-15) | the archive past 90 days AND a floor that mints the id | **KEPT, premise refuted 2026-12-21**: a silent `groupNamed` statement draws a notice with no id of its own, so requiring one would drop it ([entry](#2026-12-15---a-visible-system-notice-with-no-message_id)) |
 | A form editor that cannot draw a priced grid's "Obligatoire" switch (`productGridRequiredOnSave`'s `chosen = false` branch, `revisionItems`, the payload's `gridRequiredSwitch`) | floor `1.6.12` AND the `form_drafts` count of old-editor revisions at 0 | **REMOVED**, count read 0 on both estates 2026-12-21: `productGridRequiredOnSave` reads `item.required === true` alone (both copies of the contract), `ProductGridFormContext` lost its two fields, `revisionItems`, `gridRequiredPayload` and the DTO field are gone, specs updated |
-| The `DEVICE_REVOKED` accusing wording, the keyset pull's `after` date form, the `rankedFeeds`/`formAnswerEdit`/`eventReach`/`formWaitlist`/`myAnswers` client branches, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT**: each is its own pull request (the keyset form is a hot path of the delivery service and wants a deep review) |
+| The client branches for a server older than the client, read from `GET /api/version` or the check: `rankedFeeds` (Pour toi and the ranked CanaReels list, `serverRankedFeeds`, `rankedFeedsKnown`, the `followed` and `feed=all` fallbacks, the `shape: 'followed'` stored marker), `formAnswerEdit`, `eventReach`, `formWaitlist`, `gridRequiredSwitch` (`gridRequiredSwitchOn`, the empty-ORDER rule and its `PRODUCT_GRID_EMPTY` and `PRODUCT_GRID_NOT_REQUIRED` words) and `myAnswers` (the `GET :id/submission` fallback, `getSubmission`) | each flag was introduced by a stable at most `1.8.0` (`git tag --contains`: `1.6.9`, `1.6.12`, `1.7.3`, `1.8.0`), both estates serve `1.12.0` or later and say `true` on `/api/version` (read 2026-12-21), and a rollback never goes below the last stable `1.12.0` | **REMOVED**: the `server*` readers, their fields in `appVersion.ts`, every `false` branch and its tests, the files `gridRequiredGate.ts` and `calendar/eventReach.ts`, five strings (`form_pgrid_refusal_not_required`, `form_view_error_order_empty`, `form_refusal_grid_empty` and the two guest twins); the server's `/api/version` fields stay, always `true`, and `GET :id/submission` stays for older apps. A stored Pour toi copy in the old `followed` shape is still deleted on read (`rowsInListShape`: a device copy, not a capability) |
+| The `DEVICE_REVOKED` accusing wording, the keyset pull's `after` date form, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT**: each is its own pull request (the keyset form is a hot path of the delivery service and wants a deep review) |
 
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
 
@@ -1210,76 +1211,6 @@ notification extension), the client row, `KNOWN_NOTIFICATION_TYPES`, and the des
 `/account/purchases`, where the payment reads `Remboursé`). The type name is shared through the same
 contract file (`refund.notificationTypes`).
 
-### No date yet - a feed client newer than its server - `rankedFeeds` (2026-11-10)
-
-**Site:** `serverRankedFeeds()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read by
-`listPosts` and applied by `wireFeed` in `buildListPostsSearchParams` (`frontend/src/lib/posts/api.ts`);
-the server half is `rankedFeeds: true` in core-service's `GET /api/version`.
-**Why.** The 1.6.9 client's Pour toi is `feed=foryou` and its CanaReels viewer `feed=reels&ranked=true`,
-paged with `asOf`. A stable ships both stores before production deploys, and an older social-service
-refuses `feed=foryou` `400` (`@IsIn`) - the tab would be empty for those days.
-**What the client does.** On an estate that says `rankedFeeds: true` it asks the ranked lists; otherwise
-- an estate that ANSWERED without it - it asks Pour toi as `feed=followed` (the chronological Suivis,
-entities included) and the CanaReels list in its older shape (`feed=all&kind=reel`, newest first),
-with neither `ranked` nor `asOf`; the rows carry no `feedAsOf`, so `nextListPage` pages by the count
-as before. A `Log.d` names the downgrade. **No answer yet is not "no"** (alpha.6, 2026-11-10): the
-capability is kept in `sessionStorage`, so it is `null` on EVERY cold start until the root layout's
-`/api/version` answers, and the feed's first page is asked before that. Read as "no", Pour toi was
-asked as `followed` on a server that serves it, and that answer - a followed association's post
-included - was drawn and stored on the device as Pour toi, until a manual refresh. Now a RANKED list
-with the capability `null` awaits `refreshAppVersionCheck()` (the layout's own request, deduped)
-and decides on its answer (`rankedFeedsKnown` in `posts/api.ts`); every other list asks at once. The
-wait is one round trip on a cold start (the device's stored copy is drawn meanwhile), and up to the
-probe's retry ladder (~26 s) only when `/api/version` does not answer; it is pinned as a decision in
-`versionProbeOnUnlockPath.test.ts` (an open session, never in front of an unlock).
-And **a list never holds another list's rows**: a Pour toi page whose rows lack `feedAsOf` (the
-`followed` shape) is neither kept in the memory tab cache (`writeFeedCache`) nor stored on the
-device (`writeStoredFeedPage`), and a stored Pour toi copy in that shape - what alpha.6 wrote - is
-not drawn and is deleted on its next read (`rowsInListShape`, `posts/rankedFeeds.ts`). **A list
-keeps the shape its first page was served in** until a refresh: `nextListPage` returns
-`rankedFeeds: false` for rows served without ranking facts, so a ranked page 2 is never asked of an
-unranked page 1 - which the server would refuse `400 RANKING_PAGE_INVALID` (a later ranked page
-without `asOf`).
-**Removal condition:** when no estate older than the release carrying `rankedFeeds` is served (both
-estates deployed past 1.6.9), the client branch for `false` may go; the field stays, always `true`.
-
-### No date yet - own answers read back - `myAnswers` (2026-11-21)
-
-**Site:** the fill page's load (`frontend/src/routes/forms/[id]/+page.svelte`, `ownAnswersOf` in
-`frontend/src/lib/forms/ownAnswers.ts`); the server half is `myAnswers` in `GET /api/forms/:id/check?answers=1`.
-**Why.** A store build reaches phones days before production deploys, and a social-service older than
-the field ignores `answers=1` and answers the check without it.
-**What the client does.** An ABSENT `myAnswers` is "not served": the page reads the single answer
-through `GET :id/submission` as before, and lists only the changeable answers of a form taking several.
-Nothing is learned from a refusal. The branch ACCUSES: it logs at warn `[LEGACY] myAnswers not served`
-(`ownAnswersOf`), the line a reader of a device's in-app log sees. It is a client console line, which
-no estate collects, so it says THAT the branch ran, never how often. Pinned by
-`page.ownAnswer.svelte.test.ts` ("an estate older than myAnswers", the tag included).
-**Removal condition:** the branch serves only a new client talking to a social-service that predates
-`myAnswers`. It may go once every estate - dev AND production - runs a server that serves the field,
-that is once the **1.8.0 stable** is deployed on both (`gh release list` says when). The `getSubmission`
-route itself stays for older apps until their own floor.
-
-### No date yet - an answer editor newer than its server - `formAnswerEdit` (2026-11-13)
-
-**Site:** `serverFormAnswerEdit()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read through
-`offersAnswerEdit` and `answerEditPayload` (`frontend/src/lib/forms/answerEditGate.ts`) by the fill page
-and both form editors; the server half is `formAnswerEdit: true` in core-service's `GET /api/version`.
-**Why.** A store build reaches phones days before production deploys. A social-service older than
-migration 166 answers `GET /forms/:id/my-answers` and `PUT /forms/:id/submissions/:id/answers` `404`,
-and its validation strips `allowAnswerEdit` from a form's save.
-**What the client does.** Only on an estate that says `formAnswerEdit: true` does the editor draw the
-switch and send it, and the fill page ask for the caller's changeable answers; on any other answer -
-`false`, or no answer yet (`null`) - neither the switch nor "Modifier ma réponse" is offered and
-nothing is asked: the client never learns the feature by a refusal. Pinned by
-`answerEditGate.test.ts` and `appVersion.test.ts`; the server half by `version.service.spec.ts`.
-**The reverse skew** (an editor of 1.6.6 to 1.6.11 saving a form whose switch is on): its save carries
-no `allowAnswerEdit`, and `FormsService.update` keeps a stored value for an absent field, so the
-switch survives - pinned by `forms.service.public.spec.ts` ("the answer-edit switch across an older
-editor"). Nothing to remove there.
-**Removal condition:** when no estate older than the release carrying `formAnswerEdit` is served (both
-estates deployed past 1.6.12), the client branch for `false` may go; the field stays, always `true`.
-
 ### No date yet - Suivis (`feed=followed`) and the client-placed suggested posts, for installed clients older than 1.6.9 (2026-11-10)
 
 **Site:** the `followed` arm of `PostsService.listPostRows` (`followedFeedSql` in
@@ -1296,37 +1227,6 @@ of `LIST_POST_FEEDS`, its arm and `followedFeedSql`, the `me/suggested-posts` ro
 (a preference stored before 1.6.9 then falls back to the default tab).
 **Cost while it stands:** none - one arm nobody new asks, one route.
 
-### No date yet - an event form newer than its server - `eventReach` (2026-11-13)
-
-**Site:** `serverEventReach()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read by
-`eventReachOffered` (`frontend/src/lib/calendar/eventReach.ts`) on the global agenda and an
-institution's page; the server half is `eventReach: true` in core-service's `GET /api/version`.
-**Why.** A stable ships both stores before production deploys, so for days a phone build that
-requires an institution event's reach talks to a social-service that answers the options route `404`
-and cannot store a reach: the picker would fail to load and "Déposer" would stay disabled - nobody
-could file an institution's event until production deployed.
-**What the client does.** It draws the reach picker, and requires a choice, only on an estate whose
-`/api/version` says `eventReach: true`; otherwise - an older server, or no answer yet - it files the
-event as before, with no picker and no reach. The `404` is never read as the signal.
-**Removal condition:** when no estate older than the release carrying `eventReach` is served (both
-estates deployed past it), the client branch for `false` may go; the field stays, always `true`.
-
-### No date yet - a form editor newer than its server's waiting list - `formWaitlist` (2026-11-23)
-
-**Site:** `serverFormWaitlist()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read by both form
-editors (`waitlistPayload`, `frontend/src/lib/forms/waitlist.ts`); the server half is `formWaitlist: true`
-in core-service's `GET /api/version`.
-**Why.** A stable ships both stores before production deploys, so for days a phone build talks to a
-social-service that strips `waitlistEnabled` from a save (its validation whitelists the body): the switch
-would be drawn, set, and silently not kept.
-**What the client does.** It draws the switch and sends the field only on an estate whose `/api/version`
-says `formWaitlist: true`. The fill page needs no gate of its own: it offers to join only when the
-check carries `waitlist.open`, which an older server never sends, and an older server answers a
-`joinWaitlist` it does not know with the `FORM_FULL` it always gave.
-**Removal condition:** when no estate older than the release carrying `formWaitlist` is served (both
-estates deployed past it), the client branch for `false` may go; the field stays, always `true`
-([forms](frontend/modules/forms.md#a-waiting-list-on-a-limited-form-owner-decision-of-2026-11-23-180)).
-
 ### No date yet - a form editor newer than its server (2026-11-08)
 
 **Site:** `serverFormDrafts()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read by the
@@ -1341,36 +1241,6 @@ older server, or no answer yet - it saves as it always did: one "Enregistrer" th
 published, and an edit saved straight to the form (`PATCH /forms/:id`).
 **Removal condition:** when no estate older than the release carrying `formDrafts` is served (both
 estates deployed past it), the client branch for `false` may go; the field stays, always `true`.
-
-### No date yet - a form editor or fill page newer than its server's priced grids (2026-11-13)
-
-**Site:** `gridRequiredSwitchOn()` (`frontend/src/lib/forms/gridRequiredGate.ts`, over
-`serverGridRequiredSwitch()` in `stores/appVersionCheck.svelte.ts`), read by `FormBuilder`,
-`ProductGridQuestion`, both editor pages (`toFormItemsPayload`) and both fill
-pages and `BookingSheet` (`firstMissingAnswer`'s `gridSwitch`); the server half is
-`gridRequiredSwitch: true` in core-service's `GET /api/version`. Beside it, the words of the two
-codes an older server still says (`PRODUCT_GRID_NOT_REQUIRED` in `productGridDefinitionMessage`,
-`PRODUCT_GRID_EMPTY` in `productGridRefusalMessage`, compared as strings - neither is a contract code
-any more) and the restored `isOrderEmpty`, `ORDER_MISSING_ID`, `revealOrderMissing`.
-**Why.** A stable ships both stores before production deploys, so for days a `1.6.12` phone build
-talks to a social-service before each grid's switch: that server refuses a grid sent
-`required: false` (`PRODUCT_GRID_NOT_REQUIRED`) and its `whitelist` pipe drops `gridRequiredSwitch`,
-so every save of a form with a new (optional by default) grid would fail; and it refuses an answer
-whose visible grids hold no unit between them (`PRODUCT_GRID_EMPTY`), which the new fill page would
-send.
-**What the client does.** Only on an estate whose `/api/version` says `gridRequiredSwitch: true` does
-it draw the switch and the asterisk on a grid, send each grid's flag with the marker, and hold a
-required grid on its own card. Otherwise - an older server, or no answer yet - it behaves as `1.6.11`:
-no switch and no asterisk on a grid, every grid sent `required: true` without the marker, a grid's flag
-ignored by the fill pages, and an empty ORDER across the visible grids held beside the send button
-("Commandez au moins un article"). A newer server reached with the gate still off (no answer yet)
-reads a payload without the marker as an old editor's: it keeps each grid's stored flag ("a form editor
-that cannot draw a priced grid's switch" above), so nothing is lost.
-**Removal condition:** when no estate older than the release carrying `gridRequiredSwitch` is served
-(both estates deployed past it), delete the client branch for `false` (the gate, the `gridSwitch`
-parameters, the `order` kind of `MissingAnswer` and its helpers, the three restored French and English
-strings `form_view_error_order_empty`, `form_refusal_grid_empty`, `form_pgrid_refusal_not_required`, and
-the two string-compared codes) and this entry; the `/api/version` field stays, always `true`.
 
 ### No date yet - a form created by a build that does not know drafts (2026-11-08)
 

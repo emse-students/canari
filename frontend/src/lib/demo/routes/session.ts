@@ -16,7 +16,6 @@ export const DEMO_VERSION = {
   liveReplays: 'off',
   mail: 'off',
   push: 'full',
-  rankedFeeds: false,
   publishQueue: false,
   queuedWrites: false,
   presencePost: true,

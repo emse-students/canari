@@ -27,7 +27,7 @@ describe('nextListPage', () => {
   it('a ranked list asks after its last place served, of its own snapshot, in the ranked shape', () => {
     // Place 1 was withdrawn on the server: the count on screen (2) would ask it again.
     const rows = [row('a', { asOf: 'T', position: 0 }), row('c', { asOf: 'T', position: 2 })];
-    expect(nextListPage(rows, rows.length)).toEqual({ offset: 3, asOf: 'T', rankedFeeds: true });
+    expect(nextListPage(rows, rows.length)).toEqual({ offset: 3, asOf: 'T' });
   });
 
   it('below the window, the last tail row is the cursor', () => {
@@ -36,18 +36,17 @@ describe('nextListPage', () => {
       offset: 5,
       asOf: 'T',
       cursor: 'C4',
-      rankedFeeds: true,
     });
   });
 
   it('a list served without ranking facts keeps that older shape; an empty one follows the estate', () => {
-    expect(nextListPage([row('a'), row('b')], 2)).toEqual({ offset: 2, rankedFeeds: false });
+    expect(nextListPage([row('a'), row('b')], 2)).toEqual({ offset: 2 });
     expect(nextListPage([], 0)).toEqual({ offset: 0 });
   });
 
   it('after a new ranking, the newest snapshot is paged', () => {
     const rows = [row('a', { asOf: 'T1', position: 5 }), row('b', { asOf: 'T2', position: 0 })];
-    expect(nextListPage(rows, 2)).toEqual({ offset: 1, asOf: 'T2', rankedFeeds: true });
+    expect(nextListPage(rows, 2)).toEqual({ offset: 1, asOf: 'T2' });
   });
 });
 
@@ -78,7 +77,7 @@ describe('readNextPage', () => {
     );
     const shown = [row('a', { asOf: 'T', position: 0 }), row('b', { asOf: 'T', position: 1 })];
     const next = await readNextPage({ shown, limit: 2, read });
-    expect(read).toHaveBeenCalledWith({ offset: 2, asOf: 'T', rankedFeeds: true, limit: 2 });
+    expect(read).toHaveBeenCalledWith({ offset: 2, asOf: 'T', limit: 2 });
     expect(ids(next.rows)).toEqual(['a', 'b', 'c', 'd']);
     expect(next.ended).toBe(false);
   });
@@ -95,14 +94,14 @@ describe('readNextPage', () => {
         row('a', { asOf: 'T2', position: 2 }),
       ]);
     const next = await readNextPage({ shown, limit: 3, read });
-    expect(read).toHaveBeenNthCalledWith(2, { offset: 0, rankedFeeds: true, limit: 3 });
+    expect(read).toHaveBeenNthCalledWith(2, { offset: 0, limit: 3 });
     expect(ids(next.rows)).toEqual(['a', 'b', 'x']);
     expect(ids(next.appended)).toEqual(['x']);
     // The rows on screen now carry the new ranking's places: the next page starts after 2.
-    expect(nextListPage(next.rows, 3)).toEqual({ offset: 3, asOf: 'T2', rankedFeeds: true });
+    expect(nextListPage(next.rows, 3)).toEqual({ offset: 3, asOf: 'T2' });
     // Short of a page with the list not ended: reading on was asked of the new ranking.
     expect(read).toHaveBeenCalledTimes(3);
-    expect(read).toHaveBeenLastCalledWith({ offset: 3, asOf: 'T2', rankedFeeds: true, limit: 3 });
+    expect(read).toHaveBeenLastCalledWith({ offset: 3, asOf: 'T2', limit: 3 });
     expect(warn).toHaveBeenCalledWith('RANKED', expect.stringContaining('is gone'));
     warn.mockRestore();
   });
@@ -149,7 +148,7 @@ describe('readNextPage', () => {
   it('a chronological list reads one page, whatever it held', async () => {
     const read = vi.fn(() => Promise.resolve([row('a'), row('b')]));
     const next = await readNextPage({ shown: [row('a')], limit: 2, read });
-    expect(read).toHaveBeenCalledWith({ offset: 1, rankedFeeds: false, limit: 2 });
+    expect(read).toHaveBeenCalledWith({ offset: 1, limit: 2 });
     expect(ids(next.appended)).toEqual(['b']);
   });
 });

@@ -86,7 +86,7 @@ describe('the fill logic around a block', () => {
     expect(Object.keys(selections)).toEqual(['q1']);
     selections.q1 = 'Ada';
     expect(visibleAnswers(items, { ...selections, b1: 'stale' })).toEqual({ q1: 'Ada' });
-    expect(firstMissingAnswer(items, selections, true)).toBeNull();
+    expect(firstMissingAnswer(items, selections)).toBeNull();
     expect([...questionNumbers(items)]).toEqual([['q1', 1]]);
   });
 });
@@ -103,6 +103,6 @@ describe('an older build, which draws every item as a question', () => {
     expect(target.querySelector('img')).not.toBeNull();
     expect(target.textContent).toContain(m.form_view_update_app_to_answer());
     // The rule an older build applies: an unknown type blocks the send only when required.
-    expect(firstMissingAnswer([{ ...text, type: 'some_future_block' }], {}, true)).toBeNull();
+    expect(firstMissingAnswer([{ ...text, type: 'some_future_block' }], {})).toBeNull();
   });
 });

@@ -367,66 +367,6 @@ export function serverFormDrafts(): boolean | null {
   return loadCachedServerInfo()?.formDrafts ?? null;
 }
 
-/**
- * Whether this estate stores each priced grid's own "Obligatoire" switch (`gridRequiredSwitch`), as
- * the last `/api/version` answer said - or `null` when no server has ever answered. Read through
- * `gridRequiredSwitchOn` (`forms/gridRequiredGate.ts`): only `true` draws the switch and drops the
- * order rule (docs/wiki/legacy-compatibility.md, "a form editor or fill page newer than its server's
- * priced grids"). The cached answer counts, for the reason {@link serverPresencePost} gives.
- */
-export function serverGridRequiredSwitch(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.gridRequiredSwitch;
-  return loadCachedServerInfo()?.gridRequiredSwitch ?? null;
-}
-
-/**
- * Whether this estate serves the ranked lists (`rankedFeeds`: Pour toi and the ranked CanaReels
- * viewer), as the last `/api/version` answer said - or `null` when no server has ever answered. Read
- * by `listPosts` (`posts/api.ts`, `rankedFeedsKnown`, which waits for the answer while it is `null`): only `true` asks them (docs/wiki/legacy-compatibility.md,
- * "a feed client newer than its server"). The cached answer counts, for the reason
- * {@link serverPresencePost} gives.
- */
-export function serverRankedFeeds(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.rankedFeeds;
-  return loadCachedServerInfo()?.rankedFeeds ?? null;
-}
-
-/**
- * Whether this estate lets a respondent change their own answer (`formAnswerEdit`), as the last
- * `/api/version` answer said - or `null` when no server has ever answered. The form editors show the
- * switch, and the fill page asks for the caller's changeable answers, only when it is `true`: an
- * older server answers those routes `404` and strips the switch (docs/wiki/legacy-compatibility.md,
- * "an answer editor newer than its server"). The cached answer counts, for the reason
- * {@link serverPresencePost} gives.
- */
-export function serverFormAnswerEdit(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.formAnswerEdit;
-  return loadCachedServerInfo()?.formAnswerEdit ?? null;
-}
-
-/**
- * Whether this estate stores an institution event's reach (`eventReach`), as the last
- * `/api/version` answer said - or `null` when no server has ever answered. The event form offers
- * the reach only when it is `true` (docs/wiki/legacy-compatibility.md, "an event form newer than
- * its server"). The cached answer counts, for the reason {@link serverPresencePost} gives.
- */
-export function serverEventReach(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.eventReach;
-  return loadCachedServerInfo()?.eventReach ?? null;
-}
-
-/**
- * Whether this estate keeps a limited form's waiting list (`formWaitlist`), as the last
- * `/api/version` answer said - or `null` when no server has ever answered. The form editors draw the
- * switch only when it is `true`: an older server strips it from a save (docs/wiki/
- * legacy-compatibility.md, "a form editor newer than its server's waiting list"). The cached answer
- * counts, for the reason {@link serverPresencePost} gives.
- */
-export function serverFormWaitlist(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.formWaitlist;
-  return loadCachedServerInfo()?.formWaitlist ?? null;
-}
-
 /** True when the client is below the server-enforced minimum version. */
 export function isBelowMinClientVersion(): boolean {
   return lastCheck?.belowMinVersion === true;

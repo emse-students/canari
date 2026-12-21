@@ -90,13 +90,12 @@ describe('the waiting list switch in the editors', () => {
     expect(waitlistSettable({ ...limited, allowMultipleSubmissions: true })).toBe(false);
   });
 
-  it('sends nothing to an estate that does not keep the list, and never an inapplicable yes', () => {
-    expect(waitlistPayload(false, true, limited)).toEqual({});
-    expect(waitlistPayload(true, true, limited)).toEqual({ waitlistEnabled: true });
-    expect(waitlistPayload(true, true, { ...limited, anonymous: true })).toEqual({
+  it('never sends an inapplicable yes', () => {
+    expect(waitlistPayload(true, limited)).toEqual({ waitlistEnabled: true });
+    expect(waitlistPayload(true, { ...limited, anonymous: true })).toEqual({
       waitlistEnabled: false,
     });
-    expect(waitlistPayload(true, false, limited)).toEqual({ waitlistEnabled: false });
+    expect(waitlistPayload(false, limited)).toEqual({ waitlistEnabled: false });
   });
 });
 

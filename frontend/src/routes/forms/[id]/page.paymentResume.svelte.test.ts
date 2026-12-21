@@ -72,7 +72,6 @@ vi.mock('$lib/forms/api', async (orig) => ({
       ...api.form,
     }),
   checkSubmission: () => api.check(),
-  getSubmission: () => Promise.resolve(null),
   resumeSubmissionPayment: (id: string, body: unknown) => api.resume(id, body),
   switchSubmissionToCash: (id: string) => api.toCash(id),
   confirmSubmissionPayment: () => api.confirm(),

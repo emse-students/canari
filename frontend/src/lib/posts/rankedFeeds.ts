@@ -15,17 +15,11 @@ import { Log } from '$lib/utils/Log';
  * Whether `rows` were served in the shape of the list `feed` names: a page of Pour toi carries the
  * ranking facts on every row (`feedAsOf`); one without them was the old `followed` list - another
  * list, associations included - and must never be kept or drawn as Pour toi (alpha.6, 2026-11-10).
- * THE SHAPE FOLLOWS THE ESTATE: `rankedEstate` is `false` only when the estate SAYS it serves no
- * ranked list (`rankedFeeds: false`), and there the `followed` rows are the documented fallback
- * page, kept as served. Unknown counts as ranked (Pour toi is then asked as `foryou`). Every other
- * list has one shape. An empty page holds no other list's rows.
+ * Every other list has one shape. An empty page holds no other list's rows. This guards the
+ * copies a device may still hold from that build (stored or cached), never a capability.
  */
-export function rowsInListShape(
-  feed: string,
-  rows: readonly PostEntity[],
-  rankedEstate: boolean
-): boolean {
-  if (feed !== 'foryou' || !rankedEstate) return true;
+export function rowsInListShape(feed: string, rows: readonly PostEntity[]): boolean {
+  if (feed !== 'foryou') return true;
   return rows.every((r) => typeof r.feedAsOf === 'string');
 }
 
@@ -36,13 +30,6 @@ export interface ListPage {
   asOf?: string;
   /** A ranked list's tail: the last tail row served. */
   cursor?: string;
-  /**
-   * THE SHAPE OF THE LIST, fixed by its first page: `true` when it was served ranked, `false` when
-   * it was served in the older shape (a first launch that asked before the estate's capabilities
-   * were read). Undefined for an empty list: the first page follows the estate. A list is never
-   * paged in a shape other than the one its first page was served in, until a refresh.
-   */
-  rankedFeeds?: boolean;
 }
 
 /** The stable code of a ranked page whose snapshot is gone (`410`, `for-you-feed.ts`). */
@@ -75,16 +62,11 @@ export function nextListPage(rows: readonly PostEntity[], fallbackOffset: number
       last = row;
     }
   }
-  if (!last) {
-    return rows.length > 0
-      ? { offset: fallbackOffset, rankedFeeds: false }
-      : { offset: fallbackOffset };
-  }
+  if (!last) return { offset: fallbackOffset };
   return {
     offset: last.feedPosition! + 1,
     asOf: last.feedAsOf,
     ...(last.feedCursor ? { cursor: last.feedCursor } : {}),
-    rankedFeeds: true,
   };
 }
 
@@ -158,7 +140,7 @@ export async function readNextPage(input: {
         'RANKED',
         `the ranking of ${page.asOf} is gone at offset ${page.offset} - ranked anew, the rows on screen kept`
       );
-      page = { offset: 0, rankedFeeds: true };
+      page = { offset: 0 };
       raw = await read({ ...page, limit });
     }
     const merged = mergeListPage(rows, raw);

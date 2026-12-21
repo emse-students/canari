@@ -107,7 +107,7 @@
     Plus,
   } from '@lucide/svelte';
   import { createEventPoster } from '$lib/calendar/eventPoster.svelte';
-  import { eventReachOffered } from '$lib/calendar/eventReach';
+  import { institutionReachOffered } from '$lib/posts/institutionReach';
   import {
     eventParamOf,
     fromPostOf,
@@ -650,7 +650,7 @@
     // files its events or validates them - which is what the server checks (`event-presentation.ts`).
     canSetPresentation: mayPresentNeutralOn(depositValues.targetAssociationId),
     // AN INSTITUTION'S EVENT CHOOSES ITS REACH (owner, 2026-11-13): "Au nom de" is an institution.
-    canSetReach: eventReachOffered(reachOwner?.type),
+    canSetReach: institutionReachOffered(reachOwner?.type),
   });
 
   /** Whether the viewer may file a neutral event on `associationId`: a BDE whose agenda they manage. */

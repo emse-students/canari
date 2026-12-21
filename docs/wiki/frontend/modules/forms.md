@@ -1785,9 +1785,9 @@ seat, the cotisation grant. It never reaches the payment provider.
    non-empty cells), so a retry, a payment or a grant committed meanwhile refuses rather than
    overwrites; then `answers` and `editedAt = now()` - nothing else.
 
-**Version skew.** The client offers the switch and "Modifier ma réponse", and asks the routes below,
-only on an estate whose `/api/version` says `formAnswerEdit: true`; an editor older than the switch
-saving a form keeps the stored value ([legacy-compatibility](../../legacy-compatibility.md#no-date-yet---an-answer-editor-newer-than-its-server---formansweredit-2026-11-13)).
+**Version skew.** The client always offers the switch and "Modifier ma réponse" and asks the routes below
+(the capability gate was retired with the 1.12.0 floor, [legacy-compatibility](../../legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)); an editor
+older than the switch saving a form keeps the stored value.
 
 `GET /api/forms/:id/my-answers` lists the caller's rows that may be changed, newest first, each with
 its `lockedItemIds`; empty when the switch is off, the form anonymous or not open. The fill page
@@ -1827,7 +1827,7 @@ With the switch OFF the answer is still shown, read-only: [a respondent sees the
 NULL` and `submissions."priceLockedItemIds" jsonb NULL` (the price snapshot above). Reverse: drop the
 three columns (written in the file).
 
-**Tests**: `answer-edit.spec.ts` (the lock rule, the row's own `lines` united with it, and `sameAnswer`), `answerEditGate.test.ts` and `appVersion.test.ts` (the capability gate), `forms.service.public.spec.ts` (an older editor's save keeps the switch), `answer-edit.integration.spec.ts`
+**Tests**: `answer-edit.spec.ts` (the lock rule, the row's own `lines` united with it, and `sameAnswer`), `answerEditGate.test.ts` (who is offered the change), `forms.service.public.spec.ts` (an older editor's save keeps the switch), `answer-edit.integration.spec.ts`
 against PostgreSQL (CI's `test-social-integration`): an edit done in place, a locked question refused
 on a paid answer, pending cash locked too, a full form keeping its seat, a hidden answer dropped, a
 closed form, an anonymous form and a switch-off form refused, another person's answer 404, a
@@ -1864,10 +1864,9 @@ is never among them, so another account reads exactly what an account with no an
 first, each the submitter's allowlist (`toSubmitterView`) plus `lockedItemIds` (`rowLockedItemIds`,
 the edit's own lock rule). Only when asked: the feed's cards call the same check and do not ask. On
 an ANONYMOUS form it is always `[]` and no submission is read (`noOwnAnswerOnAnonymous`): its rows
-name nobody. No new route, no migration, no version flag: an estate older than the field omits it,
-and the page then reads the single answer through `GET :id/submission` as it always did, logging
-`[LEGACY] myAnswers not served` at warn
-([legacy-compatibility](../../legacy-compatibility.md#no-date-yet---own-answers-read-back---myanswers-2026-11-21)).
+name nobody. No new route, no migration, no version flag. A check that carries no `myAnswers` although the page asked for them is a defect and is logged
+at warn (`ownAnswersOf`); the page reads it as no answer of the caller's. The `GET :id/submission` fallback and its client reader were
+retired with the 1.12.0 floor ([legacy-compatibility](../../legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
 
 **Anonymous forms: no copy of the answer on the device - owner decision, 2026-11-21.** A device
 copy written at submit (an account-scoped IndexedDB erased at sign-out) was built first and REMOVED
@@ -3470,8 +3469,7 @@ they are kept.
 where a line means something (`waitlistApplies` in `apps/social-service/src/forms/waitlist.ts`, mirrored
 by `waitlistSettable` in `frontend/src/lib/forms/waitlist.ts`): a capacity, named answers (an anonymous
 answer has nobody to promote) and one answer per person (a second answer is not a place in line, so a
-public form, which takes several, never has one). The editors draw the switch only on an estate that
-says it keeps the list (`formWaitlist` in `/api/version`; an older social-service strips the field), and
+public form, which takes several, never has one). The editors always draw the switch (the `formWaitlist` capability gate went with the 1.12.0 floor), and
 a save sends `false` under a setting that rules it out. Turning the switch off stops NEW arrivals only:
 answers already in line keep their place and are still promoted.
 
@@ -3761,17 +3759,11 @@ and the ROLLBACK statement of its header.
 page still holds a send on "Commandez au moins un article" across the grids (stricter than the server)
 and does not mark a required grid's card - the server's `FORM_ANSWER_MISSING` then words it.
 
-**A newer app reaching a SERVER older than the switch** (a store build lives on phones days before
-production deploys) is the reverse hazard: that server refuses a grid sent optional
-(`PRODUCT_GRID_NOT_REQUIRED`), drops `gridRequiredSwitch`, and refuses an empty order
-(`PRODUCT_GRID_EMPTY`). So core-service's `GET /api/version` says `gridRequiredSwitch: true`, and the
-client reads it through ONE gate, `gridRequiredSwitchOn()` (`lib/forms/gridRequiredGate.ts`). Off -
-an older server, or no answer yet - the editor draws no switch and no asterisk on a grid and sends
-every grid `required: true` without the marker; the fill pages ignore a grid's flag and hold an
-empty ORDER across the visible grids beside the send button (`firstMissingAnswer(..., gridSwitch)`,
-kind `order`). The two old codes keep their words. [LEGACY] in
-[legacy-compatibility](../../legacy-compatibility.md), "a form editor or fill page newer than its
-server's priced grids".
+**A newer app reaching a SERVER older than the switch** was the reverse hazard (that server refused a grid sent
+optional, `PRODUCT_GRID_NOT_REQUIRED`, and an empty order, `PRODUCT_GRID_EMPTY`): a client gate read
+`gridRequiredSwitch` from `/api/version` for it. Both estates now serve past the 1.12.0 floor, so the gate, the
+empty-ORDER rule and the two codes' words were retired ([legacy-compatibility](../../legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)); core-service
+still says `gridRequiredSwitch: true`.
 
 **An empty send on a once-only form is that person's answer.** A send with every grid optional and
 empty is stored `free` at 0, and `answerHoldingWhere` counts `free`: on a form with

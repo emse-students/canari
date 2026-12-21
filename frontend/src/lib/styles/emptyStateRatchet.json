@@ -18,7 +18,6 @@
   "src/routes/admin/legacy-cotisations/+page.svelte": 1,
   "src/routes/directory/+page.svelte": 1,
   "src/routes/documents/+page.svelte": 1,
-  "src/routes/f/[id]/+page.svelte": 1,
   "src/routes/posts/+page.svelte": 3,
   "src/routes/posts/[postId]/+page.svelte": 1
 }

@@ -607,8 +607,8 @@
    * params as it took them BEFORE its await, never `data.feedParams` read after it.
    */
   function buildListOptions(params: FeedCacheParams, page: ListPage & { limit: number }) {
-    // A ranked tab (Pour toi) is paged by its snapshot, after the last place served, in the shape
-    // its first page was served in (`rankedFeeds.ts`); a chronological one by the count on screen.
+    // A ranked tab (Pour toi) is paged by its snapshot, after the last place served
+    // (`rankedFeeds.ts`); a chronological one by the count on screen.
     return { ...page, ...params };
   }
 

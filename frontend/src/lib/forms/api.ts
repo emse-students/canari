@@ -600,12 +600,6 @@ export async function deleteFormImage(id: string): Promise<Form> {
   return res.json();
 }
 
-export async function getSubmission(formId: string): Promise<any> {
-  const res = await apiFetch(`${socialUrl()}/api/forms/${formId}/submission`);
-  if (!res.ok) throw await refusal(res, 'Failed to fetch submission');
-  return res.json();
-}
-
 /** One group of a pricing criterion still to be resolved from the submitter's answers. */
 export interface AnswerDimensionView {
   id: string;

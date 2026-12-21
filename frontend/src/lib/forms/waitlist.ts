@@ -138,15 +138,12 @@ export function waitlistSettable(form: WaitlistSettings): boolean {
 }
 
 /**
- * What a form save sends of the switch: nothing to an estate that does not keep the list (it would
- * strip it), and `false` on a form where the list cannot apply, so a switch left on under a setting
- * that rules it out is never stored as on.
+ * What a form save sends of the switch: `false` on a form where the list cannot apply, so a switch
+ * left on under a setting that rules it out is never stored as on.
  */
 export function waitlistPayload(
-  estateServes: boolean,
   enabled: boolean,
   form: WaitlistSettings
-): { waitlistEnabled?: boolean } {
-  if (!estateServes) return {};
+): { waitlistEnabled: boolean } {
   return { waitlistEnabled: enabled && waitlistSettable(form) };
 }
