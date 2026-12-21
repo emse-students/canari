@@ -25,6 +25,7 @@
  * vendored plugin and an iOS build to verify.
  */
 
+import { invoke } from '@tauri-apps/api/core';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { isTauriRuntime } from '$lib/utils/openExternal';
 import { detectRuntimeDeviceOs } from '$lib/mls-client/mlsPlatform';
@@ -181,7 +182,6 @@ function exclusively<T>(task: () => Promise<T>): Promise<T> {
 
 /** Asks the native side what the file holds, without touching the plugin store. */
 async function probeNativeCredential(): Promise<NativeCredentialProbe> {
-  const { invoke } = await import('@tauri-apps/api/core');
   return await invoke<NativeCredentialProbe>('native_credential_probe');
 }
 
