@@ -4588,6 +4588,7 @@
   "calendar_day_add_aria": "Add an event on {date}",
   "calendar_association_filter_button": "Associations",
   "calendar_association_filter_title": "Associations shown",
+  "calendar_association_filter_empty": "No association has events in this period.",
   "calendar_association_filter_show_all": "Show all",
   "calendar_upcoming_title": "Coming up",
   "calendar_upcoming_today": "today",

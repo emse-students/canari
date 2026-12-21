@@ -1,3 +1,4 @@
+import { formAreaRefusal } from '../common/form-refusal-codes';
 import { BadRequestException } from '@nestjs/common';
 import { OTHERS_BUCKET_ID, type Dimension } from '../pricing/audience';
 import { allCellKeys, pricedQuestionIds, type PriceMatrix } from '../pricing/price-matrix';
@@ -85,8 +86,11 @@ export function assertUniqueItemIds(
       return;
     }
     throw new BadRequestException(
-      `Questions ${first + 1} ("${list[first].label ?? ''}") and ${index + 1} ` +
-        `("${item.label ?? ''}") share the id ${item.id}; each needs its own.`
+      formAreaRefusal(
+        'FORM_ITEM_ID_DUPLICATE',
+        `Questions ${first + 1} ("${list[first].label ?? ''}") and ${index + 1} ` +
+          `("${item.label ?? ''}") share the id ${item.id}; each needs its own.`
+      )
     );
   });
 }

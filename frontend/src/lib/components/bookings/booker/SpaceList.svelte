@@ -1,7 +1,7 @@
 <script lang="ts">
   import { CalendarClock, ChevronRight, Search } from '@lucide/svelte';
   import SpacePoster from '$lib/components/bookings/SpacePoster.svelte';
-  import { controlClass } from '$lib/components/ui/controlClasses';
+  import Input from '$lib/components/ui/Input.svelte';
   import type { ListedSpace } from '$lib/bookings/api';
   import { resourcesLabel } from '$lib/bookings/bookingRow';
   import { groupSpaces } from '$lib/bookings/groupSpaces';
@@ -53,20 +53,17 @@
 
 <div class="space-y-3">
   {#if spaces.length >= SEARCH_FROM}
-    <div class="relative">
-      <Search
-        size={16}
-        class="text-text-muted pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2"
-        aria-hidden="true"
-      />
-      <input
-        type="search"
-        bind:value={query}
-        placeholder={m.bookings_spaces_search_placeholder()}
-        aria-label={m.bookings_spaces_search_placeholder()}
-        class="{controlClass(false, 'compact')} pl-10"
-      />
-    </div>
+    <Input
+      type="search"
+      bind:value={query}
+      placeholder={m.bookings_spaces_search_placeholder()}
+      aria-label={m.bookings_spaces_search_placeholder()}
+      density="compact"
+    >
+      {#snippet leading()}
+        <Search size={16} class="text-text-muted" aria-hidden="true" />
+      {/snippet}
+    </Input>
   {/if}
   {#if groups.length === 0}
     <p class="text-text-muted py-4 text-center text-sm">{m.bookings_spaces_no_match()}</p>

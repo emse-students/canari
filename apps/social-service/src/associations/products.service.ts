@@ -1730,9 +1730,11 @@ export class ProductsService {
         const paymentTarget = await this.resolvePaymentTargetFor(asso);
         if (!paymentTarget.ready) {
           throw new BadRequestException(
-            paymentTarget.delegated
-              ? 'The parent association this club delegates payments to has not completed onboarding, so nothing can be put on sale yet.'
-              : 'Complete the online-payment onboarding before putting a product on sale.'
+            associationRefusal(
+              paymentTarget.delegated
+                ? 'PRODUCT_PARENT_ONBOARDING_INCOMPLETE'
+                : 'PRODUCT_PAYMENT_ONBOARDING_INCOMPLETE'
+            )
           );
         }
       }
@@ -2082,8 +2084,11 @@ export class ProductsService {
     if (clash) {
       throw new BadRequestException(
         variantKey
-          ? `Tier "${variantKey}" already exists for this association`
-          : 'This association already has a base tier'
+          ? associationRefusal(
+              'TIER_VARIANT_EXISTS',
+              `Tier "${variantKey}" already exists for this association`
+            )
+          : associationRefusal('TIER_BASE_EXISTS')
       );
     }
   }
@@ -3503,7 +3508,9 @@ export class ProductsService {
           `cause=${paymentTarget.readinessCause ?? 'none'})`
       );
       if (paymentTarget.provider === 'disabled') {
-        throw new BadRequestException(PAYMENTS_DISABLED_MESSAGE);
+        throw new BadRequestException(
+          associationRefusal('PAYMENTS_DISABLED', PAYMENTS_DISABLED_MESSAGE)
+        );
       }
       throw paymentsNotReady(paymentTarget.readinessCause, paymentTarget.delegated);
     }
@@ -4066,9 +4073,7 @@ export class ProductsService {
         `[SHOP] rejected: product=${product.id.slice(0, 8)} gating not satisfied for user=${userId.slice(0, 8)}`
       );
       throw requiredTags.length > 0
-        ? new ForbiddenException(
-            'This product is reserved to users holding one of the required tags'
-          )
+        ? new ForbiddenException(associationRefusal('PRODUCT_RESERVED_TO_TAGS'))
         : new ForbiddenException({
             code: PRODUCT_COTISANTS_ONLY,
             message: "This product is reserved to the association's cotisants",

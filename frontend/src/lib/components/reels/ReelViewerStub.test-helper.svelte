@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import type { PostEntity } from '$lib/posts/api';
   /**
    * Stands in for `ReelViewer` in the chat tests: what it was handed, and whether it would ask the
@@ -30,11 +31,11 @@
 >
   <!-- What the real viewer does when its player meets the 410: tells the opener. -->
   {#if onMediaGone}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       aria-label="410"
       data-reel-viewer-stub-gone
       onclick={() => onMediaGone(startPost.id)}
-    ></button>
+    ></Button>
   {/if}
 </div>

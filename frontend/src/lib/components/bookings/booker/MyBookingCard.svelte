@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
   import AddEventToCalendarButton from '$lib/components/calendar/AddEventToCalendarButton.svelte';
   import { Bell, X } from '@lucide/svelte';
@@ -147,22 +148,14 @@
         />
       {/if}
       {#if booking.holder}
-        <button
-          type="button"
-          onclick={cancel}
-          class="text-red-err hover:bg-red-err/10 ml-auto inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors"
-        >
+        <Button variant="danger-outline" size="compact" onclick={cancel} class="ml-auto">
           <X size={14} aria-hidden="true" />
           {m.bookings_cancel_action()}
-        </button>
+        </Button>
       {:else if booking.mine}
-        <button
-          type="button"
-          onclick={withdraw}
-          class="text-text-muted hover:text-red-err ml-auto rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors"
-        >
+        <Button variant="ghost" size="compact" onclick={withdraw} class="ml-auto">
           {m.bookings_withdraw_action()}
-        </button>
+        </Button>
       {/if}
     </div>
   {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * The CanaReels shutter: ONE button, a tap for a photo and a long press for a video, inside a ring
    * that fills to the 90 s cap (C4) (`reelCapture.ts` says how a press is told apart).
@@ -232,8 +233,8 @@
         <Lock size={22} strokeWidth={2.5} />
       </span>
     {/if}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="focus-visible:ring-accent-icon relative h-20 w-20 touch-none rounded-full outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-2 disabled:opacity-40"
       aria-label={recording ? m.reels_shutter_stop() : m.reels_shutter_capture()}
       aria-pressed={recording}
@@ -245,7 +246,7 @@
       onpointercancel={cancel}
       onlostpointercapture={lostCapture}
       onkeydown={key}
-      oncontextmenu={(e) => e.preventDefault()}
+      oncontextmenu={(e: Event) => e.preventDefault()}
     >
       <svg
         viewBox="0 0 100 100"
@@ -272,6 +273,6 @@
           ? 'bg-accent inset-6 rounded-lg'
           : 'bg-white'}"
       ></span>
-    </button>
+    </Button>
   </div>
 </div>

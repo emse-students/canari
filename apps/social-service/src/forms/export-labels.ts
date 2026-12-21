@@ -1,3 +1,4 @@
+import { formAreaRefusal } from '../common/form-refusal-codes';
 import { BadRequestException } from '@nestjs/common';
 
 /**
@@ -197,29 +198,38 @@ const REQUIRED = ['date', 'firstName', 'lastName', 'amount', 'status'] as const;
  * wrong file that looks right.
  */
 export function parseExportLabels(raw: string | undefined): ExportLabels {
-  if (!raw) throw new BadRequestException('export labels are required');
+  if (!raw) throw new BadRequestException(formAreaRefusal('EXPORT_LABELS_REQUIRED'));
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new BadRequestException('export labels are not valid JSON');
+    throw new BadRequestException(formAreaRefusal('EXPORT_LABELS_NOT_JSON'));
   }
 
   if (typeof parsed !== 'object' || parsed === null)
-    throw new BadRequestException('export labels must be an object');
+    throw new BadRequestException(formAreaRefusal('EXPORT_LABELS_NOT_OBJECT'));
 
   const labels = parsed as Record<string, unknown>;
   for (const key of REQUIRED)
     if (typeof labels[key] !== 'string' || labels[key] === '')
-      throw new BadRequestException(`export label "${key}" is missing`);
+      throw new BadRequestException(
+        formAreaRefusal('EXPORT_LABEL_MISSING', `export label "${key}" is missing`)
+      );
 
   const statuses = labels.statuses;
   if (typeof statuses !== 'object' || statuses === null || Array.isArray(statuses))
-    throw new BadRequestException('export label "statuses" is missing');
+    throw new BadRequestException(
+      formAreaRefusal('EXPORT_LABEL_MISSING', 'export label "statuses" is missing')
+    );
   for (const [status, label] of Object.entries(statuses))
     if (typeof label !== 'string')
-      throw new BadRequestException(`export label for status "${status}" is not a string`);
+      throw new BadRequestException(
+        formAreaRefusal(
+          'EXPORT_LABEL_NOT_A_STRING',
+          `export label for status "${status}" is not a string`
+        )
+      );
 
   for (const key of [
     'file',
@@ -232,7 +242,12 @@ export function parseExportLabels(raw: string | undefined): ExportLabels {
     'reference',
   ] as const)
     if (labels[key] !== undefined && (typeof labels[key] !== 'string' || labels[key] === ''))
-      throw new BadRequestException(`export label "${key}" must be a non-empty string`);
+      throw new BadRequestException(
+        formAreaRefusal(
+          'EXPORT_LABEL_NOT_A_STRING',
+          `export label "${key}" must be a non-empty string`
+        )
+      );
 
   if (labels.methods !== undefined) {
     const methods = labels.methods;
@@ -242,20 +257,29 @@ export function parseExportLabels(raw: string | undefined): ExportLabels {
       Array.isArray(methods) ||
       Object.values(methods).some((v) => typeof v !== 'string')
     )
-      throw new BadRequestException('export label "methods" must be an object of strings');
+      throw new BadRequestException(formAreaRefusal('EXPORT_LABEL_GROUP_INVALID'));
   }
 
   if (labels.identity !== undefined) {
     const identity = labels.identity;
     if (typeof identity !== 'object' || identity === null || Array.isArray(identity))
-      throw new BadRequestException('export label "identity" must be an object');
+      throw new BadRequestException(
+        formAreaRefusal('EXPORT_LABEL_GROUP_INVALID', 'export label "identity" must be an object')
+      );
     const words = identity as Record<string, unknown>;
     for (const key of IDENTITY_KEYS)
       if (typeof words[key] !== 'string' || words[key] === '')
-        throw new BadRequestException(`export label "identity.${key}" is missing`);
+        throw new BadRequestException(
+          formAreaRefusal('EXPORT_LABEL_MISSING', `export label "identity.${key}" is missing`)
+        );
     for (const key of ['source', 'sourceAccount', 'sourceDeclared'] as const)
       if (words[key] !== undefined && (typeof words[key] !== 'string' || words[key] === ''))
-        throw new BadRequestException(`export label "identity.${key}" must be a non-empty string`);
+        throw new BadRequestException(
+          formAreaRefusal(
+            'EXPORT_LABEL_NOT_A_STRING',
+            `export label "identity.${key}" must be a non-empty string`
+          )
+        );
     const campuses = words.campuses;
     if (
       typeof campuses !== 'object' ||
@@ -263,17 +287,26 @@ export function parseExportLabels(raw: string | undefined): ExportLabels {
       Array.isArray(campuses) ||
       Object.values(campuses).some((v) => typeof v !== 'string')
     )
-      throw new BadRequestException('export label "identity.campuses" is missing');
+      throw new BadRequestException(
+        formAreaRefusal('EXPORT_LABEL_MISSING', 'export label "identity.campuses" is missing')
+      );
   }
 
   if (labels.productGrid !== undefined) {
     const grid = labels.productGrid;
     if (typeof grid !== 'object' || grid === null || Array.isArray(grid))
-      throw new BadRequestException('export label "productGrid" must be an object');
+      throw new BadRequestException(
+        formAreaRefusal(
+          'EXPORT_LABEL_GROUP_INVALID',
+          'export label "productGrid" must be an object'
+        )
+      );
     for (const key of PRODUCT_GRID_KEYS) {
       const value = (grid as Record<string, unknown>)[key];
       if (typeof value !== 'string' || value === '')
-        throw new BadRequestException(`export label "productGrid.${key}" is missing`);
+        throw new BadRequestException(
+          formAreaRefusal('EXPORT_LABEL_MISSING', `export label "productGrid.${key}" is missing`)
+        );
     }
   }
 

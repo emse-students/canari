@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { onMount } from 'svelte';
   import { RotateCcw, X } from '@lucide/svelte';
@@ -108,16 +109,16 @@
               {resourceName(b.resourceId)} - {b.holderName ?? m.bookings_stranded_unnamed()}
             </p>
           </div>
-          <button
-            type="button"
-            class="border-red-err/30 text-red-err hover:bg-red-err/10 inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-40"
+          <Button
+            variant="danger-outline"
+            size="compact"
             aria-label={m.bookings_stranded_cancel_aria({ when: when(b) })}
             disabled={cancelling !== null}
             onclick={() => cancel(b)}
           >
             <X size={14} />
             {m.bookings_stranded_cancel()}
-          </button>
+          </Button>
         </li>
       {/each}
     </ul>
@@ -127,14 +128,10 @@
     {#if !error && live.length === 0}
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p class="text-green-ok text-sm" role="status">{m.bookings_stranded_cleared()}</p>
-        <button
-          type="button"
-          onclick={onRetry}
-          class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold transition-colors"
-        >
+        <Button onclick={onRetry}>
           <RotateCcw size={15} />
           {m.bookings_stranded_retry()}
-        </button>
+        </Button>
       </div>
     {/if}
   {/if}

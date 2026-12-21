@@ -5643,9 +5643,12 @@ ${rejectionReason}`
 
     if (existing) {
       throw new ConflictException({
+        ...associationRefusal(
+          'DOCUMENT_NAME_TAKEN',
+          `A document named "${existing.name}" already exists in this vault`
+        ),
         conflict: true,
         existingDocId: existing.id,
-        message: `A document named "${existing.name}" already exists in this vault`,
       });
     }
 
@@ -7931,7 +7934,9 @@ ${rejectionReason}`
     const target = await this.resolvePaymentTarget(asso);
     if (target.ready) return;
     if (target.provider === 'disabled') {
-      throw new BadRequestException(PAYMENTS_DISABLED_MESSAGE);
+      throw new BadRequestException(
+        associationRefusal('PAYMENTS_DISABLED', PAYMENTS_DISABLED_MESSAGE)
+      );
     }
     this.logger.warn(
       `[PAYMENTS] association ${sanitizeLog(associationId)} cannot take payments: ` +

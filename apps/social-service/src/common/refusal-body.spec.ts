@@ -1,9 +1,10 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { ConflictException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { refusalBody } from './refusal-body';
 import * as shared from './refusal-codes';
 import { ASSOCIATION_REFUSALS, associationRefusal } from './association-refusal-codes';
+import { FORM_REFUSALS, formAreaRefusal } from './form-refusal-codes';
 import {
   ACCOUNT_RESTRICTED,
   ASSOCIATION_NOT_FOUND,
@@ -58,19 +59,54 @@ const PROJECT_CLASSES = new Set(
   )
 );
 
+/** The builders whose result is a coded refusal body. */
+const BUILDER_CALL = /^(?:refusalBody|associationRefusal|formAreaRefusal|\w+Body)\(/;
+
 /**
- * Every `throw new XxxException('a sentence')` of `source`: a refusal told by its prose alone. ANY
- * `\w+Exception` counts but a project class found by `extends` (it has its own code), so a built-in
- * class nobody listed cannot slip through.
+ * Locals that hold a coded body built a few lines above (a typed refusal returned by a function, or a
+ * `{ code, message }` literal chosen by a branch), per file under `src/`. An identifier anywhere
+ * else is flagged: it is a value no reader can see a code in.
  */
-function proseThrows(source: string): string[] {
+const CODED_LOCALS: Record<string, string[]> = {
+  'associations/poster.service.ts': ['payload'],
+  'associations/products.service.ts': ['refusal'],
+  'forms/forms.service.ts': ['disabled', 'refusal'],
+  'forms/product-grid.ts': ['body'],
+};
+
+/**
+ * Every `new XxxException(arg)` of `source` whose argument is NOT a coded refusal: the only good
+ * argument is a builder call (`refusalBody`, `xxxBody`, `associationRefusal`, `formAreaRefusal`) or
+ * an object literal naming its `code`. A string, a template, an identifier or no argument at all is
+ * a refusal told by its prose alone (or by a value no reader can see a code in). ANY `\w+Exception`
+ * counts but a project class found by `extends` (it has its own code), so a built-in class nobody
+ * listed cannot slip through.
+ */
+function proseThrows(source: string, file = ''): string[] {
   const found = new Set<string>();
-  const prose = /(?:throw|return) new (\w+Exception)\(\s*(['"`][^'"`]*['"`])/g;
-  // A no-argument built-in carries its generic reason phrase, no code.
-  const bare = /(?:throw|return) new (\w+Exception)\(\s*(['"`][^'"`]*['"`]|)\s*\)/g;
-  for (const m of source.matchAll(prose)) if (!PROJECT_CLASSES.has(m[1])) found.add(m[2]);
-  for (const m of source.matchAll(bare))
-    if (!PROJECT_CLASSES.has(m[1])) found.add(m[2] || '(no argument)');
+  for (const m of source.matchAll(/new (\w+Exception)\(\s*/g)) {
+    if (PROJECT_CLASSES.has(m[1])) continue;
+    const rest = source.slice(m.index + m[0].length);
+    if (BUILDER_CALL.test(rest)) continue;
+    if (rest.startsWith('{') && /\bcode\b/.test(rest.slice(0, 300))) continue;
+    // `{ ...associationRefusal('X', 'detail'), extra }`: a builder body with fields the client reads.
+    if (/^\{\s*\.\.\.(?:refusalBody|associationRefusal|formAreaRefusal|\w+Body)\(/.test(rest))
+      continue;
+    // `cond ? CODED : CODED`: both branches a builder call or a coded object literal.
+    const coded = String.raw`(?:\{\s*code\b|(?:refusalBody|associationRefusal|formAreaRefusal|\w+Body)\()`;
+    if (new RegExp(String.raw`^[\w.' =!\s]+\?\s*${coded}[\s\S]{0,700}?:\s*${coded}`).test(rest))
+      continue;
+    const identifier = rest.match(/^(\w+)\)/)?.[1];
+    if (identifier && CODED_LOCALS[file.replace(/\\/g, '/')]?.includes(identifier)) continue;
+    found.add(
+      rest.startsWith(')')
+        ? '(no argument)'
+        : rest
+            .slice(0, 60)
+            .split('\n')[0]
+            .replace(/\)?;?$/, '')
+    );
+  }
   return [...found];
 }
 
@@ -90,6 +126,12 @@ const CLASS_STATUS: Record<string, number> = {
   GatewayTimeoutException: 504,
 };
 
+/** The status a `new HttpException(body, HttpStatus.X)` carries, read from its second argument. */
+function httpExceptionStatus(call: string): number | undefined {
+  const named = call.match(/HttpStatus\.(\w+)/)?.[1];
+  return named === undefined ? undefined : (HttpStatus as unknown as Record<string, number>)[named];
+}
+
 /** The status each `xxxBody` builder of refusal-codes.ts answers (called with placeholder arguments). */
 const BUILDER_STATUS = new Map<string, number>(
   Object.entries(shared)
@@ -107,10 +149,18 @@ const BUILDER_STATUS = new Map<string, number>(
  */
 function statusMismatches(source: string): string[] {
   const out: string[] = [];
-  const registry = ASSOCIATION_REFUSALS as Record<string, readonly [number, string]>;
-  for (const m of source.matchAll(/new (\w+Exception)\(\s*associationRefusal\(\s*'(\w+)'/g)) {
-    const row = registry[m[2]];
-    if (CLASS_STATUS[m[1]] !== row?.[0]) out.push(`${m[1]}(${m[2]}) vs ${row?.[0]}`);
+  const registries: Array<[string, Record<string, readonly [number, string]>]> = [
+    ['associationRefusal', ASSOCIATION_REFUSALS],
+    ['formAreaRefusal', FORM_REFUSALS],
+  ];
+  for (const [builder, registry] of registries) {
+    const site = new RegExp(`new (\\w+Exception)\\(\\s*${builder}\\(\\s*'(\\w+)'`, 'g');
+    for (const m of source.matchAll(site)) {
+      const row = registry[m[2]];
+      const tail = source.slice(m.index + m[0].length, m.index + m[0].length + 400).split(';')[0];
+      const status = m[1] === 'HttpException' ? httpExceptionStatus(tail) : CLASS_STATUS[m[1]];
+      if (status !== row?.[0]) out.push(`${m[1]}(${m[2]}) vs ${row?.[0]}`);
+    }
   }
   for (const m of source.matchAll(/new (\w+Exception)\(\s*(\w+Body)\(/g)) {
     const status = BUILDER_STATUS.get(m[2]);
@@ -290,6 +340,37 @@ describe('every refusal of the associations area', () => {
   });
 });
 
+describe('every refusal of the forms area', () => {
+  const rows = Object.entries(FORM_REFUSALS);
+
+  it.each(rows)('%s: status, code and sentence', (code, [status, sentence]) => {
+    expect(formAreaRefusal(code as keyof typeof FORM_REFUSALS)).toEqual({
+      statusCode: status,
+      code,
+      message: sentence,
+    });
+  });
+
+  it('keeps a site sentence for logs without moving the code', () => {
+    expect(formAreaRefusal('EXPORT_LABEL_MISSING', 'export label "date" is missing')).toEqual({
+      statusCode: 400,
+      code: 'EXPORT_LABEL_MISSING',
+      message: 'export label "date" is missing',
+    });
+  });
+
+  it('never reuses a code of another registry, and carries a status an exception can', () => {
+    const taken = new Set<string>([
+      ...(Object.values(shared).filter((v) => typeof v === 'string') as string[]),
+      ...Object.keys(ASSOCIATION_REFUSALS),
+    ]);
+    for (const [code, [status]] of rows) {
+      expect(taken.has(code)).toBe(false);
+      expect([400, 403, 404, 409, 410, 413, 429, 502]).toContain(status);
+    }
+  });
+});
+
 describe('the status of an exception matches the body it carries', () => {
   it('control: the scan finds a mismatch and accepts a match', () => {
     expect(
@@ -300,6 +381,22 @@ describe('the status of an exception matches the body it carries', () => {
     ).toEqual([]);
     expect(statusMismatches('throw new ConflictException(eventNotFoundBody());')).toHaveLength(1);
     expect(statusMismatches('throw new NotFoundException(eventNotFoundBody());')).toEqual([]);
+    expect(
+      statusMismatches("throw new ConflictException(formAreaRefusal('FORM_NOT_FOUND'));")
+    ).toHaveLength(1);
+    expect(
+      statusMismatches("throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));")
+    ).toEqual([]);
+    expect(
+      statusMismatches(
+        "throw new HttpException(formAreaRefusal('FILE_PENDING_LIMIT'), HttpStatus.BAD_GATEWAY);"
+      )
+    ).toHaveLength(1);
+    expect(
+      statusMismatches(
+        "throw new HttpException(formAreaRefusal('FILE_PENDING_LIMIT'), HttpStatus.TOO_MANY_REQUESTS);"
+      )
+    ).toEqual([]);
   });
 
   it('holds at every site of the service', () => {
@@ -320,6 +417,28 @@ describe('refusals told by prose alone', () => {
     expect(proseThrows("throw new ReviewCohortBoundaryException('Typed already.');")).toEqual([]);
     expect(proseThrows("throw new BadGatewayException('Upstream.');")).toEqual(["'Upstream.'"]);
     expect(proseThrows('return new ConflictException( );')).toEqual(['(no argument)']);
+    // Only a builder is good: an identifier, a template, a ternary of sentences are all flagged.
+    expect(proseThrows('throw new BadRequestException(PAYMENTS_DISABLED_MESSAGE);')).toEqual([
+      'PAYMENTS_DISABLED_MESSAGE',
+    ]);
+    expect(proseThrows('throw new BadRequestException(`Tier ${k} exists`);')).toEqual([
+      '`Tier ${k} exists`',
+    ]);
+    expect(proseThrows("throw new BadRequestException(a ? 'One' : 'Two');")).toEqual([
+      "a ? 'One' : 'Two'",
+    ]);
+    expect(proseThrows('throw new ConflictException(refusal);')).toEqual(['refusal']);
+    expect(proseThrows('throw new ConflictException(refusal);', 'forms/forms.service.ts')).toEqual(
+      []
+    );
+    expect(proseThrows("throw new ConflictException(formAreaRefusal('X'));")).toEqual([]);
+    expect(proseThrows("throw new ConflictException(xyzBody('a'));")).toEqual([]);
+    expect(
+      proseThrows("throw new ConflictException({ ...associationRefusal('X'), a: 1 });")
+    ).toEqual([]);
+    expect(
+      proseThrows('throw new ConflictException(a === b ? { code: X } : { code: Y });')
+    ).toEqual([]);
   });
 
   // The areas whose refusals are all coded. A new bare sentence here is a refusal no client can tell
@@ -334,9 +453,12 @@ describe('refusals told by prose alone', () => {
     'users',
     'read-grants',
     'associations',
+    'forms',
   ])('%s throws no bare sentence', (area) => {
     const offenders = sources(join(__dirname, '..', area)).flatMap((file) =>
-      proseThrows(readFileSync(file, 'utf8')).map((sentence) => `${file}: ${sentence}`)
+      proseThrows(readFileSync(file, 'utf8'), relative(join(__dirname, '..'), file)).map(
+        (sentence) => `${file}: ${sentence}`
+      )
     );
     expect(offenders).toEqual([]);
   });

@@ -878,7 +878,10 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
     await ds.query(`UPDATE associations SET archived = true WHERE id = $1`, [ARCHIVED_ASSO]);
     try {
       const stranger = { userId: BOB, isGlobalAdmin: false };
-      expect(await refusal(service.get(paidForm, stranger))).toEqual({ status: 404 });
+      expect(await refusal(service.get(paidForm, stranger))).toEqual({
+        status: 404,
+        code: 'FORM_NOT_FOUND',
+      });
       // The form's agenda link answers by the same rule (`FormsController.getFormCalendarLink`).
       expect(await service.mayRead(paidForm, stranger)).toBe(false);
       expect(await service.mayRead(paidForm, { userId: OWNER, isGlobalAdmin: false })).toBe(true);
@@ -893,14 +896,17 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
             answers: { 'q-name': 'Equipe B', 'q-meal': 'm-yes' },
           } as any)
         )
-      ).toEqual({ status: 404 });
+      ).toEqual({ status: 404, code: 'FORM_NOT_FOUND' });
       expect(issued).toBe(requestsBefore); // no payment request was opened
-      expect(await refusal(service.myEditableAnswers(freeForm, BOB))).toEqual({ status: 404 });
+      expect(await refusal(service.myEditableAnswers(freeForm, BOB))).toEqual({
+        status: 404,
+        code: 'FORM_NOT_FOUND',
+      });
       expect(
         await refusal(
           service.editAnswer(freeForm, free.submissionId, BOB, { 'q-name': 'Les Verts' })
         )
-      ).toEqual({ status: 404 });
+      ).toEqual({ status: 404, code: 'FORM_NOT_FOUND' });
       expect((await row(free.submissionId)).answers).toMatchObject({ 'q-name': 'Les Bleus' });
 
       // The submitter still reads their own answer; the managers still read and export.
@@ -943,7 +949,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
             answers: { 'q-name': 'Tard', 'q-meal': 'm-none' },
           } as any)
         )
-      ).toEqual({ status: 404 });
+      ).toEqual({ status: 404, code: 'FORM_NOT_FOUND' });
       expect(await rowsOf(formId)).toBe(0);
     } finally {
       duringFacts = null;
