@@ -1,6 +1,6 @@
 ## P2 - the same answer read again and again: what one production day measured and what is left
 
-target: 1.12.1
+target: 1.12.2
 
 One day of production logs (GET, per client, 2026-12-16) showed reads that repeat. Built in the pull
 request that opened this entry: the `key-package` loop (an `expired` device is asked once per sweep,

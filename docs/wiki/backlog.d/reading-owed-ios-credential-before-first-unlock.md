@@ -1,4 +1,4 @@
-## P2 - Reading deferred to 1.12.2 (becomes "Reading owed" again when 1.12.1 ships) - iOS: a push before the first unlock does not end the session
+## P2 - Reading owed - iOS: a push before the first unlock does not end the session
 
 target: 1.12.2
 

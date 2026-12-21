@@ -1,6 +1,6 @@
 ## P2 - Web mail: the relay socket is cut mid-session (`HTTP ended: inside a line`), cause not named
 
-target: 1.12.1
+target: 1.12.2
 
 Production web logs (1.11.1, and the owner's 1.12.0 over 2 days): `[MAIL-RELAY] ended {"kind":"failed"}` 48 times with a 34-character detail (`relay socket closed with code N`, a 1006 with no close frame) and 7 times with a 27-character one (`the relay lost the upstream`, close 4002), EACH paired in the same millisecond with `HTTP ended: inside a line` on `POST /service/soap` and a `[MAIL-WATCH]` retry; the gap from the previous logged line is mostly 0-1 s, so no idle pattern. Also 158 `could not open ... (close code 1006)`. **The refused opens are explained and fixed** (a lapsed `canari_ws_token` cookie, [mail](../mail-client-transport.md#the-relay-token-is-asked-at-every-open-2026-12-19)). **The mid-session cut is not.** The 1.12.0 build carries no `aliveMs`.
 
