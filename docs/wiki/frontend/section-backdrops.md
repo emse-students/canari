@@ -154,3 +154,12 @@ the Discussions list, watching for dropped frames (Android: `adb shell dumpsys g
 before, read after; or the Profile GPU rendering bars); (3) compare against Settings, "Fonds decores" off.
 **Android flips to `solid` if frames over 33 ms rise noticeably against the same scroll with a solid bar (the bar is
 the only variable), or the header judders.** The iPhone is flipped on the same reading.
+
+**Read on the Mi 9T, 2026-12-20, `1.12.1-alpha.2`, dark, Feed (20 swipes up then 20 down, `gfxinfo` reset
+before each run): Android KEEPS `glass`.** The bar alone was isolated by injecting, over the WebView's DevTools
+socket, a style that removes its `backdrop-filter` and paints it opaque (the bar is the only variable), alternated
+twice. Glass gave 5.8 % then 5.2 % janky, p90 36 then 38 ms. Solid gave 4.1 % then 6.6 % janky, p90 36 then 38 ms.
+The two runs overlap, so the cost is within the noise. No seam was seen between the clock and the header. The backdrops'
+own cost on the same scroll (the bar glass in both): "Fonds decores" on gave 13.8 % janky, p90 36 ms, p99 46 ms. Off
+gave 8.5 %, p90 34 ms, p99 40 ms. That is a visible but modest cost, and it does not change the default.
+The p50 of 24 to 30 ms in every run is the WebView's own cost on this phone, not the bar's. The iPhone reading is still owed.
