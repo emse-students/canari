@@ -87,3 +87,14 @@ Two defects were found, both fixed in the pull request that records this reading
    for transport failures. The core does not carry the void reason across the wasm and Tauri boundary (the
    code is the bare `would-be-void`), so the wording says the act no longer fits the dossier as it stands;
    carrying the reason as a finer code is a change of that contract and of its shared vectors, not made here.
+
+## Read on dev, 2026-12-21 (1.12.1-alpha.3): the referent menu entry, PASS
+
+- **Referent:** on the Mi 9T (alpha.3 installed over alpha.2, data kept), Alpha's Menu > Services shows "Espace des référents". The tile opens `/vss/referents` behind the biometric door, and the device credential unlocks it.
+- **Non-referent:** Beta's Menu on the dev web has no tile. On a fresh load the probe `GET /api/vss/dispositifs` answers 200 with an empty list, so the tile is hidden because the account has no seat, not because the probe failed.
+- **Extension guard:** on a test dossier filed, taken in charge and closed with 5 years of retention:
+  - 5 and 3 disable the button with "La durée doit dépasser les 5 années déjà prévues.";
+  - 31 disables it with "Indiquez un nombre entier d'années, de 1 à 30.";
+  - 7 enables it.
+  - Nothing was submitted.
+- **Not exercised:** a seat granted while the Menu is already open (the memo is unit-tested in `api.seat.test.ts`); the iPhone (its WebDriverAgent was not running).
