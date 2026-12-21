@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   /**
    * The post-capture editor (CanaReels, docs/wiki/frontend/modules/reel-editor.md): text and emoji
    * the member places, moves, pinches, twists and drops on a trash zone, plus a freehand pen whose
@@ -649,18 +651,18 @@
     bind:this={header}
     class="from-cn-scrim/60 pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 bg-gradient-to-b to-transparent px-3 pt-[calc(var(--safe-area-inset-top,0px)+0.5rem)] pb-6 [&>*]:pointer-events-auto"
   >
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="ui-icon-button"
       aria-label={m.reels_editor_back()}
       title={m.reels_editor_back()}
       onclick={() => void requestLeave()}
     >
       <ChevronLeft size={24} strokeWidth={2.5} />
-    </button>
+    </Button>
     <h1 class="font-body min-w-0 text-base font-bold">{m.reels_editor_title()}</h1>
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="text-on-accent bg-accent hover:bg-accent-hover inline-flex h-11 items-center gap-1.5 rounded-full px-4 text-sm font-bold outline-none focus-visible:ring-2 focus-visible:ring-white disabled:opacity-50"
       disabled={busy}
       onclick={next}
@@ -668,7 +670,7 @@
     >
       {busy ? m.reels_editor_exporting() : m.reels_review_next()}
       <ArrowRight size={18} strokeWidth={2.5} />
-    </button>
+    </Button>
   </header>
 
   <div
@@ -684,35 +686,37 @@
           commitText();
         }}
       >
-        <input
-          bind:this={draftInput}
+        <Input
+          bind:el={draftInput}
           bind:value={draft}
           maxlength="80"
-          class="min-w-0 flex-1 rounded-lg bg-white/15 px-3 py-2 text-base outline-none"
+          class="min-w-0 flex-1"
+          inputClass="border-transparent! bg-white/15! text-white! placeholder:text-white/60!"
           placeholder={m.reels_editor_text_placeholder()}
           aria-label={m.reels_editor_text_label()}
         />
-        <button
+        <Button
+          variant="bare"
           type="submit"
           class="focus-visible:ring-accent-icon inline-flex items-center gap-2 rounded-lg bg-white/15 px-4 py-2 text-sm font-semibold outline-none hover:bg-white/25 focus-visible:ring-2"
         >
           {m.reels_editor_text_done()}
-        </button>
+        </Button>
       </form>
     {:else if trayOpen}
       <div class="flex gap-1 overflow-x-auto" role="group" aria-label={m.reels_editor_tool_emoji()}>
         {#each shelf as emoji (emoji)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="focus-visible:ring-accent-icon inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg outline-none hover:bg-white/15 focus-visible:ring-2"
             aria-label={m.reels_editor_emoji_add({ emoji })}
             onclick={() => addEmoji(emoji)}
           >
             <img src={emojiSvgSrc(emoji) ?? ''} alt="" draggable="false" class="h-7 w-7" />
-          </button>
+          </Button>
         {/each}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="focus-visible:ring-accent-icon inline-flex h-11 shrink-0 items-center justify-center rounded-lg px-3 text-sm font-semibold outline-none focus-visible:ring-2 {gridOpen
             ? 'bg-white/25'
             : 'hover:bg-white/15'}"
@@ -721,7 +725,7 @@
           data-reel-emoji-all
         >
           {m.reels_editor_emoji_all()}
-        </button>
+        </Button>
       </div>
       {#if gridOpen}
         <!-- The chat's own picker body (categories, search, skin tone), on a surface of its own. -->
@@ -737,8 +741,8 @@
     {#if textToolsVisible}
       <div class="flex items-center gap-1" role="group" aria-label={m.reels_editor_text_style()}>
         {#each TEXT_FONTS as face (face)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="focus-visible:ring-accent-icon inline-flex h-9 min-w-11 items-center justify-center rounded-lg px-2 text-base font-bold outline-none focus-visible:ring-2 {font ===
             face
               ? 'bg-white/25'
@@ -748,11 +752,11 @@
             aria-pressed={font === face}
             title={fontLabels[face]()}
             onclick={() => pickStyle({ font: face })}
-            data-reel-font={face}>Aa</button
+            data-reel-font={face}>Aa</Button
           >
         {/each}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="focus-visible:ring-accent-icon inline-flex h-9 min-w-11 items-center justify-center rounded-lg px-2 outline-none focus-visible:ring-2 {background ===
           'pill'
             ? 'bg-white/25'
@@ -764,15 +768,15 @@
           data-reel-pill
         >
           <RectangleHorizontal size={20} strokeWidth={2.25} />
-        </button>
+        </Button>
       </div>
     {/if}
 
     {#if colorToolsVisible}
       <div class="flex items-center gap-2" role="group" aria-label={m.reels_editor_tool_color()}>
         {#each colors as swatch (swatch)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="focus-visible:ring-accent-icon h-8 w-8 rounded-full border-2 outline-none focus-visible:ring-2 {color ===
             swatch
               ? 'border-white'
@@ -781,7 +785,7 @@
             aria-label={m.reels_editor_color({ color: swatch })}
             aria-pressed={color === swatch}
             onclick={() => pickColor(swatch)}
-          ></button>
+          ></Button>
         {/each}
       </div>
     {/if}
@@ -789,8 +793,8 @@
     {#if mode === 'draw'}
       <div class="flex items-center gap-2" role="group" aria-label={m.reels_editor_tool_width()}>
         {#each STROKE_WIDTHS as width, index (width)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             class="focus-visible:ring-accent-icon inline-flex h-9 w-11 items-center justify-center rounded-lg outline-none focus-visible:ring-2 {penWidth ===
             width
               ? 'bg-white/25'
@@ -802,7 +806,7 @@
             data-reel-width={index}
           >
             <span class="block w-6 rounded-full bg-white" style={`height:${width * 60}rem`}></span>
-          </button>
+          </Button>
         {/each}
       </div>
     {/if}
@@ -810,8 +814,8 @@
     {#if error}<p role="alert" class="text-sm text-red-300">{m.reels_editor_error()}</p>{/if}
 
     <div class="flex items-center justify-center gap-3">
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="{toolClass} hover:bg-white/15"
         aria-label={m.reels_editor_tool_text()}
         title={m.reels_editor_tool_text()}
@@ -819,9 +823,9 @@
         data-reel-tool-text
       >
         <Type size={22} strokeWidth={2.25} />
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="bare"
         class="{toolClass} {trayOpen ? 'bg-white/25' : 'hover:bg-white/15'}"
         aria-label={m.reels_editor_tool_emoji()}
         aria-pressed={trayOpen}
@@ -836,9 +840,9 @@
         data-reel-tool-emoji
       >
         <Smile size={22} strokeWidth={2.25} />
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="bare"
         class="{toolClass} {mode === 'draw' ? 'bg-white/25' : 'hover:bg-white/15'}"
         aria-label={m.reels_editor_tool_draw()}
         aria-pressed={mode === 'draw'}
@@ -847,9 +851,9 @@
         data-reel-tool-draw
       >
         <Pencil size={22} strokeWidth={2.25} />
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="bare"
         class="{toolClass} {mode === 'erase' ? 'bg-white/25' : 'hover:bg-white/15'}"
         aria-label={m.reels_editor_tool_erase()}
         aria-pressed={mode === 'erase'}
@@ -858,9 +862,9 @@
         data-reel-tool-erase
       >
         <Eraser size={22} strokeWidth={2.25} />
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="bare"
         class="{toolClass} hover:bg-white/15 disabled:opacity-40"
         aria-label={m.reels_editor_undo()}
         title={m.reels_editor_undo()}
@@ -869,9 +873,9 @@
         data-reel-tool-undo
       >
         <Undo2 size={22} strokeWidth={2.25} />
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="bare"
         class="{toolClass} hover:bg-white/15 disabled:opacity-40"
         aria-label={m.reels_editor_clear()}
         title={m.reels_editor_clear()}
@@ -880,7 +884,7 @@
         data-reel-tool-clear
       >
         <Trash2 size={22} strokeWidth={2.25} />
-      </button>
+      </Button>
     </div>
   </div>
 </div>

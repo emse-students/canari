@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { templatePreview, type TemplateKey } from '$lib/bookings/availabilityPaint';
   import { m } from '$lib/paraglide/messages';
 
@@ -44,8 +45,8 @@
 <div class="grid grid-cols-2 gap-2 lg:grid-cols-4">
   {#each TEMPLATES as tpl (tpl.key)}
     {@const lit = selected === tpl.key}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       data-template={tpl.key}
       aria-pressed={selected === undefined ? undefined : lit}
       onclick={() => onPick(tpl.key)}
@@ -70,6 +71,6 @@
         <span class="text-text-main block text-sm font-bold">{tpl.name()}</span>
         <span class="text-text-muted block text-xs">{tpl.sub()}</span>
       </span>
-    </button>
+    </Button>
   {/each}
 </div>

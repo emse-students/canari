@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import type { BookerResource, BookerSpace, SlotUnit } from '$lib/bookings/api';
   import {
     dragRange,
@@ -469,13 +470,13 @@
             {@const density = blockDensity(remOf(run.heightMin))}
             {#if run.kind === 'booked' || run.kind === 'blocked'}
               <!-- No `disabled` guard: `offered` is always true for a booked or blocked unit. -->
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 onclick={() => onPick(resource, run.units[0])}
                 aria-label={r.label}
                 title={r.label}
                 style={boxStyle(run.topMin, run.heightMin, run.lane, run.lanes)}
-                class="group absolute z-10 block p-px text-left outline-none"
+                class="group absolute z-10 block p-px text-left focus-visible:ring-0"
               >
                 <span
                   class="group-focus-visible:ring-accent-icon @container block h-full overflow-hidden rounded-lg border px-1.5 py-0.5 text-xs leading-tight group-focus-visible:ring-2 motion-safe:transition-colors {run.kind ===
@@ -499,7 +500,7 @@
                     )}
                   {/if}
                 </span>
-              </button>
+              </Button>
             {:else}
               <div
                 aria-hidden="true"
@@ -553,8 +554,8 @@
           {#each day.placed as placed, idx (`${placed.unit.startMs}-${placed.unit.endMs}-${placed.lane}`)}
             {@const unit = placed.unit}
             {#if unit.state === 'free'}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 data-cell
                 data-day={dayIndex}
                 data-idx={idx}
@@ -576,7 +577,7 @@
                 class="focus-visible:ring-accent-icon absolute z-10 block cursor-pointer rounded-lg outline-none focus-visible:ring-2 disabled:cursor-default motion-safe:transition-colors {blockMode
                   ? 'hover:bg-red-err/10'
                   : 'hover:bg-green-ok/20'}"
-              ></button>
+              ></Button>
             {/if}
           {/each}
         </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { internalPath } from '$lib/utils/internalPath';
   import { onMount, untrack } from 'svelte';
   import { goto } from '$app/navigation';
@@ -92,17 +93,16 @@
     <h2 class="text-text-main min-w-0 text-lg font-bold">
       {personal ? m.bookings_personal_title() : m.bookings_tab_label()}
     </h2>
-    <button
-      type="button"
+    <Button
+      variant="soft"
       onclick={() => {
         error = '';
         creatorOpen = true;
       }}
-      class="bg-cn-border/40 text-text-main hover:bg-cn-border/70 inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-semibold transition-colors"
     >
       <Plus size={16} aria-hidden="true" />
       {m.bookings_tab_new_button()}
-    </button>
+    </Button>
   </div>
   {#if !personal}
     <p class="text-text-muted text-sm">{m.bookings_tab_subtitle()}</p>

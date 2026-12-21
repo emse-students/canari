@@ -61,9 +61,6 @@
     requestDirectConversationWith(owner, contact.userId, sessionStorage);
     goto(resolve('/chat'));
   }
-
-  const button =
-    'border-cn-border bg-cn-bg text-text-main hover:bg-cn-border/30 inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors';
 </script>
 
 <div class="mb-4 space-y-3">
@@ -101,16 +98,20 @@
       {/if}
     </div>
     <div class="flex flex-wrap items-center gap-2 sm:shrink-0">
-      <button type="button" class={button} onclick={share}>
+      <Button variant="secondary" size="compact" onclick={share}>
         <Share2 size={16} />{m.bookings_space_share()}
-      </button>
-      <button type="button" class={button} onclick={onQr}>
+      </Button>
+      <Button variant="secondary" size="compact" onclick={onQr}>
         <QrCode size={16} />{m.qr_button()}
-      </button>
+      </Button>
       {#if space.canManage}
-        <a href={resolve(internalPath(spaceDashboardHref(space.id)))} class={button}>
+        <Button
+          variant="secondary"
+          size="compact"
+          href={resolve(internalPath(spaceDashboardHref(space.id)))}
+        >
           <Settings2 size={16} />{m.bookings_space_manage_short()}
-        </a>
+        </Button>
       {/if}
     </div>
   </div>

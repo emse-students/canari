@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { untrack } from 'svelte';
   import { MoonStar, Plus, Save, TriangleAlert, X } from '@lucide/svelte';
@@ -279,9 +280,9 @@
                 {row.start}-{row.end} :
                 <span class="text-red-err">{problemText(lineProblem(row))}</span>
               </span>
-              <button
-                type="button"
-                class="ui-icon-button text-text-muted hover:text-red-err shrink-0 rounded-full"
+              <Button
+                variant="ghost"
+                icon
                 aria-label={m.bookings_avail_remove_aria()}
                 onclick={() => {
                   rows.splice(index, 1);
@@ -289,7 +290,7 @@
                 }}
               >
                 <X size={18} />
-              </button>
+              </Button>
             </li>
           {/if}
         {/each}
@@ -309,14 +310,10 @@
         {/if}
       {/each}
     </ul>
-    <button
-      type="button"
-      onclick={addDate}
-      class="bg-control-fill text-text-main hover:bg-cn-border/60 inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-colors"
-    >
+    <Button variant="secondary" onclick={addDate}>
       <Plus size={14} />
       {m.bookings_avail_add_date()}
-    </button>
+    </Button>
   </div>
 
   <div class="space-y-3">
@@ -356,9 +353,10 @@
                 />
               </div>
             </div>
-            <button
-              type="button"
-              class="ui-icon-button text-text-muted hover:text-red-err mt-7 shrink-0 rounded-full"
+            <Button
+              variant="ghost"
+              icon
+              class="mt-7"
               aria-label={m.bookings_avail_remove_closure_aria()}
               onclick={() => {
                 closures.splice(i, 1);
@@ -366,7 +364,7 @@
               }}
             >
               <X size={18} />
-            </button>
+            </Button>
           </div>
           {#if closureProblems[i]}
             <p class="text-red-err mt-2 text-xs" role="alert">
@@ -376,17 +374,16 @@
         </li>
       {/each}
     </ul>
-    <button
-      type="button"
+    <Button
+      variant="secondary"
       onclick={() => {
         closures.push({ fromDate: '', toDate: '' });
         touch();
       }}
-      class="bg-control-fill text-text-main hover:bg-cn-border/60 inline-flex min-h-10 items-center gap-1.5 rounded-xl px-4 text-sm font-semibold transition-colors"
     >
       <Plus size={14} />
       {m.bookings_avail_add_closure()}
-    </button>
+    </Button>
   </div>
 
   {#if error}
@@ -413,15 +410,10 @@
     {#if saved}
       <p class="text-green-ok text-sm" role="status">{m.bookings_avail_saved()}</p>
     {/if}
-    <button
-      type="button"
-      onclick={save}
-      disabled={blocked || saving}
-      class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-    >
+    <Button onclick={save} disabled={blocked || saving}>
       <Save size={16} />
       {saving ? m.form_saving_label() : m.bookings_avail_save()}
-    </button>
+    </Button>
   </div>
 </div>
 
@@ -447,9 +439,10 @@
           </div>
         {/if}
       </div>
-      <button
-        type="button"
-        class="ui-icon-button text-text-muted hover:text-red-err mt-7 shrink-0 rounded-full"
+      <Button
+        variant="ghost"
+        icon
+        class="mt-7"
         aria-label={m.bookings_avail_remove_aria()}
         onclick={() => {
           rows.splice(i, 1);
@@ -457,7 +450,7 @@
         }}
       >
         <X size={18} />
-      </button>
+      </Button>
     </div>
     <div class="grid grid-cols-2 gap-3">
       <Select

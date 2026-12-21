@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { internalPath } from '$lib/utils/internalPath';
   import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
@@ -108,9 +109,8 @@
     }
   }
 
-  /** The mockup's header buttons: filled, the icon always and the word from `sm` up. */
-  const actionClass =
-    'bg-control-fill text-text-main hover:bg-cn-border/60 inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold transition-colors disabled:opacity-40 sm:min-h-10';
+  /** The mockup's header buttons: the icon always and the word from `sm` up. */
+  const actionClass = 'min-w-11';
 </script>
 
 <PageContainer width="tool">
@@ -123,7 +123,8 @@
     {#snippet actions()}
       {#if space?.canManage}
         <div class="flex flex-wrap items-center gap-2">
-          <a
+          <Button
+            variant="secondary"
             href={resolve(internalPath(spaceHref(space.id)))}
             class={actionClass}
             aria-label={m.bookings_dashboard_view_page()}
@@ -131,9 +132,9 @@
           >
             <Eye size={18} />
             <span class="max-sm:sr-only">{m.bookings_dashboard_view_page_short()}</span>
-          </a>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="secondary"
             class={actionClass}
             disabled={exporting}
             aria-label={m.bookings_export_button()}
@@ -142,8 +143,9 @@
           >
             <Download size={18} />
             <span class="max-sm:sr-only">{m.bookings_dashboard_export_short()}</span>
-          </button>
-          <a
+          </Button>
+          <Button
+            variant="secondary"
             href={resolve(internalPath(spaceEditorHref(space.id)))}
             class={actionClass}
             aria-label={m.bookings_dashboard_settings()}
@@ -151,7 +153,7 @@
           >
             <Settings size={18} />
             <span class="max-sm:sr-only">{m.bookings_dashboard_settings_short()}</span>
-          </a>
+          </Button>
         </div>
       {/if}
     {/snippet}

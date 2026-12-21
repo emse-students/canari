@@ -763,7 +763,7 @@
    * the reader's choice about THIS reel, never a mode that outlives it.
    */
   let overlayHidden = $state(false);
-  let closeButton = $state<HTMLButtonElement | null>(null);
+  let closeButton = $state<HTMLElement | null>(null);
 
   function toggleOverlay() {
     // Focus inside the parts about to go inert (a rail button, the close button) would drop to the body
@@ -1211,16 +1211,16 @@
         style={sideSafePadding('0.5rem')}
         data-reel-top-scrim
       >
-        <button
-          bind:this={closeButton}
-          type="button"
+        <Button
+          bind:el={closeButton}
+          variant="bare"
           class="ui-icon-button focus-visible:ring-accent-icon pointer-events-auto col-start-1 justify-self-start rounded-full outline-none focus-visible:ring-2"
           aria-label={m.reels_viewer_close()}
           title={m.reels_viewer_close()}
           onclick={() => overlay.dismissFromUi()}
         >
           <X size={26} strokeWidth={2.5} class="drop-shadow-md" />
-        </button>
+        </Button>
         {#if orderChoice && !landscapePhone}
           <!-- "Pour toi" / "Récents" (owner, 2026-11-10; restyled 2026-11-11 as TikTok and Instagram
              draw it): bare white tabs on the video, the selected one brighter and underlined, a
@@ -1256,8 +1256,8 @@
       <div
         class="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 flex-col gap-2 any-pointer-fine:flex"
       >
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="ui-icon-button focus-visible:ring-accent-icon pointer-events-auto rounded-full bg-white/15 outline-none hover:bg-white/25 focus-visible:ring-2 disabled:opacity-30"
           aria-label={m.reels_viewer_prev()}
           title={m.reels_viewer_prev()}
@@ -1265,9 +1265,9 @@
           onclick={() => !list.settling && go('prev')}
         >
           <ChevronUp size={22} strokeWidth={2.5} />
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="bare"
           class="ui-icon-button focus-visible:ring-accent-icon pointer-events-auto rounded-full bg-white/15 outline-none hover:bg-white/25 focus-visible:ring-2 disabled:opacity-30"
           aria-label={m.reels_viewer_next()}
           title={m.reels_viewer_next()}
@@ -1275,7 +1275,7 @@
           onclick={() => !list.settling && go('next')}
         >
           <ChevronDown size={22} strokeWidth={2.5} />
-        </button>
+        </Button>
       </div>
 
       {#if commentsPost && likerId}
