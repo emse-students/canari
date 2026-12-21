@@ -1319,6 +1319,17 @@ describe('the camera does not open again once the member has left it (Mi 9T, 202
     return { refuse };
   };
 
+  it('a SHALLOW goto ending does not clear a leaving a real navigation set', async () => {
+    const { target, hold, open } = await renderCounted();
+    await hold();
+    const opens = open.mock.calls.length;
+    await navigationDrainsTake();
+    for (const cb of router.after) cb({ from: null, to: null, shallow: true, type: 'goto' });
+    await settle();
+    expect(open.mock.calls.length).toBe(opens);
+    expect(target.querySelector('[data-camera-phase="live"]')).toBeNull();
+  });
+
   it('a navigation that ends with the screen still MOUNTED opens the camera again', async () => {
     const { target, hold, open } = await renderCounted();
     await hold();

@@ -25,6 +25,7 @@ import type {
 import { toBase64, fromBase64 } from '$lib/utils/hex';
 import { trackedFetch } from '$lib/utils/trackedFetch';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
+import { routineFailure, swallowed } from '$lib/utils/swallowed';
 import {
   isTransportFailure,
   TransportFailureError,
@@ -2924,17 +2925,33 @@ export class MlsDeliveryApi {
     }
   }
 
-  /** Deletes targeted one-time prekeys by id (orphaned from their local private key). */
-  async pruneOwnPrekeys(ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
-    await this.f(
+  /**
+   * Deletes targeted one-time prekeys by id (orphaned from their local private key). Answers
+   * `false` when the prune did NOT happen (a refusal or a transport failure, both logged here), so
+   * the caller does not report a purge that never reached the server.
+   */
+  async pruneOwnPrekeys(ids: string[]): Promise<boolean> {
+    if (ids.length === 0) return true;
+    const res = await this.f(
       `${this.historyUrl}/api/mls/devices/${encodeURIComponent(this.userId)}/${encodeURIComponent(this.deviceId)}/prekeys/prune`,
       {
         method: 'POST',
         headers: await this.auth({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ ids }),
       }
-    ).catch(() => {});
+    ).catch(
+      swallowed(
+        '[MLS]',
+        `prune of ${ids.length} orphaned prekey(s), the next reconcile retries`,
+        'w',
+        routineFailure
+      )
+    );
+    if (res && !res.ok) {
+      console.warn(`[MLS] prune of ${ids.length} orphaned prekey(s) refused: HTTP ${res.status}`);
+      return false;
+    }
+    return res !== undefined;
   }
 
   /**
