@@ -18,6 +18,7 @@
   } from '$lib/forms/productGridContract';
   import { tick } from 'svelte';
   import { CircleAlert, Minus, Plus } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { inGuestVoice } from '$lib/forms/guestVoice';
   import { Log } from '$lib/utils/Log';
@@ -175,17 +176,18 @@
       />
     </label>
   {:else if qty === 0}
-    <button
-      type="button"
+    <Button
+      variant="secondary"
+      icon
       data-cell-add
-      class="ui-icon-button border-cn-border text-text-main hover:bg-cn-border/40 mx-auto rounded-full border bg-(--cn-surface) transition-colors disabled:opacity-50"
+      class="mx-auto"
       aria-label={m.form_grid_add_cell({ name })}
       data-cell-entry={productGridCellKey(row.id, col.id)}
       {disabled}
       onclick={(event) => setQuantity(row, col, 1, event)}
     >
       <Plus size={16} strokeWidth={2.5} />
-    </button>
+    </Button>
   {:else}
     <span
       role="group"
@@ -193,18 +195,18 @@
       data-cell-stepper
       class="border-accent-icon bg-accent/20 text-text-main mx-auto flex w-fit items-center rounded-full border"
     >
-      <button
-        type="button"
-        class="flex h-11 w-8 items-center justify-center disabled:opacity-50"
+      <Button
+        variant="bare"
+        class="flex h-11 w-8 items-center justify-center"
         aria-label={m.form_grid_remove_one({ name })}
         {disabled}
         onclick={(event) => setQuantity(row, col, qty - 1, event)}
       >
         <Minus size={14} strokeWidth={2.5} />
-      </button>
+      </Button>
       <span aria-live="polite" class="min-w-4 text-center font-bold tabular-nums">{qty}</span>
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="flex h-11 w-8 items-center justify-center disabled:opacity-35"
         aria-label={m.form_grid_add_one({ name })}
         data-cell-entry={productGridCellKey(row.id, col.id)}
@@ -212,7 +214,7 @@
         onclick={(event) => setQuantity(row, col, qty + 1, event)}
       >
         <Plus size={14} strokeWidth={2.5} />
-      </button>
+      </Button>
     </span>
   {/if}
 {/snippet}
@@ -231,8 +233,8 @@
       >{col.label}</span
     >
   {:else if checkbox || qty === 0}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       data-cell-pill
       class="flex h-11 min-w-12 items-center justify-center gap-1.5 rounded-full border px-3 font-bold transition-colors disabled:opacity-50 {qty >
       0
@@ -246,7 +248,7 @@
     >
       {col.label}
       {#if price}<span class="text-text-muted text-2xs font-semibold">{price}</span>{/if}
-    </button>
+    </Button>
   {:else}
     <!-- The - and + are h-11 themselves, never h-full: the pill's 1px border leaves 42px inside it,
          and the centred buttons overlap that border to keep the 44px touch target. -->
@@ -256,20 +258,20 @@
       data-cell-stepper
       class="border-accent-icon bg-accent/20 text-text-main flex h-11 items-center rounded-full border"
     >
-      <button
-        type="button"
-        class="flex h-11 w-11 shrink-0 items-center justify-center disabled:opacity-50"
+      <Button
+        variant="bare"
+        class="flex h-11 w-11 shrink-0 items-center justify-center"
         aria-label={m.form_grid_remove_one({ name })}
         {disabled}
         onclick={(event) => setQuantity(row, col, qty - 1, event)}
       >
         <Minus size={14} strokeWidth={2.5} />
-      </button>
+      </Button>
       <span aria-live="polite" class="font-bold whitespace-nowrap tabular-nums"
         >{m.form_grid_pill_quantity({ size: col.label, quantity: qty })}</span
       >
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="flex h-11 w-11 shrink-0 items-center justify-center disabled:opacity-35"
         aria-label={m.form_grid_add_one({ name })}
         data-cell-entry={productGridCellKey(row.id, col.id)}
@@ -277,7 +279,7 @@
         onclick={(event) => setQuantity(row, col, qty + 1, event)}
       >
         <Plus size={14} strokeWidth={2.5} />
-      </button>
+      </Button>
     </span>
   {/if}
 {/snippet}

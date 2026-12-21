@@ -159,71 +159,6 @@
     "select": 0,
     "input": 0
   },
-  "src/lib/components/forms/AddQuestionWizard.svelte": {
-    "button": 4,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/forms/ChoiceOptionsEditor.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 2
-  },
-  "src/lib/components/forms/FormBuilder.svelte": {
-    "button": 12,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/forms/FormPaymentSection.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/forms/FormQuestion.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/forms/FormQuestionsSection.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/forms/FormResponsesPanel.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/forms/FormSection.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/forms/FormSubmissionsTable.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/forms/GridAxesTable.svelte": {
-    "button": 14,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/forms/ProductGridEditor.svelte": {
-    "button": 7,
-    "select": 0,
-    "input": 3
-  },
-  "src/lib/components/forms/ProductGridOrderBar.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/forms/ProductGridQuestion.svelte": {
-    "button": 6,
-    "select": 0,
-    "input": 0
-  },
   "src/lib/components/layout/BootGate.svelte": {
     "button": 1,
     "select": 0,
@@ -258,26 +193,6 @@
     "button": 1,
     "select": 0,
     "input": 0
-  },
-  "src/lib/components/pricing/CriterionEditor.svelte": {
-    "button": 6,
-    "select": 0,
-    "input": 2
-  },
-  "src/lib/components/pricing/PriceCellsEditor.svelte": {
-    "button": 8,
-    "select": 0,
-    "input": 3
-  },
-  "src/lib/components/pricing/PriceGridEditor.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/pricing/PromoPicker.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 1
   },
   "src/lib/components/profile/ProfileBioSection.svelte": {
     "button": 3,
@@ -548,16 +463,6 @@
     "button": 2,
     "select": 0,
     "input": 1
-  },
-  "src/routes/forms/[id]/+page.svelte": {
-    "button": 5,
-    "select": 0,
-    "input": 0
-  },
-  "src/routes/forms/[id]/edit/+page.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
   },
   "src/routes/profile/(me)/+page.svelte": {
     "button": 1,

@@ -383,17 +383,17 @@
   {/if}
 
   {#if item.type === 'short_text'}
-    <input
+    <Input
       type={shortInput.type}
       inputmode={shortInput.inputmode}
       autocomplete={shortInput.autocomplete}
-      class="border-cn-border text-text-main bg-cn-bg placeholder:text-text-muted/50 w-full rounded-2xl border-2 px-4 py-3 text-sm transition-all outline-none disabled:opacity-50"
       bind:value
       maxlength={ANSWER_MAX_TEXT_LENGTH}
       placeholder={guest
         ? m.form_guest_view_answer_placeholder()
         : m.form_view_answer_placeholder()}
       {disabled}
+      inputClass="bg-cn-bg! rounded-2xl border-2 px-4 py-3 text-sm"
     />
   {:else if item.type === 'long_text'}
     <!-- The server's bound, told before the send (D2): a cover letter past it was an English 400. -->
@@ -548,16 +548,16 @@
           <span class="text-text-main min-w-0 flex-1 truncate text-sm font-medium"
             >{pickedName ?? m.form_answer_file()}</span
           >
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            icon
             onclick={removeFile}
             disabled={disabled || uploading}
-            class="ui-icon-button text-text-muted hover:text-text-main rounded-lg disabled:opacity-50"
             aria-label={m.form_file_remove()}
             title={m.form_file_remove()}
           >
             <X size={14} />
-          </button>
+          </Button>
         </div>
       {/if}
       <label
@@ -591,13 +591,9 @@
         {/if}
       </label>
       {#if upload}
-        <button
-          type="button"
-          onclick={cancelUpload}
-          class="text-text-muted hover:text-text-main text-xs font-semibold underline"
-        >
+        <Button variant="ghost" size="compact" onclick={cancelUpload}>
           {m.form_file_cancel()}
-        </button>
+        </Button>
       {/if}
       <p class="text-text-muted text-xs">
         {fileHint ??

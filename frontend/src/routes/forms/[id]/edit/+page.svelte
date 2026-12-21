@@ -1015,15 +1015,16 @@
               class="max-h-56 w-full object-cover"
               loading="lazy"
             />
-            <button
-              type="button"
+            <Button
+              variant="bare"
               onclick={handleImageRemove}
               disabled={uploadingImage}
               class="ui-icon-button absolute top-2 right-2 rounded-full bg-black/60 text-white hover:bg-black/80"
               title={m.form_image_remove_title()}
+              aria-label={m.form_image_remove_title()}
             >
               <X size={14} />
-            </button>
+            </Button>
           </div>
         {:else}
           <label

@@ -1894,6 +1894,12 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
       height: max(100%, 2.75rem);
       transform: translate(-50%, -50%);
     }
+    /* A control in a row of neighbours narrower than 44px (a column header of a grid) takes its tap
+       box vertically only: widened, it would overlap the next control and steal the edge of its
+       visible box (measured with `elementFromPoint`, 2026-12-21). */
+    .tap-target--within-x::before {
+      width: 100%;
+    }
   }
 
   .ui-icon-button:active:not(:disabled) {
@@ -4111,6 +4117,20 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
 
   .ui-control--icon.ui-control--compact {
     width: var(--control-height-compact);
+  }
+
+  /* THE COARSE-POINTER FLOOR OF AN ICON BUTTON: on a touch screen the icon square (40px, or 32px
+     compact) IS 44px, a real box and not an invisible hit area, as the `.ui-icon-button` it replaced
+     was. An invisible `::before` (the `.tap-target` way) was tried first and refused: two icon
+     buttons 4px apart overlap their boxes and the later one paints over the earlier one's visible
+     edge, so a tap on "expand" could fire the "delete" beside it (measured with `elementFromPoint`).
+     Text buttons keep their height (a compact one is 32px, over the 24px of WCAG 2.5.8), and a
+     compact input keeps its row: only the squares, which have no width to make up for it, grow. */
+  @media (pointer: coarse) {
+    :is(button, a).ui-control--icon {
+      width: 2.75rem;
+      min-height: 2.75rem;
+    }
   }
 }
 
