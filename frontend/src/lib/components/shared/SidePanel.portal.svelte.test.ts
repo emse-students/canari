@@ -70,7 +70,7 @@ function panel(): HTMLElement {
 
 /** The scrim, which has to travel with the panel or it dims the page under it instead of over it. */
 function scrim(): HTMLElement {
-  const found = document.querySelector('button[class*="inset-0"]');
+  const found = document.querySelector('div[class*="inset-0"]');
   if (!found) throw new Error('no scrim rendered');
   return found as HTMLElement;
 }

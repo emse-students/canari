@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { X } from '@lucide/svelte';
   import UserName from './UserName.svelte';
   import UserAutocomplete from './UserAutocomplete.svelte';
@@ -62,13 +63,14 @@
           class="bg-cn-bg text-cn-dark flex items-center gap-1 rounded-full py-1 pr-1 pl-3 text-sm"
         >
           <UserName userId={user} class="text-sm font-medium" />
-          <button
+          <Button
+            variant="bare"
             onclick={() => removeUser(user)}
             class="ui-icon-button rounded-full transition-colors hover:bg-gray-200 dark:hover:bg-white/10"
             aria-label={m.user_selector_remove_label()}
           >
             <X size={14} />
-          </button>
+          </Button>
         </div>
       {/each}
     </div>

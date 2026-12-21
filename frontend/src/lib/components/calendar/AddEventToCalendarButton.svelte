@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { detectRuntimeDeviceOs } from '$lib/mls-client/mlsPlatform';
   import {
     googleCalendarTemplateUrl,
@@ -79,7 +80,8 @@
   }
 </script>
 
-<button
+<Button
+  variant="bare"
   type="button"
   onclick={handleClick}
   class="ui-icon-button text-text-muted hover:text-cn-dark hover:bg-cn-bg rounded-lg transition-colors"
@@ -87,12 +89,13 @@
   aria-label={m.calendar_add_title()}
 >
   <CalendarPlus size={16} />
-</button>
+</Button>
 
 {#if !isIos}
   <Modal title={m.calendar_add_title()} open={showModal} onClose={() => (showModal = false)}>
     <div class="flex flex-col gap-2">
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={() => {
           if (isAndroid && hasHostedFile) void openHostedIcs();
@@ -107,7 +110,7 @@
           : isMac
             ? 'Apple Calendar'
             : 'iCalendar (Outlook, Thunderbird…)'}
-      </button>
+      </Button>
       <a
         href={googleCalendarTemplateUrl(event)}
         target="_blank"

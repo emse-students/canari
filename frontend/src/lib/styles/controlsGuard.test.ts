@@ -12,42 +12,26 @@
  * WHAT IT COUNTS. A `<button>`, a `<select>`, and a text-like `<input>` (see `rawControls.ts`) in
  * any `.svelte` file (and a `<button` inside a `.ts` / `.js` string) outside `src/lib/components/ui/`, where the primitives live.
  *
- * THE RATCHET. 285 files violate today, and rewriting them in one change would be unreviewable, so
- * `rawControlsRatchet.json` records, per file, how many of each it may still contain. It works in
- * ONE direction:
- *
- *  - a file NOT in the list can never gain a raw control - a new screen uses the components or the
- *    test fails, and adding the file to the list is not a way out (it is refused below: the list
- *    may only hold files that already violated when it was first written, which is every entry);
- *  - a file IN the list may not exceed its recorded counts;
- *  - a file that now has FEWER than recorded fails too, until the list is lowered, so progress is
- *    written down and cannot be undone by the next edit. Lowering is mechanical:
- *    `CANARI_RATCHET_WRITE=1 bun x vitest run src/lib/styles/controlsGuard.test.ts`
- *    rewrites the file, and it REFUSES to write a number that went up or an entry that is new.
+ * IT IS ABSOLUTE (2026-12-21): the stock of 285 files was drained zone by zone and the list that
+ * recorded it is gone, so there is nothing to add a file to. A screen that draws one fails here, and
+ * the answer is `ui/Button`, `ui/Select` or `ui/Input`, never an exception.
  *
  * It is a vitest file and therefore already part of `bun run test` / `make test-frontend`; no
  * workflow was added for it (CLAUDE.md: four visible workflows, deliberately).
  */
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { sourceFiles } from '../../test/sourceTree';
 import { rawControlsIn, totalRawControls, type RawControlCounts } from './rawControls';
 
-const RATCHET_PATH = resolve(import.meta.dirname, 'rawControlsRatchet.json');
-
 /** Where the primitives live and may draw what the rest of the app may not. */
 const PRIMITIVES_DIR = 'src/lib/components/ui/';
 
-type Ratchet = Record<string, RawControlCounts>;
-
-function readRatchet(): Ratchet {
-  return JSON.parse(readFileSync(RATCHET_PATH, 'utf8')) as Ratchet;
-}
+/** `.ts` / `.js` are scanned too: a `<button` inside a string is a button drawn by hand. */
+const SCANNED = ['svelte', 'ts', 'js'];
 
 /** The raw controls of every screen file, by path; files with none are absent. */
-function scan(): Ratchet {
-  const found: Ratchet = {};
+function scan(): Record<string, RawControlCounts> {
+  const found: Record<string, RawControlCounts> = {};
   for (const file of sourceFiles({ under: 'src', extensions: SCANNED, tests: 'exclude' })) {
     if (file.path.startsWith(PRIMITIVES_DIR)) continue;
     const counts = rawControlsIn(file.text);
@@ -55,11 +39,6 @@ function scan(): Ratchet {
   }
   return found;
 }
-
-/** `.ts` / `.js` are scanned too: a `<button` inside a string is a button drawn by hand. */
-const SCANNED = ['svelte', 'ts', 'js'];
-
-const KINDS: (keyof RawControlCounts)[] = ['button', 'select', 'input'];
 
 describe('rawControlsIn', () => {
   it('counts a button, a select and a text field, and nothing else', () => {
@@ -97,67 +76,22 @@ describe('rawControlsIn', () => {
   });
 });
 
-describe('the controls ratchet', () => {
-  const found = scan();
-
+describe('the controls guard', () => {
   it('reads the tree it thinks it is reading', () => {
-    // A scan that walked nothing would pass every assertion below.
-    expect(Object.keys(found).length).toBeGreaterThan(20);
+    // A scan that walked nothing would pass the assertion below.
     expect(
       sourceFiles({ under: 'src', extensions: ['svelte'], tests: 'exclude' }).length
     ).toBeGreaterThan(300);
   });
 
-  it('rewrites the list downwards only, when asked', () => {
-    if (process.env.CANARI_RATCHET_WRITE !== '1') return;
-    const ratchet = readRatchet();
-    const next: Ratchet = {};
-    for (const [path, counts] of Object.entries(found)) {
-      const old = ratchet[path];
-      if (!old) throw new Error(`${path} is new: a file cannot be added to the ratchet`);
-      for (const kind of KINDS) {
-        if (counts[kind] > old[kind])
-          throw new Error(`${path}: ${kind} went UP (${old[kind]} to ${counts[kind]})`);
-      }
-      next[path] = counts;
-    }
-    writeFileSync(RATCHET_PATH, `${JSON.stringify(next, null, 2)}\n`);
-  });
-
-  it('lets no file outside the list hand-build a control', () => {
-    const ratchet = readRatchet();
-    const offenders = Object.keys(found).filter((path) => !ratchet[path]);
+  it('lets no file outside ui/ hand-build a button, a select or a text field', () => {
+    const offenders = Object.entries(scan()).map(
+      ([path, c]) => `${path}: ${c.button} button, ${c.select} select, ${c.input} input`
+    );
     expect(
       offenders,
       'These files draw a button, select or text field by hand. Use ui/Button, ui/Select or ui/Input ' +
-        '(docs/wiki/frontend/controls.md). The ratchet is not a place to add a file.'
-    ).toEqual([]);
-  });
-
-  it('lets no listed file gain a hand-built control', () => {
-    const ratchet = readRatchet();
-    const grown = Object.entries(found)
-      .filter(([path]) => ratchet[path])
-      .flatMap(([path, counts]) =>
-        KINDS.filter((kind) => counts[kind] > ratchet[path][kind]).map(
-          (kind) => `${path}: ${kind} ${ratchet[path][kind]} -> ${counts[kind]}`
-        )
-      );
-    expect(grown).toEqual([]);
-  });
-
-  it('has been lowered to what the tree now holds', () => {
-    const ratchet = readRatchet();
-    const stale = Object.entries(ratchet)
-      .filter(([path, allowed]) => {
-        const counts = found[path] ?? { button: 0, select: 0, input: 0 };
-        return KINDS.some((kind) => counts[kind] < allowed[kind]);
-      })
-      .map(([path]) => path);
-    expect(
-      stale,
-      'Fewer hand-built controls than recorded: lower the list with ' +
-        'CANARI_RATCHET_WRITE=1 (it only ever goes down).'
+        '(docs/wiki/frontend/controls.md). There is no list to add a file to.'
     ).toEqual([]);
   });
 });

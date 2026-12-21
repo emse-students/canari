@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE AGENDA ON A PHONE IS A LIST, NOT A GRID - AND IT ROLLS FORWARD FROM TODAY.
    *
@@ -248,7 +249,8 @@
                         never carried by colour or shape alone: the title attribute says it in
                         words, from the one message both views now use.
                       -->
-                      <button
+                      <Button
+                        variant="bare"
                         type="button"
                         class="hover:bg-cn-bg flex w-full items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors {pending
                           ? 'opacity-50'
@@ -280,7 +282,7 @@
                             {/if}
                           </span>
                         </span>
-                      </button>
+                      </Button>
                     </li>
                   {/each}
                 </ul>
@@ -296,13 +298,9 @@
          them apart keeps pulling at a list that is finished. -->
     {#if rolling.stalled}
       <div class="flex justify-center py-4">
-        <button
-          type="button"
-          onclick={rolling.retry}
-          class="border-cn-border text-text-main hover:bg-cn-bg rounded-xl border bg-(--cn-surface) px-4 py-2 text-sm font-bold transition-colors"
-        >
+        <Button variant="secondary" onclick={rolling.retry}>
           {m.common_retry_button()}
-        </button>
+        </Button>
       </div>
     {:else if rolling.complete}
       <p class="text-text-muted py-4 text-center text-xs">

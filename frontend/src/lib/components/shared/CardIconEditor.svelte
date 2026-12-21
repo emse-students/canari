@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
   import { Log } from '$lib/utils/Log';
   import type { Component } from 'svelte';
@@ -77,23 +78,25 @@
       {/if}
     </div>
     <div class="flex flex-wrap gap-2">
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={() => (showCropper = !showCropper)}
         disabled={busy}
         class="border-cn-border hover:bg-cn-bg rounded-xl border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
       >
         {showCropper ? m.card_icon_close_cropper() : m.card_icon_change_button()}
-      </button>
+      </Button>
       {#if iconUrl}
-        <button
+        <Button
+          variant="bare"
           type="button"
           onclick={handleRemove}
           disabled={busy}
           class="text-red-err hover:bg-red-err/10 rounded-xl px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
         >
           {m.card_icon_remove_button()}
-        </button>
+        </Button>
       {/if}
     </div>
   </div>

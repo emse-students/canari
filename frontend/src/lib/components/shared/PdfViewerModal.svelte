@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * Full-screen PDF reader for an already-decrypted document.
    *
@@ -755,7 +756,8 @@
   {/snippet}
 
   {#snippet headerActions()}
-    <button
+    <Button
+      variant="bare"
       type="button"
       class="ui-icon-button rounded-lg bg-white/15 transition-colors hover:bg-white/25 disabled:opacity-30"
       disabled={zoomIndex === 0}
@@ -763,8 +765,9 @@
       aria-label={m.pdf_viewer_zoom_out()}
     >
       <ZoomOut size={18} strokeWidth={2.5} />
-    </button>
-    <button
+    </Button>
+    <Button
+      variant="bare"
       type="button"
       class="ui-icon-button rounded-lg bg-white/15 transition-colors hover:bg-white/25 disabled:opacity-30"
       disabled={zoomIndex === ZOOM_STEPS.length - 1}
@@ -772,9 +775,10 @@
       aria-label={m.pdf_viewer_zoom_in()}
     >
       <ZoomIn size={18} strokeWidth={2.5} />
-    </button>
+    </Button>
     {#if onDownload}
-      <button
+      <Button
+        variant="bare"
         type="button"
         class="ui-icon-button rounded-lg bg-white/15 transition-colors hover:bg-white/25"
         onclick={onDownload}
@@ -782,7 +786,7 @@
         title={m.common_download_label()}
       >
         <Download size={18} strokeWidth={2.5} />
-      </button>
+      </Button>
     {/if}
   {/snippet}
 

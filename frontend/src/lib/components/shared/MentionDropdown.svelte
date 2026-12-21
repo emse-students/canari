@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import {
     MENTION_EVERYONE_ROW_ID,
     type MentionUser,
@@ -74,7 +75,8 @@
           correctly pushed to nobody: the check read that as the notification level being broken.
           Same fact and same one-attribute cost as `data-conversation-tile`.
         -->
-        <button
+        <Button
+          variant="bare"
           type="button"
           data-mention-suggestion={user.id}
           class="w-full px-4 py-2 text-left text-sm transition-colors first:rounded-t-xl last:rounded-b-xl {i ===
@@ -94,7 +96,7 @@
               class="text-text-muted ml-2 text-xs"
               data-homonym-detail>{homonymDetails.get(user.id)}</span
             >{/if}
-        </button>
+        </Button>
       </li>
     {/each}
   </ul>

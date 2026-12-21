@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE CALL, MINIMISED: a slim bar at the top of the app while the rest of it stays usable -
    * "Bob - 02:13", a tap returns to the full screen, and mute and hang-up are on the bar itself.
@@ -122,7 +123,8 @@
     role="region"
     aria-label={m.call_banner_region_label()}
   >
-    <button
+    <Button
+      variant="bare"
       type="button"
       class="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left hover:bg-white/10"
       aria-label={m.call_banner_return_label({ name: peerName })}
@@ -165,28 +167,31 @@
       <span class="ml-auto hidden shrink-0 text-xs text-white/75 sm:inline"
         >{m.call_banner_return_hint()}</span
       >
-    </button>
+    </Button>
     {#if isIncoming}
-      <button
+      <Button
+        variant="bare"
         type="button"
         class="ui-icon-button shrink-0 rounded-full bg-red-500 text-white hover:bg-red-400"
         aria-label={m.call_decline_incoming_label()}
         onclick={hangUp}
       >
         <PhoneOff size={20} />
-      </button>
-      <button
+      </Button>
+      <Button
+        variant="bare"
         type="button"
         class="ui-icon-button shrink-0 rounded-full bg-white text-emerald-700 hover:bg-white/90"
         aria-label={m.call_accept_incoming_label()}
         onclick={accept}
       >
         <Phone size={20} class="fill-current" />
-      </button>
+      </Button>
     {:else if call.callState !== 'ended'}
       <!-- Same gate as the full screen: the switch gates turning the camera ON, never OFF. -->
       {#if callVideoAvailable(serverCallsMode()) || !call.isVideoOff}
-        <button
+        <Button
+          variant="bare"
           type="button"
           class="ui-icon-button shrink-0 rounded-full {call.isVideoOff
             ? 'text-white hover:bg-white/15'
@@ -199,9 +204,10 @@
           onclick={toggleCamera}
         >
           {#if call.isVideoOff}<VideoOff size={20} />{:else}<Video size={20} />{/if}
-        </button>
+        </Button>
       {/if}
-      <button
+      <Button
+        variant="bare"
         type="button"
         class="ui-icon-button shrink-0 rounded-full {call.micShownMuted
           ? 'bg-white text-emerald-700'
@@ -212,15 +218,16 @@
         onclick={() => service?.muteButtonTap()}
       >
         {#if call.micShownMuted}<MicOff size={20} />{:else}<Mic size={20} />{/if}
-      </button>
-      <button
+      </Button>
+      <Button
+        variant="bare"
         type="button"
         class="ui-icon-button shrink-0 rounded-full bg-red-500 text-white hover:bg-red-400"
         aria-label={m.call_hang_up_label()}
         onclick={hangUp}
       >
         <PhoneOff size={20} />
-      </button>
+      </Button>
     {/if}
   </div>
 {/if}

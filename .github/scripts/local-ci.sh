@@ -8,7 +8,7 @@
 #   commit   format and lint the STAGED files only, on two threads (a few seconds, never every
 #            core); a missing Rust toolchain matters only to a commit that stages Rust.
 #   push     the checks of the pushed range's paths (doc links, the plan, the private-data guard,
-#            the ratchet, the lockfile and Tauri guards, the services' typecheck, lint of the
+#            the lockfile and Tauri guards, the services' typecheck, lint of the
 #            changed frontend files) and the whole-tree scans that take seconds. It merges nothing
 #            and needs no private denylist, no Rust, no shellcheck: a missing tool is said and left
 #            to CI. Every complete suite is GitHub's, on every pull request, and `CI passed` is
@@ -373,7 +373,6 @@ push_plan() {
   # dead-code, the frontend build, the harness, the Android and MLS compat jobs - run in CI on every
   # pull request, and each is named on stderr so the reader knows what the push did not prove.
   echo "CI only: test-ci-scripts beyond its whole-tree scans and the path rules" >&2
-  echo "raw-controls-ratchet|bun .github/scripts/ratchet-not-raised.mjs ${base:-origin/main}"
   echo "lockfile-version|bash .github/scripts/checks.sh lockfile-version"
   echo "tauri-parity|bash .github/scripts/checks.sh tauri-parity"
   [ "$(scope harness)" = "true" ] && echo "CI only: test-harness" >&2
@@ -588,8 +587,6 @@ push_path_rules() {
   rule '^(frontend/src|apps/[^/]+/src)/.*\.ts$' "$staged" duplicates bash .github/scripts/local-ci.sh duplicates
   rule '^apps/[^/]+/src/migrations/' "$all_changed" migration-numbers bun "$t/migration-numbers.test.mjs"
   rule '^infrastructure/|Dockerfile' "$staged" image-scan-allowlist bun "$t/image-scan-allowlist.test.mjs"
-  rule '^frontend/src/lib/styles/rawControlsRatchet\.json$' "$staged" raw-controls-ratchet \
-    bun .github/scripts/ratchet-not-raised.mjs
   return 0
 }
 

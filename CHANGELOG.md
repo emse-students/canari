@@ -88,11 +88,11 @@ The entries still naming `1.12.0` are retargeted to `1.12.1` and the tiers shift
 
 ### Changed - the forms editor, the price grids and the form page draw their controls with the shared components
 
-Zone 5 of 8 of the controls drain: 100 hand-drawn buttons and fields in the forms and pricing screens became `ui/Button` and `ui/Input`, so they share the app's 40px row, 8px corner and field edge ([controls](docs/wiki/frontend/controls.md), [entry](docs/wiki/backlog.d/ui-raw-controls-drain-to-zero.md)).
+Zone 5 of 8 of the controls drain: 100 hand-drawn buttons and fields in the forms and pricing screens became `ui/Button` and `ui/Input`, so they share the app's 40px row, 8px corner and field edge ([controls](docs/wiki/frontend/controls.md)).
 
 ### Changed - the bookings screens and the reels draw their controls with the shared components
 
-Zone 6 of 8 of the controls drain: 95 hand-drawn buttons, selects and fields in the booker, the organiser and the reels (camera, editor, viewer, share sheets) became `ui/Button`, `ui/Select` and `ui/Input`; the controls over a camera or a video picture keep their glass look as `bare` Buttons ([controls](docs/wiki/frontend/controls.md), [entry](docs/wiki/backlog.d/ui-raw-controls-drain-to-zero.md)).
+Zone 6 of 8 of the controls drain: 95 hand-drawn buttons, selects and fields in the booker, the organiser and the reels (camera, editor, viewer, share sheets) became `ui/Button`, `ui/Select` and `ui/Input`; the controls over a camera or a video picture keep their glass look as `bare` Buttons ([controls](docs/wiki/frontend/controls.md)).
 
 ### Added - before and after pictures of the interface on a pull request
 
@@ -948,7 +948,7 @@ The full local CI is owed once before a pull request is marked ready (`local-ci.
 
 43 hand-drawn buttons became `ui/Button` (the raw-controls ratchet went from 682 to 639 controls and
 215 to 199 files); the three settings text fields and the minesweeper modal stay for a later pull
-request ([entry](docs/wiki/backlog.d/ui-raw-controls-drain-to-zero.md)).
+request.
 
 ### Fixed - 26 swallowed promise rejections in the frontend now leave a log line, and a ratchet test holds the rest
 
@@ -1166,7 +1166,7 @@ The erase repaired only the in-memory row; it now also repairs the stored copy t
 
 ### Changed - the posts and channels screens draw their buttons and fields with the shared components
 
-The feed, the post card, comments, polls and the share sheets no longer hand-build a button or a text field: they use `ui/Button` and `ui/Input`, and the raw-controls ratchet drops by 98 ([entry](docs/wiki/backlog.d/ui-raw-controls-drain-to-zero.md)).
+The feed, the post card, comments, polls and the share sheets no longer hand-build a button or a text field: they use `ui/Button` and `ui/Input`, and the raw-controls ratchet drops by 98.
 
 ### Fixed - the "long video, lower quality" notice is no longer styled as an error
 

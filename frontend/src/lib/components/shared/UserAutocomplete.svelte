@@ -3,6 +3,7 @@
   import { apiFetch } from '$lib/utils/apiFetch';
   import { coreUrl } from '$lib/utils/apiUrl';
   import { Search } from '@lucide/svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
   import { m } from '$lib/paraglide/messages';
   import { portal } from '$lib/actions/portal';
@@ -230,16 +231,13 @@
 </script>
 
 <div class="relative" bind:this={anchorEl}>
-  <span class="text-text-muted pointer-events-none absolute top-1/2 left-3 -translate-y-1/2">
-    <Search size={15} />
-  </span>
   <!--
     The ARIA 1.2 combobox pattern, and it is not decoration: without `aria-expanded` a screen
     reader never announces that suggestions appeared, and without `aria-activedescendant` the
     arrow keys move a highlight nobody is told about. It also gives automated checks a stable
     handle - `role="option"` - instead of matching on a Tailwind class or a portal's position.
   -->
-  <input
+  <Input
     id={inputId}
     type="text"
     role="combobox"
@@ -255,28 +253,28 @@
     onfocus={handleFocus}
     {placeholder}
     autocomplete="off"
-    class="border-cn-border w-full rounded-xl border bg-(--cn-surface) py-2.5 pr-4 pl-9 text-sm outline-none"
-  />
-
-  {#if isLoading}
-    <div class="absolute top-1/2 right-3 -translate-y-1/2">
-      <svg
-        class="text-accent-text h-4 w-4 animate-spin"
-        xmlns="http://www.w3.org/2000/svg"
-        fill="none"
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-      >
-        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"
-        ></circle>
-        <path
-          class="opacity-75"
-          fill="currentColor"
-          d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-        ></path>
-      </svg>
-    </div>
-  {/if}
+  >
+    {#snippet leading()}<Search size={15} />{/snippet}
+    {#snippet trailing()}
+      {#if isLoading}
+        <svg
+          class="text-accent-text h-4 w-4 animate-spin"
+          xmlns="http://www.w3.org/2000/svg"
+          fill="none"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"
+          ></circle>
+          <path
+            class="opacity-75"
+            fill="currentColor"
+            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+          ></path>
+        </svg>
+      {/if}
+    {/snippet}
+  </Input>
 
   {#if showDropdown && suggestions.length > 0}
     <!-- Portalled so no embedding container can clip it; positioned by the effect above. -->

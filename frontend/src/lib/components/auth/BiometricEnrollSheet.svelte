@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * Post-login offer to enable biometric unlock (mobile only).
    *
@@ -45,18 +46,10 @@
     {m.auth_biometric_enroll_desc()}
   </p>
 
-  <button
-    type="button"
-    onclick={onEnroll}
-    class="bg-accent text-on-accent hover:bg-accent-hover w-full rounded-xl py-3.5 text-sm font-bold transition-all active:scale-95"
-  >
+  <Button variant="primary" onclick={onEnroll} class="w-full">
     {m.auth_biometric_enable_btn()}
-  </button>
-  <button
-    type="button"
-    onclick={onDismiss}
-    class="text-text-muted hover:text-text-main mt-3 w-full py-2.5 text-sm font-semibold transition-colors"
-  >
+  </Button>
+  <Button variant="ghost" onclick={onDismiss} class="mt-3 w-full">
     {m.auth_biometric_later_btn()}
-  </button>
+  </Button>
 </ModalOverlay>

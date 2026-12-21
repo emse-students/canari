@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
@@ -113,12 +114,13 @@
         </div>
         <h2 class="text-text-main text-lg font-bold">{m.auth_callback_error_title()}</h2>
         <p class="text-red-err text-sm">{error}</p>
-        <button
+        <Button
+          variant="bare"
           onclick={() => goto('/login', { replace: true })}
           class="bg-accent text-on-accent hover:bg-accent-hover mt-4 rounded-2xl px-6 py-3 font-bold transition-all"
         >
           {m.auth_callback_retry()}
-        </button>
+        </Button>
       </div>
     {:else}
       <div class="space-y-4">

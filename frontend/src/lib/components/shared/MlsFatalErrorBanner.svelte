@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { globalSession } from '$lib/stores/globalChatSingleton.svelte';
   import { m } from '$lib/paraglide/messages';
   import Banner from './Banner.svelte';
@@ -49,13 +50,14 @@
     <span class="flex-1 truncate" title={config.text}>{config.text}</span>
 
     {#snippet action()}
-      <button
+      <Button
+        variant="bare"
         type="button"
         class="banner-action bg-white/20 transition-colors hover:bg-white/30"
         onclick={config.onAction}
       >
         {config.action}
-      </button>
+      </Button>
     {/snippet}
   </Banner>
 {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { X } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { videoPrepareProgressLabel } from '$lib/video/videoPrepareMessages';
@@ -37,7 +38,8 @@
       <div class="bg-accent h-full rounded-full" style:width="{percent}%"></div>
     </div>
   </div>
-  <button
+  <Button
+    variant="bare"
     type="button"
     onclick={oncancel}
     aria-label={m.video_prepare_cancel()}
@@ -45,5 +47,5 @@
     class="ui-icon-button text-cn-dark shrink-0"
   >
     <X size={18} strokeWidth={2.5} />
-  </button>
+  </Button>
 </div>

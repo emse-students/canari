@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { ChevronRight } from '@lucide/svelte';
   import { page } from '$app/state';
   import Avatar from '$lib/components/shared/Avatar.svelte';
@@ -28,7 +29,8 @@
   {#each rows as row (row.key)}
     <li use:guideAnchorWhen={row.guideAnchor}>
       {#if row.onSelect}
-        <button
+        <Button
+          variant="bare"
           type="button"
           data-hub-row={row.key}
           onclick={row.onSelect}
@@ -40,7 +42,7 @@
             : 'text-text-main'}"
         >
           {@render content(row)}
-        </button>
+        </Button>
       {:else}
         <a
           href={row.href}

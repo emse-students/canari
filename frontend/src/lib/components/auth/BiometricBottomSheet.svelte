@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { FingerprintPattern } from '@lucide/svelte';
   import ModalOverlay from '$lib/components/shared/ModalOverlay.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -63,12 +64,8 @@
   </p>
 
   {#if onSkip}
-    <button
-      type="button"
-      onclick={onSkip}
-      class="text-text-muted hover:text-text-main mt-3 w-full py-2.5 text-sm font-semibold transition-colors"
-    >
+    <Button variant="ghost" onclick={onSkip} class="mt-3 w-full">
       {m.auth_biometric_use_pin()}
-    </button>
+    </Button>
   {/if}
 </ModalOverlay>

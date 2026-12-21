@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * The "request a correction" control on a person's OWN profile (D10). Only an admin edits a
    * profile, so this is the one way to get a wrong campus, formation or name changed: a message that
@@ -67,14 +68,15 @@
         {#if current.resolutionNote}<span class="italic">- {current.resolutionNote}</span>{/if}
       </p>
     {/if}
-    <button
+    <Button
+      variant="bare"
       type="button"
       class="text-text-muted inline-flex items-center gap-2 text-xs font-semibold hover:underline"
       onclick={() => (open = true)}
     >
       <MessageSquareWarning size={14} />
       {m.profile_correction_button()}
-    </button>
+    </Button>
   {/if}
 </div>
 
@@ -100,21 +102,13 @@
         </div>
       {/if}
       <div class="flex justify-end gap-2">
-        <button
-          type="button"
-          class="rounded-xl px-4 py-2 text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/5"
-          onclick={() => (open = false)}
-        >
+        <Button variant="ghost" onclick={() => (open = false)}>
           {m.common_cancel_button()}
-        </button>
-        <button
-          type="submit"
-          disabled={sending || !message.trim()}
-          class="bg-accent text-on-accent flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50"
-        >
+        </Button>
+        <Button variant="primary" type="submit" disabled={sending || !message.trim()}>
           {#if sending}<LoaderCircle size={14} class="animate-spin" />{/if}
           {m.profile_correction_send()}
-        </button>
+        </Button>
       </div>
     </form>
   </Modal>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   /**
    * The chrome every full-screen viewer shares: portal, backdrop, card, header and footer.
@@ -171,7 +172,8 @@
       >
         <div class="flex min-w-0 flex-1 items-center gap-2">
           {#if immersive}
-            <button
+            <Button
+              variant="bare"
               type="button"
               class="ui-icon-button rounded-full transition-colors hover:bg-white/15"
               onclick={(e) => {
@@ -182,14 +184,15 @@
               title={m.common_back()}
             >
               <ArrowLeft size={24} strokeWidth={2.25} />
-            </button>
+            </Button>
           {/if}
           {@render headerLead?.()}
         </div>
         <div class="flex shrink-0 items-center gap-1.5">
           {@render headerActions?.()}
           {#if !immersive}
-            <button
+            <Button
+              variant="bare"
               type="button"
               class="ui-icon-button rounded-lg bg-white/15 transition-colors hover:bg-white/25"
               onclick={(e) => {
@@ -199,7 +202,7 @@
               aria-label={m.common_close_label()}
             >
               <X size={22} strokeWidth={2.5} />
-            </button>
+            </Button>
           {/if}
         </div>
       </div>

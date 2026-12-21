@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { LoaderCircle, LogOut } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
 
@@ -15,7 +16,8 @@
   let { onLogout, busy = false }: Props = $props();
 </script>
 
-<button
+<Button
+  variant="bare"
   onclick={onLogout}
   disabled={busy}
   aria-busy={busy}
@@ -28,4 +30,4 @@
   {:else}
     <LogOut size={22} strokeWidth={2.5} />
   {/if}
-</button>
+</Button>
