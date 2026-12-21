@@ -34,6 +34,7 @@
   import { isToday } from '$lib/utils/dates';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { Log } from '$lib/utils/Log';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { m } from '$lib/paraglide/messages';
   import Button from '$lib/components/ui/Button.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
@@ -242,7 +243,7 @@
 
   <div bind:this={listEl} style="--agenda-sticky:{stickyHeight}px;" data-agenda-phone-list>
     {#if nothingAhead}
-      <p class="text-text-muted px-1 py-8 text-center text-sm">{m.calendar_schedule_empty()}</p>
+      <EmptyState layout="inline" titleLevel="p" title={m.calendar_schedule_empty()} />
     {:else}
       <div class="flex flex-col gap-5">
         {#each groups as group (group.date.getTime())}
@@ -256,7 +257,7 @@
                 >{/if}
             </h3>
             {#if group.events.length === 0}
-              <p class="text-text-muted px-1 py-2 text-sm">{m.calendar_phone_today_empty()}</p>
+              <EmptyState layout="inline" titleLevel="p" title={m.calendar_phone_today_empty()} />
             {:else}
               <ul>
                 {#each group.events as ev (ev.id)}
