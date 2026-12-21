@@ -34,6 +34,11 @@ describe('platformTransport on the web', () => {
     expect(urls[1]).toContain('token=second');
     expect(urls[0]).toContain('use=watch');
     expect(relayTransport.mock.calls[0][1]).toContain('token=***');
+    // One tag per socket, the same in the URL and handed to the transport for its end line.
+    const tags = urls.map((u) => /cid=([0-9a-f]{6})/.exec(u)?.[1]);
+    expect(tags[0]).toBeDefined();
+    expect(tags[0]).not.toBe(tags[1]);
+    expect(relayTransport.mock.calls[0][3]).toBe(tags[0]);
   });
 
   it('fails typed `unreachable` (nothing left) when there is no token to present', async () => {

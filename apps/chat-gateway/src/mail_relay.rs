@@ -437,6 +437,9 @@ pub struct RelayParams {
     pub token: Option<String>,
     #[serde(rename = "use")]
     pub purpose: Option<String>,
+    /// The client's tag for THIS socket (`connection_tag`): echoed in every log line of it, so a
+    /// web `ended` line and the relay's end line of the same socket join on it, not on a minute.
+    pub cid: Option<String>,
 }
 
 /// Why a place was refused - every one closes with [`close_code::CAP`].
@@ -760,11 +763,11 @@ pub async fn mail_relay_handler(
             return (StatusCode::UNAUTHORIZED, "Invalid parameters").into_response();
         }
     };
-    let short = short_id(&account);
+    let short = log_name(&account, params.cid.as_deref());
 
     // THE PLACE IS TAKEN BEFORE ANYTHING IS ASKED OF ANYONE: an account at a cap is refused
     // without a question to core-service or a connect to the upstream. Every line about an account
-    // names it by `short` (the first 8 characters of its Canari id), so an abuse window seen from
+    // names it by `short` (the first 8 characters of its Canari id, then `/<tag>` when the client sent one), so an abuse window seen from
     // the egress address can be put on the account that made it.
     let place = match relay.admit(&account, purpose, Instant::now()) {
         Ok(place) => place,
@@ -872,6 +875,34 @@ fn refuse_after_upgrade(ws: WebSocketUpgrade, code: u16) -> Response {
 /// The first eight characters of an account id: enough to follow one account through the log.
 fn short_id(account: &str) -> String {
     account.chars().take(8).collect()
+}
+
+/// The longest socket tag a client may declare.
+const MAX_CONNECTION_TAG_CHARS: usize = 12;
+
+/// The log name of one socket: the account's short id, and `/` plus the client's own tag when it
+/// sent a well-formed one (1 to 12 ASCII letters or digits). A tag is for the log only and never
+/// decides anything: a malformed one is dropped (debug), never refused, so an old client and a
+/// hostile one read the same.
+fn log_name(account: &str, cid: Option<&str>) -> String {
+    let short = short_id(account);
+    match cid {
+        None => short,
+        Some(tag)
+            if !tag.is_empty()
+                && tag.len() <= MAX_CONNECTION_TAG_CHARS
+                && tag.bytes().all(|b| b.is_ascii_alphanumeric()) =>
+        {
+            format!("{short}/{tag}")
+        }
+        Some(tag) => {
+            tracing::debug!(
+                "[mail-relay] {short}: a socket tag of {} bytes is malformed - ignored",
+                tag.len()
+            );
+            short
+        }
+    }
 }
 
 /// Why a relay connection ended - the one thing that decides the level of its line.

@@ -4,7 +4,7 @@ MiGallery tells Canari that a person has new photos of them; Canari sends that p
 
 Charter: principle 1 (the messages and photos are the person's own: the push says nothing of them), principle 3 (opt-in, off by default, never "announce this album").
 
-**BUILT, SWITCHED OFF.** The route answers 404 until `MIGALLERY_NOTICE_KEY` is set. **The owner's C1 step (register rows G2-G3, the privacy policy, MiGallery's `/cgu`, the DPIA rows) must precede any switch-on**; that text is the owner's and is not written here.
+**BUILT, SWITCHED OFF.** The route answers 404 until `MIGALLERY_NOTICE_KEY` is set. **C1 is DONE on Canari's side (2026-12-21, delegated by the owner to the lead):** register row C43 and section 4 (MiGallery), the privacy policy (sections 2, 3, 4 and 6), and the DPIA rows. Bases: 6.1.f for the transmission and the validation of the counts, 6.1.a for the push (the `gallery` opt-in). **Still before any switch-on: MiGallery's own `/cgu` (the MiGallery repository) must say the same and the ledger of announced pairs.**
 
 ## The route
 
@@ -45,7 +45,7 @@ Table `external_notice_receipts (source, "idempotencyKey")`, primary key on the 
 
 **Give-up is by AGE, not by a count of passes:** a row is exhausted only when it is older than 1 hour AND has been attempted at least 3 times, so a deploy or a chat-delivery outage of minutes or tens of minutes never kills it. It is then ACCUSED at error ("GIVEN UP") and kept until the 90-day purge. A notice hours late is worse than none.
 
-**Erasure.** An outbox row holds an account id, so it is erased WITH the account: `external_notice_outbox.userId` is classified `delete` in `account-erasure.ts` and its statement runs in the social erasure (`account-erasure.coverage.spec.ts` gates it; the integration spec runs the statement on a real row). A receipt holds no person (source, batch key, count) and is classified as such. The register rows for the notice (C1) are the owner's and must name the outbox and its erasure.
+**Erasure.** An outbox row holds an account id, so it is erased WITH the account: `external_notice_outbox.userId` is classified `delete` in `account-erasure.ts` and its statement runs in the social erasure (`account-erasure.coverage.spec.ts` gates it; the integration spec runs the statement on a real row). A receipt holds no person (source, batch key, count) and is classified as such. Register row C43 names the outbox and its erasure.
 
 Receipts are kept 90 days (daily purge in `GalleryNoticesService`), three times MiGallery's 30-day horizon for a parked batch. A row holds the source, the key and the recipient count: no person.
 

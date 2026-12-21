@@ -5,6 +5,7 @@ import {
   RELAY_CLOSE,
   RELAY_MAX_MESSAGE_BYTES,
   mailRelayUrl,
+  newSocketTag,
   relayEnd,
   relayEndContext,
   relayTransport,
@@ -77,6 +78,40 @@ describe('mailRelayUrl', () => {
     expect(mailRelayUrl('https://dev.example.test', 't', 'screen').url).toBe(
       'wss://dev.example.test/api/mail/relay?token=t'
     );
+  });
+});
+
+describe('the socket tag', () => {
+  it('rides the upgrade, is 6 hex characters, and differs per socket', () => {
+    const tag = newSocketTag();
+    expect(tag).toMatch(/^[0-9a-f]{6}$/);
+    expect(newSocketTag()).not.toBe(tag);
+    const { url, redacted } = mailRelayUrl('https://x.test', 't', 'watch', tag);
+    expect(url).toBe(`wss://x.test/api/mail/relay?token=t&use=watch&cid=${tag}`);
+    expect(redacted).toBe(`wss://x.test/api/mail/relay?token=***&use=watch&cid=${tag}`);
+    expect(mailRelayUrl('https://x.test', undefined, 'screen', tag).url).toBe(
+      `wss://x.test/api/mail/relay?cid=${tag}`
+    );
+  });
+
+  it('is named in a failed `ended` line, so it joins the relay line of the same socket', async () => {
+    const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const sockets: FakeSocket[] = [];
+    const pending = relayTransport(
+      'wss://x/api/mail/relay',
+      'wss://x/api/mail/relay',
+      (url) => {
+        const s = new FakeSocket(url);
+        sockets.push(s);
+        return s as unknown as WebSocket;
+      },
+      'abc123'
+    )({ onBytes: () => {}, onEnd: () => {} });
+    sockets[0].accept();
+    await pending;
+    sockets[0].shut(1006);
+    const fields = warn.mock.calls.find((c) => c[1] === 'ended')?.[2] as Record<string, unknown>;
+    expect(fields.cid).toBe('abc123');
   });
 });
 
