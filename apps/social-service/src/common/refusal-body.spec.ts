@@ -1,6 +1,6 @@
 import { ConflictException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { refusalBody } from './refusal-body';
 import * as shared from './refusal-codes';
 import { ASSOCIATION_REFUSALS, associationRefusal } from './association-refusal-codes';
@@ -59,19 +59,54 @@ const PROJECT_CLASSES = new Set(
   )
 );
 
+/** The builders whose result is a coded refusal body. */
+const BUILDER_CALL = /^(?:refusalBody|associationRefusal|formAreaRefusal|\w+Body)\(/;
+
 /**
- * Every `throw new XxxException('a sentence')` of `source`: a refusal told by its prose alone. ANY
- * `\w+Exception` counts but a project class found by `extends` (it has its own code), so a built-in
- * class nobody listed cannot slip through.
+ * Locals that hold a coded body built a few lines above (a typed refusal returned by a function, or a
+ * `{ code, message }` literal chosen by a branch), per file under `src/`. An identifier anywhere
+ * else is flagged: it is a value no reader can see a code in.
  */
-function proseThrows(source: string): string[] {
+const CODED_LOCALS: Record<string, string[]> = {
+  'associations/poster.service.ts': ['payload'],
+  'associations/products.service.ts': ['refusal'],
+  'forms/forms.service.ts': ['disabled', 'refusal'],
+  'forms/product-grid.ts': ['body'],
+};
+
+/**
+ * Every `new XxxException(arg)` of `source` whose argument is NOT a coded refusal: the only good
+ * argument is a builder call (`refusalBody`, `xxxBody`, `associationRefusal`, `formAreaRefusal`) or
+ * an object literal naming its `code`. A string, a template, an identifier or no argument at all is
+ * a refusal told by its prose alone (or by a value no reader can see a code in). ANY `\w+Exception`
+ * counts but a project class found by `extends` (it has its own code), so a built-in class nobody
+ * listed cannot slip through.
+ */
+function proseThrows(source: string, file = ''): string[] {
   const found = new Set<string>();
-  const prose = /(?:throw|return) new (\w+Exception)\(\s*(['"`][^'"`]*['"`])/g;
-  // A no-argument built-in carries its generic reason phrase, no code.
-  const bare = /(?:throw|return) new (\w+Exception)\(\s*(['"`][^'"`]*['"`]|)\s*\)/g;
-  for (const m of source.matchAll(prose)) if (!PROJECT_CLASSES.has(m[1])) found.add(m[2]);
-  for (const m of source.matchAll(bare))
-    if (!PROJECT_CLASSES.has(m[1])) found.add(m[2] || '(no argument)');
+  for (const m of source.matchAll(/new (\w+Exception)\(\s*/g)) {
+    if (PROJECT_CLASSES.has(m[1])) continue;
+    const rest = source.slice(m.index + m[0].length);
+    if (BUILDER_CALL.test(rest)) continue;
+    if (rest.startsWith('{') && /\bcode\b/.test(rest.slice(0, 300))) continue;
+    // `{ ...associationRefusal('X', 'detail'), extra }`: a builder body with fields the client reads.
+    if (/^\{\s*\.\.\.(?:refusalBody|associationRefusal|formAreaRefusal|\w+Body)\(/.test(rest))
+      continue;
+    // `cond ? CODED : CODED`: both branches a builder call or a coded object literal.
+    const coded = String.raw`(?:\{\s*code\b|(?:refusalBody|associationRefusal|formAreaRefusal|\w+Body)\()`;
+    if (new RegExp(String.raw`^[\w.' =!\s]+\?\s*${coded}[\s\S]{0,700}?:\s*${coded}`).test(rest))
+      continue;
+    const identifier = rest.match(/^(\w+)\)/)?.[1];
+    if (identifier && CODED_LOCALS[file.replace(/\\/g, '/')]?.includes(identifier)) continue;
+    found.add(
+      rest.startsWith(')')
+        ? '(no argument)'
+        : rest
+            .slice(0, 60)
+            .split('\n')[0]
+            .replace(/\)?;?$/, '')
+    );
+  }
   return [...found];
 }
 
@@ -382,6 +417,28 @@ describe('refusals told by prose alone', () => {
     expect(proseThrows("throw new ReviewCohortBoundaryException('Typed already.');")).toEqual([]);
     expect(proseThrows("throw new BadGatewayException('Upstream.');")).toEqual(["'Upstream.'"]);
     expect(proseThrows('return new ConflictException( );')).toEqual(['(no argument)']);
+    // Only a builder is good: an identifier, a template, a ternary of sentences are all flagged.
+    expect(proseThrows('throw new BadRequestException(PAYMENTS_DISABLED_MESSAGE);')).toEqual([
+      'PAYMENTS_DISABLED_MESSAGE',
+    ]);
+    expect(proseThrows('throw new BadRequestException(`Tier ${k} exists`);')).toEqual([
+      '`Tier ${k} exists`',
+    ]);
+    expect(proseThrows("throw new BadRequestException(a ? 'One' : 'Two');")).toEqual([
+      "a ? 'One' : 'Two'",
+    ]);
+    expect(proseThrows('throw new ConflictException(refusal);')).toEqual(['refusal']);
+    expect(proseThrows('throw new ConflictException(refusal);', 'forms/forms.service.ts')).toEqual(
+      []
+    );
+    expect(proseThrows("throw new ConflictException(formAreaRefusal('X'));")).toEqual([]);
+    expect(proseThrows("throw new ConflictException(xyzBody('a'));")).toEqual([]);
+    expect(
+      proseThrows("throw new ConflictException({ ...associationRefusal('X'), a: 1 });")
+    ).toEqual([]);
+    expect(
+      proseThrows('throw new ConflictException(a === b ? { code: X } : { code: Y });')
+    ).toEqual([]);
   });
 
   // The areas whose refusals are all coded. A new bare sentence here is a refusal no client can tell
@@ -399,7 +456,9 @@ describe('refusals told by prose alone', () => {
     'forms',
   ])('%s throws no bare sentence', (area) => {
     const offenders = sources(join(__dirname, '..', area)).flatMap((file) =>
-      proseThrows(readFileSync(file, 'utf8')).map((sentence) => `${file}: ${sentence}`)
+      proseThrows(readFileSync(file, 'utf8'), relative(join(__dirname, '..'), file)).map(
+        (sentence) => `${file}: ${sentence}`
+      )
     );
     expect(offenders).toEqual([]);
   });
