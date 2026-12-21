@@ -1,5 +1,5 @@
 -- Migration 242: the `erased` status of a sealed community state record (sealed-names, slice E1b;
--- docs/wiki/protocols/sealed-names-slice-e1-protocol.md, section 11).
+-- docs/wiki/protocols/sealed-names-slice-e1-writers.md).
 --
 -- The daily sweep turns a record whose minter's account was erased 30 days ago into a TOMBSTONE:
 -- status `erased`, the counter KEPT as the record's floor (a restart from 1 would make every device
