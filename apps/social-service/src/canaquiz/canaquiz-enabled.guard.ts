@@ -1,4 +1,5 @@
 import { CanActivate, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { canaquizDisabledBody } from '../common/refusal-codes';
 
 /**
  * THE DEPLOY LOCK OF CANAQUIZ: `CANAQUIZ_ENABLED=true`, and nothing else, opens it. An unset or
@@ -23,6 +24,6 @@ export class CanaquizEnabledGuard implements CanActivate {
     this.logger.debug(
       '[CANAQUIZ] a /canaquiz route was called while CANAQUIZ_ENABLED is off - 404'
     );
-    throw new NotFoundException();
+    throw new NotFoundException(canaquizDisabledBody());
   }
 }

@@ -4,6 +4,12 @@ import { join } from 'node:path';
 import { refusalBody } from './refusal-body';
 import {
   ACCOUNT_RESTRICTED,
+  ASSOCIATION_NOT_FOUND,
+  COTISATION_TIER_UNKNOWN,
+  PROPOSAL_ALREADY_DECIDED,
+  associationNotFoundBody,
+  cotisationTierUnknownBody,
+  proposalAlreadyDecidedBody,
   COMMENT_NOT_FOUND,
   MODERATION_RECORD_NOT_FOUND,
   REPORT_NOT_FOUND,
@@ -61,6 +67,28 @@ describe('refusalBody', () => {
   });
 });
 
+describe('the second-pass bodies', () => {
+  it('keep the status of their exception class and the site sentence for logs', () => {
+    expect(associationNotFoundBody()).toEqual({
+      statusCode: 404,
+      code: ASSOCIATION_NOT_FOUND,
+      message: 'Association not found',
+    });
+    expect(associationNotFoundBody('Parent association not found').message).toBe(
+      'Parent association not found'
+    );
+    expect(proposalAlreadyDecidedBody()).toMatchObject({
+      statusCode: 409,
+      code: PROPOSAL_ALREADY_DECIDED,
+    });
+    expect(cotisationTierUnknownBody('gold')).toMatchObject({
+      statusCode: 400,
+      code: COTISATION_TIER_UNKNOWN,
+      message: 'Unknown cotisation tier "gold"',
+    });
+  });
+});
+
 describe('refusals told by prose alone', () => {
   it('control: the scan finds a bare sentence and ignores a coded body', () => {
     expect(proseThrows("throw new NotFoundException('Gone');")).toEqual(["'Gone'"]);
@@ -73,7 +101,16 @@ describe('refusals told by prose alone', () => {
 
   // The areas whose refusals are all coded. A new bare sentence here is a refusal no client can tell
   // from another; give it a code (`refusal-codes.ts`, `FOLLOW_CODES`) and build it with `refusalBody`.
-  it.each(['follows', 'moderation'])('%s throws no bare sentence', (area) => {
+  it.each([
+    'follows',
+    'moderation',
+    'coorganisation',
+    'proposals',
+    'canaquiz',
+    'spaces',
+    'users',
+    'read-grants',
+  ])('%s throws no bare sentence', (area) => {
     const offenders = sources(join(__dirname, '..', area)).flatMap((file) =>
       proseThrows(readFileSync(file, 'utf8')).map((sentence) => `${file}: ${sentence}`)
     );

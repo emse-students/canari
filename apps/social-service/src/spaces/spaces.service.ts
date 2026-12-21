@@ -6,6 +6,7 @@ import { RedisService } from '../common/redis/redis.service';
 import { invalidatePostListCache } from '../posts/post-list-cache';
 import { AssociationAudience } from './association-audience.entity';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
+import { associationNotFoundBody, spaceNotFoundBody } from '../common/refusal-codes';
 import {
   assertAudienceAllowedForType,
   assertBdeMayReadAudience,
@@ -200,10 +201,10 @@ export class SpacesService {
   ): Promise<void> {
     this.logger.debug(`[DEPENDENCY] governor of space ${spaceId} -> ${associationId ?? 'none'}`);
     const space = await this.spaces.findOne({ where: { id: spaceId } });
-    if (!space) throw new NotFoundException('Space not found');
+    if (!space) throw new NotFoundException(spaceNotFoundBody());
     if (associationId !== null) {
       const association = await this.associations.findOne({ where: { id: associationId } });
-      if (!association) throw new NotFoundException('Association not found');
+      if (!association) throw new NotFoundException(associationNotFoundBody());
       if (association.type === 'list') {
         this.logger.warn(`[DEPENDENCY] governor refused: ${associationId} is a list`);
         throw new BadRequestException({
@@ -273,7 +274,7 @@ export class SpacesService {
       const parent =
         parentId === null ? null : await this.associations.findOne({ where: { id: parentId } });
       if (parentId !== null && !parent) {
-        throw new NotFoundException('Parent association not found');
+        throw new NotFoundException(associationNotFoundBody('Parent association not found'));
       }
       const governing = await this.governingIds([child.id, ...(parent ? [parent.id] : [])]);
       const refusal = dependencyRefusal(
@@ -527,7 +528,7 @@ export class SpacesService {
       const [locked] = (await manager.query(AUDIENCE_WRITE_LOCK_SQL, [associationId])) as {
         type: string;
       }[];
-      if (!locked) throw new NotFoundException('Association not found');
+      if (!locked) throw new NotFoundException(associationNotFoundBody());
       this.judged('write', associationId, () => assertAudienceAllowedForType(locked.type, rules));
       if (!actor.isGlobalAdmin) {
         const current = (await manager.find(AssociationAudience, { where: { associationId } })).map(
@@ -637,7 +638,7 @@ export class SpacesService {
 
   private async requireAssociation(id: string): Promise<Association> {
     const found = await this.associations.findOne({ where: { id } });
-    if (!found) throw new NotFoundException('Association not found');
+    if (!found) throw new NotFoundException(associationNotFoundBody());
     return found;
   }
 }

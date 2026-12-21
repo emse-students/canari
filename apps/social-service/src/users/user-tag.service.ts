@@ -1,4 +1,11 @@
 import {
+  associationNotFoundBody,
+  cotisationNotEnabledBody,
+  cotisationTierRequiredBody,
+  cotisationTierUnknownBody,
+  tagNotFoundBody,
+} from '../common/refusal-codes';
+import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
@@ -692,7 +699,7 @@ export class UserTagService {
       [assocId]
     );
     const asso = rows[0];
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     const tiers = asso.cotisationMode ? await this.listCotisationTiers(assocId, { manager }) : [];
     let variantKey: string | null;
     if ('tagName' in tier) {
@@ -720,18 +727,18 @@ export class UserTagService {
         );
         return { refused: COTISATION_NOT_ENABLED };
       }
-      throw new BadRequestException('Cotisation is not enabled for this association');
+      throw new BadRequestException(cotisationNotEnabledBody());
     }
 
     // Validate the tier against the association's own catalogue. An arbitrary variantKey would
     // mint a tag that no product grants and no gate checks - a cotisant nobody can see.
     if (variantKey !== null && !tiers.some((t) => t.variantKey === variantKey)) {
-      throw new BadRequestException(`Unknown cotisation tier "${variantKey}"`);
+      throw new BadRequestException(cotisationTierUnknownBody(variantKey));
     }
     // The same trap in reverse: an association that dropped its base tier in favour of named ones
     // has no un-suffixed tag, so defaulting to the base would grant a tag matching nothing.
     if (variantKey === null && tiers.length > 0 && !tiers.some((t) => t.variantKey === null)) {
-      throw new BadRequestException('This association has no base tier - a tier must be chosen');
+      throw new BadRequestException(cotisationTierRequiredBody());
     }
 
     const derived = deriveCotisationTag(asso.slug, asso.cotisationMode, new Date(), variantKey);
@@ -1188,10 +1195,10 @@ export class UserTagService {
       // The holder is known only from the row, so it is read first; the delete then runs under
       // the holder's tier lock, never between a checkout's rank and its attempt row.
       const tag = await manager.findOne(UserTag, { where: { id: tagId, issuingAssocId } });
-      if (!tag) throw new NotFoundException('Tag not found');
+      if (!tag) throw new NotFoundException(tagNotFoundBody());
       await lockBuyerTiers(manager, issuingAssocId, tag.userId);
       const res = await manager.delete(UserTag, { id: tagId, issuingAssocId });
-      if (!res.affected) throw new NotFoundException('Tag not found');
+      if (!res.affected) throw new NotFoundException(tagNotFoundBody());
     });
     this.logger.log(`[UserTag] Revoked tag ${tagId} (assoc=${issuingAssocId})`);
   }
