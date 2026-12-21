@@ -4616,6 +4616,7 @@
   "calendar_day_add_aria": "Déposer un événement le {date}",
   "calendar_association_filter_button": "Associations",
   "calendar_association_filter_title": "Associations affichées",
+  "calendar_association_filter_empty": "Aucune association n'a d'évènement sur cette période.",
   "calendar_association_filter_show_all": "Tout afficher",
   "calendar_upcoming_title": "À venir",
   "calendar_upcoming_today": "aujourd'hui",

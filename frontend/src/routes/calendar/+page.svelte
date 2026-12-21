@@ -69,6 +69,7 @@
   import { AGENDA_SHAPE_QUERIES, agendaShape, type AgendaShape } from '$lib/calendar/agendaShape';
   import {
     applyAssociationFilter,
+    associationsWithEvents,
     coerceHiddenAssociations,
     readRememberedHiddenAssociations,
     rememberHiddenAssociations,
@@ -431,6 +432,9 @@
     if (!subscriptionLink.token) return '';
     return agendaSubscriptionIcsAbsoluteUrl(subscriptionLink.token);
   });
+
+  /** The filter menu lists only associations with an event in the period, computed BEFORE the hide filter. */
+  const listedAssociations = $derived(associationsWithEvents(associations, agenda.events));
 
   const sortedEvents = $derived(
     applyAssociationFilter(
@@ -889,7 +893,7 @@
 
     {#snippet associationList()}
       <AgendaAssociationList
-        {associations}
+        associations={listedAssociations}
         hidden={hiddenAssociations}
         onToggle={(id) => setHiddenAssociations(toggleHiddenAssociation(hiddenAssociations, id))}
         onShowAll={() => setHiddenAssociations(new Set())}

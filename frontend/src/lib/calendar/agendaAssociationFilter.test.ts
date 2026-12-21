@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
 import {
   applyAssociationFilter,
+  associationsWithEvents,
   coerceHiddenAssociations,
   eventIsShown,
   readRememberedHiddenAssociations,
@@ -86,5 +87,25 @@ describe('toggling and coercing', () => {
   it('drops an association that is no longer offered, but keeps the choice when the list failed', () => {
     expect([...coerceHiddenAssociations(new Set(['a', 'gone']), ['a', 'b'])]).toEqual(['a']);
     expect([...coerceHiddenAssociations(new Set(['a', 'gone']), [])].sort()).toEqual(['a', 'gone']);
+  });
+});
+
+describe('associationsWithEvents', () => {
+  const orgs = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+  it('lists only associations that own or co-own an event, in order', () => {
+    const events = [
+      ev({ associationId: 'c' }),
+      ev({ associationId: 'a', coOwners: [{ associationId: 'b', name: 'B' }] }),
+    ];
+    expect(associationsWithEvents(orgs, events).map((o) => o.id)).toEqual(['a', 'b', 'c']);
+    expect(associationsWithEvents(orgs, [ev({ associationId: 'c' })]).map((o) => o.id)).toEqual([
+      'c',
+    ]);
+  });
+
+  it('is empty when nothing has events (breaks own no association)', () => {
+    expect(associationsWithEvents(orgs, [])).toEqual([]);
+    expect(associationsWithEvents(orgs, [ev({ kind: 'break' })])).toEqual([]);
   });
 });

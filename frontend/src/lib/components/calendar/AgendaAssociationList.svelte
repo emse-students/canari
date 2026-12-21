@@ -28,6 +28,11 @@
       </Button>
     {/if}
   </div>
+  {#if associations.length === 0}
+    <p class="text-text-muted px-1 py-2 text-sm" data-agenda-association-empty>
+      {m.calendar_association_filter_empty()}
+    </p>
+  {/if}
   <ul class="max-h-80 overflow-y-auto">
     {#each associations as association (association.id)}
       <li>
