@@ -50,6 +50,7 @@
     </div>
   {:else}
     <Select
+      accessibleName={m.bookings_column_label()}
       class="w-full max-w-md"
       {value}
       options={resources.map((resource) => ({

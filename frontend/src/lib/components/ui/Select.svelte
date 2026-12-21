@@ -19,6 +19,11 @@
     id?: string;
     /** Label above the control. */
     label?: string;
+    /**
+     * The name of the control when no visible `label` is drawn (a heading elsewhere names it): the
+     * trigger says "name - value" to a screen reader instead of the bare value.
+     */
+    accessibleName?: string;
     /** Hint below the control. */
     hint?: string;
     /** Currently selected value. */
@@ -40,6 +45,7 @@
   let {
     id,
     label,
+    accessibleName,
     hint,
     value,
     options,
@@ -68,7 +74,7 @@
     {placeholder}
     {disabled}
     {onValueChange}
-    label={label ?? ''}
+    label={label ?? accessibleName ?? ''}
     variant="field"
     density="default"
   />
