@@ -70,19 +70,22 @@ describe('the rule that voided an act, carried across the boundary', () => {
     expect((caught as VssError).reason).toBe('proposal');
   });
 
-  it('words each rule apart, and a dossier that moved on keeps the generic void message', () => {
-    expect(failureMessage(new VssError('would-be-void', 'author'))).toBe(m.vss_error_void_author());
-    expect(failureMessage(new VssError('would-be-void', 'authority'))).toBe(
+  it('words the referent rules apart in the space only, never for a depositor', () => {
+    expect(spaceFailure(new VssError('would-be-void', 'author'))).toBe(m.vss_error_void_author());
+    expect(spaceFailure(new VssError('would-be-void', 'authority'))).toBe(
       m.vss_error_void_authority()
     );
-    expect(failureMessage(new VssError('would-be-void', 'proposal'))).toBe(
+    expect(spaceFailure(new VssError('would-be-void', 'proposal'))).toBe(
       m.vss_error_void_proposal()
     );
     for (const reason of ['subject', 'head', 'generation', 'readers', 'device'] as const) {
-      expect(failureMessage(new VssError('would-be-void', reason))).toBe(
-        m.vss_error_would_be_void()
-      );
+      expect(spaceFailure(new VssError('would-be-void', reason))).toBe(m.vss_error_would_be_void());
     }
-    expect(spaceFailure(new VssError('would-be-void', 'author'))).toBe(m.vss_error_void_author());
+    // The shared wording (the depositor's pages) keeps one message whatever the rule, and it names no referent.
+    for (const reason of ['author', 'authority', 'proposal', 'subject'] as const) {
+      const told = failureMessage(new VssError('would-be-void', reason));
+      expect(told).toBe(m.vss_error_would_be_void());
+      expect(told).not.toBe(m.vss_error_void_author());
+    }
   });
 });

@@ -200,8 +200,11 @@ async function call<T>(command: string, args: Record<string, unknown> = {}): Pro
     return await invoke<T>(command, args);
   } catch (e) {
     // The native side rejects with a bare code, or with a sentence for a failure it did not name.
+    // Only the void refusal carries a rule after a colon; any other string is read whole.
     if (typeof e === 'string') {
-      const { code, reason } = parseRefusal(e);
+      const { code, reason } = e.startsWith('would-be-void:')
+        ? parseRefusal(e)
+        : { code: e, reason: undefined };
       if (NATIVE_CODES.has(code)) throw new VssError(code as VssRefusalCode, reason);
     }
     Log.d('VSS', `${command} failed: ${String(e)}`);

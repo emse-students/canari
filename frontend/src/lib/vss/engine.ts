@@ -1,4 +1,5 @@
 import { Log } from '$lib/utils/Log';
+import VOID_REASON_LIST from './void-reasons.json';
 import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasmLoader';
 
 /**
@@ -79,18 +80,8 @@ export type VoidReason =
   | 'generation'
   | 'readers';
 
-const VOID_REASONS: ReadonlySet<string> = new Set<VoidReason>([
-  'payload',
-  'signature',
-  'author',
-  'authority',
-  'subject',
-  'device',
-  'proposal',
-  'head',
-  'generation',
-  'readers',
-]);
+/** The core's `VoidReason` names; a Rust test holds this file to `VoidReason::wire_code`. */
+const VOID_REASONS: ReadonlySet<string> = new Set<string>(VOID_REASON_LIST);
 
 /** A refusal decided on this device, carried as a code. */
 export class VssError extends Error {
@@ -117,8 +108,10 @@ export function parseRefusal(text: string): { code: string; reason?: VoidReason 
   if (code === 'would-be-void' && VOID_REASONS.has(reason)) {
     return { code, reason: reason as VoidReason };
   }
-  // A suffix this client does not know is dropped, and said: the act is still known to be void.
-  Log.d('VSS', `refusal ${text} carries no known rule, read as ${code}`);
+  // A rule this client does not know is dropped, and said: the act is still known to be void.
+  if (code === 'would-be-void') {
+    Log.d('VSS', `refusal ${text} carries no known rule, read as ${code}`);
+  }
   return { code };
 }
 

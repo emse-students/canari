@@ -180,4 +180,21 @@ mod wire_code_tests {
             assert!(seen.insert(code), "{code} names two rules");
         }
     }
+
+    /// The frontend's `void-reasons.json` lists exactly the rules the core names, so a rule added here
+    /// without the file is a failing test and not a refusal the UI reads as unknown.
+    #[test]
+    fn the_frontend_list_of_void_reasons_is_the_core_s() {
+        let file = include_str!("../../../src/lib/vss/void-reasons.json");
+        let listed: Vec<&str> = file.split('"').skip(1).step_by(2).collect();
+        let core: Vec<String> = ALL
+            .iter()
+            .map(|r| {
+                r.wire_code()
+                    .trim_start_matches("would-be-void:")
+                    .to_string()
+            })
+            .collect();
+        assert_eq!(listed, core);
+    }
 }
