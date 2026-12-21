@@ -597,6 +597,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-os",
  "tauri-plugin-restore",
+ "tauri-plugin-speech",
  "tauri-plugin-sql",
  "tauri-plugin-store",
  "tauri-plugin-system-components",
@@ -6238,6 +6239,17 @@ dependencies = [
 name = "tauri-plugin-restore"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "tauri",
+ "tauri-plugin",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tauri-plugin-speech"
+version = "0.1.0"
+dependencies = [
+ "log",
  "serde",
  "tauri",
  "tauri-plugin",

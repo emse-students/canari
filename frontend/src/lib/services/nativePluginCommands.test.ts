@@ -5,6 +5,7 @@ import {
   CUSTOM_TABS_PLUGIN,
   customTabsCommand,
 } from './customTabsCommands';
+import { SPEECH_COMMAND_NAMES, SPEECH_PLUGIN, speechCommand } from './speechCommands';
 import { KEYSTORE_COMMAND_NAMES, KEYSTORE_PLUGIN, keystoreCommand } from './keystoreCommands';
 import {
   SYSTEM_COMPONENTS_COMMAND_NAMES,
@@ -72,6 +73,16 @@ const ROWS: PluginRow[] = [
     build: customTabsCommand,
     sample: ['openCustomTab', 'plugin:customtabs|open_custom_tab'],
     otherSample: 'openCustomTab',
+  },
+  {
+    label: 'speech',
+    pluginDir: '../../../src-tauri/plugins/tauri-plugin-speech/',
+    plugin: SPEECH_PLUGIN,
+    androidId: 'app.tauri.speech',
+    commandNames: SPEECH_COMMAND_NAMES,
+    build: speechCommand,
+    sample: ['transcribe', 'plugin:speech|transcribe'],
+    otherSample: 'transcribe',
   },
   {
     label: 'system-components (Canari patch)',
@@ -179,4 +190,31 @@ describe('customtabs native method names', () => {
       expect(swift).toMatch(new RegExp(`@objc (?:public )?func ${name}\\(`));
     }
   );
+});
+
+/** Same drift guard for the speech plugin: Rust calls the platform by name, so Kotlin and Swift must carry it. */
+describe('speech native method names', () => {
+  const dir = '../../../src-tauri/plugins/tauri-plugin-speech/';
+  const mobileRs = read(`${dir}src/mobile.rs`);
+  const names = [...mobileRs.matchAll(/run_mobile_plugin(?:_async)?\(\s*"(\w+)"/g)].map(
+    (m) => m[1]
+  );
+  const kotlin = readDirSources(`${dir}android/src/main/java`, '.kt');
+  const swift = readDirSources(`${dir}ios/Sources`, '.swift');
+
+  it('calls the two native methods the app uses', () => {
+    expect(names).toEqual(['availability', 'transcribe']);
+  });
+
+  it.each(['availability', 'transcribe'])('has a Kotlin @Command and a Swift @objc %s', (name) => {
+    expect(kotlin).toMatch(new RegExp(`@Command\\s+fun ${name}\\(`));
+    expect(swift).toMatch(new RegExp(`@objc (?:public )?func ${name}\\(`));
+  });
+
+  it('never names a network recogniser: on-device Android, on-device-only iOS', () => {
+    expect(kotlin).toContain('createOnDeviceSpeechRecognizer');
+    expect(kotlin).not.toMatch(/SpeechRecognizer\.createSpeechRecognizer/);
+    expect(swift).toContain('requiresOnDeviceRecognition = true');
+    expect(swift).toContain('supportsOnDeviceRecognition');
+  });
 });

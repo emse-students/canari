@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RECORD_AUDIO is declared by the app itself (voice messages, calls): the recogniser's service checks
+     it for the caller on some builds, and SpeechPlugin asks for it at the first use when it is not granted. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

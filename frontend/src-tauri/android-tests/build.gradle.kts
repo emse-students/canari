@@ -59,6 +59,8 @@ sourceSets {
         kotlin.srcDir("../plugins/tauri-plugin-restore/android/src/main/java/pure")
         // Which installed browser hosts a Custom Tab (mobile.md), same rule.
         kotlin.srcDir("../plugins/tauri-plugin-customtabs/android/src/main/java/pure")
+        // The offline recogniser's refusal mapping and language-pack rule (voice-transcription-native.md), same rule.
+        kotlin.srcDir("../plugins/tauri-plugin-speech/android/src/main/java/pure")
     }
 }
 

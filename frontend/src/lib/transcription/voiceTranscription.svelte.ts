@@ -8,6 +8,7 @@ import {
   type TranscriptionKitFault,
 } from './assetStore';
 import { AudioDecodeError } from './audioSamples';
+import { NativeSpeechError, type NativeSpeechFault } from './nativeSpeech';
 import { collapseRepetitions } from './repetition';
 import type { NoteId } from './transcriptCache';
 import { TranscribeRunError, type TranscribeRunFault } from './transcriber';
@@ -29,7 +30,8 @@ export type TranscriptionFailure =
   | TranscribeRunFault
   | 'decode'
   | 'kit-missing'
-  | 'memory';
+  | 'memory'
+  | Exclude<NativeSpeechFault, 'no-speech' | 'failed'>;
 
 /** What the flow needs from the outside; the production wiring is `voiceTranscriptionDeps.ts`. */
 export interface TranscriptionDeps {
@@ -59,6 +61,11 @@ export interface TranscriptionDeps {
   recall: (note: NoteId) => Promise<string | null>;
   remember: (note: NoteId, text: string) => Promise<void>;
   language: () => string;
+  /**
+   * Whether the engine keeps a model on the device the user can remove. The system recogniser does
+   * not (its language packs are the system's, in its settings), so the removal is not offered.
+   */
+  managesModel?: boolean;
 }
 
 /** The sentence for a failure. A `switch`, so every call is visible to the Paraglide compiler. */
@@ -82,6 +89,12 @@ export function failureMessage(failure: TranscriptionFailure): string {
       return m.voice_transcribe_error_kit_missing();
     case 'memory':
       return m.voice_transcribe_error_memory();
+    case 'language-pack-missing':
+      return m.voice_transcribe_error_language_pack();
+    case 'permission-denied':
+      return m.voice_transcribe_error_permission();
+    case 'os-too-old':
+      return m.voice_transcribe_error_os_too_old();
     case 'aborted':
     case 'runtime':
       return m.voice_transcribe_error_runtime();
@@ -126,7 +139,7 @@ export class VoiceTranscription {
         this.text = stored;
         this.phase = 'done';
       }
-      this.kitOnDevice = (await this.deps.kitStatus()).ready;
+      this.kitOnDevice = this.deps.managesModel !== false && (await this.deps.kitStatus()).ready;
     } catch (err) {
       console.warn('[transcription] could not read what is stored', err);
     }
@@ -174,7 +187,7 @@ export class VoiceTranscription {
               progress.totalBytes > 0 ? progress.loadedBytes / progress.totalBytes : 0;
           },
         });
-        this.kitOnDevice = true;
+        this.kitOnDevice = this.deps.managesModel !== false;
       }
       this.phase = 'loading';
       this.fraction = 0;
@@ -250,6 +263,12 @@ export function classify(err: unknown): TranscriptionFailure {
   if (err instanceof TranscriptionKitError) return err.fault;
   if (err instanceof AudioDecodeError) return 'decode';
   if (err instanceof TranscribeRunError) return err.fault;
+  if (err instanceof NativeSpeechError) {
+    // "nothing heard" is the engine-independent sentence; a plain failure is the generic one.
+    if (err.fault === 'no-speech') return 'empty';
+    if (err.fault === 'failed') return 'runtime';
+    return err.fault;
+  }
   console.error('[transcription] an error of no known type', err);
   return 'runtime';
 }

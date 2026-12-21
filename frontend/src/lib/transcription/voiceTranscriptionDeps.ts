@@ -2,9 +2,11 @@ import { m } from '$lib/paraglide/messages';
 import { getLocale } from '$lib/paraglide/runtime';
 import { VOICE_TRANSCRIPTION_COMPILED } from '$lib/features';
 import { showConfirm } from '$lib/stores/confirm.svelte';
+import { isMobileTauriRuntime } from '$lib/utils/appVersion';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { decodeToWhisperSamples } from './audioSamples';
 import { downloadKit, kitStatus, removeKit } from './assetStore';
+import { nativeSpeechAvailable, nativeTranscribe } from './nativeSpeech';
 import { recallTranscript, rememberTranscript } from './transcriptCache';
 import { transcribeSamples } from './transcriber';
 import type { TranscriptionDeps } from './voiceTranscription.svelte';
@@ -14,9 +16,9 @@ import { createVoiceTranscribeWorker } from './workerFactory';
  * Whether this build and this engine can offer "Transcrire" through the WEB path.
  *
  * Not on the native shells: there the system's offline recogniser is the path (owner decision of
- * 2026-12-16, `docs/wiki/frontend/voice-transcription.md`), and until that plugin ships the action is
- * absent rather than quietly using the 250 MB model inside a phone's web view. Arguments are explicit
- * so a test states the engine it means.
+ * 2026-12-16, `docs/wiki/frontend/voice-transcription.md`), asked through
+ * {@link nativeTranscriptionAvailable}, never the 250 MB model inside a phone's web view. Arguments
+ * are explicit so a test states the engine it means.
  */
 export function voiceTranscriptionAvailable(
   engine: {
@@ -79,6 +81,48 @@ export function productionTranscriptionDeps(noteSrc: () => string): Transcriptio
         confirmLabel: m.voice_transcribe_consent_confirm({ size }),
         cancelLabel: m.voice_transcribe_consent_cancel(),
       }),
+    recall: recallTranscript,
+    remember: rememberTranscript,
+    language: () => (getLocale() === 'en' ? 'en' : 'fr'),
+  };
+}
+
+/**
+ * Whether this build and this phone can offer "Transcrire" through the SYSTEM's offline recogniser:
+ * the switch is on, this is a mobile shell, and the platform says it can read a file offline (Android
+ * 13+, iOS). Asked of the platform, so the action is absent (not offered and broken) elsewhere.
+ */
+export async function nativeTranscriptionAvailable(
+  engine: { compiled: boolean; mobile: boolean; ask: () => Promise<boolean> } = {
+    compiled: VOICE_TRANSCRIPTION_COMPILED,
+    mobile: isMobileTauriRuntime(),
+    ask: () => nativeSpeechAvailable(),
+  }
+): Promise<boolean> {
+  if (!engine.compiled || !engine.mobile) return false;
+  return engine.ask();
+}
+
+/**
+ * The production wiring of one note's transcription on a phone: the system's recogniser. There is no
+ * model to fetch or consent to (the platform owns its language packs), so the kit steps are
+ * answered "nothing to do" and the removal is not offered. The audio is decoded by the web view,
+ * handed to the plugin as a WAV and read there on the device; nothing is sent anywhere.
+ */
+export function nativeTranscriptionDeps(noteSrc: () => string): TranscriptionDeps {
+  return {
+    kitStatus: async () => ({ ready: true, missing: [], missingBytes: 0 }),
+    downloadKit: async () => undefined,
+    removeKit: async () => undefined,
+    managesModel: false,
+    readNote: async () => (await fetch(noteSrc())).arrayBuffer(),
+    decode: decodeToWhisperSamples,
+    transcribe: async (samples, language, options) => {
+      options.onStage('transcribing');
+      return nativeTranscribe(samples, language, options.signal);
+    },
+    memoryAllows: () => true,
+    askConsent: async () => true,
     recall: recallTranscript,
     remember: rememberTranscript,
     language: () => (getLocale() === 'en' ? 'en' : 'fr'),

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Captions, X } from '@lucide/svelte';
   import { onMount } from 'svelte';
+  import { isTauriRuntime } from '$lib/utils/tauriRuntime';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { TRANSCRIPTION_TOTAL_BYTES } from '$lib/transcription/assets';
@@ -11,6 +12,8 @@
     type TranscriptionDeps,
   } from '$lib/transcription/voiceTranscription.svelte';
   import {
+    nativeTranscriptionAvailable,
+    nativeTranscriptionDeps,
     productionTranscriptionDeps,
     voiceTranscriptionAvailable,
   } from '$lib/transcription/voiceTranscriptionDeps';
@@ -29,12 +32,22 @@
 
   // The flow belongs to one note for as long as the block lives; a new note is a new block.
   // svelte-ignore state_referenced_locally
+  const native = !deps && isTauriRuntime();
+  // svelte-ignore state_referenced_locally
   const flow = new VoiceTranscription(
     { conversationId, messageId },
-    deps ?? productionTranscriptionDeps(() => src)
+    deps ?? (native ? nativeTranscriptionDeps(() => src) : productionTranscriptionDeps(() => src))
   );
+  /** On a phone the platform says whether it can transcribe offline; the web build knows at once. */
+  let nativeReady = $state(false);
   onMount(() => {
     void flow.load();
+    if (native) {
+      void nativeTranscriptionAvailable().then((ok) => {
+        console.debug('[transcription] the system recogniser is', ok ? 'available' : 'absent');
+        nativeReady = ok;
+      });
+    }
     // A block leaving the screen ends what it started: the worker dies with the signal.
     return () => flow.cancel();
   });
@@ -45,11 +58,13 @@
       ? m.voice_transcribe_downloading({ percent: String(percent) })
       : flow.phase === 'loading'
         ? m.voice_transcribe_loading()
-        : m.voice_transcribe_running({ percent: String(percent) })
+        : native
+          ? m.voice_transcribe_running_unknown()
+          : m.voice_transcribe_running({ percent: String(percent) })
   );
 </script>
 
-{#if deps || voiceTranscriptionAvailable()}
+{#if deps || (native ? nativeReady : voiceTranscriptionAvailable())}
   <div class="mt-1.5 min-w-0 text-xs" data-testid="voice-transcript">
     {#if flow.busy}
       <div

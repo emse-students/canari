@@ -27,6 +27,7 @@
     "customtabs:allow-open-payment-page",
     "customtabs:allow-close-payment-page",
     "gallery:default",
+    "speech:default",
     "restore:default",
     "http:default",
     {

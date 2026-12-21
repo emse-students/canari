@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TranscriptionKitError, type KitStatus } from './assetStore';
 import { AudioDecodeError } from './audioSamples';
+import { NativeSpeechError } from './nativeSpeech';
 import { TranscribeRunError } from './transcriber';
 import {
   classify,
@@ -261,5 +262,45 @@ describe('classify', () => {
     expect(classify(new AudioDecodeError('x'))).toBe('decode');
     expect(classify(new TranscribeRunError('kit-missing', 'x'))).toBe('kit-missing');
     expect(classify(new Error('integrity'))).toBe('runtime');
+  });
+
+  it('types each refusal of the system recogniser, and shares the sentences that mean the same', () => {
+    expect(classify(new NativeSpeechError('language-pack-missing', 'x'))).toBe(
+      'language-pack-missing'
+    );
+    expect(classify(new NativeSpeechError('permission-denied', 'x'))).toBe('permission-denied');
+    expect(classify(new NativeSpeechError('os-too-old', 'x'))).toBe('os-too-old');
+    expect(classify(new NativeSpeechError('no-speech', 'x'))).toBe('empty');
+    expect(classify(new NativeSpeechError('failed', 'x'))).toBe('runtime');
+  });
+
+  it('gives every native refusal its own sentence, none of them the generic one', () => {
+    const generic = failureMessage('runtime');
+    for (const fault of ['language-pack-missing', 'permission-denied', 'os-too-old'] as const) {
+      expect(failureMessage(fault).length).toBeGreaterThan(20);
+      expect(failureMessage(fault)).not.toBe(generic);
+    }
+  });
+});
+
+describe('an engine that keeps no model (the system recogniser)', () => {
+  it('never offers to remove a model, before or after a run', async () => {
+    const flow = new VoiceTranscription(NOTE, makeDeps({ managesModel: false }).deps);
+    await flow.load();
+    expect(flow.kitOnDevice).toBe(false);
+    await flow.start();
+    expect(flow.phase).toBe('done');
+    expect(flow.kitOnDevice).toBe(false);
+  });
+
+  it('ends in the typed refusal when the platform declines, with no retry on another engine', async () => {
+    const transcribe = vi.fn(async () => {
+      throw new NativeSpeechError('language-pack-missing', 'x');
+    });
+    const flow = new VoiceTranscription(NOTE, makeDeps({ managesModel: false, transcribe }).deps);
+    await flow.start();
+    expect(flow.phase).toBe('failed');
+    expect(flow.failure).toBe('language-pack-missing');
+    expect(transcribe).toHaveBeenCalledTimes(1);
   });
 });
