@@ -1269,8 +1269,9 @@ HTTP answer. So the row cuts W2 (`net.mjs` `cutHard`), lets the server queue wha
 rewrites the pull of its return with `fault.mjs` `rewrite` (the body, through the rule's
 `transform`) or `rewrite-url` (the url, through `url`): GAP-1 takes the group's commit rows out
 and holds rung 1's `GET /api/mls/commits/` while W1 sends live; GAP-2 captures a frame from one
-pull and puts it in front of a later one, three epochs on; GAP-3 starts the first page `after` the
-2050th queued frame. Rows left out are not ACKed, so nothing is deleted on the server. The
+pull and puts it in front of a later one, three epochs on; GAP-3 rewrites the first page's `cursor=start` to the keyset token of the
+2050th queued frame (and counts as fired only when the server's answer began past the oldest row; it
+rewrote a date the keyset server ignores until 2026-12-21). Rows left out are not ACKed, so nothing is deleted on the server. The
 transforms are `gaprows.mjs`, pinned by `archive/gap-selftest.mjs`.
 
 ```sh
