@@ -1,6 +1,8 @@
-## Reading owed - iOS: no "Canari Test Alpha" tile in the share sheet after Alpha signs out
+## P2 - Reading deferred to 1.12.2 (becomes "Reading owed" again when 1.12.1 ships) - iOS: no "Canari Test Alpha" tile in the share sheet after Alpha signs out
 
-target: 1.12.1
+target: 1.12.2
+
+_2026-12-21: retargeted from `1.12.1` by the owner: the bench iPhone was off that evening and the stable shipped read on the Mi 9T and dev ([decision](../decisions/2026-12-21/stable-1-12-1-without-the-iphone.md)). Not a regression._
 reading-bucket: E
 reading-when: next-alpha
 reading-procedure: On the bench iPhone with this build, sign Alpha in, receive two DMs, share a photo from Photos, sign Alpha out, reopen the share sheet at 30 s and 5 min: no tile of the account is offered. PASS deletes this entry; a tile that survives a reinstall is the system own contact learning, recorded in device-traps-ios.md, and the entry is deleted.
