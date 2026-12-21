@@ -822,6 +822,12 @@ services:
     # docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to
     volumes:
       - ./edge/targets:/etc/nginx/targets:ro
+    # The image runs as uid 101 and binds 80 WITHOUT a file capability: this namespaced, per-container
+    # sysctl lowers the unprivileged-port floor. A capability on the binary makes every worker carry
+    # CapPrm, and then the rolling read (docker exec -u 101, empty permitted set) is refused by the
+    # kernel's ptrace check and sees no socket. docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
     expose:
       - "80"
     # `/nginx-health` answers from this nginx alone (no upstream, no access-log line), so healthy means
