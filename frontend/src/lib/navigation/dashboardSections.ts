@@ -23,7 +23,7 @@ import {
   BookUser,
   Building2,
   CalendarClock,
-  CalendarDays,
+  PartyPopper,
   CalendarRange,
   ClipboardList,
   FolderOpen,
@@ -156,7 +156,7 @@ const ENTRIES: readonly DashboardEntry[] = [
     target: '/calendar',
     label: () => m.nav_calendar_label(),
     summary: () => m.nav_calendar_desc(),
-    icon: CalendarDays,
+    icon: PartyPopper,
   },
   {
     // The person's own timetable from their ICS links (owner, 2026-12-18): drawn only once the

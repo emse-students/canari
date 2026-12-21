@@ -17,7 +17,7 @@
   import { onDestroy, untrack, type Snippet, type Component } from 'svelte';
   import {
     Building2,
-    CalendarDays,
+    PartyPopper,
     ClipboardList,
     Cloud,
     DoorOpen,
@@ -87,7 +87,7 @@
     associations: Building2,
     posts: Newspaper,
     comments: MessageSquareText,
-    events: CalendarDays,
+    events: PartyPopper,
     rooms: DoorOpen,
     forms: ClipboardList,
     settings: Settings,

@@ -158,13 +158,6 @@ export interface AgendaMonthContext {
    * device keeps the last answer per key and draws it when the server cannot be reached.
    */
   copyKey: () => string;
-  /**
-   * Whether a phone-width viewport reads a ROLLING WINDOW from today (the default, an association's
-   * tab) or the same month the grid reads. `/calendar` passes `false` since 2026-12-18: its phone
-   * draws a mini month poster, which needs a month and a selected day, and `scheduleLayout` still
-   * says "this is a phone" either way.
-   */
-  rolling?: boolean;
 }
 
 /**
@@ -277,8 +270,8 @@ export function createAgendaMonth(ctx: AgendaMonthContext): AgendaMonthState {
    * follows corrects it.
    */
   let scheduleLayout = $state(false);
-  /** The rolling window is read only on a phone that asked for it; everything else reads a month. */
-  const rollingActive = $derived(scheduleLayout && ctx.rolling !== false);
+  /** The rolling window is what a phone-width viewport reads; everything else reads a month. */
+  const rollingActive = $derived(scheduleLayout);
   onMount(() => {
     scheduleLayout = isScheduleAgendaViewport();
     return onViewportChange(SCHEDULE_AGENDA_QUERY, (narrow) => {

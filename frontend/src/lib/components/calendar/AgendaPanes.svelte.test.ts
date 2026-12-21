@@ -110,23 +110,21 @@ describe('AgendaMiniMonth', () => {
     events: [1, 2, 3, 4, 5].map((n) => event(`e${n}`, `E${n}`, 10)),
     selectedDay: 10,
     onSelect: () => {},
-    onToggleFold: () => {},
   };
 
   it('draws at most three bars and "+N" for the rest', () => {
-    const root = render(AgendaMiniMonth, { ...props, folded: false });
+    const root = render(AgendaMiniMonth, props);
     const cell = root.querySelector('[role="gridcell"][aria-label^="10"]')!;
     expect(cell.querySelectorAll('i')).toHaveLength(3);
     expect(cell.textContent).toContain('+2');
   });
 
-  it('folds onto the week of the selected day', () => {
-    const open = render(AgendaMiniMonth, { ...props, folded: false });
-    const folded = render(AgendaMiniMonth, { ...props, folded: true });
-    expect(open.querySelectorAll('[role="gridcell"]').length).toBe(31);
-    // 10 December 2026 is a Thursday: its Monday-first week holds 7 days, 2 of them in the month's
-    // first row... here the week of the 7th..13th.
-    expect(folded.querySelectorAll('[role="gridcell"]')).toHaveLength(7);
-    expect(folded.querySelector('[role="gridcell"][aria-label^="10"]')).not.toBeNull();
+  it('draws every day of the month as a cell, with no fold handle', () => {
+    const root = render(AgendaMiniMonth, props);
+    expect(root.querySelectorAll('[role="gridcell"]')).toHaveLength(31);
+    expect(root.querySelector('[aria-expanded]')).toBeNull();
+    expect(
+      root.querySelector('[role="gridcell"][aria-selected="true"]')?.getAttribute('aria-label')
+    ).toContain('10');
   });
 });

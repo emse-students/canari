@@ -44,7 +44,7 @@
     Bell,
     BellOff,
     Settings,
-    CalendarDays,
+    PartyPopper,
     Users,
     ShoppingBag,
     Handshake,
@@ -191,7 +191,7 @@
 
   const SECTION_ICONS: Record<PublicSection, HubIcon> = {
     posts: Newspaper,
-    calendar: CalendarDays,
+    calendar: PartyPopper,
     members: Users,
     shop: ShoppingBag,
     partnerships: Handshake,

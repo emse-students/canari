@@ -25,7 +25,7 @@ one navigation, one subscribe) and principle 5 (community: every association has
    association and replaces the menu by its way out.
 6. **"+ ajouter"** on a day (hover, keyboard focus, selected day), only for a reader who `canCreateEvent`,
    with the date seeded. The deposit is still "en attente", as before.
-7. **Phone.** A mini poster month (colour bars, "+N" past three, today = its number in an accent circle),
+7. **Phone.** *(Amended 2026-12-21: the phone is now list first, see [agenda-phone-list-first](../2026-12-21/agenda-phone-list-first.md).)* A mini poster month (colour bars, "+N" past three, today = its number in an accent circle),
    the list of the selected day below, a handle that folds the month onto the selected week. "S'abonner",
    the association filter and the exports are in the "..." menu; a round "+" appears for who may deposit.
 8. **A calmer look (owner's remark of the same day: "chargé, beaucoup de contours").** No dark frame
