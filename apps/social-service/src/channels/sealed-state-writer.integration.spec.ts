@@ -542,6 +542,77 @@ maybe('the sealed state writer against PostgreSQL', () => {
       warned(1);
     });
 
+    it('shares ONE lock order with an account erasure: the workspace row first, then the records (no 40P01)', async () => {
+      // MUTATION: locking the records BEFORE the workspace row in the confirm restores the cycle: the
+      // confirm holds the records and waits for the workspace row, the erasure holds the workspace row
+      // and waits for the records, and Postgres aborts one of them with 40P01.
+      await writer.put(ws, 'adm', body({ kind: 'roles', counter: 1, sessionId: 'LO' }));
+      const stamp = ERASURE_ROW_STATEMENTS.find(
+        (st) => st.label === 'sealed_state_records_minter'
+      )!;
+      const erasure = ds.createQueryRunner();
+      await erasure.connect();
+      await erasure.startTransaction();
+      try {
+        // The erasure's own first step on the workspace row (the createdBy rewrite).
+        await erasure.query(
+          `UPDATE channel_workspaces SET "createdBy" = "createdBy" WHERE id = $1`,
+          [ws]
+        );
+        let settled = false;
+        const confirm = outcome(writer.confirm(ws, 'adm', { kind: 'roles', sessionId: 'LO' })).then(
+          (o) => {
+            settled = true;
+            return o;
+          }
+        );
+        await new Promise((r) => setTimeout(r, 400));
+        expect(settled).toBe(false);
+        // The erasure's second step: it must not wait for the confirm's records (it holds none yet).
+        await erasure.query(stamp.sql, ['adm']);
+        await erasure.commitTransaction();
+        expect(await confirm).toEqual({ status: 200 });
+      } finally {
+        if (erasure.isTransactionActive) await erasure.rollbackTransaction();
+        await erasure.release();
+      }
+      expect(await rows(`status = 'current' AND "sessionId" = 'LO'`)).toHaveLength(1);
+    });
+
+    it('takes the salon row before its records, as a salon deletion does (no 40P01)', async () => {
+      await writer.put(ws, 'chm', salonBody(publicSalon, { sessionId: 'SD', counter: 1 }));
+      const deletion = ds.createQueryRunner();
+      await deletion.connect();
+      await deletion.startTransaction();
+      try {
+        await deletion.query(`SELECT 1 FROM channels WHERE "id" = $1 FOR UPDATE`, [publicSalon]);
+        let settled = false;
+        const confirm = outcome(
+          writer.confirm(ws, 'chm', { kind: 'salon', channelId: publicSalon, sessionId: 'SD' })
+        ).then((o) => {
+          settled = true;
+          return o;
+        });
+        await new Promise((r) => setTimeout(r, 400));
+        expect(settled).toBe(false);
+        await deletion.query(`DELETE FROM sealed_state_records WHERE "channelId" = $1`, [
+          publicSalon,
+        ]);
+        await deletion.query(`UPDATE channels SET "plainRev" = "plainRev" WHERE id = $1`, [
+          publicSalon,
+        ]);
+        await deletion.commitTransaction();
+        const result = await confirm;
+        // The records went with the salon: the confirm finds nothing pending, and no deadlock.
+        expect(result.status).toBe(409);
+        expect(result.code).toBe('sealed_state_not_pending');
+      } finally {
+        if (deletion.isTransactionActive) await deletion.rollbackTransaction();
+        await deletion.release();
+      }
+      warned(1);
+    });
+
     it('reads a salon revision from the salon, not the community', async () => {
       await writer.put(ws, 'chm', salonBody(publicSalon, { sessionId: 's1', basedOnPlainRev: 0 }));
       await q(`UPDATE channels SET "plainRev" = 2 WHERE id = $1`, [publicSalon]);

@@ -16,6 +16,11 @@
 
 SET lock_timeout = '5s';
 
+-- ONE TRANSACTION: a lock timeout on the ADD must not leave the table without its check.
+BEGIN;
+
 ALTER TABLE sealed_state_records DROP CONSTRAINT IF EXISTS "CK_sealed_state_status";
 ALTER TABLE sealed_state_records ADD CONSTRAINT "CK_sealed_state_status"
   CHECK ("status" IN ('current', 'pending', 'erased'));
+
+COMMIT;

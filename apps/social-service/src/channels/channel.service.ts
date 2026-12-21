@@ -1723,6 +1723,12 @@ export class ChannelService implements OnApplicationBootstrap {
       if (groupIds.length > 0) await mgr.query(DELETE_GROUP_DEPARTURES_SQL, [groupIds]);
       await mgr.delete(ChannelMessage, { workspaceId });
       // The community's sealed state records (migration 220): no foreign key, so named by hand.
+      // LOCK ORDER (sealed-names E1b): the plaintext rows (the community's and every salon's) BEFORE
+      // the records, the order a record's confirm and an account erasure take them in.
+      await mgr.query(`SELECT 1 FROM channel_workspaces WHERE "id" = $1 FOR UPDATE`, [workspaceId]);
+      await mgr.query(`SELECT 1 FROM channels WHERE "workspaceId" = $1 ORDER BY "id" FOR UPDATE`, [
+        workspaceId,
+      ]);
       await mgr.delete(SealedStateRecord, { workspaceId });
       // SALON ROWS BEFORE MEMBERSHIP ROWS, the order a private-salon grant locks them in
       // (`grantPrivateChannelAccess`): the reverse is a deadlock cycle, and losing it here would
@@ -4699,6 +4705,8 @@ export class ChannelService implements OnApplicationBootstrap {
     await this.channelRepo.manager.transaction(async (mgr) => {
       await mgr.delete(ChannelMessage, { channelId });
       // The salon's sealed name record (migration 220), keyed by channel and not by a foreign key.
+      // The salon row is locked first (the one lock order: plaintext row, then records).
+      await mgr.query(`SELECT 1 FROM channels WHERE "id" = $1 FOR UPDATE`, [channelId]);
       await mgr.delete(SealedStateRecord, { channelId });
       await mgr.delete(Channel, { id: channelId });
     });

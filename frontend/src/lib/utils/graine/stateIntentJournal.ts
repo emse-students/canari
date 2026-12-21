@@ -104,10 +104,13 @@ function writeAll(userId: string, intents: Intents): boolean {
 }
 
 /**
- * Persists (or advances) the intent of one record.
+ * Persists (or advances) the intent of one record, COMPARE-AND-SET on the session: an existing intent
+ * of ANOTHER session is never overwritten (that session's seed and signing secret would be orphaned
+ * in the store), so a stale resume or a gesture racing one cannot erase what it does not hold.
  *
- * @returns false when the journal could not be written: the caller must NOT let anything leave the
- *   device, since a crash after that would leave nothing to resume from.
+ * @returns false when the journal could not be written, or holds another session's intent: the
+ *   caller must NOT let anything leave the device, since a crash after that would leave nothing to
+ *   resume from.
  */
 export function saveStateIntent(
   userId: string,
@@ -120,6 +123,13 @@ export function saveStateIntent(
     return false;
   }
   const all = readAll(userId);
+  const held = all[workspaceId]?.[stateChannelId];
+  if (held && held.sessionId !== intent.sessionId) {
+    console.warn(
+      `[STATE] not journaling session ${intent.sessionId.slice(0, 8)}: the record holds the intent of session ${held.sessionId.slice(0, 8)}`
+    );
+    return false;
+  }
   (all[workspaceId] ??= {})[stateChannelId] = intent;
   console.debug(
     `[STATE] intent ${stateChannelId.slice(0, 20)} counter ${intent.counter} phase ${intent.phase}`
@@ -149,10 +159,25 @@ export function pendingStateIntents(
   return out;
 }
 
-/** Ends the intent of one record (confirmed, lost, or refused for good). */
-export function endStateIntent(userId: string, workspaceId: string, stateChannelId: string): void {
+/**
+ * Ends the intent of `sessionId` (confirmed, lost, or refused for good): COMPARE-AND-SET, it ends only
+ * the intent of the session the caller holds. A later write's intent of the same record stays.
+ */
+export function endStateIntent(
+  userId: string,
+  workspaceId: string,
+  stateChannelId: string,
+  sessionId: string
+): void {
   const all = readAll(userId);
-  if (!all[workspaceId]?.[stateChannelId]) return;
+  const held = all[workspaceId]?.[stateChannelId];
+  if (!held) return;
+  if (held.sessionId !== sessionId) {
+    console.info(
+      `[STATE] intent of session ${sessionId.slice(0, 8)} left alone: the record now holds session ${held.sessionId.slice(0, 8)}`
+    );
+    return;
+  }
   delete all[workspaceId][stateChannelId];
   if (Object.keys(all[workspaceId]).length === 0) delete all[workspaceId];
   console.debug(`[STATE] intent ${stateChannelId.slice(0, 20)} ended`);

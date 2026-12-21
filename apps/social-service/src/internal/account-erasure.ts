@@ -202,12 +202,13 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // the column would break only the reader's author check, never the sealed content. HOW LONG AN
   // ERASED ID STAYS IS BOUNDED (E1b, 2026-12-20): the erasure STAMPS `minterErasedAt` on the rows
   // (migration 241, the statement below), a present permission holder re-seals the record (the new
-  // row carries no stamp), and a daily sweep deletes a stamped row 30 days later
-  // (`SealedStateWriterService.sweepOnce`).
+  // row carries no stamp), and a daily sweep turns a stamped row into a TOMBSTONE 30 days later
+  // (`SealedStateWriterService.sweepOnce`: the counter kept as the record's floor, no id and no
+  // content).
   'sealed_state_records.minterUserId': {
     action: 'kept',
     reason:
-      'a copy of the minter bound in the sealed header; stamped minterErasedAt at the erasure and deleted 30 days later unless a present holder re-sealed it',
+      'a copy of the minter bound in the sealed header; stamped minterErasedAt at the erasure and erased to a tombstone 30 days later (counter kept, no id, no content) unless a present holder re-sealed it',
   },
   // How the account's key-group departures ended (migration 108). Once the account is gone no
   // device of it can take a seat, so the outcomes have nothing left to decide.
@@ -1071,9 +1072,11 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
     label: 'channel_workspaces',
     sql: `UPDATE channel_workspaces SET "createdBy" = $2 WHERE "createdBy" = $1`,
   },
+  // LOCK ORDER (sealed-names E1b): the plaintext row (workspace, channel) BEFORE sealed_state_records,
+  // everywhere; this list runs the workspace update above first, so the stamp below follows it.
   // A sealed state record outlives its erased minter, but not for ever: the stamp starts the 30 days
   // a present holder has to re-seal it (the new row carries none), after which the daily sweep
-  // deletes it (migration 241; `SealedStateWriterService.sweepOnce`). `minterUserId` stays: the
+  // erases it to a counter-only tombstone (migration 241 and 242; `SealedStateWriterService.sweepOnce`). `minterUserId` stays: the
   // sealed header binds it.
   {
     label: 'sealed_state_records_minter',

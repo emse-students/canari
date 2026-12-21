@@ -200,6 +200,14 @@ export class SealedStateWriterService {
 
     const result = await this.records.manager.transaction(async (em) => {
       await this.requireWriter(em, workspaceId, caller, kind, channelId);
+      // LOCK ORDER, the one of the whole feature: the PLAINTEXT row (the workspace or the salon) FOR
+      // SHARE first, the sealed_state_records rows after. An account erasure updates the workspace row
+      // and then stamps the records, and a community or salon deletion locks the plaintext rows before
+      // deleting the records: the reverse order here was a 40P01 cycle.
+      const plainRev = await this.plainRevOf(em, workspaceId, kind, channelId);
+      if (plainRev === null) {
+        throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Record scope is gone'));
+      }
       const rows = await em.getRepository(SealedStateRecord).find({
         where:
           kind === 'salon'
@@ -237,10 +245,6 @@ export class SealedStateWriterService {
         // commit, which would otherwise roll the delete back).
         await em.getRepository(SealedStateRecord).delete({ id: pending.id });
         return { staleAgainst: floor, pendingCounter: Number(pending.counter) };
-      }
-      const plainRev = await this.plainRevOf(em, workspaceId, kind, channelId);
-      if (plainRev === null) {
-        throw new NotFoundException(communityRefusal(CHANNEL_NOT_FOUND, 'Record scope is gone'));
       }
       if (plainRev > Number(pending.basedOnPlainRev)) {
         this.logger.warn(
@@ -330,15 +334,20 @@ export class SealedStateWriterService {
     const erasedIds: string[] = [];
     for (const { id } of due) {
       try {
-        await this.records.manager.query(
+        // An UPDATE ... RETURNING answers [rows, affected]: an id counts only when a row moved (a
+        // re-seal or a delete may have taken it since the SELECT).
+        const [moved]: [{ id: string }[], number] = await this.records.manager.query(
           `UPDATE sealed_state_records
               SET "status" = 'erased', "sessionId" = '', "minterUserId" = '',
                   "nonce" = '\\x'::bytea, "ciphertext" = '\\x'::bytea, "signature" = '\\x'::bytea,
                   "updatedAt" = now()
-            WHERE "id" = $1 AND "status" = 'current'`,
+            WHERE "id" = $1 AND "status" = 'current' AND "minterErasedAt" IS NOT NULL
+          RETURNING "id"`,
           [id]
         );
-        erasedIds.push(id);
+        if (moved.length > 0) erasedIds.push(id);
+        else
+          this.logger.debug(`[STATE] sweep: record ${id.slice(0, 8)} moved since it was selected`);
       } catch (e) {
         this.logger.error(
           `[STATE] sweep could not erase record ${id.slice(0, 8)}: ${e instanceof Error ? e.message : String(e)}`

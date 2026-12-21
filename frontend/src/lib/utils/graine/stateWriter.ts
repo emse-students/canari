@@ -288,15 +288,22 @@ async function resumeIntent(
   );
   if (!scope) {
     console.error('[STATE] an intent names no state record: ended');
-    endStateIntent(deps.userId, workspaceId, stateChannelId);
+    endStateIntent(deps.userId, workspaceId, stateChannelId, intent.sessionId);
     return 'refused';
   }
   const record = recordIdentity(scope);
+  const stored = stateIntentOf(deps.userId, workspaceId, stateChannelId);
+  if (stored && stored.sessionId !== intent.sessionId) {
+    console.info(
+      `[STATE] stale resume of session ${intent.sessionId.slice(0, 8)} skipped: the record holds session ${stored.sessionId.slice(0, 8)}`
+    );
+    return 'lost';
+  }
   const end = async (outcome: StateWriteOutcome, why: string): Promise<StateWriteOutcome> => {
     console.warn(
       `[STATE] write ${stateChannelId.slice(0, 20)} counter ${intent.counter} ended: ${why}`
     );
-    endStateIntent(deps.userId, workspaceId, stateChannelId);
+    endStateIntent(deps.userId, workspaceId, stateChannelId, intent.sessionId);
     await dropSession(deps, intent.sessionId);
     return outcome;
   };
@@ -391,10 +398,26 @@ async function resumeIntent(
     ) {
       return end('refused', `the server refused the write (${e.status} ${e.code ?? 'no code'})`);
     }
+    // A failure that is not a refusal (a network error, a 503, a distribution that cannot happen): kept
+    // for a retry, UNLESS the server says writing is off, in which case no retry can ever succeed and
+    // the intent ends here, its signing secret dropped (never kept for a year for a switch that is off).
+    if (await serverSaysWriterOff(deps, workspaceId)) {
+      return end('writer-off', `the server switch is off (after: ${String(e)})`);
+    }
     console.warn(
       `[STATE] write ${stateChannelId.slice(0, 20)} counter ${intent.counter} kept for a retry at phase ${intent.phase}: ${String(e)}`
     );
     return 'retry-later';
+  }
+}
+
+/** Whether the server ANSWERS that its writer switch is off; an unreachable server answers nothing. */
+async function serverSaysWriterOff(deps: StateWriterDeps, workspaceId: string): Promise<boolean> {
+  try {
+    return !(await deps.api.getStateRecords(workspaceId)).writerEnabled;
+  } catch (e) {
+    console.debug(`[STATE] the writer switch could not be probed: ${String(e)}`);
+    return false;
   }
 }
 
@@ -443,32 +466,53 @@ async function finalize(
     await deps.storage.deleteGraineSessions(others);
     await forgetGraineMirroredSessions(others, deps.userId);
   }
-  endStateIntent(deps.userId, workspaceId, stateChannelId);
+  endStateIntent(deps.userId, workspaceId, stateChannelId, intent.sessionId);
   console.info(
     `[STATE] ${stateChannelId.slice(0, 20)} counter ${intent.counter} is live (${outcome}); ${others.length} older seed(s) dropped`
   );
   return outcome;
 }
 
+let resumeFlight: Promise<number> | null = null;
+
 /**
- * Resumes every unended intent of this account: at boot, on the leader tab, after the session is
- * wired. Never throws.
+ * Resumes every unended intent of this account: at boot, and on the foreground, `online` and visible
+ * events, on the leader tab, after the session is wired. SINGLE-FLIGHT: those events fire together, and
+ * a second call joins the running one instead of replaying a stale list. Each intent is re-read inside
+ * its record's serialized section, so one already ended or replaced by a newer write is skipped.
+ * Never throws.
  */
-export async function resumeStateWrites(deps?: StateWriterDeps): Promise<number> {
+export function resumeStateWrites(deps?: StateWriterDeps): Promise<number> {
+  if (resumeFlight) return resumeFlight;
+  const run = resumeAll(deps).finally(() => {
+    if (resumeFlight === run) resumeFlight = null;
+  });
+  resumeFlight = run;
+  return run;
+}
+
+async function resumeAll(deps?: StateWriterDeps): Promise<number> {
   try {
     if (!deps && !isGraineReady()) return 0;
     const d = deps ?? defaultStateWriterDeps();
     if (!d.isLeader()) return 0;
     const intents = pendingStateIntents(d.userId);
-    console.debug(`[STATE] resume at boot: ${intents.length} unended write(s)`);
-    for (const { workspaceId, stateChannelId, intent } of intents) {
+    console.debug(`[STATE] resume: ${intents.length} unended write(s)`);
+    for (const { workspaceId, stateChannelId } of intents) {
       const scope = stateScopeOf(stateChannelId);
       const key = scope ? recordKey(workspaceId, scope) : `${workspaceId}|${stateChannelId}`;
-      await serialize(key, () => resumeIntent(d, workspaceId, stateChannelId, intent));
+      await serialize(key, async () => {
+        const fresh = stateIntentOf(d.userId, workspaceId, stateChannelId);
+        if (!fresh) {
+          console.debug(`[STATE] ${stateChannelId.slice(0, 20)}: already ended, skipped`);
+          return 'lost' as const;
+        }
+        return resumeIntent(d, workspaceId, stateChannelId, fresh);
+      });
     }
     return intents.length;
   } catch (e) {
-    console.error(`[STATE] the boot resume of the state writes failed: ${String(e)}`);
+    console.error(`[STATE] the resume of the state writes failed: ${String(e)}`);
     return 0;
   }
 }

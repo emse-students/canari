@@ -298,3 +298,44 @@ describe('an unended write is never overwritten', () => {
     expect([...sessions.values()].some((s) => s.v2?.signingSecretKeyB64)).toBe(false);
   });
 });
+
+describe('concurrent resumes and the switch going off', () => {
+  it('two resumes fired together are one run (single-flight): the intent is confirmed once', async () => {
+    confirmFails = () => new Error('offline');
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    confirmFails = null;
+    calls.length = 0;
+    const [a, b] = await Promise.all([resumeStateWrites(deps()), resumeStateWrites(deps())]);
+    expect(a).toBe(1);
+    expect(b).toBe(1);
+    expect(calls.filter((c) => c === 'confirm')).toHaveLength(1);
+    expect(pendingStateIntents('carol')).toEqual([]);
+  });
+
+  it('a resume racing a new gesture never orphans a session or its signing secret', async () => {
+    confirmFails = () => new Error('offline');
+    await writeStateRecord(request, deps());
+    confirmFails = null;
+    const d = deps();
+    await Promise.all([
+      resumeStateWrites(d),
+      writeStateRecord(
+        { ...request, content: { kind: 'community', name: 'B', slug: 'b' }, basedOnPlainRev: 5 },
+        d
+      ),
+    ]);
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect([...sessions.values()].some((s) => s.v2?.signingSecretKeyB64)).toBe(false);
+    expect(sessions.size).toBe(1);
+  });
+
+  it('ends the intent and drops the secret when the server says its switch is off', async () => {
+    confirmFails = () => {
+      answer.writerEnabled = false;
+      return new Error('503');
+    };
+    expect(await writeStateRecord(request, deps())).toBe('writer-off');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+});

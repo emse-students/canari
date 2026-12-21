@@ -78,3 +78,19 @@ describe('SealedStateWriterService - what is refused before the database is touc
     expect(touched).not.toHaveBeenCalled();
   });
 });
+
+describe('SealedStateWriterService.sweepOnce - what it counts', () => {
+  it('counts a record as erased only when its UPDATE moved a row', async () => {
+    const answers = [
+      [{ id: 'aaaaaaaa-1' }, { id: 'bbbbbbbb-2' }], // due
+      [[{ id: 'aaaaaaaa-1' }], 1], // the first UPDATE moved a row
+      [[], 0], // the second was re-sealed or deleted since the SELECT: it moved nothing
+      [[], 0], // pending DELETE
+    ];
+    const manager = { query: jest.fn(() => Promise.resolve(answers.shift())) };
+    const service = new SealedStateWriterService({
+      manager,
+    } as unknown as Repository<SealedStateRecord>);
+    expect(await service.sweepOnce()).toEqual({ erasedMinter: 1, abandonedPending: 0 });
+  });
+});
