@@ -64,8 +64,8 @@ describe('PeopleDirectory offline', () => {
   });
 });
 
-describe('PeopleDirectory role label', () => {
-  it('names the switch "Administrateur" on an admin row only, never on every row', async () => {
+describe('PeopleDirectory admin switch', () => {
+  it('keeps one constant label and carries the flag in the switch state, per row', async () => {
     api.apiFetch.mockImplementation(async (url: string) => {
       if (url.includes('/admin/people-summary')) return json({ total: 2, admins: 1 });
       if (url.includes('/admin/people?'))
@@ -84,9 +84,13 @@ describe('PeopleDirectory role label', () => {
     await vi.waitFor(() =>
       expect(target.querySelectorAll('[data-testid="admin-user-row"]').length).toBe(2)
     );
-    const rows = target.querySelectorAll('[data-testid="admin-user-row"]');
-    expect(rows[0].textContent).toContain(m.admin_users_admin_label());
-    expect(rows[1].textContent).not.toContain(m.admin_users_admin_label());
-    expect(rows[1].textContent).toContain(m.admin_users_not_admin_label());
+    const rows = [...target.querySelectorAll<HTMLElement>('[data-testid="admin-user-row"]')];
+    const label = m.admin_users_admin_label();
+    for (const row of rows) expect(row.textContent).toContain(label);
+    expect(
+      rows.map((r) => r.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked)
+    ).toEqual([true, false]);
+    // The role word never appears as a fixed text of a non-admin row.
+    expect(rows[1].textContent).not.toMatch(/Administrateur|Administrator/);
   });
 });
