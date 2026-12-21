@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { ChevronLeft, ChevronRight } from '@lucide/svelte';
   import { formatDay, formatDayHead, type DayColumn } from '$lib/bookings/grid';
   import { m } from '$lib/paraglide/messages';
@@ -47,40 +48,31 @@
 
 <div class="space-y-1">
   <div class="flex items-center gap-1">
-    <button
-      type="button"
-      class="ui-icon-button text-text-muted hover:text-text-main hover:bg-cn-border/30 rounded-lg"
-      aria-label={m.bookings_week_previous()}
-      onclick={onPrevious}
-    >
+    <Button variant="ghost" icon aria-label={m.bookings_week_previous()} onclick={onPrevious}>
       <ChevronLeft size={20} />
-    </button>
+    </Button>
     <h2 class="text-text-main min-w-0 grow truncate text-center text-sm font-bold">{label}</h2>
     {#if onToday}
       <!-- Aligned with the label, same pill as the desktop bar's: dimmed while this week holds today. -->
-      <button
-        type="button"
-        class="border-cn-border text-text-main hover:bg-cn-border/30 shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition-colors aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+      <Button
+        variant="secondary"
+        size="compact"
+        class="px-2.5! text-xs!"
         aria-disabled={!away}
         onclick={() => away && onToday?.()}
       >
         {m.bookings_week_today()}
-      </button>
+      </Button>
     {/if}
-    <button
-      type="button"
-      class="ui-icon-button text-text-muted hover:text-text-main hover:bg-cn-border/30 rounded-lg"
-      aria-label={m.bookings_week_next()}
-      onclick={onNext}
-    >
+    <Button variant="ghost" icon aria-label={m.bookings_week_next()} onclick={onNext}>
       <ChevronRight size={20} />
-    </button>
+    </Button>
   </div>
   <div class="grid grid-cols-7" role="group" aria-label={m.bookings_strip_label()}>
     {#each days as day (day.date)}
       {@const head = formatDayHead(day.date)}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         aria-pressed={day.date === date}
         aria-label={`${formatDay(day.date)} : ${stateText(day.state)}`}
         onclick={() => onSelect(day.date)}
@@ -98,7 +90,7 @@
           {head.num}
         </span>
         <span class="h-1.5 w-1.5 rounded-full {dot(day.state)}" aria-hidden="true"></span>
-      </button>
+      </Button>
     {/each}
   </div>
 </div>

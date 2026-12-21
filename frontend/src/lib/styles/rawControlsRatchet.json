@@ -29,106 +29,6 @@
     "select": 0,
     "input": 1
   },
-  "src/lib/components/bookings/booker/BookingSheet.svelte": {
-    "button": 4,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/booker/ColumnSelect.svelte": {
-    "button": 1,
-    "select": 1,
-    "input": 0
-  },
-  "src/lib/components/bookings/booker/DayStrip.svelte": {
-    "button": 4,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/booker/MyBookingCard.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/booker/MyBookingRow.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/booker/PlanningList.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/booker/SpaceBanner.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/booker/SpaceGrid.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/booker/SpaceList.svelte": {
-    "button": 0,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/bookings/booker/UnitDetailSheet.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/booker/WeekBar.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/organiser/AvailabilityEditor.svelte": {
-    "button": 6,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/organiser/EditBookingsTab.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/organiser/ResourceEditor.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/organiser/SpacePosterField.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/organiser/SpaceWizard.svelte": {
-    "button": 4,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/organiser/StrandedBookings.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/organiser/TemplatePicker.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/organiser/UpcomingBookings.svelte": {
-    "button": 4,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/bookings/organiser/WeekPainter.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
   "src/lib/components/calendar/AddEventToCalendarButton.svelte": {
     "button": 2,
     "select": 0,
@@ -218,76 +118,6 @@
     "button": 4,
     "select": 0,
     "input": 3
-  },
-  "src/lib/components/reels/CameraOverlayStub.test-helper.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/CameraScreen.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/PostShareSheetStub.test-helper.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/ReelActionRail.svelte": {
-    "button": 4,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/ReelCapture.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/ReelEditor.svelte": {
-    "button": 15,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/reels/ReelPublishSheet.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/ReelReview.svelte": {
-    "button": 4,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/ReelSaveButton.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/ReelSendSheet.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/ReelShutter.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/ReelSlide.svelte": {
-    "button": 5,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/ReelViewer.svelte": {
-    "button": 3,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/reels/ReelViewerStub.test-helper.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
   },
   "src/lib/components/settings/MinesweeperCell.svelte": {
     "button": 1,
@@ -440,11 +270,6 @@
     "input": 0
   },
   "src/routes/auth/callback/+page.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/routes/bookings/spaces/[spaceId]/manage/+page.svelte": {
     "button": 1,
     "select": 0,
     "input": 0

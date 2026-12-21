@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
   /**
    * The CanaReels camera tab (C5): the app's own preview - never the system camera - in the ONE reel frame (`ReelFrame`, 9:16),
@@ -504,15 +505,15 @@
        the way back, on the stand-in's own surface. -->
   {#if reopenOffered}
     <div class="absolute inset-0 flex items-center justify-center">
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="focus-visible:ring-accent-icon inline-flex flex-col items-center gap-3 rounded-lg px-6 py-4 text-sm font-semibold text-white/90 outline-none hover:bg-white/10 focus-visible:ring-2"
         data-camera-reopen
         onclick={reopen}
       >
         <Camera size={40} strokeWidth={1.5} />
         {m.reels_camera_reopen()}
-      </button>
+      </Button>
     </div>
   {/if}
 
@@ -525,24 +526,24 @@
       <CameraOff size={40} strokeWidth={1.5} class="text-white/70" />
       <h2 class="text-base font-bold">{text.title()}</h2>
       <p class="text-sm text-white/70">{text.body()}</p>
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="focus-visible:ring-accent-icon mt-2 inline-flex items-center gap-2 rounded-full bg-white/15 px-5 py-2.5 text-sm font-semibold outline-none hover:bg-white/25 focus-visible:ring-2"
         onclick={() => void session.start()}
       >
         <RefreshCcw size={16} strokeWidth={2.5} />
         {m.reels_camera_retry()}
-      </button>
+      </Button>
       {#if session.fault === 'denied' && canOpenSettings}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="text-on-accent bg-accent hover:bg-accent-hover inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-white"
           onclick={() => void openSettings()}
           data-camera-open-settings
         >
           <Settings size={16} strokeWidth={2.5} />
           {m.reels_open_settings()}
-        </button>
+        </Button>
       {/if}
       {#if faultActions}
         {@render faultActions()}

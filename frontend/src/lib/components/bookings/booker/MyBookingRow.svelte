@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Bell, CalendarClock } from '@lucide/svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import MyBookingCard from '$lib/components/bookings/booker/MyBookingCard.svelte';
@@ -64,8 +65,8 @@
   );
 </script>
 
-<button
-  type="button"
+<Button
+  variant="bare"
   class="hover:bg-cn-border/20 flex w-full items-center gap-3 p-4 text-left transition-colors"
   onclick={() => (open = true)}
 >
@@ -96,7 +97,7 @@
       {bell}
     </span>
   {/if}
-</button>
+</Button>
 
 {#if open}
   <Modal

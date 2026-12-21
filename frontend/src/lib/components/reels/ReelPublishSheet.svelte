@@ -256,8 +256,8 @@
   <header
     class="border-cn-border bg-cn-surface flex shrink-0 items-center gap-2 border-b px-2 pt-[calc(var(--safe-area-inset-top,0px)+0.5rem)] pb-2"
   >
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="ui-icon-button"
       aria-label={m.reels_publish_back()}
       title={m.reels_publish_back()}
@@ -265,7 +265,7 @@
       onclick={() => overlay.dismissFromUi()}
     >
       <ChevronLeft size={24} strokeWidth={2.5} />
-    </button>
+    </Button>
     <h1 bind:this={heading} tabindex="-1" class="font-body text-base font-bold outline-none">
       {m.reels_publish_title()}
     </h1>

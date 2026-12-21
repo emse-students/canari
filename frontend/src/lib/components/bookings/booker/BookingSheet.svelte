@@ -306,15 +306,15 @@
       <div class="space-y-1.5">
         <p class="text-text-main text-sm font-semibold">{m.bookings_sheet_length_label()}</p>
         <div class="flex items-center gap-2">
-          <button
-            type="button"
-            class="ui-icon-button border-cn-border text-text-main rounded-xl border aria-disabled:opacity-40"
+          <Button
+            variant="secondary"
+            icon
             aria-label={m.bookings_sheet_length_less()}
             aria-disabled={count <= 1}
             onclick={() => count > 1 && (count -= 1)}
           >
             <Minus size={16} />
-          </button>
+          </Button>
           <span
             class="text-text-main grow text-center text-sm font-bold tabular-nums"
             role="status"
@@ -322,15 +322,15 @@
           >
             {lengthOptions[count - 1]?.label}
           </span>
-          <button
-            type="button"
-            class="ui-icon-button border-cn-border text-text-main rounded-xl border aria-disabled:opacity-40"
+          <Button
+            variant="secondary"
+            icon
             aria-label={m.bookings_sheet_length_more()}
             aria-disabled={count >= activeRun.length}
             onclick={() => count < activeRun.length && (count += 1)}
           >
             <Plus size={16} />
-          </button>
+          </Button>
         </div>
       </div>
     {/if}
@@ -350,14 +350,15 @@
               <span class="text-text-main truncate font-semibold">
                 {holder.displayName ?? holder.id}
               </span>
-              <button
-                type="button"
-                class="ui-icon-button text-text-muted hover:text-text-main rounded-lg"
+              <Button
+                variant="ghost"
+                size="compact"
+                icon
                 aria-label={m.bookings_sheet_holder_clear()}
                 onclick={() => (holder = null)}
               >
                 <X size={16} />
-              </button>
+              </Button>
             </p>
           {:else}
             <UserAutocomplete
@@ -385,16 +386,18 @@
                 <span class="text-text-main max-w-48 truncate">
                   {person.displayName ?? person.id}
                 </span>
-                <button
-                  type="button"
-                  class="ui-icon-button text-text-muted hover:text-text-main rounded-full"
+                <Button
+                  variant="ghost"
+                  size="compact"
+                  icon
+                  class="rounded-full"
                   aria-label={m.bookings_sheet_person_remove({
                     name: person.displayName ?? person.id,
                   })}
                   onclick={() => (participants = participants.filter((p) => p.id !== person.id))}
                 >
                   <X size={14} />
-                </button>
+                </Button>
               </li>
             {/each}
           </ul>

@@ -366,15 +366,15 @@
   <header
     class="border-cn-border bg-cn-surface flex shrink-0 items-center gap-2 border-b px-2 pt-[calc(var(--safe-area-inset-top,0px)+0.5rem)] pb-2"
   >
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="ui-icon-button"
       aria-label={m.reel_sendto_back()}
       title={m.reel_sendto_back()}
       onclick={() => overlay.dismissFromUi()}
     >
       <ChevronLeft size={24} strokeWidth={2.5} />
-    </button>
+    </Button>
     <h1 bind:this={heading} tabindex="-1" class="font-body text-base font-bold outline-none">
       {m.reel_sendto_title()}
     </h1>
@@ -422,15 +422,15 @@
       <ul class="mb-2 flex gap-2 overflow-x-auto" data-reel-send-chips>
         {#each sendTargets as target (target.key)}
           <li class="shrink-0">
-            <button
-              type="button"
+            <Button
+              variant="bare"
               class="bg-cn-bg border-cn-border text-text-main flex items-center gap-1 rounded-full border py-1 pr-2 pl-3 text-xs"
               aria-label={m.reel_sendto_chip_remove({ name: target.label })}
               onclick={() => toggleTarget(target.key)}
             >
               <span class="max-w-32 truncate"><EmojiText text={target.label} /></span>
               <X size={14} strokeWidth={2.5} />
-            </button>
+            </Button>
           </li>
         {/each}
       </ul>

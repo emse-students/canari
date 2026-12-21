@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
+  import Select from '$lib/components/ui/Select.svelte';
   import type { BookerResource } from '$lib/bookings/api';
   import { m } from '$lib/paraglide/messages';
 
@@ -23,15 +25,15 @@
   const countOf = (id: string) => counts.get(id) ?? 0;
 </script>
 
-<div class="space-y-1">
+<div class="space-y-1" role="group" aria-labelledby="bookings-column-label">
   <p id="bookings-column-label" class="text-text-muted text-xs font-bold">
     {m.bookings_column_label()}
   </p>
   {#if resources.length <= PILL_LIMIT}
-    <div class="flex flex-wrap gap-2" role="group" aria-labelledby="bookings-column-label">
+    <div class="flex flex-wrap gap-2">
       {#each resources as resource (resource.id)}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           aria-pressed={resource.id === value}
           onclick={() => onSelect(resource.id)}
           class="min-h-11 rounded-full border px-4 text-sm font-semibold transition-colors {resource.id ===
@@ -43,21 +45,19 @@
           <span class="text-xs font-normal opacity-70">
             {m.bookings_column_free_count({ count: countOf(resource.id) })}
           </span>
-        </button>
+        </Button>
       {/each}
     </div>
   {:else}
-    <select
-      aria-labelledby="bookings-column-label"
-      class="border-cn-border bg-cn-surface text-text-main min-h-11 w-full max-w-md rounded-xl border px-3 text-sm"
+    <Select
+      accessibleName={m.bookings_column_label()}
+      class="w-full max-w-md"
       {value}
-      onchange={(e) => onSelect(e.currentTarget.value)}
-    >
-      {#each resources as resource (resource.id)}
-        <option value={resource.id}>
-          {resource.name} - {m.bookings_column_free_count({ count: countOf(resource.id) })}
-        </option>
-      {/each}
-    </select>
+      options={resources.map((resource) => ({
+        value: resource.id,
+        label: `${resource.name} - ${m.bookings_column_free_count({ count: countOf(resource.id) })}`,
+      }))}
+      onValueChange={onSelect}
+    />
   {/if}
 </div>
