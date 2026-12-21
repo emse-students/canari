@@ -28,7 +28,7 @@ import {
   flushPersonalLayer,
   forgetLinkEntries,
   linkEntryKeys,
-  loadPersisted,
+  readPersistedLocked,
   personalDeviceKey,
   purgeOrphanedEntries,
   onPersonalLayerChanged,
@@ -48,7 +48,7 @@ export function personalLayer(): Layer {
 async function reload(userId: string): Promise<void> {
   const deviceKey = personalDeviceKey();
   if (!deviceKey) return;
-  const held = await loadPersisted(userId, deviceKey);
+  const held = await readPersistedLocked(userId, deviceKey);
   if (currentUserId() !== userId) return;
   ownerId = userId;
   layer = held.layer;

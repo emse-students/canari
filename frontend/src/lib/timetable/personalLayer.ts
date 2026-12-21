@@ -20,7 +20,7 @@
  * ({@link ageCutoff}), and an old one a stale snapshot brings back is dropped again at the next pass.
  * A NOTE NEVER AGES (owner, 2026-12-20), so it has NO tombstone: deleting it writes a FLOOR
  * (`personalFloors.ts`) that refuses every entry of that key at or below the deleted
- * counter, for ever on the device and on the wire until every device ever seen has acknowledged it. A growing
+ * counter, for ever on the device and on the wire: a floor is only ever raised by a merge, never released. A growing
  * edit past the budget is REFUSED, visibly, instead of forgetting anything.
  *
  * Pure: no DOM, no storage, no network. The only date is the `nowMs` a caller passes to {@link ageCutoff}.
@@ -319,7 +319,7 @@ export function layersEqual(a: Layer, b: Layer): boolean {
  * BOUNDS. An edit that does not GROW the encoded layer (a deletion, a shorter note, a purge) is never
  * refused, even when a merged layer is over the budget. An edit that grows it past the live-entry cap or
  * the size budget is REFUSED (`full`, `too_large`): nothing is forgotten to make room, because what is
- * forgotten is the member's own text. What is past (hides, slots) ages out on its own ({@link ageOut}); note tombstones are compacted by proof.
+ * forgotten is the member's own text. What is past (hides, slots) ages out on its own ({@link ageOut}); a deleted note is a floor, not a tombstone.
  */
 export function editLayer(
   layer: Layer,

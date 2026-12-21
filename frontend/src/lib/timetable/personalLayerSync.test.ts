@@ -297,11 +297,21 @@ describe('what a device refuses', () => {
     const a = makeDevice('devA');
     await as(a, () => editPersonalLayer(HIDE, { at: AT }));
     a.sent.length = 0;
-    const out = await as(a, () =>
-      receivePersonalSnapshot('me', KEY, 'forged-thread', { v: 1, d: 'devZ', e: [] })
-    );
+    const during = { sent: -1, lost: false };
+    const out = await as(a, async () => {
+      const r = await receivePersonalSnapshot('me', KEY, 'forged-thread', {
+        v: 1,
+        d: 'devZ',
+        e: [],
+      });
+      during.sent = a.sent.length;
+      during.lost = personalLayerWasLost('me');
+      return r;
+    });
     expect(out).toMatchObject({ answered: false });
-    expect(a.sent).toEqual([]);
+    // Nothing went out on the forged thread, and the unsent answer is owed: the flush that follows
+    // announces on the confirmed thread instead.
+    expect(during).toEqual({ sent: 0, lost: true });
   });
 });
 

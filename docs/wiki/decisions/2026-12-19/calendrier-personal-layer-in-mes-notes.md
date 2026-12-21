@@ -260,10 +260,14 @@ its layer stays empty and nothing breaks. A new app never fails on an old peer: 
   clear for the background sender, and this snapshot carries the member's notes; `toMirrorEntry` keeps the event out, so
   only the foreground flush sends it (and the next opening announces again if it was not).
 
-- **A queued snapshot is replaced by a newer one.** The outbox's latest-wins mechanism (`LatestWins`, as for read
-  watermarks) withdraws an unsent `calendar_personal` frame of the same self thread when a newer one is queued: a snapshot is the
-  whole layer and floors, so the newest holds what an older one carried. The queued ones carry 0 and the new one the largest
-  number, so none is ever "covered" and no clock or counter is involved.
+- **A queued snapshot is replaced by a newer one.** The outbox's typed `always` mode (the same latest-wins mechanism as
+  read watermarks, `matches` selecting the `calendar_personal` entries of the thread) withdraws every unsent snapshot of the
+  self thread when a newer one is queued: a snapshot is the whole layer and floors, so the newest holds what an older one
+  carried. `always` means the new entry is never "covered", so no clock or counter is involved. THE OUTBOX IS SHARED BY
+  EVERY TAB, so the encode and the enqueue of one send run under the Web Lock `canari-calendar-personal-send` (and in one
+  chain per document): an older snapshot encoded in one tab can never be enqueued after a newer one of another.
+- **An answer that could not be sent is owed, durably.** The frame that asked for it is consumed, so a failed answer (no
+  carrier, a thread not confirmed, a full queue) marks the layer lost, and the next flush announces the whole snapshot.
 
 ## The owner's two open questions, answered by the conservative default (2026-12-19)
 

@@ -17,8 +17,12 @@ never read as empty or written over, and an unopenable one restarts empty and as
 subject colour picker in the Calendrier settings, "Ajouter un creneau", Paraglide fr and en, `applyLayer` in every view.
 The layer is bounded by age (a growing edit past a bound is refused with a message, nothing is evicted).
 
+**Review done (2026-12-21):** the adversarial review found three blockers, fixed with their tests: a read of the sealed copy
+now records the text it read BEFORE opening it and a screen's reload runs through the same chain and Web Lock as a write; an
+answer that could not be sent marks the layer lost so the next flush announces; the encode and the enqueue of a snapshot run
+under one cross-tab Web Lock. A flush in flight stands down when the carrier changes.
+
 **Remaining:**
-- **Adversarial review of the MLS-touching part** (`canari-deep-reviewer`): the handler branch, the carrier, the snapshot rules.
 - **Reading owed - two devices:** a hide, a note and an own slot made on the Mi 9T appear on the iPhone and the web, a device
   added afterwards receives the layer from its first opening, and a note on a session the school removed disappears silently
   after the next read.
