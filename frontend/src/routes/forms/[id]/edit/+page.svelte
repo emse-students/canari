@@ -79,12 +79,7 @@
     firstItemsFaultQuestion,
     refusedProductGridFault,
   } from '$lib/forms/questionFault';
-  import {
-    gridRequiredPayload,
-    fromFormItems,
-    revisionItems,
-    toFormItemsPayload,
-  } from '$lib/forms/itemsPayload';
+  import { fromFormItems, toFormItemsPayload } from '$lib/forms/itemsPayload';
   import {
     firstProductGridProblem,
     multipleSubmissionsAfterGridAdded,
@@ -290,13 +285,11 @@
       // else the unpublished revision, else the form as published (owner, 2026-11-08).
       const copy = revision ? await unsentCopy(id, revision) : null;
       const typed = copy?.document ?? revision?.document;
-      // A revision an older editor saved carries `required: true` on every grid, meaning nothing:
-      // each grid opens with the flag the form stores ([LEGACY], `revisionItems`).
       const f: Form = typed
         ? ({
             ...stored,
             ...typed,
-            items: revisionItems(typed, stored.items) ?? stored.items,
+            items: (typed.items as Form['items'] | undefined) ?? stored.items,
           } as Form)
         : stored;
       const userId = currentUserId();
@@ -720,8 +713,6 @@
   /** The editor's payload: what the autosave stores and the publication applies. */
   function buildPayload(): CreateFormPayload {
     return {
-      // Each priced grid's "Obligatoire" switch is the manager's, on an estate that stores it.
-      ...gridRequiredPayload(gridSwitch),
       title,
       description,
       basePrice: requiresPayment ? Math.round(basePrice * 100) : 0,

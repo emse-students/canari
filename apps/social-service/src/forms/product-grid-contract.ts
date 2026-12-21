@@ -465,23 +465,10 @@ export function productGridOrdered(answer: unknown): boolean {
 
 /**
  * The `required` a grid sent for saving is STORED with - its "Obligatoire" switch (owner,
- * 2026-11-13), off by default.
- *
- * `chosen`: the save comes from an editor that draws the switch (the form payload's
- * `gridRequiredSwitch`), so the flag sent IS the manager's choice. Without it the save comes from an
- * editor older than the switch, which sends `required: true` on EVERY grid whatever it means
- * ([LEGACY], docs/wiki/legacy-compatibility.md): that flag says nothing, so the grid keeps the flag
- * stored under its id, and a grid not stored yet is optional - an old editor never makes a grid
- * required by surprise, nor drops a choice a newer one made.
+ * 2026-11-13), off by default: the flag sent IS the manager's choice.
  */
-export function productGridRequiredOnSave(
-  item: { id?: unknown; required?: unknown },
-  chosen: boolean,
-  stored: readonly { id?: unknown; type?: unknown; required?: unknown }[] | null | undefined
-): boolean {
-  if (chosen) return item.required === true;
-  const before = (stored ?? []).find((s) => s.id === item.id && s.type === PRODUCT_GRID_TYPE);
-  return before?.required === true;
+export function productGridRequiredOnSave(item: { required?: unknown }): boolean {
+  return item.required === true;
 }
 
 /** An answer judged against its grid: the quantities ordered, or why it is refused. */
