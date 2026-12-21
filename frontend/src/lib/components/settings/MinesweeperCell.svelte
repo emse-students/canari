@@ -2,6 +2,7 @@
   import { Bomb, Flag } from '@lucide/svelte';
   import type { Cell } from '$lib/minesweeper/game';
   import { m } from '$lib/paraglide/messages';
+  import Button from '$lib/components/ui/Button.svelte';
 
   interface Props {
     /** The view object of this cell: replaced (never mutated) when what is drawn changes. */
@@ -99,10 +100,11 @@
   );
 </script>
 
-<button
+<Button
+  variant="bare"
   type="button"
   data-cell={index}
-  class="ms-cell font-display box-border flex h-[length:var(--ms-cell)] w-[length:var(--ms-cell)] shrink-0 touch-manipulation items-center justify-center text-(length:--ms-glyph) font-bold select-none {tone} {numberColor} {ring}"
+  class="ms-cell font-display box-border flex h-[length:var(--ms-cell)] w-[length:var(--ms-cell)] shrink-0 cursor-default touch-manipulation items-center justify-center text-(length:--ms-glyph) font-bold select-none focus-visible:ring-inset {tone} {numberColor} {ring}"
   data-hint={highlight ?? undefined}
   aria-label={hintLabel}
 >
@@ -115,7 +117,7 @@
   {:else if cell.state === 'revealed' && cell.adjacent > 0}
     {cell.adjacent}
   {/if}
-</button>
+</Button>
 
 <style>
   /*
@@ -126,7 +128,7 @@
    * board update paint their final state in the frame they happen, and input is never held back. The relief below is
    * static paint (a gradient and a border), no filter and no blur per cell.
    */
-  button {
+  :global(.ms-cell) {
     transition: none;
   }
 
@@ -136,13 +138,13 @@
    * lesson and the replay's cells are the same tile at three scales, and a zoomed board keeps its look. The grid sets
    * `--ms-cell`; nothing else decides a size.
    */
-  .ms-cell {
+  :global(.ms-cell) {
     /* A grid that must stay readable when shrunk (the replay's fit) sets `--ms-glyph-ratio` on its layer. */
     --ms-glyph: calc(var(--ms-cell) * var(--ms-glyph-ratio, 0.5));
     border-radius: calc(var(--ms-cell) * 0.2);
   }
 
-  .ms-cell :global(.ms-icon) {
+  :global(.ms-cell .ms-icon) {
     width: var(--ms-glyph);
     height: var(--ms-glyph);
   }
@@ -158,12 +160,12 @@
     }
   }
 
-  .ms-pending {
+  :global(.ms-pending) {
     animation: ms-pending-pulse calc(2s * var(--ms-anim, 1)) cubic-bezier(0.4, 0, 0.6, 1) infinite;
   }
 
   /* Hidden tile: a raised face - lit top edge, shaded bottom edge. Static: the border sits INSIDE the cell's box (box-border), so the box and the touch area are the cell size, unchanged. */
-  .ms-hidden {
+  :global(.ms-hidden) {
     background-color: var(--ms-hidden);
     background-image: linear-gradient(
       to bottom,

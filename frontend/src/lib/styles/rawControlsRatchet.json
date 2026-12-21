@@ -119,26 +119,6 @@
     "select": 0,
     "input": 3
   },
-  "src/lib/components/settings/MinesweeperCell.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/settings/MinesweeperModal.svelte": {
-    "button": 9,
-    "select": 0,
-    "input": 0
-  },
-  "src/lib/components/settings/SettingsBackupSection.svelte": {
-    "button": 0,
-    "select": 0,
-    "input": 1
-  },
-  "src/lib/components/settings/SettingsDangerZone.svelte": {
-    "button": 0,
-    "select": 0,
-    "input": 1
-  },
   "src/lib/components/shared/CardIconEditor.svelte": {
     "button": 2,
     "select": 0,
@@ -210,61 +190,6 @@
     "input": 1
   },
   "src/lib/components/shared/VideoPreparationProgress.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/routes/admin/agenda/+page.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/routes/admin/carte/+page.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 1
-  },
-  "src/routes/admin/carte/[id]/+page.svelte": {
-    "button": 5,
-    "select": 0,
-    "input": 1
-  },
-  "src/routes/admin/cercle/+page.svelte": {
-    "button": 4,
-    "select": 0,
-    "input": 4
-  },
-  "src/routes/admin/database/+page.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 0
-  },
-  "src/routes/admin/legacy-cotisations/+page.svelte": {
-    "button": 1,
-    "select": 0,
-    "input": 1
-  },
-  "src/routes/admin/moderation/+page.svelte": {
-    "button": 7,
-    "select": 0,
-    "input": 0
-  },
-  "src/routes/admin/platform/+page.svelte": {
-    "button": 0,
-    "select": 0,
-    "input": 5
-  },
-  "src/routes/admin/spaces/+page.svelte": {
-    "button": 5,
-    "select": 0,
-    "input": 1
-  },
-  "src/routes/admin/status/+page.svelte": {
-    "button": 2,
-    "select": 0,
-    "input": 0
-  },
-  "src/routes/admin/storage/+page.svelte": {
     "button": 1,
     "select": 0,
     "input": 0

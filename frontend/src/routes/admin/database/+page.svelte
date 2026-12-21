@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
+  import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import { onMount } from 'svelte';
   import { goto } from '$app/navigation';
@@ -70,15 +71,10 @@
       {m.admin_database_web_only()}
     </p>
   {:else}
-    <button
-      type="button"
-      onclick={open}
-      disabled={opening}
-      class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-bold transition-colors disabled:opacity-60"
-    >
+    <Button type="button" onclick={open} disabled={opening}>
       <ExternalLink size={16} strokeWidth={2.5} />
       {m.admin_database_open()}
-    </button>
+    </Button>
   {/if}
 
   {#if problem}

@@ -241,7 +241,7 @@
   // ── Inline rename ─────────────────────────────────────────────────────────────
   let editingName = $state(false);
   let editedName = $state('');
-  let nameInputEl = $state<HTMLInputElement>();
+  let nameInputEl = $state<HTMLInputElement | null>(null);
 
   function startRenamingName() {
     if (!project) return;
@@ -1219,17 +1219,19 @@
         {#if !canEdit}
           <h2 class="font-display text-text-main text-lg font-bold">{project.name}</h2>
         {:else if editingName}
-          <input
-            bind:this={nameInputEl}
+          <Input
+            bind:el={nameInputEl}
             bind:value={editedName}
+            density="compact"
             onblur={commitRename}
             onkeydown={(e) => {
               if (e.key === 'Enter') commitRename();
               if (e.key === 'Escape') cancelRename();
             }}
             maxlength={120}
-            class="text-text-main border-accent-icon border-b-2 bg-transparent px-0 py-0 text-lg font-bold outline-none"
-            style="min-width:120px;max-width:400px;width:{Math.max(120, editedName.length * 10)}px;"
+            class="max-w-100 min-w-30"
+            inputClass="font-bold"
+            style="width:{Math.max(120, editedName.length * 10)}px;"
           />
         {:else}
           <Button
@@ -1587,7 +1589,8 @@
                 {#if selectedTextDeco}
                   <div class="flex flex-wrap items-center gap-1.5">
                     {#each [{ v: 'left', icon: TextAlignStart, label: m.carte_align_left() }, { v: 'center', icon: TextAlignCenter, label: m.carte_align_center() }, { v: 'right', icon: TextAlignEnd, label: m.carte_align_right() }] as opt (opt.v)}
-                      <button
+                      <Button
+                        variant="bare"
                         type="button"
                         aria-label={opt.label}
                         onclick={() =>
@@ -1600,7 +1603,7 @@
                           : 'border-cn-border text-text-muted hover:text-text-main'}"
                       >
                         <opt.icon size={14} />
-                      </button>
+                      </Button>
                     {/each}
                   </div>
                 {/if}
@@ -1651,7 +1654,8 @@
                     onChange={(hex) => patchBubble(selectedBubble.assoId, { colorOverride: hex })}
                   />
                   {#if selectedBubble.colorOverride}
-                    <button
+                    <Button
+                      variant="bare"
                       type="button"
                       onclick={() =>
                         patchBubble(selectedBubble.assoId, {
@@ -1660,7 +1664,7 @@
                       class="text-text-muted hover:text-text-main underline"
                     >
                       {m.carte_panel_color_reset()}
-                    </button>
+                    </Button>
                   {/if}
                 </div>
 
@@ -1670,7 +1674,8 @@
                   >
                   <div class="flex flex-wrap gap-1.5">
                     {#each CARTE_SHAPES as sh, i (sh.key)}
-                      <button
+                      <Button
+                        variant="bare"
                         type="button"
                         aria-label={m.carte_shape_option({ n: i + 1 })}
                         onclick={() => patchBubble(selectedBubble.assoId, { shape: sh.key })}
@@ -1682,7 +1687,7 @@
                           class="block h-full w-full bg-current"
                           style:border-radius={shapeRadius(sh.key)}
                         ></span>
-                      </button>
+                      </Button>
                     {/each}
                   </div>
                 </div>
@@ -1694,7 +1699,8 @@
                   <div class="flex flex-wrap gap-1.5">
                     {#each LOGO_SHAPES as ls, i (ls.key)}
                       {@const max = Math.max(ls.w, ls.h)}
-                      <button
+                      <Button
+                        variant="bare"
                         type="button"
                         aria-label={m.carte_logo_shape_option({ n: i + 1 })}
                         onclick={() =>
@@ -1712,7 +1718,7 @@
                           style:height="{(ls.h / max) * 100}%"
                           style:border-radius={logoShape(ls.key).radius}
                         ></span>
-                      </button>
+                      </Button>
                     {/each}
                   </div>
                 </div>
@@ -2093,13 +2099,14 @@
                             </li>
                           {/each}
                         </ul>
-                        <button
+                        <Button
+                          variant="bare"
                           type="button"
                           onclick={() => (showOverlaps = !showOverlaps)}
                           class="text-text-main mt-2 text-sm font-bold underline"
                         >
                           {showOverlaps ? m.carte_overlaps_hide() : m.carte_overlaps_show()}
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   {/if}

@@ -41,6 +41,7 @@
   import Picker from '$lib/components/ui/Picker.svelte';
   import type { PickerOption } from '$lib/components/ui/picker';
   import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import { Check, ChevronDown, Layers, Minus, Plus, Search, Star, X } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
 
@@ -316,29 +317,29 @@
   {/if}
 
   <div class="flex flex-wrap items-center gap-3" data-admin-toolbar>
-    <label class="relative min-w-0 flex-1">
+    <label class="min-w-0 flex-1">
       <span class="sr-only">{m.admin_entity_search_label()}</span>
-      <Search
-        size={16}
-        class="text-text-muted pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
-      />
-      <input
+      <Input
         type="search"
         value={query}
         oninput={(e) => onSearchInput(e.currentTarget.value)}
         placeholder={m.admin_entity_search_placeholder()}
-        class="border-cn-border text-text-main w-full rounded-lg border bg-(--cn-surface) py-2 pr-9 pl-9 text-sm"
-      />
-      {#if query}
-        <button
-          type="button"
-          onclick={clearSearch}
-          aria-label={m.admin_entity_search_clear()}
-          class="text-text-muted absolute top-1/2 right-2 -translate-y-1/2"
-        >
-          <X size={16} />
-        </button>
-      {/if}
+      >
+        {#snippet leading()}<Search size={16} />{/snippet}
+        {#snippet trailing()}
+          {#if query}
+            <Button
+              variant="bare"
+              type="button"
+              onclick={clearSearch}
+              aria-label={m.admin_entity_search_clear()}
+              class="ui-icon-button text-text-muted hover:text-text-main rounded-full"
+            >
+              <X size={16} />
+            </Button>
+          {/if}
+        {/snippet}
+      </Input>
     </label>
     <div class="w-48">
       <Picker
@@ -449,7 +450,8 @@
                 <td class="px-1.5 py-2 text-center">
                   <!-- Institutions only: the server refuses `everyone` on anything else. -->
                   {#if offersEveryone(association.type)}
-                    <button
+                    <Button
+                      variant="bare"
                       type="button"
                       disabled={busy === `${association.id}:all`}
                       aria-pressed={everyone === 'all'}
@@ -459,7 +461,7 @@
                       class="{cellButton} {boxClass(everyone)}"
                     >
                       {#if everyone === 'some'}<Minus size={14} />{:else}<Check size={14} />{/if}
-                    </button>
+                    </Button>
                   {/if}
                 </td>
                 {#each CAMPUSES as campus (campus)}
@@ -468,7 +470,8 @@
                   <!-- One campus per association or list: the other campus's boxes may be unticked, never added. -->
                   {@const offered = offersCampus(association.type, reached, campus)}
                   <td class="border-cn-border border-l px-1.5 py-2 text-center">
-                    <button
+                    <Button
+                      variant="bare"
                       type="button"
                       disabled={busy === `${association.id}:${campus}` ||
                         (!offered && state !== 'all')}
@@ -485,7 +488,7 @@
                       class="{cellButton} {boxClass(state)}"
                     >
                       {#if state === 'some'}<Minus size={14} />{:else}<Check size={14} />{/if}
-                    </button>
+                    </Button>
                   </td>
                   {#each FORMATIONS as formation (formation)}
                     {@const cell = cellOf(formation, campus)}
@@ -496,7 +499,8 @@
                     <td class="px-1.5 py-2 text-center">
                       <div class="group relative inline-flex">
                         <!-- Governing a pair and reaching it are two axes (reform 2.5): each its own button. -->
-                        <button
+                        <Button
+                          variant="bare"
                           type="button"
                           disabled={busy === cellKey || (!offered && !reached.has(cell))}
                           title={!offered && !reached.has(cell)
@@ -511,10 +515,11 @@
                           class="{cellButton} {boxClass(reached.has(cell) ? 'all' : 'none')}"
                         >
                           <Check size={14} />
-                        </button>
+                        </Button>
                         <!-- A list never governs; an institution may (D3), and manages nothing by it. -->
                         {#if association.type !== 'list' && space}
-                          <button
+                          <Button
+                            variant="bare"
                             type="button"
                             disabled={busy === cellKey}
                             aria-pressed={isBde}
@@ -528,7 +533,7 @@
                               : 'border-cn-border text-text-muted bg-(--cn-surface) opacity-0 group-hover:opacity-100 focus-visible:opacity-100'}"
                           >
                             <Star size={10} />
-                          </button>
+                          </Button>
                         {/if}
                       </div>
                     </td>

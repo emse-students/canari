@@ -19,6 +19,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { m } from '$lib/paraglide/messages';
   import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import Picker from '$lib/components/ui/Picker.svelte';
   import type { PickerOption } from '$lib/components/ui/picker';
   import { carteSpaceLabel } from '$lib/carte/spaceLabel';
@@ -163,10 +164,10 @@
                 void handleCreateProject();
               }}
             >
-              <input
+              <Input
                 bind:value={newProjectName}
                 placeholder={m.carte_project_name_placeholder()}
-                class="border-cn-border bg-cn-bg/30 text-text-main min-w-0 flex-1 rounded-xl border px-4 py-2.5 text-sm"
+                class="min-w-0 flex-1"
               />
               {#if spaces.length > 1}
                 <!-- A field-variant Picker is `w-full`: unwrapped in this row it took the whole width
@@ -223,7 +224,8 @@
                     <Pencil size={14} />
                     {m.carte_project_open()}
                   </a>
-                  <button
+                  <Button
+                    variant="bare"
                     type="button"
                     onclick={() => handleDeleteProject(project)}
                     disabled={busyProjectIds.has(project.id)}
@@ -231,7 +233,7 @@
                     class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 rounded-xl border transition-colors disabled:opacity-50"
                   >
                     <Trash2 size={15} />
-                  </button>
+                  </Button>
                 </div>
               </div>
             {/each}

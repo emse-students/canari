@@ -202,7 +202,7 @@ with their files and counts:
 4. messages, live, notifications (drained 2026-12-17)
 5. forms and pricing (drained 2026-12-21)
 6. bookings and reels (drained 2026-12-21)
-7. [administration, settings, moderation](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-78-administration-settings-moderation-98-raw-controls-30-files)
+7. administration, settings, moderation (drained 2026-12-21)
 8. [shared, profile, calendar, auth and the long tail](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-88-shared-profile-calendar-auth-and-the-long-tail-123-raw-controls-50-files)
 9. [the ratchet reaches zero](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---the-raw-controls-ratchet-reaches-zero-and-its-file-is-deleted-the-guard-becoming-absolute)
 

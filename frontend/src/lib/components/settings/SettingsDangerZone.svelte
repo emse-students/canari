@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import { Log } from '$lib/utils/Log';
   import { Trash2, LoaderCircle, CircleAlert } from '@lucide/svelte';
   import { slide } from 'svelte/transition';
@@ -94,13 +95,14 @@
           <p id="account-deletion-prompt" class="text-sm font-semibold text-red-400">
             {m.profile_delete_type_prompt({ word: DELETION_CONFIRM_WORD })}
           </p>
-          <input
+          <Input
             type="text"
             bind:value={deletionConfirmText}
             aria-labelledby="account-deletion-prompt"
             placeholder={DELETION_CONFIRM_WORD}
             disabled={deleting}
-            class="w-full max-w-xs rounded-xl border border-red-500/30 bg-red-500/5 px-4 py-2.5 font-mono text-sm font-bold text-red-400 placeholder-red-500/30 transition-all outline-none disabled:opacity-50"
+            class="max-w-xs"
+            inputClass="font-mono font-bold"
           />
           {#if deletionError}
             <p
@@ -111,7 +113,7 @@
               {deletionError}
             </p>
           {/if}
-          <div class="flex gap-3">
+          <div class="flex flex-wrap gap-3">
             <Button
               variant="ghost"
               onclick={() => {

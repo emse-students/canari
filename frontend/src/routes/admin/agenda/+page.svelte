@@ -217,13 +217,14 @@
                 </a>
               {/each}
             </p>
-            <button
+            <Button
+              variant="bare"
               type="button"
               onclick={() => (previewEvent = ev)}
               class="text-text-main hover:text-accent-text block text-left font-bold transition-colors"
             >
               {ev.title}
-            </button>
+            </Button>
             <p class="text-text-muted text-xs">{formatEventDateTimeRange(ev)}</p>
             {#if ev.description?.trim()}
               <p class="text-text-muted line-clamp-2 text-sm whitespace-pre-wrap">

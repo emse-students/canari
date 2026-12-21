@@ -1,6 +1,7 @@
 <script lang="ts">
   import { intlLocale } from '$lib/utils/intlLocale';
   import { resolve } from '$app/paths';
+  import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import PresenceLineChart from '$lib/components/admin/PresenceLineChart.svelte';
@@ -177,13 +178,10 @@
         })}</span
       >
     {/if}
-    <button
-      onclick={refreshAll}
-      class="border-cn-border text-text-muted hover:border-accent-icon hover:text-text-main flex items-center gap-1.5 rounded-lg border bg-(--cn-surface) px-3 py-1.5 text-sm transition-colors"
-    >
+    <Button variant="secondary" size="compact" onclick={refreshAll}>
       <RefreshCw size={14} />
       {m.common_refresh_button()}
-    </button>
+    </Button>
   {/snippet}
 </PageHeader>
 
@@ -250,7 +248,8 @@
         class="border-cn-border flex overflow-hidden rounded-lg border bg-(--cn-surface) text-sm"
       >
         {#each HISTORY_WINDOWS as w (w)}
-          <button
+          <Button
+            variant="bare"
             type="button"
             aria-pressed={period === w}
             data-testid="period-{w}"
@@ -264,7 +263,7 @@
               : w === '7d'
                 ? m.admin_status_period_7d()
                 : m.admin_status_period_30d()}
-          </button>
+          </Button>
         {/each}
       </div>
     </div>

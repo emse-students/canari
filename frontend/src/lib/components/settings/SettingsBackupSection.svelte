@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import { Upload, Download } from '@lucide/svelte';
   import { globalSession as session, appendLog } from '$lib/stores/globalChatSingleton.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -181,7 +182,7 @@
         <label class="text-text-main text-sm font-bold" for="backup-recovery-code-input">
           {m.profile_backup_code_prompt()}
         </label>
-        <input
+        <Input
           id="backup-recovery-code-input"
           type="text"
           autocomplete="off"
@@ -189,7 +190,8 @@
           spellcheck="false"
           bind:value={typedCode}
           placeholder={m.profile_backup_code_placeholder()}
-          class="border-cn-border bg-cn-surface text-text-main mt-2 w-full rounded-xl border px-3 py-2 font-mono text-sm"
+          class="mt-2"
+          inputClass="font-mono"
         />
         <div class="mt-3 flex gap-2">
           <Button variant="secondary" onclick={cancelCode}>

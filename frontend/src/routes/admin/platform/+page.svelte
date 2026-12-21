@@ -528,13 +528,14 @@
         <label for="min-client-version" class="text-text-main text-sm font-bold">
           {m.admin_platform_min_version_label()}
         </label>
-        <input
+        <Input
           id="min-client-version"
           type="text"
           bind:value={minClientVersion}
           pattern="^\d+\.\d+\.\d+(-alpha\.(0|[1-9]\d*))?$"
           required
-          class="border-cn-border text-text-main w-full max-w-xs rounded-xl border bg-transparent px-3 py-2 font-mono text-sm focus:outline-none"
+          class="max-w-xs"
+          inputClass="font-mono"
         />
         <p class="text-text-muted text-xs">
           {m.admin_platform_min_version_hint_prefix()} <code>major.minor.patch</code>
@@ -866,25 +867,13 @@
           <label for="ann-title-fr" class="text-text-main text-sm font-bold">
             {m.admin_announcement_title_fr_label()}
           </label>
-          <input
-            id="ann-title-fr"
-            type="text"
-            bind:value={titleFr}
-            maxlength="200"
-            class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
-          />
+          <Input id="ann-title-fr" type="text" bind:value={titleFr} maxlength="200" />
         </div>
         <div class="space-y-1.5">
           <label for="ann-title-en" class="text-text-main text-sm font-bold">
             {m.admin_announcement_title_en_label()}
           </label>
-          <input
-            id="ann-title-en"
-            type="text"
-            bind:value={titleEn}
-            maxlength="200"
-            class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
-          />
+          <Input id="ann-title-en" type="text" bind:value={titleEn} maxlength="200" />
         </div>
         <div class="space-y-1.5">
           <label for="ann-body-fr" class="text-text-main text-sm font-bold">
@@ -918,26 +907,26 @@
           <label for="ann-min-version" class="text-text-main text-sm font-bold">
             {m.admin_announcement_min_version_label()}
           </label>
-          <input
+          <Input
             id="ann-min-version"
             type="text"
             bind:value={annMinVersion}
             pattern="^(\d+\.\d+\.\d+)?$"
             placeholder="0.15.0"
-            class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 font-mono text-sm focus:outline-none"
+            inputClass="font-mono"
           />
         </div>
         <div class="space-y-1.5">
           <label for="ann-max-version" class="text-text-main text-sm font-bold">
             {m.admin_announcement_max_version_label()}
           </label>
-          <input
+          <Input
             id="ann-max-version"
             type="text"
             bind:value={annMaxVersion}
             pattern="^(\d+\.\d+\.\d+)?$"
             placeholder="0.15.9"
-            class="border-cn-border text-text-main w-full rounded-xl border bg-transparent px-3 py-2 font-mono text-sm focus:outline-none"
+            inputClass="font-mono"
           />
         </div>
       </div>
