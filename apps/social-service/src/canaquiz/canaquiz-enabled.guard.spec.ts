@@ -17,16 +17,17 @@ describe('the CanaQuiz deploy lock', () => {
 
   it('refuses with the coded body, status and sentence together', () => {
     delete process.env.CANAQUIZ_ENABLED;
+    let thrown: unknown;
     try {
       new CanaquizEnabledGuard().canActivate();
-      throw new Error('expected a refusal');
     } catch (e) {
-      expect((e as NotFoundException).getResponse()).toEqual({
-        statusCode: 404,
-        code: 'CANAQUIZ_DISABLED',
-        message: 'CanaQuiz is not available',
-      });
+      thrown = e;
     }
+    expect((thrown as NotFoundException).getResponse()).toEqual({
+      statusCode: 404,
+      code: 'CANAQUIZ_DISABLED',
+      message: 'CanaQuiz is not available',
+    });
   });
 
   it('opens on the exact word true, and nothing else', () => {
