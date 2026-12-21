@@ -47,6 +47,7 @@
     ROLLING_HORIZON_MONTHS,
     type AgendaRollingWindow,
   } from '$lib/calendar/agendaMonth.svelte';
+  import { observeRollingSentinel } from '$lib/calendar/rollingSentinel';
   import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
   import OrganiserFaces from '$lib/components/calendar/OrganiserFaces.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -173,15 +174,7 @@
     if (!el || rolling.complete || rolling.stalled) return;
     void rolling.loadingMore;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) rolling.loadMore();
-      },
-      // Early enough that the next chunk is usually there before the reader reaches the end.
-      { rootMargin: '400px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
+    return observeRollingSentinel(el, () => rolling.loadMore());
   });
 </script>
 

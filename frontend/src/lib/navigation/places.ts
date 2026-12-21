@@ -12,7 +12,7 @@ export interface AppPlace {
     | 'users'
     | 'layout-dashboard'
     | 'bell'
-    | 'calendar'
+    | 'party-popper'
     | 'shopping-bag'
     | 'clipboard-list'
     | 'calendar-clock'
@@ -95,7 +95,7 @@ export const APP_PLACES: AppPlace[] = [
     id: 'calendar',
     label: () => m.nav_calendar_label(),
     description: () => m.nav_calendar_desc(),
-    icon: 'calendar',
+    icon: 'party-popper',
     href: '/calendar',
     mobileNav: false,
     desktopNav: true,

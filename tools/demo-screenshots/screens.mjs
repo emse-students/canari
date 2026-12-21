@@ -36,7 +36,9 @@ export const SCREENS = [
   // answer true first (an open conversation is marked read a moment AFTER it shows: the badge goes).
   { name: 'chat-open', path: '/chat', click: 'Alex Exemple', ready: 'Tu as vu le sujet du TP', proof: rowRead('Alex Exemple') },
   { name: 'community', path: '/communities', ready: 'entraide-cours', frames: 8 },
-  { name: 'agenda', path: '/calendar', ready: fr('calendar_heading') },
+  // The month title, which the demo's frozen clock makes "Décembre 2026" on every build: the BASE build of a
+  // visual diff draws the old heading, so the proof must be a text both builds draw.
+  { name: 'agenda', path: '/calendar', ready: 'Décembre 2026' },
   { name: 'association', path: '/associations/bde-fictif', ready: 'Bureau des Élèves Fictif' },
   { name: 'forms', path: '/forms', ready: 'Sortie du Club Photo Exemple' },
   { name: 'mail', path: '/mail', ready: fr('mail_not_open_yet') },

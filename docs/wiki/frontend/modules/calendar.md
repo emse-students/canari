@@ -5,7 +5,7 @@
 
 ## Responsibilities
 
-- Display a global campus calendar (all associations' public events).
+- Display the Événements page (`/calendar`, formerly "Agenda": all associations' public events) - NOT the personal timetable (`/timetable`, "Emploi du temps").
 - Show individual association calendars.
 - Allow association admins to create/edit events.
 - ICS export for subscribing in external calendar apps.
@@ -58,15 +58,15 @@ the breakpoints stated once in `utils/viewport.ts` (`AGENDA_COLUMN_MIN_WIDTH` = 
 
 | Shape | Width | What is drawn |
 | --- | --- | --- |
-| `phone` | below 768 | `AgendaMiniMonth` (bars, "+N", folds to a week), the selected day's `AgendaUpcoming`, the event in `CalendarEventDetailModal` (a bottom sheet there), a round "+" for creators |
+| `phone` | below 768 | list first since 2026-12-21, see the next section: `AgendaPhone` (week strip, the days to come from today), the month poster as a sheet, the event in `CalendarEventDetailModal` (a bottom sheet there), a round "+" for creators |
 | `drawer` | 768 to 1239 | `MonthCalendarGridRich` (scrolls sideways under 7 x 124px), the list and the detail in `AgendaDrawer` |
 | `column` | 1240 and up | the grid and ONE column: `AgendaUpcoming`, replaced by `AgendaDetailPane` ("<- A venir") when an event is open |
 
 - **One detail body.** `CalendarEventDetailBody` is the modal's content, shared by the modal (an association's tab,
   the search, the admin agenda), the column and the drawer. A deep link (`?event=`, `?fromPost=`) lands on
   `agenda.detailEvent`; all three read it.
-- **Phones read a month now.** `createAgendaMonth({ rolling: false })`: the page asks for a month on a phone too, because the
-  mini month needs a selected day. An association's tab keeps the rolling window (its default).
+- **Phones read the rolling window, desktops a month.** `createAgendaMonth` picks by width: below `md` the window from today
+  (the association's tab and `/calendar` alike, since 2026-12-21), a month above it.
 - **The grid** takes `onEventClick` (blocks become buttons; the day is a button UNDER them, so a click on a block never
   selects the day) and `onAddDay` ("+ ajouter", passed only when `canCreateEvent`). Without them it behaves as before.
   Layout logic is still ONE (`daySlotLayout`, `fitEventText`, `dayOccupancy`) with two markups; the PDF sheet is pinned
@@ -74,6 +74,10 @@ the breakpoints stated once in `utils/viewport.ts` (`AGENDA_COLUMN_MIN_WIDTH` = 
 - **The association filter** (`calendar/agendaAssociationFilter.ts`) stores the HIDDEN ids per reader
   (`ACCOUNT_KEY.agendaAssociationFilter`, swept on account deletion). Decisions:
   [agenda-redesign](../../decisions/2026-12-18/agenda-redesign.md).
+
+### THE PHONE AGENDA IS A LIST FIRST (2026-12-21)
+
+See [calendar-phone-agenda](calendar-phone-agenda.md): week strip, the days to come from today, the month as a sheet, the moderation shield, and the names Événements and Emploi du temps.
 
 ### BELOW `md` THE UNIT IS A WINDOW, NOT A MONTH - AND THE ARROWS WENT WITH IT
 

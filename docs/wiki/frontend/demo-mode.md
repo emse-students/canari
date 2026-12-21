@@ -55,7 +55,7 @@ fetch; `demoBuild.test.ts` fails when `src/` reads a host variable the list lack
 
 Mail (it talks IMAP over TLS inside WASM: the screen shows its closed state), calls, lives, payments,
 and any screen not listed here: it shows what its missing fixture leaves, and says so on the console.
-Covered: feed, conversation list and an open conversation, a community and its salon, agenda, the Calendrier (timetable), an
+Covered: feed, conversation list and an open conversation, a community and its salon, agenda (Événements), the timetable (Emploi du temps), an
 association page, forms, settings, games (minesweeper, CanaQuiz list).
 
 ## Adding a fixture

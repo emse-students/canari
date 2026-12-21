@@ -192,15 +192,15 @@ The desktop rail (`AppSidebar.svelte`) used to cut off its lower buttons on a sh
 Decisions: [the rail](../decisions/2026-12-09/the-desktop-rail-is-the-phone-places-plus-notifications-and-agenda.md) and [the Menu grid](../decisions/2026-12-09/the-menu-page-is-a-grid-of-icons-in-two-headed-groups.md).
 
 A reorganisation of the place list the owner decided, on a closed chantier: nothing else is reopened.
-**The desktop rail** is the phone's places plus Notifications and Agenda: Feed, Communities, Chats, Mail
-(gated), Notifications, Agenda, then the Menu, with Settings pinned at the bottom. Forms, Bookings and
+**The desktop rail** is the phone's places plus Notifications and Événements (formerly "Agenda"): Feed, Communities, Chats, Mail
+(gated), Notifications, Événements, then the Menu, with Settings pinned at the bottom. Forms, Bookings and
 Shop leave the rail and live in the Menu, as on a phone. ONE registry, `places.ts`: each place carries a
 `desktopNav` flag beside `mobileNav`, and `desktopNavPlaces(gates)` is what `AppSidebar` draws.
 **"Tableau de bord" is now "Menu"** (fr and en: `nav_dashboard_label`, the tab name, the page title).
 The route stays `/dashboard` (a rename would need a redirect for every saved link and notification
 target; the label is the only user-visible name). `admin_dashboard_link` and `bookings_dashboard_title`
 are other dashboards and keep their name. **The Menu page** (`dashboardSections.ts`): identity row, then
-two headed GRID groups, **Vie du campus** (Agenda, Associations, Listes, Institutions, Annuaire) and
+two headed GRID groups, **Vie du campus** (Événements, Associations, Listes, Institutions, Annuaire) and
 **Services** (Boutique, Formulaires, Reservations, Jeux), `SectionGrid.svelte` (icon above a label, 3
 columns on a phone, 4 from `sm`, 5 from `lg`, the card radius and tokens). Notifications is no longer an
 entry (the bell is it; the Menu page no longer loads `postNotifStore`: the rail and the phone bell share ONE poll, `notifications/unreadPoll.ts`, because both bars are mounted in the same page and only CSS hides one). The managed groups ("Ce que je

@@ -148,7 +148,7 @@ describe('the cards of the entities a link can name', () => {
     );
     const href = fresh('/calendar?event=ID');
     const card = await fetchCanariLinkPreview(href);
-    expect(card).toMatchObject({ kind: 'route', title: 'Agenda', icon: 'calendar' });
+    expect(card).toMatchObject({ kind: 'route', title: 'Événements', icon: 'calendar' });
     await fetchCanariLinkPreview(href);
     expect(assoApi.getCalendarEventById).toHaveBeenCalledTimes(1);
   });

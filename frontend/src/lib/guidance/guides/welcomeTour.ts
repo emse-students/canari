@@ -1,5 +1,5 @@
 import {
-  CalendarDays,
+  PartyPopper,
   Camera,
   Mail,
   MessageCircle,
@@ -83,7 +83,7 @@ export const welcomeTour: GuideDefinition = {
       id: 'agenda',
       anchor: { byLayout: (layout) => (layout.phone ? 'nav.dashboard' : 'nav.calendar') },
       placement: besideTheRail,
-      icon: CalendarDays,
+      icon: PartyPopper,
       title: m.guide_agenda_title,
       body: {
         byLayout: (layout) =>
