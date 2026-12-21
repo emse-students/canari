@@ -1,5 +1,4 @@
 import { ForbiddenException } from '@nestjs/common';
-import { internalAreaRefusal } from '../common/internal-refusal-codes';
 import * as crypto from 'crypto';
 
 /**
@@ -17,6 +16,6 @@ export function assertInternalSecret(headerSecret: string | undefined): void {
     received.length !== expected.length ||
     !crypto.timingSafeEqual(expected, received)
   ) {
-    throw new ForbiddenException(internalAreaRefusal('INTERNAL_SECRET_INVALID'));
+    throw new ForbiddenException();
   }
 }

@@ -1,6 +1,6 @@
 import { ConflictException, HttpStatus, NotFoundException } from '@nestjs/common';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { refusalBody } from './refusal-body';
 import { closing, exceptionSites, splitTop, ternaryBranches } from './refusal-scan';
 import * as shared from './refusal-codes';
@@ -511,7 +511,23 @@ describe('the status of an exception matches the body it carries', () => {
   });
 });
 
+/**
+ * The files of a guarded directory whose refusal stays uncoded ON PURPOSE, each with its reason.
+ * `internal-secret.util.ts` is the shared-secret check of the internal routes: three services keep a
+ * byte-identical copy (`duplicates` in `local-ci` compares them), so it cannot import this service's
+ * registry, and a refused secret is an attack surface that says nothing useful.
+ */
+const UNCODED_ON_PURPOSE = new Set(['internal/internal-secret.util.ts']);
+
 describe('refusals told by prose alone', () => {
+  it('the uncoded files are exactly one empty Forbidden each, so the exemption cannot grow', () => {
+    for (const file of UNCODED_ON_PURPOSE) {
+      const source = readFileSync(join(__dirname, '..', file), 'utf8');
+      expect(proseThrows(source)).toEqual(['(no argument)']);
+      expect(exceptionSites(source).map((x) => x.className)).toEqual(['ForbiddenException']);
+    }
+  });
+
   it('control: the scan finds a bare sentence and ignores a coded body', () => {
     expect(proseThrows("throw new NotFoundException('Gone');")).toEqual(["'Gone'"]);
     expect(proseThrows('throw new NotFoundException(refusalBody(404, C, "m"));')).toEqual([]);
@@ -659,9 +675,13 @@ describe('refusals told by prose alone', () => {
     'public',
     'admin-queues',
   ])('%s throws no bare sentence', (area) => {
-    const offenders = sources(join(__dirname, '..', area)).flatMap((file) =>
-      proseThrows(readFileSync(file, 'utf8')).map((sentence) => `${file}: ${sentence}`)
-    );
+    const offenders = sources(join(__dirname, '..', area))
+      .filter(
+        (file) => !UNCODED_ON_PURPOSE.has(relative(join(__dirname, '..'), file).replace(/\\/g, '/'))
+      )
+      .flatMap((file) =>
+        proseThrows(readFileSync(file, 'utf8')).map((sentence) => `${file}: ${sentence}`)
+      );
     expect(offenders).toEqual([]);
   });
 });
