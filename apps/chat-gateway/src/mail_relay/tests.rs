@@ -908,3 +908,18 @@ async fn an_idle_connection_ends_with_its_own_code_before_nginx_would() {
         Err(Some(close_code::IDLE))
     );
 }
+
+#[test]
+fn a_socket_tag_joins_the_log_name_only_when_well_formed() {
+    let account = "0123456789abcdef";
+    assert_eq!(log_name(account, None), "01234567");
+    assert_eq!(log_name(account, Some("f3A9k2")), "01234567/f3A9k2");
+    assert_eq!(
+        log_name(account, Some("0123456789ab")),
+        "01234567/0123456789ab"
+    );
+    // Malformed tags are dropped, never refused: empty, too long, punctuation, a newline (log forging).
+    for bad in ["", "0123456789abc", "a/b", "a b", "x\nWARN"] {
+        assert_eq!(log_name(account, Some(bad)), "01234567", "tag {bad:?}");
+    }
+}
