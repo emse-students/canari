@@ -116,7 +116,7 @@ export class BodyStalledError extends RequestDeadlineError {
  * reason - an abandoned read, never reported as a stall. A consumer that cancels the body releases
  * the source the same way and gets no error line.
  */
-export function guardBodySilence(
+function guardBodySilence(
   res: Response,
   stallMs: number,
   describe: { requestClass: RequestClass; method: string; path: string },
