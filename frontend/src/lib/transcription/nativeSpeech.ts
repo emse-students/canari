@@ -101,8 +101,11 @@ export async function nativeTranscribe(
     );
   });
   const answer = call(speechCommand('transcribe'), wav, { headers: { language } });
-  // A rejection of the platform call after a cancel has nobody left to tell.
-  answer.catch(() => undefined);
+  // A rejection of the platform call after a cancel has nobody left to tell: it is logged, never
+  // left unhandled. Before a cancel the race below reports the same rejection.
+  answer.catch((err: unknown) => {
+    if (signal.aborted) console.debug('[transcription] the plugin call failed after a cancel', err);
+  });
   const raw = await Promise.race([answer, aborted]).catch((err: unknown) => {
     if (err instanceof TranscribeRunError) throw err;
     console.warn('[transcription] the speech plugin call failed', err);
