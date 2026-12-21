@@ -13,7 +13,7 @@ Left:
 
 Check: a merged digest bump on `main` produces a server-only release with no store build, and a failing health check rolls back.
 
-### P3 - one MiConnect hardening still to do, and the nginx image to read on dev (the media-service and the trixie base shipped 2026-12-20)
+### P3 - one MiConnect hardening still to do, and nginx still root (the media-service and the trixie base shipped 2026-12-20)
 
 (1) Under MiConnect, impersonation is to be disabled; it is not set anywhere in `infrastructure/authentik/`, so the first step is to state where it is set ([decisions](../decisions/decided-by-the-user-on-2026-10-23-bookings-redesign-sharing-reels-calls.md)).
 
