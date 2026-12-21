@@ -1,4 +1,5 @@
 /* eslint-disable */
+import { formAreaRefusal } from '../common/form-refusal-codes';
 import { UsageActivity } from '../usage/usage-activity';
 import { mapWithConcurrency } from '../common/map-with-concurrency';
 import { assertMayCollect } from '../associations/collection-policy';
@@ -874,9 +875,7 @@ export class FormsService {
     if (!hasFileQuestion(input.items)) return;
     const condition = input.submitCondition as { answer?: unknown } | null | undefined;
     if (condition?.answer != null) {
-      throw new BadRequestException(
-        'A form that asks for a file cannot restrict who may answer by an answer: the file is sent before the answers exist.'
-      );
+      throw new BadRequestException(formAreaRefusal('FORM_FILE_WITH_ANSWER_RESTRICTION'));
     }
   }
 
@@ -900,9 +899,12 @@ export class FormsService {
     if (freeCells.length > 0) {
       this.logger.log(`[FORMS] save refused: public form, free guest cell "${freeCells[0]}"`);
       throw new BadRequestException(
-        'A public form that charges cannot leave its "everyone else" price at 0: a guest who skips ' +
-          `or hides a priced question would answer for free (cell "${freeCells[0]}"). Price it or ` +
-          'mark it unavailable.'
+        formAreaRefusal(
+          'FORM_PUBLIC_FREE_CELL',
+          'A public form that charges cannot leave its "everyone else" price at 0: a guest who skips ' +
+            `or hides a priced question would answer for free (cell "${freeCells[0]}"). Price it or ` +
+            'mark it unavailable.'
+        )
       );
     }
     // A guest's cash answer holds its seat - and its place under the visitor's ceiling of waiting
@@ -915,17 +917,12 @@ export class FormsService {
       input.cashPaymentExpiryDays == null &&
       chargesMoney(input)
     ) {
-      throw new BadRequestException(
-        'A public form that accepts cash needs a cash deadline: an unpaid cash answer holds its ' +
-          'seat until then.'
-      );
+      throw new BadRequestException(formAreaRefusal('FORM_PUBLIC_CASH_DEADLINE_REQUIRED'));
     }
     // Not a conflict between two options: the editor switches several answers on WITH the public
     // link, since a guest cannot be recognised a second time.
     if (input.allowMultipleSubmissions !== true) {
-      throw new BadRequestException(
-        'A public form must accept several answers: a guest cannot be recognised a second time.'
-      );
+      throw new BadRequestException(formAreaRefusal('FORM_PUBLIC_MULTIPLE_ANSWERS_REQUIRED'));
     }
   }
 
@@ -961,10 +958,7 @@ export class FormsService {
     // through on every other form.
     const matrix = input.priceMatrix == null ? null : parsePriceMatrix(input.priceMatrix, ctx);
     if (matrix && !assocId && matrix.dimensions.some((d) => d.kind === 'cotisation')) {
-      throw new BadRequestException(
-        'A price that depends on a cotisation needs a beneficiary association - there is nothing to ' +
-          'be a member of otherwise.'
-      );
+      throw new BadRequestException(formAreaRefusal('FORM_COTISATION_PRICE_NEEDS_ASSOCIATION'));
     }
     if (input.submitCondition != null) {
       parseAudienceCondition(input.submitCondition, ctx, 'submitCondition');
@@ -976,10 +970,7 @@ export class FormsService {
     if (!wantsGrant) return;
 
     if (!assocId) {
-      throw new BadRequestException(
-        'A beneficiary association is required to grant a cotisation - there is nothing to be a ' +
-          'member of otherwise.'
-      );
+      throw new BadRequestException(formAreaRefusal('FORM_COTISATION_GRANT_NEEDS_ASSOCIATION'));
     }
 
     // A form that grants a cotisation on payment does exactly what the manual roster add does, so
@@ -997,32 +988,27 @@ export class FormsService {
         `[UserTag] refused a cotisation-granting form: user=${caller.userId.slice(0, 8)} lacks ` +
           `MANAGE_MEMBERS on assoc=${assocId.slice(0, 8)}`
       );
-      throw new ForbiddenException(
-        'Granting a cotisation requires the right to manage this association members.'
-      );
+      throw new ForbiddenException(formAreaRefusal('FORM_COTISATION_GRANT_FORBIDDEN'));
     }
     // The grant only ever runs from `markPaid` or the cash validation, and neither is reached by a
     // submission whose total is zero (it is stored `free`). A grant on a form that charges nothing
     // is therefore not a policy we dislike - it is a setting that cannot fire.
     if (input.requiresPayment !== true) {
-      throw new BadRequestException(
-        'A form must require payment to grant a cotisation: a free submission never reaches the ' +
-          'grant.'
-      );
+      throw new BadRequestException(formAreaRefusal('FORM_COTISATION_GRANT_NEEDS_PAYMENT'));
     }
 
     if (tiers.length === 0) {
-      throw new BadRequestException(
-        'This association has no cotisation: enable it and add at least one tier before a form ' +
-          'can grant it.'
-      );
+      throw new BadRequestException(formAreaRefusal('FORM_COTISATION_GRANT_NOT_ENABLED'));
     }
     const tier = input.cotisationVariantKey?.trim() || null;
     if (!tiers.some((t) => t.variantKey === tier)) {
       throw new BadRequestException(
-        tier
-          ? `Unknown cotisation tier "${tier}" for this association.`
-          : 'This association has no base tier - a tier must be chosen.'
+        formAreaRefusal(
+          'FORM_COTISATION_TIER_INVALID',
+          tier
+            ? `Unknown cotisation tier "${tier}" for this association.`
+            : 'This association has no base tier - a tier must be chosen.'
+        )
       );
     }
   }
@@ -1101,7 +1087,7 @@ export class FormsService {
    */
   async assertMayUploadAnswerFile(formId: string, userId: string): Promise<void> {
     const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
-    if (!form) throw new NotFoundException('Form not found');
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (!form.submitCondition) return;
     this.assertMaySubmit(form, await this.factsFor(form, userId));
   }
@@ -1435,14 +1421,14 @@ export class FormsService {
     const form = await this.formRepo.findOne({ where: { id, deletedAt: IsNull() } });
     if (!form) {
       this.logger.debug(`get: form ${id} not found`);
-      throw new NotFoundException('Form not found');
+      throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     }
     const read = await this.readVerdict(form, viewer);
     if (!read.readable) {
       this.logger.debug(
         `get: form ${id.slice(0, 8)} is a draft or of an archived association, not served to a non-manager`
       );
-      throw new NotFoundException('Form not found');
+      throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     }
     const submissionCount = await this.countActiveSubmissions(form);
     // A paid form granting a cotisation its association cannot grant (no mode) is not buyable: its
@@ -1647,7 +1633,7 @@ export class FormsService {
     this.logger.log(
       `[FORMS] ${what} refused under the lock: form=${form.id.slice(0, 8)} its association was archived`
     );
-    throw new NotFoundException('Form not found');
+    throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
   }
 
   /**
@@ -1659,7 +1645,7 @@ export class FormsService {
     const form = await this.formRepo.findOne({ where: respondentFormWhere(id) });
     if (!form?.isPublic) {
       this.logger.debug(`[FORMS] public read refused, not a public form id=${id.slice(0, 8)}`);
-      throw new NotFoundException('Form not found');
+      throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     }
     const formFull = await this.isFormFull(form);
     const fullOptions = await fullOptionsOf(this.submissionRepo.manager, form.id, form.items ?? []);
@@ -1715,9 +1701,9 @@ export class FormsService {
    */
   async assertFormManager(formId: string, userId: string, isGlobalAdmin: boolean): Promise<Form> {
     const form = await this.formRepo.findOne({ where: { id: formId } });
-    if (!form) throw new NotFoundException('Form not found');
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (await this.managesForm(form, { userId, isGlobalAdmin })) return form;
-    throw new ForbiddenException('You are not allowed to manage this form');
+    throw new ForbiddenException(formAreaRefusal('FORM_MANAGE_FORBIDDEN'));
   }
 
   /**
@@ -1727,7 +1713,7 @@ export class FormsService {
    */
   async assertFormRewriter(formId: string, userId: string, isGlobalAdmin: boolean): Promise<Form> {
     const form = await this.formRepo.findOne({ where: { id: formId } });
-    if (!form) throw new NotFoundException('Form not found');
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (await rewritesForm(form, { userId }, this.mayActFor)) return form;
     this.logger.log(
       `[FORMS] rewrite of ${formId.slice(0, 8)} refused: user=${userId.slice(0, 8)} is not its organiser's own member (admin=${isGlobalAdmin})`
@@ -1870,7 +1856,7 @@ export class FormsService {
     const label = formId.slice(0, 8);
     this.logger.log(`[FORMS] duplicate ${label} asked by user=${userId.slice(0, 8)}`);
     const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
-    if (form.deletedAt) throw new NotFoundException('Form not found');
+    if (form.deletedAt) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     const revision = await readFormDraft(this.formRepo.manager, formId);
     const source = revision.document
       ? ((await this.validatedRevision(revision.document)) as unknown as Record<string, unknown>)
@@ -1941,7 +1927,7 @@ export class FormsService {
     const sources = questionImageIds(items);
     if (sources.length === 0) return { items, ids: [] };
     if (!authorization?.startsWith('Bearer ')) {
-      throw new BadRequestException('Missing authorization header');
+      throw new BadRequestException(formAreaRefusal('FORM_AUTHORIZATION_HEADER_MISSING'));
     }
     const copies = new Map<string, string>();
     try {
@@ -2043,9 +2029,7 @@ export class FormsService {
     const isDraft = form.status === FORM_DRAFT;
     const anonymous = isDraft ? (input.anonymous ?? form.anonymous) : form.anonymous;
     if (!isDraft && input.anonymous !== undefined && input.anonymous !== form.anonymous) {
-      throw new BadRequestException(
-        'A form stays anonymous, or not, as it was created. Create a new form to change it.'
-      );
+      throw new BadRequestException(formAreaRefusal('FORM_ANONYMITY_LOCKED'));
     }
     // A choice question's comment and "Autre" mark are normalised BEFORE anything reads the list
     // (`choice-notes.ts`); an absent list keeps the stored one untouched.
@@ -2342,7 +2326,7 @@ export class FormsService {
    */
   async getDraft(formId: string, userId: string, isGlobalAdmin: boolean): Promise<FormDraftState> {
     const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
-    if (form.deletedAt) throw new NotFoundException('Form not found');
+    if (form.deletedAt) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     return readFormDraft(this.formRepo.manager, formId);
   }
 
@@ -2361,7 +2345,7 @@ export class FormsService {
     isGlobalAdmin: boolean
   ) {
     const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
-    if (form.deletedAt) throw new NotFoundException('Form not found');
+    if (form.deletedAt) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (!isStorableDraftDocument(document)) {
       this.logger.log(
         `[FORM_DRAFT] ${formId.slice(0, 8)} save refused: not one JSON object within the size bound`
@@ -2395,7 +2379,7 @@ export class FormsService {
    */
   async discardDraft(formId: string, revision: number, userId: string, isGlobalAdmin: boolean) {
     const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
-    if (form.deletedAt) throw new NotFoundException('Form not found');
+    if (form.deletedAt) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     const outcome = await this.formRepo.manager.transaction(async (m) => {
       const current = await readFormDraft(m, formId, true);
       if (current.revision !== revision) return { conflict: true as const };
@@ -2432,7 +2416,7 @@ export class FormsService {
     confirmedAskers: number | null = null
   ) {
     const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
-    if (form.deletedAt) throw new NotFoundException('Form not found');
+    if (form.deletedAt) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     const citedBefore = questionImageIds(form.items);
     const outcome = await this.formRepo.manager.transaction(async (m) => {
       // LOCK ORDER, ONE FOR EVERY PATH HOLDING BOTH: the `forms` row FIRST, then its `form_drafts`
@@ -2484,7 +2468,7 @@ export class FormsService {
         : [];
       return { refused: null, revision: next, items: saved.items as unknown, wasDraft, promoted };
     });
-    if (outcome.refused === 'gone') throw new NotFoundException('Form not found');
+    if (outcome.refused === 'gone') throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (outcome.refused === 'conflict') return this.throwDraftConflict(formId, revision, 'publish');
     if (outcome.refused === 'changed') {
       this.logger.log(
@@ -2584,7 +2568,7 @@ export class FormsService {
    */
   async setClosed(formId: string, closed: boolean, userId: string, isGlobalAdmin: boolean) {
     const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
-    if (form.deletedAt) throw new NotFoundException('Form not found');
+    if (form.deletedAt) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     const now = new Date();
     const alreadyClosed = !!form.closedAt && new Date(form.closedAt) <= now;
     // A form not open yet is not closed: its end would precede its opening (lead, 2026-11-16).
@@ -2626,10 +2610,10 @@ export class FormsService {
    */
   async setClosingDate(formId: string, closedAt: Date, userId: string, isGlobalAdmin: boolean) {
     const form = await this.assertFormRewriter(formId, userId, isGlobalAdmin);
-    if (form.deletedAt) throw new NotFoundException('Form not found');
+    if (form.deletedAt) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     const now = new Date();
     if (Number.isNaN(closedAt.getTime())) {
-      throw new BadRequestException('closedAt must be a valid ISO 8601 date');
+      throw new BadRequestException(formAreaRefusal('FORM_CLOSED_AT_INVALID'));
     }
     if (closedAt.getTime() <= now.getTime()) {
       throw formRefusal(
@@ -2669,7 +2653,7 @@ export class FormsService {
    */
   async keepOpen(formId: string, userId: string, isGlobalAdmin: boolean) {
     const form = await this.assertFormManager(formId, userId, isGlobalAdmin);
-    if (form.deletedAt) throw new NotFoundException('Form not found');
+    if (form.deletedAt) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     const changed = await keepFormOpen(this.formRepo.manager, formId, new Date());
     this.logger.log(`[FORMS] keep open form=${formId.slice(0, 8)} by=${userId.slice(0, 8)}`);
     return { id: formId, changed };
@@ -2685,7 +2669,7 @@ export class FormsService {
     isGlobalAdmin: boolean
   ): Promise<void> {
     const sub = await this.submissionRepo.findOne({ where: { id: submissionId } });
-    if (!sub) throw new NotFoundException('Submission not found');
+    if (!sub) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     if (sub.userId === callerId) return;
     await this.assertFormManager(sub.formId, callerId, isGlobalAdmin);
   }
@@ -3477,7 +3461,8 @@ export class FormsService {
     if (guest) input = { ...input, userId: undefined };
     const form = await this.formRepo.findOne({ where: respondentFormWhere(id) });
     // A guest reaching a form that is not public is told it does not exist, as `getPublic` does.
-    if (!form || (guest && !form.isPublic)) throw new NotFoundException('Form not found');
+    if (!form || (guest && !form.isPublic))
+      throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (!guest && input.userId) await this.assertRespondentReach(form, input.userId);
 
     assertFormOpen(form);
@@ -3831,7 +3816,7 @@ export class FormsService {
           // An option supplement could still charge on an anonymous form saved free; a charge would
           // need the payer, which is the one thing an anonymous answer promised not to keep.
           if (totalCents > 0) {
-            throw new BadRequestException('An anonymous form cannot charge for an option.');
+            throw new BadRequestException(formAreaRefusal('FORM_ANONYMOUS_CHARGE_REFUSED'));
           }
           // The registry insert refuses a second answer from the same account, in this transaction.
           // The answer itself is not written beside it: it waits for its batch (below). A guest is
@@ -4121,10 +4106,10 @@ export class FormsService {
     const row = await this.submissionRepo.findOne({ where: { id: submissionId } });
     // Another person's answer, or a guest's, is not told apart from a missing one.
     if (!row || !row.userId || row.userId !== callerId) {
-      throw new NotFoundException('Submission not found');
+      throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     }
     const form = await this.formRepo.findOne({ where: respondentFormWhere(row.formId) });
-    if (!form) throw new NotFoundException('Form not found');
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     // Whether a `pending` row still holds its seat: the one clock, the database's, read from the row.
     const holdLive = livePendingWhere(form.id, { id: submissionId });
     // Whether the request the row names can be settled: its Business and order_ref are never read
@@ -4285,7 +4270,7 @@ export class FormsService {
           where: { id: submissionId },
           lock: { mode: 'pessimistic_write' },
         });
-        if (!locked) throw new NotFoundException('Submission not found');
+        if (!locked) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
         // The row the settle was about, unchanged: another resume (or a callback) moved it otherwise.
         // ...or a switch to cash claims it (`claimCashSwitch`): that switch is the payment in progress.
         const changed =
@@ -4414,7 +4399,8 @@ export class FormsService {
     }
     const form = await this.formRepo.findOne({ where: respondentFormWhere(row.formId) });
     // A guest reaching a form that is not public is told it does not exist, as `submit` does.
-    if (!form || (guest && !form.isPublic)) throw new NotFoundException('Form not found');
+    if (!form || (guest && !form.isPublic))
+      throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (!guest) await this.assertRespondentReach(form, caller.userId);
     assertFormOpen(form);
     // An anonymous form refuses any charge at submit, so none of its answers has a card payment
@@ -4631,7 +4617,7 @@ export class FormsService {
         where: { id: submissionId },
         lock: { mode: 'pessimistic_write' },
       });
-      if (!locked) throw new NotFoundException('Submission not found');
+      if (!locked) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
       const replay = this.switchReplayOrRefusal(row, locked, settleable);
       if (replay) return { kind: 'replay', outcome: replay };
       const holds =
@@ -4716,7 +4702,7 @@ export class FormsService {
           where: { id: submissionId },
           lock: { mode: 'pessimistic_write' },
         });
-        if (!locked) throw new NotFoundException('Submission not found');
+        if (!locked) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
         const replay = this.switchReplayOrRefusal(row, locked, settleable);
         if (replay) return replay;
         if (who.oneAnswer) {
@@ -4916,7 +4902,7 @@ export class FormsService {
     if (caller.kind === 'member') {
       const row = await this.submissionRepo.findOne({ where: { id: caller.submissionId } });
       if (!row || !row.userId || row.userId !== caller.userId) {
-        throw new NotFoundException('Submission not found');
+        throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
       }
       return row;
     }
@@ -4927,7 +4913,9 @@ export class FormsService {
       : null;
     if (!row || row.userId) {
       this.logger.warn('[Forms] cash switch refused: the receipt matches no guest answer');
-      throw new NotFoundException(GUEST_RECEIPT_NOT_FOUND);
+      throw new NotFoundException(
+        formAreaRefusal('FORM_GUEST_RECEIPT_NOT_FOUND', GUEST_RECEIPT_NOT_FOUND)
+      );
     }
     return row;
   }
@@ -4951,7 +4939,10 @@ export class FormsService {
   async switchGuestToCash(receipt: unknown, visitorAddress: string): Promise<GuestReceiptView> {
     const { submissionId } = await this.switchToCash({ kind: 'guest', receipt, visitorAddress });
     const current = await this.submissionRepo.findOne({ where: { id: submissionId } });
-    if (!current) throw new NotFoundException(GUEST_RECEIPT_NOT_FOUND);
+    if (!current)
+      throw new NotFoundException(
+        formAreaRefusal('FORM_GUEST_RECEIPT_NOT_FOUND', GUEST_RECEIPT_NOT_FOUND)
+      );
     const view = toGuestReceiptView(await this.submitterAnswer(current));
     this.logger.log(
       `[Forms] guest cash switch: submission ${submissionId} is ${view.paymentStatus}`
@@ -5156,7 +5147,9 @@ export class FormsService {
       const activeProvider = await this.associationsService.getActivePaymentProvider();
       if (activeProvider === 'disabled') {
         this.logger.warn(`[Forms] Paid submission ${submissionId} refused: payments are disabled`);
-        throw new BadRequestException(PAYMENTS_DISABLED_MESSAGE);
+        throw new BadRequestException(
+          formAreaRefusal('FORM_PAYMENTS_DISABLED', PAYMENTS_DISABLED_MESSAGE)
+        );
       }
       // The provider's payable range, refused here rather than by core: the SAME typed answer
       // (code + bounds) the payer's page words in their language, one call sooner. AFTER the
@@ -5462,7 +5455,7 @@ export class FormsService {
    */
   async myEditableAnswers(formId: string, userId: string) {
     const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
-    if (!form) throw new NotFoundException('Form not found');
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (!form.allowAnswerEdit || form.anonymous || !isFormOpen(form)) {
       this.logger.debug(
         `[FORM_EDIT] no editable answer on form=${formId.slice(0, 8)}: ` +
@@ -5511,7 +5504,7 @@ export class FormsService {
     const tag = `form=${formId.slice(0, 8)} answer=${submissionId.slice(0, 8)} user=${userId.slice(0, 8)}`;
     this.logger.log(`[FORM_EDIT] edit asked ${tag}`);
     const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
-    if (!form) throw new NotFoundException('Form not found');
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (!form.allowAnswerEdit || form.anonymous) {
       this.logger.log(`[FORM_EDIT] refused ${tag}: the form does not allow it`);
       throw answerEditOff();
@@ -6301,7 +6294,7 @@ export class FormsService {
     isGlobalAdmin: boolean
   ): Promise<void> {
     const sub = await this.submissionRepo.findOne({ where: { id: submissionId } });
-    if (!sub) throw new NotFoundException('Submission not found');
+    if (!sub) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     const form = await this.assertFormManager(sub.formId, callerId, isGlobalAdmin);
     if (form.anonymous) {
       // Under the form's lock, like every release of its waiting answers: a release that writes this
@@ -6322,7 +6315,7 @@ export class FormsService {
           `[Forms] Submission ${submissionId} not deleted by ${callerId}: no longer under this id ` +
             '(rewritten by a release, or deleted meanwhile)'
         );
-        throw new NotFoundException('Submission not found');
+        throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
       }
       this.logger.log(`[Forms] Submission ${submissionId} deleted by ${callerId}`);
       return;
@@ -6422,7 +6415,7 @@ export class FormsService {
         where: { id: submissionId },
         select: { id: true, paymentStatus: true },
       });
-      if (!now) throw new NotFoundException('Submission not found');
+      if (!now) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
       if (now.paymentStatus === 'pending') {
         throw this.previousPaymentOpen(
           submissionId,
@@ -6449,7 +6442,7 @@ export class FormsService {
    */
   async getSubmissionById(submissionId: string) {
     const submission = await this.submissionRepo.findOne({ where: { id: submissionId } });
-    if (!submission) throw new NotFoundException('Submission not found');
+    if (!submission) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     return this.submitterAnswer(submission);
   }
 
@@ -6512,7 +6505,7 @@ export class FormsService {
    */
   async markPaid(submissionId: string, sessionId?: string, onlyIfRowNames = false) {
     const found = await this.submissionRepo.findOne({ where: { id: submissionId } });
-    if (!found) throw new NotFoundException('Submission not found');
+    if (!found) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
 
     const outcome = await this.submissionRepo.manager.transaction(
       'READ COMMITTED',
@@ -6522,7 +6515,7 @@ export class FormsService {
           where: { id: submissionId },
           lock: { mode: 'pessimistic_write' },
         });
-        if (!submission) throw new NotFoundException('Submission not found');
+        if (!submission) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
         if (onlyIfRowNames && submission.stripeSessionId !== sessionId) {
           return { submission, status: submission.paymentStatus, replay: true, stale: true };
         }
@@ -6695,7 +6688,7 @@ export class FormsService {
    */
   async cancelSubmission(submissionId: string, callerId: string, isGlobalAdmin: boolean) {
     const submission = await this.submissionRepo.findOne({ where: { id: submissionId } });
-    if (!submission) throw new NotFoundException('Submission not found');
+    if (!submission) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     if (submission.userId !== callerId) {
       await this.assertFormManager(submission.formId, callerId, isGlobalAdmin);
     }
@@ -6707,7 +6700,8 @@ export class FormsService {
       const outcome = await this.moveLockedSubmission(submissionId, PAYMENT_DUE, 'cancelled', {
         cancelledBy: origin,
       });
-      if (outcome === 'missing') throw new NotFoundException('Submission not found');
+      if (outcome === 'missing')
+        throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
       if (typeof outcome === 'object') {
         this.logger.log(`[Forms] Submission ${submissionId} (payment due) cancelled by ${origin}`);
       }
@@ -6718,7 +6712,7 @@ export class FormsService {
     if (submission.paymentStatus === 'pending') {
       if (submission.paymentRequestId || submission.stripeSessionId) {
         const form = await this.formRepo.findOne({ where: { id: submission.formId } });
-        if (!form) throw new NotFoundException('Form not found');
+        if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
         if ((await this.settleOpenRequest(submission, form)) === 'paid') {
           return { ok: false, alreadyPaid: true };
         }
@@ -6769,7 +6763,7 @@ export class FormsService {
    */
   async confirmPayment(submissionId: string) {
     const submission = await this.submissionRepo.findOne({ where: { id: submissionId } });
-    if (!submission) throw new NotFoundException('Submission not found');
+    if (!submission) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     const sessionId = this.lydiaRequestToRead(submission, 'confirmPayment');
     let requestState: RequestState | undefined;
     if (sessionId) {
@@ -6807,7 +6801,7 @@ export class FormsService {
     // read a stale one - answering it would offer a retry that cancels the request being paid.
     // The row is read ONCE here, and both the check and the answer come from that read.
     const current = await this.submissionRepo.findOne({ where: { id: submissionId } });
-    if (!current) throw new NotFoundException('Submission not found');
+    if (!current) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     if (requestState !== undefined && current.stripeSessionId !== sessionId) {
       this.logger.log(
         `[Forms] confirmPayment ${submissionId}: request ${sessionId} read ${requestState}, but the row now names another request - state not answered`
@@ -6840,7 +6834,9 @@ export class FormsService {
       // A real guest's receipt never expires, so this is a mistyped link, a deleted answer or a
       // guess. Nothing of the receipt is logged: it is the credential.
       this.logger.warn('[Forms] guest receipt refused: it matches no answer');
-      throw new NotFoundException(GUEST_RECEIPT_NOT_FOUND);
+      throw new NotFoundException(
+        formAreaRefusal('FORM_GUEST_RECEIPT_NOT_FOUND', GUEST_RECEIPT_NOT_FOUND)
+      );
     }
     const view = toGuestReceiptView(await this.confirmPayment(row.id));
     const cashSwitchOffered = await this.guestCashSwitchOffered(row.id);
@@ -6958,7 +6954,7 @@ export class FormsService {
     callback: { vendorToken: string; requestId?: string }
   ): Promise<{ outcome: string }> {
     const submission = await this.submissionRepo.findOne({ where: { id: submissionId } });
-    if (!submission) throw new NotFoundException('Submission not found');
+    if (!submission) throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     if (!(await this.isCallbackPayee(submission, callback.vendorToken, 'confirm'))) {
       return { outcome: 'other-account' };
     }
@@ -7165,7 +7161,7 @@ export class FormsService {
       this.logger.warn(
         `[Forms] cancelPendingSubmission ${submissionId} refused: the report names no request`
       );
-      throw new BadRequestException('A cancel report must name its request');
+      throw new BadRequestException(formAreaRefusal('FORM_CANCEL_REPORT_REQUEST_MISSING'));
     }
     const submission = await this.submissionRepo.findOne({ where: { id: submissionId } });
     if (!submission) {
@@ -7482,7 +7478,8 @@ export class FormsService {
         select: { id: true, userId: true, paymentStatus: true },
       });
       // Another person's answer is not told apart from a missing one.
-      if (!row || row.userId !== callerId) throw new NotFoundException('Submission not found');
+      if (!row || row.userId !== callerId)
+        throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
       this.logger.log(
         `[WAITLIST] ${submissionId.slice(0, 8)} not left: it is ${row.paymentStatus}, no longer waiting`
       );
@@ -7508,7 +7505,7 @@ export class FormsService {
    */
   async holdSeat(formId: string, userId: string): Promise<{ secondsLeft: number }> {
     const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
-    if (!form) throw new NotFoundException('Form not found');
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (!form.maxSubmissions || form.anonymous) {
       this.logger.debug(
         `[HOLD] hold refused on ${formTag(form)}: capped=${!!form.maxSubmissions} anonymous=${form.anonymous}`
@@ -7756,7 +7753,8 @@ export class FormsService {
     const outcome = await this.moveLockedSubmission(submissionId, 'pending_cash', 'paid', {
       formId,
     });
-    if (outcome === 'missing') throw new NotFoundException('Submission not found');
+    if (outcome === 'missing')
+      throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     if (typeof outcome !== 'object') {
       const current = await this.submissionRepo.findOne({ where: { id: submissionId, formId } });
       if (
@@ -7804,7 +7802,8 @@ export class FormsService {
       formId,
       cancelledBy: 'manager',
     });
-    if (outcome === 'missing') throw new NotFoundException('Submission not found');
+    if (outcome === 'missing')
+      throw new NotFoundException(formAreaRefusal('FORM_SUBMISSION_NOT_FOUND'));
     return { ok: true };
   }
 
@@ -8283,7 +8282,7 @@ export class FormsService {
     departed: number;
   }> {
     const form = await this.formRepo.findOne({ where: { id: formId } });
-    if (!form) throw new NotFoundException('Form not found');
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     const refusal = respondentGroupRefusal(form);
     if (refusal) {
       this.logger.log(`[FORMS] respondents of form ${formId.slice(0, 8)} refused: ${refusal}`);
@@ -8322,7 +8321,7 @@ export class FormsService {
    */
   async getResults(formId: string): Promise<FormResults> {
     const form = await this.formRepo.findOne({ where: { id: formId } });
-    if (!form) throw new NotFoundException('Form not found');
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     // READ ONLY, AND WITH THE JIT OFF FOR THIS TRANSACTION: the planner costs a nested `jsonb_each`
     // at 1000 rows per level, crosses the JIT threshold, and compiled the survey-grid statement for
     // 430-500 ms to run a 7 ms query (measured on production's 690 answers, 2026-11-21).
@@ -8361,7 +8360,7 @@ export class FormsService {
     format: SubmissionsExportFormat = 'xlsx'
   ): Promise<{ buffer: Buffer; title: string; extension: 'xlsx' | 'csv' }> {
     const form = await this.formRepo.findOne({ where: { id: formId } });
-    if (!form) throw new NotFoundException('Form not found');
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     // Refused BEFORE any read when a grid form's words are missing: never a file half in English.
     const gridWords = productGridExportLabels(form.items, labels);
     // A CSV is one grid sheet: a form without a grid is refused here, not written empty.
@@ -8426,7 +8425,10 @@ export class FormsService {
     // never reads as an account's name. Its header is the client's word ("Invité").
     const guestColumn = !form.anonymous && submissions.some((s) => !s.userId);
     if (guestColumn) {
-      if (!labels.guest) throw new BadRequestException('export label "guest" is required');
+      if (!labels.guest)
+        throw new BadRequestException(
+          formAreaRefusal('EXPORT_LABEL_MISSING', 'export label "guest" is required')
+        );
       headers.push({ header: labels.guest, key: 'guest', width: 16 });
     }
     // A guest's e-mail, when the form asks for it now or an answer carries one from when it did
@@ -8435,7 +8437,10 @@ export class FormsService {
       askedGuestFields(form.guestFields).includes('email') ||
       submissions.some((s) => !!s.guestEmail);
     if (emailColumn) {
-      if (!labels.email) throw new BadRequestException('export label "email" is required');
+      if (!labels.email)
+        throw new BadRequestException(
+          formAreaRefusal('EXPORT_LABEL_MISSING', 'export label "email" is required')
+        );
       headers.push({ header: labels.email, key: 'guestEmail', width: 28 });
     }
     if (identityWords) {
@@ -8475,7 +8480,10 @@ export class FormsService {
     // holding an answer changed while it did. Blank on an answer never changed. No history is kept.
     const editedColumn = form.allowAnswerEdit || submissions.some((s) => s.editedAt != null);
     if (editedColumn) {
-      if (!labels.edited) throw new BadRequestException('export label "edited" is required');
+      if (!labels.edited)
+        throw new BadRequestException(
+          formAreaRefusal('EXPORT_LABEL_MISSING', 'export label "edited" is required')
+        );
       headers.push({
         header: labels.edited,
         key: 'editedAt',
@@ -8523,7 +8531,12 @@ export class FormsService {
     let words: AnswerWords | undefined;
     if (hasFileQuestion(form.items)) {
       if (!labels.file || !labels.fileDeleted) {
-        throw new BadRequestException('export labels "file" and "fileDeleted" are required');
+        throw new BadRequestException(
+          formAreaRefusal(
+            'EXPORT_LABEL_MISSING',
+            'export labels "file" and "fileDeleted" are required'
+          )
+        );
       }
       words = {
         file: labels.file,
@@ -8627,9 +8640,9 @@ export class FormsService {
   /** Subscribes a user to reminders for a form (upsert). Rejects if opensAt is null or already past. */
   async subscribeReminder(formId: string, userId: string) {
     const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
-    if (!form) throw new NotFoundException('Form not found');
+    if (!form) throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     if (!form.opensAt || new Date(form.opensAt) <= new Date()) {
-      throw new BadRequestException('Form is already open or has no scheduled opening time');
+      throw new BadRequestException(formAreaRefusal('FORM_OPENING_NOT_SCHEDULED'));
     }
     // "Me prévenir" (engagement WP-4): the reader's opening row becomes an ask - one row whether
     // or not they also follow the association, so one opening push.
@@ -8658,7 +8671,7 @@ export class FormsService {
   ) {
     const form = await this.assertFormRewriter(formId, callerId, isGlobalAdmin);
     if (!authorization?.startsWith('Bearer ')) {
-      throw new BadRequestException('Missing authorization header');
+      throw new BadRequestException(formAreaRefusal('FORM_AUTHORIZATION_HEADER_MISSING'));
     }
     const mediaId = await this.associationsService.uploadPublicImage(file, authorization);
     const imageUrl = `/api/media/public/${mediaId}`;
@@ -8685,7 +8698,7 @@ export class FormsService {
   ): Promise<{ imageUrl: string }> {
     if (formId !== null) await this.assertFormRewriter(formId, callerId, isGlobalAdmin);
     if (!authorization?.startsWith('Bearer ')) {
-      throw new BadRequestException('Missing authorization header');
+      throw new BadRequestException(formAreaRefusal('FORM_AUTHORIZATION_HEADER_MISSING'));
     }
     const mediaId = await this.associationsService.uploadPublicImage(
       file,

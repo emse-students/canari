@@ -14,6 +14,17 @@ import { refusalBody } from './refusal-body';
 export const ASSOCIATION_REFUSALS = {
   AGENDA_EVENT_NOT_AVAILABLE: [400, 'Agenda event not found or not validated yet'],
   AGENDA_LINK_ASSOCIATION_REQUIRED: [400, 'associationId is required to link an agenda event'],
+  PAYMENTS_DISABLED: [400, 'Payments are disabled on this platform'],
+  PRODUCT_PARENT_ONBOARDING_INCOMPLETE: [
+    400,
+    'The parent association this club delegates payments to has not completed onboarding, so nothing can be put on sale yet.',
+  ],
+  PRODUCT_PAYMENT_ONBOARDING_INCOMPLETE: [
+    400,
+    'Complete the online-payment onboarding before putting a product on sale.',
+  ],
+  TIER_BASE_EXISTS: [400, 'This association already has a base tier'],
+  TIER_VARIANT_EXISTS: [400, 'Tier "..." already exists for this association'],
   AUTHORIZATION_HEADER_MISSING: [400, 'Missing authorization header'],
   BALANCE_TOPUP_CASH_GRANT_REFUSED: [
     400,
@@ -179,6 +190,10 @@ export const ASSOCIATION_REFUSALS = {
   PAYMENT_NOT_FOUND: [404, 'Payment not found'],
   POSTER_PROJECT_NOT_FOUND: [404, 'Poster project not found'],
   POSTER_ZONE_NOT_FOUND: [404, 'Zone not found'],
+  PRODUCT_RESERVED_TO_TAGS: [
+    403,
+    'This product is reserved to users holding one of the required tags',
+  ],
   PRODUCT_NOT_AVAILABLE: [404, 'Product not found or inactive'],
   PRODUCT_NOT_FOUND: [404, 'Product not found'],
   PURCHASE_NOT_FOUND: [404, 'Purchase not found'],
