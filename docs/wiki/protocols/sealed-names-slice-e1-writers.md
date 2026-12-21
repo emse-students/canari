@@ -23,3 +23,16 @@ The writers ship OFF and are turned on in the order of [the decision](../decisio
 
 - **`myPending` on the list answer.** `GET workspace/:id/state-records` also carries `myPending: [{ kind, channelId, counter, sessionId }]`: the caller's OWN `pending` rows in that community (no ciphertext, none of anyone else's, a salon's only while it is still listed to the caller), so a client can prove a started write terminated.
 - **The list answer is ONE snapshot.** `records`, `myPending` and `plainRevs` are read in one `REPEATABLE READ` transaction (`SealedStateWriterService.readSnapshot`): read one after the other, a confirm committing between two reads gave the old current row and no pending row. A test commits a confirm between the reads and checks all three agree.
+
+## Read on dev, 2026-12-21 (1.12.1-alpha.5): the writers, PASS
+
+Dev at `1.12.1-alpha.5`, `minClientVersion` `1.12.0`, `SEALED_STATE_WRITER_ENABLED=true` (printenv on the dev social service). Two isolated browser profiles from the cross-client rig (device A an administrator, device B a member) on a dev test community.
+
+- **Salon rename:** PATCH 200, seal at counter 1, PUT 200 (pending), distributed, confirm 201 (current); B placed the seed and verified the v2 endorsement from the tree.
+- **Role label:** the same sequence on the community-scoped `roles` record; B placed the seed.
+- **Salon creation:** `basedOnPlainRev` 0, the same sequence; B placed the seed.
+- **Rewrite:** each rewrite sealed counter 2 and dropped the previous seed.
+- **Server read (read-only):** exactly three rows for the community, all `current`, counters 1/2/2 as the clients logged, ciphertext opaque (96 to 103 bytes), one row per scope (the counter-1 rows replaced in place), no `pending` row anywhere on dev.
+- **Logs:** no retry-later, refusal code, 409, or `[STATE]`/`[GRAINE]` warn or error on either device.
+
+Owed after the production deploy (1.12.1): the same reading on production, read-only on the server side (see the [E1b entry](../backlog.d/p1-sealed-community-state-slice-e1b-the-writers.md)).

@@ -34,3 +34,11 @@ learns that writing is off by being refused.
   writer cannot burn the uint32 range; a restored database still accepts any counter above its own.
 - **The switch is an environment variable of social-service**, off by default (the shape of
   `VSS_ENABLED`), not a `platform_config` column: no core-service migration for one flag.
+
+## Status of each step (2026-12-21)
+
+1. **Both stores serve `1.12.0`: DONE** (read 2026-12-21).
+2. **Floor `1.12.0` on dev: DONE** (2026-12-21).
+3. **Switch on dev: DONE** (#5097), and READ PASS on `1.12.1-alpha.5` (a rename, a role label and a creation, each read on a second device; [reading](../../protocols/sealed-names-slice-e1-writers.md#read-on-dev-2026-12-21-1121-alpha5-the-writers-pass)).
+4. **Floor `1.12.0` on production: DONE, 2026-12-21**, by the lead, on the owner's explicit decision. The owner was shown that about three in four active Android devices (1519 wake-ups on `1.11` against 508 on `1.12` over the last two days) were still below `1.12` and chose to raise now; those devices show "Mets a jour l'application" until they update.
+5. **Switch on production with the privacy policy: IN ITS PULL REQUEST** (the literal `true` in `docker-compose.prod.yml`, the policy's "Communautes et salons" row and the register row C4). It deploys with the `1.12.1` stable; one reading on production follows ([E1b entry](../../backlog.d/p1-sealed-community-state-slice-e1b-the-writers.md)).
