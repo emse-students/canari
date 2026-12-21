@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * A test stand-in for `LiveOverlay`: a marker, the button that ends the live, and how many times
    * the target it was given changed under it (`data-retargets`: 0 when the feed never re-targets a
@@ -17,5 +18,5 @@
 </script>
 
 <div data-stub="live-overlay" data-retargets={Math.max(0, reads - 1)}>
-  <button type="button" data-stub="live-overlay-end" onclick={onclose}>end</button>
+  <Button variant="bare" type="button" data-stub="live-overlay-end" onclick={onclose}>end</Button>
 </div>

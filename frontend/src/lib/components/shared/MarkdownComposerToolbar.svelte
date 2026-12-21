@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Bold, Code, Heading2, Italic, Link2, List, Quote, Strikethrough } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
 
@@ -54,7 +55,8 @@
         <div class="mx-1 h-4 w-px shrink-0 bg-black/10 dark:bg-white/10" aria-hidden="true"></div>
       {/if}
     {:else if chipClass}
-      <button
+      <Button
+        variant="bare"
         type="button"
         title={action.label()}
         class={chipClass}
@@ -62,16 +64,17 @@
       >
         <action.icon size={16} strokeWidth={2.25} />
         {action.label()}
-      </button>
+      </Button>
     {:else}
-      <button
+      <Button
+        variant="bare"
         type="button"
         title={action.label()}
         class={iconButtonClass}
         onclick={() => onFormat(action.id)}
       >
         <action.icon size={15} strokeWidth={2} />
-      </button>
+      </Button>
     {/if}
   {/each}
 </div>

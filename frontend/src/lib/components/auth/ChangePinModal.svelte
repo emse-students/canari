@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import type { GateName } from '$lib/utils/overlayStack';
@@ -146,8 +147,7 @@
    */
   const FORM_ID = 'change-pin-form';
 
-  const inputClass =
-    'w-full rounded-xl border border-cn-border/60 bg-white/5 dark:bg-black/20 px-4 py-3 text-center text-lg tracking-[0.3em] font-mono focus:outline-none transition-all placeholder:tracking-normal placeholder:text-text-muted/50 disabled:opacity-50';
+  const inputClass = 'text-center font-mono text-lg tracking-[0.3em] placeholder:tracking-normal';
 </script>
 
 <Modal {open} {title} {onClose} footerEdge {gate}>
@@ -176,49 +176,45 @@
 
     {#if !isReseal}
       <div class="space-y-2">
-        <label for="current-pin" class="text-text-muted block px-1 text-xs font-bold"
-          >{currentLabel}</label
-        >
-        <input
+        <Input
           id="current-pin"
+          label={currentLabel}
           type="password"
           autocomplete="one-time-code"
           bind:value={currentPin}
           oninput={() => (internalError = '')}
           disabled={isLoading}
           placeholder="······"
-          class={inputClass}
+          {inputClass}
         />
       </div>
     {/if}
 
     <div class="space-y-2">
-      <label for="new-pin" class="text-text-muted block px-1 text-xs font-bold">{newLabel}</label>
-      <input
+      <Input
         id="new-pin"
+        label={newLabel}
         type="password"
         autocomplete="one-time-code"
         bind:value={newPin}
         oninput={() => (internalError = '')}
         disabled={isLoading}
         placeholder="······"
-        class={inputClass}
+        {inputClass}
       />
     </div>
 
     <div class="space-y-2">
-      <label for="confirm-pin" class="text-text-muted block px-1 text-xs font-bold"
-        >{m.auth_changepin_confirm_label()}</label
-      >
-      <input
+      <Input
         id="confirm-pin"
+        label={m.auth_changepin_confirm_label()}
         type="password"
         autocomplete="one-time-code"
         bind:value={confirmPin}
         oninput={() => (internalError = '')}
         disabled={isLoading}
         placeholder="······"
-        class={inputClass}
+        {inputClass}
       />
     </div>
 

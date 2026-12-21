@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Check, LoaderCircle, PenLine, UserRound } from '@lucide/svelte';
   import { fade, slide } from 'svelte/transition';
   import { Log } from '$lib/utils/Log';
@@ -103,13 +104,14 @@
       <h2 class="text-text-main text-lg font-bold">{m.profile_bio_heading()}</h2>
     </div>
     {#if !editing}
-      <button
+      <Button
+        variant="bare"
         onclick={startEdit}
         class="text-text-muted hover:text-cn-dark focus-visible:ring-accent-icon inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-bold transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/10"
       >
         <PenLine size={16} strokeWidth={2.5} />
         {m.common_edit_label()}
-      </button>
+      </Button>
     {/if}
   </div>
 
@@ -136,16 +138,17 @@
           {input.length} / 500
         </span>
         <div class="flex gap-2">
-          <button
+          <Button
+            variant="bare"
             onclick={cancelEdit}
             class="text-text-muted hover:text-text-main focus-visible:ring-text-muted rounded-xl px-4 py-2 text-sm font-bold transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/5"
           >
             {m.common_cancel_button()}
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="primary"
             onclick={save}
             disabled={saving || input.trim() === profile.bio}
-            class="bg-accent text-on-accent hover:bg-accent-hover shadow-accent/20 focus-visible:ring-accent/50 inline-flex items-center gap-2 rounded-xl px-5 py-2 text-sm font-bold shadow-md transition-all outline-none focus-visible:ring-2 active:scale-95 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
           >
             {#if saving}
               <LoaderCircle size={16} class="animate-spin" strokeWidth={3} />
@@ -153,7 +156,7 @@
             {:else}
               <Check size={16} strokeWidth={3} /> {m.common_save_button()}
             {/if}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

@@ -9,6 +9,7 @@
 </script>
 
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { readToneOwed } from '$lib/utils/chat/arrivalRuntime';
   import { inviteLinkName } from '$lib/mls/groupInviteName';
   import { resolveConversationListPresentation } from '$lib/utils/chat/conversations';
@@ -1947,13 +1948,9 @@
             class="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8 text-center"
           >
             <p class="text-text-muted text-sm">{m.chat_area_error_message()}</p>
-            <button
-              type="button"
-              onclick={reset}
-              class="text-on-accent bg-accent rounded-xl px-4 py-2 text-sm font-semibold"
-            >
+            <Button variant="primary" onclick={reset}>
               {m.common_retry_button()}
-            </button>
+            </Button>
           </div>
         {/snippet}
         <ChatArea

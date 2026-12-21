@@ -4,7 +4,7 @@
  * WHY (owner, 2026-12-08, UI homogeneity item 5): every list drew its own empty block, and the
  * payment success and cancel pages reused the 404's red cross, so a successful payment looked like an
  * error. `shared/EmptyState.svelte` is the one component (with a `success`, a `cancelled` and an
- * `error` tone); THIS file is the test, the same ratchet as `controlsGuard.test.ts`.
+ * `error` tone); THIS file is the test, a ratchet of its own.
  *
  * `emptyStateRatchet.json` lists, per file, how many hand-drawn empty blocks it may still hold
  * (see `emptyBlock.ts`). A file not in it can never gain one; a listed file may not exceed its count

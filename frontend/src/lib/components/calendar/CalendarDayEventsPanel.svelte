@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import {
     eventAccentColor,
     eventsOnDay as eventsOnDayOf,
@@ -86,7 +87,8 @@
             row's coloured thing, and the title attribute says it in words so the distinction is
             never carried by colour or shape alone.
           -->
-          <button
+          <Button
+            variant="bare"
             type="button"
             class="hover:bg-cn-bg flex w-full items-center gap-3 px-4 py-3 text-left transition-colors {pending
               ? 'opacity-50'
@@ -113,7 +115,7 @@
               </p>
             </div>
             <ChevronRight size={18} class="text-text-muted shrink-0" />
-          </button>
+          </Button>
         </li>
       {/each}
     </ul>

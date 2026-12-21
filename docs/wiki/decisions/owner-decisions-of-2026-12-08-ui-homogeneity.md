@@ -73,4 +73,4 @@ Every entry targets `1.10.2` (1.10.0 shipped on 2026-12-10 without them; owner, 
 - [dark-mode contrast](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---a-dedicated-dark-mode-pass-contrast-shadows-glass);
 - the native "Nouvelle discussion" sheet: built 2026-12-17 ([chat](../frontend/modules/chat-new-conversations.md));
 - [the rest of the back-pattern stock](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---one-back-pattern-migrate-the-remaining-hand-made-backs);
-- [the raw-controls ratchet reaches zero](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---the-raw-controls-ratchet-reaches-zero-and-its-file-is-deleted-the-guard-becoming-absolute).
+- the raw-controls ratchet reaches zero (done 2026-12-21: the file is deleted and the guard is absolute).

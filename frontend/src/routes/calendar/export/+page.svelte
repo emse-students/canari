@@ -921,7 +921,8 @@
               {m.calendar_export_month_label()}
             </p>
             <div class="flex items-center gap-2">
-              <button
+              <Button
+                variant="bare"
                 type="button"
                 onclick={prevMonth}
                 disabled={busy !== null}
@@ -929,11 +930,12 @@
                 aria-label={m.calendar_prev_month()}
               >
                 <ChevronLeft size={18} />
-              </button>
+              </Button>
               <span class="text-text-main flex-1 text-center text-sm font-bold capitalize"
                 >{titleMonth}</span
               >
-              <button
+              <Button
+                variant="bare"
                 type="button"
                 onclick={nextMonth}
                 disabled={busy !== null}
@@ -941,7 +943,7 @@
                 aria-label={m.calendar_next_month()}
               >
                 <ChevronRight size={18} />
-              </button>
+              </Button>
             </div>
             <!-- A past month is reopened as it was saved (owner, 2026-12-01). -->
             {#if projectMode && savedMonths.length > 0}
@@ -977,14 +979,15 @@
             {#if opts.bgDataUrl}
               <div class="flex items-center gap-2">
                 <span class="text-text-muted flex-1 text-xs">{m.calendar_export_bg_loaded()}</span>
-                <button
+                <Button
+                  variant="bare"
                   type="button"
                   onclick={clearBg}
                   class="ui-icon-button border-cn-border text-text-muted hover:bg-cn-bg rounded-lg border"
                   title={m.calendar_export_bg_remove()}
                 >
                   <X size={14} />
-                </button>
+                </Button>
               </div>
             {:else}
               <label
@@ -1080,7 +1083,8 @@
               >
               <div class="flex flex-wrap gap-1">
                 {#each CELL_BORDER_WIDTHS as width (width)}
-                  <button
+                  <Button
+                    variant="bare"
                     type="button"
                     role="radio"
                     aria-checked={opts.cellBorderWidth === width}
@@ -1089,7 +1093,7 @@
                     class="border-cn-border text-text-main aria-checked:bg-accent aria-checked:text-cn-ink hover:bg-cn-bg min-h-11 flex-1 basis-16 rounded-lg border px-2 text-xs font-semibold transition-colors"
                   >
                     {borderWidthLabel[width]()}
-                  </button>
+                  </Button>
                 {/each}
               </div>
             </div>
@@ -1100,7 +1104,8 @@
                 >
                 <div class="flex flex-wrap gap-1">
                   {#each CELL_BORDER_COLORS as color (color)}
-                    <button
+                    <Button
+                      variant="bare"
                       type="button"
                       role="radio"
                       aria-checked={opts.cellBorderColor === color}
@@ -1109,7 +1114,7 @@
                       class="border-cn-border text-text-main aria-checked:bg-accent aria-checked:text-cn-ink hover:bg-cn-bg min-h-11 flex-1 basis-16 rounded-lg border px-2 text-xs font-semibold transition-colors"
                     >
                       {borderColorLabel[color]()}
-                    </button>
+                    </Button>
                   {/each}
                 </div>
               </div>

@@ -103,25 +103,15 @@ It counts `<button>`, `<select>` and text-like `<input>` (no type, a dynamic typ
 password / search / tel / url / number) in every `.svelte` file outside `src/lib/components/ui/`.
 Checkboxes, radios, files, ranges, colours and the date family are never counted.
 
-`rawControlsRatchet.json` is a **ratchet**: per file, how many of each kind it may still contain.
+The guard is **absolute** since 2026-12-21: no file outside `ui/` may hold one, and there is no list to
+add a file to (the ratchet file that recorded the stock was deleted when the last zone drained). A new
+screen uses the components or the test fails.
 
-- A file not in the list can never gain one; a new screen uses the components or CI fails. Adding a
-  file to the list is refused by the regeneration command.
-- A listed file may not exceed its numbers, and may not be BELOW them without the list being
-  lowered, so progress is recorded and cannot be undone silently.
 - What it counts besides `<button>`: `<input type="submit|button|reset|image">`,
   `<svelte:element this="button">`, and a `<button` written inside a string of a `.ts` / `.js`
   file.
-  Widening the scan re-measured the baseline once: `ChatArea.svelte` 11 to 13 (two buttons the old
-  scan could not see), nothing else moved.
-- **Compared with the base.** The test cannot see `main`, so `.github/scripts/ratchet-not-raised.mjs`
-  does: it fails when any count in the JSON is higher than on the base commit, or an entry is new.
-  CI runs it in the `test-ci-scripts` job against `HEAD^1`; locally
-  `bun .github/scripts/ratchet-not-raised.mjs` compares with `git merge-base HEAD origin/main`.
-  Its logic is tested by `.github/scripts/tests/ratchet-not-raised.test.mjs` (`make test-ci-scripts`).
-  No new workflow. A diff touching the JSON must still only lower numbers.
-- Lowering: `CANARI_RATCHET_WRITE=1 bun x vitest run src/lib/styles/controlsGuard.test.ts` (from
-  `frontend/`). It refuses a number that went up and an entry that is new.
+- The comparison with the base (`ratchet-not-raised.mjs`) went with the list: with nothing to
+  raise, the test alone is the gate.
 
 It runs inside `bun run test` / `make test-frontend`. No workflow was added for it.
 
@@ -152,8 +142,7 @@ became 271 files / 877. The codemod DID convert four vertical icon-over-label ti
 (`MessageMobileActions`) into horizontal buttons, which was wrong and was reverted: **a tile is not
 a text button either**, it stays raw until it has a component of its own. It also flattened red
 buttons to `secondary`; they are `danger-outline` now, and a yellow Validate / Approve repeated on
-list rows, like twin export buttons, is `secondary` (one primary per view). The current number is
-always the sum of `rawControlsRatchet.json`.
+list rows, like twin export buttons, is `secondary` (one primary per view). The stock reached zero on 2026-12-21.
 
 Of the 926 buttons, by their classes (heuristic, one bucket each): 132 are `ui-icon-button` (the
 44 px / 38 px square of the headers and overlays - these keep working and are migrated to
@@ -177,7 +166,7 @@ Existing components, found before writing any: `ui/Button`, `ui/Input`, `ui/Sele
    later change gives it a component of its own.
 3. A raw text field becomes `Input` (its `class` lands on the wrapper, everything else on the
    `<input>`); a raw select becomes `Select`.
-4. Lower the ratchet (command above), and look at the screen at 411 px: a row that relied on a
+4. Run `controlsGuard.test.ts`, and look at the screen at 411 px: a row that relied on a
    smaller hand-made button may wrap now.
 
 ## What is deliberately not here
@@ -196,15 +185,15 @@ before 1.10.0** (it shipped without it; now 1.10.2), one pull request per zone, 
 becomes absolute ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). The zones,
 with their files and counts:
 
-1. [posts and channels](../backlog.d/ui-raw-controls-drain-to-zero.md)
+1. posts and channels (drained 2026-12-17)
 2. associations, institutions, shop (drained 2026-12-17)
 3. chat and sidebar (drained 2026-12-17)
 4. messages, live, notifications (drained 2026-12-17)
 5. forms and pricing (drained 2026-12-21)
 6. bookings and reels (drained 2026-12-21)
 7. administration, settings, moderation (drained 2026-12-21)
-8. [shared, profile, calendar, auth and the long tail](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---controls-drain-88-shared-profile-calendar-auth-and-the-long-tail-123-raw-controls-50-files)
-9. [the ratchet reaches zero](../backlog.d/ui-raw-controls-drain-to-zero.md#p2---the-raw-controls-ratchet-reaches-zero-and-its-file-is-deleted-the-guard-becoming-absolute)
+8. shared, profile, calendar, auth and the long tail (drained 2026-12-21)
+9. the ratchet reaches zero and its file is deleted (done 2026-12-21)
 
 Pills (999px) are for chips, filters and badges only, never for a button. The same mechanism (a
 mandatory component, a test, its own ratchet, its own drain entries) now covers the back arrow

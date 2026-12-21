@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
+  import { fromAction } from 'svelte/attachments';
   import { resolve } from '$app/paths';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
@@ -105,10 +107,11 @@
         {/if}
       {/each}
       {#if controls.includes('avatar') && globalSession.userId}
-        <button
+        <Button
+          variant="bare"
           type="button"
           onclick={() => goto('/profile')}
-          use:guideAnchor={'nav.profile'}
+          {@attach fromAction(guideAnchor, () => 'nav.profile')}
           title={connection.state === 'slow' ? m.slow_indicator_label() : m.nav_my_profile_title()}
           aria-label={m.nav_my_profile_label()}
           data-connection={connection.state ?? undefined}
@@ -123,7 +126,7 @@
           >
             <Avatar userId={globalSession.userId} size="md" />
           </span>
-        </button>
+        </Button>
       {/if}
     {/if}
   </div>

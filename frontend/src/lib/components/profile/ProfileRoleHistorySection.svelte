@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import {
     createMyRoleHistory,
@@ -140,7 +142,8 @@
             {/if}
           </div>
           {#if editable}
-            <button
+            <Button
+              variant="bare"
               type="button"
               onclick={() => void handleDelete(entry)}
               class="ui-icon-button text-text-muted rounded-lg transition-colors hover:bg-red-500/10 hover:text-red-500"
@@ -148,7 +151,7 @@
               aria-label={m.common_delete_button()}
             >
               <Trash2 size={16} />
-            </button>
+            </Button>
           {/if}
         </li>
       {/each}
@@ -177,43 +180,34 @@
             />
           </div>
           <div class="sm:col-span-2">
-            <label for="rh-role" class="text-text-muted mb-1 block text-xs font-semibold"
-              >{m.profile_role_history_role_label()}</label
-            >
-            <input
+            <Input
               id="rh-role"
+              label={m.profile_role_history_role_label()}
               type="text"
               bind:value={formRoleTitle}
               placeholder={m.profile_role_history_role_placeholder()}
-              class="border-cn-border w-full rounded-xl border bg-(--cn-surface) px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label for="rh-start" class="text-text-muted mb-1 block text-xs font-semibold"
-              >{m.profile_role_history_start_year_label()}</label
-            >
-            <input
+            <Input
               id="rh-start"
+              label={m.profile_role_history_start_year_label()}
               type="number"
               min="1900"
               max="2100"
               bind:value={formStartYear}
               placeholder="2018"
-              class="border-cn-border w-full rounded-xl border bg-(--cn-surface) px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label for="rh-end" class="text-text-muted mb-1 block text-xs font-semibold"
-              >{m.profile_role_history_end_year_label()}</label
-            >
-            <input
+            <Input
               id="rh-end"
+              label={m.profile_role_history_end_year_label()}
               type="number"
               min="1900"
               max="2100"
               bind:value={formEndYear}
               placeholder="2019"
-              class="border-cn-border w-full rounded-xl border bg-(--cn-surface) px-3 py-2 text-sm"
             />
           </div>
         </div>
@@ -221,31 +215,29 @@
           <p class="text-red-err text-sm">{formError}</p>
         {/if}
         <div class="flex justify-end gap-2">
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={() => (showForm = false)}
             class="border-cn-border rounded-xl border px-4 py-2 text-sm font-semibold"
           >
             {m.common_cancel_button()}
-          </button>
-          <button
-            type="submit"
-            disabled={saving}
-            class="bg-accent text-on-accent rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50"
-          >
+          </Button>
+          <Button variant="primary" type="submit" disabled={saving}>
             {saving ? m.common_saving_label() : m.common_add_button()}
-          </button>
+          </Button>
         </div>
       </form>
     {:else}
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={() => void openForm()}
         class="border-cn-border text-text-muted hover:text-text-main hover:border-accent/50 inline-flex items-center gap-2 rounded-xl border border-dashed px-4 py-2.5 text-sm font-semibold transition-colors"
       >
         <Plus size={16} />
         {m.profile_role_history_add_button()}
-      </button>
+      </Button>
     {/if}
   {/if}
 </div>

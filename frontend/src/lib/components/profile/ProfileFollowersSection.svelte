@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * "MES ABONNES" (WP-F4): the reader's own followers, each removable, and the requests the reader
    * sent that nobody has answered yet, each withdrawable.
@@ -133,20 +134,22 @@
       {#each followers as follower (follower.userId)}
         <FollowPersonRow userId={follower.userId} createdAt={follower.createdAt}>
           {#snippet actions()}
-            <button
+            <Button
+              variant="bare"
               type="button"
               class={PERSON_ROW_BUTTON}
               disabled={pendingId === follower.userId}
               onclick={() => handleRemove(follower.userId)}
             >
               {m.profile_followers_remove()}
-            </button>
+            </Button>
           {/snippet}
         </FollowPersonRow>
       {/each}
     </ul>
     {#if followersNext}
-      <button
+      <Button
+        variant="bare"
         type="button"
         class={PERSON_ROW_BUTTON}
         data-followers-more
@@ -154,7 +157,7 @@
         onclick={() => loadMore('followers')}
       >
         {m.follow_list_more()}
-      </button>
+      </Button>
     {/if}
   {/if}
 </ProfileCard>
@@ -167,20 +170,22 @@
       {#each sent as request (request.userId)}
         <FollowPersonRow userId={request.userId} createdAt={request.createdAt}>
           {#snippet actions()}
-            <button
+            <Button
+              variant="bare"
               type="button"
               class={PERSON_ROW_BUTTON}
               disabled={pendingId === request.userId}
               onclick={() => handleWithdraw(request.userId)}
             >
               {m.profile_sent_requests_withdraw()}
-            </button>
+            </Button>
           {/snippet}
         </FollowPersonRow>
       {/each}
     </ul>
     {#if sentNext}
-      <button
+      <Button
+        variant="bare"
         type="button"
         class={PERSON_ROW_BUTTON}
         data-sent-requests-more
@@ -188,7 +193,7 @@
         onclick={() => loadMore('sent')}
       >
         {m.follow_list_more()}
-      </button>
+      </Button>
     {/if}
   {/if}
 </ProfileCard>

@@ -421,7 +421,6 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/backup-retention.test.sh
 	@bash .github/scripts/tests/backup-sources.test.sh
 	@bun .github/scripts/tests/no-nul-in-source.test.mjs
-	@bun .github/scripts/tests/ratchet-not-raised.test.mjs
 	@bun .github/scripts/tests/wry-main-pipe-patch.test.mjs
 	@bun .github/scripts/tests/wry-ipc-destroyed-webview.test.mjs
 	@bun .github/scripts/tests/android-keyboard-media-hook.test.mjs

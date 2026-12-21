@@ -1494,12 +1494,6 @@ jobs:
           done
           make test-migration-baseline
 
-      # The raw-controls ratchet may only go down, and only a comparison with the base can see a
-      # hand edit raise it (docs/wiki/frontend/controls.md). HEAD^1 is the base of a pull request's
-      # synthesised merge commit, and the previous main for a push.
-      - name: Raw-controls ratchet is not raised
-        run: bun .github/scripts/ratchet-not-raised.mjs HEAD^1
-
       # `.github/scripts/` is the only code in this repository that MERGES things, so it is linted
       # rather than merely parsed. This step was refused once, for the right reason - the linter was
       # not installed on the workstation, and a gate nobody ran is how a pipeline goes red for a

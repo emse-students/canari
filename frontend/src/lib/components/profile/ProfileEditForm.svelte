@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
+  import Select from '$lib/components/ui/Select.svelte';
   /**
    * The admin's form for a person's whole MiConnect profile (D10): campus, every cursus entry, the
    * posts and both names. It saves through `PUT /users/:id/profile`, which writes MiConnect first;
@@ -58,9 +61,6 @@
   let saving = $state(false);
   let error = $state('');
 
-  const field =
-    'bg-cn-surface w-full rounded-xl border border-black/10 px-3 py-2 text-sm outline-none dark:border-white/10';
-
   function addCursus() {
     cursus = [...cursus, { formation: 'ICM', promo: new Date().getFullYear() }];
   }
@@ -100,64 +100,56 @@
     }}
   >
     <div class="grid grid-cols-2 gap-3">
-      <label class="space-y-1 text-xs font-semibold">
-        {m.profile_edit_first_name()}
-        <input class={field} bind:value={firstName} maxlength="100" required />
-      </label>
-      <label class="space-y-1 text-xs font-semibold">
-        {m.profile_edit_last_name()}
-        <input class={field} bind:value={lastName} maxlength="100" required />
-      </label>
+      <Input label={m.profile_edit_first_name()} bind:value={firstName} maxlength="100" required />
+      <Input label={m.profile_edit_last_name()} bind:value={lastName} maxlength="100" required />
     </div>
 
-    <label class="block space-y-1 text-xs font-semibold">
-      {m.profile_edit_campus()}
-      <select class={field} bind:value={campus}>
-        {#each CAMPUSES as c (c)}
-          <option value={c}>{campusLabel(c)}</option>
-        {/each}
-      </select>
-    </label>
+    <Select
+      label={m.profile_edit_campus()}
+      value={campus}
+      options={CAMPUSES.map((c) => ({ value: c, label: campusLabel(c) }))}
+      onValueChange={(v) => (campus = v as Campus)}
+    />
 
     <fieldset class="space-y-2">
       <legend class="text-xs font-semibold">{m.profile_edit_cursus()}</legend>
       {#each cursus as entry, i (i)}
         <div class="flex items-center gap-2">
-          <select
-            class={field}
-            bind:value={entry.formation}
-            aria-label={m.profile_edit_formation()}
-          >
-            {#each FORMATIONS as f (f)}
-              <option value={f}>{f}</option>
-            {/each}
-          </select>
-          <input
-            class="{field} w-28"
+          <Select
+            class="min-w-0 flex-1"
+            accessibleName={m.profile_edit_formation()}
+            value={entry.formation}
+            options={FORMATIONS.map((f) => ({ value: f, label: f }))}
+            onValueChange={(v) => (entry.formation = v)}
+          />
+          <Input
+            class="w-28"
             type="number"
             min="1900"
             max="2100"
             bind:value={entry.promo}
             aria-label={m.profile_edit_promo()}
           />
-          <button
+          <Button
+            variant="bare"
             type="button"
             class="ui-icon-button text-text-muted rounded-xl hover:bg-black/5 dark:hover:bg-white/5"
             onclick={() => (cursus = cursus.filter((_, j) => j !== i))}
             title={m.profile_edit_remove_cursus()}
           >
             <Trash2 size={16} />
-          </button>
+          </Button>
         </div>
       {/each}
-      <button
+      <Button
+        variant="bare"
         type="button"
         class="text-text-muted flex items-center gap-1 text-xs font-semibold hover:underline"
         onclick={addCursus}
       >
         <Plus size={14} />
         {m.profile_edit_add_cursus()}
-      </button>
+      </Button>
     </fieldset>
 
     <fieldset class="space-y-2">
@@ -179,21 +171,13 @@
     {/if}
 
     <div class="flex justify-end gap-2">
-      <button
-        type="button"
-        class="rounded-xl px-4 py-2 text-sm font-semibold hover:bg-black/5 dark:hover:bg-white/5"
-        onclick={onClose}
-      >
+      <Button variant="ghost" onclick={onClose}>
         {m.common_cancel_button()}
-      </button>
-      <button
-        type="submit"
-        disabled={saving}
-        class="bg-accent text-on-accent flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50"
-      >
+      </Button>
+      <Button variant="primary" type="submit" disabled={saving}>
         {#if saving}<LoaderCircle size={14} class="animate-spin" />{/if}
         {requestId ? m.profile_edit_save_and_answer() : m.common_save_button()}
-      </button>
+      </Button>
     </div>
   </form>
 </Modal>

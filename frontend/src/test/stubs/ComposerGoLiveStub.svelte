@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /** A test stand-in for `CreatePostForm`: one button that chooses "En direct". */
   let {
     onGoLive,
@@ -7,8 +8,9 @@
   } = $props();
 </script>
 
-<button
+<Button
+  variant="bare"
   type="button"
   data-stub="composer-go-live"
-  onclick={() => onGoLive({ associationId: null, associationName: null })}>go live</button
+  onclick={() => onGoLive({ associationId: null, associationName: null })}>go live</Button
 >

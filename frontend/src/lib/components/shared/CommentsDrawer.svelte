@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE COMMENTS DRAWER - ONE BOTTOM SHEET FOR EVERY THREAD ON A PHONE (user, 2026-10-23: the
    * comments of a post open in the same drawer as a CanaReel's, over the interface). It is the
@@ -223,14 +224,15 @@
 >
   <!-- WHAT IS ABOVE THE SHEET: a tap on it closes the drawer (Instagram's). A button, so a viewer's
        swipe stands aside on it; hidden from assistive tech, which has the X. -->
-  <button
+  <Button
+    variant="bare"
     type="button"
     class="min-h-0 flex-1 cursor-default {scrim ? 'motion-fade-in bg-black/40' : ''}"
     tabindex="-1"
     aria-hidden="true"
     onclick={closeAnimated}
     data-comments-drawer-backdrop
-  ></button>
+  ></Button>
 
   <div
     bind:this={sheet}
@@ -264,7 +266,8 @@
         <h2 id="comments-drawer-title" class="text-center text-sm font-bold">
           {title}
         </h2>
-        <button
+        <Button
+          variant="bare"
           type="button"
           class="ui-icon-button focus-visible:ring-accent-icon rounded-full outline-none hover:bg-black/5 focus-visible:ring-2 dark:hover:bg-white/10"
           aria-label={closeLabel}
@@ -273,7 +276,7 @@
           data-comments-drawer-close
         >
           <X size={20} strokeWidth={2.5} />
-        </button>
+        </Button>
       </div>
     </div>
 

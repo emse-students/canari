@@ -4068,7 +4068,7 @@ any other reader's. No workflow file changed.
 | When | What runs | Costs |
 | --- | --- | --- |
 | **commit** (`local-ci.sh commit`) | oxlint and oxfmt on the STAGED frontend and service files (two threads), `cargo fmt` only for a crate that stages Rust; re-stages only what it rewrote | seconds |
-| **push** (`local-ci.sh push`) | the path rules over the pushed range (doc links, plan, private-data guard, ratchet, ci-definition guards, shellcheck when installed), the whole-tree scans, the lockfile and Tauri-parity guards, each touched service's `typecheck`, `frontend-lint-changed` | seconds |
+| **push** (`local-ci.sh push`) | the path rules over the pushed range (doc links, plan, private-data guard, ci-definition guards, shellcheck when installed), the whole-tree scans, the lockfile and Tauri-parity guards, each touched service's `typecheck`, `frontend-lint-changed` | seconds |
 | **CI** | everything, on every pull request; `CI passed` is what merges | minutes |
 
 Every check dropped from the hooks is covered by the CI job named for it in the inventory below: the module tests of a commit (`vitest` of the touched modules, jest of the touched services) by `test-frontend-shards` and `test-typescript-backend`; the whole-tree lint, `svelte-check` and the related vitest run of a ready push by `test-frontend` and `test-frontend-shards`; the path rules a commit used to run by the same rules at push and by `test-ci-scripts`. Nothing is unchecked: a check that no CI job covered would have moved to CI first, and none was found.

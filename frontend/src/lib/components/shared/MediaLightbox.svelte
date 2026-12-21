@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * Full-screen viewer for one image or video: zoom and pan, swipes between items, swipe down to
    * close, swipe up (or the info button) for the information panel.
@@ -765,7 +766,8 @@
     {#snippet headerLead()}
       <!-- Google Photos' title: the day on the first line, the time under it; the name otherwise. -->
       {#if dateTitle}
-        <button
+        <Button
+          variant="bare"
           type="button"
           class="min-w-0 flex-1 text-left leading-tight"
           onclick={(e) => {
@@ -775,7 +777,7 @@
         >
           <span class="text-fade block text-base font-semibold">{dateTitle.date}</span>
           <span class="text-fade block text-xs text-white/75">{dateTitle.time}</span>
-        </button>
+        </Button>
       {:else}
         <p class="text-fade min-w-0 flex-1 text-sm text-white/85">{title}</p>
       {/if}
@@ -787,7 +789,8 @@
         <RotateButton onrotate={rotateVideo} glass={false} />
       {/if}
       {#if onDownload}
-        <button
+        <Button
+          variant="bare"
           type="button"
           class="ui-icon-button rounded-full transition-colors hover:bg-white/15"
           onclick={(e) => {
@@ -798,9 +801,10 @@
           title={m.common_download_label()}
         >
           <Download size={22} strokeWidth={2.25} />
-        </button>
+        </Button>
       {/if}
-      <button
+      <Button
+        variant="bare"
         type="button"
         class="ui-icon-button rounded-full transition-colors hover:bg-white/15 {infoOpen
           ? 'bg-white/15'
@@ -815,7 +819,7 @@
         title={m.media_viewer_info()}
       >
         <Info size={22} strokeWidth={2.25} />
-      </button>
+      </Button>
     {/snippet}
 
     <div class="relative flex min-h-0 w-full flex-1">
@@ -824,7 +828,8 @@
       >
         {#if canPrev}
           <!-- Pointer devices only: a touch screen swipes. -->
-          <button
+          <Button
+            variant="bare"
             type="button"
             class="ui-icon-button pointer-events-auto absolute left-3 z-20 rounded-full bg-black/40 transition-[opacity,background-color] duration-200 hover:bg-black/60 pointer-coarse:hidden {barsHidden
               ? 'opacity-0'
@@ -836,7 +841,7 @@
             aria-label={m.media_lightbox_prev_aria()}
           >
             <ChevronLeft size={26} strokeWidth={2.5} />
-          </button>
+          </Button>
         {/if}
 
         <!-- Transform wrapper: zoom + pan + swipe target -->
@@ -873,7 +878,8 @@
         </div>
 
         {#if canNext}
-          <button
+          <Button
+            variant="bare"
             type="button"
             class="ui-icon-button pointer-events-auto absolute right-3 z-20 rounded-full bg-black/40 transition-[opacity,background-color] duration-200 hover:bg-black/60 pointer-coarse:hidden {barsHidden
               ? 'opacity-0'
@@ -885,7 +891,7 @@
             aria-label={m.media_lightbox_next_aria()}
           >
             <ChevronRight size={26} strokeWidth={2.5} />
-          </button>
+          </Button>
         {/if}
 
         <!-- Zoom level indicator -->
@@ -914,7 +920,8 @@
         <!-- The wrapper takes NO touch: it spans the width above a video's seek line. Only the dots do. -->
         <div class="pointer-events-none flex justify-center gap-1.5 pt-2">
           {#each { length: dotCount } as _, i (i)}
-            <button
+            <Button
+              variant="bare"
               type="button"
               onclick={(e) => {
                 e.stopPropagation();
@@ -926,7 +933,7 @@
                 ? 'bg-white'
                 : 'bg-white/35'}"
               aria-label={m.media_lightbox_dot_aria({ index: i + 1 })}
-            ></button>
+            ></Button>
           {/each}
         </div>
       {/if}

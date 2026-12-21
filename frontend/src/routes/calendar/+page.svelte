@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { routineFailure, swallowed } from '$lib/utils/swallowed';
   import { rewriteRouteOf } from '$lib/calendar/rewriteRoute';
@@ -786,15 +787,16 @@
   >
     {#snippet actions()}
       {#if canCreateEvent && shape !== 'phone'}
-        <button
+        <Button
+          variant="bare"
           type="button"
           onclick={() => openDeposit()}
-          use:guideAnchor={'calendar.deposit'}
+          {@attach fromAction(guideAnchor, () => 'calendar.deposit')}
           class="bg-accent text-on-accent hover:bg-accent-hover inline-flex max-w-full min-w-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-center text-sm font-bold shadow-sm transition-colors"
         >
           <CalendarPlus size={18} />
           {m.calendar_deposit_button()}
-        </button>
+        </Button>
       {/if}
     {/snippet}
   </PageHeader>

@@ -31,8 +31,7 @@ spare):** `/games/play` is a full-screen place (`isFullScreenPlace` in `lib/navi
 camera), so the shell draws no header or bar and the page pads itself by the safe area. Leaving it is
 navigation: the close and the trophy are `<a href="/games" data-back-link>`, so Back returns to the page the
 player came from, and the game starts on mount and stops on destroy (it was an effect on an `open` flag).
-**The component kept its name and path**: the raw-controls ratchet reads a moved file as a NEW entry, so a
-rename of a file that carries raw controls cannot pass it. Everything else floats over the board:
+**The component kept its name and path.** Everything else floats over the board:
 
 | Control | Where | Notes |
 | --- | --- | --- |

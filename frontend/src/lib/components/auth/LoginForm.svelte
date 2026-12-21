@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import PaymentHandedNotice from '$lib/components/payments/PaymentHandedNotice.svelte';
   import { fade, slide } from 'svelte/transition';
   import { PLAY_STORE_URL, APP_STORE_URL } from '$lib/mobile/storeUrls';
@@ -134,10 +135,11 @@
         </section>
       {/if}
 
-      <button
+      <Button
+        variant="primary"
         onclick={onLogin}
         disabled={isLoggingIn || loginDisabled}
-        class="bg-accent text-on-accent hover:bg-accent-hover w-full rounded-2xl py-4 text-lg font-bold transition-colors disabled:cursor-wait disabled:opacity-70"
+        class="w-full"
       >
         {#if isLoggingIn}
           <span class="inline-flex items-center gap-2">
@@ -149,7 +151,7 @@
         {:else}
           {m.auth_sign_in()}
         {/if}
-      </button>
+      </Button>
 
       <p class="text-text-muted text-xs">{m.auth_secure_login()}</p>
 
@@ -188,14 +190,15 @@
         button the clear focal point.
       -->
       <div class="text-text-muted mt-8 flex flex-col items-center gap-2.5 text-xs">
-        <button
+        <Button
+          variant="bare"
           type="button"
           onclick={onPasswordLogin}
           disabled={isLoggingIn || loginDisabled}
           class="hover:text-text-main underline transition-colors disabled:cursor-wait disabled:opacity-70"
         >
           {m.auth_test_login_password()}
-        </button>
+        </Button>
       </div>
 
       <div class="text-text-muted mt-6 flex justify-center gap-4 text-xs">

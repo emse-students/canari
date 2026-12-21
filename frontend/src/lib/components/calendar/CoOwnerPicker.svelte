@@ -33,6 +33,8 @@
   the prevented mousedown is what keeps a pick from blurring), and a search matching nothing SAYS so.
 -->
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { onMount } from 'svelte';
   import {
     listAssociations,
@@ -159,14 +161,15 @@
             class="text-text-muted font-normal"
             data-co-owner-status={statusById.get(asso.id) ?? 'new'}>{statusLabel(asso.id)}</span
           >
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={() => remove(asso.id)}
             class="text-text-muted ml-0.5 transition-colors hover:text-red-500"
             aria-label={m.asso_calendar_co_owner_remove_aria({ name: asso.name })}
           >
             <X size={12} />
-          </button>
+          </Button>
         </span>
       {/each}
     </div>
@@ -183,56 +186,61 @@
       {m.asso_calendar_co_owner_cap_reached({ max: MAX_ORGANISING_ASSOCIATIONS })}
     </p>
   {/if}
-  <div class="relative" onfocusout={closeOnFocusLeave}>
-    <input
-      type="text"
-      placeholder={m.asso_calendar_co_owner_search_placeholder()}
-      bind:value={searchQuery}
-      onfocus={() => (dropdownOpen = true)}
-      oninput={() => (dropdownOpen = true)}
-      class="border-cn-border text-text-main placeholder:text-text-muted w-full rounded-xl border bg-(--cn-surface) px-3 py-2 text-sm"
-    />
-    {#if dropdownOpen && candidates.length > 0}
-      <div
-        class="border-cn-border bg-cn-surface absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-xl border shadow-lg"
-      >
-        {#each groups as group (group.label)}
-          <p class="text-text-muted bg-cn-bg/40 px-3 py-1 text-xs font-bold">
-            {group.label}
-          </p>
-          <ul>
-            {#each group.items as asso (asso.id)}
-              <li>
-                <button
-                  type="button"
-                  onmousedown={(e) => {
-                    e.preventDefault();
-                    add(asso.id);
-                  }}
-                  class="{group.muted
-                    ? 'text-text-muted'
-                    : 'text-text-main'} hover:bg-accent/10 flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors"
-                >
-                  {#if asso.color}
-                    <span
-                      class="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-                      style="background:{asso.color}"
-                    ></span>
-                  {/if}
-                  {optionLabel(asso)}
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/each}
-      </div>
-    {:else if dropdownOpen && noMatch}
-      <p
-        class="border-cn-border bg-cn-surface text-text-muted absolute z-20 mt-1 w-full rounded-xl border px-3 py-2 text-sm shadow-lg"
-        data-co-owner-no-match
-      >
-        {m.asso_calendar_co_owner_no_match({ query: searchQuery.trim() })}
-      </p>
-    {/if}
+  <div onfocusout={closeOnFocusLeave}>
+    <div>
+      <Input
+        type="text"
+        placeholder={m.asso_calendar_co_owner_search_placeholder()}
+        bind:value={searchQuery}
+        onfocus={() => (dropdownOpen = true)}
+        oninput={() => (dropdownOpen = true)}
+      />
+    </div>
+    <!-- A zero-height anchor: the dropdown is absolute inside it, never beside the field. -->
+    <div class="relative">
+      {#if dropdownOpen && candidates.length > 0}
+        <div
+          class="border-cn-border bg-cn-surface absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-xl border shadow-lg"
+        >
+          {#each groups as group (group.label)}
+            <p class="text-text-muted bg-cn-bg/40 px-3 py-1 text-xs font-bold">
+              {group.label}
+            </p>
+            <ul>
+              {#each group.items as asso (asso.id)}
+                <li>
+                  <Button
+                    variant="bare"
+                    type="button"
+                    onmousedown={(e) => {
+                      e.preventDefault();
+                      add(asso.id);
+                    }}
+                    class="{group.muted
+                      ? 'text-text-muted'
+                      : 'text-text-main'} hover:bg-accent/10 flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors"
+                  >
+                    {#if asso.color}
+                      <span
+                        class="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                        style="background:{asso.color}"
+                      ></span>
+                    {/if}
+                    {optionLabel(asso)}
+                  </Button>
+                </li>
+              {/each}
+            </ul>
+          {/each}
+        </div>
+      {:else if dropdownOpen && noMatch}
+        <p
+          class="border-cn-border bg-cn-surface text-text-muted absolute z-20 mt-1 w-full rounded-xl border px-3 py-2 text-sm shadow-lg"
+          data-co-owner-no-match
+        >
+          {m.asso_calendar_co_owner_no_match({ query: searchQuery.trim() })}
+        </p>
+      {/if}
+    </div>
   </div>
 </div>

@@ -76,8 +76,14 @@ describe.each(CASES)('$guide.id', ({ guide, route, files }) => {
 
   it('names anchors the page really marks', () => {
     const source = files.map(src).join('\n');
-    for (const step of guide.steps)
-      expect(source).toContain(`use:guideAnchor={'${step.anchor as string}'}`);
+    for (const step of guide.steps) {
+      const anchor = step.anchor as string;
+      // The action on an element, or the attachment on a `Button` (an action cannot sit on a component).
+      expect(
+        source.includes(`use:guideAnchor={'${anchor}'}`) ||
+          source.includes(`fromAction(guideAnchor, () => '${anchor}')`)
+      ).toBe(true);
+    }
   });
 });
 
