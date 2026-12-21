@@ -196,7 +196,7 @@
     'ui-icon-button text-text-muted hover:text-text-main hidden rounded-lg hover:bg-black/5 disabled:opacity-25 max-sm:inline-flex pointer-coarse:inline-flex dark:hover:bg-white/10';
   /** A column's arrows on a phone: as wide as its narrow column, the 44px hit box from `tap-target`. */
   const columnMoveButtonClass =
-    'text-text-muted hover:text-text-main tap-target hidden h-11 w-11 items-center justify-center rounded-lg hover:bg-black/5 disabled:opacity-25 max-sm:inline-flex max-sm:w-full pointer-coarse:inline-flex dark:hover:bg-white/10';
+    'text-text-muted hover:text-text-main tap-target tap-target--within-x hidden h-11 w-11 items-center justify-center rounded-lg hover:bg-black/5 disabled:opacity-25 max-sm:inline-flex max-sm:w-full pointer-coarse:inline-flex dark:hover:bg-white/10';
   /** The row label column is sticky, so a grid too wide for the phone scrolls under it. */
   const stickyLabelClass = 'bg-cn-surface sticky left-0 z-1';
 
@@ -305,7 +305,7 @@
                   onclick={() => onRemove('columns', column.id)}
                   disabled={columns.length <= 1}
                   aria-label={m.form_pgrid_remove_column({ label: column.label || ci + 1 })}
-                  class="text-text-muted hover:text-red-err tap-target flex h-8 w-7 shrink-0 items-center justify-center rounded-full disabled:opacity-30 max-sm:w-full"
+                  class="text-text-muted hover:text-red-err tap-target tap-target--within-x flex h-8 w-7 shrink-0 items-center justify-center rounded-full disabled:opacity-30 max-sm:w-full"
                   ><X size={12} /></Button
                 >
               </span>

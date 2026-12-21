@@ -1894,6 +1894,12 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
       height: max(100%, 2.75rem);
       transform: translate(-50%, -50%);
     }
+    /* A control in a row of neighbours narrower than 44px (a column header of a grid) takes its tap
+       box vertically only: widened, it would overlap the next control and steal the edge of its
+       visible box (measured with `elementFromPoint`, 2026-12-21). */
+    .tap-target--within-x::before {
+      width: 100%;
+    }
   }
 
   .ui-icon-button:active:not(:disabled) {
@@ -4113,26 +4119,23 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
     width: var(--control-height-compact);
   }
 
-  /* THE COARSE-POINTER FLOOR OF A SMALL BUTTON. The icon square (40px) and the compact box (32px)
-     are drawn smaller than the 44px a finger needs, and the old `.ui-icon-button` they replaced was
-     44px on a touch screen. Same answer as `.tap-target`: the drawing is unchanged and an invisible
-     44px box centred on it takes the tap, on a touch screen only (no layout change). Buttons and
-     anchors only: an input wearing `--compact` has no pseudo-element. Two stacked small buttons
-     overlap their boxes; the later one wins the overlap. */
-  :is(button, a).ui-control--icon,
-  :is(button, a).ui-control--compact {
-    position: relative;
-  }
+  /* THE COARSE-POINTER FLOOR OF A SMALL BUTTON: on a touch screen the icon square (40px) and the
+     compact box (32px) ARE 44px, a real box and not an invisible hit area. The old `.ui-icon-button`
+     they replaced was 44px there. An invisible `::before` (the `.tap-target` way) was tried first and
+     refused: two small buttons 4px apart overlap their boxes and the later one paints over the
+     earlier one's visible edge, so a tap on "expand" could fire the "delete" beside it (measured with
+     `elementFromPoint` 2px inside each edge). A real 44px box cannot overlap a neighbour that is not
+     itself overlapping. Buttons and anchors only: a compact input keeps its row. */
   @media (pointer: coarse) {
-    :is(button, a).ui-control--icon::before,
-    :is(button, a).ui-control--compact::before {
-      content: '';
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      width: max(100%, 2.75rem);
-      height: max(100%, 2.75rem);
-      transform: translate(-50%, -50%);
+    :is(button, a).ui-control--icon {
+      width: 2.75rem;
+      min-height: 2.75rem;
+    }
+    :is(button, a).ui-control--compact {
+      min-height: 2.75rem;
+    }
+    :is(button, a).ui-control--icon.ui-control--compact {
+      width: 2.75rem;
     }
   }
 }

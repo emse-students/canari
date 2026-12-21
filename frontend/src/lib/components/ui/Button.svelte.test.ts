@@ -90,15 +90,18 @@ describe('the 44px touch floor of a small boxed button', () => {
     expect(render({ size: 'compact' }).className).toContain('ui-control--compact');
   });
 
-  it('gives those classes an invisible 44px hit box on a coarse pointer, with no layout change', () => {
-    // happy-dom measures nothing, so the rule itself is asserted: removing it fails here.
-    const rule =
-      /@media \(pointer: coarse\) \{\s*:is\(button, a\)\.ui-control--icon::before,\s*:is\(button, a\)\.ui-control--compact::before \{([^}]*)\}/.exec(
+  it('makes those boxes a real 44px on a coarse pointer, never an overlapping hit area', () => {
+    // happy-dom measures nothing, so the rule itself is asserted: removing it fails here. An invisible
+    // ::before was refused: neighbours 4px apart overlapped and the later one stole the earlier one's edge.
+    const media =
+      /@media \(pointer: coarse\) \{\s*:is\(button, a\)\.ui-control--icon \{([^}]*)\}\s*:is\(button, a\)\.ui-control--compact \{([^}]*)\}\s*:is\(button, a\)\.ui-control--icon\.ui-control--compact \{([^}]*)\}/.exec(
         css
       );
-    expect(rule).not.toBeNull();
-    expect(rule![1]).toContain('width: max(100%, 2.75rem)');
-    expect(rule![1]).toContain('height: max(100%, 2.75rem)');
-    expect(rule![1]).toContain('position: absolute');
+    expect(media).not.toBeNull();
+    expect(media![1]).toContain('width: 2.75rem');
+    expect(media![1]).toContain('min-height: 2.75rem');
+    expect(media![2]).toContain('min-height: 2.75rem');
+    expect(media![3]).toContain('width: 2.75rem');
+    expect(css).not.toMatch(/ui-control--(icon|compact)::before/);
   });
 });
