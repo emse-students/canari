@@ -10,16 +10,6 @@ import {
 } from './refresh-transport';
 
 /**
- * The two deployments, named rather than spelled as a bare boolean at forty call sites.
- *
- * `ISSUES_COOKIE` is production and `dev.canari-emse.fr`: HTTPS, so `setRefreshCookie` writes
- * `SameSite=None; Secure`, which a third-party context accepts. `CANNOT` is a stack on plain HTTP,
- * where the only cookie available is `SameSite=Lax` - and that one cannot be SET third-party at all.
- */
-const ISSUES_COOKIE = true;
-const CANNOT = false;
-
-/**
  * Which clients carry their refresh credential themselves.
  *
  * The list is tiny and every entry is a decision, so each one is named individually below: a test
@@ -27,61 +17,40 @@ const CANNOT = false;
  * entry added here hands a refresh token to a new population.
  */
 describe('the refresh transport', () => {
-  it('is the body/header for the custom-scheme WebView origin, on EVERY deployment', () => {
-    // WKWebView refuses the third-party class through ITP and publishes no opt-in, so no cookie
-    // attribute can rescue it. This one does not depend on the deployment and must not start to.
-    expect(usesBodyRefreshTransport('tauri://localhost', ISSUES_COOKIE)).toBe(true);
-    expect(usesBodyRefreshTransport('tauri://localhost', CANNOT)).toBe(true);
+  it('is the body/header for the custom-scheme WebView origin (iOS, macOS, Linux)', () => {
+    // WKWebView refuses the third-party class through ITP and publishes no opt-in.
+    expect(usesBodyRefreshTransport('tauri://localhost')).toBe(true);
   });
 
-  it('is the COOKIE for Android and Windows wherever one can be issued - proven, and must not move', () => {
-    // `setAcceptThirdPartyCookies` works there and WP-ANDROID-SESS-1 verified the durability on
-    // hardware. Production is HTTPS, so this is the branch it takes; routing it through the header
-    // would unprove all of it.
-    expect(usesBodyRefreshTransport('http://tauri.localhost', ISSUES_COOKIE)).toBe(false);
-    expect(usesBodyRefreshTransport('https://tauri.localhost', ISSUES_COOKIE)).toBe(false);
+  it('is the body/header for Android and Windows too - the production origin is an ordered pair (2026-12-21)', () => {
+    // A cookie belongs to ONE host. Production is `canari.emse.fr` then `canari-emse.fr`; a session
+    // whose only credential is the first name's cookie is signed out by the first refresh sent to
+    // the second. The credential a client holds and sends does not depend on the host.
+    expect(usesBodyRefreshTransport('http://tauri.localhost')).toBe(true);
+    expect(usesBodyRefreshTransport('https://tauri.localhost')).toBe(true);
   });
 
-  it('is the body/header for those same origins when the deployment CANNOT issue the cookie', () => {
-    // The half that was missing until 2026-09-04. On a plain-HTTP stack the cookie is `SameSite=Lax`
-    // - `None` needs `Secure`, `Secure` needs TLS - and a `Lax` cookie cannot be SET third-party, so
-    // the shell discards it on arrival. Measured on the local estate: 0 matching cookies on the
-    // phone against 3 in a browser, `cookies=[]` in the server log, and three `auth_sessions` rows
-    // created and never used again. The device logged itself out before publishing a key package.
-    expect(usesBodyRefreshTransport('http://tauri.localhost', CANNOT)).toBe(true);
-    expect(usesBodyRefreshTransport('https://tauri.localhost', CANNOT)).toBe(true);
+  it('is the cookie for the web, where HttpOnly is a real protection and the origin never changes', () => {
+    expect(usesBodyRefreshTransport('https://canari.emse.fr')).toBe(false);
+    expect(usesBodyRefreshTransport('https://canari-emse.fr')).toBe(false);
+    expect(usesBodyRefreshTransport('http://localhost:5173')).toBe(false);
   });
 
-  it('is the cookie for the web on BOTH deployments, where HttpOnly is a real protection', () => {
-    // The web app is SAME-site with its API - it is served by the same nginx - so it has no
-    // third-party problem to solve and must never be handed a token in a body it can read.
-    expect(usesBodyRefreshTransport('https://canari.emse.fr', ISSUES_COOKIE)).toBe(false);
-    expect(usesBodyRefreshTransport('http://localhost:5173', ISSUES_COOKIE)).toBe(false);
-    expect(usesBodyRefreshTransport('https://canari.emse.fr', CANNOT)).toBe(false);
-    expect(usesBodyRefreshTransport('http://localhost:5173', CANNOT)).toBe(false);
-  });
-
-  it('is the cookie when there is no Origin at all, on either deployment', () => {
-    // A request with no origin is not a browser document, so it has no cookie problem to solve.
+  it('is the cookie when there is no Origin at all', () => {
     // Answering otherwise would hand a refresh token in the body to anything that omits the header.
-    expect(usesBodyRefreshTransport(undefined, ISSUES_COOKIE)).toBe(false);
-    expect(usesBodyRefreshTransport('', ISSUES_COOKIE)).toBe(false);
-    expect(usesBodyRefreshTransport(undefined, CANNOT)).toBe(false);
-    expect(usesBodyRefreshTransport('', CANNOT)).toBe(false);
+    expect(usesBodyRefreshTransport(undefined)).toBe(false);
+    expect(usesBodyRefreshTransport('')).toBe(false);
   });
 
-  it('is not granted by a lookalike origin, and least of all on the permissive deployment', () => {
-    // `CANNOT` is the branch that says yes to more origins, so it is the one a lookalike would try.
-    for (const issuable of [ISSUES_COOKIE, CANNOT]) {
-      expect(usesBodyRefreshTransport('tauri://localhost.evil.com', issuable)).toBe(false);
-      expect(usesBodyRefreshTransport('tauri://evil', issuable)).toBe(false);
-      expect(usesBodyRefreshTransport('https://tauri.localhost.evil.com', issuable)).toBe(false);
-      expect(usesBodyRefreshTransport('http://tauri.localhost.evil.com', issuable)).toBe(false);
-      expect(usesBodyRefreshTransport('http://tauri.localhost:9999', issuable)).toBe(false);
-    }
+  it('is not granted by a lookalike origin', () => {
+    expect(usesBodyRefreshTransport('tauri://localhost.evil.com')).toBe(false);
+    expect(usesBodyRefreshTransport('tauri://evil')).toBe(false);
+    expect(usesBodyRefreshTransport('https://tauri.localhost.evil.com')).toBe(false);
+    expect(usesBodyRefreshTransport('http://tauri.localhost.evil.com')).toBe(false);
+    expect(usesBodyRefreshTransport('http://tauri.localhost:9999')).toBe(false);
   });
 
-  it('names exactly one engine-bound origin and two deployment-bound ones, so growing either is deliberate', () => {
+  it('names exactly one engine-bound origin and two shell ones, so growing either is deliberate', () => {
     expect(BODY_TRANSPORT_ORIGINS).toHaveLength(1);
     expect(THIRD_PARTY_SHELL_ORIGINS).toHaveLength(2);
   });

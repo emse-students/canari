@@ -123,6 +123,7 @@ export function queueNativeInit<T>(attempt: () => Promise<T>): Promise<T> {
   return run;
 }
 import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
+import { activeOriginUrl, noteTransportFailure } from '$lib/utils/originChoice';
 import { connectNativeSocket, NATIVE_CONNECT_TIMEOUT_MS } from './nativeSocketConnect';
 import { nextPageRingHolder, reportPageGatewaySocket } from './pageGatewaySocket';
 
@@ -499,14 +500,21 @@ export class TauriMlsService extends BaseMlsService {
     // On Tauri mobile the cookie is not sent cross-origin, so we pass the
     // Bearer token explicitly in the URL query string.
     // Use the same regex as WebMlsService to avoid http:// → wss:// mismatch.
-    const wsBase = this.baseUrl.replace(/^https?:/, (m) => (m === 'https:' ? 'wss:' : 'ws:'));
+    const wsBase = activeOriginUrl(this.baseUrl).replace(/^https?:/, (m) =>
+      m === 'https:' ? 'wss:' : 'ws:'
+    );
     const { url: wsUrl, redacted } = gatewaySocketUrl(wsBase, deviceId, token);
     console.log(`[WS] Opening connection → ${redacted}`);
 
-    const socket = await connectNativeSocket(
-      NativeWebSocket.connect(wsUrl),
-      NATIVE_CONNECT_TIMEOUT_MS
-    );
+    let socket: Awaited<ReturnType<typeof connectNativeSocket>>;
+    try {
+      socket = await connectNativeSocket(NativeWebSocket.connect(wsUrl), NATIVE_CONNECT_TIMEOUT_MS);
+    } catch (e) {
+      // A socket that cannot open to the primary re-opens the origin choice (originChoice.ts); the
+      // reconnect ladder then reads the chosen origin. The failure itself still propagates.
+      noteTransportFailure(this.baseUrl);
+      throw e;
+    }
     if (!open.isCurrent()) {
       // The pause already settled this open; the socket the plugin handed back is nobody's.
       console.log('[WS] a native socket arrived for an open a pause abandoned - released');

@@ -11,7 +11,12 @@
  * asynchronously at startup, which nothing else can reach.
  */
 
-import { conformNativeFetch, conformPluginFetch } from '$lib/utils/transportFailure';
+import {
+  conformNativeFetch,
+  conformPluginFetch,
+  isTransportFailure,
+} from '$lib/utils/transportFailure';
+import { activeOriginUrl, noteTransportFailure, setProbeFetch } from '$lib/utils/originChoice';
 
 /**
  * The WebView's OWN `fetch`, captured when this module is evaluated - which is before anything can
@@ -232,10 +237,37 @@ export function createRoutedFetch(
   const conformed = conformPluginFetch(plugin);
   const conformedNative = conformNativeFetch(native);
   routedPluginFetch = conformed;
-  return ((input: RequestInfo | URL, init?: RequestInit) =>
-    shouldUseNativeFetch(fetchInputUrl(input), init, input, firstPartyOrigins())
-      ? conformedNative(input, init)
-      : conformed(input, init)) as typeof fetch;
+  setProbeFetch(conformed);
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    // A base URL captured before the origin choice (a service built at startup) still names the
+    // PRIMARY: while the app is on the fallback it is mapped here, once, for every consumer.
+    const routed = followActiveOrigin(input);
+    const url = fetchInputUrl(routed);
+    const handler = shouldUseNativeFetch(url, init, routed, firstPartyOrigins())
+      ? conformedNative
+      : conformed;
+    try {
+      return await handler(routed, init);
+    } catch (e) {
+      // NO ANSWER from the primary re-opens the origin choice; a status never does (it is not thrown).
+      if (url && isTransportFailure(e)) noteTransportFailure(url);
+      throw e;
+    }
+  }) as typeof fetch;
+}
+
+/**
+ * The request pointed at the active origin: a string or `URL` is rewritten, a `Request` is rebuilt
+ * on the new address with its own method, headers and body. Untouched when nothing maps.
+ */
+export function followActiveOrigin(input: RequestInfo | URL): RequestInfo | URL {
+  const url = fetchInputUrl(input);
+  if (!url) return input;
+  const mapped = activeOriginUrl(url);
+  if (mapped === url) return input;
+  if (typeof input === 'string') return mapped;
+  if (input instanceof URL) return new URL(mapped);
+  return new Request(mapped, input);
 }
 
 /** The plugin half of the routed `fetch` last built, typed and tagged; `null` off Tauri. */

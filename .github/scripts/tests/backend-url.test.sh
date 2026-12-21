@@ -34,5 +34,23 @@ url "https://example.com" unknown
 url "https://canari.example.org" unknown
 url "" unknown
 
+# fallback <primary url> <expected fallback, empty for none>
+fallback() {
+  local got
+  got="$(production_fallback_url "$1")"
+  if [ "$got" = "$2" ]; then
+    PASS=$((PASS + 1)); printf '  ok    fallback(%s) -> %s\n' "$1" "${2:-none}"
+  else
+    FAIL=$((FAIL + 1)); printf '  FAIL  fallback(%s) -> expected %s, got %s\n' "$1" "${2:-none}" "$got"
+  fi
+}
+
+fallback "https://canari.emse.fr" "https://canari-emse.fr"
+fallback "https://canari.emse.fr/" "https://canari-emse.fr"
+fallback "https://canari-emse.fr" ""
+fallback "https://dev.canari-emse.fr" ""
+fallback "https://example.com" ""
+fallback "" ""
+
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

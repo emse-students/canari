@@ -264,7 +264,7 @@ jobs:
           if [ "$IS_PRERELEASE" = "true" ]; then
             EXPECTED_HOST="dev.canari-emse.fr"
           else
-            EXPECTED_HOST="canari.emse.fr or canari-emse.fr"
+            EXPECTED_HOST="canari.emse.fr (fallback canari-emse.fr)"
           fi
 
           for name in APP_URL IDP_URL IDP_CLIENT; do
@@ -291,6 +291,27 @@ jobs:
           fi
           echo "Android build targets ${URL_ENVIRONMENT} (${APP_URL})"
 
+          # THE ORDERED PAIR (owner, 2026-12-21, docs/wiki/decisions/2026-12-21/production-origin-fallback.md):
+          # a STABLE bakes `canari.emse.fr` FIRST and `canari-emse.fr` as the FALLBACK, so an installed
+          # app survives the school cutting its names. A secret that still names the legacy apex is
+          # normalised to the canonical primary: the legacy name is a fallback, never the first choice.
+          # A PRE-RELEASE bakes no fallback: dev has no `emse.fr` name, its pair is just itself.
+          FALLBACK_URL=""
+          if [ "$IS_PRERELEASE" != "true" ]; then
+            case "$APP_URL" in
+              *"canari-emse.fr"*)
+                echo "::notice::BASE_URL names the legacy apex; baking the canonical primary https://canari.emse.fr and the legacy apex as the fallback."
+                APP_URL="https://canari.emse.fr"
+                ;;
+            esac
+            FALLBACK_URL="$(production_fallback_url "$APP_URL")"
+            if [ -z "$FALLBACK_URL" ] || [ "$(classify_backend_url "$FALLBACK_URL")" != "production" ]; then
+              echo "::error::A STABLE build must bake the pair canari.emse.fr then canari-emse.fr; the primary ${APP_URL} has no production fallback."
+              exit 1
+            fi
+            echo "Android build fallback origin: ${FALLBACK_URL}"
+          fi
+
           echo "VITE_FRONTEND_URL=${APP_URL}" >> .env
           echo "VITE_GATEWAY_URL=${APP_URL}" >> .env
           echo "VITE_DELIVERY_URL=${APP_URL}" >> .env
@@ -298,6 +319,9 @@ jobs:
           echo "VITE_CALL_URL=${APP_URL}" >> .env
           echo "VITE_SOCIAL_URL=${APP_URL}" >> .env
           echo "VITE_CORE_URL=${APP_URL}" >> .env
+          if [ -n "$FALLBACK_URL" ]; then
+            echo "VITE_FALLBACK_ORIGIN=${FALLBACK_URL}" >> .env
+          fi
           echo "VITE_AUTHENTIK_URL=${IDP_URL}" >> .env
           echo "VITE_AUTHENTIK_CLIENT_ID=${IDP_CLIENT}" >> .env
           if [ "$IS_PRERELEASE" = "true" ]; then
@@ -308,6 +332,8 @@ jobs:
 
       - name: Verify frontend env for Android build
         working-directory: frontend
+        env:
+          IS_PRERELEASE: ${{ steps.release_tag.outputs.prerelease }}
         run: |
           grep -q '^VITE_FRONTEND_URL=.' .env
           grep -q '^VITE_GATEWAY_URL=.' .env
@@ -318,6 +344,13 @@ jobs:
           grep -q '^VITE_CORE_URL=.' .env
           grep -q '^VITE_AUTHENTIK_URL=.' .env
           grep -q '^VITE_AUTHENTIK_CLIENT_ID=.' .env
+          # The pair: a stable carries BOTH names in this order, an alpha carries no fallback.
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            ! grep -q '^VITE_FALLBACK_ORIGIN=' .env
+          else
+            grep -qx 'VITE_CORE_URL=https://canari.emse.fr' .env
+            grep -qx 'VITE_FALLBACK_ORIGIN=https://canari-emse.fr' .env
+          fi
           echo "✅ Android frontend env prepared"
 
       # A PRE-RELEASE WEARS A VIOLET LAUNCHER ICON, so a tester tells it from production on a home screen

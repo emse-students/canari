@@ -74,6 +74,13 @@ name.
 SvelteKit bakes `import.meta.env.*` at build time, so a second public name needs either its own build
 or origin-relative URLs. Check every absolute URL a build carries against every name that serves it.
 
+**Since 2026-12-21 a native STABLE bakes an ORDERED PAIR** - `canari.emse.fr` first, `canari-emse.fr`
+as the fallback (`VITE_FALLBACK_ORIGIN`) - because the school may cut its names as early as
+2026-12-23. The choice is made at runtime on a transport failure of the primary, proven by the
+fallback's `/api/version`, and re-decided at every cold start and resume
+([decision](../decisions/2026-12-21/production-origin-fallback.md)). `android.yml` and `ios.yml`
+assert the pair; an alpha bakes none (dev has no `emse.fr` name). The web build has no fallback.
+
 ### THE CERTIFICATE RENEWAL IS THE TRAP, AND IT IS NOT HYPOTHETICAL
 
 Certificates are delivered by the school, not by ACME. Treat renewal as an external event: verify

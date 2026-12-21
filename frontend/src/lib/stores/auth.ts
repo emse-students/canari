@@ -28,6 +28,7 @@ import { authentikUrl } from '$lib/utils/authentikUrl';
 import { getAppVersionCheck } from '$lib/stores/appVersionCheck.svelte';
 import { isTauri } from '@tauri-apps/api/core';
 import { coreUrl } from '$lib/utils/apiUrl';
+import { ensureOriginDecided } from '$lib/utils/originChoice';
 import { showToast } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
 import {
@@ -1642,6 +1643,9 @@ async function readRefreshBody<T>(exchange: AbortController, read: () => Promise
 }
 
 async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string> {
+  // THE FIRST CALL OF EVERY COLD START: the origin it addresses is decided first (`originChoice.ts`:
+  // primary probed first, the fallback only on a transport failure). Instant where no fallback exists.
+  await ensureOriginDecided();
   // The build doing the asking, carried the way `users/me/announcement` already carries it: as a
   // query parameter, because nothing in a request states a client's version. It is here for the
   // server's REPORT, not for any decision. A refused refresh has causes that only the version tells

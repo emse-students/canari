@@ -21,3 +21,17 @@ classify_backend_url() {
     *) printf 'unknown\n' ;;
   esac
 }
+
+# THE ORDERED PAIR a production native build bakes (owner, 2026-12-21: `canari-emse.fr` is the
+# FALLBACK, `canari.emse.fr` stays first - docs/wiki/decisions/2026-12-21/production-origin-fallback.md).
+#
+# Prints the FALLBACK origin for the PRIMARY on its first argument, or nothing when the primary has
+# none: only the canonical production name has one; `dev.canari-emse.fr` has no `emse.fr` name, so
+# its pair is just itself; the legacy apex is a fallback, never a primary.
+production_fallback_url() {
+  case "${1:-}" in
+    *"dev.canari-emse.fr"*) ;;
+    *"canari.emse.fr"*) printf 'https://canari-emse.fr\n' ;;
+    *) ;;
+  esac
+}

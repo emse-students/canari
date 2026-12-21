@@ -1,4 +1,5 @@
 import type { GraineHistoryVisibility } from '$lib/crypto/graineConstants';
+import { activeOriginUrl } from '$lib/utils/originChoice';
 import type { DistributionScope } from '$lib/mls-client/distributionScope';
 import type { DistributionSeat } from '$lib/mls-client/IMlsService';
 
@@ -627,16 +628,14 @@ function keyGroupVersionOfDto(item: {
 }
 
 export class ChannelService {
-  private baseUrl: string;
-
-  constructor() {
+  /**
+   * The social service base. Read per use, never captured: in a native build it follows the origin
+   * choice (`originChoice.ts`), so a service built before the choice still addresses the right one.
+   */
+  private get baseUrl(): string {
     // In browser, API routes are proxied by Vite/nginx.
     const env = typeof import.meta !== 'undefined' && (import.meta as any).env?.VITE_SOCIAL_URL;
-    if (env) {
-      this.baseUrl = env;
-    } else {
-      this.baseUrl = ''; // Use relative path by default to hit the gateway
-    }
+    return env ? activeOriginUrl(env) : ''; // Relative path by default to hit the gateway
   }
 
   // Normalize channel IDs coming from the UI (`channel_<id>`) to the raw

@@ -119,15 +119,16 @@ describe('usesBodyRefreshTransport', () => {
     expect(usesBodyRefreshTransport()).toBe(true);
   });
 
-  it('is FALSE on http(s) against an HTTPS API - Android and Windows, whose cookie is proven', () => {
-    // WP-ANDROID-SESS-1 verified that durability on hardware, and A1 re-confirmed it across an
-    // `am force-stop` on 2026-08-27. Production and dev are HTTPS, so this is the branch they take
-    // and nothing proven on hardware is re-decided.
+  it('is TRUE on http(s) against an HTTPS API - Android and Windows carry their credential too (2026-12-21)', () => {
+    // The production origin is an ordered pair (`originChoice.ts`) and a cookie belongs to ONE host:
+    // a cookie-only Android session would be signed out by its first refresh after a switch to the
+    // fallback. The cookie is still sent beside the header (credentials: include), so the first
+    // refresh after the upgrade - an empty store, a cookie in the jar - is answered from the cookie.
     apiAt('https://canari.emse.fr');
     servedOver('http:');
-    expect(usesBodyRefreshTransport()).toBe(false);
+    expect(usesBodyRefreshTransport()).toBe(true);
     servedOver('https:');
-    expect(usesBodyRefreshTransport()).toBe(false);
+    expect(usesBodyRefreshTransport()).toBe(true);
   });
 
   it('is TRUE on http(s) against a PLAIN-HTTP API, because no cookie can be set third-party there', () => {
@@ -170,7 +171,9 @@ describe('onlyCarriedCredentialCanExist - where an empty store proves there is n
     expect(onlyCarriedCredentialCanExist()).toBe(false);
   });
 
-  it('is FALSE on Android and Windows against an HTTPS API, where the cookie is the credential', () => {
+  it('is FALSE on Android and Windows against an HTTPS API: the jar of an upgraded build still holds the session', () => {
+    // The store of a build upgraded from before 2026-12-21 is EMPTY while the cookie jar holds the
+    // session: treating the empty store as proof of no session would sign every Android user out.
     servedOver('http:');
     deviceOs.mockReturnValue('android');
     expect(onlyCarriedCredentialCanExist()).toBe(false);

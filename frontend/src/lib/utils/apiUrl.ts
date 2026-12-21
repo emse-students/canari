@@ -1,4 +1,5 @@
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
+import { activeOriginUrl } from '$lib/utils/originChoice';
 
 /**
  * Resolves a service's base URL for the runtime that is actually running.
@@ -12,6 +13,9 @@ import { isTauriRuntime } from '$lib/utils/tauriRuntime';
  * Tauri is the one runtime where that origin is useless - `tauri://localhost` / `http://tauri.
  * localhost` never reaches the proxy - so it is the one case that still needs the env var.
  *
+ * In Tauri the baked origin is the PRIMARY of an ordered pair; while the app is on the fallback
+ * (`originChoice.ts`) the same path on the fallback is returned. The choice is read per call.
+ *
  * Exported for its own test: Vite inlines `import.meta.env.VITE_*` at transform time, so no test
  * can make the callers below see a different baked value per case.
  */
@@ -22,7 +26,7 @@ export function resolveServiceUrl(
 ): string {
   if (typeof window !== 'undefined' && !tauri) return window.location.origin;
   const url = envValue?.trim();
-  if (url) return url.replace(/\/$/, '');
+  if (url) return activeOriginUrl(url.replace(/\/$/, '')).replace(/\/$/, '');
   return typeof window !== 'undefined' ? window.location.origin : devFallback;
 }
 

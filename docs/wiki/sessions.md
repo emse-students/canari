@@ -601,10 +601,19 @@ infers the other's platform, and nothing is learnt by being refused.
   DEPLOYMENT: `setRefreshCookie` can issue `SameSite=None; Secure` over HTTPS and only
   `SameSite=Lax` over plain HTTP - `None` requires `Secure`, `Secure` requires TLS - and **a `Lax`
   cookie cannot be SET in a third-party context at all**.
-- **So `http(s)://tauri.localhost` - Android and Windows - takes the cookie path wherever one can be
-  issued, which includes production and `dev.canari-emse.fr`.** Its durability there is proven on
-  hardware (WP-ANDROID-SESS-1) and that is not re-decided. Against a PLAIN-HTTP deployment it takes
-  the header path, because there is no cookie for it to keep.
+- **`http(s)://tauri.localhost` - Android and Windows - ALSO carries the credential since 2026-12-21, and
+  that is what lets a session survive the production origin pair.** Its cookie (durability proven on
+  hardware, WP-ANDROID-SESS-1) is bound to ONE host, and a native build now talks to `canari.emse.fr`
+  first and `canari-emse.fr` as a fallback ([decision](decisions/2026-12-21/production-origin-fallback.md)):
+  the first refresh after a switch would find no cookie and sign the user out. So the client sends
+  `X-Canari-Refresh` and keeps the rotated credential in its store, exactly like iOS, and the server
+  (`usesBodyRefreshTransport(origin)`, one argument since the deployment half left it) accepts the header
+  and returns the body credential from those origins. **The cookie is still set and still read when no
+  header comes**: an Android build older than this is served as before, and the FIRST refresh of an
+  upgraded build (an empty store, a cookie in the jar) is answered from the cookie and returns the
+  credential for the store to keep. For the same reason an empty store is no proof of no session on
+  Android (`onlyCarriedCredentialCanExist` stays false against an HTTPS API). To read on a phone: an
+  upgraded Android stays signed in across the update, and across a switch to the fallback.
 
   **Measured 2026-09-04, on the local estate.** `Network.getAllCookies` returned 0 matching cookies
   on the phone against 3 in a browser; the server logged `no canari_refresh cookie. cookies=[]

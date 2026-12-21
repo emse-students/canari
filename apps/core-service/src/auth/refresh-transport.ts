@@ -35,13 +35,13 @@ export const REFRESH_HEADER = 'x-canari-refresh';
 export const BODY_TRANSPORT_ORIGINS = ['tauri://localhost'] as const;
 
 /**
- * Origins that are third-party to this API but whose engine WILL keep the cookie - provided the
- * deployment can issue one a third-party context accepts.
+ * Origins that are third-party to this API and whose engine MAY keep the cookie (Android, Windows),
+ * which carry the credential themselves all the same since 2026-12-21 (see {@link usesBodyRefreshTransport}).
  *
  * Android and Windows serve the shell from `http(s)://tauri.localhost`, and Android opts into the
- * class explicitly (`CookieManager.setAcceptThirdPartyCookies`, `MainActivity.kt`). Their
- * persistence is proven on hardware (WP-ANDROID-SESS-1) and must keep working, which is why they
- * are NOT in the list above - the cookie is still the path for them wherever it can be issued.
+ * class explicitly (`CookieManager.setAcceptThirdPartyCookies`, `MainActivity.kt`). The
+ * cookie they were proven on (WP-ANDROID-SESS-1) is still set and still read when no header comes,
+ * which is why they are NOT in the list above.
  */
 export const THIRD_PARTY_SHELL_ORIGINS = [
   'http://tauri.localhost',
@@ -49,42 +49,31 @@ export const THIRD_PARTY_SHELL_ORIGINS = [
 ] as const;
 
 /**
- * True when this request's client cannot keep the refresh cookie.
+ * True when this request's client carries its refresh credential ITSELF (header in, body out).
  *
- * TWO REASONS A COOKIE CANNOT BE KEPT, AND THEY ARE NOT THE SAME REASON. The first is the engine:
- * WKWebView refuses the third-party class outright, so `tauri://localhost` carries the credential
- * everywhere. The second is the DEPLOYMENT, and it was missed until 2026-09-04. `setRefreshCookie`
- * issues `SameSite=None; Secure` over HTTPS and `SameSite=Lax` without `Secure` over plain HTTP -
- * there is no third option, since `None` requires `Secure` and `Secure` requires TLS - and **a
- * `Lax` cookie cannot be SET in a third-party context at all.** So on an HTTP deployment the
- * Android shell is handed a cookie its engine discards on arrival: measured on the local estate,
- * `Network.getAllCookies` returned 0 matching cookies on the phone against 3 in a browser, the
- * server logged `no canari_refresh cookie. cookies=[] origin=http://tauri.localhost`, and three
- * `auth_sessions` rows were created and never used again. The device logged itself out before it
- * had published a key package.
+ * EVERY native shell origin does, on every deployment (2026-12-21). It used to be two reasons: the
+ * ENGINE (`tauri://localhost`, WKWebView, no third-party cookie) and the DEPLOYMENT (a plain-HTTP
+ * stack cannot issue a cookie a third-party context keeps). The Android shell
+ * (`http(s)://tauri.localhost`) kept the cookie on production, where the cookie is bound to ONE
+ * host - and the production origin is now an ordered pair, `canari.emse.fr` then `canari-emse.fr`
+ * (`docs/wiki/decisions/2026-12-21/production-origin-fallback.md`). A cookie issued by one name is
+ * never sent to the other, so after a switch the refresh would carry nothing and sign the user out.
+ * A credential the client holds and sends is host-independent.
  *
- * `thirdPartyCookieIsIssuable` is that second fact, and the caller has it: it is the negation of
- * `ALLOW_INSECURE_COOKIES`, the same flag `setRefreshCookie` reads. It is REQUIRED rather than
- * defaulted, because a default here would silently pick a transport for a deployment that never
- * said which it was - and the flag itself has no default for exactly that reason.
- *
- * This stays a property, never a fallback: nothing is handed to a cookie jar known to refuse it in
- * order to classify the refusal. Both facts are known before the response is written, and the
- * client's twin computes the same answer from the same two facts -
- * `usesBodyRefreshTransport()` in `frontend/src/lib/stores/nativeRefreshToken.ts`, which reads the
- * API's scheme where this reads the flag that scheme decides.
+ * The cookie is still SET for every client, and still READ when no header arrives, so a build that
+ * predates this (Android 1.12.0 and older keep the cookie only) is served exactly as before, and the
+ * first refresh of a new build, whose store is still empty, is answered from the cookie and returns
+ * the credential in the body for the store to keep. The header wins when both are present.
  *
  * A missing `Origin` is FALSE: a request with no origin is not a browser document, so it has no
  * cookie problem to solve, and answering true would hand a refresh token in the body to anything
- * that omits the header.
+ * that omits the header. The web (same-site with its API) is FALSE too: HttpOnly is a real
+ * protection there and it never needs to move origin. The client's twin is
+ * `usesBodyRefreshTransport()` in `frontend/src/lib/stores/nativeRefreshToken.ts`.
  */
-export function usesBodyRefreshTransport(
-  origin: string | undefined,
-  thirdPartyCookieIsIssuable: boolean
-): boolean {
+export function usesBodyRefreshTransport(origin: string | undefined): boolean {
   if (!origin) return false;
   if ((BODY_TRANSPORT_ORIGINS as readonly string[]).includes(origin)) return true;
-  if (thirdPartyCookieIsIssuable) return false;
   return (THIRD_PARTY_SHELL_ORIGINS as readonly string[]).includes(origin);
 }
 

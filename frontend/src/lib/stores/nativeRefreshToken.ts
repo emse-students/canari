@@ -53,8 +53,9 @@ export type MissingCredentialCause = 'never-written' | 'signed-out' | 'lost' | '
 export const REFRESH_HEADER = 'X-Canari-Refresh';
 
 /**
- * True when this runtime cannot keep the refresh cookie, so the credential must be carried
- * explicitly.
+ * True when this runtime carries its refresh credential explicitly: EVERY native shell, since
+ * 2026-12-21 (the body of this function says why: the production origin is an ordered pair and a
+ * cookie belongs to one host). The history below is why the first two platform groups did already.
  *
  * TWO REASONS, AND THEY ARE NOT THE SAME REASON.
  *
@@ -84,8 +85,12 @@ export const REFRESH_HEADER = 'X-Canari-Refresh';
 export function usesBodyRefreshTransport(): boolean {
   if (!isTauriRuntime()) return false;
   if (typeof window === 'undefined') return false;
-  if (window.location.protocol === 'tauri:') return true;
-  return !apiCanIssueThirdPartyCookie();
+  // EVERY native shell carries its credential (2026-12-21), Android and Windows included: a cookie is
+  // bound to ONE host and the production origin is an ordered pair (`originChoice.ts`), so after a
+  // switch to the fallback a cookie-only session would be signed out by its first refresh. The
+  // cookie is still sent beside the header, so the first refresh after the upgrade - a store still
+  // empty, a cookie in the jar - is answered and returns the credential for the store to keep.
+  return true;
 }
 
 /**
@@ -106,7 +111,10 @@ export function usesBodyRefreshTransport(): boolean {
  */
 export function onlyCarriedCredentialCanExist(): boolean {
   if (!usesBodyRefreshTransport()) return false;
-  if (window.location.protocol !== 'tauri:') return true;
+  // A `tauri.localhost` shell (Android, Windows) can ALSO keep a cookie wherever the API is HTTPS, and
+  // that cookie is what a build upgraded from before 2026-12-21 holds with an empty store: an empty
+  // store proves nothing there. Only a plain-HTTP API leaves the carried credential as all there is.
+  if (window.location.protocol !== 'tauri:') return !apiCanIssueThirdPartyCookie();
   return detectRuntimeDeviceOs('desktop') === 'ios';
 }
 

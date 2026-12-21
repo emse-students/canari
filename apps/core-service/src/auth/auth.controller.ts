@@ -536,16 +536,12 @@ export class AuthController {
    * header is not even consulted, so presenting one cannot become a way around the cookie.
    */
   /**
-   * Whether THIS request's client carries its refresh credential itself, from the two facts that
-   * decide it: the caller's origin, and whether this deployment can issue a cookie a third-party
-   * context accepts.
-   *
-   * The second is `!allowInsecureCookies` - the same flag `setRefreshCookie` reads to choose between
-   * `SameSite=None; Secure` and `SameSite=Lax`. It is spelled ONCE, here, because five call sites
-   * each re-deriving it is five chances for one of them to keep the old answer.
+   * Whether THIS request's client carries its refresh credential itself, decided from the caller's
+   * `Origin` alone: every native shell does (`refresh-transport.ts`), because a cookie is bound to ONE
+   * host and production is an ordered pair of hosts. Spelled ONCE, here, for the five call sites.
    */
   private carriesOwnRefreshCredential(origin: string | undefined): boolean {
-    return usesBodyRefreshTransport(origin, !this.allowInsecureCookies);
+    return usesBodyRefreshTransport(origin);
   }
 
   private presentedRefreshToken(req: Request): string | undefined {

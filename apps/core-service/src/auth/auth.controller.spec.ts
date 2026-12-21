@@ -687,15 +687,52 @@ describe('AuthController sessions', () => {
       expect(out.cookies['canari_refresh']).toBeDefined();
     });
 
-    it('ignores the header entirely for an origin that can keep its cookie', async () => {
-      // Android's cookie is proven and stays authoritative there: a header must not become a second
-      // way in, nor a way to present a credential the cookie policy would have refused.
+    it('ignores the header entirely for the web, where the cookie is the only way in', async () => {
+      // A header must not become a second way in for a browser document, nor a way to present a
+      // credential the cookie policy would have refused.
       sessions.rotate.mockResolvedValue(rotated);
-      const req = makeReq({ origin: 'http://tauri.localhost', carriedRefresh: carried() });
+      const req = makeReq({ origin: 'https://canari.emse.fr', carriedRefresh: carried() });
       const out = makeRes();
 
       await expect(controller.refreshToken(req, out.res)).rejects.toThrow(UnauthorizedException);
       expect(sessions.rotate).not.toHaveBeenCalled();
+    });
+
+    it('ANDROID carries its credential in the header and gets the rotated one in the body (production origin pair)', async () => {
+      // 2026-12-21: the cookie is bound to ONE host and production is `canari.emse.fr` then
+      // `canari-emse.fr`. A refresh sent to the second name with no header would find no cookie.
+      for (const origin of ['http://tauri.localhost', 'https://tauri.localhost']) {
+        sessions.rotate.mockResolvedValue(rotated);
+        const req = makeReq({ origin, carriedRefresh: carried() });
+        const out = makeRes();
+
+        const body = await controller.refreshToken(req, out.res);
+
+        expect(sessions.rotate).toHaveBeenLastCalledWith(
+          'sid-1',
+          'jti-1',
+          expect.anything(),
+          expect.anything()
+        );
+        const next = jwt.verify(body.refresh_token as string, JWT_SECRET) as { jti: string };
+        expect(next.jti).toBe('jti-2');
+        // The cookie is still set beside it, for a build that predates the header.
+        expect(out.cookies['canari_refresh']).toBeDefined();
+      }
+    });
+
+    it('ANDROID without a header (first refresh after the upgrade) is still answered from its cookie', async () => {
+      sessions.rotate.mockResolvedValue(rotated);
+      const req = makeReq({
+        origin: 'http://tauri.localhost',
+        cookies: { canari_refresh: carried() },
+      });
+      const out = makeRes();
+
+      const body = await controller.refreshToken(req, out.res);
+
+      expect(sessions.rotate).toHaveBeenCalled();
+      expect(body.refresh_token).toBeDefined();
     });
 
     it('still sets the cookie for a custom-scheme client, because that origin is desktop too', async () => {
@@ -781,20 +818,20 @@ describe('AuthController sessions', () => {
       debug.mockRestore();
     });
 
-    it('does not accuse a cookie platform of an empty header - there it is IGNORED, not missing', async () => {
+    it('does not accuse the web of an empty header - there it is IGNORED, not missing', async () => {
       // The first version of this line called it `empty` for a header that was present and valid, on
       // an origin whose policy is simply to ignore it. A field that accuses on a healthy request is
       // worse than no field at all, so the three states stay three.
-      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
-      const req = makeReq({ origin: 'http://tauri.localhost', carriedRefresh: carried() });
+      const debug = jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => {});
+      const req = makeReq({ origin: 'https://canari.emse.fr', carriedRefresh: carried() });
       const out = makeRes();
 
       await expect(controller.refreshToken(req, out.res, '0.14.7')).rejects.toThrow(
         UnauthorizedException
       );
 
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('x-canari-refresh=ignored'));
-      warn.mockRestore();
+      expect(debug).toHaveBeenCalledWith(expect.stringContaining('x-canari-refresh=ignored'));
+      debug.mockRestore();
     });
   });
 

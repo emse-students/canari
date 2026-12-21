@@ -27,6 +27,8 @@ import { redactConsoleProse } from '$lib/utils/appLogRedact';
 import { captureConsoleLine, installAppLogFlushTriggers } from '$lib/utils/appLog';
 import { apiServiceOrigins } from '$lib/utils/apiUrl';
 import { createRoutedFetch } from '$lib/utils/fetchRouting';
+import { decideOrigin, ensureOriginDecided } from '$lib/utils/originChoice';
+import { onAppForegroundChange } from '$lib/utils/appForeground';
 import { conformNativeFetch } from '$lib/utils/transportFailure';
 import { handleClientError } from '$lib/navigation/handleClientError';
 import { recordChunkFailure } from '$lib/utils/chunkTransport';
@@ -273,6 +275,12 @@ if (isTauriRuntime()) {
 // ════════════════════════════════════════════════════════════════════════════
 
 if (isTauriRuntime()) {
+  // The origin pair (originChoice.ts): decided at this cold start, and again at every foreground
+  // resume, primary first - which is also how the app returns to the primary.
+  void ensureOriginDecided();
+  onAppForegroundChange((foreground) => {
+    if (foreground) void decideOrigin('resume');
+  });
   import('@tauri-apps/plugin-http')
     .then(({ fetch: tauriFetch }) => {
       const originalFetch = window.fetch;
