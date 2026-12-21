@@ -82,6 +82,7 @@ export class InternalLydiaEnrolmentController {
       // A retry is asked for, TYPED so core logs it as expected; whether Lydia honours a 503 is
       // unmeasured.
       throw new ServiceUnavailableException({
+        statusCode: 503,
         code: LYDIA_ENROLMENT_PENDING,
         message: 'The Business of an enrolment in flight is not linked yet; retry later',
       });

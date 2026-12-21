@@ -1430,6 +1430,7 @@ export class PostsService {
           `[REEL] ${authorId.slice(0, 8)}: all ${refused.length} refused blob(s) are their own pending upload past its window - answered ${REEL_MEDIA_EXPIRED}`
         );
         throw new BadRequestException({
+          statusCode: 400,
           code: REEL_MEDIA_EXPIRED,
           message: "the reel's upload expired before it was published - upload it again",
         });
@@ -2869,6 +2870,7 @@ export class PostsService {
         `[RANKED] ${arm.list}: a page at offset ${offset} without the asOf of its ranking - refused`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: RANKING_PAGE_INVALID,
         message: 'A later page of a ranked list names the asOf of its first page',
       });
@@ -2883,6 +2885,7 @@ export class PostsService {
           `[RANKED] ${arm.list}: the ranking of ${params.asOf} could not be read - 503: ${e instanceof Error ? e.message : String(e)}`
         );
         throw new ServiceUnavailableException({
+          statusCode: 503,
           code: RANKING_UNAVAILABLE,
           message: 'The ranking could not be read',
         });
@@ -2893,7 +2896,11 @@ export class PostsService {
         this.logger.log(
           `[RANKED] ${arm.list}: the ranking of ${params.asOf} is gone (offset ${offset}) - 410`
         );
-        throw new GoneException({ code: RANKING_GONE, message: 'The ranking is gone' });
+        throw new GoneException({
+          statusCode: 410,
+          code: RANKING_GONE,
+          message: 'The ranking is gone',
+        });
       }
     } else {
       snapshot = await this.rankWindow(arm);
@@ -2910,6 +2917,7 @@ export class PostsService {
           `[RANKED] ${arm.list}: the ranking of ${snapshot.asOf} could not be kept - 503: ${e instanceof Error ? e.message : String(e)}`
         );
         throw new ServiceUnavailableException({
+          statusCode: 503,
           code: RANKING_UNAVAILABLE,
           message: 'The ranking could not be kept',
         });
@@ -2924,6 +2932,7 @@ export class PostsService {
         `[RANKED] ${arm.list}: offset ${offset} ${params.cursor ? 'with' : 'without'} a tail cursor, window of ${kept.ids.length} - refused`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: RANKING_PAGE_INVALID,
         message: 'A tail page names the cursor of the last tail row, and only past the window',
       });
@@ -3799,6 +3808,7 @@ export class PostsService {
           `[EDIT-QUEUE] post ${post.id.slice(0, 8)} changed between the proofs and the lock: ${unproven.length} media not proven, edit refused`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: POST_EDIT_STALE,
           message: 'This post changed while the edit was sent',
         });
@@ -3898,6 +3908,7 @@ export class PostsService {
       // offered on it, whatever the association's type.
       this.logger.warn(`[STUDENTS_ONLY] refused on live replay ${post.id.slice(0, 8)} (D8)`);
       throw new BadRequestException({
+        statusCode: 400,
         code: STUDENTS_ONLY_NOT_OFFERED,
         message: 'A live replay keeps the audience of its live.',
       });
@@ -3930,6 +3941,7 @@ export class PostsService {
     if (post.kind === 'replay') {
       this.logger.warn(`[INSTITUTION_REACH] refused on live replay ${post.id.slice(0, 8)} (D8)`);
       throw new BadRequestException({
+        statusCode: 400,
         code: INSTITUTION_REACH_CODES.notOffered,
         message: 'A live replay keeps the audience of its live.',
       });
@@ -4012,6 +4024,7 @@ export class PostsService {
       if (post.hiddenByModeration === true) {
         this.logger.log(`[PERM] edit of post ${post.id} refused: moderation hid it (read-only)`);
         throw new ForbiddenException({
+          statusCode: 403,
           code: POST_HIDDEN_READ_ONLY,
           message: 'This post was hidden by moderation and can only be read',
         });
@@ -4022,6 +4035,7 @@ export class PostsService {
       `[PERM] edit of post ${post.id} refused to ${userId ? userId.slice(0, 8) : 'anonymous'} (admin=${isGlobalAdmin}): the author alone edits`
     );
     throw new ForbiddenException({
+      statusCode: 403,
       code: POST_EDIT_PUBLISHER_ONLY,
       message: "Only a post's author may change its text",
     });

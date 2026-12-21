@@ -42,6 +42,7 @@ export function assertEditBase(post: Post, base: PostUpdateData['base']): void {
   if (same) return;
   logger.warn(`[EDIT-QUEUE] post ${post.id.slice(0, 8)} changed since the queued edit was written`);
   throw new ConflictException({
+    statusCode: 409,
     code: POST_EDIT_STALE,
     message: 'This post changed since you wrote this edit',
   });

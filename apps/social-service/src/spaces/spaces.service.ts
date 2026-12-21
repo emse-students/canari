@@ -208,6 +208,7 @@ export class SpacesService {
       if (association.type === 'list') {
         this.logger.warn(`[DEPENDENCY] governor refused: ${associationId} is a list`);
         throw new BadRequestException({
+          statusCode: 400,
           code: SPACE_GOVERNOR_TYPE,
           message: 'A space is governed by an association or an institution, never a list',
         });
@@ -293,6 +294,7 @@ export class SpacesService {
       if (!label || label.type === 'institution' || label.id === child.id) {
         this.logger.warn(`[DEPENDENCY] label of ${associationId} -> ${displayParentId} refused`);
         throw new BadRequestException({
+          statusCode: 400,
           code: DEPENDENCY_LABEL_INVALID,
           message: 'A label names another association or list',
         });

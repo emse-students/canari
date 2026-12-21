@@ -105,6 +105,7 @@ export function parsePublicSpaceParam(raw: unknown, route: string): PublicSpaceK
           : typeof raw;
     new Logger('PublicSpace').warn(`[PUBLIC] ${route} refused: malformed space (${shape})`);
     return new BadRequestException({
+      statusCode: 400,
       code: PUBLIC_SPACE_INVALID,
       message: 'space must be <formation>:<campus>, e.g. ICM:saint-etienne',
     });

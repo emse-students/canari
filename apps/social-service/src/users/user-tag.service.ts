@@ -710,6 +710,7 @@ export class UserTagService {
             'not one of its cotisation tier tags'
         );
         throw new ForbiddenException({
+          statusCode: 403,
           code: TAG_NOT_ISSUER_TIER,
           message: "The tag is not one of the granting association's cotisation tiers",
         });

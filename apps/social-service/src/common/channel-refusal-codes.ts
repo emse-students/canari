@@ -17,8 +17,17 @@ import { defineRefusals } from './refusal-body';
  * when no retry can fix it.
  */
 export const CHANNEL_NAME_INVALID = 'CHANNEL_NAME_INVALID';
+export const COMMUNITY_NAME_INVALID = 'COMMUNITY_NAME_INVALID';
 export const CHANNEL_SEND_FAILED = 'CHANNEL_SEND_FAILED';
 export const ERASURE_WORKSPACE_REPAIR_FAILED = 'ERASURE_WORKSPACE_REPAIR_FAILED';
+
+/** The codes above, as a list the guard checks for uniqueness against every registry. */
+export const CHANNEL_DIRECT_CODES = [
+  CHANNEL_NAME_INVALID,
+  COMMUNITY_NAME_INVALID,
+  CHANNEL_SEND_FAILED,
+  ERASURE_WORKSPACE_REPAIR_FAILED,
+] as const;
 
 export const CHANNEL_REFUSALS = {
   PERMISSION_KEY_INVALID: [400, 'Invalid permission: ...'],

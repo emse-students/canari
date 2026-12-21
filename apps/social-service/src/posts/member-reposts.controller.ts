@@ -132,6 +132,7 @@ export class MemberRepostsController {
     // Not a user id this server could hold (`PERSON_KEY`): a 400 before any query.
     if (!PERSON_KEY.accepts(reposterId)) {
       throw new BadRequestException({
+        statusCode: 400,
         code: REPOSTER_ID_INVALID,
         message: 'Not a user id',
       });

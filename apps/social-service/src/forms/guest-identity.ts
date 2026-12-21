@@ -143,6 +143,7 @@ export function guestIdentityFor(
         `[FORMS] member answer refused: it carries guest identity form=${formId.slice(0, 8)}`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: FORM_GUEST_IDENTITY_NOT_ASKED,
         message: 'A member is never asked for a guest name or e-mail.',
       });

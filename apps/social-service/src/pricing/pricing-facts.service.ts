@@ -178,6 +178,7 @@ export class PricingFactsService {
           'cursus views (a rollback window); refusing rather than pricing on nothing'
       );
       throw new ServiceUnavailableException({
+        statusCode: 503,
         code: PRICING_CORE_BEHIND,
         message:
           'Cannot check your profile right now, so this cannot be priced. Please try again in a moment.',

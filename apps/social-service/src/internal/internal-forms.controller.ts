@@ -2,16 +2,15 @@ import {
   BadRequestException,
   Body,
   Controller,
-  ForbiddenException,
   Headers,
   Logger,
   Param,
   Post,
 } from '@nestjs/common';
-import * as crypto from 'crypto';
 import { FormsService } from '../forms/forms.service';
 import { RouteParams } from '../common/route-params';
 import { internalAreaRefusal } from '../common/internal-refusal-codes';
+import { assertInternalSecret } from './internal-secret.util';
 
 /**
  * Internal form-submission endpoints for core-service (payment callbacks).
@@ -24,22 +23,8 @@ import { internalAreaRefusal } from '../common/internal-refusal-codes';
 @Controller('internal/forms')
 export class InternalFormsController {
   private readonly logger = new Logger(InternalFormsController.name);
-  private readonly secret = process.env.INTERNAL_SECRET ?? '';
 
   constructor(private readonly formsService: FormsService) {}
-
-  /** Validates the shared internal secret header. */
-  private assertInternalSecret(headerSecret: string | undefined): void {
-    const expected = Buffer.from(this.secret);
-    const received = Buffer.from(headerSecret ?? '');
-    if (
-      expected.length === 0 ||
-      received.length !== expected.length ||
-      !crypto.timingSafeEqual(expected, received)
-    ) {
-      throw new ForbiddenException(internalAreaRefusal('INTERNAL_SECRET_INVALID'));
-    }
-  }
 
   /** The Business a verified callback names: required, so no report reaches a row unchecked. */
   private vendorTokenOf(body: { vendorToken?: unknown } | undefined, route: string): string {
@@ -62,7 +47,7 @@ export class InternalFormsController {
     @Headers('x-internal-secret') headerSecret: string,
     @Body() body: { vendorToken?: unknown; requestId?: unknown }
   ) {
-    this.assertInternalSecret(headerSecret);
+    assertInternalSecret(headerSecret);
     const vendorToken = this.vendorTokenOf(body, 'provider-confirm');
     this.logger.debug(`[INTERNAL_FORMS] provider-confirm submission ${submissionId}`);
     return this.formsService.confirmPaymentFromCallback(submissionId, {
@@ -84,7 +69,7 @@ export class InternalFormsController {
     @Headers('x-internal-secret') headerSecret: string,
     @Body() body: { requestId?: string; sessionId?: string; vendorToken?: unknown }
   ) {
-    this.assertInternalSecret(headerSecret);
+    assertInternalSecret(headerSecret);
     const vendorToken = this.vendorTokenOf(body, 'cancel-pending');
     this.logger.debug(`[INTERNAL_FORMS] cancel-pending submission ${submissionId}`);
     return this.formsService.cancelPendingSubmission(

@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { COMMUNITY_NAME_INVALID } from '../common/channel-refusal-codes';
 import { refusalBody } from '../common/refusal-body';
 
 /**
@@ -29,7 +30,7 @@ export const MAX_COMMUNITY_SLUG_LENGTH = 48;
 
 /** A community's name as it is stored: {@link validateDisplayName} at {@link MAX_COMMUNITY_NAME_LENGTH}. */
 export function validateCommunityName(raw: unknown): string {
-  return validateDisplayName(raw, MAX_COMMUNITY_NAME_LENGTH, 'Community', 'COMMUNITY_NAME_INVALID');
+  return validateDisplayName(raw, MAX_COMMUNITY_NAME_LENGTH, 'Community', COMMUNITY_NAME_INVALID);
 }
 
 /**
@@ -44,6 +45,7 @@ export function validateCommunitySlug(raw: unknown): string {
   const slug = typeof raw === 'string' ? raw.trim() : '';
   if (slug.length > MAX_COMMUNITY_SLUG_LENGTH || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
     throw new BadRequestException({
+      statusCode: 400,
       code: 'COMMUNITY_SLUG_INVALID',
       message: 'Community slug is not valid',
     });

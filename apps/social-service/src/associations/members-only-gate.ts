@@ -30,6 +30,7 @@ export function assertMembersOnlyGateable(
       `assoc=${asso.id.slice(0, 8)}, which has no cotisation mode - it would be offered to nobody`
   );
   throw new BadRequestException({
+    statusCode: 400,
     code: MEMBERS_ONLY_WITHOUT_COTISATION,
     message: 'Enable the cotisation before reserving this to cotisants.',
   });
@@ -100,6 +101,7 @@ export async function assertCotisationModeClearable(
       `${products.length} members-only product(s) and ${cards.length} members-only card(s)`
   );
   throw new ConflictException({
+    statusCode: 409,
     code: COTISATION_MODE_IN_USE,
     message: 'Untick "reserved to cotisants" on these rows before clearing the cotisation mode.',
     products: products.map((p) => ({ id: p.id, name: p.name })),

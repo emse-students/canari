@@ -255,6 +255,7 @@ export class MinesweeperService {
       );
       throw new HttpException(
         {
+          statusCode: UPGRADE_REQUIRED,
           code: 'generator_update_required',
           message: 'This app version cannot play ranked Minesweeper: update it',
           latestGeneratorVersion: LATEST_GENERATOR_VERSION,

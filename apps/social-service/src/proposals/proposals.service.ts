@@ -606,6 +606,7 @@ export class ProposalsService {
           `[PROPOSAL] ${asked.id.slice(0, 8)} voided at acceptance: its asker no longer speaks for ${asked.fromAssociationId.slice(0, 8)}`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: PROPOSAL_SENDER_GONE,
           message: 'Whoever asked no longer speaks for this association',
         });

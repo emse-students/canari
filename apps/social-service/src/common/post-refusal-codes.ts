@@ -60,7 +60,7 @@ export const POST_REFUSALS = {
     400,
     "a reel's video is vertical (width / height at most ..., 4:5, declared) or at most ... ms long",
   ],
-  REEL_MEDIA_NOT_VIDEO: [400, 'A reel\'s media must be a video (type "video", mimeType "video/*")'],
+  REEL_MEDIA_NOT_VIDEO: [400, 'a reel\'s media must be a video (type "video", mimeType "video/*")'],
   REEL_MEDIA_COUNT_INVALID: [400, 'a reel carries exactly one media (in `media`)'],
   REEL_DURATION_INVALID: [400, 'a reel needs an integer durationMs between 1 and ...'],
   REEL_FIELD_ON_NON_REEL: [400, 'durationMs belongs to a reel (kind: "reel")'],

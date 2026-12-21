@@ -87,6 +87,7 @@ export const PARTNERSHIP_ERROR_CODES = {
  */
 function partnershipNotFound(): NotFoundException {
   return new NotFoundException({
+    statusCode: 404,
     code: PARTNERSHIP_ERROR_CODES.NOT_FOUND,
     message: 'Partnership not found',
   });
@@ -263,6 +264,7 @@ export class PartnershipsService {
       );
       if (!asso) {
         throw new NotFoundException({
+          statusCode: 404,
           code: PARTNERSHIP_ERROR_CODES.ASSOCIATION_NOT_FOUND,
           message: 'Association not found',
         });
@@ -294,6 +296,7 @@ export class PartnershipsService {
     const asso = await this.assoRepo.findOne({ where: { id: associationId } });
     if (!asso) {
       throw new NotFoundException({
+        statusCode: 404,
         code: PARTNERSHIP_ERROR_CODES.ASSOCIATION_NOT_FOUND,
         message: 'Association not found',
       });
@@ -489,6 +492,7 @@ export class PartnershipsService {
       const asso = await this.assoRepo.findOne({ where: { id: card.associationId } });
       if (!asso) {
         throw new NotFoundException({
+          statusCode: 404,
           code: PARTNERSHIP_ERROR_CODES.ASSOCIATION_NOT_FOUND,
           message: 'Association not found',
         });
@@ -499,6 +503,7 @@ export class PartnershipsService {
       );
       if (!isCotisant) {
         throw new ForbiddenException({
+          statusCode: 403,
           code: PARTNERSHIP_ERROR_CODES.MEMBERS_ONLY,
           message: "This partnership is reserved to the association's cotisants",
         });
@@ -546,6 +551,7 @@ export class PartnershipsService {
         const row = locked[0];
         if (!row) {
           throw new BadRequestException({
+            statusCode: 400,
             code: PARTNERSHIP_ERROR_CODES.NO_CODES_LEFT,
             message: 'No codes left for this partnership',
           });

@@ -144,6 +144,7 @@ export function bellPageLimit(raw: string | undefined): number {
   if (raw === undefined || raw === '') return BELL_PAGE_DEFAULT;
   if (!/^-?\d{1,9}$/.test(raw)) {
     throw new BadRequestException({
+      statusCode: 400,
       code: BELL_LIMIT_INVALID,
       message: 'limit must be a whole number',
     });

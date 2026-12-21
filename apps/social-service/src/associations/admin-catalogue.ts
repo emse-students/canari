@@ -58,6 +58,7 @@ export function decodeCatalogueCursor(cursor: string): CataloguePosition {
     `[ADMIN_CATALOGUE] cursor refused: not one this server wrote (${cursor.length} chars)`
   );
   throw new BadRequestException({
+    statusCode: 400,
     code: ADMIN_ASSOCIATION_ERROR.BAD_CURSOR,
     message: 'This catalogue cursor is not one this server wrote.',
   });
@@ -66,6 +67,7 @@ export function decodeCatalogueCursor(cursor: string): CataloguePosition {
 /** The refusal of a placement asked for by anyone but a platform admin. */
 export function platformAdminOnly(): ForbiddenException {
   return new ForbiddenException({
+    statusCode: 403,
     code: ADMIN_ASSOCIATION_ERROR.PLATFORM_ADMIN_ONLY,
     message: 'Only a platform administrator places a new entity in its spaces.',
   });

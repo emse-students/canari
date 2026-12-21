@@ -121,6 +121,7 @@ export class SpacePinsService {
       if (!pinnable) {
         this.logger.log(`[PIN] refused: post ${postId} is not visible in space ${target}`);
         throw new ConflictException({
+          statusCode: 409,
           code: POST_NOT_IN_SPACE,
           message: 'The post is not visible to the readers of this space',
         });
@@ -138,6 +139,7 @@ export class SpacePinsService {
           `[PIN] refused: space ${target} already shows ${shown} pin(s) (post ${postId})`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: SPACE_PIN_LIMIT_CODE,
           limit: SPACE_PIN_LIMIT,
           message: `This space already shows ${SPACE_PIN_LIMIT} pinned posts - unpin one first`,
@@ -200,7 +202,11 @@ export class SpacePinsService {
     const rows = (await m.query(`SELECT 1 FROM posts WHERE id = $1`, [postId])) as unknown[];
     if (rows.length === 0) {
       this.logger.log(`[PIN] refused: no post ${postId}`);
-      throw new NotFoundException({ code: POST_NOT_FOUND, message: 'Post not found' });
+      throw new NotFoundException({
+        statusCode: 404,
+        code: POST_NOT_FOUND,
+        message: 'Post not found',
+      });
     }
   }
 
@@ -223,7 +229,11 @@ export class SpacePinsService {
     ])) as { found: boolean; may: boolean }[];
     if (rows.length === 0 && actor.isGlobalAdmin) {
       this.logger.log(`[PIN] refused: no space ${spaceId}`);
-      throw new NotFoundException({ code: SPACE_NOT_FOUND, message: 'Space not found' });
+      throw new NotFoundException({
+        statusCode: 404,
+        code: SPACE_NOT_FOUND,
+        message: 'Space not found',
+      });
     }
     if (rows.length === 0 || !rows[0].may) {
       this.logger.log(`[PIN] refused: ${actor.userId} does not govern space ${spaceId}`);
@@ -234,6 +244,7 @@ export class SpacePinsService {
   /** The one typed 403 of every pin surface. */
   private forbidden(): ForbiddenException {
     return new ForbiddenException({
+      statusCode: 403,
       code: SPACE_PIN_FORBIDDEN,
       message: "Only the platform admin or a MODERATE holder of this space's BDE pins here",
     });

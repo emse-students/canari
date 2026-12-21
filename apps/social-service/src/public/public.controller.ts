@@ -365,6 +365,7 @@ export class PublicController {
       carte = await this.poster.getSoleLegacyPublished();
       if (!carte) {
         throw new BadRequestException({
+          statusCode: 400,
           code: CARTE_ERROR.PUBLIC_SPACE_REQUIRED,
           message: 'space is required: name it as <formation>:<campus>, e.g. ICM:saint-etienne',
         });

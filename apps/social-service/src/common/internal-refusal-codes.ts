@@ -40,7 +40,6 @@ export const INTERNAL_REFUSALS = {
   SUCCESSOR_INVALID: [400, 'successor must be another live account id'],
   IMAGE_UNCHECKABLE: [503, 'The image could not be checked, try again'],
   MEDIA_IDS_INVALID: [400, 'mediaIds must hold 1 to 50 ids'],
-  INTERNAL_SECRET_INVALID: [403, 'Forbidden'],
 } as const;
 
 export type InternalRefusalCode = keyof typeof INTERNAL_REFUSALS;

@@ -17,6 +17,7 @@ export const COMMENT_POST_NOT_PUBLISHED = 'COMMENT_POST_NOT_PUBLISHED';
 export function refuseUnpublishedPost(postId: string): never {
   logger.debug(`comment refused: post ${postId.slice(0, 8)} is not published yet`);
   throw new ConflictException({
+    statusCode: 409,
     code: COMMENT_POST_NOT_PUBLISHED,
     message: 'A post that is not published yet takes no comment.',
   });

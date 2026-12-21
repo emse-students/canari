@@ -328,6 +328,7 @@ export class RefundsService implements OnApplicationBootstrap {
     ) {
       this.logger.warn(`[LYDIA-REFUND] refused: invalid request on ${purchaseRecordId}`);
       throw new BadRequestException({
+        statusCode: 400,
         code: LYDIA_REFUND_INVALID,
         message: 'A refund needs a kind, a reason and, when partial, a positive amount in cents',
       });
@@ -438,6 +439,7 @@ export class RefundsService implements OnApplicationBootstrap {
           `(${viewStateOf(pending)})`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_REFUND_IN_FLIGHT,
         message: 'Another refund of this payment is not settled',
       });
@@ -448,6 +450,7 @@ export class RefundsService implements OnApplicationBootstrap {
         `[LYDIA-REFUND] refused on payment ${purchaseRecordId}: not refundable (${refusal})`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_REFUND_NOT_REFUNDABLE,
         reason: refusal,
         message: 'This payment cannot be refunded from Canari',
@@ -467,6 +470,7 @@ export class RefundsService implements OnApplicationBootstrap {
           `${sum} already refunded exceeds the ${record.amountCents} paid`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_REFUND_EXCEEDS_PAID,
         message: 'The refunds would exceed the amount paid',
         remainingCents: Math.max(0, record.amountCents - sum),
@@ -513,6 +517,7 @@ export class RefundsService implements OnApplicationBootstrap {
     if (typeof refunded !== 'boolean') {
       this.logger.warn(`[LYDIA-REFUND] ${refundId}: check refused, refunded is not a boolean`);
       throw new BadRequestException({
+        statusCode: 400,
         code: LYDIA_REFUND_INVALID,
         message: 'A check needs refunded: true or false',
       });
@@ -529,6 +534,7 @@ export class RefundsService implements OnApplicationBootstrap {
     if (row.status !== 'pending') {
       this.logger.warn(`[LYDIA-REFUND] ${refundId}: settle refused, it is already ${row.status}`);
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_REFUND_NOT_PENDING,
         message: 'This refund is no longer unconfirmed',
       });
@@ -536,6 +542,7 @@ export class RefundsService implements OnApplicationBootstrap {
     if (row.outcome === null) {
       this.logger.warn(`[LYDIA-REFUND] ${refundId}: settle refused, Lydia is still being asked`);
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_REFUND_IN_FLIGHT,
         message: 'Lydia is still being asked about this refund',
       });
@@ -545,6 +552,7 @@ export class RefundsService implements OnApplicationBootstrap {
         `[LYDIA-REFUND] ${refundId}: settle refused, Lydia confirmed it - it can only be recorded`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_REFUND_NOT_PENDING,
         message: 'Lydia confirmed this refund',
       });
@@ -563,6 +571,7 @@ export class RefundsService implements OnApplicationBootstrap {
     );
     if (settled.status === 'pending') {
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_REFUND_NOT_PENDING,
         message: 'This refund is no longer unconfirmed',
       });
@@ -1155,6 +1164,7 @@ function refusalOf(target: Target, businesses: readonly string[]): NotRefundable
 function answerOf(settled: LydiaRefund): RefundView {
   if (settled.status === 'pending' && settled.outcome !== REFUNDED_UNRECORDED) {
     throw new GatewayTimeoutException({
+      statusCode: 504,
       code: CORE_REFUND_CODES.unconfirmed,
       refund: toView(settled),
       message: 'Lydia did not confirm the refund; it is checked before any new one',
@@ -1162,6 +1172,7 @@ function answerOf(settled: LydiaRefund): RefundView {
   }
   if (settled.status === 'refused' && settled.outcome === 'not-sent') {
     throw new ServiceUnavailableException({
+      statusCode: 503,
       code: 'PAYMENT_SERVICE_NOT_READY',
       refund: toView(settled),
       message: 'The refund could not be sent; nothing was refunded',
@@ -1169,6 +1180,7 @@ function answerOf(settled: LydiaRefund): RefundView {
   }
   if (settled.status === 'refused') {
     throw new ConflictException({
+      statusCode: 409,
       code: settled.outcome,
       refund: toView(settled),
       message: 'Lydia refused the refund; nothing was refunded',

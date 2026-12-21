@@ -25,6 +25,7 @@ const logger = new Logger('DeliveryClient');
  */
 function unavailable(): ServiceUnavailableException {
   return new ServiceUnavailableException({
+    statusCode: 503,
     code: 'KEY_DISTRIBUTION_UNAVAILABLE',
     message: 'Key distribution is unavailable.',
   });

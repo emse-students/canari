@@ -7,7 +7,11 @@ import * as shared from './refusal-codes';
 import { ASSOCIATION_REFUSALS, associationRefusal } from './association-refusal-codes';
 import { FORM_REFUSALS, formAreaRefusal } from './form-refusal-codes';
 import { ADMIN_QUEUE_REFUSALS, adminQueueRefusal } from './admin-queue-refusal-codes';
-import { CHANNEL_REFUSALS, channelAreaRefusal } from './channel-refusal-codes';
+import {
+  CHANNEL_DIRECT_CODES,
+  CHANNEL_REFUSALS,
+  channelAreaRefusal,
+} from './channel-refusal-codes';
 import { INTERNAL_REFUSALS, internalAreaRefusal } from './internal-refusal-codes';
 import { MINESWEEPER_REFUSALS, minesweeperAreaRefusal } from './minesweeper-refusal-codes';
 import { POST_REFUSALS, postAreaRefusal } from './post-refusal-codes';
@@ -109,8 +113,8 @@ const BUILDER_NAMES = new Set<string>([
 
 /**
  * Whether one exception argument is a coded refusal body: a call of a REAL builder, an object
- * literal with `code` as a TOP-LEVEL key (`code: X` or the shorthand `code`) or spreading such a
- * builder, or a ternary whose two branches both are. A `code` inside a sentence or a nested
+ * literal with `code` AND `statusCode` as TOP-LEVEL keys (`code: X` or the shorthand `code`) or
+ * spreading such a builder, or a ternary whose two branches both are. A `code` inside a sentence or a nested
  * `details` object does not count.
  */
 function isCodedArgument(raw: string): boolean {
@@ -120,12 +124,17 @@ function isCodedArgument(raw: string): boolean {
     return true;
   }
   if (arg.startsWith('{') && closing(arg, 0) === arg.length - 1) {
-    return splitTop(arg.slice(1, -1), ',').some((entry) => {
-      const key = entry.trim();
-      const spread = key.match(/^\.\.\.(\w+)\(/);
-      if (spread) return BUILDER_NAMES.has(spread[1]);
-      return /^code\s*(?::|$)/.test(key);
-    });
+    const entries = splitTop(arg.slice(1, -1), ',').map((e) => e.trim());
+    if (
+      entries.some(
+        (e) => /^\.\.\.(\w+)\(/.test(e) && BUILDER_NAMES.has(e.match(/^\.\.\.(\w+)/)![1])
+      )
+    )
+      return true;
+    // A bare literal repeats the status like a builder does: without `statusCode` a client reads the
+    // body of a destructive 404 or 403 as the gateway's (`refusalOrigin`, see refusal-body.ts).
+    const hasKey = (name: string) => entries.some((e) => new RegExp(`^${name}\\s*(?::|$)`).test(e));
+    return hasKey('code') && hasKey('statusCode');
   }
   const branches = ternaryBranches(arg);
   return branches !== undefined && branches.every(isCodedArgument);
@@ -460,6 +469,18 @@ describe('every area registry', () => {
     }
   });
 
+  it('the codes told with refusalBody directly are unique too', () => {
+    const registered = new Set(rows.map(([, code]) => code));
+    const sharedCodes = new Set<string>(
+      Object.values(shared).filter((v) => typeof v === 'string') as string[]
+    );
+    expect(new Set(CHANNEL_DIRECT_CODES).size).toBe(CHANNEL_DIRECT_CODES.length);
+    for (const code of CHANNEL_DIRECT_CODES) {
+      expect(`${code} registered: ${registered.has(code)}`).toBe(`${code} registered: false`);
+      expect(sharedCodes.has(code)).toBe(false);
+    }
+  });
+
   it('control: the builders of the module that predate the registries are known too', () => {
     expect(BUILDER_NAMES.has('communityRefusal')).toBe(true);
     expect(BUILDER_NAMES.has('permissionMissingRefusal')).toBe(true);
@@ -531,7 +552,7 @@ describe('refusals told by prose alone', () => {
   it('control: the scan finds a bare sentence and ignores a coded body', () => {
     expect(proseThrows("throw new NotFoundException('Gone');")).toEqual(["'Gone'"]);
     expect(proseThrows('throw new NotFoundException(refusalBody(404, C, "m"));')).toEqual([]);
-    expect(proseThrows('throw new ForbiddenException({ code: X });')).toEqual([]);
+    expect(proseThrows('throw new ForbiddenException({ statusCode: 409, code: X });')).toEqual([]);
     expect(proseThrows("return new NotFoundException('Gone');")).toEqual(["'Gone'"]);
     expect(proseThrows('throw new NotFoundException();')).toEqual(['(no argument)']);
     expect(proseThrows("throw new ReviewCohortBoundaryException('Typed already.');")).toEqual([]);
@@ -557,10 +578,16 @@ describe('refusals told by prose alone', () => {
       proseThrows("throw new ConflictException({ ...associationRefusal('X'), a: 1 });")
     ).toEqual([]);
     expect(
-      proseThrows('throw new ConflictException(a === b ? { code: X } : { code: Y });')
+      proseThrows(
+        'throw new ConflictException(a === b ? { statusCode: 409, code: X } : { statusCode: 409, code: Y });'
+      )
     ).toEqual([]);
-    expect(proseThrows('throw new ConflictException({ code, message });')).toEqual([]);
-    expect(proseThrows('throw new ConflictException({ message: m, code: X });')).toEqual([]);
+    expect(proseThrows('throw new ConflictException({ statusCode: 400, code, message });')).toEqual(
+      []
+    );
+    expect(
+      proseThrows('throw new ConflictException({ message: m, statusCode: 409, code: X });')
+    ).toEqual([]);
   });
 
   it('control: a sentence that only MENTIONS a code, or hides it deeper, is still a bare sentence', () => {
@@ -574,12 +601,32 @@ describe('refusals told by prose alone', () => {
       proseThrows("throw new BadRequestException({ message: 'm', details: { code } });")
     ).toEqual(["{ message: 'm', details: { code } }"]);
     expect(
-      proseThrows("throw new BadRequestException({ message: 'm', details: { code: X } });")
-    ).toEqual(["{ message: 'm', details: { code: X } }"]);
+      proseThrows(
+        "throw new BadRequestException({ message: 'm', details: { statusCode: 409, code: X } });"
+      )
+    ).toEqual(["{ message: 'm', details: { statusCode: 409, code: X } }"]);
     // A spread of something that is not a builder carries no code either.
     expect(proseThrows('throw new BadRequestException({ ...base, a: 1 });')).toEqual([
       '{ ...base, a: 1 }',
     ]);
+  });
+
+  it('control: a literal with a code but no statusCode is not a coded body', () => {
+    expect(proseThrows("throw new ConflictException({ code: X, message: 'm' });")).toEqual([
+      "{ code: X, message: 'm' }",
+    ]);
+    expect(proseThrows('throw new ConflictException({ code, message });')).toEqual([
+      '{ code, message }',
+    ]);
+    expect(proseThrows('throw new ConflictException({ statusCode: 409, message: m });')).toEqual([
+      '{ statusCode: 409, message: m }',
+    ]);
+    expect(proseThrows('throw new ConflictException({ statusCode, code });')).toEqual([]);
+    expect(
+      proseThrows(
+        "throw new HttpException({ code: X, message: 'm' }, HttpStatus.TOO_MANY_REQUESTS);"
+      )
+    ).toEqual(["{ code: X, message: 'm' }"]);
   });
 
   it('control: a multi-line argument is read whole, by balanced brackets', () => {
@@ -589,14 +636,18 @@ describe('refusals told by prose alone', () => {
       )
     ).toEqual([]);
     expect(
-      proseThrows("throw new ConflictException(\n  {\n    code: X,\n    message: 'm',\n  }\n);")
+      proseThrows(
+        "throw new ConflictException(\n  {\n    statusCode: 409,\n    code: X,\n    message: 'm',\n  }\n);"
+      )
     ).toEqual([]);
     expect(
       proseThrows("throw new ConflictException(\n  {\n    message: 'code: (x)',\n  }\n);")
     ).toEqual(['{']);
     // The code of a later statement does not rescue an uncoded argument.
     expect(
-      proseThrows("throw new ConflictException('Gone');\nconst ok = { code: X, message: 'm' };")
+      proseThrows(
+        "throw new ConflictException('Gone');\nconst ok = { statusCode: 409, code: X, message: 'm' };"
+      )
     ).toEqual(["'Gone'"]);
   });
 
@@ -608,33 +659,33 @@ describe('refusals told by prose alone', () => {
     expect(proseThrows("throw new HttpException(formAreaRefusal('X'), 429);")).toEqual([]);
     expect(
       proseThrows(
-        "throw new HttpException({ code: X, message: 'm' }, HttpStatus.TOO_MANY_REQUESTS);"
+        "throw new HttpException({ statusCode: 409, code: X, message: 'm' }, HttpStatus.TOO_MANY_REQUESTS);"
       )
     ).toEqual([]);
   });
 
   it('control: a ternary is coded only when BOTH branches are, whatever follows it', () => {
     // Coded first, prose second.
-    expect(proseThrows("throw new BadRequestException(a ? { code: X } : 'Two');")).toEqual([
-      "a ? { code: X } : 'Two'",
-    ]);
+    expect(
+      proseThrows("throw new BadRequestException(a ? { statusCode: 409, code: X } : 'Two');")
+    ).toEqual(["a ? { statusCode: 409, code: X } : 'Two'"]);
     // Prose first, coded second.
-    expect(proseThrows("throw new BadRequestException(a ? 'One' : { code: Y });")).toEqual([
-      "a ? 'One' : { code: Y }",
-    ]);
+    expect(
+      proseThrows("throw new BadRequestException(a ? 'One' : { statusCode: 409, code: Y });")
+    ).toEqual(["a ? 'One' : { statusCode: 409, code: Y }"]);
     // A `:` and a code literal of LATER code must not be taken for the second branch.
     expect(
       proseThrows(
-        "throw new BadRequestException(a ? { code: X } : 'Two');\nconst o = { b: 1 };\nx({ code: Z });"
+        "throw new BadRequestException(a ? { statusCode: 409, code: X } : 'Two');\nconst o = { b: 1 };\nx({ code: Z });"
       )
-    ).toEqual(["a ? { code: X } : 'Two'"]);
+    ).toEqual(["a ? { statusCode: 409, code: X } : 'Two'"]);
     expect(proseThrows("throw new BadRequestException(a ? b(1) : c.d ? 'x' : 'y');")).toEqual([
       "a ? b(1) : c.d ? 'x' : 'y'",
     ]);
     // A nested ternary whose branches are all coded passes.
     expect(
       proseThrows(
-        'throw new BadRequestException(a ? { code: X } : b ? eventNotFoundBody() : { code: Y });'
+        'throw new BadRequestException(a ? { statusCode: 409, code: X } : b ? eventNotFoundBody() : { statusCode: 409, code: Y });'
       )
     ).toEqual([]);
   });

@@ -102,6 +102,7 @@ export async function assertNoCashierOwed(
   );
   if (claim?.claimed === true) {
     throw new ConflictException({
+      statusCode: 409,
       code: LYDIA_CASHIER_IN_FLIGHT,
       message: 'A Lydia cashier operation of this association is in flight',
     });
@@ -114,6 +115,7 @@ export async function assertNoCashierOwed(
   );
   if (live.some((row) => row.owed === true)) {
     throw new ConflictException({
+      statusCode: 409,
       code: LYDIA_CASHIERS_LIVE,
       message: 'Remove the Lydia cashiers of this association first',
     });
@@ -158,6 +160,7 @@ export async function clearClaim(
 export function confirmedOf(value: unknown): boolean {
   if (typeof value === 'boolean') return value;
   throw new BadRequestException({
+    statusCode: 400,
     code: LYDIA_CASHIER_CONFIRMED_REQUIRED,
     message:
       value === undefined
@@ -169,6 +172,7 @@ export function confirmedOf(value: unknown): boolean {
 /** The typed 409 of a claim token that is not the association's (see `LYDIA_CASHIER_CLAIM_LOST`). */
 export function claimLost(): ConflictException {
   return new ConflictException({
+    statusCode: 409,
     code: LYDIA_CASHIER_CLAIM_LOST,
     message: 'The claim of this cashier operation was cleared meanwhile',
   });

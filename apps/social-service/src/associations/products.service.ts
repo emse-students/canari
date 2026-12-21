@@ -1581,6 +1581,7 @@ export class ProductsService {
           `[COTISATION] no free tier key for association=${product.associationId.slice(0, 8)}: "${err.base}" and every suffix are taken`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: TIER_KEY_EXHAUSTED,
           message:
             'Every identifier this label could give a tier is already taken - choose another label',
@@ -1946,6 +1947,7 @@ export class ProductsService {
         `a holder already has a row of the new name`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: TIER_TAG_NAME_TAKEN,
       message: 'A holder of this tier already holds a tag of the new name',
     });
@@ -2044,6 +2046,7 @@ export class ProductsService {
         `[SHOP] memberPriceTag refused: association=${asso.id.slice(0, 8)} names no other tier`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: MEMBER_PRICE_TAG_NOT_A_TIER,
         message: 'memberPriceTag must name another cotisation tier of this association',
       });
@@ -2072,6 +2075,7 @@ export class ProductsService {
         `[COTISATION] tier key "${variantKey}" refused: shaped like an academic year`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: TIER_KEY_YEAR_SHAPED,
         message: `Tier "${variantKey}" cannot be named like an academic year (YYYY-YYYY)`,
       });
@@ -2155,6 +2159,7 @@ export class ProductsService {
             `association=${associationId.slice(0, 8)} has ${holderCount} active holder(s)`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: TIER_HAS_HOLDERS,
           message:
             'People still hold this cotisation tier; a member manager must move them to another tier first',
@@ -2194,6 +2199,7 @@ export class ProductsService {
       `[COTISATION] refused (${TIER_CHECKOUT_OPEN}): tier ${productId.slice(0, 8)} has ${open} payment(s) in progress`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: TIER_CHECKOUT_OPEN,
       message:
         'A payment for this cotisation tier is in progress; take it off sale, then try again once it is settled',
@@ -2233,6 +2239,7 @@ export class ProductsService {
         `association=${associationId.slice(0, 8)} has ${open} form payment(s) in progress`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: TIER_CHECKOUT_OPEN,
       message:
         'A payment for this cotisation tier is in progress; take it off sale, then try again once it is settled',
@@ -3430,6 +3437,7 @@ export class ProductsService {
       `[SHOP] checkout refused: product=${productId.slice(0, 8)} user=${userId.slice(0, 8)} (${reason})`
     );
     return new ConflictException({
+      statusCode: 409,
       code: CHECKOUT_IN_PROGRESS,
       message: 'Another checkout of yours is already being opened.',
     });
@@ -3445,6 +3453,7 @@ export class ProductsService {
       `[SHOP] checkout ${checkoutId.slice(0, 8)}: previous payment request still open (${reason}) - refused`
     );
     return new ConflictException({
+      statusCode: 409,
       code: PREVIOUS_CHECKOUT_OPEN,
       message:
         'A previous payment request of yours is still open. Try again once it has expired, at most 35 minutes after it was started.',
@@ -3608,6 +3617,7 @@ export class ProductsService {
           'now prices on the profile, which was not fetched while the purchase was being prepared'
       );
       throw new ConflictException({
+        statusCode: 409,
         code: PURCHASE_PRICING_CHANGED,
         message: 'The pricing of this product changed while the purchase was opened.',
       });
@@ -4021,6 +4031,7 @@ export class ProductsService {
           `holds ${facts?.heldKeys.length} tiers at once - no single tier to rank against`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: TIER_NOT_RANKABLE,
         message: 'You hold several membership tiers at once: the association must correct it first',
       });
@@ -4076,6 +4087,7 @@ export class ProductsService {
       throw requiredTags.length > 0
         ? new ForbiddenException(associationRefusal('PRODUCT_RESERVED_TO_TAGS'))
         : new ForbiddenException({
+            statusCode: 403,
             code: PRODUCT_COTISANTS_ONLY,
             message: "This product is reserved to the association's cotisants",
           });
@@ -4136,6 +4148,7 @@ export class ProductsService {
       `[SHOP] refused: product=${product.id.slice(0, 8)} already purchased by user=${userId.slice(0, 8)}`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: PRODUCT_ALREADY_PURCHASED,
       message: 'You have already purchased this product',
     });
@@ -4733,6 +4746,7 @@ export class ProductsService {
         `confirmed as ${expectDelivered ? 'already delivered' : 'to grant'}, and no longer is - nothing written`
     );
     return new ConflictException({
+      statusCode: 409,
       code: PURCHASE_CLOSING_CHANGED,
       message: 'This payment changed since the list was read: read it again before closing it.',
     });
@@ -4745,6 +4759,7 @@ export class ProductsService {
         `${record.status}${record.userId ? '' : ' with no buyer account'}`
     );
     return new ConflictException({
+      statusCode: 409,
       code: PURCHASE_NOT_CLOSABLE,
       message: 'Only a payment marked paid and not delivered can be closed.',
     });
@@ -4756,6 +4771,7 @@ export class ProductsService {
       `[SHOP] closing refused (${PURCHASE_ALREADY_CLOSED}): purchase=${purchaseId.slice(0, 8)} was already closed`
     );
     return new ConflictException({
+      statusCode: 409,
       code: PURCHASE_ALREADY_CLOSED,
       message: 'The outcome of this payment was already recorded.',
     });
@@ -4932,6 +4948,7 @@ export class ProductsService {
         `assoc=${asso.id.slice(0, 8)}`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: ASSOCIATION_ARCHIVED,
       message: 'This association is archived: its products are no longer sold.',
     });

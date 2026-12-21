@@ -449,7 +449,7 @@ function calendarDateRefusal(
   code: (typeof CALENDAR_ERROR_CODES)[keyof typeof CALENDAR_ERROR_CODES],
   message: string
 ): BadRequestException {
-  return new BadRequestException({ code, message });
+  return new BadRequestException({ statusCode: 400, code, message });
 }
 
 /** CRUD, logo management, membership, and payment-account helpers for student associations. */
@@ -519,6 +519,7 @@ const MANAGES_NO_BUSINESS_SQL = `(SELECT ${managedVendorTokenSql('x', 'b')}
 
 function responsableAlreadySet(): ConflictException {
   return new ConflictException({
+    statusCode: 409,
     code: LYDIA_RESPONSABLE_ALREADY_SET,
     message: 'This association already has a Responsable',
   });
@@ -526,6 +527,7 @@ function responsableAlreadySet(): ConflictException {
 
 function responsablePhoneLocked(): ConflictException {
   return new ConflictException({
+    statusCode: 409,
     code: LYDIA_RESPONSABLE_PHONE_LOCKED,
     message: 'An earlier number change of the Responsable is not finished',
   });
@@ -533,6 +535,7 @@ function responsablePhoneLocked(): ConflictException {
 
 function lydiaBusinessChanged(): ConflictException {
   return new ConflictException({
+    statusCode: 409,
     code: LYDIA_BUSINESS_CHANGED,
     message: 'The Lydia Business of this association changed meanwhile',
   });
@@ -915,6 +918,7 @@ export class AssociationsService {
     }
     this.logger.error(`[slug] no free slug in ${SLUG_MAX_ATTEMPTS} attempts for "${dto.name}"`);
     throw new BadRequestException({
+      statusCode: 400,
       code: SLUG_EXHAUSTED,
       message: 'No free slug could be derived from this name',
     });
@@ -1244,6 +1248,7 @@ export class AssociationsService {
     if (known.length === 0) {
       this.logger.warn(`[create] first admin ${firstAdmin.userId.slice(0, 8)} names no account`);
       throw new BadRequestException({
+        statusCode: 400,
         code: ADMIN_ASSOCIATION_ERROR.FIRST_ADMIN_UNKNOWN,
         message: 'The first admin picked names no account.',
       });
@@ -1479,6 +1484,7 @@ export class AssociationsService {
           `[ASSO] association=${id.slice(0, 8)} refused neutralEventColor: not a BDE`
         );
         throw new ForbiddenException({
+          statusCode: 403,
           code: CALENDAR_NEUTRAL_ERROR_CODES.COLOUR_NOT_A_BDE,
           message: 'Only a BDE chooses the colour of neutral events',
         });
@@ -1499,6 +1505,7 @@ export class AssociationsService {
         `[ASSO] association=${id.slice(0, 8)} refused: the neutral events colour would equal the association colour`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: CALENDAR_NEUTRAL_ERROR_CODES.COLOUR_IS_THE_BDE_COLOUR,
         message: 'The colour of neutral events must differ from the association colour',
       });
@@ -1639,6 +1646,7 @@ export class AssociationsService {
         `[DEPENDENCY] DELETE ${id} refused to a non-admin: governs ${governs} space(s), ${children} child(ren)`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: DEPENDENCY_DELETE_ADMIN_ONLY,
         message:
           'Only the platform admin deletes an association that governs a space or has children',
@@ -2250,6 +2258,7 @@ export class AssociationsService {
         `updateMemberRole: membership changed or gone since its read association=${associationId} target=${targetUserId.slice(0, 8)} affected=${updated.affected ?? 'unknown'}`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: MEMBER_CHANGED_MEANWHILE,
         message: 'This member changed meanwhile, retry.',
       });
@@ -2349,6 +2358,7 @@ export class AssociationsService {
         `removeMember: membership changed or gone since its read association=${associationId} affected=${deleted.affected ?? 'unknown'}`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: MEMBER_CHANGED_MEANWHILE,
         message: 'This member changed meanwhile, retry.',
       });
@@ -2425,6 +2435,7 @@ export class AssociationsService {
         `${leaving ? 'leaver' : 'member removed'} is the Lydia Responsable - the role is handed over first`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: LYDIA_RESPONSABLE_MUST_HAND_OVER,
       message: 'The Lydia Responsable hands the role over before leaving',
     });
@@ -2529,6 +2540,7 @@ export class AssociationsService {
       `[MEMBER-CEILING] ${what} refused: association=${associationId} would lose its last member manager`
     );
     throw new BadRequestException({
+      statusCode: 400,
       code: LAST_MEMBER_MANAGER,
       message: 'Impossible de retirer le dernier administrateur de cette association',
     });
@@ -2795,6 +2807,7 @@ export class AssociationsService {
           `[AGENDA] post link refused: event ${sanitizeLog(ev.id.slice(0, 8))} is neither organised nor co-organised by ${sanitizeLog(associationId.trim().slice(0, 8))}`
         );
         throw new BadRequestException({
+          statusCode: 400,
           code: POST_EVENT_NOT_OF_AUTHOR_ASSOCIATION,
           message:
             'An agenda event can be linked only to a post of the association that organises it or of one that co-organises it',
@@ -2923,6 +2936,7 @@ export class AssociationsService {
     if (f.status === FORM_DRAFT) {
       this.logger.debug(`[AGENDA] link refused: form ${formId.slice(0, 8)} is a draft`);
       throw new BadRequestException({
+        statusCode: 400,
         code: FORM_IS_DRAFT,
         message: 'A draft form cannot be linked to an event: publish it first.',
       });
@@ -3870,7 +3884,7 @@ export class AssociationsService {
     this.logger.log(
       `[MODERATION] refused user=${sanitizeLog((userId ?? '').slice(0, 8))} target=${target.kind}:${sanitizeLog(target.id)} code=${code}`
     );
-    throw new ForbiddenException({ code, message });
+    throw new ForbiddenException({ statusCode: 403, code, message });
   }
 
   /** Is `target` published in an institution's or a BDE's name (`MODERATION_RESERVED_SQL`)? */
@@ -4211,6 +4225,7 @@ export class AssociationsService {
         `[AGENDA_SIG] refused campus=${selection.campus} formation=${selection.formation} for ${userId.slice(0, 8)}: outside their spaces`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: AGENDA_SELECTION_FORBIDDEN,
         message: 'You can only subscribe to the agenda of your own campus and formations',
       });
@@ -4234,6 +4249,7 @@ export class AssociationsService {
         `[AGENDA_SIG] refused a legacy signature for ${userId.slice(0, 8)}: not a pair (shape=${legacyAgendaLinkShape(selection)})`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: AGENDA_SELECTION_FORBIDDEN,
         message: 'Update the app to subscribe to this agenda',
       });
@@ -6063,6 +6079,7 @@ ${rejectionReason}`
         `[LYDIA] Business link refused on association ${sanitizeLog(id)}: a Business is already linked`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_ACCOUNT_ALREADY_LINKED,
         message: 'A Lydia Business is already linked to this association',
       });
@@ -6997,6 +7014,7 @@ ${rejectionReason}`
           `Business still waits for Lydia's validation`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_BUSINESS_PENDING_VALIDATION,
         message: 'The Lydia Business of this association is waiting for Lydia to validate it',
       });
@@ -7006,6 +7024,7 @@ ${rejectionReason}`
         `[LYDIA] enrolment refused on association ${sanitizeLog(id)}: a Business is linked`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_ACCOUNT_ALREADY_LINKED,
         message: 'A Lydia Business is already linked to this association',
       });
@@ -7015,6 +7034,7 @@ ${rejectionReason}`
         `${asso.startedAt ? new Date(asso.startedAt).toISOString() : 'an unknown time'}`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: LYDIA_ENROLMENT_IN_FLIGHT,
       message: 'An enrolment of this association is in flight; its outcome must be checked first',
     });
@@ -7175,6 +7195,7 @@ ${rejectionReason}`
       );
     }
     throw new ConflictException({
+      statusCode: 409,
       code: LYDIA_CASHIER_PHONE_IN_USE,
       message: 'This number already is a cashier number',
     });
@@ -7275,6 +7296,7 @@ ${rejectionReason}`
           `[LYDIA] Responsable claim refused on ${sanitizeLog(id)}: another cashier operation is in flight`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: LYDIA_RESPONSABLE_IN_FLIGHT,
           message:
             'A Responsable is being added to this association; its outcome must be known first',
@@ -7633,6 +7655,7 @@ ${rejectionReason}`
         );
         if (taken.n > 0) {
           throw new ConflictException({
+            statusCode: 409,
             code: LYDIA_BUSINESS_HOLDS_PAYMENTS,
             message: 'This Lydia Business took payments that may still be confirmed or refunded',
           });
@@ -8137,6 +8160,7 @@ ${rejectionReason}`
           `of receiver ${parentAssociationId.slice(0, 8)} nor the platform administrator`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: DELEGATION_ACCEPT_RECEIVER_ONLY,
         message: "Only the receiving association's own managers may accept a payment delegation",
       });
@@ -8247,6 +8271,7 @@ ${rejectionReason}`
           `manager of receiver ${parentAssociationId.slice(0, 8)} nor the platform administrator`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: DELEGATION_REVOKE_RECEIVER_ONLY,
         message: "Only the receiving association's own managers may refuse or end a delegation",
       });
@@ -8352,6 +8377,7 @@ ${rejectionReason}`
           : `- requester ${childId.slice(0, 8)} already receives ${childReceives} approved delegation(s)`)
     );
     throw new ConflictException({
+      statusCode: 409,
       code: DELEGATION_CHAIN_REFUSED,
       message: parentDelegates
         ? 'The receiving association itself delegates its payments and cannot receive a delegation'

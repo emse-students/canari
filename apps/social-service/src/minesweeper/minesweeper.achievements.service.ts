@@ -619,6 +619,7 @@ export class MinesweeperAchievementsService {
         // A TYPED, RETRYABLE answer (409 + code): the first-dig ping that sets `playedAt` is fire-and-forget and may
         // land AFTER this declaration, so the client keeps the debt on this code instead of dropping it as a verdict.
         throw new ConflictException({
+          statusCode: 409,
           code: 'challenge_not_started',
           message: 'Challenge was never started',
         });

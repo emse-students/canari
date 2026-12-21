@@ -58,6 +58,7 @@ export function assertNotReplay(post: Pick<PostRow, 'id' | 'kind'>, logger: Logg
   if (post.kind !== 'replay') return;
   logger.debug(`[REPOST] ${post.id} is a live replay: refused (D6)`);
   throw new ForbiddenException({
+    statusCode: 403,
     code: 'POST_REPLAY_NOT_REPOSTABLE',
     message: 'A live replay cannot be reposted',
   });

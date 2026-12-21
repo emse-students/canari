@@ -286,6 +286,7 @@ export class PostsController {
         `[PUBLISHED_BY] refused: ${associationId ? 'both publishers' : 'no publisher'} named - 400`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: 'PUBLISHED_BY_ONE_PUBLISHER',
         message: 'Name exactly one of associationId and authorId',
       });
@@ -760,6 +761,7 @@ export class PostsController {
     });
     if (!mayModerate) {
       throw new ForbiddenException({
+        statusCode: 403,
         code: MODERATOR_REQUIRED,
         message: 'Content moderator required',
       });

@@ -94,6 +94,7 @@ function asFormationValues(value: unknown, where: string): string[] {
   const unknown = values.filter((v) => !known.includes(v));
   if (unknown.length > 0) {
     throw new BadRequestException({
+      statusCode: 400,
       code: AUDIENCE_FORMATION_UNKNOWN,
       message: `${where} names a formation no profile carries; known: ${known.join(', ')}.`,
     });
@@ -213,6 +214,7 @@ export function parseAudienceCondition(
   // `cotisation` beside it): a newer client words the code, an older one shows the sentence.
   if (doc.cotisation !== undefined && doc.notCotisation !== undefined) {
     throw new BadRequestException({
+      statusCode: 400,
       code: AUDIENCE_COTISATION_BOTH_MODES,
       message:
         `${where} both requires and excludes a cotisation: keep one of the two ` +

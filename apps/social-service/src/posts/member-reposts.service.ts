@@ -372,6 +372,7 @@ export class MemberRepostsService {
       if (gone.length === 0) {
         this.logger.debug(`[REPOST-M] ${postId.slice(0, 8)} author removal: no listed repost`);
         throw new NotFoundException({
+          statusCode: 404,
           code: MEMBER_REPOST_CODES.notListed,
           message: 'Repost not found',
         });

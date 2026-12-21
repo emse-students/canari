@@ -163,6 +163,7 @@ export class SealedStateWriterService {
         `[STATE] put REFUSED ${jump ? 'jump' : 'stale'} workspace=${workspaceId.slice(0, 8)} kind=${body.kind} counter=${body.counter} current=${currentCounter}`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: jump ? SEALED_STATE_COUNTER_JUMP : SEALED_STATE_COUNTER_STALE,
         message: jump
           ? `The counter is more than ${SEALED_STATE_MAX_COUNTER_STEP} above the current one.`
@@ -224,6 +225,7 @@ export class SealedStateWriterService {
           `[STATE] confirm REFUSED not pending workspace=${workspaceId.slice(0, 8)} kind=${kind} session=${sessionId.slice(0, 8)} pending=${pending ? 'other' : 'none'}`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: SEALED_STATE_NOT_PENDING,
           message: 'That session is not the pending record.',
           currentSessionId: current?.sessionId ?? null,
@@ -234,6 +236,7 @@ export class SealedStateWriterService {
           `[STATE] confirm REFUSED another writer's pending row workspace=${workspaceId.slice(0, 8)} kind=${kind}`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: SEALED_STATE_NOT_PENDING,
           message: 'That pending record is not the caller own.',
           currentSessionId: current?.sessionId ?? null,
@@ -252,6 +255,7 @@ export class SealedStateWriterService {
           `[STATE] confirm REFUSED plaintext moved workspace=${workspaceId.slice(0, 8)} kind=${kind} based=${pending.basedOnPlainRev} now=${plainRev}`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: SEALED_STATE_PLAIN_MOVED,
           message: 'The plaintext changed since this record was sealed.',
           plainRev,
@@ -275,6 +279,7 @@ export class SealedStateWriterService {
         `[STATE] confirm REFUSED stale workspace=${workspaceId.slice(0, 8)} kind=${kind} pending=${result.pendingCounter} current=${result.staleAgainst}`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: SEALED_STATE_COUNTER_STALE,
         message: 'The counter is not above the current one.',
         currentCounter: result.staleAgainst,
@@ -451,6 +456,7 @@ export class SealedStateWriterService {
     if (isSealedStateWriterEnabled()) return;
     this.logger.debug(`[STATE] ${what} refused: the writer switch is off`);
     throw new ServiceUnavailableException({
+      statusCode: 503,
       code: SEALED_STATE_WRITER_OFF,
       message: 'The sealed state writer is off.',
     });
@@ -458,7 +464,11 @@ export class SealedStateWriterService {
 
   private bad(what: string): BadRequestException {
     this.logger.warn(`[STATE] bad request: ${what}`);
-    return new BadRequestException({ code: SEALED_STATE_BAD_REQUEST, message: what });
+    return new BadRequestException({
+      statusCode: 400,
+      code: SEALED_STATE_BAD_REQUEST,
+      message: what,
+    });
   }
 
   private parseKind(kind: unknown): SealedStateKind {

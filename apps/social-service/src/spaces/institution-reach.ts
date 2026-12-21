@@ -133,7 +133,7 @@ export async function institutionReachOptionsOffered(
 
 function refuse(code: string, message: string, detail: string): never {
   logger.warn(`[INSTITUTION_REACH] refused (${code}): ${detail}`);
-  throw new BadRequestException({ code, message });
+  throw new BadRequestException({ statusCode: 400, code, message });
 }
 
 /**

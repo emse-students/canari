@@ -602,6 +602,7 @@ export class PostInteractionsService {
           `[PERM] comment edit refused: not its author user=${userId.slice(0, 8)} post=${postId.slice(0, 8)} moderator=${viewer.isModerator}`
         );
         throw new ForbiddenException({
+          statusCode: 403,
           code: COMMENT_EDIT_AUTHOR_ONLY,
           message: "Only a comment's author may change its text",
         });
@@ -672,6 +673,7 @@ export class PostInteractionsService {
             `[PERM] comment ${hide ? 'hide' : 'restore'} refused user=${userId.slice(0, 8)} post=${postId.slice(0, 8)} comment=${commentId.slice(0, 12)}`
           );
           throw new ForbiddenException({
+            statusCode: 403,
             code: hide ? COMMENT_HIDE_FORBIDDEN : COMMENT_RESTORE_FORBIDDEN,
             message: hide
               ? "Only the post's publisher may hide a comment under it"
@@ -855,6 +857,7 @@ export class PostInteractionsService {
             });
           }
           throw new ForbiddenException({
+            statusCode: 403,
             code: COMMENT_DELETE_FORBIDDEN,
             message: 'You may not delete this comment',
           });
@@ -888,6 +891,7 @@ export class PostInteractionsService {
               `[OWED] comment delete refused: ${unseen.length} reply(ies) not seen by the writer post=${postId.slice(0, 8)}`
             );
             throw new ConflictException({
+              statusCode: 409,
               code: COMMENT_CHANGED,
               message: 'The comment received replies since you asked to delete it',
             });
