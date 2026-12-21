@@ -1,6 +1,6 @@
 ## P2 - UI homogeneity: drain the raw controls in seven zones, then the ratchet reaches zero
 
-target: 1.12.1
+target: 1.12.2
 
 **Wrong:** hand-drawn `<button>`, `<select>` and text `<input>` remain outside `components/ui/`
 ([decision](../decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md)). Each zone below is one pull

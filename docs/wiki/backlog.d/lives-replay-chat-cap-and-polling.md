@@ -1,6 +1,6 @@
 ## P2 - Lives: replay, chat, viewer cap, moderation, broadcast and polling
 
-target: 1.12.1
+target: 1.12.2
 
 Consolidated by chantier (owner, 2026-12-14). Reduced 2026-12-17: the card length, the per-live seat sets and the told poll interval are built. Readings that carry the `Reading owed - ` title stay separate entries.
 
