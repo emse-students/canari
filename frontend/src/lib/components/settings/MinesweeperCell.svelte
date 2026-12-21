@@ -104,7 +104,7 @@
   variant="bare"
   type="button"
   data-cell={index}
-  class="ms-cell font-display box-border flex h-[length:var(--ms-cell)] w-[length:var(--ms-cell)] shrink-0 cursor-default touch-manipulation items-center justify-center text-(length:--ms-glyph) font-bold select-none focus-visible:ring-inset {tone} {numberColor} {ring}"
+  class="ms-cell font-display focus-visible:ring-text-main/40 box-border flex h-[length:var(--ms-cell)] w-[length:var(--ms-cell)] shrink-0 cursor-default touch-manipulation items-center justify-center text-(length:--ms-glyph) font-bold select-none focus-visible:ring-3 focus-visible:ring-inset {tone} {numberColor} {ring}"
   data-hint={highlight ?? undefined}
   aria-label={hintLabel}
 >

@@ -1324,23 +1324,17 @@
       </Button>
       {#if hintOffered}
         <!-- The miner's lamp (unranked only; owner, 2026-11-27, was a bulb): lights what justifies the next certain move, never the move.
-             The chip is the wrapper because `.ms-chip` is scoped here and cannot reach into `Button`. -->
-        <div
-          class="ms-chip pointer-events-auto rounded-full shadow-md backdrop-blur-sm {hintReady
-            ? ''
-            : 'opacity-50'}"
+             Disabled while no move is certain: the bare Button dims itself. -->
+        <Button
+          variant="bare"
+          onclick={showHint}
+          disabled={!hintReady}
+          aria-label={m.minesweeper_hint()}
+          title={m.minesweeper_hint()}
+          class="ms-chip text-text-main pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full shadow-md backdrop-blur-sm"
         >
-          <Button
-            variant="bare"
-            onclick={showHint}
-            disabled={!hintReady}
-            aria-label={m.minesweeper_hint()}
-            title={m.minesweeper_hint()}
-            class="text-text-main flex h-12 w-12 items-center justify-center rounded-full"
-          >
-            <MinerLamp lit={hint !== null} size={26} />
-          </Button>
-        </div>
+          <MinerLamp lit={hint !== null} size={26} />
+        </Button>
       {/if}
     </div>
 

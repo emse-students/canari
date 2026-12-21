@@ -102,7 +102,10 @@
             placeholder={DELETION_CONFIRM_WORD}
             disabled={deleting}
             class="max-w-xs"
-            inputClass="font-mono font-bold"
+            autocomplete="off"
+            spellcheck="false"
+            autocapitalize="off"
+            inputClass="font-mono font-bold border-red-500/30! bg-red-500/5! text-red-400! placeholder-red-500/30!"
           />
           {#if deletionError}
             <p

@@ -1229,9 +1229,9 @@
               if (e.key === 'Escape') cancelRename();
             }}
             maxlength={120}
-            class="max-w-100 min-w-30"
-            inputClass="font-bold"
-            style="width:{Math.max(120, editedName.length * 10)}px;"
+            class="max-w-full min-w-0"
+            inputClass="font-bold min-w-30"
+            style="width:min(100%, {Math.min(400, Math.max(120, editedName.length * 10))}px);"
           />
         {:else}
           <Button
