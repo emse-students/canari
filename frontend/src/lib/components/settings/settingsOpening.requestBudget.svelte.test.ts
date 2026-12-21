@@ -68,9 +68,8 @@ describe('the settings sections - request budget', () => {
       document.body.appendChild(target);
       handles.push(mount(SECTION[key], { target, props: {} }));
       flushSync();
-      for (let i = 0; i < 5; i++) await tick();
-      await new Promise((r) => setTimeout(r, 20));
-      expect(requests.list.length).toBeGreaterThan(0);
+      await vi.waitFor(() => expect(requests.list.length).toBeGreaterThan(0));
+      for (let i = 0; i < 10; i++) await tick();
       expect(distinctDynamicSegments(requests.list).length).toBeLessThanOrEqual(OPENING_CEILING);
     });
   }
