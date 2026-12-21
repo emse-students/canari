@@ -50,6 +50,7 @@ import {
   mkChannelInviteEnvelope,
   mkChannelInviteSentEnvelope,
   channelInviteMessageId,
+  groupNameNoticeId,
 } from '$lib/envelope';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
 import { noteIntegrityFinding } from '$lib/mls-client/integrityFindings';
@@ -287,6 +288,7 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
   // Defaults to the MLS frame id; a card overrides it with an id derived from the invitation so
   // the replay converges on the bubble the live path already wrote instead of duplicating it.
   let systemMessageId: string | undefined = parsed.messageId || undefined;
+  // (An empty id stays undefined: such a notice is refused below, never given a random one.)
 
   try {
     let data: Record<string, any> = {};
@@ -350,6 +352,13 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
             'groupRenamed',
             { newName: outcome.row.name },
             senderNorm
+          );
+          // The live handler's derivation, from the same frame data: one row for one statement.
+          systemMessageId ??= groupNameNoticeId(
+            conversationId,
+            senderNorm,
+            outcome.row.name,
+            appMessageSentAtMs(parsed.sentAt) ?? parseServerTimestampMs(msg.timestamp)
           );
         }
       } else if (outcome && 'refused' in outcome) {
@@ -942,6 +951,14 @@ export async function applyReplaySystemEvent(ctx: ReplaySystemEventCtx): Promise
     console.warn(
       `[HISTORY_REPLAY] System event '${parsed.system.event}' in ${conversationId.slice(0, 8)}… could not be applied - skipped: ${String(e).slice(0, 160)}`
     );
+  }
+
+  if (systemContent && !systemMessageId) {
+    // The live writer's verdict (`writeNotice`): an id minted here would duplicate on the next replay.
+    console.error(
+      `[HISTORY_REPLAY] REFUSED to draw '${parsed.system.event}' in ${conversationId.slice(0, 8)}...: the frame carries no message id and none is derivable`
+    );
+    return;
   }
 
   if (systemContent) {

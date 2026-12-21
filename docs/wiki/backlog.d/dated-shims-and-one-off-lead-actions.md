@@ -13,7 +13,3 @@ Decided by the owner on 2026-12-07 ("Remise à zéro après la 1.9.0"): dev hold
 ### P3 - revisit the `DEVICE_REVOKED` refusal that carries no reason, on 2026-12-31
 
 Once no server without migration 040 can answer, the accusing wording about an older server in `classifyRevokedDeviceRefusal` goes; the safe reading (an unexplained `DEVICE_REVOKED` is the owner's) stays. Measure first that every estate runs 040, then remove. Details: [legacy-compatibility](../legacy-compatibility.md#revisit-2026-12-31---a-device_revoked-refusal-that-does-not-say-who-revoked-the-device).
-
-### P3 - the id-less visible system notice shim is removed once the archive is past 2026-12-15
-
-The date has passed: the archive no longer holds a visible system notice written without a `message_id` (90-day retention). Make `messageId` required on `SystemEventContext` (`systemMessageHandler.ts`) and drop the replay's `parsed.messageId || undefined`. First check that `minClientVersion` names a version that mints the id (that retires the live half, not the date). Details: [legacy-compatibility](../legacy-compatibility.md#2026-12-15---a-visible-system-notice-with-no-message_id).

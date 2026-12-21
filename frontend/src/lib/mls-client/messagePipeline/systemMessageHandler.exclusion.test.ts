@@ -61,7 +61,7 @@ describe('handleSystemEvent - memberRemoved (self-exclusion)', () => {
   });
 
   it("exclusion d'un AUTRE membre -> simple message systeme, conversation intacte", async () => {
-    const ctx = makeCtx({ senderNorm: 'admin', userId: 'me' });
+    const ctx = makeCtx({ senderNorm: 'admin', userId: 'me', messageId: 'frame-id' });
     await handleSystemEvent('memberRemoved', { targetUser: 'other' }, ctx as any);
 
     expect(ctx.addMessageToChat).toHaveBeenCalled();
