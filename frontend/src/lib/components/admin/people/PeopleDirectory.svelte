@@ -317,7 +317,7 @@
             </Button>
             <Toggle
               bind:checked={flags[user.id]}
-              label={m.admin_users_admin_label()}
+              label={flags[user.id] ? m.admin_users_admin_label() : m.admin_users_not_admin_label()}
               disabled={own}
               busy={saving[user.id]}
               onchange={(checked) => void toggleAdmin(user, checked)}

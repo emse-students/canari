@@ -1634,6 +1634,7 @@
   "admin_users_search_placeholder": "Search for a user…",
   "admin_users_empty": "No user found.",
   "admin_users_admin_label": "Administrator",
+  "admin_users_not_admin_label": "Not an administrator",
   "admin_flag_grant_confirm": "Grant global administrator rights to {name}? This person will be able to change everything on the platform: profiles, spaces, configuration.",
   "admin_flag_grant_button": "Grant the rights",
   "admin_flag_revoke_confirm": "Remove the administrator rights of {name}? Their sessions will be closed: they will have to sign in again.",
