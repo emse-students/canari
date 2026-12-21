@@ -32,7 +32,7 @@ test-keystore = []
 # weigh it by storage label, which needs the same decoder the writer used.
 ciborium = "0.2.2"
 # Makes the signatures only a lax verifier accepts (`vss/tests.rs`). The version `ed25519-dalek` uses.
-curve25519-dalek = "4.1"
+curve25519-dalek = "5.1"
 criterion = { version = "0.8", features = ["html_reports"] }
 
 [[bench]]
