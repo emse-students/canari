@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import {
   activeOriginSlot,
   activeOriginUrl,
@@ -35,8 +35,8 @@ function scripted(answers: Record<string, Answer>) {
   return { impl: impl as unknown as typeof fetch, asked };
 }
 
-let warn: ReturnType<typeof vi.spyOn>;
-let info: ReturnType<typeof vi.spyOn>;
+let warn: MockInstance<typeof console.warn>;
+let info: MockInstance<typeof console.info>;
 
 beforeEach(() => {
   resetOriginChoiceForTests();
