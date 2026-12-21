@@ -616,44 +616,61 @@ maybe('the sealed state writer against PostgreSQL', () => {
 
     it('an account erasure of a salon ALLOWLIST member who minted its record: the salon row, then the records (no 40P01)', async () => {
       // MUTATION: moving `sealed_state_records_minter` BEFORE `channel_allowed_users` in
-      // ERASURE_ROW_STATEMENTS restores the cycle: the erasure holds the record and waits for the
-      // salon row, the confirm holds the salon row `FOR SHARE` and waits for the record (40P01).
+      // ERASURE_ROW_STATEMENTS restores the cycle: the stamp holds the record and then waits for the
+      // salon row, which the confirm holds `FOR SHARE` while it waits for the record (40P01).
+      // The confirm's own locks are taken by hand here, in its order, so the overlap is not left to
+      // timing: it holds the salon row, THEN the erasure runs, THEN the confirm asks for the record.
       await writer.put(ws, 'chm', salonBody(publicSalon, { sessionId: 'AL', counter: 1 }));
       await q(`UPDATE channels SET "isPrivate" = true, "allowedUsers" = 'chm' WHERE id = $1`, [
         publicSalon,
       ]);
-      const labels = ['channel_workspaces', 'channel_allowed_users', 'sealed_state_records_minter'];
-      const statements = labels
-        .map((label) => ERASURE_ROW_STATEMENTS.findIndex((st) => st.label === label))
-        .map((i) => ERASURE_ROW_STATEMENTS[i]);
-      // The list's own order is what the erasure runs: the records come after both plaintext tables.
-      const order = labels.map((l) => ERASURE_ROW_STATEMENTS.findIndex((st) => st.label === l));
-      expect(order[2]).toBeGreaterThan(order[0]);
-      expect(order[2]).toBeGreaterThan(order[1]);
-      const inListOrder = [...statements].sort(
-        (a, b) => ERASURE_ROW_STATEMENTS.indexOf(a) - ERASURE_ROW_STATEMENTS.indexOf(b)
-      );
+      const labels = ['channel_allowed_users', 'sealed_state_records_minter'];
+      const inListOrder = ERASURE_ROW_STATEMENTS.filter((st) => labels.includes(st.label));
+      expect(inListOrder.map((st) => st.label)).toEqual(labels);
+
+      const confirm = ds.createQueryRunner();
+      await confirm.connect();
+      await confirm.startTransaction();
       const erasure = ds.createQueryRunner();
       await erasure.connect();
       await erasure.startTransaction();
       try {
-        let confirm: Promise<{ status: number; code?: string }> | undefined;
-        for (const [i, st] of inListOrder.entries()) {
-          await erasure.query(st.sql, st.sql.includes('$2') ? ['chm', 'deleted'] : ['chm']);
-          if (i === 0) {
-            // The confirm starts after the erasure's first write and meets whatever it holds.
-            confirm = outcome(
-              writer.confirm(ws, 'chm', { kind: 'salon', channelId: publicSalon, sessionId: 'AL' })
-            );
-            await new Promise((r) => setTimeout(r, 400));
-          }
-        }
-        await erasure.commitTransaction();
-        expect(await confirm).toEqual({ status: 200 });
+        // The confirm's first lock: the salon row, shared.
+        await confirm.query(`SELECT 1 FROM channels WHERE "id" = $1 FOR SHARE`, [publicSalon]);
+        // The erasure, statement by statement in the list's order, without waiting on a blocked one.
+        const erasureRun = (async () => {
+          for (const st of inListOrder) await erasure.query(st.sql, ['chm']);
+          await erasure.commitTransaction();
+        })();
+        const erasureOutcome = erasureRun.then(
+          () => 'done',
+          (e: Error) => e.message
+        );
+        await new Promise((r) => setTimeout(r, 400));
+        // The confirm's second lock: the records of the salon.
+        const confirmOutcome = confirm
+          .query(`SELECT 1 FROM sealed_state_records WHERE "channelId" = $1 FOR UPDATE`, [
+            publicSalon,
+          ])
+          .then(
+            () => 'locked',
+            (e: Error) => e.message
+          );
+        // The confirm finishes first (the erasure waits for its share lock), then the erasure may go on.
+        const second = await confirmOutcome;
+        if (second === 'locked') await confirm.commitTransaction();
+        else await confirm.rollbackTransaction();
+        const first = await erasureOutcome;
+        expect(second).toBe('locked');
+        expect(first).toBe('done');
       } finally {
         if (erasure.isTransactionActive) await erasure.rollbackTransaction();
+        if (confirm.isTransactionActive) await confirm.rollbackTransaction();
         await erasure.release();
+        await confirm.release();
       }
+      // The stamp landed once the erasure committed.
+      expect(await rows(`"minterErasedAt" IS NOT NULL`)).toHaveLength(1);
     });
 
     it('a community deletion locks the workspace and every salon row before the records (no 40P01)', async () => {
@@ -796,6 +813,35 @@ maybe('the sealed state writer against PostgreSQL', () => {
       ]);
       expect(await writer.myPendingFor(ws, 'chm')).toEqual([]);
       expect(await writer.myPendingFor(ws, 'adm')).toEqual([]);
+    });
+  });
+
+  describe('the list answer is ONE snapshot (records, myPending, plainRevs)', () => {
+    it('a confirm committing between the reads cannot give the old current row and no pending row', async () => {
+      // MUTATION: reading the three on the pool's manager instead of one REPEATABLE READ transaction
+      // lets the confirm land between them: the records are the old ones and `myPending` is empty.
+      const { SealedStateService } = await import('./sealed-state.service');
+      const reader = new SealedStateService(
+        ds.getRepository(SealedStateRecord),
+        ds.getRepository(ChannelMember),
+        ds.getRepository(Channel),
+        ds.getRepository(ChannelRole)
+      );
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'old' }));
+      await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'old' });
+      await writer.put(ws, 'adm', body({ counter: 2, sessionId: 'new' }));
+      const snap = await writer.readSnapshot(ws, 'adm', async (em) => {
+        const records = await reader.listForUser(ws, 'adm', em);
+        // Between the first read and the others, from ANOTHER connection: the pending row is promoted.
+        await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'new' });
+        return records;
+      });
+      expect(snap.records.map((r) => r.sessionId)).toEqual(['old']);
+      expect(snap.myPending.map((r) => r.sessionId)).toEqual(['new']);
+      // The next read sees the committed world: the new record, nothing pending.
+      const after = await writer.readSnapshot(ws, 'adm', (em) => reader.listForUser(ws, 'adm', em));
+      expect(after.records.map((r) => r.sessionId)).toEqual(['new']);
+      expect(after.myPending).toEqual([]);
     });
   });
 

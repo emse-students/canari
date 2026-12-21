@@ -16,6 +16,7 @@ import {
   permissionMissingRefusal,
 } from './community-refusals';
 import { channelIsListedFor, rolesGrantManageWorkspace } from './channel.service';
+import type { SealedStateRecordView } from './sealed-state.service';
 import type {
   ConfirmSealedStateRecordDto,
   PutSealedStateRecordDto,
@@ -286,8 +287,8 @@ export class SealedStateWriterService {
    * The plaintext revisions a writer seals against: the community's and the roles', and each
    * salon LISTED to the caller (the same rule as the list of records).
    */
-  async plainRevsFor(workspaceId: string, userId: string): Promise<PlainRevs> {
-    const listed = await this.listedTo(workspaceId, userId);
+  async plainRevsFor(workspaceId: string, userId: string, em?: EntityManager): Promise<PlainRevs> {
+    const listed = await this.listedTo(workspaceId, userId, em);
     if (!listed) return { community: 0, roles: 0, salons: {} };
     const out: Record<string, number> = {};
     for (const salon of listed.salons) out[salon.id] = Number(salon.plainRev ?? 0);
@@ -305,10 +306,11 @@ export class SealedStateWriterService {
    */
   async myPendingFor(
     workspaceId: string,
-    userId: string
+    userId: string,
+    em?: EntityManager
   ): Promise<{ kind: string; channelId: string | null; counter: number; sessionId: string }[]> {
     const caller = userId.trim().toLowerCase();
-    const listed = await this.listedTo(workspaceId, caller);
+    const listed = await this.listedTo(workspaceId, caller, em);
     if (!listed) {
       this.logger.debug(
         `[STATE] myPending: no community access workspace=${workspaceId.slice(0, 8)}`
@@ -316,7 +318,7 @@ export class SealedStateWriterService {
       return [];
     }
     const salonIds = new Set(listed.salons.map((s) => s.id));
-    const mine = await this.records.find({
+    const mine = await (em ? em.getRepository(SealedStateRecord) : this.records).find({
       where: { workspaceId, minterUserId: caller, status: 'pending' },
       order: { kind: 'ASC', counter: 'ASC' },
     });
@@ -330,13 +332,42 @@ export class SealedStateWriterService {
       }));
   }
 
+  /**
+   * The three things a list answer carries - the served records, the caller's own pending rows and the
+   * plaintext revisions - read in ONE `REPEATABLE READ` transaction, so they are ONE snapshot. Read
+   * one after the other, a confirm committing between two reads gave "the old current row and no
+   * pending row" (the write looked unfinished and was replayed, or the revision a client sealed
+   * against no longer matched the record it held).
+   *
+   * @param listRecords the served records, read on the snapshot's manager (E1a's `listForUser`)
+   */
+  async readSnapshot(
+    workspaceId: string,
+    userId: string,
+    listRecords: (em: EntityManager) => Promise<SealedStateRecordView[]>
+  ): Promise<{
+    records: SealedStateRecordView[];
+    myPending: Awaited<ReturnType<SealedStateWriterService['myPendingFor']>>;
+    plainRevs: PlainRevs;
+  }> {
+    this.logger.debug(`[STATE] snapshot read workspace=${workspaceId.slice(0, 8)}`);
+    return this.records.manager.transaction('REPEATABLE READ', async (em) => {
+      // The records first: the snapshot is taken by this first statement.
+      const records = await listRecords(em);
+      const myPending = await this.myPendingFor(workspaceId, userId, em);
+      const plainRevs = await this.plainRevsFor(workspaceId, userId, em);
+      return { records, myPending, plainRevs };
+    });
+  }
+
   /** The community and the salons LISTED to a member, or null when the caller is no member. */
   private async listedTo(
     workspaceId: string,
-    userId: string
+    userId: string,
+    manager?: EntityManager
   ): Promise<{ ws: Workspace; salons: Channel[] } | null> {
     const caller = userId.trim().toLowerCase();
-    const em = this.records.manager;
+    const em = manager ?? this.records.manager;
     const ws = await em.getRepository(Workspace).findOne({ where: { id: workspaceId } });
     const member = await em
       .getRepository(ChannelMember)

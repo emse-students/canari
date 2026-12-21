@@ -138,10 +138,14 @@ describe('ChannelsController - the sealed state routes (sealed-names, slice E1a)
       listForUser: jest.fn().mockResolvedValue([{ id: 'r1' }]),
     };
     const sealedStateWriter = {
-      plainRevsFor: jest.fn().mockResolvedValue({ community: 2, roles: 1, salons: { c1: 3 } }),
-      myPendingFor: jest
-        .fn()
-        .mockResolvedValue([{ kind: 'community', channelId: null, counter: 4, sessionId: 'p' }]),
+      // The one-snapshot read: it runs the records callback on its manager, then answers all three.
+      readSnapshot: jest.fn(
+        async (_ws: string, _user: string, list: (em: unknown) => Promise<unknown>) => ({
+          records: await list('em'),
+          plainRevs: { community: 2, roles: 1, salons: { c1: 3 } },
+          myPending: [{ kind: 'community', channelId: null, counter: 4, sessionId: 'p' }],
+        })
+      ),
       put: jest.fn().mockResolvedValue({ status: 'pending' }),
       confirm: jest.fn().mockResolvedValue({ status: 'current' }),
     };
@@ -178,9 +182,9 @@ describe('ChannelsController - the sealed state routes (sealed-names, slice E1a)
       myPending: [{ kind: 'community', channelId: null, counter: 4, sessionId: 'p' }],
     });
 
-    expect(sealedState.listForUser).toHaveBeenCalledWith('ws1', 'u1');
-    expect(sealedStateWriter.plainRevsFor).toHaveBeenCalledWith('ws1', 'u1');
-    expect(sealedStateWriter.myPendingFor).toHaveBeenCalledWith('ws1', 'u1');
+    // The three reads are ONE call, and the records are listed on the snapshot's manager.
+    expect(sealedStateWriter.readSnapshot).toHaveBeenCalledWith('ws1', 'u1', expect.any(Function));
+    expect(sealedState.listForUser).toHaveBeenCalledWith('ws1', 'u1', 'em');
   });
 
   it('says writerEnabled only when the deploy switch is exactly true', async () => {

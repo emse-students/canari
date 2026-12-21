@@ -189,22 +189,35 @@ export function forgetStateIntents(userId: string, workspaceId: string): void {
   forgetWorkspaceRecord(userId, workspaceId, readAll, (id, records) => void writeAll(id, records));
 }
 
-function readDrops(userId: string): string[] {
+/** Failed drops after which a session id is left alone (counted, never timed). */
+const MAX_SESSION_DROP_FAILURES = 5;
+
+type Drops = Record<string, number>;
+
+function readDrops(userId: string): Drops {
   try {
     const parsed: unknown = JSON.parse(
-      localStorage.getItem(ACCOUNT_KEY.stateSessionDrops(userId)) ?? '[]'
+      localStorage.getItem(ACCOUNT_KEY.stateSessionDrops(userId)) ?? '{}'
     );
-    return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : [];
+    const out: Drops = {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
+    for (const [id, n] of Object.entries(parsed)) {
+      out[id] = typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : 0;
+    }
+    return out;
   } catch (error) {
     console.warn(`[STATE] the session drop list could not be read, read as none: ${String(error)}`);
-    return [];
+    return {};
   }
 }
 
-function writeDrops(userId: string, ids: string[]): boolean {
+function writeDrops(userId: string, drops: Drops): boolean {
   try {
-    if (ids.length === 0) localStorage.removeItem(ACCOUNT_KEY.stateSessionDrops(userId));
-    else localStorage.setItem(ACCOUNT_KEY.stateSessionDrops(userId), JSON.stringify(ids));
+    if (Object.keys(drops).length === 0) {
+      localStorage.removeItem(ACCOUNT_KEY.stateSessionDrops(userId));
+    } else {
+      localStorage.setItem(ACCOUNT_KEY.stateSessionDrops(userId), JSON.stringify(drops));
+    }
     return true;
   } catch (error) {
     console.error(`[STATE] the session drop list could not be written: ${String(error)}`);
@@ -218,21 +231,39 @@ function writeDrops(userId: string, ids: string[]): boolean {
  * unnamed session holding a secret.
  */
 export function queueSessionDrop(userId: string, sessionId: string): void {
-  const ids = readDrops(userId);
-  if (!ids.includes(sessionId)) writeDrops(userId, [...ids, sessionId]);
+  const drops = readDrops(userId);
+  if (sessionId in drops) return;
+  drops[sessionId] = 0;
+  writeDrops(userId, drops);
 }
 
-/** The sessions still owed a drop, for the resume. */
+/** The sessions still owed a drop and not yet given up on, for the resume. */
 export function pendingSessionDrops(userId: string): string[] {
-  return readDrops(userId);
+  return Object.entries(readDrops(userId))
+    .filter(([, failures]) => failures < MAX_SESSION_DROP_FAILURES)
+    .map(([id]) => id);
+}
+
+/**
+ * A drop of `sessionId` failed: counts it. At the limit the id is logged ONCE at ERROR as a stuck
+ * drop and no longer retried; it stays named in the list until the account wipe.
+ */
+export function noteSessionDropFailure(userId: string, sessionId: string, reason: string): void {
+  const drops = readDrops(userId);
+  const failures = (drops[sessionId] ?? 0) + 1;
+  drops[sessionId] = failures;
+  if (failures === MAX_SESSION_DROP_FAILURES) {
+    console.error(
+      `[STATE] STUCK DROP: session ${sessionId.slice(0, 8)} of an ended write could not be dropped ${failures} times, no longer retried: ${reason}`
+    );
+  }
+  writeDrops(userId, drops);
 }
 
 /** The session was dropped: its name leaves the list. */
 export function clearSessionDrop(userId: string, sessionId: string): void {
-  const ids = readDrops(userId);
-  if (ids.includes(sessionId))
-    writeDrops(
-      userId,
-      ids.filter((s) => s !== sessionId)
-    );
+  const drops = readDrops(userId);
+  if (!(sessionId in drops)) return;
+  delete drops[sessionId];
+  writeDrops(userId, drops);
 }

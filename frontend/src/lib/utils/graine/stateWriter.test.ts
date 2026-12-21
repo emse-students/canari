@@ -410,4 +410,60 @@ describe('termination, orphans and the single flight', () => {
     await Promise.all([resumeStateWrites(d), resumeStateWrites({ ...d, userId: 'dave' })]);
     expect(runs).toBe(2);
   });
+  it('never ends a write whose confirm committed between the two reads of the answer', async () => {
+    answer.myPending = [];
+    let reads = 0;
+    let staleLeft = 0;
+    const d = deps();
+    d.api = {
+      ...d.api,
+      getStateRecords: async () => {
+        reads++;
+        if (staleLeft > 0) {
+          staleLeft--;
+          // The torn answer: the OLD current row, and no pending row (the confirm just promoted it).
+          return {
+            ...answer,
+            myPending: [],
+            records: [{ kind: 'community', counter: 0, sessionId: 'old' } as never],
+          };
+        }
+        if (calls.includes('confirm')) {
+          return {
+            ...answer,
+            myPending: [],
+            records: [
+              { kind: 'community', counter: 1, sessionId: putBodies[0].sessionId } as never,
+            ],
+          };
+        }
+        return answer;
+      },
+    };
+    confirmFails = () => {
+      staleLeft = 1;
+      return new Error('response lost');
+    };
+    expect(await writeStateRecord(request, d)).toBe('won-by-a-lost-response');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(notedStateCounter('carol', WS, REC)).toBe(1);
+    expect(sessions.size).toBe(1);
+    expect(reads).toBeGreaterThan(2);
+  });
+
+  it('gives up on a session whose drop keeps failing: one ERROR, then no more retries', async () => {
+    confirmFails = () => new StateRecordRefusal(409, 'sealed_state_plain_moved', '{}', null);
+    deleteFails = true;
+    await writeStateRecord(request, deps());
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (let i = 0; i < 8; i++) await resumeStateWrites(deps());
+    const stuck = err.mock.calls.filter((c) => String(c[0]).includes('STUCK DROP'));
+    err.mockRestore();
+    expect(stuck).toHaveLength(1);
+    const del = calls.filter((c) => c.startsWith('delete:')).length;
+    deleteFails = false;
+    await resumeStateWrites(deps());
+    expect(calls.filter((c) => c.startsWith('delete:')).length).toBe(del);
+    expect(sessions.size).toBe(1);
+  });
 });

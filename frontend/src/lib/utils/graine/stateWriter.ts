@@ -50,6 +50,7 @@ import { sealStateRecord, type StateRecordBody } from './stateRecord';
 import {
   clearSessionDrop,
   endStateIntent,
+  noteSessionDropFailure,
   pendingSessionDrops,
   pendingStateIntents,
   queueSessionDrop,
@@ -418,7 +419,18 @@ async function resumeIntent(
     }
     // Past the PUT the server must still hold this write's pending row (or its current row): a
     // distribution that cannot happen (a key group that cannot be sent on) must not outlive it.
+    if (verdict === 'mine' && intent.phase !== 'sealed') {
+      return finalize(deps, workspaceId, stateChannelId, intent, 'won-by-a-lost-response');
+    }
     if (verdict === 'gone' && intent.phase !== 'sealed') {
+      // MONOTONE: at `distributed` the confirm may have committed after the first read, so a `gone`
+      // is checked once more against the current row before it may end (and delete) a live session.
+      if (intent.phase === 'distributed') {
+        const again = await serverVerdict(deps, workspaceId, scope, intent.sessionId);
+        if (again === 'mine') {
+          return finalize(deps, workspaceId, stateChannelId, intent, 'won-by-a-lost-response');
+        }
+      }
       return end('lost', `the server holds no pending row of this write (after: ${String(e)})`);
     }
     console.warn(
@@ -430,7 +442,7 @@ async function resumeIntent(
 
 /**
  * What the server ANSWERS about one write: `off` (switch off), `gone` (it names no pending row and no
- * current row of this session), `alive`, or `unknown` (unreachable, or an answer without `myPending`).
+ * current row of this session), `alive`, `mine` (the current row IS this session: the confirm landed), or `unknown` (unreachable, or an answer without `myPending`).
  * An unreachable server answers nothing, so nothing is ended on it.
  */
 async function serverVerdict(
@@ -438,7 +450,7 @@ async function serverVerdict(
   workspaceId: string,
   scope: StateScope,
   sessionId: string
-): Promise<'off' | 'gone' | 'alive' | 'unknown'> {
+): Promise<'off' | 'gone' | 'alive' | 'mine' | 'unknown'> {
   let answer: StateRecordsAnswer;
   try {
     answer = await deps.api.getStateRecords(workspaceId);
@@ -448,7 +460,7 @@ async function serverVerdict(
   }
   if (!answer.writerEnabled) return 'off';
   if (!answer.myPending) return 'unknown';
-  if (currentRowOf(answer, scope)?.sessionId === sessionId) return 'alive';
+  if (currentRowOf(answer, scope)?.sessionId === sessionId) return 'mine';
   const id = recordIdentity(scope);
   const named = answer.myPending.some(
     (p) =>
@@ -463,6 +475,7 @@ async function dropSession(deps: StateWriterDeps, sessionId: string): Promise<vo
     await forgetGraineMirroredSessions([sessionId], deps.userId);
     clearSessionDrop(deps.userId, sessionId);
   } catch (e) {
+    noteSessionDropFailure(deps.userId, sessionId, String(e));
     console.warn(
       `[STATE] the session ${sessionId.slice(0, 8)} of an ended write was not dropped: ${String(e)}`
     );

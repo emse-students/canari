@@ -971,9 +971,12 @@ export class ChannelsController {
     @Param('workspaceId') workspaceId: string
   ) {
     const user = xUserId.trim().toLowerCase();
-    const records = await this.sealedState.listForUser(workspaceId, user);
-    const plainRevs = await this.sealedStateWriter.plainRevsFor(workspaceId, user);
-    const myPending = await this.sealedStateWriter.myPendingFor(workspaceId, user);
+    // ONE snapshot: a confirm committing between separate reads gave an old current row and no pending row.
+    const { records, plainRevs, myPending } = await this.sealedStateWriter.readSnapshot(
+      workspaceId,
+      user,
+      (em) => this.sealedState.listForUser(workspaceId, user, em)
+    );
     return { writerEnabled: isSealedStateWriterEnabled(), records, plainRevs, myPending };
   }
 
