@@ -148,7 +148,7 @@ async function readBack<A>(io: Writer<A>, pending: Pending<A>): Promise<void> {
  * Whether a failure settles an act for good: the server refused it, it would be void, or the server
  * said yes and dropped it. Anything else (a closed space, a dismissed sheet) leaves it to retry.
  */
-function settles(e: unknown): boolean {
+export function settles(e: unknown): boolean {
   return (
     e instanceof ApiRefusalError ||
     (e instanceof VssError && (e.code === 'would-be-void' || e.code === 'dropped'))

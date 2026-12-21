@@ -1,0 +1,12 @@
+[
+  "payload",
+  "signature",
+  "author",
+  "authority",
+  "subject",
+  "device",
+  "proposal",
+  "head",
+  "generation",
+  "readers"
+]
