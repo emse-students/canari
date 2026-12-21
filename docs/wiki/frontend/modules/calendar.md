@@ -1269,3 +1269,7 @@ Owner's reading on 1.11.1: tapping "X a publie un evenement : Maraude" (`event_o
 - **The push** carries `eventId` in its data beside `action` (the id of an event is not content: `postId` and `associationId` already travel); `socialDeepLink` writes the `calendar?event=` link when `action` is not `proposed` and an id is present. Both native platforms already open the server's `deepLink` verbatim (`post/<id>?comment=` precedent), so no native change. A build from before this reads the host `calendar`, ignores the query and lands on the agenda, as before.
 
 A PostgreSQL spec (`calendar-event-by-id.integration.spec.ts`) pins the rules: promo cutoff and out-of-space both 404, an accepted co-organiser's door, a masked neutral event, a multi-day event, microseconds, a pending event shown to a proposer only.
+
+## Association filter menu lists only active associations (2026-12-21)
+
+The "Associations" filter menu (and the "..." sheet on a phone) lists only associations that own or co-own an event in the period on screen, derived client-side from the loaded events BEFORE the hide filter (`associationsWithEvents`, `lib/calendar/agendaAssociationFilter.ts`): it is what would show if nothing were hidden, so a hidden association with events stays listed, unchecked, and one without is not listed while its hidden choice is kept. With none to list the menu shows a short empty line.
