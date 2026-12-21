@@ -1,4 +1,4 @@
-## P2 - Reading deferred to 1.12.2 (becomes "Reading owed" again when 1.12.1 ships) - Android: a background admission that cannot run is kept and replayed once, never dropped
+## P2 - Reading owed - Android: a background admission that cannot run is kept and replayed once, never dropped
 
 target: 1.12.2
 

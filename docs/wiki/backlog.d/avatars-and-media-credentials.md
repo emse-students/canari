@@ -1,6 +1,6 @@
 ## P2 - Avatars: signed URLs and one MiGallery key per purpose
 
-target: 1.12.1
+target: 1.12.2
 
 ### P2 - signed avatar URLs, phase 2: refuse an avatar request that carries no token, once the measurement says the old builds are gone
 

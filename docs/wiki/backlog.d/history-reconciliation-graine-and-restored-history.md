@@ -1,6 +1,6 @@
 ## P2 - History reconciliation, Graine repair and restored history
 
-target: 1.12.1
+target: 1.12.2
 
 ### History withheld from a member device that let itself in (built 2026-10-27): what is still owed
 
