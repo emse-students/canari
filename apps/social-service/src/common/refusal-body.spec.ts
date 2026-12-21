@@ -8,6 +8,27 @@ import {
   COTISATION_TIER_UNKNOWN,
   PROPOSAL_ALREADY_DECIDED,
   associationNotFoundBody,
+  canaquizDisabledBody,
+  coorganiserAlreadyBody,
+  coorganiserIsOwnerBody,
+  cotisationNotEnabledBody,
+  cotisationTierRequiredBody,
+  eventNotFoundBody,
+  gameNotFoundBody,
+  playerNotFoundBody,
+  answerNotFoundBody,
+  userNotFoundBody,
+  tagNotFoundBody,
+  proposalNotFoundBody,
+  quizNotFoundBody,
+  spaceNotFoundBody,
+  proposalKindUnknownBody,
+  proposalKindMisaddressedBody,
+  proposerNotAllowedBody,
+  proposalAlreadyMadeBody,
+  proposalsViewForbiddenBody,
+  proposalDecideForbiddenBody,
+  proposalNoReceiverBody,
   cotisationTierUnknownBody,
   proposalAlreadyDecidedBody,
   COMMENT_NOT_FOUND,
@@ -67,7 +88,7 @@ describe('refusalBody', () => {
   });
 });
 
-describe('the second-pass bodies', () => {
+describe('the third-slice bodies', () => {
   it('keep the status of their exception class and the site sentence for logs', () => {
     expect(associationNotFoundBody()).toEqual({
       statusCode: 404,
@@ -86,6 +107,97 @@ describe('the second-pass bodies', () => {
       code: COTISATION_TIER_UNKNOWN,
       message: 'Unknown cotisation tier "gold"',
     });
+  });
+});
+
+describe('every builder of refusal-codes', () => {
+  it.each([
+    [associationNotFoundBody(), 404, 'ASSOCIATION_NOT_FOUND', 'Association not found'],
+    [eventNotFoundBody(), 404, 'EVENT_NOT_FOUND', 'Event not found'],
+    [spaceNotFoundBody(), 404, 'SPACE_NOT_FOUND', 'Space not found'],
+    [quizNotFoundBody(), 404, 'QUIZ_NOT_FOUND', 'Quiz not found'],
+    [gameNotFoundBody(), 404, 'GAME_NOT_FOUND', 'Game not found'],
+    [playerNotFoundBody(), 404, 'PLAYER_NOT_FOUND', 'Player not found'],
+    [answerNotFoundBody(), 404, 'ANSWER_NOT_FOUND', 'Answer not found'],
+    [userNotFoundBody(), 404, 'USER_NOT_FOUND', 'Unknown user'],
+    [tagNotFoundBody(), 404, 'TAG_NOT_FOUND', 'Tag not found'],
+    [proposalNotFoundBody(), 404, 'PROPOSAL_NOT_FOUND', 'Proposal not found'],
+    [canaquizDisabledBody(), 404, 'CANAQUIZ_DISABLED', 'CanaQuiz is not available'],
+    [
+      coorganiserIsOwnerBody(),
+      400,
+      'COORGANISER_IS_OWNER',
+      'An event is already organised by its own association',
+    ],
+    [
+      coorganiserAlreadyBody(),
+      409,
+      'COORGANISER_ALREADY',
+      'This association already co-organises this event',
+    ],
+    [proposalKindUnknownBody('k'), 400, 'PROPOSAL_KIND_UNKNOWN', 'Unknown proposal kind k'],
+    [
+      proposalKindMisaddressedBody('k', 'a person'),
+      400,
+      'PROPOSAL_KIND_MISADDRESSED',
+      'Proposal kind k is addressed to a person',
+    ],
+    [
+      proposerNotAllowedBody(),
+      403,
+      'PROPOSER_NOT_ALLOWED',
+      'You may not propose in this association name',
+    ],
+    [
+      proposalAlreadyMadeBody(),
+      409,
+      'PROPOSAL_ALREADY_MADE',
+      'This proposal has already been made',
+    ],
+    [
+      proposalsViewForbiddenBody(),
+      403,
+      'PROPOSALS_VIEW_FORBIDDEN',
+      'You may not see this association proposals',
+    ],
+    [
+      proposalDecideForbiddenBody(),
+      403,
+      'PROPOSAL_DECIDE_FORBIDDEN',
+      'You may not decide this proposal',
+    ],
+    [
+      proposalNoReceiverBody(),
+      409,
+      'PROPOSAL_NO_RECEIVER',
+      'This proposal has no receiving association',
+    ],
+    [
+      proposalAlreadyDecidedBody(),
+      409,
+      'PROPOSAL_ALREADY_DECIDED',
+      'This proposal has already been decided',
+    ],
+    [
+      cotisationNotEnabledBody(),
+      400,
+      'COTISATION_NOT_ENABLED',
+      'Cotisation is not enabled for this association',
+    ],
+    [
+      cotisationTierUnknownBody('gold'),
+      400,
+      'COTISATION_TIER_UNKNOWN',
+      'Unknown cotisation tier "gold"',
+    ],
+    [
+      cotisationTierRequiredBody(),
+      400,
+      'COTISATION_TIER_REQUIRED',
+      'This association has no base tier - a tier must be chosen',
+    ],
+  ])('%#: status, code and sentence', (body, statusCode, code, message) => {
+    expect(body).toEqual({ statusCode, code, message });
   });
 });
 

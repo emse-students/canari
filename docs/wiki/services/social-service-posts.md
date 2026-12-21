@@ -118,16 +118,6 @@ A post with a future `scheduledAt` is readable by id only by its author and a gl
   bare `throw new XxxException('sentence')` anywhere under `follows/` or `moderation/`. The client words
   `FOLLOW_CHANGED` and `ACCOUNT_RESTRICTED` (`describeFollowRefusal`); the others are states a screen
   handles by status or ignores.
-- **Third slice, 2026-12-21:** `coorganisation/`, `proposals/`, `canaquiz/`, `spaces/`, `users/` and
-  `read-grants/` have no bare sentence left either (the guard's list names them): the not-found family
-  (`ASSOCIATION_NOT_FOUND`, `EVENT_NOT_FOUND`, `SPACE_NOT_FOUND`, `QUIZ_NOT_FOUND`, `GAME_NOT_FOUND`,
-  `PLAYER_NOT_FOUND`, `ANSWER_NOT_FOUND`, `USER_NOT_FOUND`, `TAG_NOT_FOUND`, `PROPOSAL_NOT_FOUND`),
-  the co-organiser pair (`COORGANISER_IS_OWNER`, `COORGANISER_ALREADY`), the proposal states
-  (`PROPOSAL_KIND_UNKNOWN`, `PROPOSAL_KIND_MISADDRESSED`, `PROPOSER_NOT_ALLOWED`, `PROPOSAL_ALREADY_MADE`,
-  `PROPOSALS_VIEW_FORBIDDEN`, `PROPOSAL_DECIDE_FORBIDDEN`, `PROPOSAL_NO_RECEIVER`,
-  `PROPOSAL_ALREADY_DECIDED`), the cotisation tier (`COTISATION_NOT_ENABLED`, `COTISATION_TIER_UNKNOWN`,
-  `COTISATION_TIER_REQUIRED`) and `CANAQUIZ_DISABLED` (the switched-off 404). All are builders in
-  `common/refusal-codes.ts`; no client words them yet.
 - A request re-reads the block after its insert and deletes its row if one landed meanwhile.
 - Told once per pair from durable state: the first `follow_request` and first `follow_accepted` claim a
   `user_follow_notices` row (never a clock); a claim whose notice is never sent is released.
@@ -137,6 +127,19 @@ A post with a future `scheduledAt` is readable by id only by its author and a gl
 - `DELETE /internal/follows/between` removes every row between two people on a block.
 - `GET users/:userId/follow-status` answers `{ following, status }`, `following` true for a pending request too (the meaning a client older than request screens gives it, [legacy-compatibility](../legacy-compatibility.md)). `GET me/followers` (most recently ACCEPTED first) and `me/follow-requests/sent` are the only lists: no rule says who may read
   another person's followers.
+
+### Typed refusals of the other areas
+
+The third slice (2026-12-21): `coorganisation/`, `proposals/`, `canaquiz/`, `spaces/`, `users/` and
+  `read-grants/` have no bare sentence left either (the guard's list names them): the not-found family
+  (`ASSOCIATION_NOT_FOUND`, `EVENT_NOT_FOUND`, `SPACE_NOT_FOUND`, `QUIZ_NOT_FOUND`, `GAME_NOT_FOUND`,
+  `PLAYER_NOT_FOUND`, `ANSWER_NOT_FOUND`, `USER_NOT_FOUND`, `TAG_NOT_FOUND`, `PROPOSAL_NOT_FOUND`),
+  the co-organiser pair (`COORGANISER_IS_OWNER`, `COORGANISER_ALREADY`), the proposal states
+  (`PROPOSAL_KIND_UNKNOWN`, `PROPOSAL_KIND_MISADDRESSED`, `PROPOSER_NOT_ALLOWED`, `PROPOSAL_ALREADY_MADE`,
+  `PROPOSALS_VIEW_FORBIDDEN`, `PROPOSAL_DECIDE_FORBIDDEN`, `PROPOSAL_NO_RECEIVER`,
+  `PROPOSAL_ALREADY_DECIDED`), the cotisation tier (`COTISATION_NOT_ENABLED`, `COTISATION_TIER_UNKNOWN`,
+  `COTISATION_TIER_REQUIRED`) and `CANAQUIZ_DISABLED` (the switched-off 404). All are builders in
+  `common/refusal-codes.ts`; no client words them yet.
 
 ### A post created twice is the same post
 

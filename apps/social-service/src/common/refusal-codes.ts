@@ -36,7 +36,7 @@ export const moderationRecordNotFoundBody = () =>
   refusalBody(404, MODERATION_RECORD_NOT_FOUND, 'Moderation record not found');
 
 /*
- * The refusals of the second pass (2026-12-21): the "not found" family of the small areas
+ * The refusals of the third slice (2026-12-21): the "not found" family of the small areas
  * (coorganisation, proposals, canaquiz, spaces, read grants, user tags) and the typed 400, 403 and
  * 409 of the proposals and cotisation routes. One code per cause; the optional `message` keeps a
  * site's own sentence (a parent association, a named tier) for logs without changing the code.
