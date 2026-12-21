@@ -300,7 +300,7 @@ Mi 9T and the iPhone 12.
 
 The what's-new (`guides/whatsNew1122.ts`), replacing 1.12.1's. ONE id, `whats-new-1-12-2`, `news: true`, a centred
 "Quoi de neuf" summary on `/posts`, two one-line items: the phone agenda opens as a list, and the two calendars are named Événements and Emploi du temps (#5118). Pinned in `guides/whatsNew1122.test.ts`. 1.12.1's id stays on the allowlist for old clients (retirement
-rule below). `store/whats-new.txt` (`version: 1.12.2`) may say more: the month poster behind its title.
+rule below). `store/whats-new.txt` (`version: 1.12.2`) may say more: the month poster, opened from the month title.
 
 ## What's new in 1.12.1
 
