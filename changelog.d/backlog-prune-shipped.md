@@ -1,1 +1,3 @@
-Docs: the backlog drops what already shipped (the Calendrier personal layer, view-as-member, WP-W5, VSS slice 4); only the reviews and readings still open remain.
+### Changed - the backlog drops what already shipped
+
+The Calendrier personal layer, view-as-member, the iOS envelope wakes and VSS slice 4 leave the open entries; only their reviews and readings remain.
