@@ -506,7 +506,7 @@ export class TauriMlsService extends BaseMlsService {
     const { url: wsUrl, redacted } = gatewaySocketUrl(wsBase, deviceId, token);
     console.log(`[WS] Opening connection → ${redacted}`);
 
-    let socket: Awaited<ReturnType<typeof connectNativeSocket>>;
+    let socket: Awaited<ReturnType<typeof NativeWebSocket.connect>>;
     try {
       socket = await connectNativeSocket(NativeWebSocket.connect(wsUrl), NATIVE_CONNECT_TIMEOUT_MS);
     } catch (e) {

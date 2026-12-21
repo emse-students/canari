@@ -176,8 +176,8 @@ describe('every consumer follows the choice', () => {
   });
 
   it('the routed fetch maps a base URL captured BEFORE the choice, for a string and for a Request', async () => {
-    const native = vi.fn(async () => new Response('{}'));
-    const plugin = vi.fn(async () => new Response('{}'));
+    const native = vi.fn(async (_input: RequestInfo | URL) => new Response('{}'));
+    const plugin = vi.fn(async (_input: RequestInfo | URL) => new Response('{}'));
     const routed = createRoutedFetch(
       native as unknown as typeof fetch,
       plugin as unknown as typeof fetch,
@@ -189,7 +189,7 @@ describe('every consumer follows the choice', () => {
     await routed(new Request(`${PRIMARY}/api/media/limits`));
 
     const urls = [...native.mock.calls, ...plugin.mock.calls].map((c) => {
-      const input = c[0] as unknown as string | Request;
+      const input = c[0] as string | Request;
       return typeof input === 'string' ? input : input.url;
     });
     expect(urls).toEqual([`${FALLBACK}/api/posts`, `${FALLBACK}/api/media/limits`]);
