@@ -1,6 +1,8 @@
 <script lang="ts">
   import { focusOnMount } from '$lib/actions/focusOnMount';
   import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
+  import { fromAction } from 'svelte/attachments';
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import AudienceConditionEditor from './AudienceConditionEditor.svelte';
@@ -162,10 +164,10 @@
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform ?? '');
   let showTypePicker = $state(false);
   let typeAsSheet = $state(false);
-  let typeAnchor = $state<HTMLButtonElement | null>(null);
+  let typeAnchor = $state<HTMLElement | null>(null);
   let showCardMenu = $state(false);
   let cardMenuAsSheet = $state(false);
-  let cardMenuAnchor = $state<HTMLButtonElement | null>(null);
+  let cardMenuAnchor = $state<HTMLElement | null>(null);
   /** "Plus d'options": the conditions, folded unless one is set (a live setting is never hidden). */
   let moreOpen = $state(false);
   /** Set when the card collapses from the keyboard, so focus lands on its row and not on the page. */
@@ -184,7 +186,7 @@
   });
 
   /** Action on the row button: takes the focus once, when a keyboard collapse put the card back on its row. */
-  function focusRow(node: HTMLButtonElement) {
+  function focusRow(node: HTMLElement) {
     if (!restoreRowFocus) return;
     restoreRowFocus = false;
     node.focus();
@@ -416,10 +418,10 @@
       >
         <GripVertical size={16} aria-hidden="true" />
       </span>
-      <button
-        use:focusRow
+      <Button
+        variant="bare"
+        {@attach fromAction(focusRow)}
         data-row-button
-        type="button"
         onclick={onExpand}
         aria-label={isBlock
           ? m.form_block_open_aria({ kind: currentType?.label() ?? '', title: rowTitle })
@@ -427,7 +429,7 @@
               n: questionIndex ?? 1,
               title: item.label || m.form_builder_title_placeholder(),
             })}
-        class="focus-visible:ring-accent/60 flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-2 text-left outline-none focus-visible:ring-2"
+        class="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-2 text-left"
       >
         {#if !isBlock}
           <span
@@ -454,16 +456,17 @@
             >{currentType.label()}</span
           >
         {/if}
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="ghost"
+        icon
         onclick={onDuplicate}
-        class="ui-icon-button text-text-muted hover:text-text-main min-h-11 min-w-11 shrink-0 rounded-lg transition-colors outline-none hover:bg-black/5 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 dark:hover:bg-white/10"
+        class="focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
         title={m.form_builder_duplicate_title()}
         aria-label={m.form_builder_duplicate_aria()}
       >
         <Copy size={16} />
-      </button>
+      </Button>
     </div>
   {:else}
     <!-- Title + type: the title is the main field, the type a compact menu beside it. -->
@@ -482,13 +485,13 @@
         >
       {/if}
       <!-- `focusOnMount` is written AFTER `bind:value`: the selection must be taken once the value is set. -->
-      <input
-        type="text"
+      <Input
         bind:value={item.label}
-        use:focusOnMount={{ select: selectTitleOnOpen }}
+        {@attach fromAction(focusOnMount, () => ({ select: selectTitleOnOpen }))}
         aria-label={blockTitleLabel ?? m.form_builder_question_label()}
         placeholder={blockTitleLabel ?? m.form_builder_title_placeholder()}
-        class="border-cn-border text-text-main placeholder:text-text-muted/50 min-w-0 flex-1 border-b-2 bg-transparent px-1 py-1.5 text-base font-semibold outline-none sm:text-lg"
+        class="min-w-0 flex-1"
+        inputClass="font-semibold"
       />
       {#if isBlock && currentType}
         {@const BlockIcon = currentType.Icon}
@@ -501,10 +504,10 @@
           <span class="hidden sm:inline">{currentType.label()}</span>
         </span>
       {:else}
-        <button
-          bind:this={typeAnchor}
+        <Button
+          bind:el={typeAnchor}
+          variant="secondary"
           id="type-picker-{item.id}"
-          type="button"
           aria-label="{m.form_builder_type_label()}: {currentType?.label() ?? item.type}"
           aria-haspopup="listbox"
           aria-expanded={showTypePicker}
@@ -516,7 +519,7 @@
             typeAsSheet = opensAsSheet();
             showTypePicker = true;
           }}
-          class="border-cn-border text-text-main focus:border-accent-icon flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border-2 bg-(--cn-surface) px-2 text-left text-xs font-medium outline-none"
+          class="shrink-0 gap-1.5 text-left text-xs font-medium"
         >
           {#if currentType}
             {@const CurIcon = currentType.Icon}
@@ -526,7 +529,7 @@
             <span>{item.type}</span>
           {/if}
           <ChevronDown size={13} class="text-text-muted/60 shrink-0" />
-        </button>
+        </Button>
       {/if}
     </div>
 
@@ -579,14 +582,16 @@
             rows={2}
             placeholder={m.form_builder_desc_placeholder()}
           />
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="compact"
+            icon
             onclick={() => {
               item.description = undefined;
             }}
-            class="ui-icon-button text-text-muted absolute top-1.5 right-1.5 rounded-lg transition-colors hover:bg-red-500/10 hover:text-red-500"
+            class="absolute top-1.5 right-1.5"
             title={m.form_builder_remove_desc_title()}
-            aria-label={m.form_builder_remove_desc_title()}><X size={14} /></button
+            aria-label={m.form_builder_remove_desc_title()}><X size={14} /></Button
           >
         </div>
       {/if}
@@ -626,17 +631,17 @@
                   />
                 </label>
               {/if}
-              <button
-                type="button"
+              <Button
+                variant="ghost"
+                size="compact"
                 onclick={() => {
                   item.imageUrl = undefined;
                   item.imageAlt = undefined;
                 }}
-                class="text-text-muted flex items-center gap-1 text-xs font-semibold whitespace-nowrap transition-colors hover:text-red-500"
               >
                 <X size={12} />
                 {m.form_builder_remove_image_title()}
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -645,16 +650,16 @@
       {#if (offersDescription && item.description === undefined) || (!item.imageUrl && offersImage)}
         <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
           {#if offersDescription && item.description === undefined}
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="compact"
               onclick={() => {
                 item.description = '';
               }}
-              class="text-text-muted hover:text-text-main flex items-center gap-1 text-xs font-semibold transition-colors"
             >
               <Plus size={12} />
               {m.form_builder_add_desc()}
-            </button>
+            </Button>
           {/if}
           {#if !item.imageUrl && offersImage}
             <label
@@ -727,8 +732,8 @@
     <!-- "Plus d'options": the two conditions, rare, folded unless one is set. A block has none. -->
     {#if !isBlock}
       <div class="mt-4 border-t border-black/5 pt-2 dark:border-white/5">
-        <button
-          type="button"
+        <Button
+          variant="bare"
           aria-expanded={moreOpen}
           onclick={() => (moreOpen = !moreOpen)}
           data-testid="more-options"
@@ -741,7 +746,7 @@
             aria-hidden="true"
             class="shrink-0 transition-transform {moreOpen ? 'rotate-180' : ''}"
           />
-        </button>
+        </Button>
         {#if moreOpen}
           <div class="space-y-4 pt-2 pb-1" data-testid="more-options-panel">
             {#if eligibleConditionSources.length > 0}
@@ -799,45 +804,46 @@
       aria-label={m.form_builder_settings_row_aria()}
     >
       {#if drawsRequired && !isBlock}
-        <button
-          type="button"
+        <Button
+          variant={item.required ? 'soft' : 'ghost'}
+          icon
           onclick={() => (item.required = !item.required)}
           aria-pressed={!!item.required}
           aria-label={m.form_builder_required_label()}
           title={m.form_builder_required_label()}
-          class="ui-icon-button rounded-lg transition-colors {item.required
-            ? 'bg-accent/15 text-accent-text'
-            : 'text-text-muted hover:text-text-main hover:bg-black/5 dark:hover:bg-white/10'}"
         >
           <Asterisk size={18} />
-        </button>
+        </Button>
       {/if}
       {#if onMoveUp && onMoveDown}
         <!-- Touch has no drag handle: reordering is two arrows. -->
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          icon
           onclick={onMoveUp}
           disabled={!canMoveUp}
-          class="ui-icon-button text-text-muted hover:text-text-main rounded-lg transition-colors hover:bg-black/5 disabled:opacity-25 sm:hidden dark:hover:bg-white/10"
+          class="sm:hidden"
           title={m.form_builder_move_up_title()}
           aria-label={m.form_builder_move_up_aria()}
         >
           <ArrowUp size={18} />
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          variant="ghost"
+          icon
           onclick={onMoveDown}
           disabled={!canMoveDown}
-          class="ui-icon-button text-text-muted hover:text-text-main rounded-lg transition-colors hover:bg-black/5 disabled:opacity-25 sm:hidden dark:hover:bg-white/10"
+          class="sm:hidden"
           title={m.form_builder_move_down_title()}
           aria-label={m.form_builder_move_down_aria()}
         >
           <ArrowDown size={18} />
-        </button>
+        </Button>
       {/if}
-      <button
-        bind:this={cardMenuAnchor}
-        type="button"
+      <Button
+        bind:el={cardMenuAnchor}
+        variant="ghost"
+        icon
         onclick={() => {
           if (showCardMenu) {
             showCardMenu = false;
@@ -850,19 +856,19 @@
         title={m.form_card_menu_aria()}
         aria-haspopup="true"
         aria-expanded={showCardMenu}
-        class="ui-icon-button text-text-muted hover:text-text-main ml-auto rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+        class="ml-auto"
       >
         <Ellipsis size={18} />
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
+        variant="ghost"
+        icon
         onclick={onCollapse}
         aria-label={m.form_builder_collapse_aria()}
         title={m.form_builder_collapse_aria()}
-        class="ui-icon-button text-text-muted hover:text-text-main rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/10"
       >
         <ChevronUp size={18} />
-      </button>
+      </Button>
     </div>
 
     <FloatingSurface

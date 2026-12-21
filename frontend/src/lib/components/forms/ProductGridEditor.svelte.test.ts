@@ -246,7 +246,9 @@ describe('rows and columns', () => {
     const arrows = byAria(target, m.form_pgrid_move_row_up({ label: 'Vert sapin' })).parentElement!;
     expect(arrows.className).toContain('max-sm:order-last');
     // The column chip stacks its controls; the header "+" gives way to a footer button.
-    const chip = inputOf(target, m.form_pgrid_column_label({ n: 1 })).parentElement!;
+    // The input sits in `Input`'s relative box and class wrapper, itself inside the chip.
+    const chip = inputOf(target, m.form_pgrid_column_label({ n: 1 })).parentElement!.parentElement!
+      .parentElement!;
     expect(chip.className).toContain('max-sm:flex-col');
     expect(byAria(target, m.form_pgrid_add_column()).className).toContain('max-sm:hidden');
     byText(target, m.form_pgrid_add_column()).click();

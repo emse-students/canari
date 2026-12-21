@@ -3,6 +3,7 @@
   import CriterionEditor from './CriterionEditor.svelte';
   import PriceCellsEditor from './PriceCellsEditor.svelte';
   import FloatingSurface from '$lib/components/ui/FloatingSurface.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { CONTROL_HINT_CLASS } from '$lib/components/ui/controlClasses';
   import type { MembershipTier } from '$lib/associations/api';
   import type { FormItem } from '$lib/forms/api';
@@ -107,7 +108,7 @@
 
   let menuOpen = $state(false);
   let menuAsSheet = $state(false);
-  let menuAnchor: HTMLButtonElement | null = $state(null);
+  let menuAnchor: HTMLElement | null = $state(null);
 
   function openMenu() {
     menuAsSheet = window.matchMedia('(width < 40rem)').matches;
@@ -164,17 +165,16 @@
         {m.form_grid_criteria_heading()}
       </h3>
       {#if menu.length > 0}
-        <button
-          bind:this={menuAnchor}
-          type="button"
+        <Button
+          bind:el={menuAnchor}
+          variant="secondary"
           onclick={() => (menuOpen ? (menuOpen = false) : openMenu())}
           aria-expanded={menuOpen}
           aria-haspopup="true"
-          class="border-cn-border text-text-main hover:bg-cn-bg inline-flex min-h-11 items-center gap-1.5 rounded-full border px-4 text-sm font-bold"
         >
           <Plus size={16} />
           {m.form_grid_add_criterion()}
-        </button>
+        </Button>
       {/if}
     </div>
 
@@ -231,8 +231,8 @@
 >
   <div class="flex flex-col" data-testid="criterion-menu">
     {#each menu as item (item.kind)}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={() => add(item.kind)}
         aria-disabled={item.note !== null}
         class="hover:bg-cn-bg flex min-h-11 flex-col items-start justify-center rounded-lg px-3 py-1.5 text-left text-sm font-semibold {item.note
@@ -243,7 +243,7 @@
         {#if item.note}
           <span class="text-text-muted text-xs font-normal">{item.note}</span>
         {/if}
-      </button>
+      </Button>
     {/each}
   </div>
 </FloatingSurface>

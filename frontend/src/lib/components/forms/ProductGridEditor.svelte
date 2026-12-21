@@ -391,10 +391,25 @@
     `tap-target min-h-9 rounded-full px-3.5 text-sm transition-colors ${
       on ? 'bg-cn-surface text-text-main font-bold shadow-sm' : 'text-text-muted font-medium'
     }`;
-  const priceBoxClass = 'border-cn-border bg-cn-surface flex items-center rounded-lg border px-2';
-  const priceInputClass =
-    'text-text-main min-h-9 pointer-coarse:min-h-11 w-14 min-w-0 border-0 bg-transparent text-right text-sm font-bold outline-none';
 </script>
+
+<!-- One price box: the amount, right-aligned, with the euro sign inside the field's right end. -->
+{#snippet priceField(axisKey: string, ariaLabel: string | undefined, testId?: string)}
+  <Input
+    inputmode="decimal"
+    density="compact"
+    class="w-28"
+    inputClass="text-right font-bold pointer-coarse:min-h-11"
+    aria-label={ariaLabel}
+    value={priceText(axisKey)}
+    onchange={(e: Event) => commitPrice(axisKey, e)}
+    data-testid={testId}
+  >
+    {#snippet trailing()}
+      <span class="text-text-muted text-sm" aria-hidden="true">{m.form_pgrid_euro()}</span>
+    {/snippet}
+  </Input>
+{/snippet}
 
 <div class="space-y-4" data-testid="product-grid-editor">
   <!-- Settings bar: price mode and cap per cell (the cap stays in the card, never in the wizard). -->
@@ -409,11 +424,11 @@
         class="bg-cn-border/60 flex flex-wrap gap-1 rounded-full p-1"
       >
         {#each MODES as option (option.value)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             aria-pressed={mode === option.value}
             onclick={() => setPriceMode(grid, option.value)}
-            class={segmentClass(mode === option.value)}>{option.label()}</button
+            class={segmentClass(mode === option.value)}>{option.label()}</Button
           >
         {/each}
       </div>
@@ -429,24 +444,26 @@
           aria-labelledby="pg-max-{domKey}"
           class="bg-cn-surface flex items-center gap-1 rounded-full p-0.5"
         >
-          <button
-            type="button"
-            class="ui-icon-button text-text-main rounded-full hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10"
+          <Button
+            variant="ghost"
+            size="compact"
+            icon
             aria-label={m.form_pgrid_max_decrease()}
             disabled={grid.maxPerCell <= PRODUCT_GRID_MIN_PER_CELL}
-            onclick={() => setMaxPerCell(grid, grid.maxPerCell - 1)}><Minus size={16} /></button
+            onclick={() => setMaxPerCell(grid, grid.maxPerCell - 1)}><Minus size={16} /></Button
           >
           <span
             class="text-text-main min-w-6 text-center text-sm font-bold tabular-nums"
             aria-live="polite"
             data-testid="max-per-cell">{grid.maxPerCell}</span
           >
-          <button
-            type="button"
-            class="ui-icon-button text-text-main rounded-full hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10"
+          <Button
+            variant="ghost"
+            size="compact"
+            icon
             aria-label={m.form_pgrid_max_increase()}
             disabled={grid.maxPerCell >= PRODUCT_GRID_MAX_PER_CELL}
-            onclick={() => setMaxPerCell(grid, grid.maxPerCell + 1)}><Plus size={16} /></button
+            onclick={() => setMaxPerCell(grid, grid.maxPerCell + 1)}><Plus size={16} /></Button
           >
         </div>
       </div>
@@ -481,8 +498,8 @@
         >
           {#each TIER_KINDS as kind (kind)}
             {#if kind !== 'cotisation' || cotisationAvailable}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 aria-pressed={grid.pricing.tiers.kind === kind}
                 onclick={() => {
                   if (grid.pricing.tiers?.kind !== kind) startTiers(kind);
@@ -492,7 +509,7 @@
                   ? m.form_criterion_cotisation()
                   : kind === 'promo'
                     ? m.form_criterion_promo()
-                    : m.form_criterion_formation()}</button
+                    : m.form_criterion_formation()}</Button
               >
             {/if}
           {/each}
@@ -500,11 +517,8 @@
         <!-- One criterion only, said where it is chosen (owner, 2026-11-07). -->
         <InfoTip label={m.form_pgrid_tiers_info_aria()} text={m.form_pgrid_tiers_info()} />
         {#if formTiers}
-          <button
-            type="button"
-            onclick={copyFormTiers}
-            class="text-text-muted hover:text-text-main min-h-11 px-2 text-xs font-bold underline"
-            >{m.form_pgrid_tiers_copy_form()}</button
+          <Button variant="ghost" size="compact" onclick={copyFormTiers}
+            >{m.form_pgrid_tiers_copy_form()}</Button
           >
         {/if}
       </div>
@@ -527,14 +541,14 @@
              SegmentedControl's alone (2 or 3 fixed entries). One pressed button per category. -->
         <div role="group" aria-label={m.form_pgrid_tiers_tabs_aria()} class="flex flex-wrap gap-1">
           {#each tierIds as tierId (tierId)}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               aria-pressed={activeTier === tierId}
               data-tier-tab={tierId}
               onclick={() => (selectedTier = tierId)}
               class="min-h-11 border-b-3 px-4 text-sm {activeTier === tierId
                 ? 'border-accent-icon text-text-main font-bold'
-                : 'text-text-muted border-transparent font-semibold'}">{tierName(tierId)}</button
+                : 'text-text-muted border-transparent font-semibold'}">{tierName(tierId)}</Button
             >
           {/each}
         </div>
@@ -551,16 +565,7 @@
             ? m.form_pgrid_single_price_tier({ tier: tierName(activeTier) })
             : m.form_pgrid_single_price()}</span
         >
-        <span class={priceBoxClass}>
-          <input
-            inputmode="decimal"
-            class={priceInputClass}
-            value={priceText(singleKey)}
-            onchange={(e) => commitPrice(singleKey, e)}
-            data-testid="price-single"
-          />
-          <span class="text-text-muted pl-1 text-sm" aria-hidden="true">{m.form_pgrid_euro()}</span>
-        </span>
+        {@render priceField(singleKey, undefined, 'price-single')}
       </label>
     {/if}
 
@@ -687,18 +692,10 @@
               >
               {#each grid.columns as column (column.id)}
                 <td class="px-1 pb-2">
-                  <span class="{priceBoxClass} justify-center">
-                    <input
-                      inputmode="decimal"
-                      class={priceInputClass}
-                      aria-label={m.form_pgrid_price_column({ label: column.label || '-' })}
-                      value={priceText(column.id)}
-                      onchange={(e) => commitPrice(column.id, e)}
-                    />
-                    <span class="text-text-muted text-xs" aria-hidden="true"
-                      >{m.form_pgrid_euro()}</span
-                    >
-                  </span>
+                  {@render priceField(
+                    column.id,
+                    m.form_pgrid_price_column({ label: column.label || '-' })
+                  )}
                 </td>
               {/each}
               <td></td>
@@ -708,25 +705,14 @@
         {#snippet afterRowLabel(row)}
           {#if mode === 'per_row'}
             <td class="px-1.5 py-0.5">
-              <span class={priceBoxClass}>
-                <input
-                  inputmode="decimal"
-                  class={priceInputClass}
-                  aria-label={m.form_pgrid_price_row({ label: row.label || '-' })}
-                  value={priceText(row.id)}
-                  onchange={(e) => commitPrice(row.id, e)}
-                />
-                <span class="text-text-muted pl-0.5 text-xs" aria-hidden="true"
-                  >{m.form_pgrid_euro()}</span
-                >
-              </span>
+              {@render priceField(row.id, m.form_pgrid_price_row({ label: row.label || '-' }))}
             </td>
           {/if}
         {/snippet}
         {#snippet cell(row, column)}
           {@const closed = isCellClosed(grid, row.id, column.id)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             aria-pressed={closed}
             data-cell="{row.id}:{column.id}"
             onclick={() => {
@@ -742,7 +728,7 @@
               : 'bg-cn-surface text-text-muted hover:bg-accent/15 border border-black/10 font-semibold dark:border-white/10'}"
             ><span class="max-sm:hidden"
               >{closed ? m.form_pgrid_cell_closed() : cellPriceLabel(row.id, column.id)}</span
-            >{#if closed}<X size={14} class="sm:hidden" aria-hidden="true" />{/if}</button
+            >{#if closed}<X size={14} class="sm:hidden" aria-hidden="true" />{/if}</Button
           >
         {/snippet}
       </GridAxesTable>
