@@ -30,12 +30,14 @@ describe('pruneOwnPrekeys', () => {
     expect(warn.mock.calls.flat().join(' ')).toContain('prune of 1 orphaned prekey(s) refused');
   });
 
-  it('answers false and leaves a line on a transport failure', async () => {
+  it('answers false and leaves a line on a transport failure, routine so no warning', async () => {
     const warn = vi.spyOn(Log, 'w').mockImplementation(() => {});
+    const debug = vi.spyOn(Log, 'd').mockImplementation(() => {});
     const api = makeApi(async () => {
       throw new TypeError('Failed to fetch');
     });
     expect(await api.pruneOwnPrekeys(['a'])).toBe(false);
-    expect(warn.mock.calls.flat().join(' ')).toContain('swallowed');
+    expect(warn).not.toHaveBeenCalled();
+    expect(debug.mock.calls.flat().join(' ')).toContain('no connection');
   });
 });

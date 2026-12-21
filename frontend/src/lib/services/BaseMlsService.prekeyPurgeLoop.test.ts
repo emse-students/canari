@@ -33,7 +33,7 @@ function makeCtx(
   hasPrivate: (k: Uint8Array) => boolean,
   publishedThisSession: Set<string>
 ) {
-  const pruneOwnPrekeys = vi.fn().mockResolvedValue(undefined);
+  const pruneOwnPrekeys = vi.fn().mockResolvedValue(true);
   return {
     ctx: {
       delivery: {
@@ -86,6 +86,20 @@ describe('reconcilePublishedKeyPackages never undoes its own top-up', () => {
     await reconcile(ctx);
 
     expect(pruneOwnPrekeys).toHaveBeenCalledWith(published.map((p) => p.id));
+  });
+
+  it('reports a purge only when the prune happened, and says nothing of one that failed', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const published = [{ id: 'id-0', keyPackage: kp(0) }];
+    const done = makeCtx(published, () => false, new Set());
+    await reconcile(done.ctx);
+    expect(log.mock.calls.flat().join(' ')).toContain('purged 1/1 orphaned prekey(s)');
+
+    log.mockClear();
+    const failed = makeCtx(published, () => false, new Set());
+    failed.pruneOwnPrekeys.mockResolvedValue(false);
+    await reconcile(failed.ctx);
+    expect(log.mock.calls.flat().join(' ')).not.toContain('purged');
   });
 
   it('purges nothing when the device backs everything, own mints included', async () => {

@@ -25,7 +25,7 @@ import type {
 import { toBase64, fromBase64 } from '$lib/utils/hex';
 import { trackedFetch } from '$lib/utils/trackedFetch';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
-import { swallowed } from '$lib/utils/swallowed';
+import { routineFailure, swallowed } from '$lib/utils/swallowed';
 import {
   isTransportFailure,
   TransportFailureError,
@@ -2940,7 +2940,12 @@ export class MlsDeliveryApi {
         body: JSON.stringify({ ids }),
       }
     ).catch(
-      swallowed('[MLS]', `prune of ${ids.length} orphaned prekey(s), the next reconcile retries`)
+      swallowed(
+        '[MLS]',
+        `prune of ${ids.length} orphaned prekey(s), the next reconcile retries`,
+        'w',
+        routineFailure
+      )
     );
     if (res && !res.ok) {
       console.warn(`[MLS] prune of ${ids.length} orphaned prekey(s) refused: HTTP ${res.status}`);

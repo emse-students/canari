@@ -6307,7 +6307,7 @@ export abstract class BaseMlsService implements IMlsService {
     if (orphanIds.length > 0) {
       const pruned = await this.delivery.pruneOwnPrekeys(orphanIds);
       // `false` is the refused or unreachable prune, already logged by the delivery api: no "purged" line.
-      if (pruned !== false) {
+      if (pruned === true) {
         console.log(
           `[MLS] reconcilePublishedKeyPackages: purged ${orphanIds.length}/${published.length} orphaned prekey(s)`
         );
