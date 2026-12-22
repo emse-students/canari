@@ -3,7 +3,7 @@
  * this batch (the 1.6.4 news is written when 1.6.4's content is known), so the mechanism is proved
  * on made-up ids, cast to `HelpId` - the allowlist only holds ids that exist.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,6 +12,12 @@ import { NEWS_MAX_ITEMS, type GuideDefinition, type GuideLayout } from './guideT
 import type { HelpId } from './helpIds';
 import { GUIDES, NO_NEWS_FOR } from './guides';
 import { welcomeTour } from './guides/welcomeTour';
+import {
+  baseVersionId,
+  declaredNewsFromSource,
+  newsMismatch,
+  storeNotesVersion,
+} from './newsDeclaration';
 
 vi.mock('$lib/utils/Log', () => ({ Log: { d: () => {}, i: () => {} } }));
 
@@ -54,23 +60,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(resolve(here, '../../../package.json'), 'utf8')) as {
   version: string;
 };
-/** `1.6.4-alpha.3` -> `1-6-4`: the version a what's-new id must name. */
-const baseVersionId = (v: string) => v.replace(/-.*$/, '').replaceAll('.', '-');
-
-/** The version the store notes are written for: the `version: X.Y.Z` first line of store/whats-new.txt. */
-const storeNotesVersion = (notes: string): string | null =>
-  /^version:\s*(\S+)\s*$/m.exec(notes)?.[1] ?? null;
 const storeNotes = readFileSync(resolve(here, '../../../../store/whats-new.txt'), 'utf8');
-
-/**
- * The problem a declared news (or NO_NEWS_FOR) has with a version, or null when it matches. One
- * function so the real check and its mutation proof below run the same code.
- */
-function newsMismatch(ids: string[], noNewsFor: string | null, version: string): string | null {
-  const base = `whats-new-${baseVersionId(version)}`;
-  if (ids.length === 0) return noNewsFor === version ? null : `no news declared for ${version}`;
-  return ids.every((id) => id.replace(/-mail$/, '') === base) ? null : `stale news for ${version}`;
-}
 
 describe("what's new is declared for THIS version only", () => {
   it('follows the store notes: the declared news names the version of store/whats-new.txt', () => {
@@ -89,6 +79,21 @@ describe("what's new is declared for THIS version only", () => {
     expect(newsMismatch(['whats-new-1-11-2', 'whats-new-1-11-2-mail'], null, '1.11.2')).toBeNull();
     expect(newsMismatch([], '1.11.1', '1.11.2')).not.toBeNull();
     expect(newsMismatch([], '1.11.2', '1.11.2')).toBeNull();
+  });
+
+  it('the release gate reads the same declarations as the runtime guides', () => {
+    // news-gate.mjs cannot import the guides, so it scans their source: that scan must agree with GUIDES.
+    const dir = resolve(here, 'guides');
+    const sources = readdirSync(dir)
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts'))
+      .map((f) => readFileSync(resolve(dir, f), 'utf8'));
+    const scanned = declaredNewsFromSource(sources, readFileSync(resolve(dir, 'index.ts'), 'utf8'));
+    expect(scanned.ids).toEqual(
+      GUIDES.filter((g) => g.news)
+        .map((g) => g.id as string)
+        .sort()
+    );
+    expect(scanned.noNewsFor).toBe(NO_NEWS_FOR);
   });
 
   it('names the base version of frontend/package.json in every declared id', () => {

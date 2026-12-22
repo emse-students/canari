@@ -290,6 +290,15 @@ jobs:
 
           bash .github/scripts/release-preflight.sh
 
+      # THE NEWS BEFORE THE VERSION MOVES (docs/wiki/cicd.md#the-news-is-checked-before-the-version-moves-2026-12-22): the
+      # first pre-release of a new X.Y.Z writes it into frontend/package.json, and main's
+      # guideNews.test.ts then fails until a what's-new names it. Refused HERE, before any build,
+      # with what to write. Same reading as the test (frontend/src/lib/guidance/newsDeclaration.ts).
+      - name: A what's-new names this version
+        env:
+          VERSION: ${{ steps.resolve.outputs.version }}
+        run: bun .github/scripts/news-gate.mjs "$VERSION"
+
   # ═══════════════════════════════════════════════════════════════════════════════════════════════
   # WRITE THE VERSION EVERYWHERE, IN ONE COMMIT
   #
