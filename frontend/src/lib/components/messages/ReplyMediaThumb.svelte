@@ -8,6 +8,7 @@
   docs/wiki/frontend/modules/chat.md
 -->
 <script lang="ts">
+  import { MEDIA_CORNER_CLASS } from '$lib/utils/chat/messageDisplay';
   interface Props {
     /** A decrypted blob URL held in memory, or a ThumbHash data URL. */
     src: string;
@@ -27,5 +28,5 @@
   {height}
   draggable="false"
   data-testid="reply-media-thumb"
-  class="block h-auto max-h-20 w-auto max-w-40 rounded-lg object-contain opacity-60 select-none"
+  class="block h-auto max-h-20 w-auto max-w-40 {MEDIA_CORNER_CLASS} object-contain opacity-60 select-none"
 />

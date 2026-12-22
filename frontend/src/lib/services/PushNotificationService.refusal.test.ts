@@ -131,6 +131,21 @@ describe('the push registration and the answers it gets', { timeout: 30_000 }, (
     expect(reports()).toHaveLength(0);
   });
 
+  it('a suspended account stops the ladder by TYPE: nothing sent, nothing reported, nothing accused', async () => {
+    registerAnswers(200);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const tokenNow = vi.fn(async () => {
+      const { AccountSuspendedError } = await import('$lib/stores/authErrors');
+      throw new AccountSuspendedError();
+    });
+    await runLadder({ tokenNow, renew: vi.fn(async () => 'never') });
+
+    expect(tokenNow).toHaveBeenCalledTimes(1);
+    expect(registerBearers()).toHaveLength(0);
+    expect(reports()).toHaveLength(0);
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it('a session with no token to give stops before any request', async () => {
     registerAnswers(200);
     const renew = vi.fn(async () => 'never');

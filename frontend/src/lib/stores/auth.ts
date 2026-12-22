@@ -89,7 +89,9 @@ import {
   SessionExpiredError,
   SessionEndedByDeviceRevocationError,
   SignOutInProgressError,
+  AccountSuspendedError,
 } from '$lib/stores/authErrors';
+import { noteSuspensionFromBody, clearAccountSuspension } from '$lib/stores/accountSuspension';
 import {
   REFRESH_HEADER,
   NativeCredentialUnreadableError,
@@ -916,7 +918,13 @@ async function handleOidcCallbackUnderway(
       const msgField = parsed.message;
       const nested = typeof msgField === 'string' ? msgField : msgField?.message;
       const code = parsed.code ?? (typeof msgField === 'object' ? msgField?.code : undefined);
-      if (code === 'MAINTENANCE') {
+      if (code === 'ACCOUNT_SUSPENDED') {
+        // A sign-in the server refused as suspended: the same screen as any request of a suspended
+        // account (`AccountSuspendedOverlay`), details from this body.
+        console.warn('[auth] sign-in refused: account suspended');
+        noteSuspensionFromBody(parsed);
+        message = m.auth_account_suspended();
+      } else if (code === 'MAINTENANCE') {
         message =
           nested || 'Canari est en maintenance. Seuls les administrateurs peuvent se connecter.';
       } else if (code === 'ACCOUNT_ERASURE_PENDING') {
@@ -1746,7 +1754,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
         // Alive past the head: `readRefreshBody` aborts it when the body overruns its deadline.
         signal: exchange.signal,
       },
-      { requestClass: 'read', deadlineMs: REFRESH_DEADLINE_MS }
+      { requestClass: 'read', deadlineMs: REFRESH_DEADLINE_MS, readsSuspension: true }
     );
   let res: Response;
   try {
@@ -1805,6 +1813,20 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     // verdict on the network path, never on the credential, so it is transient like a 5xx. Read
     // from Nest's error envelope, not the header alone: an edge can answer in JSON too.
     const origin = await readRefreshBody(exchange, () => refusalOrigin(res));
+    // A SUSPENDED ACCOUNT IS AN ANSWER ABOUT THE ACCOUNT, NOT ABOUT THE CREDENTIAL (design of
+    // 2026-12-17): read from the body's `code` BEFORE the 403 below is taken for a dead cookie. Nothing
+    // is latched, no session-expired is announced, the stored identity stays, so a lift needs no
+    // re-enrolment (the next refresh then answers the ordinary 401 of the ended session).
+    // (`refusalOrigin` reads that body as no verdict on purpose, so the JSON type is the test here.)
+    if (res.status === 403 && responseOrigin(res) === 'gateway') {
+      const suspension = await readRefreshBody(exchange, () => readRefusalBody(res));
+      if (noteSuspensionFromBody(suspension)) {
+        awarn(
+          'refresh✗403 ACCOUNT_SUSPENDED - the account is suspended, the credential is not judged'
+        );
+        throw new AccountSuspendedError();
+      }
+    }
     if ((res.status === 401 || res.status === 403) && origin === 'gateway') {
       // The proof, latched: only a new credential can change this answer. WHY it is dead is latched
       // with it, from the refusal's CODE and the device it NAMES - the one cause a device answers
@@ -1812,6 +1834,8 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
       const revoked = revokedDeviceOfRefusal(
         await readRefreshBody(exchange, () => readRefusalBody(res))
       );
+      // The ended session of a LIFTED suspension answers this 401: the screen has served its purpose.
+      clearAccountSuspension();
       _refreshCredentialProvenDead = true;
       _sessionEndedByDeviceRevocation = revoked;
       // The session is PROVEN gone, so the server refuses its avatar token too - drop it. A transport
@@ -1943,6 +1967,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     setAvatarToken(null);
   }
   // The session answered AND rotated, so both the verdict and the latch are void.
+  clearAccountSuspension();
   noteRefreshCredentialAlive();
 
   // The rotation above is persisted whatever the verdict, so the sign-out that follows a split can
@@ -2094,6 +2119,7 @@ async function clearAuthUnderway(
   // deletion, `clearAuthLocally`) after the next person signed in elsewhere - owing then would sign
   // the NEW person out of MiConnect and the CAS at their next load. The first sign-out of the
   // passing account already owed it, while the saved user still named it.
+  clearAccountSuspension();
   const leaving = currentUserId();
   if (leaving && isVisitorAccount(leaving)) {
     if (getSavedUserId() === leaving) owePassingLeave();
@@ -2475,6 +2501,31 @@ export async function hasStoredSession(): Promise<boolean> {
  * is still latched (`isRefreshCredentialProvenDead`, `revokedDeviceOfEndedSession`), so every later
  * reader sees it, and the caller must answer it: a verdict dropped here is announced to nobody.
  */
+/** The in-flight lookup of {@link learnSuspensionDetails}: one at a time, however many requests were refused. */
+let _suspensionLookup: Promise<void> | null = null;
+
+/**
+ * Asks the server why this account is refused (date, reason) once a request was answered
+ * `403 ACCOUNT_SUSPENDED`, which carries neither: the refresh answers them. SINGLE-FLIGHT, and it
+ * never throws - the refusal it expects IS the answer, and anything else is logged and leaves the
+ * bare screen. The refresh refuses a suspended account BEFORE rotating anything, so this costs the
+ * session nothing.
+ */
+export function learnSuspensionDetails(): Promise<void> {
+  if (_suspensionLookup) return _suspensionLookup;
+  alog('suspension details asked of the refresh');
+  _suspensionLookup = refresh(fetch, 'suspension-details')
+    .then(() => undefined)
+    .catch((e: unknown) => {
+      if (e instanceof AccountSuspendedError) return;
+      awarn(`suspension details unavailable, the screen stays bare: ${String(e)}`);
+    })
+    .finally(() => {
+      _suspensionLookup = null;
+    });
+  return _suspensionLookup;
+}
+
 export async function refreshAnswerHeldByCaller(why: string): Promise<string> {
   _verdictHeldByCaller++;
   try {

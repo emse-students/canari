@@ -80,6 +80,7 @@ const CORE_TABLES = [
   'canaquiz_characters',
   'profile_changes',
   'admin_flag_changes',
+  'account_suspensions',
   'platform_config_changes',
   'bio_erasures',
   'profile_correction_requests',
@@ -221,6 +222,12 @@ maybe('account erasure queue against PostgreSQL', () => {
       [OTHER, SUBJECT]
     );
 
+    // The suspension journal (migration 051): same shape as the admin-flag journal above.
+    await ds.query(
+      `INSERT INTO account_suspensions ("actorId", "targetId", "action") VALUES ($1, $2, 'suspended'), ($2, $1, 'suspended')`,
+      [OTHER, SUBJECT]
+    );
+
     // The platform-setting journal (migration 045): a setting the erased admin moved stays as the
     // platform's history, without the admin's id.
     await ds.query(
@@ -255,6 +262,10 @@ maybe('account erasure queue against PostgreSQL', () => {
     expect(await count(`admin_flag_changes WHERE "targetId" = $1`, [SUBJECT])).toBe(0);
     expect(
       await count(`admin_flag_changes WHERE "targetId" = $1 AND "actorId" = '[deleted]'`, [OTHER])
+    ).toBe(1);
+    expect(await count(`account_suspensions WHERE "targetId" = $1`, [SUBJECT])).toBe(0);
+    expect(
+      await count(`account_suspensions WHERE "targetId" = $1 AND "actorId" = '[deleted]'`, [OTHER])
     ).toBe(1);
     expect(await count(`platform_config_changes WHERE "actorId" = $1`, [SUBJECT])).toBe(0);
     expect(await count(`platform_config_changes WHERE "actorId" = '[deleted]'`)).toBe(1);

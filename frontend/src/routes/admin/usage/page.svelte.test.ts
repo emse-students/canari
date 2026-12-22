@@ -97,6 +97,7 @@ function seed() {
       },
     ],
     hours: { from: '2026-10-26', to: '2026-11-22', cells },
+    active30d: { from: '2026-10-25', to: '2026-11-23', people: 57 },
   };
 }
 
@@ -299,7 +300,7 @@ it('keeps a gap as null in every line and widens the window with the range butto
   );
 });
 
-it('draws the account total, this month active people and the monthly growth', async () => {
+it('draws the account total, the people active in the last 30 days and the monthly growth', async () => {
   seed();
   const target = await render();
   await vi.waitFor(() =>
@@ -309,7 +310,7 @@ it('draws the account total, this month active people and the monthly growth', a
   );
   await vi.waitFor(() =>
     expect(target.querySelector('[data-testid="usage-accounts-active"]')?.textContent?.trim()).toBe(
-      '42'
+      '57'
     )
   );
   expect(apiFetch).toHaveBeenCalledWith('https://core.test/api/users/admin/account-totals');
@@ -364,5 +365,21 @@ it('does not say "not measured" for the active people while the usage figures ar
   const active = () => target.querySelector('[data-testid="usage-accounts-active"]')!.textContent!;
   expect(active()).not.toMatch(/non mesur|not measured/);
   release();
-  await vi.waitFor(() => expect(active().trim()).toBe('42'));
+  await vi.waitFor(() => expect(active().trim()).toBe('57'));
+});
+
+it('says "not measured" for the 30-day figure when the server sent none, never a zero', async () => {
+  seed();
+  delete (answer.body as { active30d?: unknown }).active30d;
+  const target = await render();
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-accounts-total"]')?.textContent?.trim()).toBe(
+      '1234'
+    )
+  );
+  await vi.waitFor(() =>
+    expect(target.querySelector('[data-testid="usage-accounts-active"]')?.textContent).toMatch(
+      /non mesur|not measured/
+    )
+  );
 });

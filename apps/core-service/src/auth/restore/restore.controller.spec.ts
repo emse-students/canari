@@ -142,7 +142,8 @@ describe('AuthController restore routes', () => {
       { enabled: false } as never,
       erasure as never,
       restore as never,
-      {} as never // HandoffService: no handoff route here
+      {} as never, // HandoffService: no handoff route here
+      { suspensionOf: jest.fn().mockResolvedValue(null) } as never // AccountSuspensionService: nobody is suspended here
     );
   });
 

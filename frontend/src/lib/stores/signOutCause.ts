@@ -19,6 +19,8 @@ export type SignOutCause =
   | 'pin-gate'
   /** The platform gate (maintenance, a version too old) offered a way out and it was taken. */
   | 'platform-gate'
+  /** The suspension screen's own sign-out: the one exit of a screen that cannot be dismissed. */
+  | 'account-suspended'
   /** The identity-split notice: the credential names another account than the local state. */
   | 'identity-split'
   /** The person deleted their account from the settings' danger zone. */

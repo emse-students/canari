@@ -3,9 +3,7 @@
   import ProfileHeader from '$lib/components/profile/ProfileHeader.svelte';
   import SectionHub from '$lib/components/navigation/SectionHub.svelte';
   import ProfileSummaryLine from '$lib/components/profile/ProfileSummaryLine.svelte';
-  import ProfileMinesweeperBadge from '$lib/components/profile/ProfileMinesweeperBadge.svelte';
-  import ProfileMinesweeperAchievementCount from '$lib/components/profile/ProfileMinesweeperAchievementCount.svelte';
-  import ProfileMinesweeperMedalStrip from '$lib/components/profile/ProfileMinesweeperMedalStrip.svelte';
+  import ProfileMinesweeperHighlights from '$lib/components/profile/ProfileMinesweeperHighlights.svelte';
   import { useMyProfile } from '$lib/profile/myProfileModel.svelte';
   import { profileHubRows } from '$lib/profile/profileSections';
   import ProfileView from '$lib/components/profile/ProfileView.svelte';
@@ -83,9 +81,7 @@
       {/snippet}
       {#snippet details()}
         <ProfileSummaryLine userId={profile!.id} {profile} self />
-        <ProfileMinesweeperBadge userId={profile!.id} />
-        <ProfileMinesweeperAchievementCount userId={profile!.id} self />
-        <ProfileMinesweeperMedalStrip userId={profile!.id} self />
+        <ProfileMinesweeperHighlights userId={profile!.id} self />
       {/snippet}
       {#snippet actions()}
         <!-- The one own action, in the slot "Suivre" and "Message" hold on someone else's profile. -->

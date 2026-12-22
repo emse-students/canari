@@ -704,15 +704,18 @@ history of edits, which fields and who, never values), Acces (the admin switch o
 where this account is the duplicate or a candidate: the Alumni e-mail and last sign-in are shown
 there and in the duplicates view, nowhere else) and Moderation (`PersonModerationTab`: the account
 restriction, the mute, from the same `/api/moderation/*` calls and dialog as `/admin/moderation`, plus
-a link to it; never a report's content, never a message). Five labels on a phone is one more than the
+a link to it; never a report's content, never a message). It also carries the ACCOUNT SUSPENSION (2026-12-22, [account-suspension](../../services/account-suspension.md)): the state
+(date and the reason the person reads), "Suspendre le compte" (a REQUIRED reason, then a confirmation naming
+the consequence), "Lever la suspension" and the S8 "Fermer les sessions"; the person sees one non-dismissible
+screen (`AccountSuspendedOverlay`) and is not logged out by it. Five labels on a phone is one more than the
 `SegmentedControl` rule of three; the labels are single words with the icon above, to be read on a
 phone ([plan](../../plan.md#readings-owed)).
 
 ## The observatory: `/admin/storage` (owner, 2026-12-06)
 
 The owner asked for `/admin/storage`, `/admin/usage` and `/admin/status` to become one observatory of
-global statistics and charts. **Slice 1 is `/admin/storage`**; the other two are in
-[the backlog entry](../../backlog.d/admin-people-and-observatory.md#p2---the-admin-observatory-what-is-left).
+global statistics and charts. **Slice 1 is `/admin/storage`**; `/admin/usage` and `/admin/status` follow, and
+the last two pieces (the active-30-days figure and the per-service tiles) are built (end of this section).
 
 **Charter principle 3** (*ton attention n'est pas a vendre*) decides the shape: the admin observes
 the SYSTEM, never an individual. Everything on screen is an aggregate; a per-account figure is a
@@ -748,8 +751,13 @@ chart; too few owners means no percentiles ("too few accounts"); `BarChart` draw
 account total and the new accounts of the last twelve months, from `GET /api/users/admin/account-totals`
 (core-service, global admin; `users/admin-account-totals.ts` is the ONE implementation, two aggregate
 statements, the answer built from named fields so no row identity can reach the wire) and, beside it,
-the usage service's people count of the calendar month. Each is its own source: a failing one reads
+the usage service's people count of the LAST 30 DAYS (`active30d`, a union over the daily sets, [usage-dashboard](../../usage-dashboard.md#active-in-the-last-30-days-a-union-nothing-added)). Each is its own source: a failing one reads
 "not measured" (`fetchAccountTotals` returns `null`, logged at warning) and the other still draws.
 `/admin/status` keeps its health role and presents the devices per platform on the shared `BarChart`;
 when the gateway does not answer the tiles, the platforms, the history and the versions say "not
 measured" instead of hiding the page or showing a zero.
+
+**A tile per service (2026-12-22).** `/admin/status` also draws one tile per backend service (core, social,
+chat-delivery, media) from `GET /api/users/admin/service-health` (`fetchServiceHealth`, `lib/admin/serviceHealth.ts`): each
+probe is its own, a failing service is a measured red tile (never an absent one), and a failing READ says "not measured".
+No account is named; the live connections keep the gateway's own tiles.

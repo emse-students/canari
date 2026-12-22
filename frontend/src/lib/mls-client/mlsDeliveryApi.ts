@@ -41,6 +41,7 @@ import {
 } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ApiRefusalError, responseOrigin, type ResponseOrigin } from '$lib/utils/apiRefusal';
+import { refusingSuspension } from '$lib/utils/suspensionRefusal';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
 import {
   assertAnsweredByApi,
@@ -1377,7 +1378,11 @@ export class MlsDeliveryApi {
     // Wrapped ONCE, here, for every route through `this.f`; the pending pull applies the rule itself,
     // outside its page-halving ladder. The renewal is raced against each caller's deadline signal,
     // which keeps a commit inside the MLS lock-hold budget (`COMMIT_LOCK_HOLD_BUDGET_MS`).
-    this.rawF = f;
+    // EVERY ANSWER PASSES THE SUSPENSION SEAM FIRST (`suspensionRefusal.ts`): a `403 ACCOUNT_SUSPENDED`
+    // leaves as `AccountSuspendedError`, before any reader can take it for the 403 of a group the caller
+    // is not in (`getCommits`, `fetchGroupInfo`, `getGroupMembers`, the exit calls).
+    const guarded = refusingSuspension(f);
+    this.rawF = guarded;
     this.renewal = opts.refreshToken
       ? {
           tokenNow: this.getToken,
@@ -1387,7 +1392,7 @@ export class MlsDeliveryApi {
           refusedTokens: new RefusedRenewedToken(),
         }
       : null;
-    this.f = this.renewal ? renewingOn401(f, this.renewal) : f;
+    this.f = this.renewal ? renewingOn401(guarded, this.renewal) : guarded;
   }
 
   /**

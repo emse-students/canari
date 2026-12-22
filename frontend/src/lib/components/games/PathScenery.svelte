@@ -20,8 +20,8 @@
     data-scenery="cart"
   >
     <polygon points="4,6 66,6 58,34 12,34" fill="currentColor" />
-    <polygon points="10,0 26,0 22,6 14,6" fill="currentColor" opacity="0.7" />
-    <polygon points="28,0 50,2 46,6 30,6" fill="currentColor" opacity="0.7" />
+    <polygon points="10,0 26,0 22,6 14,6" fill="currentColor" class="shade-1" />
+    <polygon points="28,0 50,2 46,6 30,6" fill="currentColor" class="shade-1" />
     <circle cx="20" cy="38" r="6" fill="currentColor" />
     <circle cx="50" cy="38" r="6" fill="currentColor" />
   </svg>
@@ -46,7 +46,19 @@
     data-scenery="ore"
   >
     <polygon points="2,50 20,14 36,50" fill="currentColor" />
-    <polygon points="26,50 46,4 66,50" fill="currentColor" opacity="0.8" />
-    <polygon points="52,50 66,24 80,50" fill="currentColor" opacity="0.65" />
+    <polygon points="26,50 46,4 66,50" fill="currentColor" class="shade-1" />
+    <polygon points="52,50 66,24 80,50" fill="currentColor" class="shade-2" />
   </svg>
 {/if}
+
+<style>
+  /* DEPTH BY SHADE, NEVER BY ALPHA: the whole svg fades as one layer (`opacity-25`), so a shape that
+     sits behind another is an OPAQUE lighter tone of the same ink, mixed toward the page ground. A
+     per-shape alpha would show a darker seam where two shapes overlap. */
+  .shade-1 {
+    fill: color-mix(in srgb, currentColor 78%, var(--cn-bg));
+  }
+  .shade-2 {
+    fill: color-mix(in srgb, currentColor 62%, var(--cn-bg));
+  }
+</style>

@@ -107,6 +107,15 @@ export const CORE_ERASURE_STATEMENTS: readonly {
     sql: `UPDATE admin_flag_changes SET "actorId" = $2 WHERE "actorId" = $1`,
     replacement: DELETED_ACCOUNT,
   },
+  // The suspension journal (migration 051): same rule as `admin_flag_changes` - the rows ABOUT the erased
+  // person go with the account, and where the erased account was the admin who acted, the row keeps the
+  // other person's history without the admin's id.
+  { label: 'account_suspensions', sql: `DELETE FROM account_suspensions WHERE "targetId" = $1` },
+  {
+    label: 'account_suspensions_actor',
+    sql: `UPDATE account_suspensions SET "actorId" = $2 WHERE "actorId" = $1`,
+    replacement: DELETED_ACCOUNT,
+  },
   // The platform-setting journal (migration 045): no row is about a person, only the ADMIN who moved
   // a setting is one - so the row stays as the platform's history without the admin's id, the same
   // rule as `admin_flag_changes`.

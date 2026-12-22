@@ -1,7 +1,9 @@
 import type { DataSource } from 'typeorm';
-import { addDays, parisSlot, weekdayIndex } from './paris-time';
+import { addDays, daysFrom, parisSlot, weekdayIndex } from './paris-time';
 import {
   peopleHourKey,
+  peopleKey,
+  USAGE_ACTIVE_WINDOW_DAYS,
   USAGE_ACTIVITY_METRICS,
   USAGE_HOUR_MAP_DAYS,
   type UsageActivityMetric,
@@ -13,6 +15,13 @@ export interface PeopleFigures {
   all: number;
   categories: Record<string, number>;
   versions: Record<string, number>;
+}
+
+/** The rolling "active in the last 30 days" figure and the days it spans (both included). */
+export interface ActivePeopleWindow {
+  from: string;
+  to: string;
+  people: number;
 }
 
 /** One period of the answer. `activity` is on days only (owner: per day, never finer). */
@@ -29,6 +38,11 @@ export interface UsageView {
   days: UsagePeriodView[];
   weeks: UsagePeriodView[];
   months: UsagePeriodView[];
+  /**
+   * Distinct people active in the rolling window of {@link USAGE_ACTIVE_WINDOW_DAYS} Paris days ending
+   * `to` (today): ONE person counted once however many days they came (a union of the days' sets).
+   */
+  active30d: ActivePeopleWindow;
   /** `cells[weekday][hour]`, weekday 0 = Monday: mean distinct people in that Paris hour. */
   hours: { from: string; to: string; cells: number[][] };
 }
@@ -143,6 +157,22 @@ export async function readHourMap(
   return { from, to, cells };
 }
 
+/**
+ * The distinct people of the {@link USAGE_ACTIVE_WINDOW_DAYS} Paris days ending `today`, read as ONE
+ * union over the days' keys: the smallest durable state that answers it is the one already kept (the
+ * daily sets live 40 days), so nothing is added and no clock decides - the window is a list of days.
+ * A day with no key (nobody came, or the key expired) adds nobody.
+ */
+export async function readActivePeople(
+  reader: Pick<UsageRedisReader, 'pfcountEach'>,
+  today: string
+): Promise<ActivePeopleWindow> {
+  const from = addDays(today, -(USAGE_ACTIVE_WINDOW_DAYS - 1));
+  const keys = daysFrom(from, today).map((day) => peopleKey(day));
+  const [people] = await reader.pfcountEach([keys]);
+  return { from, to: today, people: Number(people ?? 0) };
+}
+
 /** The whole answer at `now`: the stored figures (the caller folded first) and the live hour map. */
 export async function readUsage(
   ds: Pick<DataSource, 'query'>,
@@ -161,6 +191,7 @@ export async function readUsage(
     timeZone: 'Europe/Paris',
     today,
     ...shapePeriods(rows),
+    active30d: await readActivePeople(reader, today),
     hours: await readHourMap(reader, today),
   };
 }

@@ -95,6 +95,18 @@ export class User {
   @Column({ type: 'boolean', default: false })
   admin?: boolean;
 
+  /**
+   * WHEN A PLATFORM ADMIN SUSPENDED THIS ACCOUNT, or null for a live one (migration 051). The ONE
+   * durable fact `/api/auth/verify`, the refresh, the sign-in and the restore read to refuse it
+   * (docs/wiki/services/account-suspension.md). Cleared with {@link suspensionReason} by a lift.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  suspendedAt?: Date | null;
+
+  /** The text the suspended person is shown (the admin wrote it for them); null when not suspended. */
+  @Column({ type: 'text', nullable: true })
+  suspensionReason?: string | null;
+
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
   createdAt?: Date;
 

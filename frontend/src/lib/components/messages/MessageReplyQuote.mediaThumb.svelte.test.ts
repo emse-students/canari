@@ -27,9 +27,16 @@ vi.mock('$lib/utils/users/displayName', () => ({
   resolveUserDisplayName: () => Promise.resolve('Leon'),
 }));
 
+vi.mock('$lib/utils/previewTicket.svelte', () => ({
+  ensurePreviewTicket: () => Promise.resolve(),
+}));
+vi.mock('$lib/utils/gifMediaProxy', () => ({ proxiedGifUrl: (u: string) => u }));
+
 import MessageReplyQuote from './MessageReplyQuote.svelte';
 import type { MediaRef } from '$lib/media';
 import { m } from '$lib/paraglide/messages';
+import { readFileSync } from 'node:fs';
+import { MEDIA_CORNER_CLASS, isPictureQuote } from '$lib/utils/chat/messageDisplay';
 
 const mounted: (() => void)[] = [];
 beforeEach(() => {
@@ -148,5 +155,76 @@ describe('MessageReplyQuote - the quoted photo', () => {
     while (mounted.length) mounted.pop()?.();
     expect(cancelArrival).toHaveBeenCalledTimes(1);
     expect(release).not.toHaveBeenCalled();
+  });
+});
+
+describe('MessageReplyQuote - no own-colour frame around a quoted picture (owner, 2026-12-22)', () => {
+  const FRAME = /bg-bubble-(out|in)|rounded-bubble|px-3|py-2/;
+
+  function renderWith(props: Record<string, unknown>) {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(MessageReplyQuote, {
+      target,
+      props: {
+        content: m.chat_preview_photo(),
+        replierDisplayName: 'Jeanne',
+        isOwn: false,
+        ...props,
+      },
+    });
+    flushSync();
+    mounted.push(() => unmount(app, { outro: false }));
+    return target.querySelector('[data-testid="reply-quote"]')!;
+  }
+
+  it.each([true, false])(
+    'draws the photo alone, no bubble fill, media corner (isOwn=%s)',
+    (isOwn) => {
+      warm.mockReturnValue('blob:held');
+      const quote = renderWith({ isOwn, quotedMedia: { ref: photo, caption: '' } });
+      expect(quote.getAttribute('data-quote-kind')).toBe('picture');
+      expect(quote.className).not.toMatch(FRAME);
+      expect(quote.className).toContain('text-text-muted');
+      expect(quote.className).toContain('hover:opacity-100');
+      const img = quote.querySelector('img[data-testid="reply-media-thumb"]')!;
+      expect(img.className).toContain(MEDIA_CORNER_CLASS);
+    }
+  );
+
+  it('draws a GIF quote as a picture too', () => {
+    const quote = renderWith({
+      isOwn: true,
+      content: 'https://static.klipy.com/ii/abc/def.gif',
+    });
+    expect(quote.getAttribute('data-quote-kind')).toBe('picture');
+    expect(quote.className).not.toMatch(FRAME);
+  });
+
+  it('keeps the caption beside an own-side photo, still with no frame', () => {
+    warm.mockReturnValue('blob:held');
+    const quote = renderWith({ isOwn: true, quotedMedia: { ref: photo, caption: 'coucou' } });
+    expect(quote.getAttribute('data-quote-kind')).toBe('picture');
+    expect(quote.className).not.toMatch(FRAME);
+    expect(quote.textContent).toContain('coucou');
+  });
+
+  it('keeps the bubble fill and the dimming hover for a text quote', () => {
+    const quote = renderWith({ isOwn: true, content: 'salut' });
+    expect(quote.getAttribute('data-quote-kind')).toBe('text');
+    expect(quote.className).toContain('bg-bubble-out/65');
+    expect(quote.className).toContain('hover:opacity-80');
+  });
+
+  it('is one predicate for the quote and the reply bubble', () => {
+    expect(isPictureQuote('salut', false)).toBe(false);
+    expect(isPictureQuote('salut', true)).toBe(true);
+    expect(isPictureQuote('https://static.klipy.com/ii/abc/def.gif', false)).toBe(true);
+  });
+
+  it('ties the original media corner to the same constant', () => {
+    const src = readFileSync('src/lib/components/messages/MessageMediaRenderer.svelte', 'utf8');
+    expect(src).toContain('MEDIA_CORNER_CLASS');
+    expect(src).toContain("import { MEDIA_CORNER_CLASS } from '$lib/utils/chat/messageDisplay'");
   });
 });

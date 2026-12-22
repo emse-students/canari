@@ -66,7 +66,8 @@ function build(opts: { enabled?: boolean; dbAdmin?: boolean } = {}) {
       confirmAfterSignIn: jest.fn().mockResolvedValue('none'),
     } as never,
     {} as never, // RestoreCredentialsService: no restore route here
-    {} as never // HandoffService: no handoff route here
+    {} as never, // HandoffService: no handoff route here
+    { suspensionOf: jest.fn().mockResolvedValue(null) } as never // AccountSuspensionService: nobody is suspended here
   );
   return { controller, adminer };
 }

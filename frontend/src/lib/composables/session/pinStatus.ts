@@ -1,6 +1,7 @@
 import { m } from '$lib/paraglide/messages';
 import { isServerUnreachable } from '$lib/utils/fetchOrUnreachable';
 import { SessionExpiredError } from '$lib/stores/auth';
+import { AccountSuspendedError } from '$lib/stores/authErrors';
 import { LoginFailure } from './loginErrors';
 import { pinServerRequest } from './pinServer';
 import { throwIfPinThrottled } from './pinThrottle';
@@ -64,6 +65,14 @@ export async function askPinStatus(deps: PinStatusDeps): Promise<PinStatus> {
     if (e instanceof SessionExpiredError) {
       deps.log('[PIN] pin-status: the refresh credential is dead - the session is over.');
       return { kind: 'session-ended' };
+    }
+    // A SUSPENSION IS NEITHER A DEAD SESSION NOR A RETRY TO ACCUSE: the screen that says it is already
+    // up (`suspensionRefusal.ts`), and signing out here would end what a lift keeps whole.
+    if (e instanceof AccountSuspendedError) {
+      deps.log(
+        '[PIN] pin-status refused: the account is suspended - the gate waits, nothing ends.'
+      );
+      return { kind: 'unanswered', message: m.auth_pin_status_failed() };
     }
     if (isServerUnreachable(e)) {
       deps.log('[PIN] pin-status could not be reached - the gate asks to retry.');

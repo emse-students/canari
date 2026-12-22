@@ -56,6 +56,7 @@
     shortenReplyPreview,
     getBubbleShapeClass,
     gifPreviewUrl,
+    isPictureQuote,
   } from '$lib/utils/chat/messageDisplay';
   import { m } from '$lib/paraglide/messages';
   import { replyCaption } from '$lib/utils/chat/replyCaption';
@@ -123,6 +124,12 @@
   const thumbSrc = $derived(heldBlobUrl ?? hashUrl);
   const mediaLabel = $derived(quotedMedia ? mediaKindLabel(quotedMedia.ref) : '');
   const mediaCaption = $derived(quotedMedia ? shortenReplyPreview(quotedMedia.caption) : '');
+  /**
+   * A quoted picture (GIF, photo, video) is drawn as the picture alone, the way Messenger does: no
+   * bubble fill and no padding around it. Wrapped in the own-bubble colour it read as a second
+   * bubble of mine (owner, 2026-12-22), so only a TEXT quote keeps the bubble.
+   */
+  const pictureQuote = $derived(isPictureQuote(content, !!quotedMedia));
 
   // Takes the held blob when there is one, else waits for the store to say it landed - the
   // original's own bubble may still be downloading. Keyed on the quoted ref, so a ref that changes
@@ -184,19 +191,23 @@
   </div>
 
   <!--
-    NO MARGIN UNDER THIS BUTTON. The reference shares a pixel row between the quote's bottom edge
-    and the reply's top edge, and the two square corners at that seam only read as one stacked
+    A TEXT QUOTE HAS NO MARGIN UNDER IT. The reference shares a pixel row between the quote's bottom
+    edge and the reply's top edge, and the two square corners at that seam only read as one stacked
     shape while nothing separates them - see `stackedQuotePosition`, which puts the reply's matching
-    tail on the facing corner.
+    tail on the facing corner. A PICTURE QUOTE is not a bubble: it keeps `mb-1` and the reply
+    keeps its normal corner (`isPictureQuote` is the one predicate both sides read).
   -->
   <Button
     variant="bare"
-    class="{getBubbleShapeClass(
-      'start',
-      isOwn
-    )} max-w-full cursor-pointer px-3 py-2 text-left text-sm transition-opacity hover:opacity-80 {isOwn
-      ? 'bg-bubble-out/65 text-bubble-out-text'
-      : 'bg-bubble-in/65 text-text-muted'}"
+    data-testid="reply-quote"
+    data-quote-kind={pictureQuote ? 'picture' : 'text'}
+    class="max-w-full cursor-pointer text-left text-sm transition-opacity {pictureQuote
+      ? 'hover:opacity-100'
+      : 'hover:opacity-80'} {pictureQuote
+      ? 'text-text-muted mb-1'
+      : `${getBubbleShapeClass('start', isOwn)} px-3 py-2 ${
+          isOwn ? 'bg-bubble-out/65 text-bubble-out-text' : 'bg-bubble-in/65 text-text-muted'
+        }`}"
     onclick={(e) => {
       e.stopPropagation();
       if (replyId) onNavigateToMessage?.(replyId);
