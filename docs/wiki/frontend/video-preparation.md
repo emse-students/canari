@@ -200,6 +200,20 @@ measurable here.
 **Limits.** The encoder is a desktop Chrome one, a phone's may differ; VMAF under-reports dark
 banding; clips are 10 s. Phone reading PASSED 2026-12-17 (Mi 9T, 1.11.1-alpha.2): a 60 s 1280x720 clip (14 Mb/s, AAC 256 kb/s) came out H.264 High, key frames at exactly 0, 5, 10 ... 55 s, 3.0 Mb/s, AAC-LC 128 kb/s, 114 MB to 23.5 MB.
 
+## Images and voice notes, measured 2026-12-22
+
+Same method (freely licensed samples, scored at equal size), the numbers and the decision:
+[image-and-voice-encode-quality](../decisions/2026-12-22/image-and-voice-encode-quality.md), tools
+[image-encode-quality](../../../tools/image-encode-quality/README.md) and
+[voice-encode-quality](../../../tools/voice-encode-quality/README.md).
+
+- **Images** (`compressImage`): WebP is 12 % smaller than JPEG at the same ssimulacra2 score in Chrome's
+  encoders, so WebP first stays and iOS (no WebP encoder) pays about a quarter more bytes; no box beats
+  1600 px at 0.85 in every view, so presets are unchanged; AVIF cannot be encoded by any canvas.
+- **Voice notes** (`utils/audio/voiceNoteEncoding.ts`): the recorder asked no bitrate and got 128 kb/s
+  mono; it now asks 48 kb/s (`VOICE_NOTE_AUDIO_BPS`), same codec and container, STOI 0.990 (AAC) to
+  0.993 (Opus) against 0.9999, 37 % of the bytes. Opus-first is refused: Safari cannot decode Opus in WebM.
+
 ## Why WebCodecs + mediabunny, and not the alternatives
 
 Measured on both phones on 2026-10-01 inside the app's own WebView (`VideoEncoder.isConfigSupported`

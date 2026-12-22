@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>loading</title>
+<script>
+  // The canvas path of `compressImage` (frontend/src/lib/media.ts): the same fit-in-a-box maths, a
+  // drawImage, then toDataURL (what canvasToBlob calls). Returns the encoded bytes and a lossless
+  // PNG of what a reader sees after decoding them; `ref` gives the lossless PNG of the same fit.
+  const cache = new Map();
+  async function source(file) {
+    if (!cache.has(file)) {
+      const img = new Image();
+      img.src = '/img/' + file;
+      await img.decode();
+      cache.set(file, img);
+    }
+    return cache.get(file);
+  }
+  function fit(img, maxDim) {
+    let { width, height } = img;
+    if (width > maxDim || height > maxDim) {
+      const ratio = Math.min(maxDim / width, maxDim / height);
+      width = Math.floor(width * ratio);
+      height = Math.floor(height * ratio);
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+    return canvas;
+  }
+  const b64 = (url) => url.slice(url.indexOf(',') + 1);
+  async function ref({ file, maxDim }) {
+    const canvas = fit(await source(file), maxDim);
+    return { width: canvas.width, height: canvas.height, png: b64(canvas.toDataURL('image/png')) };
+  }
+  async function encode({ file, maxDim, type, q }) {
+    const canvas = fit(await source(file), maxDim);
+    const url = canvas.toDataURL(type, q);
+    const gotType = url.slice(5, url.indexOf(';'));
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const back = document.createElement('canvas');
+    back.width = canvas.width;
+    back.height = canvas.height;
+    back.getContext('2d').drawImage(img, 0, 0);
+    return {
+      type: gotType,
+      bytes: atob(b64(url)).length,
+      png: b64(back.toDataURL('image/png')),
+    };
+  }
+  document.title = 'ready';
+</script>

@@ -38,6 +38,7 @@
   import { Log } from '$lib/utils/Log';
   import { describeVoiceNoteCapture } from '$lib/utils/audio/voiceNoteCaptureReport';
   import { voiceNoteCapture } from '$lib/utils/audio/recordingConstraints';
+  import { voiceNoteRecorderOptions } from '$lib/utils/audio/voiceNoteEncoding';
   import { monoRecordingStream, type RecordedStream } from '$lib/utils/audio/monoRecording';
   import { callSoundPhase } from '$lib/utils/callSoundGate';
   import { get } from 'svelte/store';
@@ -228,9 +229,7 @@
         return;
       }
       const mimeType = pickRecorderMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(toRecord.stream, { mimeType })
-        : new MediaRecorder(toRecord.stream);
+      const recorder = new MediaRecorder(toRecord.stream, voiceNoteRecorderOptions(mimeType));
       // One line per recording: what the engine granted, not what was asked.
       // A report is never worth a recording: an odd engine that throws here is logged and skipped.
       try {
