@@ -661,7 +661,8 @@
 
 <PageHeader title={m.moderation_title()} subtitle={m.moderation_subtitle()}>
   {#snippet actions()}
-    <button
+    <Button
+      variant="bare"
       onclick={() => {
         if (tab === 'reports') void loadReports();
         else if (tab === 'hidden') void loadHidden();
@@ -683,7 +684,7 @@
           ? 'animate-spin'
           : ''}
       />
-    </button>
+    </Button>
   {/snippet}
 </PageHeader>
 
@@ -834,14 +835,15 @@
             {#if report.contentPreview && report.contentType !== 'live'}
               <div class="mb-3 rounded-lg bg-black/5 px-3 py-2">
                 {#if report.contentType === 'post'}
-                  <button
+                  <Button
+                    variant="bare"
                     type="button"
                     onclick={() => openPostPreview(report.contentId)}
                     class="text-text-main w-full text-left text-xs leading-relaxed transition-opacity hover:opacity-80"
                     title={m.moderation_preview_full_label()}
                   >
                     {excerpt(report.contentPreview, 200)}
-                  </button>
+                  </Button>
                 {:else}
                   <p class="text-text-main text-xs leading-relaxed">
                     {excerpt(report.contentPreview, 180)}
@@ -852,16 +854,18 @@
 
             <!-- ID + navigation (a live carries its own id link in its block) -->
             <div class="mb-3 flex items-center gap-2" class:hidden={report.contentType === 'live'}>
-              <button
+              <Button
+                variant="bare"
                 onclick={() => void copyId(report.contentId)}
                 class="text-text-muted hover:text-text-muted text-2xs flex items-center gap-1 font-mono transition-colors"
                 title={m.admin_copy_id_label()}
               >
                 {report.contentId.slice(0, 8)}…
                 <Copy size={10} />
-              </button>
+              </Button>
               {#if report.contentType === 'post'}
-                <button
+                <Button
+                  variant="bare"
                   type="button"
                   onclick={() => openPostPreview(report.contentId)}
                   class="text-accent-text text-2xs ml-auto flex items-center gap-1 font-semibold hover:underline"
@@ -869,7 +873,7 @@
                 >
                   <Eye size={11} />
                   {m.moderation_apercu()}
-                </button>
+                </Button>
                 <a
                   href="/posts/{report.contentId}"
                   target="_blank"
@@ -1061,14 +1065,15 @@
               </span>
             {/if}
             {#if report.contentType === 'post'}
-              <button
+              <Button
+                variant="bare"
                 type="button"
                 onclick={() => openPostPreview(report.contentId)}
                 class="text-accent-text text-2xs flex shrink-0 items-center gap-1 hover:underline"
                 title={m.moderation_preview_post_label()}
               >
                 <Eye size={11} />
-              </button>
+              </Button>
               <a
                 href="/posts/{report.contentId}"
                 target="_blank"
@@ -1096,9 +1101,9 @@
                 <ExternalLink size={11} />
               </a>
             {/if}
-            <span class="text-text-muted text-2xs ml-auto shrink-0"
-              >{formatDate(report.createdAt)}</span
-            >
+            <span class="text-text-muted text-2xs ml-auto shrink-0">
+              {formatDate(report.createdAt)}
+            </span>
           </div>
         {/each}
       </div>
@@ -1158,9 +1163,9 @@
                   />
                   <span class="text-text-main text-xs font-semibold">{post.associationName}</span>
                 {:else}
-                  <span class="text-text-muted text-xs italic"
-                    >{m.moderation_association_post_label()}</span
-                  >
+                  <span class="text-text-muted text-xs italic">
+                    {m.moderation_association_post_label()}
+                  </span>
                 {/if}
               </div>
             {/if}
@@ -1176,36 +1181,38 @@
                 </span>
               </div>
             {:else if !post.associationId}
-              <span class="text-text-muted text-xs italic"
-                >{m.moderation_association_post_label()}</span
-              >
+              <span class="text-text-muted text-xs italic">
+                {m.moderation_association_post_label()}
+              </span>
             {/if}
             <span class="text-text-muted text-2xs ml-auto">{formatDate(post.createdAt)}</span>
           </div>
 
           <!-- Excerpt -->
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={() => openPostPreview(post.id)}
             class="text-text-main mb-3 w-full text-left text-sm leading-relaxed transition-opacity hover:opacity-90"
             title={m.moderation_preview_full_short_label()}
           >
             {excerpt(post.markdown)}
-          </button>
+          </Button>
 
           <!-- Report count + ID -->
           <div class="mb-3 flex items-center gap-2">
             <span class="bg-red-err/20 text-red-err text-2xs rounded-full px-2 py-0.5 font-bold">
               {m.moderation_pending_reports_count_label({ count: post.pendingReportCount })}
             </span>
-            <button
+            <Button
+              variant="bare"
               onclick={() => void copyId(post.id)}
               class="text-text-muted hover:text-text-muted text-2xs flex items-center gap-1 font-mono transition-colors"
               title={m.admin_copy_id_label()}
             >
               {post.id.slice(0, 12)}…
               <Copy size={10} />
-            </button>
+            </Button>
           </div>
 
           <!-- Actions -->

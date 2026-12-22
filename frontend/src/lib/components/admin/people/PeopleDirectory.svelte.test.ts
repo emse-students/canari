@@ -63,3 +63,34 @@ describe('PeopleDirectory offline', () => {
     expect(target.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
   });
 });
+
+describe('PeopleDirectory admin switch', () => {
+  it('keeps one constant label and carries the flag in the switch state, per row', async () => {
+    api.apiFetch.mockImplementation(async (url: string) => {
+      if (url.includes('/admin/people-summary')) return json({ total: 2, admins: 1 });
+      if (url.includes('/admin/people?'))
+        return json({
+          rows: [
+            { id: 'u-root', displayName: 'Root Admin', admin: true },
+            { id: 'u-ana', displayName: 'Ana Dupont', admin: false },
+          ],
+          next: null,
+        });
+      return json({ rows: [], next: null });
+    });
+    const target = document.body.appendChild(document.createElement('div'));
+    const app = mount(PeopleDirectory, { target });
+    mounted.push(() => void unmount(app));
+    await vi.waitFor(() =>
+      expect(target.querySelectorAll('[data-testid="admin-user-row"]').length).toBe(2)
+    );
+    const rows = [...target.querySelectorAll<HTMLElement>('[data-testid="admin-user-row"]')];
+    const label = m.admin_users_admin_label();
+    for (const row of rows) expect(row.textContent).toContain(label);
+    expect(
+      rows.map((r) => r.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked)
+    ).toEqual([true, false]);
+    // The role word never appears as a fixed text of a non-admin row.
+    expect(rows[1].textContent).not.toMatch(/Administrateur|Administrator/);
+  });
+});

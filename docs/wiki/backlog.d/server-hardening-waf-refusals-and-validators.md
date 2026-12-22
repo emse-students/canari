@@ -1,37 +1,20 @@
-## P2 - Server hardening: WAF body leaves, typed refusals, id validators and standing readers
+## P2 - Server hardening: WAF body leaves, id validators and standing readers
 
-target: 1.11.3
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
-### P2 - NO REFUSAL CAN BE TOLD FROM ANOTHER, BECAUSE ONLY SOME ENDPOINTS CLASSIFY AT THE THROW
-
-
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.9.2; 1.10.0 holds in-flight work only)._
-
-_2026-12-05: moved to 1.9.2 when 1.9.0 was cut to a weekly size (owner, 2026-12-05)._
-
-_2026-12-01: moved to 1.8.5 when 1.8.4 shipped._
-
-The English-on-a-French-screen sweep is finished ([durable-rules](../durable-rules.md), [social-service](../services/social-service.md)).
-Every frontend API module and the delivery and core services now classify at the throw (2026-10-10 to 2026-10-19: `ApiRefusalError`, `refusalFromResponse`, one stable code per actionable refusal worded by `describeRefusalCode`, [table](../services/chat-delivery-api.md#refusal-codes)). Worded but waiting for a caller that types the refusal: `NOT_A_MEMBER` on notification settings, `USER_BLOCKED` on add-member, `ADMIN_SELF_DEMOTE` (no admin screen calls it).
-**2026-11-30, first slice shipped:** the ten answers every community and salon route shares are coded ([social-service](../services/social-service-channels.md#refusal-codes)). **Still owed:** the rest of the social-service refusals, about 480 sites (poll, validation, `associations`, `posts`, `forms`, `follows`, `moderation`), one registry and wording per service area. The
-`sessionAuth.ts` site closed with step 2 of the damaged-MLS-state P1 (PK1): the init throws typed errors,
-and `serverProse.test.ts`'s allowlist is empty.
 
 ### P2 - burn down the request bodies the WAF guard records as debts
 
 
 `request-body-leaves.spec.ts` (every NestJS app) fails above 1000 JSON leaves per body DTO and records,
 in `request-body-leaves.baseline.json`, what already existed the day it landed. Done 2026-12-17: the post,
-poll and calendar-event bodies (images, media, polls, poll options, both `reach`es). **Left:**
-`SetPosterEntriesDto` (1500 leaves, shaped by #4674); `CreateSpaceDto` (up to 1930 leaves; move the opening
+poll and calendar-event bodies (images, media, polls, poll options, both `reach`es); 2026-12-20: `SetPosterEntriesDto` (cap 333; the client chunks at 330 since 1.11.0, older builds already hit the WAF wall). **2026-12-22:** `media-service` is down to one untyped body (`initUploadSession`, whose `header` is a free value to shape first) and 25 handlers got DTOs (`internal-bodies.dto.ts`: the id batches, the purges, the live trim, the retention and upload hints); six Lydia routes of `core-service` too (`lydia-bodies.dto.ts`). The reel purge was itself a debt nobody had recorded: 500 items of two leaves plus `reason` is 1001, so the social client now batches 499 and the DTO caps at 499. **Left:**
+`CreateSpaceDto` (up to 1930 leaves; move the opening
 hours onto the availability `PUT`, which needs a client change); `UpdatePosterProjectDto.layout` (builds before
 1.10.1 still send the object, so it cannot be bounded until they are gone); the form bodies (`CreateFormDto`,
 `FormItemDto`, `SaveFormDraftDto`: another open pull request owns that file); and the bodies typed inline
-or as `unknown` in the four apps, which the guard cannot measure (give each a DTO). Each fix deletes its
+or as `unknown`, which the guard cannot measure (give each a DTO): 69 in `chat-delivery-service`, 84 in `social-service`, 22 in `core-service` (the Lydia webhooks, the account and profile bodies), 1 in `media-service`. The next slice is the `ChannelsController` and the `Internal*` controllers of `social-service`, whose bodies are small scalars.  Each fix deletes its
 baseline line, and the guard fails if a line is left behind. Mechanism and rule:
 [request-body-ceiling](../infrastructure/request-body-ceiling.md).
 

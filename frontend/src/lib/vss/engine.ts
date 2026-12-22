@@ -1,3 +1,5 @@
+import { Log } from '$lib/utils/Log';
+import VOID_REASON_LIST from './void-reasons.json';
 import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasmLoader';
 
 /**
@@ -17,8 +19,15 @@ import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasm
  * - `key-absent`, `device-mismatch`: the keystore no longer holds the device this phone recorded
  *   (`key-absent` only on the keystore's own word that nothing is there);
  * - `keystore-unreadable`: the keystore could not be read now, and the key may well be there;
+ * - `device-unsecured`: this phone cannot hold a key bound to its owner's presence (no screen lock;
+ *   before Android 11, no fingerprint), so no referent key is minted on it;
  * - `not-the-scanned-chain`: the chain served lacks the head scanned face to face;
- * - `not-anchored`: no head learned outside the server vouches for this chain yet.
+ * - `not-anchored`: no head learned outside the server vouches for this chain yet;
+ * - `attachment-too-large`, `too-many-files`: a file of a report is over 10 MB, or a sixth one;
+ * - `attachment-lost`: a staged file is no longer on this phone (the page was left);
+ * - `attachment-broken`: a file does not open under the key its report gives;
+ * - `attachment-not-cleanable`: a picture this device cannot re-encode, so not cleaned of its metadata;
+ * - `attachment-not-same`: the file picked to finish a send is not the one the report names.
  */
 export type VssRefusalCode =
   | 'malformed'
@@ -46,14 +55,64 @@ export type VssRefusalCode =
   | 'device-mismatch'
   | 'not-the-scanned-chain'
   | 'not-anchored'
-  | 'keystore-unreadable';
+  | 'keystore-unreadable'
+  | 'device-unsecured'
+  | 'attachment-too-large'
+  | 'too-many-files'
+  | 'attachment-lost'
+  | 'attachment-broken'
+  | 'attachment-not-cleanable'
+  | 'attachment-not-same';
+
+/**
+ * The rule a `would-be-void` refusal names (the core's `VoidReason`): the act's author is not in post,
+ * its object is not in the state it needs, and so on. Unknown from an older core.
+ */
+export type VoidReason =
+  | 'payload'
+  | 'signature'
+  | 'author'
+  | 'authority'
+  | 'subject'
+  | 'device'
+  | 'proposal'
+  | 'head'
+  | 'generation'
+  | 'readers';
+
+/** The core's `VoidReason` names; a Rust test holds this file to `VoidReason::wire_code`. */
+const VOID_REASONS: ReadonlySet<string> = new Set<string>(VOID_REASON_LIST);
 
 /** A refusal decided on this device, carried as a code. */
 export class VssError extends Error {
-  constructor(readonly code: VssRefusalCode) {
-    super(`reporting scheme: ${code}`);
+  constructor(
+    readonly code: VssRefusalCode,
+    /** Only for `would-be-void`: the rule that voided the act, when the core said which. */
+    readonly reason?: VoidReason
+  ) {
+    super(`reporting scheme: ${code}${reason ? `:${reason}` : ''}`);
     this.name = 'VssError';
   }
+}
+
+/**
+ * Splits a code the core or the native side sent: `would-be-void:<rule>` carries the rule that voided
+ * the act after a colon, every other code is bare. The part before the colon stays the code every
+ * caller tests, so an old core sending the bare code still works.
+ */
+export function parseRefusal(text: string): { code: string; reason?: VoidReason } {
+  const at = text.indexOf(':');
+  if (at < 0) return { code: text };
+  const code = text.slice(0, at);
+  const reason = text.slice(at + 1);
+  if (code === 'would-be-void' && VOID_REASONS.has(reason)) {
+    return { code, reason: reason as VoidReason };
+  }
+  // A rule this client does not know is dropped, and said: the act is still known to be void.
+  if (code === 'would-be-void') {
+    Log.d('VSS', `refusal ${text} carries no known rule, read as ${code}`);
+  }
+  return { code };
 }
 
 /** Runs a call into the core, whose refusals cross as bare codes, and types them here. */
@@ -61,7 +120,9 @@ export function judged<T>(run: () => T): T {
   try {
     return run();
   } catch (e) {
-    throw typeof e === 'string' ? new VssError(e as VssRefusalCode) : e;
+    if (typeof e !== 'string') throw e;
+    const { code, reason } = parseRefusal(e);
+    throw new VssError(code as VssRefusalCode, reason);
   }
 }
 

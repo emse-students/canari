@@ -77,6 +77,7 @@
     extractFirstUrl,
     getBubbleShapeClass,
     stackedQuotePosition,
+    isPictureQuote,
     isGifUrl,
   } from '$lib/utils/chat/messageDisplay';
   import { isEmojiOnlyText } from '$lib/utils/emoji';
@@ -1247,9 +1248,9 @@
         </div>
         <span class="text-fade text-xs font-bold">{channelInvite.channelName}</span>
         {#if channelInvite.workspaceName && channelInvite.workspaceName !== channelInvite.channelName}
-          <span class="text-text-muted text-fade text-xs font-medium"
-            >· {channelInvite.workspaceName}</span
-          >
+          <span class="text-text-muted text-fade text-xs font-medium">
+            · {channelInvite.workspaceName}
+          </span>
         {/if}
       </div>
       <p class="text-text-muted text-xs leading-relaxed">
@@ -1444,7 +1445,9 @@
               : ''} {isMediaOnly || isLinkOnly || isGifOnly || isPollOnly || isEmojiOnly
               ? ''
               : getBubbleShapeClass(
-                  effectiveReplyTo ? stackedQuotePosition(groupPosition) : groupPosition,
+                  effectiveReplyTo && !isPictureQuote(effectiveReplyTo.content, !!replyToMedia)
+                    ? stackedQuotePosition(groupPosition)
+                    : groupPosition,
                   isOwn
                 )} {isMediaOnly || isLinkOnly || isGifOnly || isPollOnly || isEmojiOnly
               ? ''

@@ -5,7 +5,7 @@ Every package of that day shipped or has its own entry: WP-DEL-LOCAL, WP-PRESENC
 WP-SMOKE-LOGIN, WP-HOLD-NOTHING, WP-REELS-MENU, WP-PUSH-I18N, WP-MENTION-NAME, WP-NICK-COMMUNITY-RULES
 (#3177), WP-CHECKPOINT-SKIP ([open-questions](../open-questions.md#decided-2026-11-07-lead-owners-delegation-build-with-k100-behind-checkpoint_skip_mode-off-flip-after-the-dev-readings-below)),
 WP-RESTORE-1 ([design](../account-restore.md); closed by the owner, 2026-11-14), WP-MIGALLERY-OFFSITE
-(REVISED 2026-12-13: "Canari's own offsite server" IS the NAS MiGallery runs on, and the copy now lands on the hypervisor, [why](../infrastructure/every-backup-and-who-holds-its-copy.md#why-the-migallery-offsite-entry-was-closed)) and WP-SECOND-CAMPAIGN-VENUE
+(REVISED 2026-12-13: "Canari's own offsite server" IS the NAS MiGallery runs on, and the copy now lands on the hypervisor, [why](../infrastructure/every-backup-and-who-holds-its-copy.md#rule-an-offsite-copy-must-be-a-different-machine)) and WP-SECOND-CAMPAIGN-VENUE
 (the second campaign, closed by the owner on 2026-11-19: the server specs cover its last case).
 
 Still open here:

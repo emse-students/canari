@@ -1,5 +1,6 @@
 <script lang="ts">
   import Input from '$lib/components/ui/Input.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
@@ -568,11 +569,11 @@
                   : ''}"
               >
                 <div class="flex min-w-0 items-center gap-3">
-                  <ProfileLink userId={member}
-                    ><span class={withoutDevice.has(member) ? 'opacity-60' : ''}
-                      ><Avatar userId={member} size="sm" /></span
-                    ></ProfileLink
-                  >
+                  <ProfileLink userId={member}>
+                    <span class={withoutDevice.has(member) ? 'opacity-60' : ''}>
+                      <Avatar userId={member} size="sm" />
+                    </span>
+                  </ProfileLink>
                   <UserName
                     userId={member}
                     scope={groupId || null}
@@ -583,24 +584,27 @@
                   {#if currentUserId && member.toLowerCase() === currentUserId.toLowerCase()}
                     <span
                       class="text-2xs bg-accent/10 text-accent-text shrink-0 rounded-md px-1.5 py-0.5 font-bold"
-                      >{m.common_you_label()}</span
                     >
+                      {m.common_you_label()}
+                    </span>
                   {/if}
                   {#if withoutDevice.has(member)}
                     <span
                       id="member-state-{member}"
                       data-member-no-device={member}
                       class="text-text-muted text-2xs shrink-0 rounded-md bg-black/5 px-1.5 py-0.5 font-bold dark:bg-white/10"
-                      >{m.chat_group_member_no_device_label()}</span
                     >
+                      {m.chat_group_member_no_device_label()}
+                    </span>
                   {/if}
                   {#if joiningDevice.has(member)}
                     <span
                       id="member-state-{member}"
                       data-member-joining={member}
                       class="text-text-muted text-2xs shrink-0 rounded-md bg-black/5 px-1.5 py-0.5 font-bold dark:bg-white/10"
-                      >{m.chat_group_member_joining_label()}</span
                     >
+                      {m.chat_group_member_joining_label()}
+                    </span>
                   {/if}
                 </div>
 
@@ -660,18 +664,15 @@
                 </div>
                 <span
                   class="text-2xs bg-accent/10 text-accent-text shrink-0 animate-pulse rounded-md px-2 py-0.5 font-bold"
-                  >{m.chat_group_invite_pending_label()}</span
                 >
+                  {m.chat_group_invite_pending_label()}
+                </span>
               </li>
             {/each}
           </ul>
         </div>
       {:else}
-        <div
-          class="text-text-muted rounded-2xl border border-dashed border-black/10 bg-white/30 px-4 py-6 text-center text-sm font-medium dark:border-white/20 dark:bg-black/10"
-        >
-          {m.chat_group_no_members_label()}
-        </div>
+        <EmptyState layout="inline" titleLevel="p" title={m.chat_group_no_members_label()} />
       {/if}
     </div>
   {/if}

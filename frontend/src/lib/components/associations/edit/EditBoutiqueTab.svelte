@@ -348,17 +348,17 @@
     >
       {#if delegationHref}
         {m.list_delegate_required_banner()}
-        <a href={delegationHref} class="ml-1 font-semibold underline hover:no-underline"
-          >{m.list_delegate_required_link()}</a
-        >
+        <a href={delegationHref} class="ml-1 font-semibold underline hover:no-underline">
+          {m.list_delegate_required_link()}
+        </a>
       {:else}
         {m.asso_boutique_payments_not_configured()}
       {/if}
       {#if !delegationHref && canManagePayoutAccount}
         {#if collectionHref}
-          <a href={collectionHref} class="ml-1 font-semibold underline hover:no-underline"
-            >{m.asso_boutique_payments_see_above()}</a
-          >
+          <a href={collectionHref} class="ml-1 font-semibold underline hover:no-underline">
+            {m.asso_boutique_payments_see_above()}
+          </a>
         {:else}
           <span class="ml-1">{m.asso_boutique_payments_see_above()}</span>
         {/if}
@@ -380,9 +380,9 @@
       <h3 class="text-text-main text-sm font-bold">{m.asso_boutique_form_title()}</h3>
 
       <div class="space-y-1">
-        <label for="new-product-name" class="text-text-muted text-xs font-semibold"
-          >{m.asso_boutique_name_label()}</label
-        >
+        <label for="new-product-name" class="text-text-muted text-xs font-semibold">
+          {m.asso_boutique_name_label()}
+        </label>
         <Input
           id="new-product-name"
           bind:value={newProductName}
@@ -404,9 +404,9 @@
 
       <div class="grid gap-4 sm:grid-cols-2">
         <div class="space-y-1">
-          <label for="new-product-amount" class="text-text-muted text-xs font-semibold"
-            >{m.asso_boutique_fixed_price_label()}</label
-          >
+          <label for="new-product-amount" class="text-text-muted text-xs font-semibold">
+            {m.asso_boutique_fixed_price_label()}
+          </label>
           <Input
             id="new-product-amount"
             type="number"
@@ -428,9 +428,9 @@
       {#if newProductAllowCustom}
         <div class="grid gap-4 sm:grid-cols-2">
           <div class="space-y-1">
-            <label for="new-product-min" class="text-text-muted text-xs font-semibold"
-              >{m.asso_boutique_min_label()}</label
-            >
+            <label for="new-product-min" class="text-text-muted text-xs font-semibold">
+              {m.asso_boutique_min_label()}
+            </label>
             <Input
               id="new-product-min"
               type="number"
@@ -442,9 +442,9 @@
             />
           </div>
           <div class="space-y-1">
-            <label for="new-product-max" class="text-text-muted text-xs font-semibold"
-              >{m.asso_boutique_max_label()}</label
-            >
+            <label for="new-product-max" class="text-text-muted text-xs font-semibold">
+              {m.asso_boutique_max_label()}
+            </label>
             <Input
               id="new-product-max"
               type="number"
@@ -473,9 +473,9 @@
           {m.asso_boutique_members_only_label()}
         </label>
         <div class="space-y-1">
-          <label for="new-product-member-price" class="text-text-muted text-xs font-semibold"
-            >{m.asso_boutique_member_price_label()}</label
-          >
+          <label for="new-product-member-price" class="text-text-muted text-xs font-semibold">
+            {m.asso_boutique_member_price_label()}
+          </label>
           <Input
             id="new-product-member-price"
             type="number"
@@ -489,9 +489,9 @@
         <p class="text-text-muted text-xs">
           {m.asso_boutique_member_price_hint()}
           {#if membershipHref}
-            <a href={membershipHref} class="font-semibold underline hover:no-underline"
-              >{m.asso_boutique_membership_link()}</a
-            >
+            <a href={membershipHref} class="font-semibold underline hover:no-underline">
+              {m.asso_boutique_membership_link()}
+            </a>
           {/if}
         </p>
       </div>
@@ -507,9 +507,9 @@
         {#if newProductAllowRepeat}
           <div class="grid gap-4 sm:grid-cols-2">
             <div class="space-y-1">
-              <label for="new-product-max-user" class="text-text-muted text-xs font-semibold"
-                >{m.asso_boutique_max_per_user_label()}</label
-              >
+              <label for="new-product-max-user" class="text-text-muted text-xs font-semibold">
+                {m.asso_boutique_max_per_user_label()}
+              </label>
               <Input
                 id="new-product-max-user"
                 type="number"
@@ -521,9 +521,9 @@
               />
             </div>
             <div class="space-y-1">
-              <label for="new-product-max-total" class="text-text-muted text-xs font-semibold"
-                >{m.asso_boutique_max_total_label()}</label
-              >
+              <label for="new-product-max-total" class="text-text-muted text-xs font-semibold">
+                {m.asso_boutique_max_total_label()}
+              </label>
               <Input
                 id="new-product-max-total"
                 type="number"
@@ -725,8 +725,9 @@
                       <label
                         for="member-price-{product.id}"
                         class="text-text-muted text-xs font-semibold"
-                        >{m.asso_boutique_member_price_label()}</label
                       >
+                        {m.asso_boutique_member_price_label()}
+                      </label>
                       <Input
                         id="member-price-{product.id}"
                         name="memberPriceEuros"
@@ -777,8 +778,9 @@
                     <label
                       for="badge-text-{product.id}"
                       class="text-text-muted text-xs font-semibold"
-                      >{m.asso_card_badge_label()}</label
                     >
+                      {m.asso_card_badge_label()}
+                    </label>
                     <Input
                       id="badge-text-{product.id}"
                       name="badgeText"
@@ -798,9 +800,12 @@
                     {m.asso_boutique_allow_repeat_label()}
                   </label>
                   <div class="space-y-1">
-                    <label for="max-user-{product.id}" class="text-text-muted text-xs font-semibold"
-                      >{m.asso_boutique_max_per_user_field_label()}</label
+                    <label
+                      for="max-user-{product.id}"
+                      class="text-text-muted text-xs font-semibold"
                     >
+                      {m.asso_boutique_max_per_user_field_label()}
+                    </label>
                     <Input
                       id="max-user-{product.id}"
                       name="maxPerUser"
@@ -815,8 +820,9 @@
                     <label
                       for="max-total-{product.id}"
                       class="text-text-muted text-xs font-semibold"
-                      >{m.asso_boutique_max_total_field_label()}</label
                     >
+                      {m.asso_boutique_max_total_field_label()}
+                    </label>
                     <Input
                       id="max-total-{product.id}"
                       name="maxTotal"

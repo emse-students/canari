@@ -11,7 +11,7 @@ Recorded so that no question answered here is asked again. The owner took them i
    - no trace: *"c'est juste un outil de tests"*;
    - target `1.7.2`.
 
-   Its entry is [admin-view-feeds-as-a-member](../backlog.d/admin-people-and-observatory.md#admin-tool---voir-en-tant-que-a-platform-admin-sees-the-feeds-as-one-chosen-member-sees-them).
+   Its entry is [admin-view-feeds-as-a-member](../decisions/2026-12-19/admin-view-as-no-trace.md).
 
 5. **CanaQuiz: designed, to be built for `1.8.0`.** It is a live quiz with points and a ranking.
    - **Who:** anyone can run one, with the same rules as a form (public or restricted to the
@@ -30,7 +30,7 @@ Recorded so that no question answered here is asked again. The owner took them i
 6. **The order after `1.7.x`: reliability first.** Security, then lives (the viewer ceiling, then replays), the single MLS state (WP-CHECKPOINT-CAS, in `1.8.0` right after the slow-link chantier), the self-updating server images, CanaQuiz, the MiConnect profiles, the usage dashboard, the device notices, and global search. The authorization and session-liveness audit is triaged at once and its fixes land in `1.7.3`. The verified-link mobile sign-in is trialled in `1.7.3` and switched over in `1.9.0`.
 7. **The MiConnect (authentik) stack on the shared host is the project's own** (#3486). The IT department's no-touch rule covers the host, not our containers, and one line in [estate-migration](../infrastructure/estate-migration.md) says so. The release's rollback copies (identity database dumps, and `.env` copies holding the stack's secrets) are kept **3 copies and 30 days at most**.
 8. **The videos already posted all become CanaReels** (migration 176, #3528): *"Oui, toutes."* The owner confirmed this after reading the production examples, landscape clips included. The rule for a NEW video stays "vertical or 90 s or less". The stored ones carry no length, so the rule cannot be read on them.
-9. **A group seat with no active device is shown greyed, "aucun appareil actif"**, never hidden or removed. See [entry](../device-readings-1-10-1-mi9t-alpha6.md), `1.7.2`.
+9. **A group seat with no active device is shown greyed, "aucun appareil actif"**, never hidden or removed. See entry, `1.7.2`.
 10. **The tab-leader lock stays one per browser:** *"Fermer... pour le moment, rien à faire, tout marche bien."* A worker independent of the tabs may come later. The entry is deleted, and the remaining case is in [mls-protocol](../protocols/mls-protocol.md).
 11. **The three public names not watched from outside: the gap is accepted.** *"Supprime cette entrée, on accepte le trou et on en parle plus avant que je remette le sujet sur la table."* The entry is deleted, and the question is not raised again until the owner reopens it. See [upstream-reachability](../infrastructure/upstream-reachability.md).
 12. **A guest's file on a public form:** one file, 5 MB, a limit per address, a global quota, and a 24 h purge of unlinked files. See [entry](../frontend/modules/forms.md#a-guests-file-on-a-public-form-2026-12-17).
@@ -57,7 +57,7 @@ Recorded so that no question answered here is asked again. The owner took them i
    - The lead may reset one TEST account's terms acceptance on MiConnect for the terms-prompt reading, logged and reverted after.
    - The guest-payment reading on dev is waived: *"tout fonctionne"*.
 
-30. **A platform admin can suspend an account, in Canari only**, in `1.9.0` ([entry](../backlog.d/admin-people-and-observatory.md#a-platform-admin-suspends-an-account-in-canari-only-owner-2026-11-19)).
+30. **A platform admin can suspend an account, in Canari only**, in `1.9.0` ([built 2026-12-22](../services/account-suspension.md)).
 31. **A Lydia Responsable may not leave the association before handing over to another member** ([entry](../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows), item 7).
 32. **An institution's "Personnel" calendar event reaches the staff of its ticked campuses**, as posts do, in `1.8.0` ([entry](../profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13)).
 33. **A device that dropped a frame does not tell its user.** The server reports the drop to the team.

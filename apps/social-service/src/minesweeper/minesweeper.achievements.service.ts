@@ -29,6 +29,7 @@ import {
   type WinFacts,
 } from './minesweeper.achievements';
 import { secretText, type AchievementLocale } from './minesweeper.achievements.texts';
+import { minesweeperAreaRefusal } from '../common/minesweeper-refusal-codes';
 
 /** One achievement as the API lists it: only what was EARNED, never a loss. */
 export interface EarnedAchievement extends AchievementKey {
@@ -585,7 +586,9 @@ export class MinesweeperAchievementsService {
     this.logger.debug(`minesweeper achievement declare user=${userId} id=${id}`);
     if (!DECLARABLE_IDS.includes(id)) {
       this.logger.warn(`minesweeper declare refused: not declarable user=${userId} id=${id}`);
-      throw new BadRequestException('Not a declarable achievement');
+      throw new BadRequestException(
+        minesweeperAreaRefusal('MINESWEEPER_ACHIEVEMENT_NOT_DECLARABLE')
+      );
     }
     const already = await this.achievements.find({
       where: { userId, achievement: id },
@@ -599,7 +602,9 @@ export class MinesweeperAchievementsService {
     if (!DECLARABLE_WITHOUT_CHALLENGE.includes(id)) {
       if (!challengeId) {
         this.logger.warn(`minesweeper declare refused: no challenge user=${userId} id=${id}`);
-        throw new BadRequestException('A ranked challenge is required');
+        throw new BadRequestException(
+          minesweeperAreaRefusal('MINESWEEPER_RANKED_CHALLENGE_REQUIRED')
+        );
       }
       const challenge = await this.achievements.manager.findOne(MinesweeperChallenge, {
         where: { id: challengeId },
@@ -607,13 +612,14 @@ export class MinesweeperAchievementsService {
       });
       if (!challenge || challenge.userId !== userId) {
         this.logger.warn(`minesweeper declare refused: unknown challenge user=${userId} id=${id}`);
-        throw new NotFoundException('Challenge not found');
+        throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_CHALLENGE_NOT_FOUND'));
       }
       if (challenge.playedAt === null) {
         this.logger.warn(`minesweeper declare refused: not started user=${userId} id=${id}`);
         // A TYPED, RETRYABLE answer (409 + code): the first-dig ping that sets `playedAt` is fire-and-forget and may
         // land AFTER this declaration, so the client keeps the debt on this code instead of dropping it as a verdict.
         throw new ConflictException({
+          statusCode: 409,
           code: 'challenge_not_started',
           message: 'Challenge was never started',
         });
@@ -625,7 +631,7 @@ export class MinesweeperAchievementsService {
         });
         if (won || challenge.status === 'submitted' || challenge.status === 'rejected') {
           this.logger.warn(`minesweeper declare refused: game not lost user=${userId} id=${id}`);
-          throw new BadRequestException('Challenge is not a lost game');
+          throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_CHALLENGE_NOT_LOST'));
         }
       }
     }

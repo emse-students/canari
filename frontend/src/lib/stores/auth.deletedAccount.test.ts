@@ -21,13 +21,14 @@ vi.mock('$lib/stores/user', () => ({
   clearUserLocally: () => clearUserLocally(),
 }));
 
-const clearNativeRefreshToken = vi.fn(async () => {});
+const parkNativeRefreshTokenForRevocation = vi.fn(async () => null);
 vi.mock('$lib/stores/nativeRefreshToken', () => ({
   REFRESH_HEADER: 'X-Canari-Refresh',
   usesBodyRefreshTransport: () => true,
+  onlyCarriedCredentialCanExist: () => false,
   readNativeRefreshToken: async () => 'stored-credential',
-  writeNativeRefreshToken: vi.fn(async () => {}),
-  clearNativeRefreshToken: () => clearNativeRefreshToken(),
+  writeNativeRefreshToken: vi.fn(async () => null),
+  parkNativeRefreshTokenForRevocation: () => parkNativeRefreshTokenForRevocation(),
 }));
 
 const { clearAuth, clearAuthLocally, accountLiveness, handleOidcCallback, refresh, setToken } =
@@ -56,7 +57,7 @@ beforeEach(() => {
   savedUserId = 'user-1';
   fetchMock.mockReset();
   clearUserLocally.mockClear();
-  clearNativeRefreshToken.mockClear();
+  parkNativeRefreshTokenForRevocation.mockClear();
   vi.stubGlobal('fetch', fetchMock);
   setToken(tokenFor('user-1'));
 });
@@ -67,7 +68,7 @@ describe('clearAuthLocally - the tab another tab told of a deletion', () => {
     expect(clearUserLocally).toHaveBeenCalledTimes(1);
     expect(fetchMock).not.toHaveBeenCalled();
     // Nor the native credential, which another account may hold by now.
-    expect(clearNativeRefreshToken).not.toHaveBeenCalled();
+    expect(parkNativeRefreshTokenForRevocation).not.toHaveBeenCalled();
     expect(accountLiveness.isLive('user-1')).toBe(false);
   });
 
@@ -75,7 +76,7 @@ describe('clearAuthLocally - the tab another tab told of a deletion', () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
     await clearAuth('chosen');
     expect(String(fetchMock.mock.calls[0][0])).toContain('/api/auth/logout');
-    expect(clearNativeRefreshToken).toHaveBeenCalledTimes(1);
+    expect(parkNativeRefreshTokenForRevocation).toHaveBeenCalledTimes(1);
   });
 });
 

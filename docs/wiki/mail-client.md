@@ -244,11 +244,75 @@ URL's token: [sessions](sessions.md#the-avatar-token)).
 holds (a sender the inbox or a conversation has drawn): **a new mail asks the server nothing**. The
 watcher runs whether or not the Mail tab is on screen, and a lookup per arrival would hand the server
 the senders as the mail lands - a second, continuous flow the face does not need. A sender the page
-has not drawn yet gets the plain banner. The Tauri plugin (iOS, desktop) takes a bundled resource,
-not a URL, and Android's are posted natively, the page-less watcher included: neither shows a face
-yet, and no network call is added to the native watcher. The native half - reading the mirrored
-`avatar_<id>` files the chat notifications already use, from an address -> member map the page hands
-the watcher - is [a follow-up](backlog.d/mail-client-for-the-school-mailbox.md#p3---the-new-mail-notification-shows-the-senders-canari-face-on-the-phones-and-the-desktop).
+has not drawn yet gets the plain banner. The phones and the desktop are the next section.
+
+### The new-mail notice draws the sender's face on Android (2026-12-20)
+
+**Owner, 2026-12-20, "Liste sur le telephone"** (charter 1: no new flow to the server). The native watcher posts a notice with no page alive, so its
+face comes from two things already on the device and NOTHING else - **no network call, ever, for a
+face**:
+
+1. **A sealed address-to-member map.** The page writes down the members its Mail screen ALREADY
+   learned through the one sender lookup above (`mailSenderFaces.svelte.ts` -> `mailFacesMirror.ts`
+   -> `mail_faces_remember`): no new lookup, no bulk directory fetch. Rust keeps it in
+   `mail_watch/mail_faces_<account>.bin`, SEALED under the install's native cache key
+   (`commands/mail_faces.rs`, `Purpose::MailFaces`, joined to `nativeCacheSeal.test.ts`), the owner
+   inside the seal; **bounded by 500 addresses and 30 days** (a clock only as a bound on how long the
+   device keeps a fact about a third party; the expired entries are dropped from the FILE at the
+   watcher's read that met one, at every write and **at launch (iOS files) and at the first Mail write of a process (maps)**, never only hidden,
+   and the iOS faces too). A lookup that answers "no member" for an
+   address REMOVES it (a block made on another device, a member who left); "cannot tell" changes
+   nothing. **What reaches the map, exactly:** the page asks again about the senders it holds as
+   members each time a Mail screen opens and each time the app returns to the foreground
+   (`revalidateHeldMailSenders`), so a block made elsewhere reaches the map the next time the app
+   is opened - never earlier: the background watcher reads the map as last written, and makes no
+   request to check. A sender that flips to "no member" leaves the map and, on iOS, loses its face
+   file; one still a member refreshes the map's instant.
+   **Only while the new-mail notification switch is ON (owner decision, 2026-12-20):** the Android
+   map and the iOS face files are not written with it off, since nothing reads them and their names
+   or entries would be a list of who wrote to the mailbox. (Android's `avatar_<id>.jpg` files are the
+   chat push's existing mirror of every face drawn, Mail tab included, and are not gated: the claim
+   is about the map.) The check runs when
+   each write happens, so the switch-off erase is not undone by the next Mail visit. **One deleter:** Kotlin never deletes the file, it calls the JNI `nativeMailFacesErase`
+   into Rust, which erases under the same lock as the page's writes, so a write in flight cannot
+   bring a map back after it. Only members the reader may see: the answers are the
+   server's, which already leave out a block either way, and **a block changed on the device erases
+   the file at once** (the screen asks again and restates what it may still show). It is erased with
+   the account's native mail state (`MailWatchVault.eraseFaces`, Rust `forget`: the switch off, D8,
+   the account's deletion and local wipe, and the native end of a closed mailbox), at a chosen sign-out and at the account's erasure
+   (`forgetMailFacesMirror`). Register C33 and the privacy policy say what, where and how long.
+2. **The mirrored face file.** `files/avatar_<id>.jpg`, written by `avatarMirror.ts` when the page
+   DREW that member (the chat pushes read the same file). A shared helper, `AvatarIcon.kt`, owns the
+   file name, the bounded decode and the circle crop - extracted from the FCM service's companion so
+   the two notifications cannot drift; its pure rules (`avatar/AvatarIconRules.kt`) run on a JVM.
+
+`NativeMailWatcher.postNotices` asks Rust ONCE per batch for the members behind the senders
+(`MailFaces.memberIdsOf`, JNI `nativeMailFacesOf`), and `MailWatchBridge.post` draws the large icon.
+A sender the map does not hold, or a member whose file is not mirrored, gets NO icon - the plain
+notice - said at debug once per reason per process. The page's own `notify` op (the app on screen on
+another tab) carries the member id the page already holds.
+
+**iOS.** The plugin's `icon` is a bundled resource name; its `attachments` take a local file
+(documented for iOS). The page asks `mail_notice_face`, which COPIES the mirrored file (the system
+MOVES what it is given, and reads the type from the extension, so the copy is named for the sniffed
+type: jpeg, png or gif; a webp has none) and the banner attaches it as a thumbnail - only for a
+member the page already holds, never a lookup. **On iOS `avatarMirror.ts` mirrors ONLY the faces of members the Mail screen
+matched to a sender** (`mailSenderMembers.ts`; Android mirrors every face, for the chat push), so a
+chat face is not kept unsealed on the phone; those files (`files/avatar_*`, pruned at 30 days) and
+the banner copies go with the map's erasure events (`erase_mirrored_faces`). **The file names are
+keyed:** `avatar_<hex>`, an HKDF-SHA256 of the member id under the install's cache key
+(`keyed_face_stem`, purpose `mail-face-name`), so the directory listing is not the list; the banner
+path (`mail_notice_face`) resolves the same name. **A store that began before an erase never lands
+after it:** the page captures an erase generation before it reads the bytes and re-checks it (and
+the membership and the switch) immediately before the call, and Rust refuses a store older than its
+last erase, under the same lock as the erase (`store_mirrored_face`). The banner goes through
+the plugin's `notify` command awaited directly: the plugin's JS `sendNotification` returns void and
+never rejects, so a face the system refuses (it throws in `makeAttachments` and takes the whole
+request) is only catchable on that call; it is then posted plain, said at warn. **Desktop: not supported** - the plugin's desktop path does not use `attachments`, so a desktop
+banner has no face (the web's still does, from its `icon`).
+
+**What a build cannot show.** All of this compiles and is unit tested; what a phone DRAWS is a reading
+(`Reading owed - ` entry in the backlog file).
 
 **The key, and what a rotation costs.** The digest is written ONLY by a full MiConnect sign-in (the
 OIDC callback, `parseProfileClaims`), never by a session refresh, and a member stays signed in for
@@ -257,6 +321,8 @@ stored digest stops matching and is rewritten only when its account next signs i
 not rotate it without a reason that outweighs that ([MIGRATION](../../infrastructure/MIGRATION.md)).
 How many accounts hold a digest against how many hold a class is the reading's measurement
 (reading).
+
+**Not built:** the desktop. The plugin's desktop path ignores `attachments`, so a desktop banner has no face (the web's does).
 
 ## D14 - a non-member's Gravatar, through Canari's server (owner, 2026-11-30)
 
@@ -502,6 +568,7 @@ Owner feedback on the Mail tab, from the Mi 9T:
 - **List.** Hairline between rows, no tinted background for unread (bold sender and subject carry it), the filter chips on one scrolling line.
 - **Answer buttons and the quote (2026-12-09).** Reply, Reply all (only when the message has other recipients) and Forward are icon buttons in EACH message header, beside the date (`data-mail-message-actions`); the bar under the thread is gone. In the composer the body field holds only what the reader writes: a reply's or forward's quoted original is split off (`splitQuote`), shown below the field collapsed behind a "..." toggle (attribution then the original, chevrons removed, left rule) and joined back on send, on save and in the device copy (`joinQuote`, `bodyWithoutQuote`), so the wire text is byte-identical to what `replyMessage` and `forwardMessage` build. A kept copy whose text no longer ends with the quote keeps its text and drops the quote (nothing shown twice). The field grows with its text (the dialog scrolls as one surface) and the free height below it puts the caret in the field.
 - **Day headings, preview length, chip thumbnails (2026-12-17).** The list opens each run of a day group (`mailDayGroup`: today, yesterday, the week, the month, older) with a sticky heading in `MailList` (the row keeps its date); Settings > Preferences "Longueur de l'aperçu" sets one, two or three lines of preview per device (`mailListDensity.svelte.ts`, `ACCOUNT_KEY.mailPreviewLines`, passed down by `MailScreen` as `previewLines`); a picture chip in the composer draws a thumbnail (`MailChipThumb`, `chipThumbEligible`). A new mail whose body starts with a reaction sentence raises no banner (`isReactionNotice`, `nativeIsReactionFragment`, applied in the watcher before the notice is made, so the cursor still moves). [decision](decisions/2026-12-17/mail-list-density-and-day-groups.md).
+- **Search in the header (2026-12-20, Gmail's shape).** The permanent field row under the title is gone. The header (`MailScreen`) draws the folder title, a magnifier (`data-mail-search-open`) and, on phones, the "+"; the magnifier (or the `/` key on the wide layout) turns the header into the shared `SearchRow` field (`#mail-search`, focused as it mounts) with a close button before it (`data-mail-search-close`). Closing, or Escape in the field, lists the folder again only when the store holds a search; text typed but never submitted is just emptied, nothing is listed. Picking a folder closes the field too. The field takes the focus only when the magnifier or `/` opens it, never on a remount. The field starts open whenever the store holds a search (a remount never hides a filter under a title). The form, submit and empty-field logic moved from `MailList` to `MailScreen`; the quick filters stay in the list. Tests: `MailScreen.searchField.svelte.test.ts`, `mailPanelGutters.test.ts`. **Owed: one phone reading** (magnifier, keyboard opens, close restores the title, the "+" still opens the composer).
 - **Left for later:** [p3-mail-design-benchmark-follow-ups](backlog.d/mail-client-for-the-school-mailbox.md#p3---mail-design-the-benchmark-improvements-that-need-more-than-styling).
 - **Account block.** The folder column header shows the member's photo (shared `Avatar`) and NAME as the title, the address below ("Mail de l'ecole" dropped). **Desktop cards.** Folders, list and reader are the chat's own `.sidebar-panel` / `.chat-thread-panel` cards on the tinted ground; the list title is `text-base font-bold` like "Discussions".
 - **Reader.** On desktop one header row: subject and star left, the action icons right (`MailActionBar inline`); the reply buttons follow the last message instead of a pinned bar; the phone keeps its top app bar. The recipients line is one button: click shows every name and address (To and Cc apart), click again folds it (`foldRecipients`). Opening rule (`initiallyExpanded`, `lib/mail/mailThread.ts`): a lone message opens expanded; in a thread the LAST and every unread one do, earlier read ones stay collapsed and clickable ([mail-thread](mail-thread.md)).
@@ -514,7 +581,7 @@ Owner feedback on the Mail tab, from the Mi 9T:
 
 ### Review follow-ups (2026-12-08)
 
-"Tout marquer comme lu" shows only when a whole folder is listed (no query, a folder open, something unread: `canMarkFolderRead`). The action takes the same `actTurn` as `act` and `decide`, waits for the outbox to drain and is refused (`behind-owed-actions`) if it still owes, so it never overtakes an older queued `unread`. A failed read restores only the rows it changed, and a live `reloadListed` mid-flight keeps the rows the optimistic read cleared (`clearedByFolderRead`). The Delete key ignores key repeat and an open compose; the row menu traps Tab. On the phone the status strip above `/mail` takes the mail surface (`data-mail-phone`, app.css).
+"Tout marquer comme lu" shows only when a whole folder is listed (no query, a folder open, something unread: `canMarkFolderRead`). The action takes the same `actTurn` as `act` and `decide`, waits for the outbox to drain and is refused (`behind-owed-actions`) if it still owes, so it never overtakes an older queued `unread`. A failed read restores only the rows it changed, and a live `reloadListed` mid-flight keeps the rows the optimistic read cleared (`clearedByFolderRead`). The Delete key ignores key repeat and an open compose; the row menu traps Tab. On the phone `/mail` wears the same top bar as every tab: the phone header owns the status strip, one surface ([section-backdrops](frontend/section-backdrops.md#the-top-bar-one-surface-glass-or-solid)).
 
 ## The search belongs to the list, and a new list starts clean (owner, 2026-12-08)
 
@@ -536,7 +603,7 @@ A member searched, left the Mail tab, came back: the field was empty ("Recherche
 
 ### The list is a Discussions list (2026-12-09, owner)
 
-`MailRow` takes `ConversationTile`'s geometry: `h-18`, `gap-3 px-3`, the `xl` avatar size (`h-14 w-14`), `text-sm` first line, no divider (`li` has no border). Line 2 is one truncated span: subject (main colour, bold while unread), the count digit, then " · " and the fragment (muted); the clip ends the line. The row keeps its own swipe, selection and star, so the component is not shared with `ConversationTile`; the sizes are the same classes. On PHONES create is a "+" in the search row (`MailList` `onCompose`, `data-mail-compose`), as `SidebarHeaderControls` does for Discussions, and the floating button (it hid the last row) is removed; on DESKTOP the folder column keeps its big "Ecrire un mail" button (owner, 2026-12-09). The selection bar is close, a one-line count, Archive, Delete and "..." (select all and read toggle in the menu, `mailSelectionMenu.ts`). The phone header shows the bell, launcher and avatar on every tab (`phoneHeaderControls`). Tests: `MailRow.svelte.test.ts`, `MailList.svelte.test.ts`, `mailPanelGutters.test.ts`. **Owed: one phone reading** (the rows against Discussions, light and dark; the "+" opens the composer).
+`MailRow` takes `ConversationTile`'s geometry: `h-18`, `gap-3 px-3`, the `xl` avatar size (`h-14 w-14`), `text-sm` first line, no divider (`li` has no border). Line 2 is one truncated span: subject (main colour, bold while unread), the count digit, then " · " and the fragment (muted); the clip ends the line. The row keeps its own swipe, selection and star, so the component is not shared with `ConversationTile`; the sizes are the same classes. On PHONES create is a "+" in the screen's header (`MailScreen`, `data-mail-compose`, beside the magnifier; it sat beside the search field until 2026-12-20) and the floating button (it hid the last row) is removed; on DESKTOP the folder column keeps its big "Ecrire un mail" button (owner, 2026-12-09). The selection bar is close, a one-line count, Archive, Delete and "..." (select all and read toggle in the menu, `mailSelectionMenu.ts`). The phone header shows the bell, launcher and avatar on every tab (`phoneHeaderControls`). Tests: `MailRow.svelte.test.ts`, `MailList.svelte.test.ts`, `mailPanelGutters.test.ts`. **Owed: one phone reading** (the rows against Discussions, light and dark; the "+" opens the composer).
 
 ### Undo send (owner, 2026-12-10)
 

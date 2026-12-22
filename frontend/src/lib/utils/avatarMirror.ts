@@ -1,5 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isAndroidTauriRuntime } from '$lib/utils/appVersion';
+import { isAndroidTauriRuntime, isMobileTauriRuntime } from '$lib/utils/appVersion';
+import {
+  isMailSenderMember,
+  mailMirrorGeneration,
+  seedMailMirrorGeneration,
+} from '$lib/mail/mailSenderMembers';
 import { toBase64 } from '$lib/utils/hex';
 import { Log } from '$lib/utils/Log';
 
@@ -27,6 +32,23 @@ import { Log } from '$lib/utils/Log';
  */
 const mirrored = new Map<string, Promise<string | null>>();
 
+/** The one seeding of this page load (see {@link seedMailMirrorGeneration}). */
+let seeding: Promise<void> | null = null;
+let seeded = false;
+
+/** Reads Rust's erase generation once per page load, before the first store of a mail face (iOS). */
+function seedGeneration(): Promise<void> {
+  seeding ??= invoke<number>('mail_mirror_generation')
+    .then((n) => seedMailMirrorGeneration(typeof n === 'number' ? n : 0))
+    .catch((e) => {
+      Log.w('AvatarMirror', `ERROR: the erase generation could not be read (${String(e)})`);
+    })
+    .finally(() => {
+      seeded = true;
+    });
+  return seeding;
+}
+
 /** Lowercase hex SHA-256 of `bytes` - the identity of one photo, whoever's it is. */
 async function digestOf(bytes: Uint8Array): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes as BufferSource));
@@ -34,7 +56,8 @@ async function digestOf(bytes: Uint8Array): Promise<string> {
 }
 
 /**
- * Hands a face the app has just drawn to the Android notification's avatar cache.
+ * Hands a face the app has just drawn to the notification's avatar cache (Android's notifications,
+ * and iOS's new-mail banner).
  *
  * ONE CACHE, ONE READER. The FCM service draws a notification's face from
  * `files/avatar_<id>.jpg` before it asks the network, and until this existed only the service
@@ -49,7 +72,10 @@ async function digestOf(bytes: Uint8Array): Promise<string> {
  * an `Array.from` of every byte on the main thread: 50 faces of 7.5 KB took 360-440 ms of main
  * thread as an array and 130-150 ms as base64 (Mi 9T, 2026-10-13).
  *
- * Android only: the iOS extension reads an app-group container this does not write. Best-effort,
+ * Phones only (Android, and iOS - where the file is what the new-mail banner attaches,
+ * `mail_notice_face`, and ONLY for a member the Mail screen matched to a sender:
+ * `mailSenderMembers.ts`): the iOS NOTIFICATION EXTENSION reads an app-group container this does not
+ * write, so a chat banner there draws no mirrored face. Best-effort,
  * and the failure is a real answer rather than a swallowed one: it costs the notification a
  * request, which is exactly what it cost before, never the face on screen.
  *
@@ -57,7 +83,17 @@ async function digestOf(bytes: Uint8Array): Promise<string> {
  * @param blob the bytes the `<img>` is about to draw.
  */
 export async function mirrorAvatarToNative(userId: string, blob: Blob): Promise<void> {
-  if (!userId.trim() || !isAndroidTauriRuntime()) return;
+  if (!userId.trim() || !isMobileTauriRuntime()) return;
+  // iOS mirrors a face ONLY for a mail sender the Mail screen matched (it serves the banner and
+  // nothing else there): a chat face is not kept on the device, unsealed, for no reader.
+  const ios = !isAndroidTauriRuntime();
+  if (ios && !isMailSenderMember(userId)) return;
+  // The erase generation this write BEGAN under, captured before any await: an erase that lands
+  // while the bytes are read and digested makes this write stale ({@link storeMirror}).
+  // Only the FIRST store of a page load waits (the counter legitimately jumps then); the next ones
+  // capture the generation synchronously, before any await.
+  if (ios && !seeded) await seedGeneration();
+  const began = mailMirrorGeneration();
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let digest: string;
   try {
@@ -69,7 +105,7 @@ export async function mirrorAvatarToNative(userId: string, blob: Blob): Promise<
   const previous = mirrored.get(userId);
   if (previous && (await previous) === digest) return;
 
-  const write = storeMirror(userId, bytes).then((ok) => (ok ? digest : null));
+  const write = storeMirror(userId, bytes, began, ios).then((ok) => (ok ? digest : null));
   mirrored.set(userId, write);
   // A FAILED WRITE LEAVES NOTHING BEHIND, so the next draw of the face tries again rather than
   // trusting a file that was never written.
@@ -77,15 +113,31 @@ export async function mirrorAvatarToNative(userId: string, blob: Blob): Promise<
 }
 
 /** One write through the native command; true when it landed. */
-async function storeMirror(userId: string, bytes: Uint8Array): Promise<boolean> {
+async function storeMirror(
+  userId: string,
+  bytes: Uint8Array,
+  began: number,
+  ios: boolean
+): Promise<boolean> {
+  // IMMEDIATELY before the call, synchronously: an erase or a switch off that came while the bytes
+  // were being read leaves nothing to write. Rust refuses a store older than its last erase too.
+  if (ios && (began !== mailMirrorGeneration() || !isMailSenderMember(userId))) {
+    Log.d('AvatarMirror', 'a mail face not mirrored - an erase or the switch off came first');
+    return false;
+  }
   try {
-    await invoke('store_avatar_mirror', { userId, dataB64: toBase64(bytes) });
+    await invoke('store_avatar_mirror', { userId, dataB64: toBase64(bytes), generation: began });
     Log.d('AvatarMirror', `mirrored ${userId.slice(0, 8)} (${bytes.length} bytes)`);
     return true;
   } catch (e) {
     console.warn(`[AVATAR_MIRROR] store failed for ${userId.slice(0, 8)}: ${String(e)}`);
     return false;
   }
+}
+
+/** Forgets that `userId`'s face was written (its file was deleted), so a later draw writes it again. */
+export function forgetMirroredAvatar(userId: string): void {
+  mirrored.delete(userId);
 }
 
 /**

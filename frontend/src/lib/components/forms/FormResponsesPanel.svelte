@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Search, UsersRound } from '@lucide/svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { getSavedUserId } from '$lib/stores/user';
@@ -10,6 +11,7 @@
     respondentGroupOffered,
   } from '$lib/forms/respondentGroup';
   import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import SegmentedControl from '$lib/components/ui/SegmentedControl.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import RefundDialog from '$lib/components/associations/edit/RefundDialog.svelte';
@@ -303,26 +305,26 @@
 
 {#snippet rowActions(sub: Submission)}
   {#if sub.paymentStatus === 'pending_cash'}
-    <button
-      type="button"
+    <Button
+      variant="secondary"
+      size="compact"
       onclick={() => void markPaid(sub)}
       disabled={markingId === sub.id}
-      class="border-cn-border text-text-main hover:bg-control-fill rounded-full border px-2.5 py-1 text-xs font-bold whitespace-nowrap disabled:opacity-50"
       data-testid="mark-paid"
     >
       {m.form_responses_mark_paid()}
-    </button>
+    </Button>
   {/if}
   {@const payment = refundablePayment(sub)}
   {#if payment}
-    <button
-      type="button"
+    <Button
+      variant="secondary"
+      size="compact"
       onclick={() => (refundTarget = { sub, purchase: payment })}
-      class="border-cn-border text-text-main hover:bg-control-fill rounded-full border px-2.5 py-1 text-xs font-bold whitespace-nowrap"
       data-testid="refund-open"
     >
       {m.asso_refund_button()}
-    </button>
+    </Button>
   {/if}
 {/snippet}
 
@@ -391,19 +393,16 @@
         />
       {/if}
       <div class="flex flex-wrap items-center gap-2">
-        <label
-          class="bg-control-fill flex min-h-11 flex-[1_1_16rem] items-center gap-2 rounded-full px-3.5"
+        <Input
+          type="search"
+          bind:value={query}
+          placeholder={m.form_responses_search()}
+          aria-label={m.form_responses_search()}
+          class="flex-[1_1_16rem]"
+          data-testid="responses-search"
         >
-          <Search size={16} class="text-text-muted shrink-0" />
-          <span class="sr-only">{m.form_responses_search()}</span>
-          <input
-            type="search"
-            bind:value={query}
-            placeholder={m.form_responses_search()}
-            class="min-h-10 min-w-0 flex-1 border-0 bg-transparent text-sm outline-none"
-            data-testid="responses-search"
-          />
-        </label>
+          {#snippet leading()}<Search size={16} aria-hidden="true" />{/snippet}
+        </Input>
         {#if groupOffered}
           <Button
             variant="soft"
@@ -462,8 +461,8 @@
             aria-label={m.form_responses_filters_label()}
           >
             {#each RESPONSE_FILTERS as key (key)}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 onclick={() => (filter = key)}
                 aria-pressed={filter === key}
                 class="min-h-10 rounded-full border px-3.5 text-sm font-bold transition-colors {filter ===
@@ -473,15 +472,18 @@
                 data-testid="filter-{key}"
               >
                 {filterLabels[key]()} · {counts[key]}
-              </button>
+              </Button>
             {/each}
           </div>
         {/if}
       </div>
       {#if shown.length === 0}
-        <p class="text-text-muted py-4 text-center text-sm" data-testid="responses-no-match">
-          {m.form_responses_no_match()}
-        </p>
+        <EmptyState
+          layout="inline"
+          titleLevel="p"
+          title={m.form_responses_no_match()}
+          data-testid="responses-no-match"
+        />
       {:else}
         <FormSubmissionsTable
           formId={form.id}
@@ -547,8 +549,10 @@
                         {:else}
                           <span
                             class={value > 0 ? 'text-text-main font-bold' : 'text-text-muted'}
-                            data-testid="cell-{key}">{value}</span
+                            data-testid="cell-{key}"
                           >
+                            {value}
+                          </span>
                         {/if}
                       </td>
                     {/each}

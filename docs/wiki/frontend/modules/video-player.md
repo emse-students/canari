@@ -466,6 +466,18 @@ like the theme: not per account, not wiped by a sign-out.
   first, which silences THIS session without writing the store, so the element's `volumechange`
   (forwarded by `followVideoSound`) finds the answer already muted and writes nothing. Before, that
   retry would have remembered "off" for good - a refusal turned into a preference.
+- **The device volume, read-only** (owner, 2026-11-09). Where a phone shell reports its media volume
+  (a `canari-device-volume` event, detail `{ volume }`, a fraction; `mobile/deviceVolumeBridge.ts`),
+  `videoSound.deviceVolume` holds it and `effectiveMuted` / the speaker glyph read volume 0 as muted
+  (`VideoSoundButton`). It never writes `canari-video-sound` and never mutes the element, so the
+  reader's own answer returns when the volume rises. **The page PULLS the first value** when it
+  attaches (`canariAudio.mediaVolume()`, `pullDeviceVolume`), so the order of the shell and the page
+  never matters (a cold start at volume 0, a reload); the shell's `DeviceVolumeWatch` (broadcast
+  between `onResume` and `onPause`, one re-tell at each resume) only pushes CHANGES. At device volume
+  0 the speaker AND the tap's "sound on" pop (`VideoFeedbackGlyph`) both draw the struck speaker: the
+  tap still answers, but never promises a sound the phone cannot make. The device half
+  (`deviceSilent`) is what a local-scope video's speaker reads; `effectiveMuted` adds the app-wide
+  answer. iOS has no producer yet, so there the value stays `null` and nothing changes.
 - **One volume LEVEL, and a desktop slider** (owner, 2026-11-11). `videoSound.level` is the last
   NON-ZERO level in (0, 1], stored under `canari-video-volume` (every read and write in try/catch) and
   applied to every video's `volume` (`VideoPlayer`'s effect, `LiveViewer`'s, `followVideoSound` for
@@ -501,7 +513,7 @@ like the theme: not per account, not wiped by a sign-out.
     chat video. Tests: `volumeSlider.svelte.test.ts`, `volumeSlider.twoPlayers.svelte.test.ts`.
 - **Not yet: the device volume.** No WebView exposes the system volume; following it (the struck
   glyph at volume 0, as Instagram does) needs a native bridge on each phone - owed in
-  [backlog](../../backlog.d/video-sound-sync-and-playback.md#p3---the-video-speaker-does-not-follow-the-device-volume-owner-2026-11-09).
+  [backlog](../../backlog.d/video-sound-sync-and-playback.md#p3---the-video-speaker-does-not-follow-the-device-volume-on-ios-owner-2026-11-09).
 - Tests: `videoSound.svelte.test.ts`.
 
 ## Loudness

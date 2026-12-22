@@ -227,9 +227,9 @@
             onchange={() => toggleFlag(flag)}
             class="border-cn-border accent-accent h-4 w-4 cursor-pointer rounded"
           />
-          <span class="text-text-main group-hover:text-cn-dark text-sm transition-colors"
-            >{label}</span
-          >
+          <span class="text-text-main group-hover:text-cn-dark text-sm transition-colors">
+            {label}
+          </span>
         </label>
       {/each}
     </div>

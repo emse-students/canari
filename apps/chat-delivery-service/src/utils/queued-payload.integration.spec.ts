@@ -31,6 +31,8 @@ import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { DeviceSignatureKey } from '../entities/device-signature-key.entity';
 import { NotificationPreference } from '../entities/notification-preference.entity';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
+import { GroupEnding } from '../entities/group-ending.entity';
+import { EndedFeedCursor } from '../entities/ended-feed-cursor.entity';
 import { SeatEviction } from '../entities/seat-eviction.entity';
 import { JoinAskPush } from '../entities/join-ask-push.entity';
 import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
@@ -44,6 +46,7 @@ import { tombstoneGroups } from './group-purge';
 import { PAYLOAD_RELATION, materializeDeliveries } from './queued-payload';
 import { isolatedSource, dropIsolatedDatabase } from '../testing/isolatedDatabase';
 import { mlsFrame } from '../testing/mlsFrameFixture';
+import { PULL_CURSOR_START } from './pull-cursor';
 import { PENDING_FETCH_CHUNK_ROWS, RETENTION_WINDOW_MS } from '../retention.constants';
 
 const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
@@ -110,6 +113,8 @@ const ENTITIES = [
   DeviceSignatureKey,
   NotificationPreference,
   GroupMembershipInterval,
+  GroupEnding,
+  EndedFeedCursor,
   SeatEviction,
   JoinAskPush,
   RevokedDeviceGroup,
@@ -258,7 +263,14 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
     );
 
   const pull = (seat: { userId: string; deviceId: string }) =>
-    service.fetchMessages(seat.userId, seat.deviceId, seat.userId, undefined);
+    service.fetchMessages(
+      seat.userId,
+      seat.deviceId,
+      seat.userId,
+      undefined,
+      undefined,
+      PULL_CURSOR_START
+    );
 
   /** The service as it boots under `QUEUED_PAYLOAD_SHARED_WRITES=<writes>`. */
   const boot = (writes: 'true' | 'false'): MessagingService => {
@@ -364,8 +376,16 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
     expect(await count('queued_message', `proto IS NOT NULL AND "payloadId" IS NULL`)).toBe(5);
     // And the readers serve those rows exactly as they serve a shared one.
     expect(
-      (await off.fetchMessages(SEATS[0].userId, SEATS[0].deviceId, SEATS[0].userId, undefined))
-        .length
+      (
+        await off.fetchMessages(
+          SEATS[0].userId,
+          SEATS[0].deviceId,
+          SEATS[0].userId,
+          undefined,
+          undefined,
+          PULL_CURSOR_START
+        )
+      ).length
     ).toBe(1);
   });
 
@@ -402,54 +422,14 @@ maybe('a key-group frame stored once, against PostgreSQL', () => {
       SEATS[0].userId,
       SEATS[0].deviceId,
       SEATS[0].userId,
-      1000
+      1000,
+      undefined,
+      PULL_CURSOR_START
     );
 
     const ids = page.map((r) => r.id);
     expect(ids).toHaveLength(rows.length);
     expect(new Set(ids).size).toBe(rows.length);
-  });
-
-  it('does not list again the row an after cursor was cut from (microsecond createdAt)', async () => {
-    // The cursor is a JSON date, so it carries MILLISECONDS; the column defaults to `now()`, which
-    // carries microseconds. `createdAt > :after` was then true for the row the cursor came from and
-    // the last row of every capped page was listed again - a delivered, acknowledged row coming
-    // back ("arrived twice" on a phone). Reproduced here with a real timestamp column.
-    await repo(QueuedMessage).save({
-      recipientId: SEATS[0].userId,
-      deviceId: SEATS[0].deviceId,
-      groupId: KEY_GROUP,
-      proto: 'cm93LQ-us',
-    });
-    // A Date parameter, as the tie test above binds one: a zone-less literal would read back
-    // shifted wherever Node does not run in UTC. A Date carries milliseconds only, so the
-    // microseconds are added in SQL on the SAME session-zone reading.
-    await ds.query(
-      `UPDATE queued_message SET "createdAt" = $1::timestamp + interval '456 microseconds'`,
-      [new Date('2026-10-22T10:00:00.123Z')]
-    );
-
-    const first = await service.fetchMessages(
-      SEATS[0].userId,
-      SEATS[0].deviceId,
-      SEATS[0].userId,
-      1000
-    );
-    expect(first).toHaveLength(1);
-    // What the client sends back: the row's own createdAt as a JSON date (milliseconds).
-    const cursor = new Date(first[0].createdAt).toISOString();
-    // Derived from the read, not a hard-coded ISO: only its millisecond truncation is asserted.
-    expect(new Date(cursor).getTime() % 1000).toBe(123);
-
-    const next = await service.fetchMessages(
-      SEATS[0].userId,
-      SEATS[0].deviceId,
-      SEATS[0].userId,
-      1000,
-      cursor
-    );
-
-    expect(next).toEqual([]);
   });
 
   it('serves a push fetch by record id with the shared ciphertext (the fetch-proto read)', async () => {

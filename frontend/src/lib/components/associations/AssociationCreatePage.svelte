@@ -367,9 +367,9 @@
       {#if kind !== 'institution' && parentField.options.length > 0}
         {@const parentLabel = kind === 'list' ? m.list_new_parent_label() : m.create_parent_label()}
         <div data-create-parent>
-          <label for="create-parent" class="text-text-main mb-2 ml-1 block text-sm font-bold"
-            >{parentLabel}</label
-          >
+          <label for="create-parent" class="text-text-main mb-2 ml-1 block text-sm font-bold">
+            {parentLabel}
+          </label>
           <Picker
             id="create-parent"
             value={parentAssociationId}
@@ -411,9 +411,9 @@
       {#if kind === 'institution'}
         <div class="space-y-3">
           <div>
-            <label for="create-reach" class="text-text-main mb-2 ml-1 block text-sm font-bold"
-              >{m.inst_new_reach_label()}</label
-            >
+            <label for="create-reach" class="text-text-main mb-2 ml-1 block text-sm font-bold">
+              {m.inst_new_reach_label()}
+            </label>
             <Picker
               id="create-reach"
               value={reach}
@@ -431,8 +431,9 @@
                 <label
                   for="create-reach-campus"
                   class="text-text-main mb-2 ml-1 block text-sm font-bold"
-                  >{m.inst_new_reach_campus_label()}</label
                 >
+                  {m.inst_new_reach_campus_label()}
+                </label>
                 <Picker
                   id="create-reach-campus"
                   value={reachCampus}
@@ -448,8 +449,9 @@
                   <label
                     for="create-reach-formation"
                     class="text-text-main mb-2 ml-1 block text-sm font-bold"
-                    >{m.inst_new_reach_formation_label()}</label
                   >
+                    {m.inst_new_reach_formation_label()}
+                  </label>
                   <Picker
                     id="create-reach-formation"
                     value={reachFormation}

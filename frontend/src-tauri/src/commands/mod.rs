@@ -17,6 +17,8 @@ pub mod display_names;
 // The names of this account's groups, held on the device for the native push title (sealed names).
 pub mod group_names;
 pub mod handoff;
+// Which school addresses are Canari members, sealed for the Android new-mail notice (2026-12-20).
+pub mod mail_faces;
 // The mail client's native socket: one destination, raw bytes both ways (2026-11-27).
 pub mod mail_socket;
 // The iOS background refresh flag of the new-mail watcher (lot 4, 2026-11-27).
@@ -24,6 +26,8 @@ pub mod mail_watch;
 pub mod mls;
 // One MLS state per account on a shared install: the slot, the parked states, the switch.
 pub mod mls_account_state;
+// A typed read of the iOS refresh-credential file: absent, present, unreadable or corrupt (2026-12-21).
+pub mod native_credential;
 // The Android push service's warnings and errors, carried into the app log (2026-11-04).
 pub mod native_push_log;
 pub mod notifications;

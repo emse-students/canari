@@ -129,7 +129,7 @@ export interface MessageHandlerDeps {
    * (one request), because the server's own count is the only one that knows what the clear covered
    * on a device that holds different messages.
    */
-  onSalonUnreadCleared?: (event: { workspaceId: string }) => void;
+  onSalonUnreadCleared?: (event: { workspaceId: string; channelIds: string[] }) => void;
   /**
    * A live salon message this device could not OPEN (its seed has not landed, most often: a salon
    * granted or a community joined a moment ago), from another member and not silent. Its row is not
@@ -163,6 +163,15 @@ export interface MessageHandlerDeps {
     permissions: string[];
   }) => void;
   onWorkspaceDeleted?: (event: { workspaceId: string; deletedBy?: string }) => void;
+  /**
+   * A sealed state record of a community was written (confirmed) by someone: the device re-reads its
+   * opened records (sealed-names E2). Ids only: the community, the kind and, for a salon, the salon.
+   */
+  onStateRecordWritten?: (event: {
+    workspaceId: string;
+    kind: 'community' | 'roles' | 'salon';
+    channelId?: string;
+  }) => void;
   onChannelMessageDeleted?: (event: {
     channelId: string;
     messageId: string;

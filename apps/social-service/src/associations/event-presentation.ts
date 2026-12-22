@@ -84,24 +84,28 @@ export function assertNeutralPresentationAllowed(req: NeutralPresentationRequest
   if (req.presentation !== AssociationCalendarEventPresentation.Neutral) return;
   if (!req.ownerIsBde) {
     throw new ForbiddenException({
+      statusCode: 403,
       code: CALENDAR_NEUTRAL_ERROR_CODES.NOT_A_BDE,
       message: 'Only a BDE may file a neutral campus event',
     });
   }
   if (req.partnerCount > 0) {
     throw new BadRequestException({
+      statusCode: 400,
       code: CALENDAR_NEUTRAL_ERROR_CODES.NO_PARTNERS,
       message: 'A neutral campus event has no co-organiser',
     });
   }
   if (req.linkedFormId) {
     throw new BadRequestException({
+      statusCode: 400,
       code: CALENDAR_NEUTRAL_ERROR_CODES.NO_FORM,
       message: 'A neutral campus event links no form',
     });
   }
   if (req.linkedByPost) {
     throw new BadRequestException({
+      statusCode: 400,
       code: CALENDAR_NEUTRAL_ERROR_CODES.LINKED_POST,
       message: 'A post links this event, so it cannot be neutral',
     });

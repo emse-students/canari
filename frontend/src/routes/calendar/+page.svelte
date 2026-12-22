@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
   import Button from '$lib/components/ui/Button.svelte';
   import { routineFailure, swallowed } from '$lib/utils/swallowed';
   import { rewriteRouteOf } from '$lib/calendar/rewriteRoute';
@@ -62,13 +63,15 @@
   import AgendaUpcoming from '$lib/components/calendar/AgendaUpcoming.svelte';
   import AgendaDetailPane from '$lib/components/calendar/AgendaDetailPane.svelte';
   import AgendaDrawer from '$lib/components/calendar/AgendaDrawer.svelte';
-  import AgendaMiniMonth from '$lib/components/calendar/AgendaMiniMonth.svelte';
+  import AgendaModerateButton from '$lib/components/calendar/AgendaModerateButton.svelte';
+  import AgendaPhone from '$lib/components/calendar/AgendaPhone.svelte';
   import AgendaAssociationList from '$lib/components/calendar/AgendaAssociationList.svelte';
   import FloatingSurface from '$lib/components/ui/FloatingSurface.svelte';
   import { OverflowMenuState } from '$lib/components/ui/overflowMenuState.svelte';
   import { AGENDA_SHAPE_QUERIES, agendaShape, type AgendaShape } from '$lib/calendar/agendaShape';
   import {
     applyAssociationFilter,
+    associationsWithEvents,
     coerceHiddenAssociations,
     readRememberedHiddenAssociations,
     rememberHiddenAssociations,
@@ -99,7 +102,6 @@
     ChevronRight,
     CalendarCheck,
     CalendarPlus,
-    ShieldAlert,
     FileDown,
     Filter,
     Ellipsis,
@@ -107,7 +109,7 @@
     Plus,
   } from '@lucide/svelte';
   import { createEventPoster } from '$lib/calendar/eventPoster.svelte';
-  import { eventReachOffered } from '$lib/calendar/eventReach';
+  import { institutionReachOffered } from '$lib/posts/institutionReach';
   import {
     eventParamOf,
     fromPostOf,
@@ -137,7 +139,6 @@
   /** phone / drawer / column, from the viewport alone - see `calendar/agendaShape.ts`. */
   let shape = $state<AgendaShape>('column');
   let drawerOpen = $state(false);
-  let miniFolded = $state(false);
   const assocMenu = new OverflowMenuState();
   const moreMenu = new OverflowMenuState();
 
@@ -152,8 +153,6 @@
    * submitters, BDE admins and global admins.
    */
   const agenda = createAgendaMonth({
-    // The phone draws a mini month poster, so it reads a month like everyone else (2026-12-18).
-    rolling: false,
     copyKey: () => `feed:${filterAssociationId || ''}:${filterAssociationId ? '' : spaceValue}`,
     load: ({ from, to }) => {
       // A deep-linked association is asked for whole: the remembered space is ignored meanwhile.
@@ -369,6 +368,12 @@
 
   afterNavigate((n) => {
     if (!n.to) return;
+    // A shallow `goto` replaces `replaceState` and is not an arrival at the agenda: nothing on this
+    // page writes one, so a shallow update comes from shared chrome and says nothing about the filter.
+    if (n.shallow && n.type === 'goto') {
+      Log.d('calendar: a shallow update, filter and named event left alone');
+      return;
+    }
     const path = n.to.url.pathname;
     if (!path.startsWith('/calendar')) return;
     const next = n.to.url.searchParams.get('association')?.trim() ?? '';
@@ -426,6 +431,9 @@
     return agendaSubscriptionIcsAbsoluteUrl(subscriptionLink.token);
   });
 
+  /** The filter menu lists only associations with an event in the period, computed BEFORE the hide filter. */
+  const listedAssociations = $derived(associationsWithEvents(associations, agenda.events));
+
   const sortedEvents = $derived(
     applyAssociationFilter(
       [...agenda.events].sort(
@@ -449,18 +457,6 @@
   const monthEnd = $derived(
     new Date(agenda.focusDate.getFullYear(), agenda.focusDate.getMonth() + 1, 0)
   );
-  /** The phone lists the ONE selected day; the column lists from it to the month's end. */
-  const upcomingTo = $derived(shape === 'phone' ? upcomingFrom : monthEnd);
-
-  /** A phone month always has a selected day (today, else the 1st): its list is that day. */
-  $effect(() => {
-    if (shape !== 'phone' || agenda.selectedDay !== null || agenda.loading) return;
-    const f = agenda.focusDate;
-    const t = new Date();
-    agenda.selectedDay =
-      t.getFullYear() === f.getFullYear() && t.getMonth() === f.getMonth() ? t.getDate() : 1;
-  });
-
   function closeDetail() {
     agenda.detailModalOpen = false;
     agenda.detailEvent = null;
@@ -644,7 +640,7 @@
     // files its events or validates them - which is what the server checks (`event-presentation.ts`).
     canSetPresentation: mayPresentNeutralOn(depositValues.targetAssociationId),
     // AN INSTITUTION'S EVENT CHOOSES ITS REACH (owner, 2026-11-13): "Au nom de" is an institution.
-    canSetReach: eventReachOffered(reachOwner?.type),
+    canSetReach: institutionReachOffered(reachOwner?.type),
   });
 
   /** Whether the viewer may file a neutral event on `associationId`: a BDE whose agenda they manage. */
@@ -780,52 +776,32 @@
 
   The agenda is a top-level destination reached from the navigation, not a sub-page of
   `/associations`, so a back arrow to that route sent the reader somewhere they had not come from.
-  The `CalendarDays` glyph beside the word "Agenda" went with it, along with the shop's and the
+  The `CalendarDays` glyph beside the word "Agenda" (now "Evenements") went with it, along with the shop's and the
   dashboard's - the navigation already carries those icons.
 -->
 <PageContainer width="grid">
-  <!-- THE SUBTITLE IS AN INSTRUCTION, so it is true of the shape on screen: a phone taps a day, the
-       other shapes click an event (the old "click a day" was no longer all there is to it). -->
+  <!-- THE SUBTITLE IS AN INSTRUCTION ABOUT THE POSTER, so a phone, which draws a list first, has none. -->
   <PageHeader
     title={m.calendar_heading()}
-    subtitle={shape === 'phone' ? m.calendar_subtitle_phone() : m.calendar_subtitle()}
+    subtitle={shape === 'phone' ? undefined : m.calendar_subtitle()}
   >
     {#snippet actions()}
       {#if canCreateEvent && shape !== 'phone'}
-        <button
+        <Button
+          variant="bare"
           type="button"
           onclick={() => openDeposit()}
-          use:guideAnchor={'calendar.deposit'}
+          {@attach fromAction(guideAnchor, () => 'calendar.deposit')}
           class="bg-accent text-on-accent hover:bg-accent-hover inline-flex max-w-full min-w-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-center text-sm font-bold shadow-sm transition-colors"
         >
           <CalendarPlus size={18} />
           {m.calendar_deposit_button()}
-        </button>
+        </Button>
       {/if}
     {/snippet}
   </PageHeader>
 
   <div class="space-y-5">
-    {#if canModerateAgenda}
-      <a
-        href={resolve('/admin/agenda')}
-        class="flex items-center justify-between gap-3 rounded-2xl bg-[color-mix(in_srgb,var(--color-amber-warn)_10%,var(--cn-surface-solid))] px-4 py-3 transition-colors hover:bg-[color-mix(in_srgb,var(--color-amber-warn)_15%,var(--cn-surface-solid))]"
-      >
-        <span class="text-accent-text flex min-w-0 items-center gap-2 text-sm font-semibold">
-          <ShieldAlert size={18} class="shrink-0" />
-          {m.calendar_moderate_label()}
-          {#if pendingCount > 0}
-            <span class="text-2xs text-on-accent bg-accent rounded-full px-2 py-0.5 font-bold">
-              {pendingCount}
-            </span>
-          {/if}
-        </span>
-        <span class="text-accent-text shrink-0 text-xs whitespace-nowrap"
-          >{m.calendar_moderate_open()} →</span
-        >
-      </a>
-    {/if}
-
     <!-- THE MONTH NAVIGATION, ONCE. The month's name is the poster's big title, the year beside it
          lighter; the arrows and "today" are quiet. -->
     {#snippet monthNav()}
@@ -852,11 +828,9 @@
         >
           <ChevronRight size={20} />
         </Button>
-        {#if shape !== 'phone'}
-          <Button variant="ghost" size="compact" class="text-accent-text" onclick={goToday}>
-            {m.calendar_today_button()}
-          </Button>
-        {/if}
+        <Button variant="ghost" size="compact" class="text-accent-text" onclick={goToday}>
+          {m.calendar_today_button()}
+        </Button>
       </div>
     {/snippet}
 
@@ -883,7 +857,7 @@
 
     {#snippet associationList()}
       <AgendaAssociationList
-        {associations}
+        associations={listedAssociations}
         hidden={hiddenAssociations}
         onToggle={(id) => setHiddenAssociations(toggleHiddenAssociation(hiddenAssociations, id))}
         onShowAll={() => setHiddenAssociations(new Set())}
@@ -936,6 +910,10 @@
       </div>
     {/snippet}
 
+    {#snippet moderateButton()}
+      <AgendaModerateButton canModerate={canModerateAgenda} {pendingCount} />
+    {/snippet}
+
     {#snippet toolbarActions()}
       {@render spaceFilter()}
       {#if shape !== 'phone' && !filterAssociationId && associations.length > 0}
@@ -963,6 +941,7 @@
           {m.calendar_upcoming_title()}
         </Button>
       {/if}
+      {@render moderateButton()}
       {@render moreButton()}
     {/snippet}
 
@@ -973,14 +952,9 @@
     {/snippet}
 
     {#if shape === 'phone'}
-      <!-- THE PHONE: a mini poster, then what the selected day holds; an event opens as a sheet. -->
-      <!-- ONE LINE AT 360-390 px: the month, its two arrows, and "..." (alpha 3 reading: the title
-           wrapped onto two lines and the arrow sat over it). The space filter, which has a label
-           of its own length, goes on a line below instead of squeezing the title. -->
-      <div class="flex items-center justify-between gap-2" data-agenda-phone-head>
-        {@render monthNav()}
-        {@render moreButton()}
-      </div>
+      <!-- THE PHONE, LIST FIRST (owner, 2026-12-21): a week strip and the days to come, opening on
+           today; the month poster is a sheet behind the month title. An event opens as a sheet.
+           The space filter, which has a label of its own length, sits on a line of its own. -->
       {#if spaceOptions.length > 0 || filterAssociationId}
         <div class="flex min-w-0 flex-wrap items-center gap-2" data-agenda-phone-filter>
           {@render spaceFilter()}
@@ -989,32 +963,25 @@
       {#if agenda.fromCopy}
         <SavedCopyNotice />
       {/if}
-      {#if agenda.loadError}
+      {#if agenda.loadError && !agenda.rolling?.stalled}
         {@render loadErrorBox()}
+      {:else if agenda.loading || !agenda.rolling}
+        <div class="flex justify-center py-8">
+          <div
+            class="border-accent-icon h-6 w-6 animate-spin rounded-full border-4 border-t-transparent"
+          ></div>
+        </div>
       {:else}
-        <AgendaMiniMonth
-          focusDate={agenda.focusDate}
+        <AgendaPhone
+          rolling={agenda.rolling}
           events={sortedEvents}
-          selectedDay={agenda.selectedDay}
-          folded={miniFolded}
-          onSelect={(day) => (agenda.selectedDay = day)}
-          onToggleFold={() => (miniFolded = !miniFolded)}
-        />
-        {#if agenda.loading}
-          <div class="flex justify-center py-8">
-            <div
-              class="border-accent-icon h-6 w-6 animate-spin rounded-full border-4 border-t-transparent"
-            ></div>
-          </div>
-        {:else}
-          <AgendaUpcoming
-            events={sortedEvents}
-            fromDay={upcomingFrom}
-            toDay={upcomingTo}
-            onEventClick={agenda.openDetail}
-            emptyText={m.calendar_day_no_events()}
-          />
-        {/if}
+          onEventClick={agenda.openDetail}
+        >
+          {#snippet actions()}
+            {@render moderateButton()}
+            {@render moreButton()}
+          {/snippet}
+        </AgendaPhone>
       {/if}
       {#if canCreateEvent}
         <Button
@@ -1085,7 +1052,7 @@
               <AgendaUpcoming
                 events={sortedEvents}
                 fromDay={upcomingFrom}
-                toDay={upcomingTo}
+                toDay={monthEnd}
                 onEventClick={agenda.openDetail}
                 emptyText={m.calendar_upcoming_empty()}
               />

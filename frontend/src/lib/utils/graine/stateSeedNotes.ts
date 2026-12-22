@@ -118,3 +118,25 @@ export function notedStateSessionIds(userId: string): Set<string> {
 export function forgetStateSeedNotes(userId: string, workspaceId: string): void {
   forgetWorkspaceRecord(userId, workspaceId, readAll, writeAll);
 }
+
+/** The note of a record (counter and session), or null: what a reader compares a served row with. */
+export function notedStateNote(
+  userId: string,
+  workspaceId: string,
+  stateChannelId: string
+): StateSeedNote | null {
+  return readAll(userId)[workspaceId]?.[stateChannelId] ?? null;
+}
+
+/**
+ * The counter this device last opened (or wrote and confirmed) for a record, or 0: the device's own
+ * memory the writer takes `max(server counter, this) + 1` from, so a restored server database never
+ * deadlocks a device that remembers a higher number.
+ */
+export function notedStateCounter(
+  userId: string,
+  workspaceId: string,
+  stateChannelId: string
+): number {
+  return readAll(userId)[workspaceId]?.[stateChannelId]?.counter ?? 0;
+}

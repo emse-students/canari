@@ -3,7 +3,7 @@
 authentik 2026.8.6's `refresh_token` grant evaluates no application binding (`create_refresh_response`
 in providers/oauth2/views/token.py), so on a provider whose application carries bindings (the D43 gate
 and `acces-<app>` on MiGallery, Le Cercle and MinoWiki) the refresh grant is CLOSED: no `refresh_token` grant
-type, no `offline_access` scope mapping (docs/wiki/infrastructure/authentik.md, "The refresh grant is
+type, no `offline_access` scope mapping (docs/wiki/infrastructure/authentik-alumni-and-gates.md, "The refresh grant is
 closed on gated providers").
 
 Run through `ak shell` by test-blueprints.sh after the blueprints apply (and by hand on any disposable

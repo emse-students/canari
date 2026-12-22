@@ -5,6 +5,7 @@ import {
   preparedShapeOf,
   rawQueueCeiling,
 } from './prepareBeforeQueue';
+import { setVideoTrim } from '$lib/video/videoTrim';
 import { rememberPreparedAtPick } from '$lib/video/preparedAtPick';
 
 const file = (bytes: number, type = 'video/mp4') =>
@@ -54,6 +55,27 @@ describe('prepareOversizedVideos', () => {
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(prepare).toHaveBeenCalledWith(big, 1);
     expect(out.map((o) => o?.file.name ?? null)).toEqual([null, 'p.mp4', null]);
+  });
+
+  it('prepares a TRIMMED video even under the ceiling, so the range reaches the encoder', async () => {
+    const small = file(5);
+    setVideoTrim(small, { startSeconds: 2, endSeconds: 8 });
+    const untouched = file(5);
+    const prepare = vi.fn(() => Promise.resolve({ file: new File(['p'], 'p.mp4') }));
+    const out = await prepareOversizedVideos([small, untouched], { ceiling: 10, isVideo, prepare });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenCalledWith(small, 0);
+    expect(out.map((o) => o?.file.name ?? null)).toEqual(['p.mp4', null]);
+  });
+
+  it('a video the native picker encoded and the member then trimmed is prepared with its range, never queued whole', async () => {
+    const picked = file(5);
+    rememberPreparedAtPick({ file: picked, durationMs: 9 }, 10);
+    setVideoTrim(picked, { startSeconds: 1, endSeconds: 4 });
+    const prepare = vi.fn(() => Promise.resolve({ file: new File(['p'], 'p.mp4') }));
+    const out = await prepareOversizedVideos([picked], { ceiling: 10, isVideo, prepare });
+    expect(prepare).toHaveBeenCalledWith(picked, 0);
+    expect(out[0]?.file.name).toBe('p.mp4');
   });
 
   it('sniffs by the bytes: a video typed empty is still prepared', async () => {

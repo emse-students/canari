@@ -179,12 +179,25 @@ describe('the conversation shortcuts are recorded, and erased by that record', (
   });
 
   it('the recorder records before it pushes, and erases long-lived copies by the record', () => {
-    const code = codeOnly(conversations);
-    const recorded = code.indexOf('record.write(context, ids)');
-    const pushed = code.indexOf('pushDynamicShortcut(context, info)');
+    // The order lives in the pure ShortcutPushFlow (a JVM test drives it); ConversationShortcuts only wires it.
+    const flow = codeOnly(
+      readFileSync(
+        resolve(
+          here,
+          '../../../src-tauri/plugins/tauri-plugin-gallery/android/src/main/java/pure/ShortcutPushFlow.kt'
+        ),
+        'utf8'
+      )
+    );
+    const recorded = flow.indexOf('writeRecord(recorded)');
+    const published = flow.indexOf('ShortcutPublishGuard.publish(');
     expect(recorded).toBeGreaterThan(-1);
-    expect(pushed).toBeGreaterThan(recorded);
-    expect(code).toMatch(/if \(!record\.write\(context, ids\)\)/);
+    expect(published).toBeGreaterThan(recorded);
+    expect(flow).toMatch(/if \(!writeRecord\(recorded\)\)/);
+    const code = codeOnly(conversations);
+    expect(code).toMatch(/ShortcutPushFlow\.run\(/);
+    expect(code).toMatch(/writeRecord = \{ record\.write\(context, it\) \}/);
+    expect(code).toMatch(/pushDynamicShortcut\(context, info\)/);
     expect(code).toMatch(/removeLongLivedShortcuts\(context, ids\)/);
     expect(code).toMatch(/const val CAP = \d+/);
   });

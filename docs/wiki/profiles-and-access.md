@@ -27,7 +27,7 @@ nothing else. Two sources:
 | Source | Kind | State |
 | --- | --- | --- |
 | `cas-emse` | OAuth/OIDC against `cas.emse.fr/cas/oidc` | 598 accounts linked. Its mapping `CAS EMSE` keeps `sub` (the username, `prenom.nom`) and `name`, nothing else |
-| `alumni` | SAML | enabled, NOT promoted, against Alumnforce since 2026-11-23, measured on a real login; one alumni identity linked ([authentik](infrastructure/authentik.md#the-alumni-saml-source-enabled-not-promoted-measured-2026-11-23)) |
+| `alumni` | SAML | enabled, NOT promoted, against Alumnforce since 2026-11-23, measured on a real login; one alumni identity linked ([authentik](infrastructure/authentik-alumni-and-gates.md#the-alumni-saml-source)) |
 
 **The CAS says nothing about the person.** Its public discovery document advertises the standard
 OIDC claims only (`sub`, `name`, `given_name`, `family_name`, `email`, ...) - no affiliation, no
@@ -37,7 +37,7 @@ nobody**.
 **Enrolment, `miconnect-enrollment-cas`** (first sign-in):
 
 1. `custom_statut` - "Je suis : Élève / Personnel de l'école" (the label/value pair keeps the value
-   `Elève`, see [authentik](infrastructure/authentik.md#one-language-french-in-the-ecosystems-tu-2026-09-25)).
+   `Elève`, see [authentik](infrastructure/authentik.md#rules-in-force)).
 2. If `Elève` (policy `is-student`): `attributes.promo`, the ENTRY year (AST 2A enter the year
    before), validated `1816 <= promo <= this year`; `attributes.formation`, one of ICM / ISMIN / FISA
    / Master.
@@ -366,7 +366,7 @@ the worker, secrets through `!Env`. Then the restore path holds by construction 
 paragraphs of [authentik](infrastructure/authentik.md) listing hand mutations to redo, and WP1/WP2
 are written as blueprint diffs, reviewed in a pull request, rather than `ak shell` sessions. The
 same pass settles homogeneously what the audit found and left
-([authentik](infrastructure/authentik.md#the-hand-built-configuration-audited-2026-09-29)): one
+([authentik](infrastructure/authentik.md#rules-in-force)): one
 naming scheme, PKCE `S256` on the CAS source (one sign-in by a human proves it), launch URLs on the
 final names, the Cercle's token lifetimes justified or aligned, the OOBE blueprint back to
 `successful`. **Decided by the user the same day: the plan is validated, WP0 then WPA; the
@@ -387,7 +387,7 @@ reads the verified id_token once at its callback and discards the rest
 1. **WPA-1: the blueprints describe production as it IS, and a release applies them.** Every name
    and value is kept, so no behaviour changes. The proof: a fresh instance built from the files
    equals production field by field, with one exception, a trailing newline no blueprint can write
-   ([authentik](infrastructure/authentik.md#the-configuration-is-code-infrastructureauthentikblueprints-2026-09-30)).
+   ([authentik](infrastructure/authentik-blueprints.md)).
    Production was prepared first, the same day. Its `.env` gained `MICONNECT_CAS_CONSUMER_SECRET`,
    read from the database and never printed, and only the worker was recreated, so sign-in stayed
    up. The dry run then reported exactly the predicted 1 change; `apply` wrote it, and a second dry
@@ -395,7 +395,7 @@ reads the verified id_token once at its callback and discards the rest
 2. **WPA-2: the normalization**, as blueprint diffs (2026-09-30):
    - the `miconnect-` names: 26 objects, each renamed IN PLACE by a conditioned entry, and every
      name another system holds kept
-     ([authentik](infrastructure/authentik.md#the-configuration-is-code-infrastructureauthentikblueprints-2026-09-30));
+     ([authentik](infrastructure/authentik-blueprints.md));
    - PKCE `S256` on the CAS source: the CAS redirect carries `code_challenge_method=S256` since
      the apply, and **the user's own sign-in PROVED it** (MiGallery, 2026-09-30 19:18 UTC: the CAS
      callback, `login`, then `/application/o/token/` `200`);
@@ -558,7 +558,7 @@ filters.
 - **The account is code**: `infrastructure/authentik/blueprints/80-profile-editor.yaml` builds the
   service account `miconnect-canari-editor`, the role `miconnect-profile-editor` (global permissions
   `view_user` and `change_user`, nothing else - since 1.8.1 `view_user` and ONE write flow instead of
-  `change_user`, [authentik](infrastructure/authentik.md#the-profile-editors-one-write-path-181)), the group `miconnect-profile-editors` that carries the
+  `change_user`, [authentik](infrastructure/authentik-blueprints.md#the-profile-editors-one-write-path)), the group `miconnect-profile-editors` that carries the
   role to the account, and its API token (`expiring: false`). The token key is `!Env
   MICONNECT_EDITOR_TOKEN` from the stack's environment file, declared with `:?` in the stack's `compose.yml`,
   so a `.env` that forgets it fails the start and the applier refuses an unresolved `!Env` before it
@@ -668,7 +668,7 @@ admins, today `SKY_ADMIN_SUBS`, move there). **Step 1 BUILT 2026-12-07, pure cod
 and `miconnect-cursus-icm`, the groups `acces-sky`, `acces-canari`, `acces-jeu-bde` and the bindings are in
 `60-applications.yaml`, written DISABLED (MiGallery, Le Cercle and MinoWiki already carry the D43 gate in this shape); the
 handoff gate recognises Sky's enabled shape; the cases are `libs/contracts/app-access.json`, run by CI on both sides
-([as built and the apply order](infrastructure/authentik.md#wp5-the-per-application-gates-written-disabled-2026-12-07)).
+([as built and the apply order](infrastructure/authentik-alumni-and-gates.md#the-per-application-gates-written-disabled)).
 **Left, in order:** fill `acces-sky` and enable Sky's two bindings (the lead, production); THEN Sky DELETES its ICM gate
 (callback and `hooks.server.ts`) rather than keeping a second copy; the Cercle drops `promo` and `formation` from
 `requiredClaims`, makes both columns nullable (a STRICT table, so a rebuild migration), and its UI stops assuming them;
@@ -964,7 +964,7 @@ profiles) stay with global admins.
 
 **WP8 - The colle (D28), UNBLOCKED 2026-11-23.** The `alumni` SAML source has its real `sso_url`, its
 certificate and a name mapping, and a link onto an account signed in through the CAS was OBSERVED
-([authentik](infrastructure/authentik.md#the-alumni-saml-source-enabled-not-promoted-measured-2026-11-23)). Still owed: a claim `alumni_linked`; a Canari card (a feed card and a settings row, 2026-11-27)
+([authentik](infrastructure/authentik-alumni-and-gates.md#the-alumni-saml-source)). Still owed: a claim `alumni_linked`; a Canari card (a feed card and a settings row, 2026-11-27)
 for promo N-1; a stage in `miconnect-auth`, skippable before the date the user sets and blocking
 after it. authentik links a source to the account that is ALREADY signed in, which is exactly the
 colle - proven in production on 2026-11-23 with a real alumni account.
@@ -981,7 +981,7 @@ user sets" with a rule per promo, and adds the cotisant gate. Planned in `1.8.0`
   from Alumnforce at EVERY Alumni sign-in and stored with its read date. It counts only within the
   calendar year of that read. It is never handed to an application. **Extended to MinoWiki (owner,
   2026-11-27)**: the same policy, a group `acces-mino-wiki`, engine mode `any`, the D43 shape copied
-  exactly, plus a binding that admits the wiki's own `mino-*` roles ([mino-access](infrastructure/mino-access.md#who-may-enter-the-same-cotisant-gate-as-migallery-and-le-cercle-owner-2026-11-27)).
+  exactly, plus a binding that admits the wiki's own `mino-*` roles ([mino-access](infrastructure/mino-access.md#who-may-enter-the-same-cotisant-gate-as-migallery-and-le-cercle)).
 - **D50 - The gate stays declarative** (owner, 2026-11-24, on the adversarial review of #4001). The
   window and the link step read the promo of `attributes.profile.cursus`, which the person declared
   at enrolment and only an admin edits since (D10); D43's cotisant is the one fact read from
@@ -1035,13 +1035,13 @@ user sets" with a rule per promo, and adds the cotisant gate. Planned in `1.8.0`
   the link flow turns into a single-use proposal, and that link resumes the application's sign-in
   ([sign-in paths](infrastructure/miconnect-sign-in-paths.md)). It runs because the source's binding is `POST_AUTO`, which Alumnforce accepts (read
   on production 2026-11-23)
-  ([authentik](infrastructure/authentik.md#the-alumni-sso-as-built-for-180-d42-d49-owner-2026-11-23)).
+  ([authentik](infrastructure/authentik-alumni-and-gates.md#the-alumni-sso-as-built)).
 
 **WP8 as built (MiConnect half, 1.8.0):** D42-D47 and D49's page are in the blueprints, driven in CI;
 the table, the two limits (the link cannot resume the authorization without authentik Enterprise's
 Source stage, a reversible decision; the sign-in handoff answers the gate and the step itself from
 one case table, `libs/contracts/alumni-access.json`) and the readings owed on production
-are on [authentik](infrastructure/authentik.md#the-alumni-sso-as-built-for-180-d42-d49-owner-2026-11-23).
+are on [authentik](infrastructure/authentik-alumni-and-gates.md#the-alumni-sso-as-built).
 D48 (the merge) is split: Canari marks, MiConnect merges at the next Alumni sign-in (below).
 
 **WP8, the Canari half, as built (2026-11-23, ships in `1.8.0`).** The MiConnect half (the claim
@@ -1100,7 +1100,7 @@ claim and calls the editor account.
   ORPHAN: cleared (only while the duplicate, under its row lock, still carries that mark), logged at
   warning, and the sign-in is an ordinary one into the duplicate, so an
   erased target never leaves a person facing a deny page for good
-  ([authentik](infrastructure/authentik.md#the-alumni-sso-as-built-for-180-d42-d49-owner-2026-11-23)).
+  ([authentik](infrastructure/authentik-alumni-and-gates.md#the-alumni-sso-as-built)).
   `test-enrollment-flow.py` (step M) drives it: the merge and its Event, a hyphenated name, eleven
   refusals each journalled (no CAS link and an asserted name that differs among them), a mark changed
   during the sign-in (refused, `mark_changed`), the orphan, and an orphan whose mark changed under the
@@ -1166,7 +1166,7 @@ claim and calls the editor account.
 - **The editor role** (`80-profile-editor.yaml`): `view_user` and `view_usersourceconnection`, and
   ONE write path, the flow `miconnect-profile-write` (since 1.8.1; the broader write right it
   replaces reached far beyond that use). Canari reads users and their links and writes a
-  profile, a name and the mark through it ([authentik](infrastructure/authentik.md#the-profile-editors-one-write-path-181));
+  profile, a name and the mark through it ([authentik](infrastructure/authentik-blueprints.md#the-profile-editors-one-write-path));
   no `delete_user`, the merge being authentik's own at sign-in.
   `test-profile-editor.py` USES the token: it writes a profile, a name, the mark and its removal
   through the flow, and is refused any PATCH of a user, a field or attribute outside the allowlist, a
@@ -1431,11 +1431,14 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   legacy pair, silent because it runs per hit); `distinguishHomonyms` is rendered by
   `UserAutocomplete.svelte` (so `MultiUserSelector` too) and `MentionDropdown.svelte`. A pair nothing
   tells apart keeps its promo beside it, and the warning names a count, never a name.
-  **Not yet every path (found after #4170):** when the mention list is fed from a conversation's
-  ROSTER rather than the search, its rows carry no promo or formation, so homonyms read identical (and
-  the warning repeats at every keystroke), and a merging duplicate already a member is shown - the
-  claim above holds for the search-fed pickers only until
-  [the entry](backlog.d/browser-storage-and-frontend-hygiene.md#p3---the-mention-list-fed-from-a-conversations-roster-tells-no-homonyms-apart-and-shows-a-merging-duplicate) ships.
+  **The roster-fed mention list (found after #4170, closed 2026-12-22):** its rows come from the
+  conversation's members, not the search, so the profile read that already names each member also
+  keeps its earliest cursus entry and a `merging` flag (`utils/users/rosterIdentity.ts`; the batch
+  read `GET /users/batch` names an open merge's duplicate, `UsersService.mergingDuplicateIds`).
+  `suggestFromRoster` puts promo and formation on the row and leaves a merging duplicate out. A member
+  whose profile was never read (a name only seeded) shows no detail until it is, and the "nothing to tell
+  apart" warning is said once per set of twins, not at every keystroke. A cancelled merge keeps the
+  account hidden from mentions until the cached profile is refreshed.
 - **D57 - The merge's Event survives the duplicate** (a defect of `1.8.0`, P2, found 2026-11-26). No
   `custom_alumni_merge` Event exists in production although a merge completed. Cause, read in
   authentik 2026.8.6: the policy journals through `Event.from_http`, which during a flow sets the
@@ -4024,8 +4027,8 @@ by `eventReachesSpaceMatchingSql` (the ticked spaces). **The signed ONE-event li
 intended**: it is minted for one event by a reader who saw it, and shares that event as a forwarded
 invitation would.
 
-**Version skew.** The event form offers the reach only on an estate that advertises `eventReach` in
-`/api/version` (`eventReachOffered`); an old app on a new server meets `400
+**Version skew.** The event form offers the reach to an institution (`institutionReachOffered`; the `eventReach`
+capability gate went with the 1.12.0 floor); an old app on a new server meets `400
 institution_reach_required` on an institution's create (accepted, the posts' precedent). Both are in
 [legacy-compatibility](legacy-compatibility.md).
 

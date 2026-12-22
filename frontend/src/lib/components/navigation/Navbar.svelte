@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
+  import { fromAction } from 'svelte/attachments';
   import CanariBrand from './CanariBrand.svelte';
   import EcosystemLauncher from './EcosystemLauncher.svelte';
   import SessionActionButtons from './SessionActionButtons.svelte';
@@ -48,13 +50,14 @@
       {/if}
       <SessionActionButtons onLogout={() => void signOut.run()} busy={signOut.busy} />
       {#if globalSession.isLoggedIn && globalSession.userId}
-        <button
+        <Button
+          variant="bare"
           type="button"
           onclick={() => goto('/profile')}
-          use:guideAnchor={'nav.profile'}
+          {@attach fromAction(guideAnchor, () => 'nav.profile')}
           title={connection.state === 'slow' ? m.slow_indicator_label() : m.nav_my_profile_title()}
           data-connection={connection.state ?? undefined}
-          class="ui-icon-button focus-visible:outline-accent-icon rounded-full focus-visible:outline-2 focus-visible:outline-offset-2"
+          class="ui-icon-button rounded-full"
           aria-label={m.nav_my_profile_label()}
         >
           <!-- The connection ring hugs the photo, not the box around it (the shared `.ui-icon-button` box, as the launcher and the sign-out; the photo is the 32px "md" step centred in it, owner 2026-11-16): drawn on the button it
@@ -66,7 +69,7 @@
           >
             <Avatar userId={globalSession.userId} size="md" />
           </span>
-        </button>
+        </Button>
       {/if}
     </div>
   </div>

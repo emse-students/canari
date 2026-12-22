@@ -1,5 +1,6 @@
 import { ConflictException, GoneException, Logger } from '@nestjs/common';
 import type { ClaimQuery } from './comment-client-id';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 const logger = new Logger('QueuedEdit');
 
@@ -49,12 +50,12 @@ export function editClaimVerdict(
 ): 'apply' | 'replay' {
   if (!claim) return 'apply';
   if (claim.postId !== postId || claim.userId !== writerId) {
-    throw new ConflictException('This edit id is already taken');
+    throw new ConflictException(postAreaRefusal('EDIT_ID_TAKEN'));
   }
-  if (claim.retiredAt) throw new GoneException('This edit was withdrawn');
+  if (claim.retiredAt) throw new GoneException(postAreaRefusal('EDIT_WITHDRAWN'));
   if (claim.appliedAt) return 'replay';
   // Neither applied nor retired is a row nobody committed: it cannot be read. Never apply twice.
-  throw new GoneException('This edit is not available');
+  throw new GoneException(postAreaRefusal('EDIT_NOT_AVAILABLE'));
 }
 
 /**
@@ -107,7 +108,7 @@ export async function assertEditNotWithdrawn(
     logger.log(
       `[EDIT-QUEUE] edit ${editId.slice(0, 8)}: a PATCH arrived after its withdrawal - 410, nothing checked or applied`
     );
-    throw new GoneException('This edit was withdrawn');
+    throw new GoneException(postAreaRefusal('EDIT_WITHDRAWN'));
   }
 }
 
@@ -155,7 +156,7 @@ export async function retireEdit(
   const claim = rows[0];
   if (!claim || claim.postId !== postId || claim.userId !== userId) {
     logger.warn(`[EDIT-QUEUE] edit ${editId.slice(0, 8)}: another writer's or post's id - refused`);
-    throw new ConflictException('This edit id is not yours on this post');
+    throw new ConflictException(postAreaRefusal('EDIT_ID_NOT_YOURS'));
   }
   if (claim.appliedAt) {
     logger.log(`[EDIT-QUEUE] edit ${editId.slice(0, 8)} had landed: nothing is taken back`);

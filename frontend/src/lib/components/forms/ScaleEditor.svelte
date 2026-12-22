@@ -38,9 +38,9 @@
   data-testid="scale-editor"
 >
   <div class="flex flex-wrap items-center gap-2 sm:gap-4">
-    <span class="text-text-main w-full text-sm font-bold sm:w-auto"
-      >{m.form_builder_scale_prefix()}</span
-    >
+    <span class="text-text-main w-full text-sm font-bold sm:w-auto">
+      {m.form_builder_scale_prefix()}
+    </span>
     <Picker
       label={m.form_builder_scale_min_picker()}
       value={String(scale.min)}

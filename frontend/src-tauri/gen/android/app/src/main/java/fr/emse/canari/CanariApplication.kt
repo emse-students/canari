@@ -188,6 +188,29 @@ class CanariApplication : Application() {
         }
     }
 
+    /** Set once the page took the previous process's verdict: a reload of the page in this live process has none to take. */
+    private val previousExitTaken = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * The verdict on the death of the PREVIOUS process, for the page's boot ([ProcessExitLine.verdictJson]),
+     * or `null`: before Android 11, no record, or already taken by this process's first page. ONE-SHOT BY
+     * STATE: the newest record is the previous process's only for the process's first page; a page
+     * reloaded in a live process would read an older death as its own.
+     */
+    internal fun takePreviousProcessExitVerdict(): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        if (!previousExitTaken.compareAndSet(false, true)) return null
+        return try {
+            val manager = getSystemService(ActivityManager::class.java) ?: return null
+            manager.getHistoricalProcessExitReasons(packageName, 0, EXIT_HISTORY_READ)
+                .firstOrNull { it.processName == packageName }
+                ?.let { ProcessExitLine.verdictJson(ProcessExitLine.Exit(it.reason, it.importance, it.status, it.timestamp, it.pid)) }
+        } catch (e: Exception) {
+            FcmLog.e(TAG, "takePreviousProcessExitVerdict: exception: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
     /**
      * Says how the PREVIOUS process of this app ended, once, in the push service's own log - the file
      * the page takes into the in-app log - so a death `[APPLOG]` can only call "killed or crashed"

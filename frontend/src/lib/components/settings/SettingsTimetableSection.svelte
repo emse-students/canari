@@ -12,6 +12,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
+  import SettingsTimetablePersonal from './SettingsTimetablePersonal.svelte';
   import {
     linkStatusText,
     testTimetableLink,
@@ -28,6 +29,10 @@
   } from '$lib/timetable/timetableStore.svelte';
   import { LINK_PALETTE, isEmsePortalLink } from '$lib/timetable/timetableLogic';
   import { showConfirm } from '$lib/stores/confirm.svelte';
+  import {
+    announceLinkEntries,
+    LinkRemovalRefused,
+  } from '$lib/timetable/personalLayerStore.svelte';
   import { showToast } from '$lib/stores/toast.svelte';
   import { Log } from '$lib/utils/Log';
 
@@ -122,9 +127,31 @@
     }
   }
 
+  /** The true sentence for a refused removal: a locked session and an unreadable copy both ask to unlock. */
+  function refusalText(reason: LinkRemovalRefused['reason']): string {
+    switch (reason) {
+      case 'floors_full':
+        return m.timetable_remove_blocked_floors_full();
+      case 'not_kept':
+        return m.timetable_layer_error_not_kept();
+      default:
+        return m.timetable_remove_blocked_unreadable();
+    }
+  }
+
   async function remove(id: string): Promise<void> {
+    // The confirmation says what else goes: the notes and hides of this link (never erased silently).
+    // Read from the sealed copy, so it is true with the Calendrier off or just opened; the same list is what goes.
+    const announced = await announceLinkEntries(id);
+    // A sealed copy that cannot be read announces nothing and would leave a dead link with no floor: refused, visibly.
+    if (announced === null) {
+      showToast(m.timetable_remove_blocked_unreadable(), 'error');
+      return;
+    }
+    // The removal always writes the link's floor (a note another device wrote on it is dropped when it syncs).
+    const owed = ` ${m.timetable_remove_confirm_layer()}`;
     const ok = await showConfirm(
-      `${m.timetable_remove_confirm_title()} ${m.timetable_remove_confirm_body()}`,
+      `${m.timetable_remove_confirm_title()} ${m.timetable_remove_confirm_body()}${owed}`,
       {
         confirmLabel: m.timetable_remove_confirm_yes(),
         danger: true,
@@ -132,9 +159,12 @@
     );
     if (!ok) return;
     try {
-      await dropLink(id);
+      await dropLink(id, announced);
     } catch (err) {
-      showToast(timetableErrorText(err), 'error');
+      showToast(
+        err instanceof LinkRemovalRefused ? refusalText(err.reason) : timetableErrorText(err),
+        'error'
+      );
     }
   }
 </script>
@@ -270,6 +300,10 @@
       </p>
     {/if}
   </form>
+
+  {#if account?.enabled}
+    <SettingsTimetablePersonal />
+  {/if}
 
   <div class="border-cn-border bg-cn-surface space-y-2 rounded-2xl border p-3" data-timetable-help>
     <h3 class="text-text-main text-base font-bold">{m.timetable_help_heading()}</h3>

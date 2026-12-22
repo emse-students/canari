@@ -13,7 +13,6 @@ vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
   awaitVersionFirstAttempt: refresh,
   refreshAppVersionCheck: vi.fn(),
   serverLiveReplaysMode: () => mode.value,
-  serverRankedFeeds: () => false,
 }));
 vi.mock('$lib/utils/apiFetch', () => ({
   apiFetch: vi.fn(async (url: string) => {

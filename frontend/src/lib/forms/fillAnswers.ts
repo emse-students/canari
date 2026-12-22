@@ -1,4 +1,3 @@
-import { tick } from 'svelte';
 import { m } from '$lib/paraglide/messages';
 import { intlLocale } from '$lib/utils/intlLocale';
 import { formatAmountCents } from '$lib/shop/amountInput';
@@ -87,21 +86,17 @@ export function isItemAnswered(item: FormItem, value: unknown): boolean {
 
 /**
  * Why the form cannot be sent yet - what the page has to say, and which question (`itemId`), so the
- * page can mark that card and bring it into view. `order` is the FORM's ([LEGACY], an estate older
- * than each grid's switch, `gridRequiredSwitchOn` false): no question is at fault (`itemId` null),
- * the page says it beside its send button.
+ * page can mark that card and bring it into view.
  */
-export type MissingAnswer =
-  | ({ itemId: string } & (
-      | { kind: 'matrix'; label: string }
-      | { kind: 'row'; label: string; row: string }
-      | { kind: 'select'; label: string }
-      | { kind: 'grid'; label: string }
-      | { kind: 'answer'; label: string }
-      | { kind: 'update'; label: string }
-      | { kind: 'format'; label: string; problem: AnswerFormatProblem; min?: number; max?: number }
-    ))
-  | { itemId: null; kind: 'order' };
+export type MissingAnswer = { itemId: string } & (
+  | { kind: 'matrix'; label: string }
+  | { kind: 'row'; label: string; row: string }
+  | { kind: 'select'; label: string }
+  | { kind: 'grid'; label: string }
+  | { kind: 'answer'; label: string }
+  | { kind: 'update'; label: string }
+  | { kind: 'format'; label: string; problem: AnswerFormatProblem; min?: number; max?: number }
+);
 
 /**
  * The first REQUIRED question, in order, that has no answer - or null when the form may be sent.
@@ -115,15 +110,10 @@ export type MissingAnswer =
  * questions), so it is never demanded. No rule spans the grids: a form whose grids are all optional
  * is sent with no article.
  *
- * `gridSwitch` false ([LEGACY], an estate older than the switch, `gridRequiredSwitchOn`): that
- * server stores every grid required and means nothing by it, and demands the ORDER - one unit across
- * the visible grids (`PRODUCT_GRID_EMPTY`). So a grid is skipped whatever its flag, and an empty
- * order is answered last, `{ itemId: null, kind: 'order' }`.
  */
 export function firstMissingAnswer(
   items: FormItem[],
-  selections: Selections,
-  gridSwitch: boolean
+  selections: Selections
 ): MissingAnswer | null {
   for (const item of items) {
     // A block is never required (the server refuses one that says so); skipped all the same.
@@ -133,7 +123,6 @@ export function firstMissingAnswer(
     const faulty = formatFault(item, selections[item.id]);
     if (faulty) return faulty;
     if (!item.required) continue;
-    if (!gridSwitch && isProductGrid(item)) continue;
     const value = selections[item.id];
     const itemId = item.id;
     if (!isKnownQuestionType(item.type)) {
@@ -154,7 +143,6 @@ export function firstMissingAnswer(
       return { itemId, kind: 'answer', label: item.label };
     }
   }
-  if (!gridSwitch && isOrderEmpty(items, selections)) return { itemId: null, kind: 'order' };
   return null;
 }
 
@@ -175,39 +163,11 @@ function formatFault(item: FormItem, value: unknown): MissingAnswer | null {
 }
 
 /**
- * [LEGACY] Whether `items` (the VISIBLE questions) hold priced grids and not one unit is ordered
- * across them - the ORDER rule of an estate older than each grid's switch (`PRODUCT_GRID_EMPTY`).
- * False on a form showing no grid. Read only while `gridRequiredSwitchOn` is false.
- */
-export function isOrderEmpty(items: FormItem[], selections: Selections): boolean {
-  const grids = items.filter(isProductGrid);
-  return grids.length > 0 && !grids.some((item) => hasOrderedUnits(selections[item.id]));
-}
-
-/** [LEGACY] The id of the fill pages' empty-order sentence, which `revealOrderMissing` brings into view. */
-export const ORDER_MISSING_ID = 'form-order-missing';
-
-/**
- * [LEGACY] Brings the empty-order sentence into view once the page has drawn it: the sticky order
- * bar of a grid form hides the end of the page, where both fill pages say it.
- */
-export async function revealOrderMissing(): Promise<void> {
-  await tick();
-  document
-    .getElementById(ORDER_MISSING_ID)
-    ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-}
-
-/**
  * Whether every REQUIRED visible question is answered - the same rule `firstMissingAnswer` applies,
- * as a yes/no, under the same `gridSwitch`.
+ * as a yes/no.
  */
-export function allRequiredAnswered(
-  items: FormItem[],
-  selections: Selections,
-  gridSwitch: boolean
-): boolean {
-  return firstMissingAnswer(items, selections, gridSwitch) === null;
+export function allRequiredAnswered(items: FormItem[], selections: Selections): boolean {
+  return firstMissingAnswer(items, selections) === null;
 }
 
 /** The sentence for an answer that does not fit its format, said with the bound it broke. */
@@ -252,8 +212,6 @@ export function missingAnswerMessage(missing: MissingAnswer, guest = false): str
       return guest
         ? m.form_guest_view_error_grid_empty({ label: missing.label })
         : m.form_view_error_grid_empty({ label: missing.label });
-    case 'order':
-      return guest ? m.form_guest_view_error_order_empty() : m.form_view_error_order_empty();
     case 'answer':
       return guest
         ? m.form_guest_view_error_answer({ label: missing.label })

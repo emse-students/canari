@@ -1,3 +1,4 @@
+import { formAreaRefusal } from '../common/form-refusal-codes';
 import {
   BadGatewayException,
   BadRequestException,
@@ -70,7 +71,7 @@ export class PublicFormsController {
     @Body('itemId') itemId: string | undefined,
     @Req() req: Request
   ): Promise<UploadedGuestFile> {
-    if (!file) throw new BadRequestException('No file provided');
+    if (!file) throw new BadRequestException(formAreaRefusal('FORM_NO_FILE_PROVIDED'));
     return this.formFiles.uploadGuest(id, itemId, file, clientAddress(req));
   }
 
@@ -184,7 +185,7 @@ export function toGuestSubmitReply(result: {
   message?: string;
 }): GuestSubmitReply {
   if (result.message && !result.checkoutUrl) {
-    throw new BadGatewayException('The payment request could not be created.');
+    throw new BadGatewayException(formAreaRefusal('FORM_PAYMENT_REQUEST_FAILED'));
   }
   return {
     ok: true,

@@ -391,63 +391,88 @@
     `tap-target min-h-9 rounded-full px-3.5 text-sm transition-colors ${
       on ? 'bg-cn-surface text-text-main font-bold shadow-sm' : 'text-text-muted font-medium'
     }`;
-  const priceBoxClass = 'border-cn-border bg-cn-surface flex items-center rounded-lg border px-2';
-  const priceInputClass =
-    'text-text-main min-h-9 pointer-coarse:min-h-11 w-14 min-w-0 border-0 bg-transparent text-right text-sm font-bold outline-none';
 </script>
+
+<!-- One price box: the amount, right-aligned, with the euro sign inside the field's right end. -->
+{#snippet priceField(axisKey: string, ariaLabel: string | undefined, testId?: string)}
+  <Input
+    inputmode="decimal"
+    density="compact"
+    class="w-28"
+    inputClass="text-right font-bold pointer-coarse:min-h-11"
+    aria-label={ariaLabel}
+    value={priceText(axisKey)}
+    onchange={(e: Event) => commitPrice(axisKey, e)}
+    data-testid={testId}
+  >
+    {#snippet trailing()}
+      <span class="text-text-muted text-sm" aria-hidden="true">{m.form_pgrid_euro()}</span>
+    {/snippet}
+  </Input>
+{/snippet}
 
 <div class="space-y-4" data-testid="product-grid-editor">
   <!-- Settings bar: price mode and cap per cell (the cap stays in the card, never in the wizard). -->
   <div class="bg-cn-surface-alt flex flex-wrap items-end gap-x-6 gap-y-4 rounded-lg p-4">
     <div class="flex flex-col gap-1.5">
-      <span id="pg-mode-{domKey}" class="text-text-main text-xs font-bold"
-        >{m.form_pgrid_mode_label()}</span
-      >
+      <span id="pg-mode-{domKey}" class="text-text-main text-xs font-bold">
+        {m.form_pgrid_mode_label()}
+      </span>
       <div
         role="group"
         aria-labelledby="pg-mode-{domKey}"
         class="bg-cn-border/60 flex flex-wrap gap-1 rounded-full p-1"
       >
         {#each MODES as option (option.value)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             aria-pressed={mode === option.value}
             onclick={() => setPriceMode(grid, option.value)}
-            class={segmentClass(mode === option.value)}>{option.label()}</button
+            class={segmentClass(mode === option.value)}
           >
+            {option.label()}
+          </Button>
         {/each}
       </div>
     </div>
 
     {#if !essentials}
       <div class="flex flex-col gap-1.5">
-        <span id="pg-max-{domKey}" class="text-text-main text-xs font-bold"
-          >{m.form_pgrid_max_label()}</span
-        >
+        <span id="pg-max-{domKey}" class="text-text-main text-xs font-bold">
+          {m.form_pgrid_max_label()}
+        </span>
         <div
           role="group"
           aria-labelledby="pg-max-{domKey}"
           class="bg-cn-surface flex items-center gap-1 rounded-full p-0.5"
         >
-          <button
-            type="button"
-            class="ui-icon-button text-text-main rounded-full hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10"
+          <Button
+            variant="ghost"
+            size="compact"
+            icon
             aria-label={m.form_pgrid_max_decrease()}
             disabled={grid.maxPerCell <= PRODUCT_GRID_MIN_PER_CELL}
-            onclick={() => setMaxPerCell(grid, grid.maxPerCell - 1)}><Minus size={16} /></button
+            onclick={() => setMaxPerCell(grid, grid.maxPerCell - 1)}
           >
+            <Minus size={16} />
+          </Button>
           <span
             class="text-text-main min-w-6 text-center text-sm font-bold tabular-nums"
             aria-live="polite"
-            data-testid="max-per-cell">{grid.maxPerCell}</span
+            data-testid="max-per-cell"
           >
-          <button
-            type="button"
-            class="ui-icon-button text-text-main rounded-full hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10"
+            {grid.maxPerCell}
+          </span>
+          <Button
+            variant="ghost"
+            size="compact"
+            icon
             aria-label={m.form_pgrid_max_increase()}
             disabled={grid.maxPerCell >= PRODUCT_GRID_MAX_PER_CELL}
-            onclick={() => setMaxPerCell(grid, grid.maxPerCell + 1)}><Plus size={16} /></button
+            onclick={() => setMaxPerCell(grid, grid.maxPerCell + 1)}
           >
+            <Plus size={16} />
+          </Button>
         </div>
       </div>
       <p class="text-text-muted max-w-52 pb-1 text-xs">
@@ -481,31 +506,29 @@
         >
           {#each TIER_KINDS as kind (kind)}
             {#if kind !== 'cotisation' || cotisationAvailable}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 aria-pressed={grid.pricing.tiers.kind === kind}
                 onclick={() => {
                   if (grid.pricing.tiers?.kind !== kind) startTiers(kind);
                 }}
                 class={segmentClass(grid.pricing.tiers.kind === kind)}
-                >{kind === 'cotisation'
+              >
+                {kind === 'cotisation'
                   ? m.form_criterion_cotisation()
                   : kind === 'promo'
                     ? m.form_criterion_promo()
-                    : m.form_criterion_formation()}</button
-              >
+                    : m.form_criterion_formation()}
+              </Button>
             {/if}
           {/each}
         </div>
         <!-- One criterion only, said where it is chosen (owner, 2026-11-07). -->
         <InfoTip label={m.form_pgrid_tiers_info_aria()} text={m.form_pgrid_tiers_info()} />
         {#if formTiers}
-          <button
-            type="button"
-            onclick={copyFormTiers}
-            class="text-text-muted hover:text-text-main min-h-11 px-2 text-xs font-bold underline"
-            >{m.form_pgrid_tiers_copy_form()}</button
-          >
+          <Button variant="ghost" size="compact" onclick={copyFormTiers}>
+            {m.form_pgrid_tiers_copy_form()}
+          </Button>
         {/if}
       </div>
       <CriterionEditor
@@ -527,15 +550,17 @@
              SegmentedControl's alone (2 or 3 fixed entries). One pressed button per category. -->
         <div role="group" aria-label={m.form_pgrid_tiers_tabs_aria()} class="flex flex-wrap gap-1">
           {#each tierIds as tierId (tierId)}
-            <button
-              type="button"
+            <Button
+              variant="bare"
               aria-pressed={activeTier === tierId}
               data-tier-tab={tierId}
               onclick={() => (selectedTier = tierId)}
               class="min-h-11 border-b-3 px-4 text-sm {activeTier === tierId
                 ? 'border-accent-icon text-text-main font-bold'
-                : 'text-text-muted border-transparent font-semibold'}">{tierName(tierId)}</button
+                : 'text-text-muted border-transparent font-semibold'}"
             >
+              {tierName(tierId)}
+            </Button>
           {/each}
         </div>
         <span class="text-text-muted pb-3 text-xs">
@@ -546,21 +571,12 @@
 
     {#if mode === 'single'}
       <label class="flex items-center gap-3 pt-4 pb-1">
-        <span class="text-text-main text-sm font-bold"
-          >{tierIds.length > 1
+        <span class="text-text-main text-sm font-bold">
+          {tierIds.length > 1
             ? m.form_pgrid_single_price_tier({ tier: tierName(activeTier) })
-            : m.form_pgrid_single_price()}</span
-        >
-        <span class={priceBoxClass}>
-          <input
-            inputmode="decimal"
-            class={priceInputClass}
-            value={priceText(singleKey)}
-            onchange={(e) => commitPrice(singleKey, e)}
-            data-testid="price-single"
-          />
-          <span class="text-text-muted pl-1 text-sm" aria-hidden="true">{m.form_pgrid_euro()}</span>
+            : m.form_pgrid_single_price()}
         </span>
+        {@render priceField(singleKey, undefined, 'price-single')}
       </label>
     {/if}
 
@@ -584,8 +600,10 @@
             <Button
               variant="link"
               onclick={() => leaveColumnSet(grid)}
-              data-testid="column-set-leave">{m.form_pgrid_colset_leave()}</Button
+              data-testid="column-set-leave"
             >
+              {m.form_pgrid_colset_leave()}
+            </Button>
           </div>
         {:else}
           <p class="text-text-muted text-xs">{m.form_pgrid_colset_share_hint()}</p>
@@ -607,8 +625,10 @@
               variant="secondary"
               disabled={!shareName.trim() || !orderedReady}
               onclick={() => void shareThese()}
-              data-testid="column-set-share">{m.form_pgrid_colset_share()}</Button
+              data-testid="column-set-share"
             >
+              {m.form_pgrid_colset_share()}
+            </Button>
           </div>
           {#if availableSets.length > 0}
             <div
@@ -624,11 +644,12 @@
                   disabled={!orderedReady}
                   onclick={() => void useShared(set.id)}
                   data-testid="column-set-use"
-                  >{m.form_pgrid_colset_use_option({
+                >
+                  {m.form_pgrid_colset_use_option({
                     name: set.name,
                     count: set.columns.length,
-                  })}</Button
-                >
+                  })}
+                </Button>
               {/each}
             </div>
           {/if}
@@ -672,9 +693,9 @@
       >
         {#snippet afterCornerHeader()}
           {#if mode === 'per_row'}
-            <th scope="col" class="text-text-muted w-24 px-1.5 pb-2 text-left text-xs font-bold"
-              >{m.form_pgrid_price_header()}</th
-            >
+            <th scope="col" class="text-text-muted w-24 px-1.5 pb-2 text-left text-xs font-bold">
+              {m.form_pgrid_price_header()}
+            </th>
           {/if}
         {/snippet}
         {#snippet headerRow()}
@@ -683,22 +704,15 @@
               <th
                 scope="row"
                 class="text-text-main bg-cn-surface sticky left-0 z-1 pr-2 pb-2 text-left text-xs font-bold"
-                >{m.form_pgrid_price_header()}</th
               >
+                {m.form_pgrid_price_header()}
+              </th>
               {#each grid.columns as column (column.id)}
                 <td class="px-1 pb-2">
-                  <span class="{priceBoxClass} justify-center">
-                    <input
-                      inputmode="decimal"
-                      class={priceInputClass}
-                      aria-label={m.form_pgrid_price_column({ label: column.label || '-' })}
-                      value={priceText(column.id)}
-                      onchange={(e) => commitPrice(column.id, e)}
-                    />
-                    <span class="text-text-muted text-xs" aria-hidden="true"
-                      >{m.form_pgrid_euro()}</span
-                    >
-                  </span>
+                  {@render priceField(
+                    column.id,
+                    m.form_pgrid_price_column({ label: column.label || '-' })
+                  )}
                 </td>
               {/each}
               <td></td>
@@ -708,25 +722,14 @@
         {#snippet afterRowLabel(row)}
           {#if mode === 'per_row'}
             <td class="px-1.5 py-0.5">
-              <span class={priceBoxClass}>
-                <input
-                  inputmode="decimal"
-                  class={priceInputClass}
-                  aria-label={m.form_pgrid_price_row({ label: row.label || '-' })}
-                  value={priceText(row.id)}
-                  onchange={(e) => commitPrice(row.id, e)}
-                />
-                <span class="text-text-muted pl-0.5 text-xs" aria-hidden="true"
-                  >{m.form_pgrid_euro()}</span
-                >
-              </span>
+              {@render priceField(row.id, m.form_pgrid_price_row({ label: row.label || '-' }))}
             </td>
           {/if}
         {/snippet}
         {#snippet cell(row, column)}
           {@const closed = isCellClosed(grid, row.id, column.id)}
-          <button
-            type="button"
+          <Button
+            variant="bare"
             aria-pressed={closed}
             data-cell="{row.id}:{column.id}"
             onclick={() => {
@@ -740,10 +743,11 @@
             class="flex h-11 w-full min-w-18 items-center justify-center rounded-lg text-xs transition-colors max-sm:min-w-0 {closed
               ? 'border-text-muted bg-cn-surface-alt text-text-main border border-dashed font-bold line-through'
               : 'bg-cn-surface text-text-muted hover:bg-accent/15 border border-black/10 font-semibold dark:border-white/10'}"
-            ><span class="max-sm:hidden"
-              >{closed ? m.form_pgrid_cell_closed() : cellPriceLabel(row.id, column.id)}</span
-            >{#if closed}<X size={14} class="sm:hidden" aria-hidden="true" />{/if}</button
           >
+            <span class="max-sm:hidden">
+              {closed ? m.form_pgrid_cell_closed() : cellPriceLabel(row.id, column.id)}
+            </span>{#if closed}<X size={14} class="sm:hidden" aria-hidden="true" />{/if}
+          </Button>
         {/snippet}
       </GridAxesTable>
     </fieldset>

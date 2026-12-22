@@ -19,6 +19,7 @@ import {
   type LydiaFluxMeasure,
 } from '../associations/lydia-contract-flux';
 import { assertInternalSecret } from './internal-secret.util';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
 
 /**
  * Tells social-service the platform's payment provider just became active (core-service calls it
@@ -62,7 +63,7 @@ export class InternalPaymentsController {
     assertInternalSecret(secret);
     if (!isCalendarDate(from) || !isCalendarDate(to) || from >= to) {
       this.logger.warn(`${LYDIA_FLUX_LOG_TAG} refused: the window is not two ordered dates`);
-      throw new BadRequestException('from and to must be two ordered YYYY-MM-DD dates');
+      throw new BadRequestException(internalAreaRefusal('PAYMENTS_DATE_RANGE_INVALID'));
     }
     return measureLydiaFlux((sql, params) => this.ds.query(sql, params), from, to, this.logger);
   }
@@ -82,7 +83,7 @@ export class InternalPaymentsController {
     assertInternalSecret(secret);
     if (typeof userId !== 'string' || !userId.trim()) {
       this.logger.warn('[PERM] may-edit-a-price refused: no user id');
-      throw new BadRequestException('userId is required');
+      throw new BadRequestException(internalAreaRefusal('USER_ID_REQUIRED'));
     }
     return {
       ok: await this.associations.mayEditAPrice(userId.trim(), globalAdmin === 'true'),

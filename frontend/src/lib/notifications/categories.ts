@@ -22,6 +22,8 @@ export const NOTIFICATION_CATEGORIES = [
   'suggestions',
   'moderation',
   'booking_managers',
+  'referent_activity',
+  'gallery',
 ] as const;
 
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
@@ -36,6 +38,8 @@ export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 export const OPT_IN_CATEGORIES: readonly NotificationCategory[] = [
   'suggestions',
   'booking_managers',
+  'referent_activity',
+  'gallery',
 ];
 
 /**
@@ -43,7 +47,20 @@ export const OPT_IN_CATEGORIES: readonly NotificationCategory[] = [
  * separately, so the settings screen draws the push switch alone (`booking_managers`, decision
  * 2026-12-13: a manager is told of a booking made on a space they manage, once they turned it on).
  */
-export const PUSH_ONLY_CATEGORIES: readonly NotificationCategory[] = ['booking_managers'];
+export const PUSH_ONLY_CATEGORIES: readonly NotificationCategory[] = [
+  'booking_managers',
+  'referent_activity',
+  'gallery',
+];
+
+/**
+ * The categories the GENERAL notification settings do not draw, because their switch lives in the
+ * place that concerns them (owner, 2026-12-19): `referent_activity`, the neutral "new activity" push
+ * of a VSS referent, is switched on the referents' home page (`/vss/referents`) - a screen only a
+ * referent reaches - so the settings everyone opens say nothing of the scheme. The server and the
+ * store still know the category; only the settings section skips it.
+ */
+export const SWITCHED_ELSEWHERE_CATEGORIES: readonly NotificationCategory[] = ['referent_activity'];
 
 /** True when `value` is one of the closed set. */
 export function isNotificationCategory(value: unknown): value is NotificationCategory {

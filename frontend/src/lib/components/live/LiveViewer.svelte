@@ -137,6 +137,8 @@
    * comments rule exactly (lead, 2026-11-04): no chat area, no toggle, no line explaining it.
    */
   let chatWithheld = $state(false);
+  /** The server's word that this live's chat is kept with its replay: the composer's fixed notice. */
+  let replayChatKept = $state(false);
   const chatCanWrite = $derived(chatKeyed && !chatWithheld && currentUserId() !== null);
   let chatOpen = $state(true);
   // STAFF HIDE (C14): the server opens the hide route to the broadcaster and to the moderators of
@@ -306,6 +308,7 @@
         onKey: (key, opened) => {
           session.onKey(key, opened);
           chatKeyed = session.keyed;
+          replayChatKept = opened.replayChatKept === true;
         },
         query: () => session.query(),
         receive: (block) => void session.receive(block),
@@ -555,6 +558,7 @@
               canWrite={chatCanWrite}
               maxChars={chatMaxChars}
               canModerate={chatCanModerate}
+              {replayChatKept}
               hostId={live.broadcasterId}
               send={sendChat}
               retry={(id) => void chat?.retry(id)}
@@ -611,7 +615,7 @@
             onclick={() => overlay.dismissFromUi()}
             data-live-back
           >
-            {m.live_viewer_back()}
+            {m.live_viewer_leave()}
           </Button>
         {/if}
       </div>

@@ -4,6 +4,7 @@
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import { m } from '$lib/paraglide/messages';
   import { MESSAGE_MAX_LENGTH } from '$lib/vss/content';
+  import { lifeText } from '$lib/vss/lifecycle';
   import type { TalkLine } from '$lib/vss/ownDossier.svelte';
 
   /**
@@ -25,9 +26,23 @@
      * referent's account in the referents' space.
      */
     me?: string | null;
+    /** Who reads, for the wording of the life cycle lines. */
+    viewer?: 'depositor' | 'referent';
+    /** The words of another log drawn the same way (the referents' notes), else the talk's own. */
+    wording?: { title: string; empty: string; field: string };
   }
 
-  let { lines, nameOf, onSend, sending, closed, text = $bindable(), me = null }: Props = $props();
+  let {
+    lines,
+    nameOf,
+    onSend,
+    sending,
+    closed,
+    text = $bindable(),
+    me = null,
+    viewer = 'depositor',
+    wording = { title: m.vss_talk_title(), empty: m.vss_talk_empty(), field: m.vss_talk_field() },
+  }: Props = $props();
 
   async function send(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -38,13 +53,17 @@
 </script>
 
 {#if lines.length === 0}
-  <p class="text-text-muted text-sm">{m.vss_talk_empty()}</p>
+  <p class="text-text-muted text-sm">{wording.empty}</p>
 {:else}
-  <ol class="space-y-3" aria-label={m.vss_talk_title()} data-testid="vss-talk">
+  <ol class="space-y-3" aria-label={wording.title} data-testid="vss-talk">
     {#each lines as line (`${line.seq}-${line.account}`)}
       {#if line.kind === 'arrival'}
         <li class="text-text-muted text-center text-xs">
           {m.vss_talk_joined({ name: nameOf(line.account) })}
+        </li>
+      {:else if line.kind === 'life'}
+        <li class="text-text-muted text-center text-xs" data-testid="vss-life-line">
+          {lifeText(line, viewer, nameOf)}
         </li>
       {:else}
         {@const mine = line.account === me}
@@ -75,7 +94,7 @@
   <form class="mt-5 space-y-3" autocomplete="off" onsubmit={send}>
     <Textarea
       bind:value={text}
-      label={m.vss_talk_field()}
+      label={wording.field}
       rows={3}
       maxlength={MESSAGE_MAX_LENGTH}
       disabled={sending}

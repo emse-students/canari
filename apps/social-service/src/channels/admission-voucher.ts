@@ -30,6 +30,7 @@ export function narrowAdmissionVoucher(raw: unknown): string | null {
     !BASE64URL.test(raw)
   ) {
     throw new BadRequestException({
+      statusCode: 400,
       code: 'ADMISSION_VOUCHER_INVALID',
       message: 'admissionVoucher must be a base64url string of at most 4096 characters',
     });

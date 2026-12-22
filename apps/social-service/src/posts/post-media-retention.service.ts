@@ -18,6 +18,7 @@ import {
   type ReelPurgeOutcome,
   type ReelPurgeReason,
 } from '../internal/reel-media';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 /**
  * Keeps the media service's retention class in step with what the feed actually references.
@@ -164,14 +165,22 @@ export class PostMediaRetentionService implements OnModuleInit {
         }`
       );
       throw new ServiceUnavailableException(
-        `The ${what}'s picture could not be verified, try again`
+        postAreaRefusal(
+          'PICTURE_UNVERIFIABLE',
+          `The ${what}'s picture could not be verified, try again`
+        )
       );
     }
     if (refused.length > 0) {
       this.logger.warn(
         `[MEDIA-OWNER] ${what} by ${writerId.slice(0, 8)} refused: ${refused.length} of ${mediaIds.length} cited object(s) are not theirs`
       );
-      throw new BadRequestException(`a ${what}'s pictures must be files you uploaded yourself`);
+      throw new BadRequestException(
+        postAreaRefusal(
+          'PICTURE_NOT_OWN_UPLOAD',
+          `a ${what}'s pictures must be files you uploaded yourself`
+        )
+      );
     }
   }
 

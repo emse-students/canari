@@ -5,15 +5,19 @@
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import ReferentLife from '$lib/components/vss/ReferentLife.svelte';
   import ReportAnswers from '$lib/components/vss/ReportAnswers.svelte';
   import Talk from '$lib/components/vss/Talk.svelte';
   import { guardUnsavedChanges } from '$lib/navigation/unsavedChanges';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
-  import { resolveUserDisplayName } from '$lib/utils/users/displayName';
   import { readDocument } from '$lib/vss/anonymousApi';
+  import { encodeMessage } from '$lib/vss/content';
   import { readSignedDocument, type SchemeDocument } from '$lib/vss/document';
-  import { OpenDossier, referentSession, Team } from '$lib/vss/referent/space.svelte';
+  import type { ChunkSource } from '$lib/vss/attachments';
+  import { readBlobChunk, readBlobs } from '$lib/vss/referent/api';
+  import { judgeIdentity, signerNameOf, type IdentityVerdict } from '$lib/vss/referent/identity';
+  import { DossierNotes, OpenDossier, referentSession, Team } from '$lib/vss/referent/space.svelte';
   import { referentName } from '$lib/vss/wording';
   import { spaceFailure } from '$lib/vss/referent/wording';
 
@@ -26,17 +30,28 @@
   const dossierId = $derived(page.params.dossier ?? '');
   const team = $derived(new Team(id));
   const dossier = $derived(new OpenDossier(team, dossierId));
+  const notes = $derived(new DossierNotes(dossier));
 
   let filed = $state<SchemeDocument | null>(null);
   let failure = $state('');
   let loaded = $state(false);
   let sending = $state(false);
   let text = $state('');
+  let noting = $state(false);
+  let note = $state('');
   let claimedName = $state<string | null>(null);
+  let identity = $state<IdentityVerdict>({ kind: 'unchecked' });
 
-  guardUnsavedChanges(() => text.trim().length > 0, m.vss_ref_message_leave);
+  guardUnsavedChanges(
+    () => text.trim().length > 0 || note.trim().length > 0,
+    m.vss_ref_message_leave
+  );
 
   const nameOf = (account: string) => referentName(account, team.document, filed);
+  const files: ChunkSource = {
+    held: () => readBlobs(dossierId),
+    chunk: (blob, index) => readBlobChunk(dossierId, blob, index),
+  };
 
   async function load(): Promise<void> {
     failure = '';
@@ -44,6 +59,15 @@
       await team.sync();
       await dossier.sync();
       await dossier.upkeep();
+      // The notes are judged on the dossier just read; what they owe is done before anything else.
+      // Their failure is told without hiding the dossier, which is read already.
+      await notes.sync().then(
+        () => notes.upkeep(),
+        (e: unknown) => {
+          Log.d('VSS', 'the notes were not read', e);
+          failure = spaceFailure(e);
+        }
+      );
       const view = dossier.view;
       if (view) {
         filed =
@@ -51,8 +75,15 @@
             ? team.document
             : await readSignedDocument(await readDocument(id, view.form), view.form);
       }
-      const identity = dossier.report?.identity;
-      claimedName = identity ? await resolveUserDisplayName(identity.account) : null;
+      // Never through `/api/users`, whose access line would name the signer (identity.ts).
+      claimedName = await signerNameOf(dossier).catch((e: unknown) => {
+        Log.d('VSS', 'the name a report names was not read', e);
+        return null;
+      });
+      identity = await judgeIdentity(dossier, notes).catch((e: unknown) => {
+        Log.d('VSS', 'the identity was not checked', e);
+        return { kind: 'unchecked' } as const;
+      });
     } catch (e) {
       Log.d('VSS', 'the dossier was not read', e);
       failure = spaceFailure(e);
@@ -69,7 +100,7 @@
       const held = dossier.pending;
       if (held) {
         await dossier.retry();
-        if (held.act.kind === 'message' && held.act.text === wanted) return true;
+        if (held.act.kind === 'message' && held.act.text === encodeMessage(wanted)) return true;
       }
       await dossier.send(wanted);
       return true;
@@ -79,6 +110,27 @@
       return false;
     } finally {
       sending = false;
+    }
+  }
+
+  /** Writes a note for the team, settling first one whose answer was lost, like `send`. */
+  async function addNote(wanted: string): Promise<boolean> {
+    noting = true;
+    failure = '';
+    try {
+      const held = notes.pending;
+      if (held) {
+        await notes.retry();
+        if (held.act.kind === 'message' && held.act.text === encodeMessage(wanted)) return true;
+      }
+      await notes.add(wanted);
+      return true;
+    } catch (e) {
+      Log.d('VSS', 'the note was not written', e);
+      failure = spaceFailure(e);
+      return false;
+    } finally {
+      noting = false;
     }
   }
 
@@ -107,18 +159,48 @@
       <section class="border-cn-border bg-cn-surface space-y-3 rounded-2xl border p-5">
         <h2 class="text-text-main font-bold">{m.vss_ref_report()}</h2>
         {#if dossier.report?.identity}
-          <p class="bg-amber-warn/15 text-amber-warn-text rounded-xl p-3 text-sm" role="note">
-            {m.vss_ref_identity_claimed({ name: claimedName ?? dossier.report.identity.account })}
-          </p>
+          {@const name = claimedName ?? dossier.report.identity.account}
+          {#if identity.kind === 'verified' && identity.holds}
+            <p class="bg-cn-bg text-text-main rounded-xl p-3 text-sm" role="note">
+              {m.vss_ref_identity_checked({ name })}
+            </p>
+          {:else if identity.kind === 'verified'}
+            <p class="text-red-err rounded-xl bg-red-500/10 p-3 text-sm" role="alert">
+              {m.vss_ref_identity_refused({ name })}
+            </p>
+          {:else if identity.kind === 'recorded' && identity.holds === true}
+            <p class="bg-cn-bg text-text-main rounded-xl p-3 text-sm" role="note">
+              {m.vss_ref_identity_recorded({ name, by: nameOf(identity.by) })}
+            </p>
+          {:else if identity.kind === 'recorded' && identity.holds === false}
+            <p class="text-red-err rounded-xl bg-red-500/10 p-3 text-sm" role="alert">
+              {m.vss_ref_identity_check_broken({ name, by: nameOf(identity.by) })}
+            </p>
+          {:else if identity.kind === 'recorded'}
+            <p class="text-red-err rounded-xl bg-red-500/10 p-3 text-sm" role="alert">
+              {m.vss_ref_identity_recorded_refused({ name, by: nameOf(identity.by) })}
+            </p>
+          {:else}
+            <p class="bg-amber-warn/15 text-amber-warn-text rounded-xl p-3 text-sm" role="note">
+              {m.vss_ref_identity_claimed({ name })}
+            </p>
+          {/if}
+          {#if identity.kind === 'verified' && identity.disputedBy !== null}
+            <p class="text-red-err rounded-xl bg-red-500/10 p-3 text-sm" role="alert">
+              {m.vss_ref_identity_disputed({ by: nameOf(identity.disputedBy) })}
+            </p>
+          {/if}
         {:else}
           <p class="text-text-muted text-sm">{m.vss_ref_anonymous()}</p>
         {/if}
         {#if dossier.report && filed}
-          <ReportAnswers document={filed} answers={dossier.report.answers} />
+          <ReportAnswers document={filed} answers={dossier.report.answers} source={files} />
         {:else}
           <p class="text-text-muted text-sm"><em>{m.vss_talk_unreadable()}</em></p>
         {/if}
       </section>
+
+      <ReferentLife {dossier} document={filed} {nameOf} onfailure={(why) => (failure = why)} />
 
       {#if dossier.view.excluded.length > 0}
         <p class="text-text-muted text-sm">
@@ -135,7 +217,36 @@
           {sending}
           bind:text
           me={referentSession.account}
+          viewer="referent"
           closed={dossier.view.holdsKey ? undefined : m.vss_ref_no_key()}
+        />
+      </section>
+
+      <section
+        class="border-cn-border bg-cn-bg space-y-3 rounded-2xl border border-dashed p-5"
+        data-testid="vss-notes"
+      >
+        <h2 class="text-text-main font-bold">{m.vss_ref_notes_title()}</h2>
+        <p class="text-text-muted text-sm" role="note">{m.vss_ref_notes_hint()}</p>
+        {#if notes.lost}<p class="text-red-err text-sm" role="alert">
+            {m.vss_ref_server_lost()}
+          </p>{/if}
+        {#if notes.view?.forked}
+          <p class="text-red-err text-sm" role="alert">{m.vss_ref_forked()}</p>
+        {/if}
+        <Talk
+          lines={notes.notes}
+          {nameOf}
+          onSend={addNote}
+          sending={noting}
+          bind:text={note}
+          me={referentSession.account}
+          closed={!notes.view?.open || notes.view.holdsKey ? undefined : m.vss_ref_notes_no_key()}
+          wording={{
+            title: m.vss_ref_notes_title(),
+            empty: m.vss_ref_notes_empty(),
+            field: m.vss_ref_notes_field(),
+          }}
         />
       </section>
     {/if}

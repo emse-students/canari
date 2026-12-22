@@ -5565,6 +5565,29 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
       }
     );
 
+    it('core`s LYDIA_PROVIDER_UNKNOWN (error 104, OUR Provider token): the attempt released, NO readiness reverted, the generic 502', async () => {
+      const t = setup();
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      (t.httpService.post as jest.Mock).mockImplementationOnce(() =>
+        throwError(() =>
+          Object.assign(new Error('refused'), {
+            response: {
+              status: 400,
+              data: {
+                code: 'LYDIA_PROVIDER_UNKNOWN',
+                providerCode: '104',
+                message: 'Provider inconnu',
+              },
+            },
+          })
+        )
+      );
+      const refusal = await t.checkout().catch((e: unknown) => e);
+      expect((refusal as { getStatus(): number }).getStatus()).toBe(502);
+      expect(t.checkouts.rows[0].status).toBe('cancelled');
+      expect(t.associationsService.revertLydiaReadinessAfterRefusal).not.toHaveBeenCalled();
+    });
+
     it('a bridge switch back re-issues the SAME purchase ONCE on the account that collects now', async () => {
       const t = setup();
       const error5 = () =>

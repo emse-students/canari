@@ -3,7 +3,7 @@
 Part of [sealed-names](sealed-names.md); continues in [part 2](sealed-names-slice-e1-protocol.md). Split out to keep each page under the budget.
 
 
-**Status.** E1a (the readers understand a record, nothing writes one) is built in its pull request: `stateScope.ts`, `stateRecord.ts`, `stateSeedNotes.ts`, the placement, floor, repair, history-bundle, announce, mirror and retention rules at every site below, the server table (migration `220`), its read endpoint and its share of the live-session list. E1b (the writers) is [its own entry](../backlog.d/p1-sealed-community-state-slice-e1b-the-writers.md), `1.12.0`, behind `minClientVersion`. The sections below say `E1a` or `E1b` where it matters.
+**Status.** E1a (the readers understand a record, nothing writes one) SHIPPED (`1.11.2`, stable `1.12.0`): `stateScope.ts`, `stateRecord.ts`, `stateSeedNotes.ts`, the placement, floor, repair, history-bundle, announce, mirror and retention rules at every site below, the server table (migration `220`), its read endpoint and its share of the live-session list. E1b (the writers) is [its own entry](../backlog.d/p1-sealed-community-state-slice-e1b-the-writers.md), `1.12.1`, built with the writers OFF and activated after the floor ([as built](sealed-names-slice-e1-writers.md#e1b-as-built-2026-12-20), [decision](../decisions/2026-12-20/the-sealed-state-writer-switches-on-after-the-floor-1-12-0.md)). The sections below say `E1a` or `E1b` where it matters.
 
 E1 is additive: the plaintext columns stay and every reader keeps reading them; E2 moves the readers.
 This section is the format and the sealing only. Everything was read from the code on 2026-12-16

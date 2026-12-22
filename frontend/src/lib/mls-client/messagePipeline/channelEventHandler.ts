@@ -53,6 +53,7 @@ export interface ChannelEventContext extends Pick<
   | 'onRolePermissionsChanged'
   | 'onChannelDeleted'
   | 'onWorkspaceUpdated'
+  | 'onStateRecordWritten'
   | 'onSalonUnreadCleared'
   | 'onSalonArrivalUncounted'
   | 'onWorkspaceRoleChanged'
@@ -104,6 +105,7 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
     onRolePermissionsChanged,
     onChannelDeleted,
     onWorkspaceUpdated,
+    onStateRecordWritten,
     onSalonUnreadCleared,
     onSalonArrivalUncounted,
     onWorkspaceRoleChanged,
@@ -380,6 +382,28 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
     return;
   }
 
+  // A sealed state record was written (sealed-names E2): ids only, nothing to read in the frame. The
+  // server publishes it AFTER the record is servable, which a rename's `channel.updated` never is.
+  if (event.type === 'workspace.state.written') {
+    const data = event.data || {};
+    const workspaceId = String(data.workspaceId || '');
+    if (!workspaceId) return unaddressable(log, event.type, 'workspaceId');
+    const kind = data.kind;
+    if (kind !== 'community' && kind !== 'roles' && kind !== 'salon') {
+      // Accused, not guessed: a kind this client does not know is a server speaking a newer protocol.
+      log(
+        `[ERROR] workspace.state.written arrived with an unknown kind "${String(kind)}" - the event is dropped`
+      );
+      return;
+    }
+    onStateRecordWritten?.({
+      workspaceId,
+      kind,
+      channelId: typeof data.channelId === 'string' && data.channelId ? data.channelId : undefined,
+    });
+    return;
+  }
+
   if (event.type === 'workspace.updated') {
     const data = event.data || {};
     if (data.nickname !== undefined) {
@@ -492,7 +516,9 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
     log(
       `[CHANNEL_CLEAR] community ${workspaceId.slice(0, 8)} cleared on a device of this account (${Object.keys(data.cleared || {}).length} salon(s)) - re-reading counts`
     );
-    onSalonUnreadCleared?.({ workspaceId });
+    // The salons whose mark moved, as the clearing device named them: the receiver re-reads those
+    // alone when it is one, the batch otherwise (an older server names none).
+    onSalonUnreadCleared?.({ workspaceId, channelIds: Object.keys(data.cleared || {}) });
     return;
   }
 

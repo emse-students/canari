@@ -23,6 +23,8 @@ import fr.emse.canari.mail.MAIL_SHOWN_EXTRA_TOKEN
 import fr.emse.canari.mail.MAIL_SHOWN_EXTRA_USER
 import fr.emse.canari.mail.MAIL_SUMMARY_TAG
 import fr.emse.canari.mail.MAIL_SHOWN_FLOOD
+import fr.emse.canari.mail.FaceMiss
+import fr.emse.canari.mail.FaceMissLog
 import fr.emse.canari.mail.MailBridgeOp
 import fr.emse.canari.mail.MailNotice
 import fr.emse.canari.mail.MailNoticeError
@@ -154,8 +156,12 @@ object MailWatchBridge {
         }
         ensureChannel(context)
         val silent = CanariFirebaseMessagingService.callHoldsSound()
+        val face = faceOf(context, notice)
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification)
+            // The sender's Canari face when they are a member and their photo is mirrored on the
+            // device; no large icon otherwise (D13). Never fetched: see [faceOf].
+            .apply { if (face != null) setLargeIcon(face) }
             .setContentTitle(notice.title)
             .setContentText(notice.body)
             // The header shows "Mail" next to "Canari": without it a sender and a subject look like a chat message.
@@ -183,6 +189,29 @@ object MailWatchBridge {
             Log.e(TAG, "item ${notice.itemId} not notified: ${e.javaClass.simpleName}")
             false
         }
+    }
+
+    /** What was already said, per reason, about a notice with no face: once per reason per process. */
+    private val faceMisses = FaceMissLog()
+
+    /**
+     * The sender's face for [notice]'s large icon: the mirrored `files/avatar_<id>.jpg` of the member
+     * the page or the sealed map named, circle-cropped ([AvatarIcon.fromMirror]). `null` - and no
+     * icon - for an unknown sender or a member whose file is not there, said at DEBUG once per reason
+     * ([FaceMissLog]). THERE IS NO NETWORK CALL IN THIS PATH, whatever it finds: a face is not worth a
+     * request with no page alive (owner, 2026-12-20).
+     */
+    private fun faceOf(context: Context, notice: MailNotice): android.graphics.Bitmap? {
+        val member = notice.memberId
+        if (member == null) {
+            if (faceMisses.first(FaceMiss.UNKNOWN_SENDER)) Log.d(TAG, "no face: the sender is not a known member (said once)")
+            return null
+        }
+        val bitmap = AvatarIcon.fromMirror(context, member)
+        if (bitmap == null && faceMisses.first(FaceMiss.NO_FILE)) {
+            Log.d(TAG, "no face: a known member's photo is not mirrored on this device (said once)")
+        }
+        return bitmap
     }
 
     /**
@@ -404,6 +433,7 @@ object MailWatchBridge {
                 o.optString("body", ""),
                 o.optString("publicTitle", ""),
                 o.optString("link", ""),
+                o.optString("memberId", "").ifBlank { null },
             ).fold(onSuccess = { post(context, it) }, onFailure = ::refused)
             MailBridgeOp.SUMMARY -> mailSummaryOf(
                 o.optLong("count", 0),

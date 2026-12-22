@@ -690,11 +690,11 @@ export class MessagingController {
     @Param('userId') userId: string,
     @Param('deviceId') deviceId: string,
     @Query('limit') limitRaw?: string,
-    @Query('after') after?: string,
     @Headers('x-user-id') headerUserId?: string,
     // What the fetching session declares, as on its socket (history-answer-addressing, rule 6).
     @Query('caps') caps?: string,
-    // The keyset token of the previous page's `X-Pull-Cursor`; `after` is the installed apps' form.
+    // The keyset token of the previous page's `X-Pull-Cursor`, or `start`. REQUIRED: a request
+    // without it is refused (`pull_cursor_required`). An `after` query parameter is ignored.
     @Query('cursor') cursor?: string,
     @Res({ passthrough: true }) res?: Response
   ): Promise<QueuedMessage[]> {
@@ -704,7 +704,6 @@ export class MessagingController {
       deviceId,
       headerUserId,
       Number.isFinite(limit) ? limit : 500,
-      after,
       caps,
       cursor
     );

@@ -1780,6 +1780,8 @@ one is a fourth action or a name shown nowhere else, and both are now measurable
 was `truncate`d by choice - the label fit until the active state made it bold, so it is a width
 defect rather than a clipping decision.
 
+**The profile header's details are centred under the name below `sm` (left-aligned from `sm`), and the Minesweeper block is two rows (2026-12-22):** the medal strip on its own row, then the "Démineur #N" and "N succès" pills, each row `hidden` until it holds a link (`ProfileMinesweeperHighlights`).
+
 ## 21. The comment box cut the one sentence with nothing behind it
 
 **A placeholder is the only text in the app with nothing to tap through to.** A list row that
@@ -3630,10 +3632,18 @@ Decided after the owner reviewed every screen on web, Android and iOS
   page passes). The arrow is a link carrying `data-back-link`: `navigation/backToOrigin.ts` makes it a
   history step only when the app itself navigated here from another section, and leaves it as the
   explicit parent link on a cold open, a shared link or a reload. Deterministic, never a guess.
-- **Refused, by `lib/styles/backPatternGuard.test.ts`**: a "Retour aux ..." or "Retour" text link, a
-  breadcrumb, a hand-drawn left arrow beside a back label, a `data-back-link` written by hand. Today's
-  offenders are listed in `backPatternRatchet.json`, which only shrinks
-  ([the rest of the stock](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---one-back-pattern-migrate-the-remaining-hand-made-backs)).
+- **A step back inside one surface is the same arrow**: `BackArrow` without `href` and with `onclick` (a
+  `data-step-back` button), for the chat pane, the CanaReels sheets, the full-screen viewer, a wizard's
+  detail step and the minesweeper panels; `variant="bare"` plus the caller's `class` for a control floating
+  over media or native glass (the chat header's `nativeGlassPiece` attaches to it), `glyph` for a control
+  that still behaves as the way back with another picture (the minesweeper's close `X`). `navigation/Breadcrumb.svelte`
+  is the one path component (every crumb a link) and its arrow is a `BackArrow`.
+- **A control that goes somewhere and is not a way BACK does not say `back`**: a terminal state's call to action
+  ("Retour aux formulaires" after a payment) is `form_success_open_forms`, a dialog's previous step is
+  `..._previous_step`. The message key is the declaration the guard reads.
+- **Refused, absolutely (no list), by `lib/styles/backPatternGuard.test.ts`**: a "Retour aux ..." or "Retour" text
+  link, a hand-drawn path, a hand-drawn left arrow beside a back label, a `data-back-link` written by hand. The only
+  files exempt are `BackArrow`, `PageHeader` and `Breadcrumb`.
 
 ### The desktop grid
 

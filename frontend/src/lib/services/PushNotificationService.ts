@@ -36,6 +36,7 @@ import { GROUP_CALL_VERSION } from '$lib/utils/callRoomToken';
 import { readApiJson } from '$lib/utils/apiJson';
 import { isTransportFailure, RefreshFailedError } from '$lib/utils/transportFailure';
 import { sendRenewingOn401 } from '$lib/utils/renewOn401';
+import { AccountSuspendedError } from '$lib/stores/authErrors';
 import { tokenVerdictOf, type TokenVerdict } from '$lib/utils/tokenVerdict';
 import { mailCheckSubscription as mailCheck } from './mailCheckSubscription';
 
@@ -144,6 +145,8 @@ export class PushRegistrationSupersededError extends Error {
  * which pass as they came and are retried; every other failure is a verdict on the session.
  */
 function classifyTokenFailure(error: unknown): unknown {
+  // A suspension is typed and ends the ladder in `registerOnce`: never a verdict on the session.
+  if (error instanceof AccountSuspendedError) return error;
   if (error instanceof RefreshFailedError || isTransportFailure(error)) return error;
   const name = error instanceof Error ? error.name : typeof error;
   const kind = tokenVerdictOf(error) ?? 'other';
@@ -548,11 +551,24 @@ async function registerPushTokenOnce(
       console.info(`[Push] ${err.message}`);
       return { ok: false, reason: 'unauthorized' };
     }
+    // A SUSPENDED ACCOUNT IS REFUSED EVERYWHERE and every attempt would get the same answer: the ladder
+    // stops (read as superseded - nothing reported, the report would be refused too) and the screen
+    // that says it is already up. Nothing is recorded as a defect.
+    if (err instanceof AccountSuspendedError) {
+      console.info('[Push] registration not sent - the account is suspended, ladder stopped');
+      return { ok: false, reason: 'superseded' };
+    }
     if (err instanceof PushRegistrationUnauthorizedError) {
       console.warn(`[Push] ${err.message} - not retried (${err.kind})`, err.cause);
       return { ok: false, reason: 'unauthorized', unauthorized: err.kind };
     }
-    console.error('[Push] FCM token registration failed', err);
+    // NO ANSWER IS NOT A DEFECT: the request got none (a weak link, a deadline) and the retry ladder
+    // asks again, so it is said at warn; an error of any other kind stays an error.
+    if (isTransportFailure(err)) {
+      console.warn('[Push] FCM token registration got no answer - the ladder retries', err);
+    } else {
+      console.error('[Push] FCM token registration failed', err);
+    }
     return { ok: false, reason: 'rejected' };
   }
 }

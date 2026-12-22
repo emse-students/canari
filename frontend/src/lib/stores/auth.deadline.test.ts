@@ -23,9 +23,10 @@ vi.mock('$lib/stores/user', () => ({
 vi.mock('$lib/stores/nativeRefreshToken', () => ({
   REFRESH_HEADER: 'X-Canari-Refresh',
   usesBodyRefreshTransport: () => true,
+  onlyCarriedCredentialCanExist: () => false,
   readNativeRefreshToken: async () => 'stored-credential',
   writeNativeRefreshToken: vi.fn(async () => {}),
-  clearNativeRefreshToken: vi.fn(async () => {}),
+  parkNativeRefreshTokenForRevocation: vi.fn(async () => null),
 }));
 
 const {
@@ -186,7 +187,12 @@ describe('the sign-out deadline', () => {
 
   it('logs the answer when the server does revoke', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    fetchMock.mockResolvedValue(new Response('', { status: 200 }));
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
 
     await clearAuth('chosen');
 

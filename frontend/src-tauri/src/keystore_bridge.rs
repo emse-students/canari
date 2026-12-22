@@ -146,10 +146,21 @@ pub(crate) const KEY_NOT_WRAPPED: &str = "KEY_NOT_WRAPPED";
 pub(crate) const PROMPT_DISMISSED: &str = "PROMPT_DISMISSED";
 
 /// A rejected plugin call: its typed code, if the platform gave one, and its message for the log.
+/// Shared with the presence-bound path (`bound_key.rs`).
 #[derive(Debug)]
-struct PluginRejection {
-    code: Option<String>,
-    message: String,
+pub(crate) struct PluginRejection {
+    pub(crate) code: Option<String>,
+    pub(crate) message: String,
+}
+
+impl PluginRejection {
+    /// The rejection a plugin call answered with.
+    pub(crate) fn of(e: &tauri_plugin_keystore::Error) -> Self {
+        Self {
+            code: e.rejection_code().map(str::to_string),
+            message: e.to_string(),
+        }
+    }
 }
 
 /// What one unattended plugin read MEANS for the at-rest key. ONLY a resolved `keyBytes: null` is
@@ -202,10 +213,7 @@ impl<R: Runtime> PluginDeviceKeyStore<R> {
                     alias: alias.to_string(),
                 })
                 .map(|resp| resp.key_bytes)
-                .map_err(|e| PluginRejection {
-                    code: e.rejection_code().map(str::to_string),
-                    message: e.to_string(),
-                }),
+                .map_err(|e| PluginRejection::of(&e)),
         )
     }
 

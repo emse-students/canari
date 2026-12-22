@@ -15,7 +15,7 @@ import { processAppLinks } from '$lib/mobile/appLinkRouter';
 import { isIosTauriRuntime } from '$lib/utils/appVersion';
 import { m } from '$lib/paraglide/messages';
 import { showConfirm } from '$lib/stores/confirm.svelte';
-import { createStaleBuildRecovery } from '$lib/utils/staleBuild';
+import { createStaleBuildRecovery, installStaleBuildRecovery } from '$lib/utils/staleBuild';
 import { installBootBenchDevTools, markBoot } from '$lib/mls-client/bootBenchmark';
 import { prefetchMlsWasmAtBoot } from '$lib/mls-client/wasmPrefetch';
 import { describeDeepLink } from '$lib/utils/logSanitize';
@@ -26,6 +26,7 @@ import { installSvelteWarningAudit } from '$lib/utils/svelteWarningAudit';
 import { redactConsoleProse } from '$lib/utils/appLogRedact';
 import { captureConsoleLine, installAppLogFlushTriggers } from '$lib/utils/appLog';
 import { apiServiceOrigins } from '$lib/utils/apiUrl';
+import { swallowed } from '$lib/utils/swallowed';
 import { createRoutedFetch } from '$lib/utils/fetchRouting';
 import { conformNativeFetch } from '$lib/utils/transportFailure';
 import { handleClientError } from '$lib/navigation/handleClientError';
@@ -121,6 +122,7 @@ if (!isTauriRuntime()) {
       }),
     reload: () => window.location.reload(),
   });
+  installStaleBuildRecovery(staleBuildRecovery);
   window.addEventListener('vite:preloadError', (event) => {
     const payload = (event as Event & { payload?: unknown }).payload;
     // Typed at the throw: the record tells the crash report and the error page that a route's code
@@ -285,9 +287,9 @@ if (isTauriRuntime()) {
         () => apiServiceOrigins()
       );
     })
-    .catch(() => {
-      // May fail during an in-flight page reload; the next load will retry.
-    });
+    // May fail during an in-flight page reload; the next load will retry. Said, because until then
+    // every request goes through the WebView's own fetch instead of the plugin's.
+    .catch(swallowed('hooks', 'routing fetch through the Tauri HTTP plugin'));
 }
 
 // ════════════════════════════════════════════════════════════════════════════

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronDown } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import type { Component, Snippet } from 'svelte';
 
   /**
@@ -95,8 +96,8 @@
   <!-- The heading wraps the button, never the reverse: a button holds phrasing content only. -->
   {#if collapsible}
     <h2>
-      <button
-        type="button"
+      <Button
+        variant="bare"
         onclick={() => (userToggled = !open)}
         aria-expanded={open}
         aria-describedby={summary ? summaryId : undefined}
@@ -109,7 +110,7 @@
             ? 'rotate-180'
             : ''}"
         />
-      </button>
+      </Button>
     </h2>
     {#if summary}
       <p

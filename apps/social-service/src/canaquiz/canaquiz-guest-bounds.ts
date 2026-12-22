@@ -57,7 +57,11 @@ export class GuestJoinBounds {
     const refuse = (why: string): never => {
       this.logger.warn(`[CANAQUIZ] guest join limited (${why}): visitor ${visitor}`);
       throw new HttpException(
-        { code: CANAQUIZ_GUEST_JOIN_LIMITED, message: 'Too many players joined, wait a moment.' },
+        {
+          statusCode: 429,
+          code: CANAQUIZ_GUEST_JOIN_LIMITED,
+          message: 'Too many players joined, wait a moment.',
+        },
         HttpStatus.TOO_MANY_REQUESTS
       );
     };

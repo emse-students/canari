@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import Breadcrumb from '$lib/components/navigation/Breadcrumb.svelte';
   import { onMount } from 'svelte';
@@ -14,7 +15,7 @@
   import { adminScopeLabels, ensureMayOpenAdmin } from '$lib/admin/access';
   import { adminTrail, mayOpenAdminPath, type AdminTiers } from '$lib/admin/adminSections';
   import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
-  import { Shield, ArrowLeft } from '@lucide/svelte';
+  import { Shield } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
 
   let { children } = $props();
@@ -98,13 +99,11 @@
        dropdown to scroll or open. -->
   <PageContainer width="tool" class="space-y-6">
     {#if isHub}
-      <a
+      <BackArrow
+        class=""
         href={resolve('/dashboard')}
-        class="tap-target text-text-muted hover:text-text-main inline-flex items-center gap-1 text-sm transition-colors"
-      >
-        <ArrowLeft size={14} />
-        {m.admin_dashboard_link()}
-      </a>
+        label={m.common_back_to({ label: m.admin_dashboard_link() })}
+      />
 
       <header class="flex items-start gap-3">
         <span

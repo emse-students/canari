@@ -198,6 +198,18 @@ describe('a shared form card is read from the public route', () => {
     expect(meta.title).toBe('Soiree BDE');
   });
 
+  it('names a cover image by its true name, so the head carries no bare dynamic address', async () => {
+    fetchJson.mockResolvedValue({
+      title: 'Soiree BDE',
+      description: 'Inscription',
+      imageUrl: '/api/media/public/3f2b9c14-7c5e-4a90-9d1f-0b5f6a2e8c31?v=2',
+    });
+    const { meta } = await resolveServerSeo('/forms/3f2b9c14-7c5e-4a90-9d1f-0b5f6a2e8c40');
+    expect(meta.image).toMatch(
+      /\/api\/media\/public\/3f2b9c14-7c5e-4a90-9d1f-0b5f6a2e8c31\.webp\?v=2$/
+    );
+  });
+
   it('a form that is not public (404, null) keeps the generic card', async () => {
     fetchJson.mockResolvedValue(null);
     const { meta, degraded } = await resolveServerSeo(

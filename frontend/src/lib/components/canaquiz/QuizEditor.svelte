@@ -209,23 +209,29 @@
             size="compact"
             aria-label={m.canaquiz_move_up({ n: i + 1 })}
             disabled={i === 0}
-            onclick={() => move(i, i - 1)}><ArrowUp size={16} /></Button
+            onclick={() => move(i, i - 1)}
           >
+            <ArrowUp size={16} />
+          </Button>
           <Button
             variant="ghost"
             icon
             size="compact"
             aria-label={m.canaquiz_move_down({ n: i + 1 })}
             disabled={i === questions.length - 1}
-            onclick={() => move(i, i + 1)}><ArrowDown size={16} /></Button
+            onclick={() => move(i, i + 1)}
           >
+            <ArrowDown size={16} />
+          </Button>
           <Button
             variant="danger-outline"
             icon
             size="compact"
             aria-label={m.canaquiz_remove_question({ n: i + 1 })}
-            onclick={() => removeQuestion(i)}><Trash2 size={16} /></Button
+            onclick={() => removeQuestion(i)}
           >
+            <Trash2 size={16} />
+          </Button>
         </div>
 
         <Select
@@ -275,8 +281,10 @@
                 size="compact"
                 aria-label={m.canaquiz_answer_remove({ n: j + 1 })}
                 disabled={answersOf(q).length <= MIN_CHOICES}
-                onclick={() => removeAnswer(q, j)}><Trash2 size={16} /></Button
+                onclick={() => removeAnswer(q, j)}
               >
+                <Trash2 size={16} />
+              </Button>
             </div>
           {/each}
           {#if answersOf(q).length < MAX_CHOICES}
@@ -320,8 +328,10 @@
                   setAccepted(
                     q,
                     acceptedOf(q).filter((_, k) => k !== j)
-                  )}><Trash2 size={16} /></Button
+                  )}
               >
+                <Trash2 size={16} />
+              </Button>
             </div>
           {/each}
           {#if acceptedOf(q).length < MAX_ACCEPTED_ANSWERS}

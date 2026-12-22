@@ -21,6 +21,11 @@
   import { sheetClearance, sheetRestingTop } from '$lib/utils/chat/sheetClearance';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { useOverlayLayer } from '$lib/utils/overlayLayer.svelte';
+  import {
+    REACTION_BAR_ATTR,
+    closeReactionBar,
+    registerReactionBar,
+  } from '$lib/utils/chat/reactionBar';
 
   /** Quick-reaction emojis shown in the strip (WhatsApp/Messenger style). */
 
@@ -114,6 +119,14 @@
 
   /** Registered while open: z-index by open order, the last opened on top (`utils/overlayStack.ts`). */
   const layer = useOverlayLayer(() => visible, 'MessageMobileActions');
+
+  const SHEET_BAR_KEY = 'message-sheet';
+
+  /** Open = registered with the one owner of outside touches and of the app leaving the screen. */
+  $effect(() => {
+    if (!visible) return;
+    return registerReactionBar(SHEET_BAR_KEY, () => onClose?.());
+  });
 
   /** One entry of the action row; `tone` is the colour of a special action. */
   type SheetAction = {
@@ -291,13 +304,14 @@
         variant="bare"
         class="absolute inset-0 cursor-default bg-black/45 outline-none focus-visible:ring-0"
         aria-label={m.msg_close_actions_label()}
-        onclick={onClose}
+        onclick={() => closeReactionBar(SHEET_BAR_KEY)}
       ></Button>
     </div>
 
     <div
       bind:this={sheetEl}
       data-keyboard-aware-actions
+      {...{ [REACTION_BAR_ATTR]: '' }}
       class="absolute inset-x-0 flex flex-col items-center gap-4"
       transition:fly={{ y: 24, duration: 220 }}
     >

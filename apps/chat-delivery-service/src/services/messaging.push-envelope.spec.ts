@@ -249,12 +249,11 @@ describe('MessagingService - the envelope wake', () => {
     expect(sent().data).toEqual({ type: 'wake', envelopeId: E2, silent: 'false' });
   });
 
-  it('sends the full push to a version-2 row a pre-046 server re-registered (wakeCapable false)', async () => {
+  it('decides on wakeVersion alone: a version-2 row whose legacy wakeCapable is false is woken (WP-W3c)', async () => {
     pushTokenRepo.find.mockResolvedValue([token('t1', 'pixel', 'android', 2, false)]);
     await pushSalon();
-    expect(sent().data).toMatchObject({ type: 'channel', channelName: 'secret-salon' });
-    expect(manager.query).not.toHaveBeenCalledWith(expect.stringMatching(/push_mode/));
-    expect(store).not.toHaveBeenCalled();
+    expect(sent().data).toMatchObject({ type: 'wake' });
+    expect(store).toHaveBeenCalled();
   });
 
   it('stores nothing for a push its category refuses', async () => {
@@ -490,5 +489,56 @@ describe('MessagingService - the envelope wake', () => {
     unusedRepo.find.mockResolvedValueOnce([]);
     await service.sendPushToUser('u1', 't', 'b', { type: 'social', minAppVersion: '1.0.0' });
     expect(store.mock.calls[0][3].data).toEqual({ type: 'social' });
+  });
+
+  describe('a wake-only push (the MiGallery notice, docs/wiki/migallery-notices.md)', () => {
+    const notice = { contentKey: 'social_gallery_new_photos', wakeOnly: 'true' };
+    const pushNotice = () => service.sendPushToUser('u1', 'Nouvelles photos de toi', '', notice);
+    // The category is opt-in: the account turned the push on.
+    beforeEach(() =>
+      manager.findOne.mockResolvedValue({
+        disabledCategories: [],
+        enabledCategories: ['gallery'],
+      })
+    );
+    afterEach(() => manager.findOne.mockResolvedValue(null));
+
+    it('is not sent at all to an account that did not turn the category on', async () => {
+      manager.findOne.mockResolvedValue(null);
+      pushTokenRepo.find.mockResolvedValue([token('t1', 'pixel', 'android', 2)]);
+      await expect(pushNotice()).resolves.toEqual({ sent: 0, failed: 0 });
+      expect(fcmSend).not.toHaveBeenCalled();
+    });
+
+    it('is woken like any push, and the flag never reaches the stored envelope', async () => {
+      pushTokenRepo.find.mockResolvedValue([token('t1', 'pixel', 'android', 2)]);
+      await expect(pushNotice()).resolves.toEqual({ sent: 1, failed: 0 });
+      expect(sent().data).toEqual({ type: 'wake', envelopeId: E1, silent: 'false' });
+      expect(JSON.stringify(store.mock.calls[0][3])).not.toContain('wakeOnly');
+    });
+
+    it('is sent to NOBODY while the estate is not in wake mode, never as the full push', async () => {
+      modeRows = [{ push_mode: 'full' }];
+      pushTokenRepo.find.mockResolvedValue([token('t1', 'pixel', 'android', 2)]);
+      await expect(pushNotice()).resolves.toEqual({ sent: 0, failed: 0 });
+      expect(fcmSend).not.toHaveBeenCalled();
+    });
+
+    it('skips a device that cannot fetch an envelope and still wakes the one that can', async () => {
+      pushTokenRepo.find.mockResolvedValue([
+        token('t1', 'old', 'android', 0),
+        token('t2', 'new', 'android', 2),
+      ]);
+      await expect(pushNotice()).resolves.toEqual({ sent: 1, failed: 0 });
+      expect(fcmSend).toHaveBeenCalledTimes(1);
+      expect(sent().token).toBe('tok-new');
+    });
+
+    it('sends an ordinary push to the same old device, so the skip comes from the flag alone', async () => {
+      pushTokenRepo.find.mockResolvedValue([token('t1', 'old', 'android', 0)]);
+      await expect(
+        service.sendPushToUser('u1', 'T', 'B', { contentKey: 'social_follow_request' })
+      ).resolves.toEqual({ sent: 1, failed: 0 });
+    });
   });
 });

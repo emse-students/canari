@@ -122,8 +122,7 @@ Three shapes, compared honestly.
   no DSI answer, nothing in the repo uses it)_.
 - **Playback in the WebViews** goes through Media Source Extensions in the segmented reader today.
   **Read 2026-10-18 in Chrome and Safari**: a MediaRecorder fMP4 chunk appends to a growing
-  `MediaSource` / `ManagedMediaSource` for 36-42 min with no error
-  ([bench readings](../../device-readings-calls-live-2026-10-18.md#2-live-wp-l1---capture-into-short-fmp4-segments-and-a-growing-mse-source-30-42-min)).
+  `MediaSource` / `ManagedMediaSource` for 36-42 min with no error.
   **Read 2026-10-19 through the dev ingest**, in the Android app's WebView and in iOS Safari, as
   broadcaster and viewer: 0 append errors, 0 refusals ([WP-L1](#wp-l1---measured-2026-10-19)).
 
@@ -147,8 +146,7 @@ Three shapes, compared honestly.
 WP-L2/L3, with both phone engines as broadcaster and as viewer.** Nothing in it refutes C. The
 latency is **about 6-7 s glass-to-glass**, the upload costs a fraction of a segment's duration on
 Wi-Fi, and the two real costs are the Android broadcaster's battery and what the app does when it
-leaves the foreground. The 2026-10-18 capture-only readings (no upload, in Chrome and Safari) are on
-[device-readings-calls-live-2026-10-18](../../device-readings-calls-live-2026-10-18.md#2-live-wp-l1---capture-into-short-fmp4-segments-and-a-growing-mse-source-30-42-min);
+leaves the foreground. The 2026-10-18 capture-only readings (no upload, in Chrome and Safari) are in git history;
 this section adds the network half and the in-app engine.
 
 **The rig** ([`tools/live-bench/`](../../../../tools/live-bench/README.md), throwaway, not shipped): a
@@ -299,7 +297,7 @@ and bounded by a short edge TTL.
 | Headers the origin must send | `Cache-Control: public, max-age=<short>` on a 200 only; **`no-store` on every other status** (a 404 for a not-yet-visible segment or a 410 for an ended live must never be cached); today media-service sets none and nginx's own cache decides locally. **No `Vary: Origin`**: the segment location echoes the caller's origin for CORS, and a shared cache holds ONE variant per key, so the first origin to fill it would be served to every other. A segment fetch needs no credentials, so a fixed `Access-Control-Allow-Origin: *` on that one location is the shape to measure |
 | TTL | Short, minutes: a viewer lags the live by 5-10 s and a manifest lists 10 segments, so a segment is useful for about a minute. Short TTL is also the bound on retention outside the host. A single-file purge by URL at the end is possible but is not the control (the key is) |
 | The path from edge to host | **The tunnel, which measured ~19 Mb/s on a MISS whatever the parallelism**, and it also carries dev and the SSH path ([realtime-media-feasibility](../../infrastructure/realtime-media-feasibility.md) 2b, 3d). Only MISSES cross it: one fetch per segment per edge location. At 3 Mb/s a live that one location fills costs the tunnel 3 Mb/s, so **about six lives whose segments are all missed**, whatever the audience - this is the number that replaces the cap, and it moves with how many edge locations the audience spans (**tiered caching** collapses them to one upper tier; its availability on this plan is _unverified_) |
-| The tunnel's weakness | It dropped in a 22h band in September and was not re-observed since ([cloudflare-edge](../../infrastructure/cloudflare-edge.md#the-tunnel-drops-in-the-22h-band-and-nothing-on-this-page-can-fix-it)); a 1033 stops every live's segments at once. Viewers already past the cache would keep playing for the TTL. An accepted, stated failure mode, not one to hide behind a second path |
+| The tunnel's weakness | It dropped in a 22h band in September and was not re-observed since ([cloudflare-edge](../../infrastructure/cloudflare-edge.md#the-tunnel-drops-in-the-22h-band)); a 1033 stops every live's segments at once. Viewers already past the cache would keep playing for the TTL. An accepted, stated failure mode, not one to hide behind a second path |
 | Cloudflare's terms | **READ 2026-10-21: video through the CDN needs a Paid Service (Developer Platform, Images, Stream) unless Enterprise - this Cache Rule is the restricted case ([live-scaling](live-scaling.md#a-segments-from-cloudflare-not-from-the-host)).** Was: **The risk to settle FIRST.** The self-serve terms have restricted serving video or a disproportionate share of non-HTML content through the CDN unless a Cloudflare video or storage product carries it _(from memory of the published text, unverified against today's)_. Segments are exactly that content. Read the current terms and, if in doubt, ask Cloudflare before building: an account action would take the whole zone, production's old name included |
 | Cost | No per-GB charge for CDN traffic on the plans in use _(unverified)_; the alternatives that the terms bless are **R2** (an object store with no egress fee: sealed segments written there instead of Garage - a second store, a second erase path, and a change to the ingest) and **Stream** (transcodes, sees plaintext, per-minute price: refused by the E2E design). R2 is the one to price if the terms refuse the cache |
 | What it does NOT remove | Everything that is not a segment: the manifest, the key, the chat, the seats, below |

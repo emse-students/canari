@@ -35,6 +35,10 @@ const GRAINE_SEEDS: &str = "graine_seeds.json";
 /// Where the rig's MLS snapshot is kept: inside the app data directory, so a wipe takes it too.
 const SNAPSHOT_DIR: &str = "bench";
 const SNAPSHOT_FILE: &str = "mls.bin.snapshot";
+/// The flag file, in the App Group, that makes the iOS notification extension of a BENCH build treat
+/// its wake fetch as refused (`NotificationService.fetchWake`, under `CANARI_BENCH`). The extension
+/// reads the App Group and nothing else the app can write, so a file is the one channel between them.
+const REFUSE_WAKE_FLAG: &str = "bench_refuse_wake";
 
 /// Every path under `root` down to `depth` levels, relative and `/`-separated, directories
 /// included - what Android's `find -maxdepth 2` hands `classifyNativePaths`. Sorted, so two reads
@@ -213,6 +217,32 @@ pub(crate) fn damage_mls(data_dir: &Path, damage: Damage) -> Result<(u64, u64), 
     Ok((before, bytes.len() as u64))
 }
 
+/// Raises (`on`) or lowers the wake-refusal flag in `dir`, and returns whether it is up afterwards.
+/// Idempotent both ways: raising a raised flag or lowering an absent one is not an error, because the
+/// rig re-asserts the state it wants rather than tracking the state it left.
+pub(crate) fn set_wake_refusal(dir: &Path, on: bool) -> Result<bool, String> {
+    log::debug!("[BENCH] set_wake_refusal on={on}");
+    let path = dir.join(REFUSE_WAKE_FLAG);
+    if on {
+        std::fs::write(&path, b"1").map_err(|e| format!("write {REFUSE_WAKE_FLAG}: {e}"))?;
+    } else if let Err(e) = std::fs::remove_file(&path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!("remove {REFUSE_WAKE_FLAG}: {e}"));
+        }
+        log::debug!("[BENCH] wake refusal was already down");
+    }
+    Ok(path.exists())
+}
+
+/// Parses the `mode` of the `refuse_wake` op: `on` or `off`, nothing else.
+pub(crate) fn parse_wake_refusal(mode: &str) -> Result<bool, String> {
+    match mode {
+        "on" => Ok(true),
+        "off" => Ok(false),
+        other => Err(format!("unknown refuse_wake mode {other:?} - on or off")),
+    }
+}
+
 /// The App Group container's path - one implementation, shared with `store_push_secret`.
 #[cfg(all(feature = "bench-observables", target_os = "ios"))]
 use crate::app_group::app_group_dir;
@@ -234,6 +264,9 @@ fn app_group_dir() -> Result<PathBuf, String> {
 /// - `mls` - size and truncated digest of `mls.bin`
 /// - `snapshot`, `restore` - `mls.bin` aside and back
 /// - `damage` (`mode`: `truncate` | `flip`) - refused without a snapshot
+/// - `refuse_wake` (`mode`: `on` | `off`) - raises or lowers the flag that makes the notification
+///   extension's wake fetch be refused (it reports `wake-transport`), iOS only: the extension and the
+///   app share the App Group and nothing else, so the flag is a file there
 /// - `clear_refresh` - erases the native refresh credential (`auth-native.json`) through the store
 ///   plugin's live instance, so the running app reads its absence (TAB-6 on the iPhone, O15)
 ///
@@ -334,6 +367,18 @@ pub(crate) async fn bench_native_store(
                     json!({ "before": before, "after": after })
                 }
             }
+        }
+        "refuse_wake" => {
+            let dir = group
+                .as_ref()
+                .map_err(|e| format!("refuse_wake needs the App Group: {e}"))?;
+            let on = parse_wake_refusal(mode.as_deref().unwrap_or(""))?;
+            let up = set_wake_refusal(dir, on)?;
+            log::warn!(
+                "[BENCH] wake fetch refusal is now {}",
+                if up { "UP" } else { "down" }
+            );
+            json!({ "refusing": up })
         }
         "clear_refresh" => {
             use tauri_plugin_store::StoreExt;
@@ -453,6 +498,25 @@ mod tests {
         assert_eq!(Damage::parse("truncate").unwrap(), Damage::Truncate);
         assert_eq!(Damage::parse("flip").unwrap(), Damage::Flip);
         assert!(Damage::parse("random").is_err());
+    }
+
+    #[test]
+    fn the_wake_refusal_flag_goes_up_and_down_and_both_are_idempotent() {
+        let d = scratch("refuse");
+        assert!(!set_wake_refusal(&d, false).unwrap());
+        assert!(set_wake_refusal(&d, true).unwrap());
+        assert!(d.join(REFUSE_WAKE_FLAG).exists());
+        assert!(set_wake_refusal(&d, true).unwrap());
+        assert!(!set_wake_refusal(&d, false).unwrap());
+        assert!(!d.join(REFUSE_WAKE_FLAG).exists());
+    }
+
+    #[test]
+    fn the_wake_refusal_mode_is_on_or_off_and_nothing_else() {
+        assert_eq!(parse_wake_refusal("on"), Ok(true));
+        assert_eq!(parse_wake_refusal("off"), Ok(false));
+        assert!(parse_wake_refusal("").is_err());
+        assert!(parse_wake_refusal("1").is_err());
     }
 
     #[test]

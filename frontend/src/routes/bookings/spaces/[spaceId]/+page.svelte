@@ -112,7 +112,7 @@
         href={resolve('/bookings')}
         class="bg-accent text-on-accent rounded-xl px-4 py-2 text-sm font-semibold"
       >
-        {m.bookings_space_unavailable_back()}
+        {m.bookings_space_unavailable_action()}
       </a>
     </div>
   {:else if loadError || !space}

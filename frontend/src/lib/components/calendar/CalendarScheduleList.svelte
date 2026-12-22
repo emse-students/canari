@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   /**
    * THE AGENDA ON A PHONE IS A LIST, NOT A GRID - AND IT ROLLS FORWARD FROM TODAY.
    *
@@ -47,6 +49,7 @@
     ROLLING_HORIZON_MONTHS,
     type AgendaRollingWindow,
   } from '$lib/calendar/agendaMonth.svelte';
+  import { observeRollingSentinel } from '$lib/calendar/rollingSentinel';
   import type { AssociationCalendarFeedEvent } from '$lib/associations/api';
   import OrganiserFaces from '$lib/components/calendar/OrganiserFaces.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -173,15 +176,7 @@
     if (!el || rolling.complete || rolling.stalled) return;
     void rolling.loadingMore;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) rolling.loadMore();
-      },
-      // Early enough that the next chunk is usually there before the reader reaches the end.
-      { rootMargin: '400px' }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
+    return observeRollingSentinel(el, () => rolling.loadMore());
   });
 </script>
 
@@ -192,12 +187,13 @@
     ></div>
   </div>
 {:else if empty}
-  <div
-    class="border-cn-border bg-cn-bg/30 text-text-muted rounded-2xl border border-dashed px-4 py-8 text-center text-sm"
-  >
-    <CalendarDays size={20} class="mx-auto mb-2 opacity-50" />
-    {m.calendar_schedule_empty()}
-  </div>
+  <EmptyState
+    layout="inline"
+    titleLevel="p"
+    icon={CalendarDays}
+    iconSize={20}
+    title={m.calendar_schedule_empty()}
+  />
 {:else}
   <div class="space-y-4">
     {#each sections as section, index (section.key)}
@@ -255,7 +251,8 @@
                         never carried by colour or shape alone: the title attribute says it in
                         words, from the one message both views now use.
                       -->
-                      <button
+                      <Button
+                        variant="bare"
                         type="button"
                         class="hover:bg-cn-bg flex w-full items-start gap-2.5 rounded-xl px-2 py-2 text-left transition-colors {pending
                           ? 'opacity-50'
@@ -273,21 +270,21 @@
                           aria-hidden="true"
                         ></span>
                         <span class="min-w-0 flex-1">
-                          <span class="text-text-main block truncate text-sm font-semibold"
-                            >{event.title}</span
-                          >
+                          <span class="text-text-main block truncate text-sm font-semibold">
+                            {event.title}
+                          </span>
                           <span class="text-text-muted mt-0.5 flex items-center gap-1.5 text-xs">
                             <span class="shrink-0 font-medium">{formatEventTimeRange(event)}</span>
                             {#if owners}
                               <span aria-hidden="true">&#183;</span>
                               <OrganiserFaces owners={ownerList} />
-                              <span class="truncate" title={organisersFullList(ownerList)}
-                                >{owners}</span
-                              >
+                              <span class="truncate" title={organisersFullList(ownerList)}>
+                                {owners}
+                              </span>
                             {/if}
                           </span>
                         </span>
-                      </button>
+                      </Button>
                     </li>
                   {/each}
                 </ul>
@@ -303,13 +300,9 @@
          them apart keeps pulling at a list that is finished. -->
     {#if rolling.stalled}
       <div class="flex justify-center py-4">
-        <button
-          type="button"
-          onclick={rolling.retry}
-          class="border-cn-border text-text-main hover:bg-cn-bg rounded-xl border bg-(--cn-surface) px-4 py-2 text-sm font-bold transition-colors"
-        >
+        <Button variant="secondary" onclick={rolling.retry}>
           {m.common_retry_button()}
-        </button>
+        </Button>
       </div>
     {:else if rolling.complete}
       <p class="text-text-muted py-4 text-center text-xs">

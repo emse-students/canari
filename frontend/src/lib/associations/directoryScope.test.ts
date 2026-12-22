@@ -113,3 +113,58 @@ describe('writes that change the directory drop it', () => {
     expect(paths()).toEqual(['/api/associations?scope=directory']);
   });
 });
+
+describe('getAssociationFromCatalogue - a feed of cards reads ONE catalogue', () => {
+  it('serves N associations by id from one request, and null for an absent one', async () => {
+    request.mockImplementation(async () =>
+      ok([
+        { id: 'a1', name: 'A' },
+        { id: 'a2', name: 'B' },
+        { id: 'a3', name: 'C' },
+      ])
+    );
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { getAssociationFromCatalogue } = await freshApi();
+    const got = await Promise.all(['a1', 'a2', 'a3'].map((id) => getAssociationFromCatalogue(id)));
+    expect(got.map((a) => a?.name)).toEqual(['A', 'B', 'C']);
+    expect(await getAssociationFromCatalogue('gone')).toBeNull();
+    expect(paths()).toHaveLength(2); // the first read, and the ONE re-read the miss of "gone" asked
+  });
+});
+
+describe('getAssociationFromCatalogue - a miss re-reads the catalogue once', () => {
+  it('finds an association created after the cache filled, with one shared re-read', async () => {
+    let created = false;
+    request.mockImplementation(async () =>
+      ok(
+        created
+          ? [
+              { id: 'a1', name: 'A' },
+              { id: 'new', name: 'N' },
+            ]
+          : [{ id: 'a1', name: 'A' }]
+      )
+    );
+    const { getAssociationFromCatalogue } = await freshApi();
+    await getAssociationFromCatalogue('a1');
+    created = true;
+    const got = await Promise.all([
+      getAssociationFromCatalogue('new'),
+      getAssociationFromCatalogue('new'),
+      getAssociationFromCatalogue('new'),
+    ]);
+    expect(got.map((a) => a?.name)).toEqual(['N', 'N', 'N']);
+    expect(paths()).toEqual(['/api/associations?scope=all', '/api/associations?scope=all']);
+  });
+
+  it('keeps a miss after the re-read unknown, re-reads no more, and logs once per id', async () => {
+    request.mockImplementation(async () => ok([{ id: 'a1', name: 'A' }]));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { getAssociationFromCatalogue } = await freshApi();
+    for (let i = 0; i < 3; i++) expect(await getAssociationFromCatalogue('gone')).toBeNull();
+    expect(paths()).toHaveLength(2);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes('gone'.slice(0, 8)))).toHaveLength(
+      1
+    );
+  });
+});

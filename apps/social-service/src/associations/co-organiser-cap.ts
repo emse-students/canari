@@ -18,6 +18,7 @@ export const CO_ORGANISER_CAP_CODE = 'CALENDAR_COORGANISER_CAP';
 /** The refusal of a list that would hold more than {@link MAX_CO_ORGANISERS} co-organisers. */
 export function coOrganiserCapRefusal(count: number): BadRequestException {
   return new BadRequestException({
+    statusCode: 400,
     code: CO_ORGANISER_CAP_CODE,
     message: `An event has at most ${MAX_CO_ORGANISERS} co-organisers (asked for ${count}).`,
   });

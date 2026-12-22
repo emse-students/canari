@@ -40,7 +40,7 @@
     <ul class="flex flex-col gap-0.5">
       {#each cards as card (card.id)}
         <li class="flex items-center gap-2 text-sm font-bold" data-achievement={card.id}>
-          <MinesweeperAchievementBadge id={card.id} colour={card.colour} art={card.art} size={28} />
+          <MinesweeperAchievementBadge id={card.id} ring={card.ring} art={card.art} size={28} />
           <span>
             {card.name}
             {#if card.description}

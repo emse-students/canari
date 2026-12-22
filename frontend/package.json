@@ -1,13 +1,13 @@
 {
   "name": "canari",
-  "version": "1.11.3-alpha.1",
+  "version": "1.12.2-alpha.4",
   "private": true,
   "description": "",
   "license": "SEE LICENSE IN ../LICENSE",
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build && bun ./scripts/check-bundle-consistency.mjs && bun ./scripts/check-platform-service.mjs && bun ./scripts/check-emoji-coverage.mjs && bun ./scripts/check-built-csp.mjs && bun ./scripts/check-shared-worker-build.mjs && bun ./scripts/check-no-demo.mjs",
+    "build": "vite build && bun ./scripts/check-bundle-consistency.mjs && bun ./scripts/check-platform-service.mjs && bun ./scripts/check-emoji-coverage.mjs && bun ./scripts/check-built-csp.mjs && bun ./scripts/check-shared-worker-build.mjs && bun ./scripts/check-no-demo.mjs && bun ./scripts/check-transcription-chunks.mjs",
     "preview": "vite preview",
     "demo": "bun ./scripts/demo.mjs",
     "demo:build": "bun ./scripts/demo.mjs build",
@@ -47,8 +47,9 @@
     "@fontsource-variable/nunito": "^5.3.1",
     "@fontsource/chewy": "^5.3.1",
     "@fontsource/leckerli-one": "^5.3.1",
-    "@humanspeak/svelte-markdown": "^2.4.2",
-    "@lucide/svelte": "^1.91.0",
+    "@huggingface/transformers": "4.3.2",
+    "@humanspeak/svelte-markdown": "^2.5.0",
+    "@lucide/svelte": "^1.94.0",
     "@sosweetham/tauri-plugin-system-components-api": "0.1.8",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-biometric": "^2.5.0",
@@ -62,16 +63,17 @@
     "@tauri-apps/plugin-sql": "^2.7.0",
     "@tauri-apps/plugin-store": "^2.5.1",
     "@tauri-apps/plugin-websocket": "^2.5.1",
-    "@zumer/snapdom": "^3.10.0",
-    "highlight.js": "^11.12.0",
+    "@zumer/snapdom": "^3.10.2",
+    "highlight.js": "^11.13.0",
     "jspdf": "^4.2.1",
     "jsqr": "^1.4.0",
     "marked": "^18.0.14",
-    "mediabunny": "^1.66.7",
+    "mediabunny": "^1.66.8",
+    "onnxruntime-web": "1.31.1",
     "pdfjs-dist": "^6.5.438",
     "qrcode": "^1.5.4",
     "simple-rnnoise-wasm": "1.1.0",
-    "svelte-dnd-action": "^0.9.81",
+    "svelte-dnd-action": "^0.9.82",
     "thumbhash": "^0.1.1"
   },
   "devDependencies": {
@@ -80,7 +82,7 @@
     "@inlang/plugin-message-format": "4.6.4",
     "@sveltejs/adapter-node": "^6.0.7",
     "@sveltejs/adapter-static": "^4.0.1",
-    "@sveltejs/kit": "^3.5.2",
+    "@sveltejs/kit": "^3.5.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/cli": "^2.13.1",
@@ -91,18 +93,18 @@
     "emoji-picker-element-data": "1.9.0",
     "fake-indexeddb": "^6.2.9",
     "happy-dom": "^21.0.4",
-    "knip": "6.55.0",
-    "oxfmt": "^0.82.0",
-    "oxlint": "^1.97.0",
+    "knip": "6.56.2",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
     "parse5": "8.1.1",
     "protobufjs": "^8.8.1",
     "protobufjs-cli": "^2.7.1",
     "sharp": "^0.35.6",
-    "svelte": "^5.61.0",
-    "svelte-check": "^4.8.0",
+    "svelte": "^5.61.1",
+    "svelte-check": "^4.8.1",
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",
-    "vite": "^8.4.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   },
   "overrides": {
@@ -114,6 +116,6 @@
     "postcss": "^8.5.10"
   },
   "patchedDependencies": {
-    "svelte-dnd-action@0.9.81": "patches/svelte-dnd-action@0.9.81.patch"
+    "svelte-dnd-action@0.9.82": "patches/svelte-dnd-action@0.9.82.patch"
   }
 }

@@ -75,16 +75,20 @@
       <a
         href={resolve('/settings/[section]', { section: 'security' })}
         class="bg-cn-surface-alt text-text-main hover:bg-accent/30 inline-flex min-h-11 items-center rounded-full px-4 font-semibold"
-        onclick={() => dismissDeviceNotice(notice.key)}>{m.device_notice_view()}</a
+        onclick={() => dismissDeviceNotice(notice.key)}
       >
-      <Button variant="soft" disabled={revoking} data-device-notice-not-me onclick={notMe}
-        >{m.device_notice_not_me()}</Button
-      >
+        {m.device_notice_view()}
+      </a>
+      <Button variant="soft" disabled={revoking} data-device-notice-not-me onclick={notMe}>
+        {m.device_notice_not_me()}
+      </Button>
       <Button
         variant="soft"
         data-device-notice-dismiss
-        onclick={() => dismissDeviceNotice(notice.key)}>{m.device_notice_dismiss()}</Button
+        onclick={() => dismissDeviceNotice(notice.key)}
       >
+        {m.device_notice_dismiss()}
+      </Button>
     </div>
   </div>
   <!-- The dot's slot is ALWAYS laid out (invisible when read), so the text column is the same width

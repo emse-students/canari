@@ -122,12 +122,17 @@ export class CommunityNicknamesService {
     // `=== false`, not `!`: this package compiles without strictNullChecks, where a truthiness test
     // does not narrow the union.
     if (normalized.ok === false) {
-      throw new BadRequestException({ code: normalized.code, message: 'Nickname too long' });
+      throw new BadRequestException({
+        statusCode: 400,
+        code: normalized.code,
+        message: 'Nickname too long',
+      });
     }
     const actorMember = await this.memberOrRefuse(workspaceId, actor);
     const targetMember = await this.memberRepo.findOne({ where: { workspaceId, userId: target } });
     if (!targetMember) {
       throw new NotFoundException({
+        statusCode: 404,
         code: NICKNAME_TARGET_NOT_MEMBER,
         message: 'Not a member of this community',
       });
@@ -143,6 +148,7 @@ export class CommunityNicknamesService {
         `[NICKNAME] refused workspace=${workspaceId} actor=${actor.slice(0, 8)} target=${target.slice(0, 8)}: no moderation grant`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: NICKNAME_REQUIRES_MODERATION,
         message: 'Only a moderator may name a member',
       });
@@ -158,6 +164,7 @@ export class CommunityNicknamesService {
         `[NICKNAME] refused workspace=${workspaceId} actor=${actor.slice(0, 8)}: muted`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: NICKNAME_ACTOR_MUTED,
         message: 'Your account has been restricted. You cannot name members.',
       });
@@ -167,6 +174,7 @@ export class CommunityNicknamesService {
         `[NICKNAME] refused workspace=${workspaceId} actor=${actor.slice(0, 8)}: a block stands with the target`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: 'USER_BLOCKED',
         message: 'This person cannot be named by you',
       });
@@ -180,6 +188,7 @@ export class CommunityNicknamesService {
       // The target left between the read above and this write: the membership is gone, and the
       // nickname with it.
       throw new NotFoundException({
+        statusCode: 404,
         code: NICKNAME_TARGET_NOT_MEMBER,
         message: 'Not a member of this community',
       });
@@ -323,6 +332,7 @@ export class CommunityNicknamesService {
     const rows = (Array.isArray(done[0]) ? done[0] : done) as unknown[];
     if (rows.length === 0) {
       throw new NotFoundException({
+        statusCode: 404,
         code: 'NICKNAME_REPORT_NOT_FOUND',
         message: 'No such pending nickname report in this community',
       });
@@ -350,6 +360,7 @@ export class CommunityNicknamesService {
     );
     if (!found[0]) {
       throw new NotFoundException({
+        statusCode: 404,
         code: 'NICKNAME_REPORT_NOT_FOUND',
         message: 'No such pending nickname report',
       });
@@ -401,6 +412,7 @@ export class CommunityNicknamesService {
         `[NICKNAME] reports refused workspace=${workspaceId} user=${userId.slice(0, 8)}: no moderation grant`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: NICKNAME_REQUIRES_MODERATION,
         message: 'Only a moderator reads the reported nicknames',
       });

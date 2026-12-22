@@ -81,6 +81,7 @@ import {
   type GeneratorVersion,
   type MinesweeperMove,
 } from './engine/game';
+import { minesweeperAreaRefusal } from '../common/minesweeper-refusal-codes';
 
 /** HTTP 426: Nest's `HttpStatus` has no name for it. */
 const UPGRADE_REQUIRED = 426;
@@ -152,7 +153,7 @@ export class MinesweeperService {
   private async assertNotBanned(userId: string): Promise<void> {
     if (await this.isBanned(userId)) {
       this.logger.warn(`minesweeper refused: banned user=${userId}`);
-      throw new ForbiddenException('You are banned from the ranked minesweeper');
+      throw new ForbiddenException(minesweeperAreaRefusal('MINESWEEPER_BANNED'));
     }
   }
 
@@ -165,7 +166,7 @@ export class MinesweeperService {
     const challenge = await this.challenges.findOne({ where: { id: challengeId } });
     // Not found and not yours read the same: a challenge of another account is not confirmed to exist.
     if (!challenge || challenge.userId !== userId) {
-      throw new NotFoundException('Challenge not found');
+      throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_CHALLENGE_NOT_FOUND'));
     }
     await this.challenges.query(
       `UPDATE minesweeper_challenges SET status = 'played'
@@ -254,6 +255,7 @@ export class MinesweeperService {
       );
       throw new HttpException(
         {
+          statusCode: UPGRADE_REQUIRED,
           code: 'generator_update_required',
           message: 'This app version cannot play ranked Minesweeper: update it',
           latestGeneratorVersion: LATEST_GENERATOR_VERSION,
@@ -341,8 +343,10 @@ export class MinesweeperService {
   async submit(userId: string, challengeId: string, dto: SubmitMinesweeperDto) {
     await this.assertNotBanned(userId);
     const challenge = await this.challenges.findOne({ where: { id: challengeId } });
-    if (!challenge) throw new NotFoundException('Challenge not found');
-    if (challenge.userId !== userId) throw new ForbiddenException('Not your challenge');
+    if (!challenge)
+      throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_CHALLENGE_NOT_FOUND'));
+    if (challenge.userId !== userId)
+      throw new ForbiddenException(minesweeperAreaRefusal('MINESWEEPER_CHALLENGE_NOT_YOURS'));
     if (challenge.status === 'submitted') {
       // A RETRY OF A SUBMIT WHOSE ANSWER WAS LOST: the first one landed, so the client's durable copy
       // is still waiting for an answer. It gets the stored score back, in the same shape, and
@@ -355,7 +359,9 @@ export class MinesweeperService {
         `minesweeper submitted challenge holds no score, verifying again user=${userId} id=${challengeId}`
       );
     } else if (!SUBMITTABLE.includes(challenge.status)) {
-      throw new BadRequestException(`Challenge is ${challenge.status}`);
+      throw new BadRequestException(
+        minesweeperAreaRefusal('MINESWEEPER_CHALLENGE_NOT_OPEN', `Challenge is ${challenge.status}`)
+      );
     }
 
     const now = new Date();
@@ -365,13 +371,13 @@ export class MinesweeperService {
       this.logger.warn(
         `minesweeper reject too_fast user=${userId} id=${challengeId} claimed=${dto.claimedDurationMs}`
       );
-      throw new BadRequestException('Solve too fast to be plausible');
+      throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_SOLVE_TOO_FAST'));
     }
 
     // Reject claims that beat the server clock by more than tiny skew (impossible play).
     if (dto.claimedDurationMs > serverDurationMs + CLIENT_CLOCK_SKEW_MS) {
       await this.rejectChallenge(challenge, userId);
-      throw new BadRequestException('Claimed duration exceeds server elapsed time');
+      throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_DURATION_EXCEEDS_ELAPSED'));
     }
 
     // The timestamps must describe ONE game of the length claimed. Checked before the replay: it is the
@@ -382,7 +388,12 @@ export class MinesweeperService {
       this.logger.warn(
         `minesweeper reject ${fault} user=${userId} id=${challengeId} claimed=${dto.claimedDurationMs} last=${dto.moves[dto.moves.length - 1]?.t ?? 'none'}`
       );
-      throw new BadRequestException(`Move timings do not match the game: ${fault}`);
+      throw new BadRequestException(
+        minesweeperAreaRefusal(
+          'MINESWEEPER_MOVE_TIMINGS_MISMATCH',
+          `Move timings do not match the game: ${fault}`
+        )
+      );
     }
 
     // A pace, hops between distant regions, or a rhythm no hand makes, that no hand holds (`cheat.ts`, owner 2026-12-02): a loop opening
@@ -416,7 +427,7 @@ export class MinesweeperService {
       this.logger.warn(
         `minesweeper reject ${handFault} user=${userId} id=${challengeId} moves=${dto.moves.length} claimed=${dto.claimedDurationMs} pace=${pace === null ? 'none' : pace.toFixed(2)} double_taps=${pairs.doubleTaps}/${pairs.gaps} share=${share === null ? 'none' : share.toFixed(4)} slope=${line === null ? 'none' : line.slope.toFixed(1)} intercept=${line === null ? 'none' : line.intercept.toFixed(1)}`
       );
-      throw new BadRequestException('Solve verification failed: implausible');
+      throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_SOLVE_IMPLAUSIBLE'));
     }
 
     const moves: MinesweeperMove[] = dto.moves.map((m) => ({
@@ -438,7 +449,9 @@ export class MinesweeperService {
         `minesweeper refuse unknown_generator user=${userId} id=${challengeId} generator=${challenge.generatorVersion}`
       );
       // 503, retryable: the client keeps its entry until a build that knows this generator answers.
-      throw new ServiceUnavailableException('Challenge was issued with an unknown generator');
+      throw new ServiceUnavailableException(
+        minesweeperAreaRefusal('MINESWEEPER_GENERATOR_UNKNOWN')
+      );
     }
 
     const watch = createCheatWatch();
@@ -475,7 +488,12 @@ export class MinesweeperService {
       this.logger.warn(
         `minesweeper reject replay user=${userId} id=${challengeId} reason=${result.reason}`
       );
-      throw new BadRequestException(`Solve verification failed: ${result.reason ?? 'invalid'}`);
+      throw new BadRequestException(
+        minesweeperAreaRefusal(
+          'MINESWEEPER_SOLVE_REJECTED',
+          `Solve verification failed: ${result.reason ?? 'invalid'}`
+        )
+      );
     }
 
     // A win that survived more guesses than luck allows (`cheat.ts`): one chance in a million of an honest game.
@@ -484,7 +502,7 @@ export class MinesweeperService {
       this.logger.warn(
         `minesweeper reject cheat_odds user=${userId} id=${challengeId} guesses=${watch.guesses} odds=${Math.exp(watch.logOdds).toExponential(2)}`
       );
-      throw new BadRequestException('Solve verification failed: implausible');
+      throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_SOLVE_IMPLAUSIBLE'));
     }
 
     const durationMs = dto.claimedDurationMs;
@@ -642,7 +660,9 @@ export class MinesweeperService {
       this.logger.error(
         `minesweeper replay unreadable score=${replay.scoreId}: packedMoves does not unpack`
       );
-      throw new InternalServerErrorException('The stored replay is unreadable');
+      throw new InternalServerErrorException(
+        minesweeperAreaRefusal('MINESWEEPER_REPLAY_UNREADABLE')
+      );
     }
     this.logger.warn(`minesweeper replay read from the pre-204 jsonb log score=${replay.scoreId}`);
     return replay.moves ?? [];
@@ -1064,7 +1084,7 @@ export class MinesweeperService {
    */
   async removeScore(scoreId: string, adminId: string) {
     const score = await this.scores.findOne({ where: { id: scoreId } });
-    if (!score) throw new NotFoundException('Score not found');
+    if (!score) throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_SCORE_NOT_FOUND'));
     // The platform admin's act, journaled in the delete's transaction (decision 13).
     await this.scores.manager.transaction(async (m) => {
       await journalModerationAct(m, {
@@ -1102,7 +1122,7 @@ export class MinesweeperService {
    */
   async profile(scoreId: string, adminId: string) {
     const score = await this.scores.findOne({ where: { id: scoreId } });
-    if (!score) throw new NotFoundException('Score not found');
+    if (!score) throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_SCORE_NOT_FOUND'));
     const rows: Array<{
       scoreId: string;
       userId: string;
@@ -1121,7 +1141,8 @@ export class MinesweeperService {
     }): TimedMove[] | null => (r.packedMoves ? unpackMoves(r.packedMoves) : r.moves);
     const mine = rows.find((r) => r.scoreId === scoreId);
     const moves = mine ? decode(mine) : null;
-    if (!mine || !moves) throw new NotFoundException('No replay was kept for this score');
+    if (!mine || !moves)
+      throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_REPLAY_NOT_KEPT'));
 
     const edges = profileEdges();
     const gaps = gapsOf(moves);
@@ -1257,10 +1278,10 @@ export class MinesweeperService {
    */
   async replay(scoreId: string, viewerId: string, isAdmin: boolean) {
     const score = await this.scores.findOne({ where: { id: scoreId } });
-    if (!score) throw new NotFoundException('Score not found');
+    if (!score) throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_SCORE_NOT_FOUND'));
     if (!isAdmin) {
       if (!sameSideOfReviewCohort(viewerId, score.userId) || (await this.isBanned(score.userId))) {
-        throw new NotFoundException('Score not found');
+        throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_SCORE_NOT_FOUND'));
       }
       // The ranking shows one score per player, their best: an earlier win is not on it, so it is not
       // on offer to another member either (a uuid from a stale client or a log line is no invitation).
@@ -1268,14 +1289,15 @@ export class MinesweeperService {
         score.userId !== viewerId &&
         (await this.getPersonalBest(score.userId))?.id !== score.id
       ) {
-        throw new NotFoundException('Score not found');
+        throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_SCORE_NOT_FOUND'));
       }
     }
     const [replay, challenge] = await Promise.all([
       this.replays.findOne({ where: { scoreId } }),
       this.challenges.findOne({ where: { id: score.challengeId } }),
     ]);
-    if (!replay || !challenge) throw new NotFoundException('No replay was kept for this score');
+    if (!replay || !challenge)
+      throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_REPLAY_NOT_KEPT'));
     const users: Array<{ displayName: string | null }> = await this.scores.query(
       `SELECT "displayName" FROM users WHERE id = $1`,
       [score.userId]
@@ -1305,7 +1327,8 @@ export class MinesweeperService {
    * exists, so lifting it restores them exactly. Banning again only updates the reason.
    */
   async ban(userId: string, reason: string | undefined, adminId: string) {
-    if (userId === adminId) throw new BadRequestException('You cannot ban yourself');
+    if (userId === adminId)
+      throw new BadRequestException(minesweeperAreaRefusal('MINESWEEPER_BAN_SELF'));
     const trimmed = reason?.trim();
     await this.bans.manager.transaction(async (m) => {
       await m.save(
@@ -1327,7 +1350,8 @@ export class MinesweeperService {
   async unban(userId: string, adminId: string) {
     await this.bans.manager.transaction(async (m) => {
       const result = await m.delete(MinesweeperBan, { userId });
-      if (!result.affected) throw new NotFoundException('That user is not banned');
+      if (!result.affected)
+        throw new NotFoundException(minesweeperAreaRefusal('MINESWEEPER_NOT_BANNED'));
       await journalModerationAct(m, {
         act: 'game_unbanned',
         capacity: 'platform',

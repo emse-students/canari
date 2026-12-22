@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { CloudOff, Loader2, ServerCrash, Wrench } from '@lucide/svelte';
   import { page } from '$app/state';
   import {
@@ -89,14 +90,9 @@
         {copy.title}
       </p>
       <p class="text-text-muted max-w-sm text-sm">{copy.hint}</p>
-      <button
-        bind:this={retryButton}
-        type="button"
-        class="bg-accent text-on-accent hover:bg-accent-hover rounded-lg px-4 py-2 text-sm font-bold"
-        onclick={retryBootSession}
-      >
+      <Button variant="primary" bind:el={retryButton} onclick={retryBootSession}>
         {m.boot_unreachable_retry()}
-      </button>
+      </Button>
     {:else}
       <Loader2 size={32} class="text-text-muted animate-spin" aria-hidden="true" />
       <p class="text-text-muted text-sm" role="status" aria-live="polite">

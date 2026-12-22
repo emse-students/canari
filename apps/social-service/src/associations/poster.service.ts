@@ -29,6 +29,9 @@ import {
   type CarteSpaceKey,
 } from './poster-scope';
 import { isInReviewCohort } from '../review-cohort';
+import { associationRefusal } from '../common/association-refusal-codes';
+import { spaceNotFoundBody } from '../common/refusal-codes';
+import { refusalBody } from '../common/refusal-body';
 
 /** The published map plus the metadata the showcase displays alongside it. */
 export interface PublishedCarteResponse extends PublishedCarte {
@@ -117,13 +120,13 @@ export class PosterService {
   async get(id: string, caller: CarteCaller): Promise<PosterProject> {
     this.logger.debug(`get poster project ${id}`);
     const project = await this.posterRepo.findOne({ where: { id } });
-    if (!project) throw new NotFoundException('Poster project not found');
+    if (!project) throw new NotFoundException(associationRefusal('POSTER_PROJECT_NOT_FOUND'));
     const managed = await this.managedSpaceIds(caller);
     if (managed && (project.spaceId === null || !managed.has(project.spaceId))) {
       this.logger.warn(
         `[CARTE] ${caller.userId.slice(0, 8)} asked for map ${id} of a space it does not manage - answered 404`
       );
-      throw new NotFoundException('Poster project not found');
+      throw new NotFoundException(associationRefusal('POSTER_PROJECT_NOT_FOUND'));
     }
     return project;
   }
@@ -199,7 +202,7 @@ export class PosterService {
       this.logger.warn(
         `[CARTE] ${caller.userId.slice(0, 8)} tried to create a map in space ${dto.spaceId}, which it does not manage - answered 404`
       );
-      throw new NotFoundException('Space not found');
+      throw new NotFoundException(spaceNotFoundBody());
     }
     return this.posterRepo.manager.transaction(async (manager) => {
       const project = await manager.getRepository(PosterProject).save(
@@ -267,6 +270,7 @@ export class PosterService {
       if (project.spaceId !== null) {
         this.logger.warn(`[CARTE] map ${id} asked to move from ${project.spaceId} - refused`);
         throw new ConflictException({
+          statusCode: 409,
           code: CARTE_ERROR.ALREADY_ATTACHED,
           message: 'This map already belongs to a space; a map never moves between spaces.',
         });
@@ -274,7 +278,7 @@ export class PosterService {
       const spaces = await this.listSpaces(caller);
       if (!spaces.some((s) => s.id === dto.spaceId)) {
         this.logger.warn(`[CARTE] map ${id} asked to attach to unmanaged space ${dto.spaceId}`);
-        throw new NotFoundException('Space not found');
+        throw new NotFoundException(spaceNotFoundBody());
       }
     }
     return this.posterRepo.manager.transaction(async (manager) => {
@@ -284,7 +288,7 @@ export class PosterService {
       // carry a publication the erasure has since scrubbed, and `save` writes what differs).
       await manager.query('SELECT 1 FROM poster_projects WHERE id = $1 FOR NO KEY UPDATE', [id]);
       const row = await manager.getRepository(PosterProject).findOne({ where: { id } });
-      if (!row) throw new NotFoundException('Poster project not found');
+      if (!row) throw new NotFoundException(associationRefusal('POSTER_PROJECT_NOT_FOUND'));
       if (dto.name !== undefined) row.name = dto.name;
       if (dto.layout !== undefined) {
         const isMember = await this.currentMembership(manager, layoutBureauPairs(dto.layout));
@@ -353,7 +357,7 @@ export class PosterService {
    */
   private async zoneOf(id: string, zoneId: string): Promise<PosterZone> {
     const zone = await this.zoneRepo.findOne({ where: { id: zoneId, posterProjectId: id } });
-    if (!zone) throw new NotFoundException('Zone not found');
+    if (!zone) throw new NotFoundException(associationRefusal('POSTER_ZONE_NOT_FOUND'));
     return zone;
   }
 
@@ -406,6 +410,7 @@ export class PosterService {
         `[CARTE] reorder of map ${id} refused: ${orderedIds.length} ids for ${known.size} zones`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: CARTE_ERROR.ZONE_ORDER_INCOMPLETE,
         message: 'orderedIds must name every zone of this map exactly once',
       });
@@ -438,6 +443,7 @@ export class PosterService {
     const project = await this.get(id, caller);
     if (project.spaceId === null) {
       throw new ConflictException({
+        statusCode: 409,
         code: CARTE_ERROR.NOT_ATTACHED,
         message: 'Attach this map to a space before choosing its associations.',
       });
@@ -449,6 +455,7 @@ export class PosterService {
         `[CARTE] switches of map ${id} refused: ${outside.length} association(s) not of space ${project.spaceId}`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: CARTE_ERROR.ASSOCIATION_OUTSIDE_SPACE,
         message: "An association named here is not one of this map's space.",
       });
@@ -459,6 +466,7 @@ export class PosterService {
     if (entries.some((e) => typeof e.zoneId === 'string' && !zoneIds.has(e.zoneId))) {
       this.logger.warn(`[CARTE] switches of map ${id} refused: a zone that is not the map's`);
       throw new BadRequestException({
+        statusCode: 400,
         code: CARTE_ERROR.ZONE_UNKNOWN,
         message: "A zone named here is not one of this map's zones.",
       });
@@ -510,7 +518,7 @@ export class PosterService {
   private readPublishBody(body: unknown): { carte: unknown; fingerprint: string } {
     if (body === null || typeof body !== 'object' || !('carte' in body)) {
       this.logger.warn('publish refused: the body is not the { carte, fingerprint } wrapper');
-      throw new BadRequestException('Publication body must be { carte, fingerprint }');
+      throw new BadRequestException(associationRefusal('POSTER_PUBLICATION_BODY_INVALID'));
     }
     const wrapped = body as { carte: unknown; fingerprint?: unknown };
     const fp = wrapped.fingerprint;
@@ -518,9 +526,7 @@ export class PosterService {
       this.logger.warn(
         `publish refused: fingerprint ${fp === undefined ? 'absent' : 'malformed'} - every admitted client sends one`
       );
-      throw new BadRequestException(
-        'Publication body must be { carte, fingerprint } with a 64-character lowercase hex fingerprint'
-      );
+      throw new BadRequestException(associationRefusal('POSTER_PUBLICATION_FINGERPRINT_INVALID'));
     }
     return { carte: this.readCarteDocument(wrapped.carte), fingerprint: fp };
   }
@@ -537,7 +543,7 @@ export class PosterService {
       return JSON.parse(carte) as unknown;
     } catch {
       this.logger.warn('publish refused: the carte text is not JSON');
-      throw new BadRequestException('Publication carte text is not valid JSON');
+      throw new BadRequestException(associationRefusal('POSTER_PUBLICATION_CARTE_INVALID_JSON'));
     }
   }
 
@@ -598,7 +604,7 @@ export class PosterService {
     const publication = sanitizePublishedCarte(carte);
     if (!publication) {
       this.logger.warn(`publish rejected for ${id}: payload has no usable bubble`);
-      throw new BadRequestException('Publication payload is empty or malformed');
+      throw new BadRequestException(associationRefusal('POSTER_PUBLICATION_PAYLOAD_INVALID'));
     }
     const unstructured = unstructuredRosterEntries(publication);
     if (unstructured > 0) {
@@ -606,6 +612,7 @@ export class PosterService {
         `[CARTE] publish of map ${id} refused: ${CARTE_ERROR.ROSTER_UNSTRUCTURED} (${unstructured} directory line(s) with no roster - a client older than the structured roster)`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: CARTE_ERROR.ROSTER_UNSTRUCTURED,
         message: 'Every directory line must carry its roster; reload the editor and publish again.',
       });
@@ -614,10 +621,9 @@ export class PosterService {
     const refusal = await this.refuseUnitsOutsideMap(project, publication);
     if (refusal) {
       this.logger.warn(`[CARTE] publish of map ${id} refused: ${refusal.code} (${refusal.detail})`);
-      const payload = { code: refusal.code, message: refusal.message };
       throw refusal.code === CARTE_ERROR.NOT_ATTACHED
-        ? new ConflictException(payload)
-        : new BadRequestException(payload);
+        ? new ConflictException(refusalBody(409, refusal.code, refusal.message))
+        : new BadRequestException(refusalBody(400, refusal.code, refusal.message));
     }
     const spaceId = project.spaceId as string;
     return this.posterRepo.manager.transaction(async (manager) => {
@@ -654,7 +660,7 @@ export class PosterService {
         publicationFingerprint: dropped > 0 ? null : fingerprint,
       });
       const saved = await repo.findOne({ where: { id } });
-      if (!saved) throw new NotFoundException('Poster project not found');
+      if (!saved) throw new NotFoundException(associationRefusal('POSTER_PROJECT_NOT_FOUND'));
       this.logger.log(
         `[CARTE] map ${id} live for space ${spaceId} (${publication.units.length} units, ${replaced.affected ?? 0} row(s) cleared)`
       );
@@ -678,7 +684,7 @@ export class PosterService {
       publicationFingerprint: null,
     });
     const project = await this.posterRepo.findOne({ where: { id } });
-    if (!project) throw new NotFoundException('Poster project not found');
+    if (!project) throw new NotFoundException(associationRefusal('POSTER_PROJECT_NOT_FOUND'));
     return project;
   }
 
@@ -716,6 +722,7 @@ export class PosterService {
       `[CARTE] publish of map ${id} refused: ${CARTE_ERROR.ROSTER_MISSING} (${withMembers.length} association(s) with members sent with an empty roster: ${withMembers.join(',')})`
     );
     throw new BadRequestException({
+      statusCode: 400,
       code: CARTE_ERROR.ROSTER_MISSING,
       message: 'A roster was sent empty for an association that has members; reload the editor.',
       associationIds: withMembers,

@@ -482,3 +482,55 @@ describe('archive replays a restore skipped on a link known down', () => {
     expect(replayLines(ctx)).toEqual([]);
   });
 });
+
+describe('a restored row typed "Mes notes" is kept only when its MLS tree says so', () => {
+  const selfRow = () =>
+    ({
+      id: 'g-self',
+      name: '',
+      contactName: '',
+      conversationType: 'self',
+      lifecycle: 'active',
+      messages: [],
+    }) as never;
+
+  /** A context whose MLS client holds g-self with the given leaves; `save` is what the store was asked to keep. */
+  function ctxWithTree(leaves: string[]) {
+    const made = makeCtx('me') as unknown as {
+      ensureMls: () => Record<string, unknown>;
+      storage: { saveConversation: ReturnType<typeof vi.fn> };
+    };
+    const mls = made.ensureMls();
+    mls.getLocalGroups = () => ['g-self'];
+    mls.getGroupMemberIdentities = vi.fn(async () => leaves);
+    return { ctx: made as never, save: made.storage.saveConversation };
+  }
+
+  it('draws a self row whose held tree has a foreign member as a group, and saves that once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const convs = useConversations();
+    loadExistingConversations.mockImplementation(
+      async (c: { conversations: Map<string, never> }) => {
+        c.conversations.set('g-self', selfRow());
+      }
+    );
+    const { ctx, save } = ctxWithTree(['me:a', 'other:b']);
+    await convs.loadAndRestoreConversations(ctx);
+    expect(convs.conversations.get('g-self')?.conversationType).toBe('group');
+    expect(save).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('keeps a self row whose tree is the account alone', async () => {
+    const convs = useConversations();
+    loadExistingConversations.mockImplementation(
+      async (c: { conversations: Map<string, never> }) => {
+        c.conversations.set('g-self', selfRow());
+      }
+    );
+    const { ctx, save } = ctxWithTree(['me:a', 'me:b']);
+    await convs.loadAndRestoreConversations(ctx);
+    expect(convs.conversations.get('g-self')?.conversationType).toBe('self');
+    expect(save).not.toHaveBeenCalled();
+  });
+});

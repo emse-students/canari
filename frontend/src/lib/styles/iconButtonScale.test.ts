@@ -105,7 +105,7 @@ const SIZED_BY_A_NEIGHBOUR: Record<string, { count: number; why: string }> = {
   },
   'lib/components/chat/ConversationMediaPanel.svelte': {
     count: 3,
-    why: 'a 28px cross overlaying a media tile, and two padded glyph buttons of the panel header (p-3, a 44px box by padding): the header pair is owed the shared class by the chat drain (docs/wiki/backlog.d/ui-raw-controls-drain-to-zero.md)',
+    why: 'a 28px cross overlaying a media tile, and two padded glyph buttons of the panel header (p-3, a 44px box by padding): the header pair is owed the shared class by the chat drain (controls drain, docs/wiki/frontend/controls.md)',
   },
   'lib/components/mail/MailCompose.svelte': {
     count: 1,
@@ -121,7 +121,7 @@ const SIZED_BY_A_NEIGHBOUR: Record<string, { count: number; why: string }> = {
   },
   'lib/components/mail/MailRow.svelte': {
     count: 1,
-    why: 'the star of a row, sized by the row (p-1); owed the shared class by the mail drain (docs/wiki/backlog.d/ui-raw-controls-drain-to-zero.md)',
+    why: 'the star of a row, sized by the row (p-1); owed the shared class by the mail drain (controls drain, docs/wiki/frontend/controls.md)',
   },
   'lib/components/settings/MinesweeperModal.svelte': {
     count: 1,

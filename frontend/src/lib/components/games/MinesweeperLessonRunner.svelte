@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { ArrowLeft, ChevronRight, RotateCcw } from '@lucide/svelte';
+  import { ChevronRight, RotateCcw } from '@lucide/svelte';
   import { resolve } from '$app/paths';
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import LePic, { type PicMood, type PicPose } from '$lib/components/games/LePic.svelte';
   import MinerLamp from '$lib/components/games/MinerLamp.svelte';
   import MinesweeperMiniGrid from '$lib/components/games/MinesweeperMiniGrid.svelte';
@@ -227,15 +228,12 @@
          Sentence case: the capitals of the mockup are refused by the typography audit. -->
   <header class="shrink-0 space-y-1.5">
     <div class="flex items-center gap-1">
-      <Button
+      <BackArrow
         href={tutorialPathHref(place.tab)}
-        variant="ghost"
-        icon
-        aria-label={m.minesweeper_lesson_back()}
+        label={m.minesweeper_lesson_back()}
+        class=""
         data-testid="tutorial-back"
-      >
-        <ArrowLeft size={24} strokeWidth={2.6} />
-      </Button>
+      />
       <!-- THE TITLE IS NEVER CLIPPED (a page never clips its own name, `pageTitleNotClipped.test.ts`): it wraps, at a small
            type step so the common titles stay on one line, and the family label follows it as muted text. -->
       <div class="min-w-0 flex-1 leading-tight">
@@ -379,15 +377,12 @@
             {m.minesweeper_tutorial_play()}
           </Button>
         {/if}
-        <Button
+        <BackArrow
           href={tutorialPathHref(place.tab)}
-          variant="ghost"
-          icon
-          aria-label={m.minesweeper_lesson_back()}
+          label={m.minesweeper_lesson_back()}
+          class=""
           data-testid="tutorial-solved-back"
-        >
-          <ArrowLeft size={24} strokeWidth={2.6} />
-        </Button>
+        />
       </div>
     </div>
   {:else}

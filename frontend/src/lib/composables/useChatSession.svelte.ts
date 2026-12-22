@@ -6,6 +6,7 @@
  * This file is intentionally thin: reactive state, SessionContext construction,
  * and delegation to the session/* sub-modules.
  */
+import { onAccountSuspended } from '$lib/stores/accountSuspension';
 import { deliveryUrl } from '$lib/utils/apiUrl';
 import { RECONNECT_DELAYS_MS } from '$lib/utils/reconnectBackoff';
 import { createMlsService } from '$lib/mlsService';
@@ -65,6 +66,7 @@ import {
 import {
   attemptReconnectImpl,
   pauseConnectionImpl,
+  stopConnectionForSuspensionImpl,
   resumeConnectionImpl,
   scheduleReconnectImpl,
 } from './session/sessionConnection';
@@ -366,6 +368,11 @@ export function useChatSession() {
     RECONNECT_DELAYS,
   };
 
+  // A SUSPENSION CLOSES THE SOCKET AND ENDS THE LADDER (docs/wiki/services/account-suspension.md): an
+  // upgraded socket is not asked again by the edge, so the session stops it itself the moment any
+  // answer says the account is suspended. One registration for the life of the session object.
+  const unregisterSuspensionStop = onAccountSuspended(() => stopConnectionForSuspensionImpl(ctx));
+
   // ── Handler promotion tab leader ──────────────────────────────────────────
 
   /**
@@ -481,6 +488,13 @@ export function useChatSession() {
   // ── Exposed API ───────────────────────────────────────────────────────────
 
   return {
+    /**
+     * Releases what this session object registered outside itself (the suspension stopper). The app's
+     * one session lives for the page, so only a test or a replaced instance calls it. Idempotent.
+     */
+    dispose(): void {
+      unregisterSuspensionStop();
+    },
     // identity (read/write so parent can bind)
     /** Authenticated user ID (lowercase). */
     get userId() {

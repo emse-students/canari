@@ -1,6 +1,7 @@
 <script lang="ts">
   import { intlLocale } from '$lib/utils/intlLocale';
   import { resolve } from '$app/paths';
+  import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import PresenceLineChart from '$lib/components/admin/PresenceLineChart.svelte';
@@ -22,6 +23,11 @@
     type CensusHistory,
     type HistoryWindow,
   } from '$lib/admin/presenceMonitor';
+  import {
+    fetchServiceHealth,
+    serviceLabel,
+    type ServiceHealthRow,
+  } from '$lib/admin/serviceHealth';
   import { platformColor, platformLabel, versionLabel } from '$lib/admin/presencePlatforms';
 
   /**
@@ -33,6 +39,9 @@
   let census = $state<Census | null>(null);
   let history = $state<CensusHistory | null>(null);
   let lastUpdated = $state<Date | null>(null);
+  /** The per-service rows; `null` once read means NOT MEASURED (never a green tile nobody asked for). */
+  let services = $state<ServiceHealthRow[] | null>(null);
+  let servicesRead = $state(false);
   let loading = $state(true);
   // ONE failure flag per source: a success of one must never clear the failure of the other.
   let nowFailed = $state(false);
@@ -90,7 +99,13 @@
     if (isAppOnScreen()) startPolling();
   }
 
+  async function fetchServices() {
+    services = await fetchServiceHealth();
+    servicesRead = true;
+  }
+
   function refreshAll() {
+    void fetchServices();
     void fetchNow();
     void fetchHistory();
   }
@@ -171,19 +186,16 @@
 >
   {#snippet actions()}
     {#if lastUpdated}
-      <span class="text-text-muted text-xs"
-        >{m.admin_status_last_updated_label({
+      <span class="text-text-muted text-xs">
+        {m.admin_status_last_updated_label({
           time: lastUpdated.toLocaleTimeString(intlLocale()),
-        })}</span
-      >
+        })}
+      </span>
     {/if}
-    <button
-      onclick={refreshAll}
-      class="border-cn-border text-text-muted hover:border-accent-icon hover:text-text-main flex items-center gap-1.5 rounded-lg border bg-(--cn-surface) px-3 py-1.5 text-sm transition-colors"
-    >
+    <Button variant="secondary" size="compact" onclick={refreshAll}>
       <RefreshCw size={14} />
       {m.common_refresh_button()}
-    </button>
+    </Button>
   {/snippet}
 </PageHeader>
 
@@ -198,6 +210,37 @@
 {#if loading}
   <div class="text-text-muted">{m.common_loading_label()}</div>
 {:else}
+  <!-- Per service: measured by core-service's probe of each liveness route; a failed read says "not measured" -->
+  <section class="mb-8" aria-labelledby="status-services" data-testid="status-services">
+    <h2 id="status-services" class="text-text-muted mb-3 text-xs font-semibold">
+      {m.admin_status_services_heading()}
+    </h2>
+    {#if !servicesRead}
+      <div class="text-text-muted text-sm">{m.common_loading_label()}</div>
+    {:else if !services}
+      <p class="text-text-muted text-sm" data-testid="status-services-unmeasured">
+        {m.admin_status_services_not_measured()}
+      </p>
+    {:else}
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {#each services as svc (svc.id)}
+          <div
+            class="border-cn-border rounded-xl border bg-(--cn-surface) p-4"
+            data-testid="status-service-{svc.id}"
+            data-ok={svc.ok}
+          >
+            <p class="text-text-muted text-sm">{serviceLabel(svc.id)}</p>
+            <p class="mt-1 text-sm font-semibold {svc.ok ? 'text-text-main' : 'text-red-err'}">
+              {svc.ok
+                ? m.admin_status_service_ok({ ms: svc.ms ?? 0 })
+                : m.admin_status_service_down()}
+            </p>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </section>
+
   <!-- Right now: a service that did not answer is "not measured", never a zero and never a hidden page -->
   <section class="mb-8" aria-labelledby="status-now">
     <h2 id="status-now" class="text-text-muted mb-3 text-xs font-semibold">
@@ -250,7 +293,8 @@
         class="border-cn-border flex overflow-hidden rounded-lg border bg-(--cn-surface) text-sm"
       >
         {#each HISTORY_WINDOWS as w (w)}
-          <button
+          <Button
+            variant="bare"
             type="button"
             aria-pressed={period === w}
             data-testid="period-{w}"
@@ -264,7 +308,7 @@
               : w === '7d'
                 ? m.admin_status_period_7d()
                 : m.admin_status_period_30d()}
-          </button>
+          </Button>
         {/each}
       </div>
     </div>
@@ -306,9 +350,9 @@
         {#each versions as v (v.version)}
           <li class="px-4 py-3" data-testid="status-version">
             <div class="flex items-baseline justify-between gap-3">
-              <span class="text-text-main font-mono text-sm font-medium"
-                >{versionLabel(v.version)}</span
-              >
+              <span class="text-text-main font-mono text-sm font-medium">
+                {versionLabel(v.version)}
+              </span>
               <span class="text-text-muted text-sm">
                 {m.admin_status_version_count({ count: v.devices })} - {percent(v.share)}
               </span>

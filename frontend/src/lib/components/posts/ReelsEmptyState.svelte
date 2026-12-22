@@ -5,23 +5,22 @@
    * (`CAMERA_PLACE`), which the feed otherwise reaches only by a swipe.
    */
   import { Camera, Clapperboard } from '@lucide/svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { resolve } from '$app/paths';
   import { CAMERA_PLACE } from '$lib/navigation/places';
   import { m } from '$lib/paraglide/messages';
+  import Button from '$lib/components/ui/Button.svelte';
 </script>
 
-<div
-  class="border-cn-border bg-cn-surface rounded-2xl border border-dashed px-6 py-16 text-center"
+<EmptyState
+  icon={Clapperboard}
+  titleLevel="h3"
+  title={m.posts_reels_empty_title()}
+  description={m.posts_reels_empty_hint()}
   data-reels-empty
 >
-  <Clapperboard size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
-  <h3 class="text-text-main mb-1 text-lg font-bold">{m.posts_reels_empty_title()}</h3>
-  <p class="text-text-muted mb-4 text-sm">{m.posts_reels_empty_hint()}</p>
-  <a
-    href={resolve(CAMERA_PLACE.href)}
-    class="tap-target border-accent/40 bg-accent/15 text-accent-text inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold"
-  >
+  <Button variant="secondary" href={resolve(CAMERA_PLACE.href)}>
     <Camera size={16} />
     {m.posts_reels_empty_camera()}
-  </a>
-</div>
+  </Button>
+</EmptyState>

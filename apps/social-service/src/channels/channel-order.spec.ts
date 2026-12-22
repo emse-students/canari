@@ -78,7 +78,18 @@ describe('channel order and free-format names', () => {
   function makeService() {
     const updates: Array<{ id: string; sortOrder: number }> = [];
     const saved: Array<Record<string, unknown>> = [];
+    // The rename is ONE UPDATE ... RETURNING "plainRev" (sealed-names E1b): the builder records what
+    // it was asked to set and answers the revision that write produced.
+    const renameSets: Array<Record<string, unknown>> = [];
+    const builder: Record<string, jest.Mock> = {};
+    for (const step of ['update', 'where', 'returning']) builder[step] = jest.fn(() => builder);
+    builder.set = jest.fn((set: Record<string, unknown>) => {
+      renameSets.push(set);
+      return builder;
+    });
+    builder.execute = jest.fn().mockResolvedValue({ raw: [{ plainRev: '7' }] });
     const channelRepo = {
+      createQueryBuilder: jest.fn(() => builder),
       find: jest.fn(() => Promise.resolve(channels)),
       findOne: jest.fn((q: { where: { id: string } }) =>
         Promise.resolve(channels.find((c) => c.id === q.where.id) ?? null)
@@ -125,7 +136,7 @@ describe('channel order and free-format names', () => {
       { findOne: jest.fn() } as unknown as Repository<WorkspaceInvite>,
       redis as unknown as RedisService
     );
-    return { service, updates, saved, redis, channelRepo };
+    return { service, updates, saved, redis, channelRepo, renameSets, builder };
   }
 
   describe('reorderChannels', () => {
@@ -201,11 +212,27 @@ describe('channel order and free-format names', () => {
     });
 
     it('round-trips exactly on rename', async () => {
-      const { service, channelRepo } = makeService();
+      const { service, renameSets } = makeService();
       const result = await service.renameChannel('a', MANAGER, FREE_NAME);
       expect(result.name).toBe(FREE_NAME);
       // The one column: a save of the unlocked copy would write back its visibility and allowlist.
-      expect(channelRepo.update).toHaveBeenCalledWith({ id: 'a' }, { name: FREE_NAME });
+      expect(renameSets).toEqual([{ name: FREE_NAME, plainRev: expect.any(Function) }]);
+    });
+
+    it('answers the revision THIS write produced, read atomically with it (RETURNING)', async () => {
+      // MUTATION: reading the revision after the write (or not returning it) fails this: another
+      // admin's write in between would make two writers seal against the same number.
+      const { service, builder } = makeService();
+      const result = await service.renameChannel('a', MANAGER, FREE_NAME);
+      expect(result.plainRev).toBe(7);
+      expect(builder.returning).toHaveBeenCalledWith('"plainRev"');
+    });
+
+    it('bumps the salon plaintext revision in the same statement as the name (sealed-names E1b)', async () => {
+      const { service, renameSets } = makeService();
+      await service.renameChannel('a', MANAGER, FREE_NAME);
+      const set = renameSets[0] as { plainRev: () => string };
+      expect(set.plainRev()).toBe('"plainRev" + 1');
     });
 
     it('keeps only sensible limits', () => {

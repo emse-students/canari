@@ -110,3 +110,15 @@ before: nothing breaks and nothing is retired ([legacy-compatibility](../../lega
 `components/chat/ChatMessageGroups.mediaStack.svelte.test.ts`,
 `components/messages/MessageMediaRenderer.stack.svelte.test.ts` (back thumbnails requested and drawn, angle by count, pill, viewer on the batch, no
 thumbnail download, download in the viewer, the long-press sheet and the hover menu).
+
+## The reaction bar closes on any touch outside it (owner, 2026-12-22)
+
+The viewer of a stack draws a quick-reaction bar over the picture. It stayed there for the whole
+viewing ("la section des reactions ne se cache jamais"), and the long-press sheet's bar was never
+closed by the app going to the background (the sheet and the viewer's bar live inside the Canari
+window; no native overlay exists, nothing was drawn over another app). `utils/chat/reactionBar.ts` is
+now the ONE owner: each surface registers while its bar is open, and a capture `pointerdown` outside
+an element marked `data-reaction-bar`, `visibilitychange` to hidden, Escape, or another bar opening closes
+it (a scrim activated by keyboard asks through `closeReactionBar`, so the close runs once). The
+viewer's bar is CLOSED on entry (owner, 2026-12-22) and a smiley button opens it; after a reaction or
+Escape, focus returns to that smiley.

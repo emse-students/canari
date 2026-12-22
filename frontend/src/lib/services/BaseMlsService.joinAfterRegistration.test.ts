@@ -11,6 +11,7 @@ import { BaseMlsService } from './BaseMlsService';
 import type { ExternalJoinOutcome } from '$lib/mls-client/IMlsService';
 import {
   DeliveryDeadlineError,
+  DeviceLimitReachedError,
   DeviceRevokedError,
   KEY_PACKAGE_ROUND_DEADLINE_MS,
 } from '$lib/mls-client/mlsDeliveryApi';
@@ -217,6 +218,99 @@ describe('a join waits on the PUBLISHED FACT, not on a round', () => {
       reason: 'key_package_round_failed',
     });
     expect(ctx.joinByExternalCommit).not.toHaveBeenCalled();
+  });
+
+  it('a second join after a device-limit refusal mints nothing', async () => {
+    const ctx = makeCtx();
+    ctx.server.answer = ABSENT;
+    ctx.generateKeyPackageImpl = vi.fn().mockRejectedValue(new DeviceLimitReachedError(15));
+
+    // The first join starts the round, which the server refuses for the account's limit.
+    expect(await externalJoin(ctx, 'g')).toEqual({
+      joined: false,
+      reason: 'key_package_round_failed',
+    });
+    expect(ctx.generateKeyPackageImpl).toHaveBeenCalledTimes(1);
+
+    // The refusal is terminal: the second join must not mint, persist, be refused and forget again.
+    expect(await externalJoin(ctx, 'g2')).toEqual({
+      joined: false,
+      reason: 'key_package_round_failed',
+    });
+    expect(ctx.generateKeyPackageImpl).toHaveBeenCalledTimes(1);
+    expect(ctx.joinByExternalCommit).not.toHaveBeenCalled();
+  });
+
+  it('a successful deleteDevice lifts the refusal, and the next join publishes', async () => {
+    const ctx = makeCtx();
+    ctx.deviceId = 'this-device';
+    ctx.delivery.deleteDevice = vi.fn().mockResolvedValue({ status: 'device_deleted' });
+    ctx.server.answer = ABSENT;
+    ctx.generateKeyPackageImpl = vi
+      .fn()
+      .mockRejectedValueOnce(new DeviceLimitReachedError(15))
+      .mockImplementation(async () => {
+        ctx.server.answer = PUBLISHED;
+        return KP;
+      });
+
+    await externalJoin(ctx, 'g');
+    expect(ctx.deviceLimitRefusal).not.toBeNull();
+
+    // The user removes another device of the account in this tab: ONE fresh round lifts it.
+    await ctx.deleteDevice('u', 'other-device');
+    await settle();
+    expect(ctx.deviceLimitRefusal).toBeNull();
+    expect(ctx.generateKeyPackageImpl).toHaveBeenCalledTimes(2);
+
+    expect(await externalJoin(ctx, 'g2')).toEqual({ joined: true });
+  });
+
+  it('a failed deleteDevice lifts nothing and starts no round', async () => {
+    const ctx = makeCtx();
+    ctx.deviceId = 'this-device';
+    ctx.delivery.deleteDevice = vi.fn().mockRejectedValue(new Error('500'));
+    ctx.server.answer = ABSENT;
+    ctx.generateKeyPackageImpl = vi.fn().mockRejectedValue(new DeviceLimitReachedError(15));
+    await externalJoin(ctx, 'g');
+
+    await expect(ctx.deleteDevice('u', 'other-device')).rejects.toThrow('500');
+    expect(ctx.deviceLimitRefusal).not.toBeNull();
+    expect(ctx.generateKeyPackageImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('the refusal is warned once per refusal, not once per group', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ctx = makeCtx();
+    ctx.server.answer = ABSENT;
+    ctx.generateKeyPackageImpl = vi.fn().mockRejectedValue(new DeviceLimitReachedError(15));
+    await externalJoin(ctx, 'g');
+    const limitWarns = () =>
+      warn.mock.calls.filter((c) => c.join(' ').includes('account device limit')).length;
+    await externalJoin(ctx, 'g2');
+    const afterSecond = limitWarns();
+    await externalJoin(ctx, 'g3');
+    await externalJoin(ctx, 'g4');
+    expect(limitWarns()).toBe(afterSecond);
+  });
+
+  it('a registration that succeeds lifts the device-limit refusal', async () => {
+    const ctx = makeCtx();
+    ctx.server.answer = ABSENT;
+    ctx.generateKeyPackageImpl = vi
+      .fn()
+      .mockRejectedValueOnce(new DeviceLimitReachedError(15))
+      .mockImplementation(async () => {
+        ctx.server.answer = PUBLISHED;
+        return KP;
+      });
+
+    await externalJoin(ctx, 'g');
+    // The user deleted a device: a later round (the boot one) registers.
+    await ctx.generateKeyPackage('k');
+    ctx.server.answer = ABSENT;
+    expect(await externalJoin(ctx, 'g2')).toEqual({ joined: true });
+    expect(ctx.generateKeyPackageImpl).toHaveBeenCalledTimes(3);
   });
 
   it('a round that succeeded but left the fact absent is unverified, never a second round', async () => {

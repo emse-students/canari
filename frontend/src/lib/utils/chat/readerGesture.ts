@@ -32,7 +32,7 @@ export interface ReaderGesture {
  * and only a NEWER gesture can make it give up.
  */
 export function noteReaderGesture(gesture: ReaderGesture): SelectionTurn {
-  advanceSelectionTurn();
+  advanceSelectionTurn('gesture');
   dropCarriedConversation({ label: gesture.label, from: gesture.from, how: 'picked' });
   if (gesture.releaseLanding && notifNav.pending !== null) {
     console.log(

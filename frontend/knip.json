@@ -32,7 +32,8 @@
     "src/lib/forms/productGridContract.ts": ["exports", "types"],
     "src/lib/carte/publish.ts": ["types"],
     "src/lib/leaveInAppBrowser/detect.ts": ["exports", "types"],
-    "src/lib/leaveInAppBrowser/gate.ts": ["exports", "types"]
+    "src/lib/leaveInAppBrowser/gate.ts": ["exports", "types"],
+    "src/lib/guidance/newsDeclaration.ts": ["exports"]
   },
   "ignoreDependencies": [
     "emoji-picker-element-data",

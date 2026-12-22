@@ -105,9 +105,9 @@
       class="text-text-muted text-2xs mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 font-medium"
       data-post-time-line
     >
-      <span class="shrink-0 opacity-80" title={exactDate(post.publishedAt)}
-        >{timeAgo(post.publishedAt)}</span
-      >
+      <span class="shrink-0 opacity-80" title={exactDate(post.publishedAt)}>
+        {timeAgo(post.publishedAt)}
+      </span>
       {#if post.pinned}
         <!-- A PINNED POST IS A MUTED WORD ON THE TIME'S LINE, as Facebook marks a pinned or sponsored post - no coloured sticker over the card's edge. -->
         <span class="flex shrink-0 items-center gap-1 opacity-80" data-post-pinned>

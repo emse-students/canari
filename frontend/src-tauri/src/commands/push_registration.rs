@@ -352,6 +352,7 @@ pub(crate) fn sign_out_cause_label(cause: &str) -> &'static str {
         "chosen" => "chosen",
         "pin-gate" => "pin-gate",
         "platform-gate" => "platform-gate",
+        "account-suspended" => "account-suspended",
         "identity-split" => "identity-split",
         "account-deleted" => "account-deleted",
         "session-expired" => "session-expired",

@@ -88,6 +88,7 @@ export class CanaquizGuestController {
         `[CANAQUIZ] guest token refused for game ${gameId.slice(0, 8)}: ${claims ? 'another game' : 'missing, expired or forged'}`
       );
       throw new UnauthorizedException({
+        statusCode: 401,
         code: CANAQUIZ_GUEST_TOKEN_INVALID,
         message: 'This game pass is not valid.',
       });

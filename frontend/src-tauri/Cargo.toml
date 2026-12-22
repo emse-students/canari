@@ -1,6 +1,6 @@
 [package]
 name = "canari"
-version = "1.11.3-alpha.1"
+version = "1.12.2-alpha.4"
 description = "Le réseau des marteaux"
 authors = ["Léon Muselli / Jolan Boudin"]
 edition = "2021"
@@ -37,6 +37,7 @@ tauri-plugin-biometric = "2"
 tauri-plugin-keystore = "=2.1.0-alpha.2"
 tauri-plugin-customtabs = { path = "plugins/tauri-plugin-customtabs" }
 tauri-plugin-gallery = { path = "plugins/tauri-plugin-gallery" }
+tauri-plugin-speech = { path = "plugins/tauri-plugin-speech" }
 # Account restore on a new Android phone (WP-RESTORE-1): Android only, iOS answers Unsupported.
 tauri-plugin-restore = { path = "plugins/tauri-plugin-restore" }
 tauri-plugin-http = { version = "2.10", default-features = false, features = ["rustls-tls"] }

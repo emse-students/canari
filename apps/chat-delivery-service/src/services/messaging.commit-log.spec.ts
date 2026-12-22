@@ -86,6 +86,19 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
    * test says an eviction committed after the claims were read.
    */
   let txEvictionRow: { generation: number; owedDeparture: number | null } | null = null;
+  /**
+   * `platform_config.admission_gate_mode` as the service reads it BEFORE the transaction ('count' unless
+   * a test arms it); `null` is a missing row.
+   */
+  let gateModeRow: string | null = 'count';
+  /** The manager's answers a commit's pre-transaction reads need: the gate's switch, and the count's INSERT. */
+  const managerAnswers = async (sql: string) => {
+    if (sql.includes('INSERT INTO uninvited_entries')) return [{ groupId: 'group-1' }];
+    if (sql.includes('admission_gate_mode')) {
+      return gateModeRow === null ? [] : [{ admission_gate_mode: gateModeRow }];
+    }
+    return [];
+  };
   const transaction = jest.fn(async (cb: (m: unknown) => Promise<void>) =>
     cb({
       // The seat lock's `pg_advisory_xact_lock` and the eviction record: a no-op here, a real queue
@@ -251,6 +264,8 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
     });
     revokedDeviceRepo.findOne.mockResolvedValue(null);
     txErasedDevices.clear();
+    gateModeRow = 'count';
+    txGroupInfoRepo.findOne.mockReset().mockResolvedValue(null);
     txGroupFind.mockResolvedValue([{ id: 'group-1', deletedAt: null }]);
     txSeatRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'user-2' });
     txQueuedRepo.save.mockImplementation(async (row: Record<string, unknown>) => ({
@@ -327,7 +342,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
       // Epoch advanced and persisted, inside the transaction.
       expect(transaction).toHaveBeenCalledTimes(1);
       expect(groupUpdate).toHaveBeenCalledWith(
-        { id: 'group-1', activeEpoch: 5 },
+        { id: 'group-1', activeEpoch: 5, deletedAt: expect.objectContaining({ _type: 'isNull' }) },
         { activeEpoch: 6, epochSeatGeneration: 0 }
       );
       // Commit stored keyed by the epoch it advances FROM.
@@ -359,6 +374,29 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
     // certain to be lost - after which the published base trailed `activeEpoch` for good and the
     // strict gate refused every later external commit. Measured on production 2026-08-26.
 
+    it('records a base stored by any route but the commit as a refresh (provenance, slice 5)', async () => {
+      const repo = (service as unknown as { groupInfoRepo: Record<string, jest.Mock> })
+        .groupInfoRepo;
+      repo.findOne = jest.fn().mockResolvedValue(null);
+      const builder = {
+        insert: jest.fn().mockReturnThis(),
+        values: jest.fn().mockReturnThis(),
+        orIgnore: jest.fn().mockReturnThis(),
+        execute: jest.fn().mockResolvedValue({ raw: [{ groupId: 'group-1' }] }),
+      };
+      repo.createQueryBuilder = jest.fn().mockReturnValue(builder);
+      groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 4 });
+
+      await service.storeRefreshedGroupInfo('group-1', 'Z2k=', 4, 'GROUP_INFO');
+
+      expect(builder.values).toHaveBeenCalledWith({
+        groupId: 'group-1',
+        groupInfo: 'Z2k=',
+        baseEpoch: 4,
+        writtenBy: 'refresh',
+      });
+    });
+
     it('stores the base for the new epoch in the same transaction as the advance', async () => {
       groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 5 });
       jest
@@ -384,11 +422,13 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         groupId: 'group-1',
         groupInfo: 'Z2k=',
         baseEpoch: 6,
+        // Written by the accepted commit itself: the one provenance the gate may refuse on.
+        writtenBy: 'commit',
       });
       // One transaction for both writes - which is the whole claim.
       expect(transaction).toHaveBeenCalledTimes(1);
       expect(groupUpdate).toHaveBeenCalledWith(
-        { id: 'group-1', activeEpoch: 5 },
+        { id: 'group-1', activeEpoch: 5, deletedAt: expect.objectContaining({ _type: 'isNull' }) },
         { activeEpoch: 6, epochSeatGeneration: 0 }
       );
     });
@@ -456,7 +496,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
 
       expect(res.accepted).toBe(true);
       expect(groupUpdate).toHaveBeenCalledWith(
-        { id: 'group-1', activeEpoch: 5 },
+        { id: 'group-1', activeEpoch: 5, deletedAt: expect.objectContaining({ _type: 'isNull' }) },
         { activeEpoch: 6, epochSeatGeneration: 0 }
       );
       expect(txInsertBuilder.values).not.toHaveBeenCalled();
@@ -628,9 +668,9 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
      * whether the external committer's user holds a leaf - and, disarmed, refuses nothing. The
      * base is a real openmls export whose tree holds `user-0`, `user-1` and `user-2`.
      */
-    describe("the server's admission reading (disarmed)", () => {
-      const groupInfoFind = () =>
-        (service as unknown as { groupInfoRepo: { findOne: jest.Mock } }).groupInfoRepo.findOne;
+    describe("the server's admission reading (the switch at count)", () => {
+      /** The base is read INSIDE the advance's transaction, under the row's lock (slice 5). */
+      const groupInfoFind = () => txGroupInfoRepo.findOne;
       /** The `uninvited_entries` INSERTs the count made, as their bound parameters. */
       const countedRows = () =>
         groupRepo.manager.query.mock.calls
@@ -676,6 +716,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
           groupId: 'group-1',
           baseEpoch: 1,
           groupInfo: OPENMLS_BASE,
+          writtenBy: 'commit',
         });
 
         const res = await externalJoin('user-7', true);
@@ -698,6 +739,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
           groupId: 'group-1',
           baseEpoch: 1,
           groupInfo: OPENMLS_BASE,
+          writtenBy: 'commit',
         });
 
         const res = await externalJoin(user, isGroup, extra);
@@ -710,11 +752,11 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         ['no base is stored', null],
         [
           'the stored base is at another epoch',
-          { groupId: 'group-1', baseEpoch: 0, groupInfo: OPENMLS_BASE },
+          { groupId: 'group-1', baseEpoch: 0, groupInfo: OPENMLS_BASE, writtenBy: 'commit' },
         ],
         [
           'the stored base does not parse',
-          { groupId: 'group-1', baseEpoch: 1, groupInfo: 'cGF5bG9hZA==' },
+          { groupId: 'group-1', baseEpoch: 1, groupInfo: 'cGF5bG9hZA==', writtenBy: 'commit' },
         ],
       ])('counts gate-unread, never a guess, when %s', async (_label, row) => {
         groupInfoFind().mockResolvedValue(row);
@@ -753,6 +795,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
           groupId: 'group-1',
           baseEpoch: 1,
           groupInfo: OPENMLS_BASE,
+          writtenBy: 'commit',
         });
         // The group moved on to epoch 2: the commit built on epoch 1 is refused before any reading.
         groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 2, isGroup: true });
@@ -774,20 +817,14 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         expect(countedRows()).toEqual([]);
       });
 
-      it('reads a base whose read THROWS as unread at ERROR, and refuses nothing', async () => {
+      it('FAILS the commit typed (503) in count mode too when the base read throws', async () => {
         groupInfoFind().mockRejectedValue(new Error('db down'));
-        const error = jest.spyOn(
-          (service as unknown as { logger: { error: (m: string) => void } }).logger,
-          'error'
-        );
 
-        const res = await externalJoin('user-7', true);
+        const failure = await externalJoin('user-7', true).catch((e: unknown) => e);
 
-        expect(res.accepted).toBe(true);
-        expect(
-          error.mock.calls.map(([l]) => String(l)).some((l) => l.includes('the reading FAILED'))
-        ).toBe(true);
-        expect(countedRows()).toEqual([['group-1', 'user-7:device-new', '2', 'gate-unread', '-']]);
+        expect(failure).toBeInstanceOf(ServiceUnavailableException);
+        expect(countedRows()).toEqual([]);
+        expect(commitInsertBuilder.values).not.toHaveBeenCalled();
       });
 
       it('says an unread reading in ONE warning, with its reason', async () => {
@@ -812,6 +849,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
           groupId: 'group-1',
           baseEpoch: 1,
           groupInfo: OPENMLS_BASE,
+          writtenBy: 'commit',
         });
         groupRepo.manager.query.mockImplementation(async (sql: string) => {
           if (sql.includes('INSERT INTO uninvited_entries')) throw new Error('db down');
@@ -830,6 +868,271 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
             .map(([l]) => String(l))
             .some((l) => l.includes('NOT COUNTED kind=gate-no-leaf'))
         ).toBe(true);
+      });
+    });
+
+    /**
+     * Slice 5 of the admission fix-forward: the same predicate REFUSING, behind
+     * `platform_config.admission_gate_mode = 'refuse'`, inside the advance's transaction and before
+     * the epoch moves. The base holds `user-0`, `user-1` and `user-2`.
+     */
+    describe("the commit gate's refusal (the switch at refuse)", () => {
+      const baseRow = (extra: Record<string, unknown> = {}) => ({
+        groupId: 'group-1',
+        baseEpoch: 1,
+        groupInfo: OPENMLS_BASE,
+        writtenBy: 'commit',
+        ...extra,
+      });
+      const countedRows = () =>
+        groupRepo.manager.query.mock.calls
+          .filter(([sql]) => String(sql).includes('INSERT INTO uninvited_entries'))
+          .map(([, params]) => params as string[]);
+      const externalJoin = (
+        user: string,
+        isGroup: boolean,
+        extra: Record<string, unknown> = {}
+      ) => {
+        groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 1, isGroup, ...extra });
+        deviceGroupRepo.findOne.mockResolvedValue(null);
+        groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: user });
+        jest
+          .spyOn(service, 'sendMessage')
+          .mockResolvedValue({ status: 'processed', queued: 0, sent: 0, receivedAt: 0 });
+        return service.validateCommit(
+          {
+            groupId: 'group-1',
+            deviceId: 'device-new',
+            baseEpoch: 1,
+            proto: externalCommitFrame('group-1', 1n, `${user}:device-new`),
+            senderId: user,
+            excludeDeviceIds: [`${user}:device-new`],
+            groupInfo: 'bmV4dA==',
+          },
+          user
+        );
+      };
+
+      beforeEach(() => {
+        gateModeRow = 'refuse';
+        groupRepo.manager.query.mockReset().mockImplementation(managerAnswers);
+      });
+      afterEach(() => {
+        groupRepo.manager.query.mockReset().mockResolvedValue([]);
+      });
+
+      it('refuses an external commit by a user holding no leaf, typed, and leaves NOTHING behind', async () => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+
+        const refusal = await externalJoin('user-7', true).catch((e: unknown) => e);
+
+        expect(refusal).toBeInstanceOf(ForbiddenException);
+        expect((refusal as ForbiddenException).getResponse()).toMatchObject({
+          code: 'EXTERNAL_ENTRY_NOT_ADMITTED',
+        });
+        // Thrown before the base is replaced and before the replayable commit is written (the
+        // Postgres rollback of the advance itself is proven in the integration spec).
+        expect(txInsertBuilder.values).not.toHaveBeenCalled();
+        expect(commitInsertBuilder.values).not.toHaveBeenCalled();
+        // Counted DURABLY after the rollback, as its own kind: the pre-flip reading is a GROUP BY.
+        expect(countedRows()).toEqual([['group-1', 'user-7:device-new', '2', 'gate-refused', '-']]);
+      });
+
+      it('reads the base AFTER the dm_groups advance: the lock order is dm_groups, then mls_group_info', async () => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+
+        await externalJoin('user-2', true);
+
+        expect(groupUpdate.mock.invocationCallOrder[0]).toBeLessThan(
+          txGroupInfoRepo.findOne.mock.invocationCallOrder[0]
+        );
+      });
+
+      it('answers a duplicate of an accepted commit as a duplicate, never as the refusal', async () => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+        const proto = externalCommitFrame('group-1', 1n, 'user-7:device-new');
+        commitLogRepo.findOne.mockResolvedValue({
+          baseEpoch: 1,
+          commit: proto,
+          senderDeviceId: 'device-new',
+        });
+        groupRepo.findOne.mockResolvedValue({ id: 'group-1', activeEpoch: 1, isGroup: true });
+        deviceGroupRepo.findOne.mockResolvedValue(null);
+        groupMemberRepo.findOne.mockResolvedValue({ groupId: 'group-1', userId: 'user-7' });
+
+        const res = await service.validateCommit(
+          {
+            groupId: 'group-1',
+            deviceId: 'device-new',
+            baseEpoch: 1,
+            proto,
+            senderId: 'user-7',
+            excludeDeviceIds: ['user-7:device-new'],
+          },
+          'user-7'
+        );
+
+        expect(res).toEqual({ accepted: true, newEpoch: 2, duplicate: true });
+        expect(countedRows()).toEqual([]);
+        commitLogRepo.findOne.mockReset();
+      });
+
+      it('FAILS the commit typed when the base read throws: no unread fallback inside an aborted transaction', async () => {
+        txGroupInfoRepo.findOne.mockRejectedValue(new Error('db down'));
+        const error = jest.spyOn(
+          (service as unknown as { logger: { error: (m: string) => void } }).logger,
+          'error'
+        );
+
+        const failure = await externalJoin('user-7', true).catch((e: unknown) => e);
+
+        expect(failure).toBeInstanceOf(ServiceUnavailableException);
+        expect(
+          error.mock.calls.map(([l]) => String(l)).some((l) => l.includes('the reading FAILED'))
+        ).toBe(true);
+        expect(countedRows()).toEqual([]);
+        expect(commitInsertBuilder.values).not.toHaveBeenCalled();
+      });
+
+      it('answers Gone, not epoch_mismatch, when the advance matched nothing because the group ended', async () => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+        groupUpdate.mockResolvedValueOnce({ affected: 0 });
+        txGroupFind.mockResolvedValueOnce([{ id: 'group-1', deletedAt: new Date() }]);
+
+        const failure = await externalJoin('user-2', true).catch((e: unknown) => e);
+
+        expect(failure).toBeInstanceOf(GoneException);
+        expect((failure as GoneException).getResponse()).toMatchObject({ error: 'group_deleted' });
+        // Nothing of it is recorded: no base, no commit log, no count.
+        expect(txInsertBuilder.values).not.toHaveBeenCalled();
+        expect(commitInsertBuilder.values).not.toHaveBeenCalled();
+        expect(countedRows()).toEqual([]);
+      });
+
+      it('answers epoch_mismatch when the advance matched nothing because another commit landed first', async () => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+        groupUpdate.mockResolvedValueOnce({ affected: 0 });
+        txGroupFind.mockResolvedValueOnce([{ id: 'group-1', deletedAt: null }]);
+
+        const res = await externalJoin('user-2', true);
+
+        expect(res).toMatchObject({ accepted: false, reason: 'epoch_mismatch' });
+      });
+
+      it('reads the switch BEFORE the transaction, never inside it', async () => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+
+        await externalJoin('user-2', true);
+
+        const switchRead =
+          groupRepo.manager.query.mock.invocationCallOrder[
+            groupRepo.manager.query.mock.calls.findIndex(([sql]) =>
+              String(sql).includes('admission_gate_mode')
+            )
+          ];
+        expect(switchRead).toBeLessThan(transaction.mock.invocationCallOrder[0]);
+      });
+
+      it('reads the base under a row lock, inside the transaction', async () => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+
+        await externalJoin('user-7', true).catch(() => undefined);
+
+        expect(transaction).toHaveBeenCalledTimes(1);
+        expect(txGroupInfoRepo.findOne).toHaveBeenCalledWith({
+          where: { groupId: 'group-1' },
+          lock: { mode: 'pessimistic_write' },
+        });
+      });
+
+      it.each([
+        [
+          'its user already holds a leaf (a further device, or its own prior leaf)',
+          'user-2',
+          true,
+          {},
+        ],
+        ['the conversation is a 1:1', 'user-7', false, {}],
+      ])('still accepts the commit when %s', async (_label, user, isGroup, extra) => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+
+        const res = await externalJoin(user, isGroup, extra);
+
+        expect(res.accepted).toBe(true);
+        expect(groupUpdate).toHaveBeenCalled();
+        expect(countedRows()).toEqual([]);
+      });
+
+      it.each([
+        ['the base was written by a refresh route', baseRow({ writtenBy: 'refresh' })],
+        ['the base predates the column', baseRow({ writtenBy: undefined })],
+        ['no base is stored', null],
+        ['the base is at another epoch', baseRow({ baseEpoch: 0 })],
+        ['the base does not parse', baseRow({ groupInfo: 'cGF5bG9hZA==' })],
+      ])('never refuses an unread standing (%s): it admits and counts it', async (_label, row) => {
+        txGroupInfoRepo.findOne.mockResolvedValue(row);
+
+        const res = await externalJoin('user-7', true);
+
+        expect(res.accepted).toBe(true);
+        expect(countedRows()).toEqual([['group-1', 'user-7:device-new', '2', 'gate-unread', '-']]);
+      });
+
+      it('says why a base it cannot vouch for was not read', async () => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow({ writtenBy: 'refresh' }));
+        const warn = jest.spyOn(
+          (service as unknown as { logger: { warn: (m: string) => void } }).logger,
+          'warn'
+        );
+
+        await externalJoin('user-7', true);
+
+        const lines = warn.mock.calls
+          .map(([l]) => String(l))
+          .filter((l) => l.includes('[ADMISSION_GATE]'));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain('not written by an accepted commit');
+      });
+
+      it('accepts and counts a no-leaf entry while the switch reads count', async () => {
+        gateModeRow = 'count';
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+
+        const res = await externalJoin('user-7', true);
+
+        expect(res.accepted).toBe(true);
+        expect(countedRows()).toEqual([['group-1', 'user-7:device-new', '2', 'gate-no-leaf', '-']]);
+      });
+
+      it.each([
+        ['the row is missing', null],
+        ['the value is unknown', 'maybe'],
+      ])(
+        'reads %s as count at ERROR - an unreadable switch never arms the refusal',
+        async (_l, mode) => {
+          gateModeRow = mode;
+          txGroupInfoRepo.findOne.mockResolvedValue(baseRow());
+          const error = jest.spyOn(
+            (service as unknown as { logger: { error: (m: string) => void } }).logger,
+            'error'
+          );
+
+          const res = await externalJoin('user-7', true);
+
+          expect(res.accepted).toBe(true);
+          expect(
+            error.mock.calls.map(([l]) => String(l)).some((l) => l.includes('[ADMISSION_GATE]'))
+          ).toBe(true);
+        }
+      );
+
+      it('writes the base of an accepted commit as written by a commit', async () => {
+        txGroupInfoRepo.findOne.mockResolvedValue(baseRow({ groupInfo: OPENMLS_BASE }));
+        const put = jest.spyOn(service, 'putGroupInfo');
+
+        await externalJoin('user-2', true);
+
+        expect(put).toHaveBeenCalledWith('group-1', 'bmV4dA==', 2, expect.anything(), 'commit');
       });
     });
 
@@ -1688,13 +1991,13 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
         });
         social(200, { entitled: true });
         fanOut();
-        const groupInfoFind = (service as unknown as { groupInfoRepo: { findOne: jest.Mock } })
-          .groupInfoRepo.findOne;
+        // Even armed: a key group is exempt, so its base is never read.
+        gateModeRow = 'refuse';
 
         await expect(commit({ proto: EXTERNAL_COMMIT }, 'user-1')).resolves.toMatchObject({
           accepted: true,
         });
-        expect(groupInfoFind).not.toHaveBeenCalled();
+        expect(txGroupInfoRepo.findOne).not.toHaveBeenCalled();
         expect(
           groupRepo.manager.query.mock.calls.some(([sql]) =>
             String(sql).includes('INSERT INTO uninvited_entries')
@@ -2172,28 +2475,72 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
             });
           });
 
-          it('admits nobody whose departure has settled and who is no longer entitled', async () => {
+          // THE WHOLE COMMIT IS REFUSED, as in a conversation: accepting it with the admit dropped
+          // merged a leaf no seat holds into every member's tree (ADM-3 review, 2026-10-26).
+          it('refuses the whole commit for a person who is no longer entitled', async () => {
             await service.evictSeats('group-1', 'user-2', 'begin');
             await service.evictSeats('group-1', 'user-2', { settles: 1 });
             fetchSpy.mockResolvedValueOnce(entitled(false));
 
             await expect(admitUser2()).resolves.toMatchObject({
-              accepted: true,
-              refusedAdmits: [{ userId: 'user-2', deviceId: 'device-2', reason: 'not_entitled' }],
+              accepted: false,
+              reason: 'admit_refused',
+              userIds: ['user-2'],
+              refused: [{ userId: 'user-2', reason: 'not_entitled' }],
             });
+            expect(groupUpdate).not.toHaveBeenCalled();
             expect(membershipInsertBuilder.values).not.toHaveBeenCalled();
           });
 
-          it('admits nobody whose departure is in progress', async () => {
+          it('refuses the whole commit for a person whose departure is in progress', async () => {
             await service.evictSeats('group-1', 'user-2', 'begin');
             fetchSpy.mockResolvedValueOnce(entitled(true));
 
             await expect(admitUser2()).resolves.toMatchObject({
-              accepted: true,
-              refusedAdmits: [
-                { userId: 'user-2', deviceId: 'device-2', reason: 'departure_in_progress' },
-              ],
+              accepted: false,
+              reason: 'admit_refused',
+              userIds: ['user-2'],
+              refused: [{ userId: 'user-2', reason: 'departure_in_progress' }],
             });
+            expect(groupUpdate).not.toHaveBeenCalled();
+            expect(membershipInsertBuilder.values).not.toHaveBeenCalled();
+          });
+
+          it('names every refused person and only them when an entitled one is admitted beside them', async () => {
+            tables({
+              keyPackages: [
+                ownKey,
+                { userId: 'user-2', deviceId: 'device-2' },
+                { userId: 'user-3', deviceId: 'device-3' },
+                { userId: 'user-4', deviceId: 'device-4' },
+              ],
+              devices: [ownDevice],
+              group: { distributionWorkspaceId: 'ws-1' },
+            });
+            // user-2 entitled, user-3 and user-4 not (one claim per distinct person, in order).
+            fetchSpy
+              .mockResolvedValueOnce(entitled(true))
+              .mockResolvedValueOnce(entitled(false))
+              .mockResolvedValueOnce(entitled(false));
+
+            const answer = await commit(
+              {
+                admits: [
+                  { userId: 'user-2', deviceId: 'device-2' },
+                  { userId: 'user-3', deviceId: 'device-3' },
+                  { userId: 'user-4', deviceId: 'device-4' },
+                ],
+              },
+              'user-1'
+            );
+
+            expect(answer).toMatchObject({ accepted: false, reason: 'admit_refused' });
+            expect((answer as { userIds: string[] }).userIds.sort()).toEqual(['user-3', 'user-4']);
+            expect(
+              (answer as { refused: Array<{ userId: string }> }).refused.map((r) => r.userId).sort()
+            ).toEqual(['user-3', 'user-4']);
+            // The entitled person is not written either: the commit is refused whole.
+            expect(groupUpdate).not.toHaveBeenCalled();
             expect(membershipInsertBuilder.values).not.toHaveBeenCalled();
           });
 
@@ -2801,7 +3148,11 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
           })
         );
         expect(groupUpdate).toHaveBeenCalledWith(
-          { id: 'group-1', activeEpoch: 5 },
+          {
+            id: 'group-1',
+            activeEpoch: 5,
+            deletedAt: expect.objectContaining({ _type: 'isNull' }),
+          },
           { activeEpoch: 6, epochSeatGeneration: 0 }
         );
         // Delivered FROM the stored row - its id is what lets the device ACK it - as a silent,

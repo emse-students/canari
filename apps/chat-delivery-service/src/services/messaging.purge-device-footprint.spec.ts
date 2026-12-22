@@ -374,6 +374,7 @@ describe('MessagingService - purgeDeviceFootprintRows', () => {
       'DELETE DeviceGroupMembership',
       'DELETE OneTimeKeyPackage',
       'DELETE PushToken',
+      'DELETE FROM dm_ended_feed_cursors',
       'INSERT INTO device_routes_owed',
     ]);
     expect(purge.keyGroupsRecorded).toBe(2);

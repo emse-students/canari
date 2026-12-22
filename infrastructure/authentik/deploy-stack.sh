@@ -73,7 +73,7 @@
 # Exit: 0 done or nothing to do; 1 refused or rolled back (the stack runs what it ran before);
 #       2 the rollback itself failed, could not decide, or the run was interrupted mid-change (the
 #         stack needs a human NOW - the message says what state it is in and what to do).
-# docs/wiki/infrastructure/authentik.md, "The release deploys MiConnect's version".
+# docs/wiki/infrastructure/authentik-release-deploy.md, "What one run does".
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -656,7 +656,7 @@ refuse_unseen_changes() {
           refused="$refused, $name (a security setting, never carried by a release)"
         elif [ "$kind" = sibling-unhealthy ]; then
           refused="$refused, $name (the value $sibling runs, but $sibling is not healthy)"
-        elif [ "$kind" != sibling ]; then
+        elif [ "$kind" != sibling ] && [ "$kind" != zero ]; then
           refused="$refused, $name (the value $service would get is not the one $sibling runs)"
         else
           carried="$carried $name"
@@ -679,7 +679,8 @@ refuse_unseen_changes() {
 # env_only_diff <service> <sibling> <running-tag> - status 0 when compose would recreate the service for
 # its ENVIRONMENT ALONE; then `env_diff` holds one line per differing name, `NAME sibling` when the
 # value the service would get is the one its sibling runs (and the sibling is healthy),
-# `NAME sibling-unhealthy` when it is but the sibling is not healthy, `NAME other` otherwise; and
+# `NAME sibling-unhealthy` when it is but the sibling is not healthy, `NAME zero` for a cache timeout
+# the .env sets to exactly 0 under set-caches (a killed run's leftover), `NAME other` otherwise; and
 # `env_declared` / `env_never` the template's lists. Status 1 when anything else differs, or when it
 # cannot be read. Called directly, NEVER in a `$(...)`: the override it writes holds every value of
 # the container's environment, and only this shell's on_signal can delete it if a signal lands. Its
@@ -694,7 +695,8 @@ env_only_diff() {
   id="$(container_of "$service")"
   sib_id="$(container_of "$sibling")"
   [ -n "$id" ] && [ -n "$sib_id" ] || return 1
-  env_diff="$(env_documents "$id" "$tag" "$sib_id" | ak_env_diff_names "$service")" || return 1
+  # set-caches alone carries the cache lines left at 0 by a killed run (they are what it writes anyway).
+  env_diff="$(env_documents "$id" "$tag" "$sib_id" | ak_env_diff_names "$service" "$([ "$mode" = set-caches ] && printf '%s' "$ak_cache_vars")")" || return 1
   [ -n "$env_diff" ] || return 1
   healthy="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$sib_id" 2>/dev/null || true)"
   if [ "$healthy" != healthy ]; then env_diff="${env_diff// sibling/ sibling-unhealthy}"; fi

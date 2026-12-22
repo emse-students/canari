@@ -47,14 +47,20 @@ sourceSets {
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/keyboard")
         // The notification channels' sound URIs, built by name and never by numeric id (sounds.md), same rule.
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/sound")
+        // The media volume the page is told, for the speaker glyph at volume 0 (video-player.md), same rule.
+        kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/volume")
         // The mail watch service's transition table and the new-mail notice's link allowlist (mail lot 4), same rule.
         kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/mail")
+        // A face's cache file stem and decode bound, shared by chat pushes and the new-mail notice, same rule.
+        kotlin.srcDir("../gen/android/app/src/main/java/fr/emse/canari/avatar")
         // The generation guard of the launcher shortcuts' late icon upgrades (sharing.md), same rule.
         kotlin.srcDir("../plugins/tauri-plugin-gallery/android/src/main/java/pure")
         // The restore key's WebAuthn origin, pinned against the server's form (account-restore.md).
         kotlin.srcDir("../plugins/tauri-plugin-restore/android/src/main/java/pure")
         // Which installed browser hosts a Custom Tab (mobile.md), same rule.
         kotlin.srcDir("../plugins/tauri-plugin-customtabs/android/src/main/java/pure")
+        // The offline recogniser's refusal mapping and language-pack rule (voice-transcription-native.md), same rule.
+        kotlin.srcDir("../plugins/tauri-plugin-speech/android/src/main/java/pure")
     }
 }
 
@@ -65,7 +71,7 @@ dependencies {
     // The JSON reader the app gets from Android: for the shared contracts in `libs/contracts`
     // (`NotificationLevelGateTest` reads `mention-decision.cases.json`), and for the app source the
     // native mail watcher's rules are written in (`mail/NativeMailWatch.kt`, lot 4b) - so `main`.
-    implementation("org.json:json:20260814")
+    implementation("org.json:json:20261213")
 }
 
 kotlin {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Check, X, Minus } from '@lucide/svelte';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
@@ -144,7 +145,8 @@
                   <p class="text-text-main text-sm font-semibold">{perm.label}</p>
                   <p class="text-text-muted text-xs">{perm.tooltip}</p>
                 </div>
-                <button
+                <Button
+                  variant="bare"
                   type="button"
                   onclick={() => cycleCell(role.id, perm.key)}
                   title={hint}
@@ -163,7 +165,7 @@
                   {:else}
                     <Minus size={16} strokeWidth={2.5} />
                   {/if}
-                </button>
+                </Button>
               </li>
             {/each}
           </ul>

@@ -38,8 +38,11 @@ const stored = (id: string, timestamp: number): StoredMessage => ({
   serverTimestamp: timestamp,
 });
 
+let dbSerial = 0;
+
 it('pages below the last stored page, not below a row injected far older than it', async () => {
-  const storage = new IndexedDbStorage(`load-older-${Date.now()}`);
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const storage = new IndexedDbStorage(`load-older-${dbSerial++}`);
   await storage.init();
   const rows = Array.from({ length: 120 }, (_, i) =>
     stored(`m-${String(i).padStart(3, '0')}`, T0 + i * 1000)
@@ -74,12 +77,16 @@ it('pages below the last stored page, not below a row injected far older than it
   const held = new Set(convs.conversations.get(DM)!.messages.map((m) => m.id));
   expect(rows.filter((r) => !held.has(r.id)).map((r) => r.id)).toEqual([]);
   expect(held.has('injected')).toBe(true);
+  // NO WAIT HERE, ON PURPOSE: each page started a background settle read on this store, and
+  // `close()` itself waits for it (`backgroundStoreWork`). Closing at once is the production order
+  // (scroll back, then sign out) and must log no `[PENDING] ... could not be read`.
   await storage.close();
+  expect(errors).not.toHaveBeenCalled();
 });
 
 describe('isMessageStored', () => {
   it('says null for a channel, and true or false from the store otherwise', async () => {
-    const storage = new IndexedDbStorage(`is-stored-${Date.now()}`);
+    const storage = new IndexedDbStorage(`is-stored-${dbSerial++}`);
     await storage.init();
     await storage.saveMessages([stored('present', T0)], KEY);
     const convs = useConversations();

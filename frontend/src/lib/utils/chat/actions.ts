@@ -22,6 +22,7 @@ import {
   persistMlsStateAfterMutation,
   purgeLocalConversationRecord,
   isGroupActiveOnServer,
+  makeGroupActivityReader,
   resendPendingRename,
   nameAnswerSender,
   sendNameStatement,
@@ -37,6 +38,7 @@ import {
   stateOurCoverage,
   stateWeCannotRepair,
 } from '$lib/utils/chat/historyDiffAnswer';
+import { consumeEndedGroupsFeed } from '$lib/utils/chat/endedGroupsFeed';
 import { pendingGroupExitIds } from '$lib/utils/chat/pendingGroupExits';
 import { welcomeSentAt } from '$lib/utils/chat/welcomeSent';
 import {
@@ -753,6 +755,8 @@ export async function processPendingInvitations(params: {
   // `registerDevice` re-creates them) - until then it is not added to those groups, a delay of that
   // device's next connection, which the sweep's own `expired` answer already implied.
   const expiredThisSweep = new Set<string>();
+  // The server group list, read once for the whole pass and only if a group is absent locally.
+  const isActiveOnServer = makeGroupActivityReader(mlsService, userId, log);
 
   for (const [groupId, invitations] of byGroup) {
     // "Ready to invite" = conversation active AND group present in local WASM.
@@ -767,7 +771,21 @@ export async function processPendingInvitations(params: {
       // from the queue - do not resend.
       const isAbsent = !conversations.has(groupId);
       if (isAbsent) {
-        const active = await isGroupActiveOnServer(mlsService, userId, groupId);
+        let active = await isActiveOnServer(groupId);
+        if (active === false) {
+          // THE PASS'S LIST IS AS OLD AS ITS FIRST ABSENT GROUP, and "absent" leads to a DELETE:
+          // the destructive branch rests on a fresh answer, never on the snapshot.
+          log(
+            `[PENDING] Group ${groupId} absent from the pass's list - confirming with a fresh read before deleting`
+          );
+          const fresh = await isGroupActiveOnServer(mlsService, userId, groupId);
+          if (fresh !== false) {
+            log(
+              `[PENDING] STALE SNAPSHOT: group ${groupId} was absent from the pass's list but a fresh read says ${fresh === null ? 'unknown' : 'active'} - nothing deleted`
+            );
+            active = fresh;
+          }
+        }
         if (active === false) {
           log(`[PENDING] Group ${groupId} deleted or absent from server - cleaning up invitations`);
           for (const inv of invitations) {
@@ -1333,7 +1351,11 @@ export async function discoverMissingGroups(params: {
   // CONSULTED when the group list may be believed, exactly as before, and a failure is said there -
   // never on a dead-link boot whose group list failed too, where nothing reads it.
   const dismissedRead = mlsService.getDismissedGroups();
+  // THE ENDINGS FEED, once per catch-up and independent of the list: the server's positive word that
+  // conversations were deleted or excluded this person while the app was closed (it never rejects).
+  const endedFeed = consumeEndedGroupsFeed(mlsService, log);
   const snapshot = await readGroupSweepSnapshot(mlsService, userId, log);
+  void endedFeed; // settles when the banners are down; never rejects, never blocks discovery
   const uniqueServerGroups = snapshot.serverGroups;
 
   // Active groups only: exclude soft-deleted tombstones (kept server-side for the 90-day

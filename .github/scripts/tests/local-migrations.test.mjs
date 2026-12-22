@@ -64,6 +64,13 @@ const mustSkip = {
   'a column dropped glued after a constraint (review repro)': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c,DROP"a";',
   'a CASCADE glued to a quoted constraint (review repro)': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS "c"CASCADE;',
   'a CASCADE after a constraint': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c CASCADE;',
+  'an ADD CONSTRAINT with no drop before it': 'BEGIN; ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0); COMMIT;',
+  'a drop and an ADD CONSTRAINT outside a transaction': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c; ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0);',
+  'an ADD CONSTRAINT of another name than the one dropped': 'BEGIN; ALTER TABLE t DROP CONSTRAINT IF EXISTS c; ALTER TABLE t ADD CONSTRAINT d CHECK (a > 0); COMMIT;',
+  'an ADD CONSTRAINT that is not a CHECK': 'BEGIN; ALTER TABLE t DROP CONSTRAINT IF EXISTS c; ALTER TABLE t ADD CONSTRAINT c FOREIGN KEY (a) REFERENCES u (id); COMMIT;',
+  'a CHECK followed by a column drop in the same ALTER (review repro)': 'BEGIN; ALTER TABLE t DROP CONSTRAINT IF EXISTS c; ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0), DROP COLUMN x; COMMIT;',
+  'a drop in one transaction, the ADD in the next': 'BEGIN; ALTER TABLE t DROP CONSTRAINT IF EXISTS c; COMMIT; BEGIN; ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0); COMMIT;',
+  'a drop outside the transaction that holds the ADD': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS c; BEGIN; ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0); COMMIT;',
   'an unbalanced BEGIN': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int);',
   'a psql meta-command': '\\gexec',
   'an E-string whose \' hides a DELETE (reviewed repro)': "COMMENT ON TABLE t IS E'it\\''; DELETE FROM t; COMMENT ON TABLE t IS 'x';",
@@ -82,6 +89,8 @@ const mustReplay = {
   'a wrapped table': 'BEGIN; CREATE TABLE IF NOT EXISTS t (a int); COMMIT;',
   'a statement with no final semicolon': 'CREATE INDEX IF NOT EXISTS i ON t (a)',
   'a sequence': 'CREATE SEQUENCE IF NOT EXISTS s AS integer NO CYCLE;',
+  'a check dropped and added again in a transaction': 'BEGIN; ALTER TABLE t DROP CONSTRAINT IF EXISTS "c"; ALTER TABLE t ADD CONSTRAINT "c" CHECK ("a" IN (\'x\', \'y\')); COMMIT;',
+  'a check with nested parentheses': 'BEGIN; ALTER TABLE t DROP CONSTRAINT IF EXISTS c; ALTER TABLE t ADD CONSTRAINT c CHECK ((a > 0) AND (b IN (1, 2))); COMMIT;',
   'a constraint dropped if it exists': 'ALTER TABLE t DROP CONSTRAINT IF EXISTS t_name_check;',
 };
 for (const [name, sql] of Object.entries(mustReplay)) check(classify(sql).kind === 'schema', `${name} is replayed`);

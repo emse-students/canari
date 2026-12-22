@@ -125,7 +125,7 @@
   style="background: linear-gradient(135deg, var(--color-ach-fam-debut-a), var(--color-ach-fam-endurance-b));"
   data-testid="player-record"
 >
-  <MinesweeperAchievementBadge id="kachow" colour="chrono" size={68} />
+  <MinesweeperAchievementBadge id="kachow" ring="gold" size={68} />
   <div class="min-w-0">
     <p class="text-2xs flex items-center gap-2 font-bold">
       {self ? m.minesweeper_stats_record_label() : m.minesweeper_stats_record_label_other()}

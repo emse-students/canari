@@ -1,6 +1,6 @@
 ## Frontend hygiene: storage failures, silent catches, noise, residuals and SvelteKit 3
 
-target: 1.11.3
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -8,44 +8,35 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 Svelte 5 warns `derived_inert` when a derived whose owner block is `INERT` (outro running) or destroyed is read from OUTSIDE that block (an async continuation, a callback, a parent reading a child's derived). It is not a read inside a teardown. Seen on the Pixel after salon sends (48 lines) and on web Firefox on opening a conversation or a profile (7 lines); not reproduced on desktop Chrome (2026-11-12). The in-app log keeps no stack, so the component is not named; the audit (`utils/svelteWarningAudit.ts`) now observes the in-app log wrapper, so the NEXT log carries the reading frames.
 
+**2026-12-20:** no log with the reading frames exists in the repo or the wiki yet, so the component stays unnamed and a test without a reproduction would prove nothing; it waits for the first log of a build carrying the audit.
+
 **Build:** name the component from the first log that carries the frames, then fix where it reads (most likely a value captured before an `await` and read after its block went). **Check:** a test that opens the view / sends and unmounts, with no `derived_inert` line.
 
 ### P3 - the console lines met during the web readings of 2026-12-04 that are neither expected nor necessary
 
-Each is the visible end of something upstream ("NOISE IS NEVER ACCEPTABLE"). Open:
+Each is the visible end of something upstream ("NOISE IS NEVER ACCEPTABLE"). The revocation-check line is fixed (typed `SessionExpiredError`, info, nothing asked). Open:
 
-1. **`[PENDING] pull ... on a DESTROYED MLS client`** (`BaseMlsService.ts:4342`): a caller holds a destroyed client; the caller is not yet found. Name it (stack at the line) and stop it pulling.
-2. **`[MLS] revocation check not answered - treated as NOT revoked: SessionExpiredError`** (`mlsDeliveryApi.ts:1668`, at `warn`): a fallback taken on the device a `device_revoked` frame just revoked; the check uses a token that died with the session, so the answer was already known. Needs a design pass: do not ask on an ended session.
-3. **`[RESET] CanariDBLog is still open elsewhere - delete deferred`** (`utils/indexedDbDelete.ts:35`): the wipe races its own log database. Needs a design pass: close the log DB before the delete.
+1. **`[PENDING] pull ... on a DESTROYED MLS client`** (`BaseMlsService.ts`): a caller holds a destroyed client. The line now carries the asker's frames (`utils/stackFrames.ts`); the next log names it, then stop it pulling. The login's catch-up (`initializeConnection`) and the Welcome pull (`recovery.ts`) were read and are not it.
+2. **`[CanariDBLog] is still open elsewhere - delete deferred`** (`utils/indexedDbDelete.ts:35`): NOT explained. Read 2026-12-20: `deviceReset` closes the log connection before the delete, and the log's own connection answers a `versionchange` delete with `end`, so a same-document holder cannot block it; the holder is another document without that handler (a tab or worker on an older build, plausible during a deploy). Closing earlier or awaiting the in-flight flush was tried and did not change a fake-indexeddb delete, so nothing was shipped. Needs a reading that names the other holder (tab count, build) before a fix.
 
-**Check:** a web reading of sign-out and a device revocation shows none of the three lines.
+**Check:** a web reading of sign-out and a device revocation shows none of the two lines.
 
 ### P3 - the small residuals the 1.8.3 and 1.8.4 reviews left, each with the test that closes it
 
 Each line is deleted when it ships.
 
-1. **Android banner instants.** `SupersededLines.actionInstants` (`SupersededLines.kt:59`) uses the replayed message's instants when the newest line is a placeholder, so "Marquer comme lu" can name an older instant than the newest shown line. Use the max instants across the shown lines; extend `SupersededLinesTest`. Also check that a `notify` throw from the system server (`RemoteException`, `DeadSystemException`) is classified as kept, not FAILED.
-3. **The link preview.** `LinkPreviewCard.svelte`: the wide-cover probe duplicates the Open Graph picture's probe (one helper), and the square-to-wide swap flashes.
-5. **A landing counted as a gesture.** `notifNav.navigate` calls `advanceSelectionTurn`, so a completed landing counts as a reader gesture; give landings their own cause. `followPendingChatOpening.svelte.test.ts` asserts by reading the source of `MainChatPage.svelte`, a weak test: replace it with a behavioural one.
-8. **A `set-caches` run killed between its `.env` write and the recreate.** The `.env` then holds `AUTHENTIK_CACHE__TIMEOUT_*=0` lines no running container carries, and a rerun is REFUSED by the "nothing staged by hand rides along" check (fail-safe). Fix: `set-caches` treats those exact lines at `0` as the value it is about to write; `authentik-release.test.sh` plants a killed run and asserts the rerun recreates and passes.
+1. **A system-server throw while replaying a held frame is settled as FAILED.** `notify` rethrows a binder `RemoteException` (a `DeadSystemException` when the system died); keeping the frame (`STATE_BUSY`, retried by the job) was tried and REFUSED in review of #5173. Conditions to build it: (a) termination needs a durable bounded count or a proof - `RemoteException` also covers `TransactionTooLargeException`, deterministic for one frame, which would be kept for ever and stop its conversation's run (`stopsRun`); (b) the retry must not re-decrypt - the frame was already decrypted before the failed `notify` (`CanariFirebaseMessagingService.kt` ~6457), no decrypt cache exists, and MLS may refuse a second decrypt and DROP the message - so keep the plaintext or the decrypted line across the retry. Test: a throw N times ends settled; a retry after a failed post never decrypts twice.
+3. **A landing counted as a gesture - the test half.** The cause half shipped (`advanceSelectionTurn('gesture' | 'landing')`, the skipped selection's line names which one it met). `followPendingChatOpening.svelte.test.ts` still asserts by reading the source of `MainChatPage.svelte` (last case): replace it with a behavioural test once a mounted `MainChatPage` harness exists (no test mounts it today).
 
 ### P3 - about a hundred promise rejections in the frontend end in an empty handler: triage owed, no fix yet
 
-`silentCatchRatchet.test.ts` holds the count of the remaining shapes per file and fails on a new one (`git grep -nE '\.catch\(\(\) => (\{\}|undefined|null)\)' -- frontend/src`, tests excluded: 76 on 2026-12-16). The rule: ask of each handler whether it is the ONLY reader of the rejection. Another reader has it: leave it, with a comment naming that reader when not on the next line. A value the caller branches on: the branch logs. Nobody else reads it: `swallowed(tag, what)` (`utils/swallowed.ts`).
+`silentCatchRatchet.test.ts` holds the count of the remaining shapes per file and fails on a new one (`git grep -nE '\.catch\(\(\) => (\{\}|undefined|null)\)' -- frontend/src`, tests excluded: 76 on 2026-12-16, 70 on 2026-12-21, 62 on 2026-12-22, **59 after the three 409 bodies of `mlsDeliveryApi.ts` moved to `readJsonBody`**). The rule: ask of each handler whether it is the ONLY reader of the rejection. Another reader has it: leave it, with a comment naming that reader when not on the next line. A value the caller branches on: the branch logs. Nobody else reads it: `swallowed(tag, what)` (`utils/swallowed.ts`), or `readJsonBody` for a refusal's body.
 
-**Left:** `BaseMlsService.ts` (11), `mlsDeliveryApi.ts` (8), `progressDeadline.ts` (4), `initializeConnection.ts`, `setupMessageHandler.ts` (MLS worker area), the mail files, `callGroupCurrent.ts` and the `.catch(() => null)` values of the calendar and forms routes. Each row becomes a one-line comment naming the other reader, or `swallowed`; lower the ratchet count with each pass.
+**Left (2026-12-22 pass done: the body releases of `progressDeadline.ts`, the mailbox barrier's pull, the Tauri fetch install, and the seven refusal-body reads (lydia, profile edit, Alumni merge, device binding, the self and direct conversation 409s, the device-deletion 409) now log; what remains was READ and is a tail whose other reader is named in its own comment):** the promise-chain tails (`BaseMlsService.ts` 10, `TauriMlsService.ts`, `callGroupCurrent.ts`, the mail files, the graine chains, `mediaCacheLedger.ts`, `outbox.ts`, `history.ts`), the `handled up front` marks (`outboxBlob.ts`, `segmentedMediaStream.ts`, `callNoiseSuppression.ts`, `mediaBodyReader.ts`, `callKeyRollover.ts`) and the values with a logging branch (`+page.ts`, `db.ts`, `actions.ts`). A pass from here either proves a row unreachable with a test (a tail whose promise no one awaits) or leaves it; lower the ratchet count with each.
 
 ### P3 - SvelteKit 3: what the audit of #2613 left open (2026-10-28)
 
-1. **`version.pollInterval: 0` does not stop Kit 3's version check** (a `visibilitychange` to visible and every window `focus` call `updated.check()`), so every resume fetches `/_app/version.json` once: a second owner of the stale-build question `staleBuild.ts` answers. **Closes** when `staleBuild` reads `updated.current` (one owner) or the fetch is measured and accepted here.
-2. **The history-state format changed** (`sveltekit:metadata`): one Back after a deploy onto an entry written by the OLD build changes the URL and not the page (read, not reproduced). **Closes** with one reproduction on dev across a pre-release, then nothing or a reload on an entry without the new metadata.
-6. **A shallow `goto` replaced `replaceState`**, is async, runs `beforeNavigate` / `onNavigate` / `afterNavigate` and can abort a navigation in flight. NOT guarded: `reels/ReelCapture.svelte`'s `afterNavigate` (a shallow update resets `leaving`), `routes/calendar/+page.svelte`'s `afterNavigate` (re-reads `?association=` on a shallow update), and the shop's `onMount` shallow `goto`. **Closes** with each guarded on `nav.shallow` or shown harmless by a test.
-
-### P3 - the mention list fed from a conversation's roster tells no homonyms apart and shows a merging duplicate
-
-The pickers that search carry each row's earliest promo and formation, and `distinguishHomonyms` adds them where two shown rows share a name. The MENTION list (`components/shared/MentionDropdown.svelte`), fed from the roster, has neither: two same-name members read identical, the `[PICKER] homonyms with nothing to tell apart` warning repeats at every keystroke (noise), and an account mid Alumni merge that is already a member is offered.
-
-**Build:** the roster rows reach `MentionDropdown` with the same `UserSearchRow` fields (promo, formation, merging flag), and the warning is computed once per list. **Test:** two roster members share a name and show their promos; the merging duplicate is absent.
+1. **The history-state format changed** (`sveltekit:metadata`): one Back after a deploy onto an entry written by the OLD build changes the URL and not the page (read, not reproduced). **Closes** with one reproduction on dev across a pre-release, then nothing or a reload on an entry without the new metadata.
 
 ### P3 - WebKit's `UnknownError` "Connection to Indexed Database server lost" is not classified as a closed connection (review of #4488, 2026-12-06)
 

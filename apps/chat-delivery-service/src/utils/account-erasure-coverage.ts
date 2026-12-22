@@ -66,6 +66,9 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // The same rows: the erasure deletes every receipt the account's devices wrote, by its sender id.
   'SentFrameReceipt.senderDeviceId': { action: 'delete' },
   'UserDismissedGroup.userId': { action: 'delete' },
+  // The endings feed (migration 066): who lost which conversation, and each device's cursor.
+  'GroupEnding.userId': { action: 'delete' },
+  'EndedFeedCursor.userId': { action: 'delete' },
   // The uninvited-entry count (migration 053): pseudonymous, re-identifiable by the device id.
   'UninvitedEntry.entrantUserDevice': {
     action: 'delete',

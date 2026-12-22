@@ -45,4 +45,16 @@ export class Workspace {
 
   @CreateDateColumn()
   createdAt: Date;
+
+  /**
+   * The revision of the community's name and slug (sealed-names, slice E1b, migration 241): bumped
+   * by every plaintext write of them, so a sealed record's clear `basedOnPlainRev` compares with it
+   * without opening anything. bigint, read as a string by the driver.
+   */
+  @Column({ type: 'bigint', default: 0 })
+  plainRevState: string;
+
+  /** The revision of the roles' display labels, bumped by every label write (same rule). */
+  @Column({ type: 'bigint', default: 0 })
+  plainRevRoles: string;
 }

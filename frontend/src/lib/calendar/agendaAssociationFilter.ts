@@ -38,6 +38,36 @@ export function applyAssociationFilter(
   return events.filter((event) => eventIsShown(event, hidden));
 }
 
+/**
+ * The associations the filter menu lists (owner, 2026-12-21: "only the ones that have events").
+ *
+ * An association is listed when at least one event of `events` names it as owner or co-owner.
+ * `events` MUST be the period's events BEFORE the hide filter: the list is what would show if
+ * nothing were hidden, so a hidden association with events stays listed (unchecked) and one without
+ * is not listed, its hidden state kept untouched by the caller. `associations` keeps its order.
+ * Breaks and neutral "Campus" events own no listed association.
+ *
+ * "THE PERIOD" IS WHAT IS LOADED: a month on the desktop grid, but on the phone the rolling window,
+ * which grows by three months as the reader scrolls. An association whose events all lie in months
+ * the window has not reached yet is missing from the menu until the reader scrolls there (accepted,
+ * owner brief 2026-12-21: asking the server for who has events would be a second endpoint for a menu).
+ */
+export function associationsWithEvents<T extends { id: string }>(
+  associations: readonly T[],
+  events: readonly AssociationCalendarFeedEvent[]
+): T[] {
+  const active = new Set<string>();
+  for (const event of events) {
+    if (event.kind === 'break' || isNeutralEvent(event)) continue;
+    for (const owner of eventOwners(event)) active.add(owner.associationId);
+  }
+  const listed = associations.filter((a) => active.has(a.id));
+  Log.d(
+    `calendar.associationFilter: ${listed.length}/${associations.length} associations listed (${active.size} with events)`
+  );
+  return listed;
+}
+
 /** `hidden` with `id` flipped: hidden becomes shown and the other way round. */
 export function toggleHiddenAssociation(hidden: ReadonlySet<string>, id: string): Set<string> {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- a plain copy, returned and stored whole

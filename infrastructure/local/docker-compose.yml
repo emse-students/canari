@@ -554,6 +554,8 @@ services:
       CANAQUIZ_ENABLED: ${CANAQUIZ_ENABLED:-true}
       # The VSS reporting scheme's routes: 404 unless exactly `true` (docs/wiki/vss-reporting.md).
       VSS_ENABLED: ${VSS_ENABLED:-true}
+      # The sealed community state writer (sealed-names E1b): off unless exactly `true`.
+      SEALED_STATE_WRITER_ENABLED: ${SEALED_STATE_WRITER_ENABLED:-false}
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
       # nothing unless this is exactly `true`. render-env.sh computes it - `true` on both
       # estates (production since the measurement of 2026-12-17). OFF by default HERE, empty included:
@@ -585,6 +587,7 @@ services:
       # repository and its API is reached with this key; without it that seam behaves differently
       # here than in production, silently.
       CERCLE_API_KEY: ${CERCLE_API_KEY:-}
+      MIGALLERY_NOTICE_KEY: ${MIGALLERY_NOTICE_KEY:-}
     depends_on:
       postgres:
         condition: service_started
@@ -667,6 +670,8 @@ services:
     build:
       context: ../../
       dockerfile: infrastructure/local/Dockerfile.frontend
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
     ports:
       # 8081 rather than 80: port 80 is taken often enough on a workstation, and the number is read
       # from `CANARI_LOCAL_API_PORT` on the vite side so a second estate can move it.

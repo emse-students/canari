@@ -87,6 +87,10 @@ reading is not voided by the rig. Not here: the checks themselves ([index](devic
   edge gestures from x >= 80. Back (`KEYCODE_BACK`) is the same Back as the gesture's.
 - The accessibility tree does not reflect an inner scroll container's offset in this WebView; witness a scroll
   by CDP `scrollTop` across a real swipe. `uiautomator dump` can return the photo picker's stale window.
+- **`uiautomator dump` can write NOTHING and still exit 0** while an android-mcp server holds the
+  accessibility service (2026-12-20, the Mi 9T). A `cat /sdcard/u.xml` then reads an OLD capture,
+  and two sessions each took the other for a script driving the phone. Run `rm` on the file before every dump,
+  and treat a missing file as "no reading". Judge the screen on `adb exec-out screencap`.
 - A DevTools `Emulation` override lives only as long as the connection that set it: a phone-width flow is ONE
   script. `Page.captureScreenshot` can clip what `adb screencap` shows whole: judge a layout on `adb screencap`.
 - `cdp.mjs click` mis-hits while the keyboard pans, and scrolls its target into view first (it moved a reel

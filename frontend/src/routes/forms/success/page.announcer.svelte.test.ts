@@ -75,7 +75,7 @@ describe('the payment return announces its own answer', () => {
     const { region, settle } = await render();
     await settle();
     const link = [...document.querySelectorAll('a')].find(
-      (a) => a.textContent?.trim() === m.form_success_back_to_form()
+      (a) => a.textContent?.trim() === m.form_success_open_form()
     );
     expect(link, 'the way back is drawn').toBeTruthy();
     expect(region().contains(link!)).toBe(false);

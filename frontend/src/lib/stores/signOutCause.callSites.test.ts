@@ -45,6 +45,7 @@ const EXITS = [
     ['platform-gate'],
   ],
   ['lib/components/shared/IdentitySplitOverlay.svelte', 'handleSignOut', ['identity-split']],
+  ['lib/components/shared/AccountSuspendedOverlay.svelte', 'signOut', ['account-suspended']],
   ['lib/components/settings/SettingsDangerZone.svelte', 'handleDeleteAccount', ['account-deleted']],
   [
     'lib/composables/session/sessionAuth.ts',
@@ -82,12 +83,20 @@ describe('every sign-out exit names itself', () => {
 
 describe('every sign-out a person presses says the owed mails first (D16)', () => {
   const CHOSEN = EXITS.filter(([, , labels]) =>
-    labels.some((l) => ['chosen', 'pin-gate', 'platform-gate', 'identity-split'].includes(l))
+    labels.some((l) =>
+      ['chosen', 'pin-gate', 'platform-gate', 'identity-split', 'account-suspended'].includes(l)
+    )
   );
 
-  it('covers the five buttons', () => {
+  it('covers the six buttons', () => {
     expect(CHOSEN.map(([, fn]) => fn).sort()).toEqual(
-      ['handleMaintenanceLogout', 'handlePinSignOut', 'handleSignOut', 'signOutByChoice'].sort()
+      [
+        'handleMaintenanceLogout',
+        'handlePinSignOut',
+        'handleSignOut',
+        'signOut',
+        'signOutByChoice',
+      ].sort()
     );
   });
 

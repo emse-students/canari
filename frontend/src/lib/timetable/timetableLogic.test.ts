@@ -9,6 +9,7 @@ import {
   monthGrid,
   readWindow,
   startOfWeek,
+  stepAnchor,
   toCalEvents,
   toHttpsLink,
   touchesDay,
@@ -33,6 +34,7 @@ function lesson(day: Date, h1: number, h2: number, title = 'Cours'): CalEvent {
     linkName: 'A',
     color: '#2f6fed',
     uid: title,
+    occ: '',
     title,
     allDay: false,
     start: new Date(day.getFullYear(), day.getMonth(), day.getDate(), h1),
@@ -58,6 +60,40 @@ describe('weeks and months', () => {
     expect(weeks[0][0].getDate()).toBe(26); // 26 October
     expect(weeks[weeks.length - 1][6].getDate()).toBe(6); // 6 December
     expect(weeks.every((w) => w.length === 7)).toBe(true);
+  });
+});
+
+describe('the previous and next arrows', () => {
+  const wed = new Date(2026, 11, 16, 9, 30);
+
+  it('moves the phone day by a whole week, keeping the weekday', () => {
+    for (const view of ['day', 'week', 'list'] as const) {
+      const next = stepAnchor(view, wed, 1);
+      expect([next.getDate(), next.getMonth(), next.getDay()]).toEqual([23, 11, 3]);
+      const prev = stepAnchor(view, wed, -1);
+      expect([prev.getDate(), prev.getMonth(), prev.getDay()]).toEqual([9, 11, 3]);
+    }
+  });
+
+  it('crosses a month and a year edge without losing the weekday', () => {
+    const sat = new Date(2026, 11, 26);
+    const next = stepAnchor('day', sat, 1);
+    expect([next.getFullYear(), next.getMonth(), next.getDate(), next.getDay()]).toEqual([
+      2027, 0, 2, 6,
+    ]);
+    expect(stepAnchor('day', next, -1).getDate()).toBe(26);
+  });
+
+  it('keeps the weekday across a clock change', () => {
+    const sun = new Date(2026, 2, 22); // the week before the spring clock change (29 March)
+    expect(stepAnchor('day', sun, 1).getDay()).toBe(0);
+    expect(stepAnchor('day', sun, 1).getDate()).toBe(29);
+  });
+
+  it('moves the month view by one month, to its first day', () => {
+    const next = stepAnchor('month', new Date(2026, 11, 16), 1);
+    expect([next.getFullYear(), next.getMonth(), next.getDate()]).toEqual([2027, 0, 1]);
+    expect(stepAnchor('month', new Date(2026, 0, 31), 1).getMonth()).toBe(1);
   });
 });
 
@@ -129,6 +165,7 @@ describe('toCalEvents - "Mes liens"', () => {
       events: [
         {
           uid: '1',
+          occ: '',
           title: 'Algebre',
           start: '2026-11-09T08:00:00.000Z',
           end: '2026-11-09T09:00:00.000Z',
@@ -139,6 +176,7 @@ describe('toCalEvents - "Mes liens"', () => {
         },
         {
           uid: '2',
+          occ: '',
           title: 'Ferie',
           start: '2026-11-11',
           end: '2026-11-12',
@@ -156,6 +194,7 @@ describe('toCalEvents - "Mes liens"', () => {
       events: [
         {
           uid: '3',
+          occ: '',
           title: 'Sport',
           start: '2026-11-09T10:00:00.000Z',
           end: '2026-11-09T11:00:00.000Z',

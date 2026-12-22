@@ -8,6 +8,7 @@ import {
   mediaStartsMs,
   measuredPositionAt,
   segmentPositionAt,
+  arrivalMsAtMedia,
 } from './replayTimeline';
 import type { LiveReplaySegment } from './types';
 
@@ -125,5 +126,29 @@ describe('replayCoverOf', () => {
     expect(replayCoverOf({ liveId: 'l1', poster: null, posterKey: null })).toBeNull();
     expect(replayCoverOf({ liveId: 'l1', poster, posterKey: null })).toBeNull();
     expect(replayCoverOf({ liveId: null, poster, posterKey: 'k' })).toBeNull();
+  });
+});
+
+describe('arrivalMsAtMedia (the clock the kept chat lines are placed on)', () => {
+  const segs = [seg(0, 0), seg(1, 3000), seg(2, 6000)];
+  it('is the arrival time of the segment holding the picture plus the offset inside it', () => {
+    expect(arrivalMsAtMedia(segs, new Map(), 0)).toBe(0);
+    expect(arrivalMsAtMedia(segs, new Map(), 1500)).toBe(1500);
+    expect(arrivalMsAtMedia(segs, new Map(), 4000)).toBe(4000);
+  });
+  it('reads MEASURED media time: media running ahead of the live never shows a line early', () => {
+    // Segment 1 is measured at 3.5 s of media, though it arrived at 3 s: media 3.6 s is 100 ms into it.
+    const placed = new Map([
+      [0, 0],
+      [1, 3.5],
+      [2, 7],
+    ]);
+    expect(arrivalMsAtMedia(segs, placed, 3600)).toBe(3100);
+    // Never past the next segment's arrival.
+    expect(arrivalMsAtMedia(segs, new Map([[0, 0]]), 5000)).toBeLessThanOrEqual(6000);
+  });
+  it('is null with no segment, and the same answer for the same inputs', () => {
+    expect(arrivalMsAtMedia([], new Map(), 1000)).toBeNull();
+    expect(arrivalMsAtMedia(segs, new Map(), 2500)).toBe(arrivalMsAtMedia(segs, new Map(), 2500));
   });
 });

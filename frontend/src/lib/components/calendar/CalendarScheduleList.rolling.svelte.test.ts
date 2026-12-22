@@ -91,6 +91,12 @@ function stubWindow(from: Date, to: Date) {
     get from() {
       return from;
     },
+    get today() {
+      return from;
+    },
+    get generation() {
+      return 0;
+    },
     get to() {
       return to;
     },

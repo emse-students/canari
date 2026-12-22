@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { Grip } from '@lucide/svelte';
   import { clickOutside } from '$lib/actions/clickOutside';
   import { portal } from '$lib/actions/portal';
@@ -65,8 +66,9 @@
 </script>
 
 <div class="flex shrink-0 items-center" use:clickOutside={() => close('outside')}>
-  <button
-    bind:this={buttonEl}
+  <Button
+    variant="bare"
+    bind:el={buttonEl}
     type="button"
     onclick={toggle}
     aria-expanded={open}
@@ -78,7 +80,7 @@
       : 'text-text-muted'}"
   >
     <Grip size={22} strokeWidth={2.5} />
-  </button>
+  </Button>
 
   {#if open}
     <div

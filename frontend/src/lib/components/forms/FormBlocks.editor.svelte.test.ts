@@ -164,22 +164,19 @@ describe('a block on the list', () => {
 
 describe('the payload', () => {
   it('sends a block with a block fields alone, whatever the card held', () => {
-    const [text, image] = toFormItemsPayload(
-      [
-        {
-          id: 'b1',
-          type: 'text_block',
-          label: '',
-          description: 'Rendez-vous a 8h',
-          required: true,
-          options: [{ id: 'o', label: 'x' }],
-          rows: [],
-          scale: { min: 1, max: 5 },
-        },
-        { id: 'b2', type: 'image_block', label: 'Affiche', imageUrl: IMAGE, imageAlt: ' ' },
-      ],
-      true
-    ) as unknown as Record<string, unknown>[];
+    const [text, image] = toFormItemsPayload([
+      {
+        id: 'b1',
+        type: 'text_block',
+        label: '',
+        description: 'Rendez-vous a 8h',
+        required: true,
+        options: [{ id: 'o', label: 'x' }],
+        rows: [],
+        scale: { min: 1, max: 5 },
+      },
+      { id: 'b2', type: 'image_block', label: 'Affiche', imageUrl: IMAGE, imageAlt: ' ' },
+    ]) as unknown as Record<string, unknown>[];
     expect(text).toEqual({
       id: 'b1',
       type: 'text_block',

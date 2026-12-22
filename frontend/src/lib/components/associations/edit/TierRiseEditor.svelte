@@ -137,9 +137,9 @@
           <span class="shrink-0 tabular-nums">
             <span class="text-text-main text-sm font-bold">{formatAmount(quote.riseCents)}</span>
             {#if quote.fullCents !== null}
-              <span class="text-text-muted ml-1 text-xs line-through"
-                >{formatAmount(quote.fullCents)}</span
-              >
+              <span class="text-text-muted ml-1 text-xs line-through">
+                {formatAmount(quote.fullCents)}
+              </span>
             {/if}
           </span>
         </div>

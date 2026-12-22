@@ -42,7 +42,9 @@
       style:left="{b.x}px"
       style:top="{b.y}px"
       onanimationend={() => done(b.id)}
-      data-double-tap-heart><EmojiText text={emoji} /></span
+      data-double-tap-heart
     >
+      <EmojiText text={emoji} />
+    </span>
   {/each}
 </div>

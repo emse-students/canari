@@ -1,6 +1,6 @@
 ## P2 - MLS joins, Welcomes and the add lock
 
-target: 1.11.3
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -27,11 +27,11 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 ### P2 - a device that accuses frames falsely walks the whole online membership at every cold start (#3762)
 
 **Wrong (conditional):** since #3762 an ask raised by a frame the device cannot read carries `incomplete: true`; every member holding nothing the asker lacks answers `history_cannot_repair` and the asker elects the next, until `no_peer_online`
-([the fix](../protocols/history-reconciliation.md#the-fix-the-walk-advances-on-an-answer-built-2026-11-17)). A device that accuses frames it has already read (the TAB-3b shape, [its entry](../device-readings-1-10-1-web-b3.md)) makes EVERY member agree, so the walk costs about 2·N_online·M decrypts per cold start instead of about M (a 100-device salon: about 20 000 vs 100).
+([the fix](../protocols/history-reconciliation.md#the-fix-the-walk-advances-on-an-answer-built-2026-11-17)). A device that accuses frames it has already read (the TAB-3b shape, its entry) makes EVERY member agree, so the walk costs about 2·N_online·M decrypts per cold start instead of about M (a 100-device salon: about 20 000 vs 100).
 
 **State:** 17 hard-killed cold starts on builds carrying #3762 (dev, `1.7.0-alpha.9` and `alpha.11`, M = 38) raised 0 false accusations, so the cost is theoretical on the bench. **What reopens it:** one `frame never read here and unreadable for good` line on a revived seat (`BaseMlsService.ts`, the KILL rows assert it).
 
-**Build, if reopened** (a walk cap or a timer is NOT an answer: it would stop a really incomplete device too): (1) make the ratchet advance and its seen-mark one atomic write, the source fix, [TAB-3b](../device-readings-1-10-1-web-b3.md); (2) record a finished walk durably against the accused fingerprints and the roster that answered (shape of [WP-HOLD-NOTHING](../protocols/channel-encryption.md#24-a-history-ask-answered-i-hold-nothing-is-final-for-its-roster-wp-hold-nothing-decided-2026-10-18)); (3) prefer the frame sender in the election; (4) address `history_state` / `history_cannot_repair` instead of broadcasting.
+**Build, if reopened** (a walk cap or a timer is NOT an answer: it would stop a really incomplete device too): (1) make the ratchet advance and its seen-mark one atomic write, the source fix, TAB-3b; (2) record a finished walk durably against the accused fingerprints and the roster that answered (shape of [WP-HOLD-NOTHING](../protocols/channel-encryption.md#24-a-history-ask-answered-i-hold-nothing-is-final-for-its-roster-wp-hold-nothing-decided-2026-10-18)); (3) prefer the frame sender in the election; (4) address `history_state` / `history_cannot_repair` instead of broadcasting.
 
 ### P2 - A forked holder's republished base can send honest members to rung 2 (review of #2269, 2026-10-24, not built)
 

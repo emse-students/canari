@@ -1,5 +1,7 @@
 import { foldForSearch } from '$lib/utils/textFold';
 import type { ChatMessage } from '$lib/types';
+import { Log } from '$lib/utils/Log';
+import type { RosterIdentity } from '$lib/utils/users/rosterIdentity';
 
 /** One member of the conversation a mention picker is open in. */
 export interface MentionRosterMember {
@@ -145,6 +147,7 @@ export function suggestFromRoster(
     onUnnamed,
     index = new MentionNameIndex(),
     limit = MENTION_MAX_ROWS,
+    resolveIdentity,
   }: {
     excludeIds: readonly string[];
     resolveName: (id: string) => string | null;
@@ -154,11 +157,24 @@ export function suggestFromRoster(
     index?: MentionNameIndex;
     /** How many rows to return. */
     limit?: number;
+    /**
+     * What is known of a member beside the name (`rosterIdentity.ts`): its promo and formation ride
+     * on the row to tell homonyms apart, and an account mid Alumni merge is not offered - it is the
+     * same person as its target, who is a member too.
+     */
+    resolveIdentity?: (id: string) => RosterIdentity | null;
   }
-): { id: string; displayName: string }[] {
+): { id: string; displayName: string; promo?: number | null; formation?: string | null }[] {
   const excluded = new Set(excludeIds.map((id) => id.toLowerCase()));
   const queryWords = foldedWords(query);
-  const best: { id: string; displayName: string; folded: string; at: number }[] = [];
+  const best: {
+    id: string;
+    displayName: string;
+    folded: string;
+    at: number;
+    promo?: number | null;
+    formation?: string | null;
+  }[] = [];
   const seen = new Set<string>();
   const before = (a: { folded: string; at: number }, b: { folded: string; at: number }): boolean =>
     b.at - a.at < 0 || (a.at === b.at && a.folded.localeCompare(b.folded) < 0);
@@ -172,12 +188,20 @@ export function suggestFromRoster(
     }
     const entry = index.entry(key, name);
     if (!wordsMatchQuery(entry.words, queryWords)) continue;
+    const identity = resolveIdentity?.(member.id) ?? null;
+    if (identity?.merging) {
+      Log.d('mentionRoster', 'a member mid Alumni merge is not offered', {
+        id: member.id.slice(0, 8),
+      });
+      continue;
+    }
     seen.add(key);
     const row = {
       id: member.id,
       displayName: name,
       folded: entry.folded,
       at: member.lastSpokeAt ?? 0,
+      ...(identity ? { promo: identity.promo, formation: identity.formation } : {}),
     };
     if (best.length === limit && !before(row, best[best.length - 1])) continue;
     let i = best.length;
@@ -185,7 +209,11 @@ export function suggestFromRoster(
     best.splice(i, 0, row);
     if (best.length > limit) best.pop();
   }
-  return best.map(({ id, displayName }) => ({ id, displayName }));
+  return best.map(({ id, displayName, promo, formation }) => ({
+    id,
+    displayName,
+    ...(promo !== undefined ? { promo, formation } : {}),
+  }));
 }
 
 /**

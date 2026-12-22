@@ -7,6 +7,8 @@
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import Toggle from '$lib/components/ui/Toggle.svelte';
+  import { notificationPreferences } from '$lib/stores/notificationPreferences.svelte';
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
@@ -68,7 +70,27 @@
     }
   }
 
-  onMount(() => void load());
+  /**
+   * THE NEUTRAL "NEW ACTIVITY" PUSH (owner, 2026-12-19): ONE push-only switch, off until turned on, drawn
+   * here and nowhere in the general notification settings (`SWITCHED_ELSEWHERE_CATEGORIES`). Turning
+   * it on asks the account's own stored set, like every other switch.
+   */
+  let activityFailed = $state(false);
+  const activityOn = $derived(notificationPreferences.isPushEnabled('referent_activity'));
+
+  async function toggleActivity(): Promise<void> {
+    activityFailed = false;
+    const on = !notificationPreferences.isPushEnabled('referent_activity');
+    Log.d('VSS', `the activity push is switched ${on ? 'on' : 'off'}`);
+    const ok = await notificationPreferences.setPushEnabled('referent_activity', on);
+    if (!ok) Log.d('VSS', 'the activity push switch was not saved');
+    activityFailed = !ok;
+  }
+
+  onMount(() => {
+    void load();
+    void notificationPreferences.load();
+  });
 </script>
 
 <PageContainer width="reading">
@@ -104,6 +126,18 @@
       {/each}
     </ul>
   {/if}
+  <div class="mt-6" data-testid="vss-activity-switch">
+    <Toggle
+      layout="row"
+      checked={activityOn}
+      label={m.vss_ref_activity_label()}
+      hint={m.vss_ref_activity_hint()}
+      onchange={() => void toggleActivity()}
+    />
+    {#if activityFailed}
+      <p class="text-red-err mt-2 text-sm" role="alert">{m.vss_ref_activity_error()}</p>
+    {/if}
+  </div>
   <Button variant="secondary" class="mt-6" href={resolve('/vss/referents/join')}>
     <ScanLine size={16} class="mr-1.5" />{m.vss_ref_join()}
   </Button>

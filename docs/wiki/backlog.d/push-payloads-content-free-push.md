@@ -1,6 +1,6 @@
 ## P1 - Push payloads: nothing for Google and Apple, and the production week
 
-target: 1.11.3
+target: 1.12.2
 
 ### P1 - content-free push: the 7-day production measure of `wake` (G6)
 
@@ -35,9 +35,24 @@ SELECT platform, app_version, notification_state,
 
 **Read the `platform` rows apart (WP-W5, iOS declares version 2).** G6 is judged on the `android` rows. An iPhone with notifications denied still registers version 2 and is woken but never fetches, so its `woken` without answers would inflate `unfetched_pct` if the platforms were summed; the `ios` row is read on its own, by `notification_state`.
 
+_2026-12-22 (reading by the lead, read-only, ~06:45 UTC): the 1 % rule, read naively, fails: `push_delivery_daily` `message/visible` android, 2026-12-15 to 12-21, 1013 `woken` against 925 `served` (8.7 %); `push_wake_daily` over its 7 days gives 3.1 % (band `1.12`/on 5.28 %, `1.11`/on 1.29 %, the rest 0). But `woken - served` counts as lost the wakes the device reports `foreground` (`WakeDeviceOutcome`, `push-delivery-records.ts`: the app was in front, the frame arrived over the socket and nothing was fetched), which are delivered. Counting them: 2026-12-17 to 12-21, 604 woken, 585 served, 18 foreground, so **1 unfetched (0.17 %), under the threshold**; the two `held` were `recovered`. The gap sits on 2026-12-15 (10) and 2026-12-16 (59), the day `1.11.1` was deployed, before the device reports existed. iOS, first day (2026-12-21, `1.12`): 126 woken, 123 served, read apart. Decision (lead, reversible, charter principle 1 first): production STAYS on `wake`; the measure is `woken - served - foreground` from now on, and G6 concludes on the 7 clean days 2026-12-17 to 2026-12-23, read on 2026-12-24 with the query below plus the `foreground` term._
+
+The `foreground` term is not in `push_wake_daily`; it lives in `push_delivery_daily` under kind `wake_device` (same `code` `message/visible`, the platform of the device's registration), so the corrected day totals are read there:
+
+```sql
+SELECT day,
+       SUM(count) FILTER (WHERE outcome = 'woken')      AS woken,
+       SUM(count) FILTER (WHERE outcome = 'served')     AS served,
+       SUM(count) FILTER (WHERE outcome = 'foreground') AS foreground
+  FROM push_delivery_daily
+ WHERE platform = 'android' AND code = 'message/visible'
+   AND day >= (now() AT TIME ZONE 'UTC')::date - 6
+ GROUP BY 1 ORDER BY 1;
+```
+
 _2026-12-15 (interim reading by the lead, read-only, ~16:10 UTC, counts only; NOT concluded): only 1.5 days have passed since the 2026-12-14 11:32 UTC switch, all wakes are android. `message/visible`: 2026-12-14 227 woken, 224 served (1.32 %); 2026-12-15 so far 147 woken, 138 served (6.1 %, the day is incomplete); cumulative 374 woken, 362 served, so **3.2 % unfetched, above the 1 % threshold**. `message/silent`: 762 woken, 736 served, 4 gone. The 7-day window continues to about 2026-12-21; the rule "above 1 % over the week, the switch goes back to `full`" applies at its end. Trending above the threshold ([decisions](../decisions/2026-12-15/timed-production-readings-may-conclude-early.md))._
 
-Step 2 (the internal pushes) is [its own entry](push-payloads-1-10-4-internal-pushes-and-android-wakes.md#p1---content-free-push-step-2-the-internal-pushes-sendpushtouser-salons-social-forms-the-call-ring) and starts once G6 holds.
+**Step 2, the internal pushes (`sendPushToUser`: salons, social, forms, the call ring): nothing is left to BUILD** (its own entry was closed 2026-12-19). The server half (WP-W3, migration 046 `push_envelope`, `GET /mls/push/wake?envelopeId=`) is inert until a client declares `wakeVersion` 2. Android declares it (WP-W4, built 2026-12-16; read on the Mi 9T 2026-12-19, its step 6 failure fixed by `HeldFrames.admission` (#5042) and read PASS, readings, [as built](../protocols/content-free-push-wp-w4.md)) and iOS declares it (WP-W5, shipped in `1.12.0`, [as built](../protocols/content-free-push-wp-w5.md)). What remains is only what depends on G6 above: the production `push_wake_daily` rows under `envelope` once a stable carrying both declarations is installed, and the switch staying on `wake` while `unfetched_pct` holds ([design](../protocols/content-free-push.md)).
 
 ### P1 - push payloads carry nothing for Google and Apple (owner, recorded 2026-11-01; decided and built 2026-11-02, switch OFF; raised from P2 on 2026-11-10 by principle 1 of the charter)
 
@@ -46,7 +61,7 @@ Built and in production on `wake`: the switch, the wake send and `GET /api/mls/p
 readings. The mechanism, the switch and its flip and revert are in
 [content-free-push](../protocols/content-free-push.md). What is left is the iOS gate below and the G6
 window above; the steps behind them are WP-W4 (`1.11.1`), WP-W5 and WP-W3c (`1.11.2`) and WP-W7
-(`1.12.0`), each its own entry.
+(`1.12.1`), each its own entry.
 
 #### Readings owed (the code is verified only by COMPILING, and iOS not even that before a release)
 

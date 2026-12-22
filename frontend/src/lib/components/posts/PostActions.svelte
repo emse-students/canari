@@ -155,11 +155,9 @@
       data-post-react
     >
       {#if userReaction}
-        <span class="text-lg" aria-hidden="true"
-          ><EmojiText
-            text={reactionList.find((r) => r.type === userReaction)?.emoji ?? '😊'}
-          /></span
-        >
+        <span class="text-lg" aria-hidden="true">
+          <EmojiText text={reactionList.find((r) => r.type === userReaction)?.emoji ?? '😊'} />
+        </span>
       {:else}
         <FaceSlightlySmiling size={20} />
       {/if}

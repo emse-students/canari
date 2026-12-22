@@ -342,8 +342,10 @@
             onDownload?.();
           }}
           class="text-xs font-bold underline"
-          aria-label={m.msg_download_voice_message_label()}>{m.common_download_label()}</Button
+          aria-label={m.msg_download_voice_message_label()}
         >
+          {m.common_download_label()}
+        </Button>
       {/if}
     </div>
   {:else}

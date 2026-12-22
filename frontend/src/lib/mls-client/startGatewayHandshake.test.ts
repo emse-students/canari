@@ -43,6 +43,11 @@ const { SessionExpiredError, SessionEndedByDeviceRevocationError, SignOutInProgr
     return { SessionExpiredError, SessionEndedByDeviceRevocationError, SignOutInProgressError };
   });
 
+// The suspension probe makes a real authenticated read after a refused gateway open: not under test here.
+vi.mock('$lib/utils/suspensionProbe', () => ({
+  probeSuspensionOnce: vi.fn(async () => undefined),
+  rearmSuspensionProbe: vi.fn(),
+}));
 vi.mock('$lib/stores/auth', () => ({
   getToken: () => getTokenMock(),
   signOutGeneration: () => 0,

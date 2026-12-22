@@ -83,11 +83,20 @@ afterEach(() => {
 async function crashAPage(): Promise<HTMLElement> {
   // Kit's `RenderNode` and `Props` are `$state` classes in a `.svelte.js` module this suite does not
   // compile from `node_modules`; Root reads only these fields, once, so plain objects stand in.
+  // Since Kit 3.5.3 Root arms a boundary only on a `guarded` node, which the real class sets from
+  // `!!error` (`props.svelte.js`): the layout has no error page of its own, the page node has one.
   const tree = {
     component: KitLayoutStub,
     error: undefined,
+    guarded: false,
     data: {},
-    child: { component: ThrowingPageStub, error: ErrorPage, data: {}, child: undefined },
+    child: {
+      component: ThrowingPageStub,
+      error: ErrorPage,
+      guarded: true,
+      data: {},
+      child: undefined,
+    },
   };
   const resetters = new Set<() => void>();
   const props = {
@@ -138,7 +147,7 @@ describe('a page that crashes under SvelteKit 3', () => {
     const buttons = [...target.querySelectorAll('button')];
     expect(buttons.map((b) => b.textContent?.trim())).toEqual([
       m.common_retry_button(),
-      m.error_back_home(),
+      m.error_go_home(),
     ]);
   });
 
@@ -159,7 +168,7 @@ describe('a page that crashes under SvelteKit 3', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const target = await crashAPage();
     const home = [...target.querySelectorAll('button')].find(
-      (b) => b.textContent?.trim() === m.error_back_home()
+      (b) => b.textContent?.trim() === m.error_go_home()
     )!;
     home.click();
     expect(nav.goto).toHaveBeenCalledWith('/posts', { replace: true });
@@ -181,7 +190,7 @@ describe('the error page for an answer that is not a crash', () => {
     // Kit's English status text is never printed raw under a localized button.
     expect(target.textContent).not.toContain('Not Found');
     const buttons = [...target.querySelectorAll('button')];
-    expect(buttons.map((b) => b.textContent?.trim())).toEqual([m.error_back_home()]);
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual([m.error_go_home()]);
   });
 
   it('any other 4xx gets the generic localized line, never the raw message', () => {

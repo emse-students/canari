@@ -2,12 +2,9 @@
   import type { MembershipTier } from '$lib/associations/api';
   import type { FormItem } from '$lib/forms/api';
   import Input from '$lib/components/ui/Input.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
-  import {
-    CONTROL_HINT_CLASS,
-    CONTROL_LABEL_CLASS,
-    controlClass,
-  } from '$lib/components/ui/controlClasses';
+  import { CONTROL_HINT_CLASS, CONTROL_LABEL_CLASS } from '$lib/components/ui/controlClasses';
   import PayoutFeeHint from '$lib/components/payments/PayoutFeeHint.svelte';
   import FormSection from './FormSection.svelte';
   import PriceGridEditor from '$lib/components/pricing/PriceGridEditor.svelte';
@@ -149,13 +146,9 @@
 {#if associationSells || hasPrice}
   {#if !associationSells}
     <!-- Outside the disabled fieldset on purpose: making a priced form FREE is the one way out. -->
-    <button
-      type="button"
-      onclick={makeFree}
-      class="border-cn-border text-text-main hover:bg-cn-bg mb-3 rounded-xl border px-4 py-2.5 text-sm font-bold"
-    >
+    <Button variant="secondary" class="mb-3" onclick={makeFree}>
       {m.form_payment_make_free_button()}
-    </button>
+    </Button>
   {/if}
   <fieldset disabled={!associationSells} class="m-0 min-w-0 border-0 p-0">
     <FormSection title={m.form_section_payment()} icon={CreditCard}>
@@ -184,13 +177,9 @@
                 ? m.form_payment_needs_association_desc()
                 : m.form_payment_needs_setup_desc()}
             </p>
-            <button
-              type="button"
-              onclick={() => (requiresPayment = false)}
-              class="bg-accent/20 text-accent-text hover:bg-accent/30 inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors"
-            >
+            <Button variant="secondary" size="compact" onclick={() => (requiresPayment = false)}>
               {m.form_no_payments_create_free_button()}
-            </button>
+            </Button>
           </div>
         {:else if cashCoversOnline}
           <!-- Cash is accepted: online not being ready is information, not an obstacle (owner,
@@ -286,17 +275,17 @@
           <Toggle bind:checked={allowCashPayment} label={m.form_cash_label()} />
           {#if allowCashPayment}
             <div>
-              <label for="cash-expiry" class={CONTROL_LABEL_CLASS}
-                >{m.form_cash_expiry_label()}</label
-              >
-              <input
+              <label for="cash-expiry" class={CONTROL_LABEL_CLASS}>
+                {m.form_cash_expiry_label()}
+              </label>
+              <Input
                 id="cash-expiry"
                 type="number"
                 bind:value={cashPaymentExpiryDays}
                 min="1"
                 required={isPublic}
                 placeholder={m.form_cash_expiry_placeholder()}
-                class="{controlClass()} sm:w-48"
+                class="sm:w-48"
               />
               <!-- A public form needs a deadline (the server refuses one without): a guest's unpaid cash
                answer holds its seat, and its visitor's place under the ceiling, until then. -->

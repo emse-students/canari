@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * THE CANAREELS RAIL, AS INSTAGRAM'S REELS DRAW IT (user, 2026-10-19): a column of three actions
    * on the right of the page, each an icon over its number - the heart, the comments, the send - and
@@ -15,6 +16,7 @@
   import { tick, type Snippet } from 'svelte';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { Heart, MessageCircle, Send } from '@lucide/svelte';
+  import { fromAction } from 'svelte/attachments';
   import { longPress } from '$lib/actions/longPress';
   import { getLocale } from '$lib/paraglide/runtime';
   import { m } from '$lib/paraglide/messages';
@@ -208,8 +210,8 @@
             data-reel-rail-drawer
           >
             {#each REACTIONS as reaction (reaction.type)}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 role="menuitemradio"
                 aria-checked={readerReaction === reaction.type}
                 class="focus-visible:ring-accent-icon flex h-11 w-11 items-center justify-center rounded-full text-2xl leading-none outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-2 active:scale-95 {readerReaction ===
@@ -222,14 +224,14 @@
                 data-reel-rail-drawer-item={reaction.type}
               >
                 <span aria-hidden="true"><EmojiText text={reaction.emoji} /></span>
-              </button>
+              </Button>
             {/each}
           </div>
         </div>
       {/if}
-      <button
-        bind:this={heartEl}
-        type="button"
+      <Button
+        bind:el={heartEl}
+        variant="bare"
         class="ui-icon-button motion-press focus-visible:ring-accent-icon rounded-full outline-none select-none [-webkit-touch-callout:none] focus-visible:ring-2"
         aria-pressed={reacted}
         aria-label={heartLabel}
@@ -237,13 +239,20 @@
         aria-expanded={drawerOpen}
         onclick={onHeart}
         onkeydown={onHeartKeydown}
-        use:longPress={{ onHold: () => void openDrawer(), onContextMenu: () => void openDrawer() }}
+        {@attach fromAction(longPress, () => ({
+          onHold: () => void openDrawer(),
+          onContextMenu: () => void openDrawer(),
+        }))}
         data-reel-rail-heart
       >
         {#if otherEmoji}
-          <span class="text-2xl leading-none drop-shadow-md" aria-hidden="true" data-reel-rail-emoji
-            ><EmojiText text={otherEmoji} /></span
+          <span
+            class="text-2xl leading-none drop-shadow-md"
+            aria-hidden="true"
+            data-reel-rail-emoji
           >
+            <EmojiText text={otherEmoji} />
+          </span>
         {:else}
           <Heart
             size={30}
@@ -252,16 +261,16 @@
             aria-hidden="true"
           />
         {/if}
-      </button>
-      <span class="text-xs font-semibold drop-shadow-md" aria-hidden="true"
-        >{compactCount(reactionCount, locale)}</span
-      >
+      </Button>
+      <span class="text-xs font-semibold drop-shadow-md" aria-hidden="true">
+        {compactCount(reactionCount, locale)}
+      </span>
     </div>
 
     {#if onComments}
       <div class="flex flex-col items-center">
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="ui-icon-button motion-press focus-visible:ring-accent-icon rounded-full outline-none focus-visible:ring-2"
           aria-haspopup="dialog"
           aria-label={m.reels_rail_comments({ count: commentCount })}
@@ -269,15 +278,15 @@
           data-reel-rail-comments
         >
           <MessageCircle size={30} strokeWidth={2} class="drop-shadow-md" aria-hidden="true" />
-        </button>
-        <span class="text-xs font-semibold drop-shadow-md" aria-hidden="true"
-          >{compactCount(commentCount, locale)}</span
-        >
+        </Button>
+        <span class="text-xs font-semibold drop-shadow-md" aria-hidden="true">
+          {compactCount(commentCount, locale)}
+        </span>
       </div>
     {/if}
 
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="ui-icon-button motion-press focus-visible:ring-accent-icon rounded-full outline-none focus-visible:ring-2"
       aria-label={m.post_share_label()}
       title={m.post_share_label()}
@@ -285,7 +294,7 @@
       data-reel-rail-send
     >
       <Send size={28} strokeWidth={2} class="drop-shadow-md" aria-hidden="true" />
-    </button>
+    </Button>
   {/if}
 
   {@render more?.()}

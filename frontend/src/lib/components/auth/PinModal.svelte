@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { onMount, tick } from 'svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
@@ -296,14 +297,15 @@
       {confirmLabel}
     </Button>
   {:else}
-    <button
+    <Button
+      variant="bare"
       type="button"
       disabled={isLoading}
       onclick={arm}
       class="block w-full rounded-xl border border-red-500/30 py-2 text-center text-xs font-semibold text-red-500 transition-colors hover:border-red-400/40 hover:bg-red-500/5 hover:text-red-400 disabled:opacity-50"
     >
       {label}
-    </button>
+    </Button>
   {/if}
 {/snippet}
 
@@ -375,7 +377,8 @@
     dismissed must not ask twice.
   -->
   <div data-pin-signout-bar class="flex shrink-0 justify-end px-3 pt-2">
-    <button
+    <Button
+      variant="bare"
       type="button"
       data-pin-signout
       disabled={signingOut}
@@ -389,7 +392,7 @@
         <LogOut size={14} />
         {m.auth_pin_sign_out()}
       {/if}
-    </button>
+    </Button>
   </div>
 
   <div
@@ -473,7 +476,8 @@
           {#each [...DIGITS, '', '0', '⌫'] as key (key)}
             {#if key === ''}
               {#if showBiometricButton && onBiometricRequest}
-                <button
+                <Button
+                  variant="bare"
                   type="button"
                   onclick={onBiometricRequest}
                   disabled={isLoading}
@@ -481,12 +485,13 @@
                 >
                   <FingerprintPattern size={26} />
                   <span class="sr-only">{m.auth_pin_use_fingerprint()}</span>
-                </button>
+                </Button>
               {:else}
                 <span aria-hidden="true"></span>
               {/if}
             {:else if key === '⌫'}
-              <button
+              <Button
+                variant="bare"
                 type="button"
                 disabled={isLoading || !pin}
                 onclick={pressBackspace}
@@ -494,36 +499,32 @@
                 class="pin-key text-text-muted hover:text-text-main rounded-full transition-all active:scale-95 disabled:opacity-30"
               >
                 <Delete size={26} />
-              </button>
+              </Button>
             {:else}
-              <button
+              <Button
+                variant="bare"
                 type="button"
                 disabled={isLoading}
                 onclick={() => pressDigit(key)}
                 class="pin-key text-text-main rounded-full bg-black/5 text-2xl font-medium transition-all hover:bg-black/10 active:scale-95 active:bg-black/15 disabled:opacity-50 dark:bg-white/10 dark:hover:bg-white/15 dark:active:bg-white/20"
               >
                 {key}
-              </button>
+              </Button>
             {/if}
           {/each}
         </div>
       {:else}
         {#if showBiometricButton && onBiometricRequest}
-          <button
-            type="button"
-            onclick={onBiometricRequest}
-            disabled={isLoading}
-            class="border-cn-border/60 text-text-main flex w-full items-center justify-center gap-2 rounded-2xl border py-3 text-sm font-semibold transition-all hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10"
-          >
+          <Button variant="ghost" onclick={onBiometricRequest} disabled={isLoading} class="w-full">
             <FingerprintPattern size={18} />
             {m.auth_pin_use_fingerprint()}
-          </button>
+          </Button>
         {/if}
 
         <!-- Text input (alphanumeric PINs, and any desktop) -->
         <div class="w-full space-y-2">
           <label for="encryption-pin" class="sr-only">{m.auth_pin_label()}</label>
-          <input
+          <Input
             id="encryption-pin"
             type="password"
             autocomplete="one-time-code"
@@ -534,8 +535,9 @@
             }}
             disabled={isLoading}
             placeholder="······"
-            class="border-cn-border/60 placeholder:text-text-muted/50 w-full rounded-2xl border bg-black/5 px-4 py-3.5 text-center font-mono text-2xl tracking-[0.4em] transition-all placeholder:tracking-normal focus:outline-none disabled:opacity-50 dark:bg-white/5 {displayError
-              ? 'border-red-err pin-shake'
+            invalid={!!displayError}
+            inputClass="text-center font-mono text-2xl tracking-[0.4em] placeholder:tracking-normal {displayError
+              ? 'pin-shake'
               : ''}"
           />
           <p class="text-text-muted text-center text-xs">
@@ -552,13 +554,14 @@
       <!-- Quiet secondary actions: two short text links, never a block of prose. -->
       {#if !gateNotice}
         <div class="flex flex-wrap items-center justify-center gap-x-1">
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={() => switchInputMode(!useNumpad)}
             class="text-text-muted hover:text-text-main tap-target rounded-full px-3 py-2 text-xs font-medium transition-colors"
           >
             {useNumpad ? m.auth_pin_manual_entry() : m.auth_pin_numeric_keypad()}
-          </button>
+          </Button>
           {#if confirming}
             <Button
               variant="bare"
@@ -570,14 +573,15 @@
             </Button>
           {/if}
           {#if !isFirstSetup}
-            <button
+            <Button
+              variant="bare"
               type="button"
               aria-expanded={showForgotPin}
               onclick={() => (showForgotPin = !showForgotPin)}
               class="text-text-muted hover:text-text-main tap-target rounded-full px-3 py-2 text-xs font-medium transition-colors"
             >
               {m.auth_pin_forgot()}
-            </button>
+            </Button>
           {/if}
         </div>
       {/if}
@@ -593,14 +597,15 @@
 
       <!-- PIN changed on another device → recover messages (shown only when applicable) -->
       {#if !gateNotice && !isFirstSetup && onRecoverPin && displayError}
-        <button
+        <Button
+          variant="bare"
           type="button"
           disabled={isLoading}
           onclick={() => onRecoverPin?.()}
           class="text-accent-text w-full text-center text-xs font-semibold hover:underline disabled:opacity-50"
         >
           {m.auth_pin_recover_link()}
-        </button>
+        </Button>
       {/if}
 
       <!-- THE PIN IS RIGHT AND THIS DEVICE'S MESSAGES OPEN UNDER NO KEY IT HOLDS: the control that
@@ -629,18 +634,19 @@
           <div class="flex items-start gap-2">
             <TriangleAlert size={16} class="mt-0.5 shrink-0 text-red-500" />
             <p class="text-text-muted text-xs leading-relaxed">
-              {m.auth_pin_forgot_p1()}<strong class="text-text-main"
-                >{m.auth_pin_forgot_never_stored()}</strong
-              >{m.auth_pin_forgot_p2()}
+              {m.auth_pin_forgot_p1()}<strong class="text-text-main">
+                {m.auth_pin_forgot_never_stored()}
+              </strong>{m.auth_pin_forgot_p2()}
             </p>
           </div>
 
           {#if onForgotPinReset}
             <p class="text-text-muted text-xs leading-relaxed">
-              <strong class="text-text-main">{m.auth_pin_reset_strong1()}</strong
-              >{m.auth_pin_reset_mid()}<strong class="text-text-main"
-                >{m.auth_pin_reset_strong2()}</strong
-              >{m.auth_pin_reset_end()}
+              <strong class="text-text-main">
+                {m.auth_pin_reset_strong1()}
+              </strong>{m.auth_pin_reset_mid()}<strong class="text-text-main">
+                {m.auth_pin_reset_strong2()}
+              </strong>{m.auth_pin_reset_end()}
             </p>
             {@render twoTapDestructive(
               confirmReset,
@@ -691,7 +697,8 @@
               />
               <span class="text-text-main text-sm font-medium">{m.auth_pin_stay_signed_in()}</span>
             </label>
-            <button
+            <Button
+              variant="bare"
               type="button"
               aria-expanded={showStayInfo}
               aria-label={m.auth_pin_info_toggle()}
@@ -699,7 +706,7 @@
               class="ui-icon-button text-text-muted hover:text-text-main rounded-full"
             >
               <Info size={18} />
-            </button>
+            </Button>
           </div>
           {#if showStayInfo}
             <p class="text-text-muted px-4 pt-2 text-xs leading-relaxed">
@@ -760,9 +767,9 @@
 
 <style>
   /* The keypad's key box: 64 px, 72 px on a tall screen - bigger than the 44 px floor because this
-     is the screen's one job. A class here rather than size utilities, so the icon-only keys
+     is the screen's one job. A `:global` class (a class handed to `Button` never reaches a scoped rule) here rather than size utilities, so the icon-only keys
      (backspace, biometrics) do not declare a fifth `ui-icon-button` box. */
-  .pin-key {
+  :global(.pin-key) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -773,14 +780,14 @@
   /* A short screen (an Android 360 x 640, a small phone with a banner up) gets 52 px keys: still
      above the 44 px floor, and a row of the keypad is 12 px shorter. */
   @media (max-height: 700px) {
-    .pin-key {
+    :global(.pin-key) {
       width: 3.25rem;
       height: 3.25rem;
     }
   }
 
   @media (min-height: 800px) {
-    .pin-key {
+    :global(.pin-key) {
       width: 4.5rem;
       height: 4.5rem;
     }

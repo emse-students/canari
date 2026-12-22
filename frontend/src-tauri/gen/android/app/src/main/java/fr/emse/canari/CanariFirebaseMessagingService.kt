@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import fr.emse.canari.call.RingClosed
 import fr.emse.canari.call.RingPhoto
 import fr.emse.canari.push.AddLockAnswer
+import fr.emse.canari.push.AdmissionHold
 import fr.emse.canari.push.AlertedMessage
 import fr.emse.canari.push.ConversationShortcutIcon
 import fr.emse.canari.sound.SocialSoundKinds
@@ -465,6 +466,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
 
         /** Whether this process watches for the network's recovery ([watchRecovery]): once per process. */
         private val RECOVERY_WATCHED = AtomicBoolean(false)
+
+        /** The admissions a run holds on the lane in this process run, by envelope id ([AdmissionHold.InFlight]). */
+        private val ADMISSIONS_IN_FLIGHT = AdmissionHold.InFlight()
 
         /**
          * How many Welcomes for each group are queued on [MLS_PUSH_LANE] and not yet finished.
@@ -4071,10 +4075,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // class is unchanged - the service IS a Context, so `fetchAvatar(id)` still resolves.
 
         /** Cache file for a userId's avatar (filesystem-safe name). */
-        private fun Context.avatarCacheFile(userId: String): File {
-            val safeId = userId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(40)
-            return File(filesDir, "avatar_$safeId.jpg")
-        }
+        private fun Context.avatarCacheFile(userId: String): File = AvatarIcon.cacheFile(filesDir, userId)
 
         /**
          * The empty file that records "the server ANSWERED that there is no picture" for [cacheFile]
@@ -4101,8 +4102,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * resolution only to discover how big it was. The initials disc keeps its own 96 px, which
          * `initialsFallback.test.ts` pins against the two Apple copies; this is the avatar branch.
          */
-        private fun Context.notificationIconSizePx(): Int =
-            resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
+        private fun Context.notificationIconSizePx(): Int = AvatarIcon.sizePx(this)
 
         /**
          * Decodes an avatar no larger than the icon it becomes.
@@ -4122,21 +4122,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * @param decode Runs ONE decode pass under the given options. The same lambda serves a file
          *   and a byte array, which is why neither call site carries a copy of this.
          */
-        private fun Context.decodeSampled(target: Int, quiet: Boolean = false, decode: (BitmapFactory.Options) -> Bitmap?): Bitmap? {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            decode(bounds)
-            val shortest = minOf(bounds.outWidth, bounds.outHeight)
-            if (shortest <= 0) {
-                // The decoder reports -1 on bytes it cannot read at all. Saying so is the point: the
-                // caller only sees a null, which is indistinguishable from "this user has no avatar".
-                Log.w(TAG, "decodeSampled: unreadable image header (${bounds.outWidth}x${bounds.outHeight})")
-                return null
-            }
-            var sample = 1
-            while (shortest / (sample * 2) >= target) sample *= 2
-            if (!quiet) Log.d(TAG, "decodeSampled: ${bounds.outWidth}x${bounds.outHeight} -> inSampleSize=$sample, target=$target")
-            return decode(BitmapFactory.Options().apply { inSampleSize = sample })
-        }
+        private fun Context.decodeSampled(target: Int, quiet: Boolean = false, decode: (BitmapFactory.Options) -> Bitmap?): Bitmap? =
+            AvatarIcon.decodeSampled(target, quiet, TAG, decode)
 
         /**
          * Downloads the sender's avatar, with a 24h file cache - of the picture, and of the answer
@@ -4194,7 +4181,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val safe = safeMediaId(mediaId)
             return cachedRemoteIcon("fetchPublicMediaIcon", safe, mediaCacheFile(safe)) {
                 val ctx = MlsContextLoader.loadPushContext(this) ?: return@cachedRemoteIcon null
-                "${ctx.baseUrl}/api/media/public/$safe" to null
+                "${ctx.baseUrl}${SocialPushIcon.publicMediaPath(safe)}" to null
             }
         }
 
@@ -4423,26 +4410,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
          * [notificationIconSizePx]. The centre square is scaled onto the whole target, which is the
          * framing the previous unscaled draw already produced.
          */
-        private fun circleCrop(src: Bitmap, target: Int): Bitmap {
-            val edge   = minOf(src.width, src.height)
-            val output = Bitmap.createBitmap(target, target, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(output)
-            // FILTER_BITMAP_FLAG is new and load-bearing now that the draw SCALES: without it the
-            // downscale is nearest-neighbour and a face comes out visibly aliased.
-            val paint  = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawCircle(target / 2f, target / 2f, target / 2f, paint)
-            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-            val left = (src.width - edge) / 2
-            val top  = (src.height - edge) / 2
-            canvas.drawBitmap(
-                src,
-                Rect(left, top, left + edge, top + edge),
-                Rect(0, 0, target, target),
-                paint
-            )
-            src.recycle()
-            return output
-        }
+        private fun circleCrop(src: Bitmap, target: Int): Bitmap = AvatarIcon.circleCrop(src, target)
 
         /**
          * Records how one visible message push ended - or what one read-elsewhere decision did to a
@@ -5104,8 +5072,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // instants, or "Marquer comme lu" would leave the lines below it unread.
                     val (actionSentAt, actionServerAt) = SupersededLines.actionInstants(
                         posted = sentAt to serverAt,
-                        newest = style.messages.lastOrNull()?.extras?.let {
-                            it.getLong(LINE_SENT_AT, 0L) to it.getLong(LINE_SERVER_AT, 0L)
+                        shown = style.messages.map {
+                            (it.extras.getLong(LINE_SENT_AT, 0L)) to it.extras.getLong(LINE_SERVER_AT, 0L)
                         },
                         insertedInPlace = insertedInPlace,
                     )
@@ -5722,8 +5690,25 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 Log.e(TAG, "welcome_request_pending: missing fields -> abort")
                 return
             }
-            runSerializedWithWakeLock("welcome_bg", 90_000L) {
-                processWelcomeRequestBackground(groupId, requesterUser, requesterDev)
+            // The envelope id rides with the map ([WakeAnswer.carriesEnvelopeId]): the run's own end settles
+            // or keeps that wake ([AdmissionHold]). Null for a full push, which has no replay to keep.
+            val envelopeId = data[HeldFrames.ENVELOPE_KEY]
+            val askOrder = data[AdmissionHold.ASK_ORDER_KEY]?.toLongOrNull() ?: 0L
+            // THE HERD GUARD: a copy a run already holds on the lane is not queued again. Every push
+            // starts a pass that finds the held copies still held; without the claim each would queue
+            // another run of each. Released in the run's own `finally`.
+            if (envelopeId != null && !ADMISSIONS_IN_FLIGHT.claim(envelopeId)) {
+                Log.d(TAG, "welcome_request_pending: envelope=${envelopeId.take(8)} already on the lane in this process -> not queued again") // log-safe: the first 8 characters of an opaque envelope id
+                return
+            }
+            // `onRefused`: the lane's executor rejected the task, so the run never starts and its `finally`
+            // never releases - the claim is given back there, through the same release as a run's end.
+            runSerializedWithWakeLock("welcome_bg", 90_000L, onRefused = { if (envelopeId != null) releaseAdmission(envelopeId) }) {
+                try {
+                    processWelcomeRequestBackground(groupId, requesterUser, requesterDev, envelopeId, askOrder)
+                } finally {
+                    if (envelopeId != null) releaseAdmission(envelopeId)
+                }
             }
             return
         }
@@ -6588,6 +6573,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         timeoutMs: Long = 60_000L,
         requeueOfThisFrame: Boolean = false,
         onLane: () -> Unit = {},
+        onRefused: () -> Unit = {},
         block: () -> Unit,
     ) {
         // IN ARRIVAL ORDER WITH THE WAKE-UPS. Work entering the lane takes a [WAKE_ORDER] ticket, so
@@ -6602,10 +6588,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // land right behind the Welcome that is ON the lane. And work queued from inside a release
         // (the fetched frame's own dispatch): [WakeOrder.inOrder] sees it is already in its turn.
         if (requeueOfThisFrame && Thread.currentThread() === mlsLaneThread) {
-            executeOnLane(name, timeoutMs, onLane, block)
+            executeOnLane(name, timeoutMs, onLane, onRefused, block)
             return
         }
-        val now = WAKE_ORDER.inOrder { executeOnLane(name, timeoutMs, onLane, block) }
+        val now = WAKE_ORDER.inOrder { executeOnLane(name, timeoutMs, onLane, onRefused, block) }
         if (!now) Log.d(TAG, "$name: waits for ${WAKE_ORDER.waiting() - 1} earlier ticket(s), a wake-up still fetching ahead of them")
     }
 
@@ -6614,13 +6600,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * [onLane] runs first, on the calling thread, right before the task is handed to the lane: what
      * must count "this task is ON the lane" ([WELCOMES_ON_LANE]) counts from here, never earlier.
      */
-    private fun executeOnLane(name: String, timeoutMs: Long, onLane: () -> Unit, block: () -> Unit) {
+    private fun executeOnLane(name: String, timeoutMs: Long, onLane: () -> Unit, onRefused: () -> Unit, block: () -> Unit) {
         onLane()
         // Through [WakeOrder.handOff]: inside a release batch, the lane is handed this task only once
         // every action of the batch has run - so every [onLane] of the batch has counted before the
         // lane can start any of its tasks.
         WAKE_ORDER.handOff {
-            MLS_PUSH_LANE.execute {
+            // ONLY the executor's rejection is caught here: it is the one case where [block] never runs and
+            // its own `finally` cannot release what the caller claimed ([onRefused] does).
+            try {
+              MLS_PUSH_LANE.execute {
                 var wl: PowerManager.WakeLock? = null
                 try {
                     // INSIDE the try: a wake lock that cannot be taken must not skip [block], whose own
@@ -6641,6 +6630,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 } finally {
                     if (wl?.isHeld == true) wl.release()
                 }
+              }
+            } catch (e: RejectedExecutionException) {
+                Log.e(TAG, "$name: the MLS push lane REFUSED the task: ${e.javaClass.simpleName}") // log-safe: an exception class name
+                onRefused()
             }
         }
     }
@@ -6696,9 +6689,13 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * commit clears it (a typed `rejected` body, or an untyped 400 or 413 -
      * [BackgroundWelcomeAnswer.BYTES_REFUSALS]); any other 4xx leaves it, like no answer at all.
      *
-     * Nothing here retries. A refusal leaves the request to the foreground (which replays the group's
-     * commits at its next start) or to another member; an `epoch_mismatch` is recorded so the same
-     * mls.bin bytes are not offered again on the newcomer's next ask.
+     * Nothing here retries on a clock. A refusal about the REQUEST leaves it to the foreground (which
+     * replays the group's commits at its next start) or to another member; an `epoch_mismatch` is
+     * recorded so the same mls.bin bytes are not offered again on the newcomer's next ask. A fact about
+     * THIS PHONE (a warm process, the app in front, a server never reached, the state lock busy, a run
+     * that threw) KEEPS the request as a held envelope wake, replayed by an event ([AdmissionHold]).
+     * A request that came without an envelope (a full push), or that was killed mid-run before any hold,
+     * has no copy to replay: "never lost" covers replays, not a live run the process dies in.
      *
      * [MlsStateLock] is held ONLY during the JNI calls, never across HTTP, so as not to block the FCM
      * decrypt threads; each write is a compare-and-swap against the bytes loaded under that lock.
@@ -6707,18 +6704,109 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         groupId: String,
         requesterUserId: String,
         requesterDeviceId: String,
+        envelopeId: String? = null,
+        askOrder: Long = 0L,
     ) {
+        // The line the reading counts: one per run that STARTED on the lane, after the claim.
+        Log.d(TAG, "processWelcomeRequestBackground: run start group=${ConversationRef.of(groupId)}") // log-safe: a conversation reference
+        // THE RUN'S END DECIDES THE WAKE'S, here and nowhere else: a request that could not run for a
+        // fact about THIS phone (a warm process, a server never reached) is KEPT for a replay by an
+        // event ([AdmissionHold]); every other end settles the held copy, if the wake was replayed.
+        // A throw is COUNTED on the copy ([AdmissionHold.FAILURES_KEY]) and kept, so a run that throws
+        // every time stops being replayed after [AdmissionHold.MAX_FAILURES].
+        val end = try {
+            admitWelcomeRequest(groupId, requesterUserId, requesterDeviceId)
+        } catch (e: Throwable) {
+            Log.e(TAG, "processWelcomeRequestBackground: the run threw at ${throwableSite(e)} for group=${ConversationRef.of(groupId)}") // log-safe: a throw site (class and line) and a conversation reference
+            holdAfterThrow(envelopeId, groupId, requesterUserId, requesterDeviceId, askOrder)
+            return
+        }
+        when (end) {
+            AdmissionHold.End.Done -> envelopeId?.let { supersedeHeldWake(it) }
+            is AdmissionHold.End.Hold -> holdAdmission(envelopeId, groupId, requesterUserId, requesterDeviceId, askOrder, end)
+        }
+    }
+
+    /**
+     * A run THREW: the copy is held with one more failure on it, or - with no envelope or no account to
+     * hold it for - the loss is said. At [AdmissionHold.MAX_FAILURES] the copy stays held but is no
+     * longer replayed ([HeldFrames.Replay.EXHAUSTED]), said once at ERROR: the app's open admits it.
+     */
+    private fun holdAfterThrow(envelopeId: String?, groupId: String, requesterUserId: String, requesterDeviceId: String, askOrder: Long) {
+        val userId = try { MlsContextLoader.loadUserId(this) } catch (e: Throwable) { null }
+        if (envelopeId == null || userId == null) {
+            Log.e(TAG, "processWelcomeRequestBackground: the throw could not be kept (envelope=${envelopeId != null} account=${userId != null}) - left to the foreground") // log-safe: two booleans
+            return
+        }
+        val previous = HeldFrames.wakesHeld(HeldFrameWorker.heldNow(this)).firstOrNull { it.frameKey == envelopeId }
+        val failures = (previous?.let { AdmissionHold.failures(it) } ?: 0) + 1
+        val key = AdmissionHold.admissionKey(groupId, requesterUserId, requesterDeviceId)
+        HeldFrameWorker.hold(
+            this,
+            HeldFrames.wake(AdmissionHold.heldFields(envelopeId, key, AdmissionHold.Why.FAILED, HeldFrameWorker.processRun(), maxOf(askOrder, previous?.let { AdmissionHold.askOrder(it) } ?: 0L), failures), null, userId),
+        )
+        if (failures >= AdmissionHold.MAX_FAILURES) {
+            Log.e(TAG, "processWelcomeRequestBackground: the run threw $failures times for group=${ConversationRef.of(groupId)} -> no longer replayed, left to the app's open") // log-safe: a count and a conversation reference
+        }
+    }
+
+    /**
+     * Ends an admission run's claim. A pass that skipped the copy while this run held it
+     * (a skip noted by [AdmissionHold.InFlight.skipIfClaimed]) used up its event on it (a network recovery, a push): one
+     * more pass starts now, on the pass thread, so that event is not lost - the copy is replayed by the
+     * pass itself if the run kept it, and skipped as settled if it did not.
+     */
+    private fun releaseAdmission(envelopeId: String) {
+        if (ADMISSIONS_IN_FLIGHT.release(envelopeId)) {
+            Log.d(TAG, "welcome_request_pending: a pass skipped envelope=${envelopeId.take(8)} while it ran -> one more pass") // log-safe: the first 8 characters of an opaque envelope id
+            onPassThread("in-flight-release") { if (HeldFrameWorker.holdsWakes(applicationContext)) rearriveHeldWakes(AdmissionHold.EXTRA_PASS_SOURCE) }
+        }
+    }
+
+    /**
+     * KEEPS a background admission that could not run, as an envelope wake that an event replays
+     * ([AdmissionHold], [HeldFrames.Admission.HELD_FOR_EVENT]). An unreachable server also arms the
+     * network's recovery watch: the event that changes it. A request that arrived without an envelope
+     * (a full push) has no replay to keep and is said.
+     */
+    private fun holdAdmission(
+        envelopeId: String?,
+        groupId: String,
+        requesterUserId: String,
+        requesterDeviceId: String,
+        askOrder: Long,
+        hold: AdmissionHold.End.Hold,
+    ) {
+        if (envelopeId == null) {
+            // A full push (push_mode=full) has no envelope to fetch again: the ordinary case there, said quietly.
+            Log.d(TAG, "processWelcomeRequestBackground: ${hold.why} for group=${ConversationRef.of(groupId)} but the request came with no envelope - nothing to keep, left to the foreground") // log-safe: an enum constant's name and a conversation reference
+            return
+        }
+        val key = AdmissionHold.admissionKey(groupId, requesterUserId, requesterDeviceId)
+        HeldFrameWorker.hold(
+            this,
+            HeldFrames.wake(AdmissionHold.heldFields(envelopeId, key, hold.why, HeldFrameWorker.processRun(), askOrder), null, hold.userId),
+        )
+        Log.iRecorded(TAG, "processWelcomeRequestBackground: ${hold.why} for group=${ConversationRef.of(groupId)} -> kept for a replay by the next event") // log-safe: an enum constant's name and a conversation reference
+        if (hold.why == AdmissionHold.Why.UNREACHABLE) watchRecovery()
+    }
+
+    private fun admitWelcomeRequest(
+        groupId: String,
+        requesterUserId: String,
+        requesterDeviceId: String,
+    ): AdmissionHold.End {
         // File loads (read-only, outside the lock)
         val ctxRead = MlsContextLoader.readPushContext(this)
         val ctx = ctxRead.context
         if (ctx == null) {
             Log.e(TAG, "processWelcomeRequestBackground: push_context.json ${ctxRead.verdict.describe()} -> abort")
-            return
+            return AdmissionHold.End.Done
         }
         val secret = retrievePushSecret(this)
         if (secret == null) {
             Log.e(TAG, "processWelcomeRequestBackground: pushSecret absent -> abort")
-            return
+            return AdmissionHold.End.Done
         }
         val filesDir = MlsContextLoader.tauriDataDir(this).also { it.mkdirs() }.absolutePath
 
@@ -6736,10 +6824,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             )
         }.orEmpty()
         if (known.isNotEmpty()) {
-            val line = "processWelcomeRequestBackground: group=$groupId target=$requesterUserId:$requesterDeviceId refused before the lock ($known) from this mls.bin -> not answered, left to the foreground"
+            val line = "processWelcomeRequestBackground: group=$groupId target=$requesterUserId:$requesterDeviceId refused before the lock ($known) from this mls.bin -> not answered"
             // A new person, or a state that is someone else's now, is the ordinary case: said quietly.
             if (BackgroundWelcomeAnswer.preLockRefusalIsOrdinary(known)) Log.d(TAG, line) else Log.i(TAG, line)
-            return
+            // A state the app owns right now (warm process, app in front) is no verdict on the request: kept.
+            return AdmissionHold.afterPreLockRefusal(known, ctx.userId)
         }
 
         // 1. Acquire the Redis add-lock (HTTP, ONE request, no retry) - outside MlsStateLock
@@ -6748,37 +6837,41 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val hold: AddLockHold = when (val step = BackgroundWelcomeAnswer.acquireLockOnce { acquireAddLock(ctx, secret, groupId) }) {
             is BackgroundWelcomeAnswer.LockStep.Held -> AddLockHold(step.token)
             is BackgroundWelcomeAnswer.LockStep.NotHeld -> {
-                Log.w(TAG, "processWelcomeRequestBackground: add-lock not acquired for group=${ConversationRef.of(groupId)} (${step.answer}) -> not retried, left to the foreground") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
-                return
+                val end = AdmissionHold.afterLockStep(step, ctx.userId)
+                val next = if (end is AdmissionHold.End.Hold) "kept for a replay by the next event" else "not retried, left to the foreground"
+                Log.w(TAG, "processWelcomeRequestBackground: add-lock not acquired for group=${ConversationRef.of(groupId)} (${step.answer}) -> $next") // log-safe: AddLockAnswer holds an HTTP status or an exception class name, never content
+                return end
             }
         }
         Log.d(TAG, "processWelcomeRequestBackground: Redis lock acquired for group=$groupId")
 
         try {
             // 2. Fetch the requester's key package (HTTP) - outside MlsStateLock
-            val keyPackage = fetchKeyPackage(ctx, secret, requesterUserId, requesterDeviceId)
-            if (keyPackage == null) {
-                Log.e(TAG, "processWelcomeRequestBackground: keyPackage not found for $requesterUserId:$requesterDeviceId -> abort")
-                return
+            val fetched = fetchKeyPackage(ctx, secret, requesterUserId, requesterDeviceId)
+            if (fetched !is ServerFetch.Got) {
+                val end = AdmissionHold.afterKeyPackageFetch(fetched, ctx.userId)
+                // A server never reached is no verdict on the target: kept. An answer without a package is.
+                if (end is AdmissionHold.End.Hold) Log.w(TAG, "processWelcomeRequestBackground: keyPackage fetch for $requesterUserId:$requesterDeviceId could not reach the server ($fetched) -> kept for a replay") // log-safe: opaque device ids and a ServerFetch (an HTTP status or an exception class name), never content
+                else Log.e(TAG, "processWelcomeRequestBackground: keyPackage not found for $requesterUserId:$requesterDeviceId ($fetched) -> abort") // log-safe: opaque device ids and a ServerFetch (an HTTP status or an exception class name), never content
+                return end
             }
+            val keyPackage = fetched.body
             Log.d(TAG, "processWelcomeRequestBackground: keyPackage fetched (${keyPackage.length} chars)")
 
             // 3. Stage the Add in mls.bin via Rust JNI (compare-and-swap) - MlsStateLock only here.
             // tryLock may throw InterruptedException if the FCM thread is interrupted by Android.
             val result = withMlsStateLock(10) {
                 val stateBytes = MlsContextLoader.loadMlsState(this)
-                if (stateBytes == null) {
-                    Log.e(TAG, "processWelcomeRequestBackground: mls.bin absent -> abort")
-                    return@withMlsStateLock null
-                }
+                    ?: return@withMlsStateLock JSONObject().put("ok", false).put("reason", BackgroundWelcomeAnswer.STATE_ABSENT)
                 JSONObject(nativePrepareWelcomeBackground(
                     filesDir, stateBytes, ctx.deviceKeyB64, ctx.userId, ctx.deviceId,
                     groupId, "$requesterUserId:$requesterDeviceId", keyPackage,
                 ))
             }
             if (result == null) {
-                Log.w(TAG, "processWelcomeRequestBackground: not staged (MlsStateLock or mls.bin) -> abort")
-                return
+                // The lock is the only thing that answers null now: a fact about this phone, kept.
+                Log.w(TAG, "processWelcomeRequestBackground: MlsStateLock not acquired -> kept for a replay")
+                return AdmissionHold.afterStateLockBusy(ctx.userId)
             }
             if (!result.optBoolean("ok", false)) {
                 // A TOKEN, never prose: `stale-epoch-known`, `already-member`, `foreground-active`, ...
@@ -6791,7 +6884,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     BackgroundWelcomeAnswer.Level.WARN -> Log.w(TAG, line)
                     BackgroundWelcomeAnswer.Level.ERROR -> Log.e(TAG, line)
                 }
-                return
+                // The app may have opened since the pre-lock read: the same two tokens keep the request.
+                return AdmissionHold.afterPrepareRefusal(reason, ctx.userId)
             }
             val welcomePayload  = result.getString("welcome")
             val ratchetTree     = result.optString("ratchetTree").takeIf { it.isNotEmpty() && it != "null" }
@@ -6819,7 +6913,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             fun settleNative(accepted: Boolean, staleBase: Long?, serverEpoch: Long?, targetRefused: Boolean) =
                 withMlsStateLock(10) {
                     val stateBytes = MlsContextLoader.loadMlsState(this)
-                        ?: return@withMlsStateLock BackgroundWelcomeAnswer.SettleReport(false, "state-absent")
+                        ?: return@withMlsStateLock BackgroundWelcomeAnswer.SettleReport(false, BackgroundWelcomeAnswer.STATE_ABSENT)
                     val json = JSONObject(nativeSettleBackgroundWelcome(
                         filesDir, stateBytes, ctx.deviceKeyB64, ctx.userId, ctx.deviceId,
                         groupId, commitPayload, baseEpoch, accepted,
@@ -6851,6 +6945,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             if (outcome is BackgroundWelcomeAnswer.Outcome.Accepted) {
                 announceOwnDevicesAdded(result, "processWelcomeRequestBackground")
             }
+            return AdmissionHold.End.Done
         } finally {
             // 6. Release the Redis lock in all cases
             releaseAddLock(ctx, secret, groupId, hold.token)
@@ -6942,15 +7037,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     /**
-     * Fetches the MLS KeyPackage (base64) of a target device via the PushSecret endpoint.
-     * Returns null on failure.
+     * Fetches the MLS KeyPackage (base64) of a target device via the PushSecret endpoint: [ServerFetch.Got]
+     * with the package, or WHY not ([ServerFetch.Unreachable] is a server never reached, which keeps the request).
      */
     private fun fetchKeyPackage(
         ctx: PushContext,
         secret: String,
         targetUserId: String,
         targetDeviceId: String,
-    ): String? {
+    ): ServerFetch {
         return try {
             val url = URL(
                 "${ctx.baseUrl}/api/mls/push/key-package" +
@@ -6969,17 +7064,19 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 val code = conn.responseCode
                 if (code != 200) {
                     Log.e(TAG, "fetchKeyPackage: HTTP $code target=$targetUserId:$targetDeviceId")
-                    null
+                    ServerFetch.Answered(code)
                 } else {
                     val text = conn.inputStream.bufferedReader().use { it.readText() }
-                    JSONObject(text).optString("keyPackage").takeIf { it.isNotEmpty() }
+                    val keyPackage = JSONObject(text).optString("keyPackage").takeIf { it.isNotEmpty() }
+                    if (keyPackage != null) ServerFetch.Got(keyPackage) else ServerFetch.Answered(code)
                 }
             } finally {
                 conn.disconnect()
             }
         } catch (e: Exception) {
+            // Classified at the throw: a transport failure is no answer about the target, a malformed body is.
             Log.e(TAG, "fetchKeyPackage: exception: ${e.javaClass.simpleName}")
-            null
+            ServerFetch.ofThrowable(e)
         }
     }
 
@@ -7757,7 +7854,9 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val userId by lazy { if (PushRegistrationEnd.isSignedOut(this)) null else MlsContextLoader.loadUserId(this) }
         return WAKE_PASSES.trigger(
             heldWakes = { HeldFrames.wakesHeld(HeldFrameWorker.heldNow(this)) },
-            arrive = { held -> arriveHeldWake(held, userId) },
+            // An EXTRA pass (started by a claim's release) never notes a skip: that is what ends the chain
+            // ([AdmissionHold.EXTRA_PASS_SOURCE]).
+            arrive = { held -> arriveHeldWake(held, userId, noteSkips = source != AdmissionHold.EXTRA_PASS_SOURCE) },
             onEnd = { report ->
                 // Said once every verdict is in - the lane's included - on the pass thread, which
                 // nothing here blocks: a pass's line never waits on the lane's thread.
@@ -7772,16 +7871,24 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * keeps it (its engine owns the state); a wake that names no account signed in now - another
      * account's, or one held with none - answers nothing and is dropped, said.
      */
-    private fun arriveHeldWake(held: HeldFrame, userId: String?): WakeReplayPasses.Arrival {
+    private fun arriveHeldWake(held: HeldFrame, userId: String?, noteSkips: Boolean = true): WakeReplayPasses.Arrival {
         val settled = CompletableFuture<HeldFrames.Replay?>()
         val verdict = CompletableFuture<HeldFrames.Replay>()
         val now = when {
             MainActivity.isInForeground -> HeldFrames.Replay.FOREGROUND
             !HeldFrames.belongsTo(held, userId) -> HeldFrames.Replay.GONE
-            else -> null
+            // A kept admission a run already holds, one that threw too often, or one a warm process refused
+            // and is still warm: not fetched, not queued ([AdmissionHold.skipAtArrival]).
+            else -> AdmissionHold.skipAtArrival(held, HeldFrameWorker.processRun(), ADMISSIONS_IN_FLIGHT, noteSkips)
         }
         if (now != null) {
-            val detail = if (now == HeldFrames.Replay.GONE) "it names no account signed in now - dropped" else "the app is in front"
+            val detail = when (now) {
+                HeldFrames.Replay.GONE -> "it names no account signed in now - dropped"
+                HeldFrames.Replay.COLD_ONLY -> "a warm process refused it - kept for a process that is not warm"
+                HeldFrames.Replay.IN_FLIGHT -> "a run holds it on the lane - not queued again"
+                HeldFrames.Replay.EXHAUSTED -> "its runs threw too often - no longer replayed, left to the app's open"
+                else -> "the app is in front"
+            }
             finishHeldWake(held, now, detail, verdict)
             settled.complete(now)
             return HeldArrival(settled, verdict, fetch = {}, leave = {})
@@ -7971,9 +8078,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // another copy, being drawn now, or kept for the app in front. A line is withdrawn for
                     // every verdict that made it false ([HeldFrames.withdrawsWakeLine]).
                     val replay = if (!stillHeld || !sameAccount) HeldFrames.Replay.GONE else {
-                        when (dispatchEnvelope(WakeAnswer.refOf(held.fields)?.tag ?: "none", held.frameKey, step.fields)) {
+                        when (dispatchEnvelope(WakeAnswer.refOf(held.fields)?.tag ?: "none", held.frameKey, step.fields, AdmissionHold.askOrder(held).takeIf { it > 0L })) {
                             EnvelopeRun.DRAWN_NOW -> HeldFrames.Replay.UPGRADED
                             EnvelopeRun.HANDLED_NOW -> HeldFrames.Replay.HANDLED
+                            EnvelopeRun.HANDED_TO_LANE -> HeldFrames.Replay.ON_LANE
                             EnvelopeRun.DROPPED -> HeldFrames.Replay.GONE
                             EnvelopeRun.KEPT -> HeldFrames.Replay.FOREGROUND
                         }
@@ -8107,6 +8215,12 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         /** Handed to the router, handled with nothing drawn (an admission, a salon read, a silent push). */
         HANDLED_NOW,
 
+        /**
+         * Handed to the lane, whose own run ENDS the wake ([AdmissionHold]): settled when it is done,
+         * kept when it could not run. The dispatch settles nothing - a lane that dies leaves it held.
+         */
+        HANDED_TO_LANE,
+
         /** The app is in front and this type does not act there: kept held for the hand-back. */
         KEPT,
 
@@ -8122,7 +8236,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
      * the redelivery and the held replay free to run it again. The welcome request and a salon read
      * are not ledgered at all ([WakeAnswer.ledgered]).
      */
-    private fun dispatchEnvelope(wakeId: String, envelopeId: String, fields: Map<String, String>): EnvelopeRun {
+    private fun dispatchEnvelope(wakeId: String, envelopeId: String, fields: Map<String, String>, askOrder: Long? = null): EnvelopeRun {
         val verdict = WakeAnswer.dispatchVerdict(PushRegistrationEnd.isSignedOut(this), MainActivity.isInForeground, fields)
         when (verdict) {
             WakeAnswer.Dispatch.DROPPED_SIGNED_OUT -> {
@@ -8135,8 +8249,15 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             }
             else -> Unit
         }
-        dispatchPush(if (WakeAnswer.ledgered(fields["type"])) fields + (HeldFrames.ENVELOPE_KEY to envelopeId) else fields)
-        return if (verdict == WakeAnswer.Dispatch.DRAWS) EnvelopeRun.DRAWN_NOW else EnvelopeRun.HANDLED_NOW
+        // A kept admission is ordered by the moment its ask ARRIVED (a replay keeps its copy's order):
+        // the newer ask of one newcomer wins, whatever order the runs end in ([AdmissionHold.ASK_ORDER_KEY]).
+        val order = if (AdmissionHold.endsOnLane(fields["type"])) mapOf(AdmissionHold.ASK_ORDER_KEY to (askOrder ?: HeldFrameWorker.nextAskOrder(this)).toString()) else emptyMap()
+        dispatchPush(if (WakeAnswer.carriesEnvelopeId(fields["type"])) fields + (HeldFrames.ENVELOPE_KEY to envelopeId) + order else fields)
+        return when {
+            AdmissionHold.endsOnLane(fields["type"]) -> EnvelopeRun.HANDED_TO_LANE
+            verdict == WakeAnswer.Dispatch.DRAWS -> EnvelopeRun.DRAWN_NOW
+            else -> EnvelopeRun.HANDLED_NOW
+        }
     }
 
     /**
@@ -8167,9 +8288,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     /**
-     * A live copy of a held wake was dispatched - and, for a visible one, DRAWN ([onLiveWakePresented]):
-     * the held copy is taken out of the store - its line withdrawn as a drawn one's is - so its
-     * replay cannot draw the same message twice ([replayWakeFrameOnLane] finds it gone).
+     * A live copy of a held wake was dispatched - and, for a visible one, DRAWN ([onLiveWakePresented]),
+     * or, for an admission, DONE ([processWelcomeRequestBackground]'s end): the held copy is taken out
+     * of the store - its line withdrawn as a drawn one's is - so its replay cannot draw the same message
+     * twice ([replayWakeFrameOnLane] finds it gone), nor admit the same request again.
      */
     private fun supersedeHeldWake(queuedMessageId: String) {
         synchronized(HeldStore.LOCK) {
@@ -9281,6 +9403,18 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             "social_live_cut" -> Pair(
                 res.getString(R.string.notif_social_live_cut_title),
                 res.getString(R.string.notif_social_live_cut_body)
+            )
+            // The neutral "new activity" (owner, 2026-12-19): a fixed title and body, no actor and
+            // no fragment - nothing on a lock screen says what the activity is.
+            "social_quiet_activity" -> Pair(
+                res.getString(R.string.notif_social_quiet_activity_title),
+                res.getString(R.string.notif_social_quiet_activity_body)
+            )
+            // MiGallery has new photos of the reader (N1, opt-in): a fixed sentence, no actor, no count
+            // and no fragment - a lock screen names nothing of the photos.
+            "social_gallery_new_photos" -> Pair(
+                res.getString(R.string.notif_social_gallery_new_photos_title),
+                res.getString(R.string.notif_social_gallery_new_photos_body)
             )
             "social_live_suspended" -> Pair(
                 res.getString(R.string.notif_social_live_suspended_title),

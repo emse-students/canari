@@ -1,3 +1,4 @@
+import { formAreaRefusal } from '../common/form-refusal-codes';
 import {
   BadRequestException,
   GoneException,
@@ -179,7 +180,7 @@ export function fileAnswersOf(
     const value = answers?.[item.id];
     if (value == null || value === '') continue;
     if (typeof value !== 'string' || !UUID_RE.test(value)) {
-      throw new BadRequestException('A file answer must name a file uploaded for this question.');
+      throw new BadRequestException(formAreaRefusal('FILE_ANSWER_NOT_UPLOADED'));
     }
     out.push({ itemId: item.id, fileId: value });
   }
@@ -285,27 +286,28 @@ export class FormFilesService {
       itemId.length === 0 ||
       itemId.length > FORM_ITEM_ID_MAX_LENGTH
     ) {
-      throw new BadRequestException('This question does not ask for a file.');
+      throw new BadRequestException(formAreaRefusal('FILE_QUESTION_NOT_A_FILE'));
     }
     const form = await this.formRepo.findOne({ where: respondentFormWhere(formId) });
-    if (!form || (who === 'guest' && !form.isPublic)) throw new NotFoundException('Form not found');
+    if (!form || (who === 'guest' && !form.isPublic))
+      throw new NotFoundException(formAreaRefusal('FORM_NOT_FOUND'));
     const item = (form.items ?? []).find((i: { id: string }) => i.id === itemId);
     if (!item || item.type !== FILE_QUESTION_TYPE) {
       this.logger.debug(`[FORM_FILES] upload refused: no file question ${itemId} on ${formId}`);
-      throw new BadRequestException('This question does not ask for a file.');
+      throw new BadRequestException(formAreaRefusal('FILE_QUESTION_NOT_A_FILE'));
     }
     if (who === 'member' && form.isPublic) {
-      throw new BadRequestException('A public form cannot receive a file.');
+      throw new BadRequestException(formAreaRefusal('FILE_PUBLIC_FORM_REFUSED'));
     }
     if (who === 'guest' && form.anonymous) {
       this.logger.debug(`[FORM_FILES] guest upload refused: ${formId} is anonymous`);
-      throw new BadRequestException('An anonymous form cannot receive a file.');
+      throw new BadRequestException(formAreaRefusal('FILE_ANONYMOUS_FORM_REFUSED'));
     }
     if (form.opensAt && new Date(form.opensAt) > new Date()) {
-      throw new BadRequestException('The form is not open yet.');
+      throw new BadRequestException(formAreaRefusal('FILE_FORM_NOT_OPEN'));
     }
     if (form.closedAt && new Date(form.closedAt) < new Date()) {
-      throw new BadRequestException('The form is closed.');
+      throw new BadRequestException(formAreaRefusal('FILE_FORM_CLOSED'));
     }
     return { form, item };
   }
@@ -317,15 +319,17 @@ export class FormFilesService {
     formId: string
   ): FormFileType {
     if (!file.buffer || file.size === 0) {
-      throw new BadRequestException('The file is empty.');
+      throw new BadRequestException(formAreaRefusal('FILE_EMPTY'));
     }
     if (file.size > maxBytes || file.buffer.length > maxBytes) {
-      throw new PayloadTooLargeException(`A file answer is at most ${maxBytes} bytes.`);
+      throw new PayloadTooLargeException(
+        formAreaRefusal('FILE_TOO_LARGE', `A file answer is at most ${maxBytes} bytes.`)
+      );
     }
     const contentType = detectFormFileType(file.buffer);
     if (!contentType) {
       this.logger.debug(`[FORM_FILES] upload refused: not a PDF, JPEG, PNG or WebP (${formId})`);
-      throw new BadRequestException('A file answer must be a PDF, JPEG, PNG or WebP file.');
+      throw new BadRequestException(formAreaRefusal('FILE_TYPE_NOT_ALLOWED'));
     }
     return contentType;
   }
@@ -522,10 +526,7 @@ export class FormFilesService {
       this.logger.warn(
         `[FORM_FILES] upload refused: user=${uploaderId.slice(0, 8)} holds ${pending} unsent files on form=${formId.slice(0, 8)}`
       );
-      throw new HttpException(
-        'Too many files waiting to be sent on this form. Send your answer first.',
-        HttpStatus.TOO_MANY_REQUESTS
-      );
+      throw new HttpException(formAreaRefusal('FILE_PENDING_LIMIT'), HttpStatus.TOO_MANY_REQUESTS);
     }
   }
 
@@ -583,9 +584,7 @@ export class FormFilesService {
         this.logger.warn(
           `[FORM_FILES] submit refused: file ${fileId} is not user=${uploaderId.slice(0, 8)}'s upload for item=${itemId} of form=${formId.slice(0, 8)}, or has expired`
         );
-        throw new BadRequestException(
-          'A file in this answer was not uploaded by you for this question, or has expired. Upload it again.'
-        );
+        throw new BadRequestException(formAreaRefusal('FILE_NOT_YOURS_OR_EXPIRED'));
       }
     }
   }
@@ -637,9 +636,7 @@ export class FormFilesService {
         this.logger.warn(
           `[FORM_FILES] guest submit refused: file ${fileId} is not claimable for item=${itemId} of form=${formId.slice(0, 8)} (wrong or missing claim, or expired)`
         );
-        throw new BadRequestException(
-          'A file in this answer was not uploaded for this question, or has expired. Upload it again.'
-        );
+        throw new BadRequestException(formAreaRefusal('FILE_NOT_FOR_QUESTION_OR_EXPIRED'));
       }
     }
   }
@@ -681,9 +678,9 @@ export class FormFilesService {
     const row = await this.fileRepo.findOne({ where: { id: fileId, formId } });
     if (!row || !row.submissionId) {
       this.logger.debug(`[FORM_FILES] download: no sent file ${fileId} on form ${formId}`);
-      throw new NotFoundException('File not found');
+      throw new NotFoundException(formAreaRefusal('FORM_FILE_NOT_FOUND'));
     }
-    if (row.purgedAt) throw new GoneException('This file was deleted after its retention period.');
+    if (row.purgedAt) throw new GoneException(formAreaRefusal('FILE_RETENTION_DELETED'));
 
     try {
       return {
@@ -700,7 +697,7 @@ export class FormFilesService {
           { id: fileId, purgedAt: IsNull() },
           { purgedAt: new Date(), guestVisitorKey: null }
         );
-        throw new GoneException('This file was deleted.');
+        throw new GoneException(formAreaRefusal('FILE_DELETED'));
       }
       throw e;
     }
@@ -803,12 +800,10 @@ export class FormFilesService {
         this.logger.warn(
           `[FORM_FILES] upload refused by the media service (422): ${describeHttpError(e)}`
         );
-        throw new BadRequestException(
-          'This image could not be read, or is too large in pixels. Send it again as a PDF.'
-        );
+        throw new BadRequestException(formAreaRefusal('FILE_IMAGE_UNREADABLE'));
       }
       this.logger.error(`[FORM_FILES] media upload failed: ${describeHttpError(e)}`);
-      throw new HttpException('The file could not be stored. Try again.', HttpStatus.BAD_GATEWAY);
+      throw new HttpException(formAreaRefusal('FILE_STORE_FAILED'), HttpStatus.BAD_GATEWAY);
     }
   }
 }

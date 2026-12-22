@@ -150,7 +150,7 @@ it('with no reel yet, a sheet says so and offers the camera - no empty viewer', 
   expect(document.querySelector('[data-reel-viewer-stub]')).toBeNull();
   const empty = document.querySelector('[data-reels-empty]')!;
   expect(empty.textContent).toContain(m.posts_reels_empty_title());
-  expect(empty.querySelector('a')?.getAttribute('href')).toBe('/camera');
+  expect(empty.parentElement!.querySelector('a')?.getAttribute('href')).toBe('/camera');
 });
 
 it('offline: says so, opens nothing, and accuses nobody', async () => {

@@ -1,6 +1,6 @@
 ## P2 - sealed community state: the nicknames, as their own step after the names
 
-target: 1.12.0
+target: 1.12.2
 
 Owner, 2026-12-16 ([decision](../decisions/2026-12-16/the-sealed-state-hides-names-from-the-server-only.md)): nicknames are sealed too, in a second step, after the community, salon and roles names.
 

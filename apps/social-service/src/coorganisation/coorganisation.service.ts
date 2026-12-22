@@ -1,4 +1,10 @@
 import {
+  associationNotFoundBody,
+  coorganiserAlreadyBody,
+  coorganiserIsOwnerBody,
+  eventNotFoundBody,
+} from '../common/refusal-codes';
+import {
   BadRequestException,
   ConflictException,
   Injectable,
@@ -141,7 +147,7 @@ export class CoorganisationService implements OnModuleInit, ProposalKindHandler,
       associationId,
       tier.isGlobalAdmin || tier.isBde
     );
-    if (!ev) throw new NotFoundException('Event not found');
+    if (!ev) throw new NotFoundException(eventNotFoundBody());
     return this.listStates(eventId);
   }
 
@@ -168,7 +174,7 @@ export class CoorganisationService implements OnModuleInit, ProposalKindHandler,
       associationId,
       tier.isGlobalAdmin || tier.isBde
     );
-    if (!ev) throw new NotFoundException('Event not found');
+    if (!ev) throw new NotFoundException(eventNotFoundBody());
     return { side: tier.side };
   }
 
@@ -323,21 +329,21 @@ export class CoorganisationService implements OnModuleInit, ProposalKindHandler,
     const ev = await this.loadEvent(eventId, manager);
     if (!ev) {
       this.logger.debug(`[COORG] ${eventId.slice(0, 8)} refused: no such event`);
-      throw new NotFoundException('Event not found');
+      throw new NotFoundException(eventNotFoundBody());
     }
     if (ev.associationId === toAssociationId) {
-      throw new BadRequestException('An event is already organised by its own association');
+      throw new BadRequestException(coorganiserIsOwnerBody());
     }
     const target: unknown[] = await db.query(`SELECT 1 FROM associations WHERE id = $1`, [
       toAssociationId,
     ]);
-    if (target.length === 0) throw new NotFoundException('Association not found');
+    if (target.length === 0) throw new NotFoundException(associationNotFoundBody());
     const existing: unknown[] = await db.query(
       `SELECT 1 FROM association_calendar_event_co_owners WHERE event_id = $1 AND association_id = $2`,
       [eventId, toAssociationId]
     );
     if (existing.length > 0) {
-      throw new ConflictException('This association already co-organises this event');
+      throw new ConflictException(coorganiserAlreadyBody());
     }
     return ev.associationId;
   }
@@ -364,7 +370,7 @@ export class CoorganisationService implements OnModuleInit, ProposalKindHandler,
     if (!ev) {
       // The trigger of 074 removes the proposals of a deleted event, so this is a race lost to a
       // deletion; the acceptance rolls back with the transaction.
-      throw new NotFoundException('Event not found');
+      throw new NotFoundException(eventNotFoundBody());
     }
     const inserted: unknown[] = await manager.query(
       `INSERT INTO association_calendar_event_co_owners (id, event_id, association_id)

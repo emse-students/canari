@@ -13,7 +13,7 @@
    *
    * Moving swaps the player for the next item's, which unmounts the previous video and so stops it.
    */
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import VideoPlayer from '../shared/VideoPlayer.svelte';
   import MediaLightbox from '../shared/MediaLightbox.svelte';
   import MediaLoadFailure from '../shared/MediaLoadFailure.svelte';
@@ -31,6 +31,8 @@
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
   import { QUICK_REACTION_EMOJIS } from '$lib/utils/chat/messageActions';
+  import { REACTION_BAR_ATTR, registerReactionBar } from '$lib/utils/chat/reactionBar';
+  import { FaceSlightlySmilingPlus } from '@lucide/svelte';
 
   interface Props {
     /** In navigation order: index - 1 is "previous" (the arrow on the left). */
@@ -51,6 +53,26 @@
 
   let { items, startKey, onClose, known = null, onReact, reactedEmojis = [] }: Props = $props();
 
+  /**
+   * Whether the reaction bar is drawn over the picture. It is CLOSED when the viewer opens (owner,
+   * 2026-12-22) and the smiley button opens it; any touch outside it, Escape, a reaction or the page
+   * going hidden closes it (`utils/chat/reactionBar`, the one owner of those rules).
+   */
+  let barOpen = $state(false);
+  $effect(() => {
+    if (!onReact || !barOpen) return;
+    return registerReactionBar('viewer', (reason) => closeBar(reason === 'escape'));
+  });
+
+  /** Closes the bar; after the keyboard or a reaction, focus goes back to the smiley that opens it. */
+  function closeBar(returnFocus: boolean) {
+    barOpen = false;
+    if (!returnFocus) return;
+    void tick().then(() => {
+      document.querySelector<HTMLElement>('[data-viewer-reactions-open]')?.focus();
+    });
+  }
+
   function react(emoji: string) {
     if (!onReact) return;
     Log.d(
@@ -58,6 +80,7 @@
       `react ${emoji} on the whole send (item ${current?.messageId.slice(0, 8) ?? '-'} on screen)`
     );
     onReact(emoji);
+    closeBar(true);
   }
 
   // svelte-ignore state_referenced_locally
@@ -186,9 +209,27 @@
         class="h-10 w-10 animate-spin rounded-full border-4 border-white/70 border-t-transparent"
       ></div>
     {/if}
-    {#if onReact}
+    {#if onReact && !barOpen}
+      <Button
+        variant="bare"
+        type="button"
+        data-viewer-reactions-open
+        aria-label={m.msg_react_label()}
+        title={m.msg_react_label()}
+        onclick={(e) => {
+          e.stopPropagation();
+          Log.d('ConversationMediaViewer', 'reaction bar reopened');
+          barOpen = true;
+        }}
+        class="ui-icon-button bg-cn-scrim/60 absolute bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-full text-white"
+      >
+        <FaceSlightlySmilingPlus size={22} />
+      </Button>
+    {/if}
+    {#if onReact && barOpen}
       <div
         data-viewer-reactions
+        {...{ [REACTION_BAR_ATTR]: '' }}
         class="absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 gap-1 rounded-full bg-black/60 px-2 py-1"
       >
         {#each QUICK_REACTION_EMOJIS as emoji (emoji)}

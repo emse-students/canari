@@ -51,7 +51,7 @@ undoing a decision, not finishing the work.
 | --- | --- | --- |
 | 1 | The `dev` branch | **Gone.** `main` is the only branch. |
 | 2 | What deploys production | **Only the completion of `Bump version on release`.** Not a push. |
-| 3 | The dev ESTATE (`dev.canari-emse.fr`) | **Kept, with a new job: it is the PRE-RELEASE target.** It holds a fictional seed, reloaded on demand by `scheduled.yml`'s `dev-reset` job; the weekly copy of production that fed it until 2026-10-16 was deleted for GDPR ([dev-environment](infrastructure/dev-environment.md#3-the-data-a-fictional-seed-and-nothing-from-production-owner-2026-10-16)). |
+| 3 | The dev ESTATE (`dev.canari-emse.fr`) | **Kept, with a new job: it is the PRE-RELEASE target.** It holds a fictional seed, reloaded on demand by `scheduled.yml`'s `dev-reset` job; the weekly copy of production that fed it until 2026-10-16 was deleted for GDPR ([dev-environment](infrastructure/dev-environment.md#the-data-a-fictional-seed-and-nothing-from-production)). |
 | 4 | How a release starts | **A GitHub Release published on a tag** - the mechanism that already exists, with the push-triggered deploy removed. |
 | 5 | Local database | **The fictional seed, never production data** (owner, 2026-10-24): the local copy of production, the last one left after the dev copy was deleted on 2026-10-16, was removed with `make dump-prod` and its restore scripts. |
 | 6 | Hooks | **`pre-commit` minimal (format only), `pre-push` DELETED**, replaced by a CI that also runs at merge on `main`. **Reversed by the owner on 2026-11-15**: the commit runs path-scoped checks and a pre-push hook is back, running what CI runs ([cicd](cicd.md#checks-at-commit-at-push-and-in-ci-only)). |
@@ -532,7 +532,7 @@ survive a replug.
       plausible. The Chrome profiles follow the accounts, being enrolments of them
 - [x] the board reset, old verdicts archived in a dated "previous machine's rig, ledger lost" section -
       **DONE 2026-09-03, as a separate PAGE rather than a section.**
-      [cross-client-testing-archive](cross-client-testing-archive.md) holds the old board verbatim;
+      the old board is in git history;
       the live board keeps the ladder and the rows and returns 142 cells to `pending`. A section
       inside the board would have doubled a page whose first line is "STATE ONLY, AND IN AS FEW
       WORDS AS THE STATE ALLOWS", which is why a long-form changelog archive was never kept.

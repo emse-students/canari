@@ -1455,7 +1455,7 @@ const FORGIVE_CASES = [
       ['debug', '[2026-10-22T02:13:21.939Z] [CHAT_VIEW] channel_ messages 3 (hasNewMessage=true, response=repin-entry)'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: true, unmatched: 52 },
+    { clean: true, unmatched: 56 },
   ],
   [
     // Read on the first live FLOOR draw on dev (2026-10-25), after the invariant's reload.
@@ -1466,14 +1466,14 @@ const FORGIVE_CASES = [
       ['log', '[02:42:30.637] [MLS] web checkpoint seal format: legacy (WASM ChaCha20)'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: true, unmatched: 58 },
+    { clean: true, unmatched: 62 },
   ],
   [
     // CONTROL: a seal format other than the one this build writes is a reading, not narration.
     'another checkpoint seal format is not forgiven',
     [['log', '[02:42:30.637] [MLS] web checkpoint seal format: v2 (WebCrypto AES-GCM)']],
     PAGE_BOOT_NARRATION,
-    { clean: false, unmatched: 61 },
+    { clean: false, unmatched: 65 },
   ],
   [
     // Read on GRAINE-AUTH-1, -2 and -6 against dev.78988dd (2026-11-15): the boot's own decisions.
@@ -1506,7 +1506,36 @@ const FORGIVE_CASES = [
       ['debug', '[05:07:47.047] [CHAT_VIEW] channel_ messages 0 (hasNewMessage=false, response=n/a)'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: true, unmatched: 36 },
+    { clean: true, unmatched: 40 },
+  ],
+  [
+    // Read verbatim on ADM-11 and ADM-12 against dev (2026-12-22): W6's startup was PASS-DIRTY on these.
+    'a web seat starting up narrates its census, place baselines and signals and is forgiven',
+    [
+      ['log', "[04:55:06.766] [RESTORE] unread census: 0 conversation(s) counted from the upgrade's local read seed, 1 with a badge, 2 unread in all, 12 removed or pending (they take no mark), badged: b274ca9f 5aa9345d - the history replay of 13 conversation(s) took 41 ms on screen, 0 ms hidden"],
+      ['debug', '[04:55:06.800] [NAV] place-seen 3f1c9a2e-0000-4000-8000-000000000001: baseline null -> 4 (total 4)'],
+      ['debug', '[04:55:06.801] [NAV] place-seen chat: baseline 3 -> 5 (total 5)'],
+      ['debug', '[04:55:06.900] [liveListSignal] socket-open: no feed card is mounted here, nothing asked'],
+      ['debug', '[04:55:06.901] [liveListSignal] frame: the feed card reads the list'],
+      ['debug', '[04:55:06.902] [siblingCallSignal] socket-open: the sibling check runs'],
+      ['debug', '[04:55:06.903] [siblingCallSignal] frame: nobody follows the sibling check here, nothing asked'],
+      ['debug', '[04:55:06.904] [callPresence] checking whether a sibling device is in a call'],
+    ],
+    PAGE_BOOT_NARRATION,
+    { clean: true, unmatched: 60 },
+  ],
+  [
+    // CONTROL: the same tags failing are a finding, and the same words at another level stay dirt.
+    'a failed place-seen save, a signal reader that threw and a presence refusal are not forgiven',
+    [
+      ['warn', '[NAV] place-seen copy not saved, kept in memory: QuotaExceededError'],
+      ['warn', '[liveListSignal] a reader of the signal threw Error: x'],
+      ['warn', '[siblingCallSignal] the other tabs could not be told Error: x'],
+      ['warn', '[callPresence] sibling-status answered 500 - read as no sibling in a call'],
+      ['log', '[NAV] place-seen chat: baseline 3 -> 5 (total 5)'],
+    ],
+    PAGE_BOOT_NARRATION,
+    { clean: false, unmatched: 65 },
   ],
   [
     // CONTROL: the same tags saying something went wrong are not the boot narrating.
@@ -1517,7 +1546,7 @@ const FORGIVE_CASES = [
       ['info', '[birthdays] own birthday: the device copy could not be read: Error: x'],
     ],
     PAGE_BOOT_NARRATION,
-    { clean: false, unmatched: 61 },
+    { clean: false, unmatched: 65 },
   ],
   [
     // COMM-8 against dev.78988dd: what a check that creates a salon, posts and grants access says.
@@ -1591,14 +1620,14 @@ const FORGIVE_CASES = [
       ['debug', '[05:01:03.500] [seenHelps] server answered: 7 seen, 0 owed'],
     ],
     FRESH_DEVICE_FIRST_SESSION_NARRATION,
-    { clean: true, unmatched: 67 },
+    { clean: true, unmatched: 71 },
   ],
   [
     // CONTROL: an authorship that cannot be proven for ANOTHER reason is a finding.
     'an authorship unprovable for another reason is not forgiven',
     [['log', '[AUTHORSHIP] restored 82ea8bf4 not provable here: the signature header is malformed']],
     FRESH_DEVICE_FIRST_SESSION_NARRATION,
-    { clean: false, unmatched: 85 },
+    { clean: false, unmatched: 89 },
   ],
   [
     // CONTROL: a seed lost on the way (absorbed short of the bundle, none already held) is a finding.
@@ -1619,7 +1648,7 @@ const FORGIVE_CASES = [
     'a proof signed in another group is not forgiven',
     [['log', '[AUTHORSHIP] restored 82ea8bf4 carries a proof signed in another group']],
     FRESH_DEVICE_FIRST_SESSION_NARRATION,
-    { clean: false, unmatched: 85 },
+    { clean: false, unmatched: 89 },
   ],
   [
     // CONTROL: an echo that failed is a finding.
@@ -1640,7 +1669,7 @@ const FORGIVE_CASES = [
     'a stray-tree sweep that was refused is not forgiven',
     [['log', '[04:13:20.877] [STRAY] compared 1 tree(s): 1 roster(s) in one read, 1 refused, 0 not answered (nobody removed in them)']],
     PAGE_BOOT_NARRATION,
-    { clean: false, unmatched: 61 },
+    { clean: false, unmatched: 65 },
   ],
   [
     'a console error beside a forgiven line still breaks clean',
@@ -1756,8 +1785,8 @@ const FORGIVE_CASES = [
     { clean: false, unmatched: 20 },
   ],
   [
-    'a login that skipped PKCE is not forgiven by the fresh-client needle',
-    [['log', '[10:01:02] [A] login returnTo=/ uri=https://dev.example/callback flow=code pkce=none (server has no oidcPkce)']],
+    'a login line naming a method other than S256 is not forgiven by the fresh-client needle',
+    [['log', '[10:01:02] [A] login returnTo=/ uri=https://dev.example/callback flow=code pkce=plain']],
     FRESH_CLIENT_NARRATION,
     { clean: false, unmatched: 6 },
   ],

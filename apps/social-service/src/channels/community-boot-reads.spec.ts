@@ -124,7 +124,11 @@ describe('ChannelService.listCommunityBootReads', () => {
 describe('ChannelsController.listCommunityBootReads', () => {
   function make() {
     const service = { listCommunityBootReads: jest.fn().mockResolvedValue({ items: [] }) };
-    const controller = new ChannelsController(service as unknown as ChannelService, {} as never);
+    const controller = new ChannelsController(
+      service as unknown as ChannelService,
+      {} as never,
+      {} as never
+    );
     return { controller, service };
   }
 

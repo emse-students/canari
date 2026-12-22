@@ -14,6 +14,7 @@ import {
 } from './paris-time';
 import { UsageActivity } from './usage-activity';
 import {
+  USAGE_ACTIVE_WINDOW_DAYS,
   USAGE_ACTIVITY_METRICS,
   USAGE_CATEGORIES,
   USAGE_DAY_KEY_TTL_SECS,
@@ -30,7 +31,7 @@ import {
   USAGE_RELEASE_VERSION,
 } from './usage-contract';
 import { foldSpans, readFigures, writeFigures, type UsageRedisReader } from './usage-fold';
-import { hourSlots, readHourMap, shapePeriods } from './usage-read';
+import { hourSlots, readActivePeople, readHourMap, shapePeriods } from './usage-read';
 
 const contract = JSON.parse(
   readFileSync(resolve(__dirname, '../../../../libs/contracts/usage-dashboard.json'), 'utf8')
@@ -349,6 +350,41 @@ describe('the usage dashboard (docs/wiki/usage-dashboard.md)', () => {
       expect(map.cells[2][3]).toBe(0);
       expect(asked.every((keys) => keys.length === 1)).toBe(true);
       expect(asked.some(([k]) => k.includes(today))).toBe(false);
+    });
+  });
+  describe('active in the last 30 days (a union over the daily sets, no new state)', () => {
+    it('counts a person once however many of the 30 days they came', async () => {
+      const today = '2026-11-23';
+      const { reader, asked } = fakeRedis({
+        [peopleKey('2026-11-23')]: ['a', 'b'],
+        [peopleKey('2026-11-10')]: ['a', 'c'],
+        [peopleKey('2026-10-25')]: ['d'], // the oldest day of the window
+      });
+
+      const out = await readActivePeople(reader, today);
+
+      expect(out).toEqual({ from: '2026-10-25', to: today, people: 4 });
+      // ONE union over exactly 30 consecutive days, today included.
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toHaveLength(USAGE_ACTIVE_WINDOW_DAYS);
+      expect(asked[0][0]).toBe(peopleKey('2026-10-25'));
+      expect(asked[0][29]).toBe(peopleKey(today));
+    });
+
+    it('leaves out a person last seen the day before the window opens', async () => {
+      const { reader } = fakeRedis({
+        [peopleKey('2026-10-24')]: ['old'],
+        [peopleKey('2026-11-23')]: ['a'],
+      });
+
+      expect((await readActivePeople(reader, '2026-11-23')).people).toBe(1);
+    });
+
+    it('says zero for a window nobody came in, and keeps the window inside the keys lifetime', async () => {
+      const { reader } = fakeRedis({});
+
+      expect((await readActivePeople(reader, '2026-11-23')).people).toBe(0);
+      expect(USAGE_ACTIVE_WINDOW_DAYS * 24 * 60 * 60).toBeLessThan(USAGE_DAY_KEY_TTL_SECS);
     });
   });
 });

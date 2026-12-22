@@ -70,7 +70,7 @@ import {
   seatRemovedLines,
   seatState,
 } from '../admitrows.mjs';
-import { GROUP_CREATION_NARRATION, REVOKED_SIGN_OUT_NARRATION, admissionMemberNarration, consoleLines, stripStamp } from '../watch.mjs';
+import { GROUP_CREATION_NARRATION, PAGE_BOOT_NARRATION, REVOKED_SIGN_OUT_NARRATION, admissionMemberNarration, consoleLines, stripStamp } from '../watch.mjs';
 import { answerAsk, awaitAsk } from './grouplink.mjs';
 import { spawnSync } from 'node:child_process';
 import { requireScript } from '../scriptpath.mjs';
@@ -340,7 +340,9 @@ try {
   }
   // ONE REPORT FOR THE TWO ROWS: a seat's report drains its events, and both rows share one window.
   // Each seat is forgiven the narration of its own part in BOTH groups, and nothing wider.
-  const memberLogs = [...GROUP_CREATION_NARRATION];
+  // The member's seat is signed in fresh for these rows, so its window holds a web boot: the boot's own
+  // decisions (`PAGE_BOOT_NARRATION`, with `STARTUP_DECISION_NARRATION`) are forgiven, never its warns or errors.
+  const memberLogs = [...GROUP_CREATION_NARRATION, ...PAGE_BOOT_NARRATION];
   if (out.groups) {
     memberLogs.push(...admissionMemberNarration(out.groups['ADM-11'].id, { declined: true }));
     memberLogs.push(...admissionMemberNarration(out.groups['ADM-12'].id, { admitted: true }));

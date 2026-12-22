@@ -23,7 +23,7 @@ import {
   BookUser,
   Building2,
   CalendarClock,
-  CalendarDays,
+  PartyPopper,
   CalendarRange,
   ClipboardList,
   FolderOpen,
@@ -33,6 +33,7 @@ import {
   LogOut,
   Settings,
   Shield,
+  ShieldCheck,
   ShoppingBag,
   Trophy,
   UserRound,
@@ -109,6 +110,12 @@ export interface DashboardFacts {
   canaquizAvailable: boolean;
   /** The person switched their personal timetable on (`timetableTabVisible()`): the Calendrier row. */
   timetableEnabled?: boolean;
+  /**
+   * This account serves at least one reporting scheme as a referent (`listMySchemes()` is not empty,
+   * a scheme whose root has not opened it yet included). `false` until the probe answers, and when it
+   * fails: a failure hides the row, never shows a wrong one.
+   */
+  referentSeat?: boolean;
   /** Every probe above has answered (or failed, logged); until then only the free groups draw. */
   probesSettled: boolean;
   /** A sign-out is in flight; the sign-out row is disabled meanwhile. */
@@ -149,7 +156,7 @@ const ENTRIES: readonly DashboardEntry[] = [
     target: '/calendar',
     label: () => m.nav_calendar_label(),
     summary: () => m.nav_calendar_desc(),
-    icon: CalendarDays,
+    icon: PartyPopper,
   },
   {
     // The person's own timetable from their ICS links (owner, 2026-12-18): drawn only once the
@@ -238,6 +245,17 @@ const ENTRIES: readonly DashboardEntry[] = [
     summary: () => m.nav_canaquiz_desc(),
     icon: Trophy,
     may: (f) => f.probesSettled && f.canaquizAvailable,
+  },
+  {
+    // The referents' space (VSS): the only in-app door to it besides the activity push link. Drawn
+    // for an account holding a referent seat; on the web too, where the space itself says it opens
+    // on a phone, so a referent is told why instead of finding no door.
+    key: 'referents',
+    group: 'services',
+    target: '/vss/referents',
+    label: () => m.vss_ref_title(),
+    icon: ShieldCheck,
+    may: (f) => f.probesSettled && f.referentSeat === true,
   },
   {
     key: 'admin',

@@ -48,6 +48,11 @@ const TREES: { dir: string; lang: Lang; ext: string }[] = [
     ext: '.kt',
   },
   {
+    dir: join(SRC_TAURI, 'plugins/tauri-plugin-speech/android/src/main'),
+    lang: 'kotlin',
+    ext: '.kt',
+  },
+  {
     dir: join(SRC_TAURI, 'plugins/tauri-plugin-restore/android/src/main'),
     lang: 'kotlin',
     ext: '.kt',
@@ -80,9 +85,15 @@ const TREES: { dir: string; lang: Lang; ext: string }[] = [
     lang: 'swift',
     ext: '.swift',
   },
+  {
+    dir: join(SRC_TAURI, 'plugins/tauri-plugin-speech/ios/Sources'),
+    lang: 'swift',
+    ext: '.swift',
+  },
   { dir: join(SRC_TAURI, 'src'), lang: 'rust', ext: '.rs' },
   { dir: join(SRC_TAURI, 'plugins/tauri-plugin-customtabs/src'), lang: 'rust', ext: '.rs' },
   { dir: join(SRC_TAURI, 'plugins/tauri-plugin-gallery/src'), lang: 'rust', ext: '.rs' },
+  { dir: join(SRC_TAURI, 'plugins/tauri-plugin-speech/src'), lang: 'rust', ext: '.rs' },
   { dir: join(SRC_TAURI, 'plugins/tauri-plugin-restore/src'), lang: 'rust', ext: '.rs' },
   { dir: join(FRONTEND, 'mls-core/src'), lang: 'rust', ext: '.rs' },
 ];
@@ -408,11 +419,11 @@ const REVIEWED_GROUPS: [string, string[]][] = [
   [
     'a counter, a size, a position, a pixel measure or a duration',
     [
+      '2x AvatarIcon.kt|bounds.outHeight',
+      '2x AvatarIcon.kt|bounds.outWidth',
       '3x CallForegroundService.kt|wanted',
       '2x MlsBackgroundWorker.kt|streak',
       'CanariFirebaseMessagingService.kt|(now - absent.lastModified()) / 1_000',
-      '2x CanariFirebaseMessagingService.kt|bounds.outHeight',
-      '2x CanariFirebaseMessagingService.kt|bounds.outWidth',
       'CanariFirebaseMessagingService.kt|commitPayload.take(16)',
       'CanariFirebaseMessagingService.kt|file.exists()',
       'CanariFirebaseMessagingService.kt|iso.take(40)',

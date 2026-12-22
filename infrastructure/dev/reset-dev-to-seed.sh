@@ -7,7 +7,7 @@
 # production into dev every Monday: every member's name, profile, posts, memberships and calendar,
 # onto a second, publicly resolvable estate that exists to run unreleased code. It was deleted with
 # no flag to bring it back. Dev now holds the data set `tools/dev-seed/seed.ts` generates - people
-# whose last name is literally `Fictif`, associations named as fictional, addresses on the RFC 2606
+# whose last name is `Fictif` or one word then `Fictif`, associations named as fictional, addresses on the RFC 2606
 # `.invalid` TLD - committed as `infrastructure/dev/seed.sql` so the box needs no toolchain to load it.
 #
 # WHAT IT KEEPS, AND WHY THAT IS NOT A PROD READ. The SCHEMA and the migration LEDGER stay: no
@@ -98,6 +98,13 @@ SEED_TABLES=$(seed_header tables)
 [[ "$SEED_USERS" =~ ^[0-9]+$ ]] || fail "the seed header states no user count"
 [[ "$SEED_MARKER" =~ ^[A-Za-z]+$ ]] || fail "the seed header states no marker"
 [[ "$SEED_TABLES" =~ ^[a-z_]+( [a-z_]+)*$ ]] || fail "the seed header states no table list"
+
+# THE ONE DEFINITION OF A SEEDED LAST NAME, an allowlist and not a denylist: the marker alone, or ONE
+# word then the marker (`Zola Fictif`). The template is a single printf line that
+# dev-reset-guards.test.sh reads and exercises on its own, so the query below and the test cannot drift.
+MARKED_LASTNAME_ERE_TEMPLATE='^([A-Za-z]+ )?%s$'
+# shellcheck disable=SC2059
+MARKED_LASTNAME_ERE=$(printf "$MARKED_LASTNAME_ERE_TEMPLATE" "$SEED_MARKER")
 
 # The ledger's name comes from the file that writes it, never typed here.
 # shellcheck source-path=SCRIPTDIR source=../lib/migrations.sh
@@ -246,7 +253,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
 fi
 
 DEV_ROWS=$(dev_count "SELECT count(*) FROM users;")
-DEV_UNMARKED=$(dev_count "SELECT count(*) FROM users WHERE \"lastName\" IS DISTINCT FROM '${SEED_MARKER}';")
+DEV_UNMARKED=$(dev_count "SELECT count(*) AS unmarked_users FROM users WHERE \"lastName\" IS NULL OR \"lastName\" !~ '${MARKED_LASTNAME_ERE}';")
 DEV_TOKENS=$(dev_count "SELECT count(*) FROM push_token;")
 # The copy's own question about media, reused rather than re-typed: it is the one list of every
 # column that can name an object, kept beside the strips that clear them for the local copy.

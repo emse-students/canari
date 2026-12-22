@@ -53,8 +53,7 @@
   } from '@lucide/svelte';
   import { slide, fade } from 'svelte/transition';
   import ProfileView from '$lib/components/profile/ProfileView.svelte';
-  import ProfileMinesweeperBadge from '$lib/components/profile/ProfileMinesweeperBadge.svelte';
-  import ProfileMinesweeperAchievementCount from '$lib/components/profile/ProfileMinesweeperAchievementCount.svelte';
+  import ProfileMinesweeperHighlights from '$lib/components/profile/ProfileMinesweeperHighlights.svelte';
   import type { UserMembershipRow, UserRoleHistoryRow, SkyEntourage } from '$lib/profile/api';
   import { readProfileWithExtras } from '$lib/profile/profileExtras';
   import { getUserDisplayNameSync } from '$lib/utils/users/displayName';
@@ -406,8 +405,7 @@
       <ProfileHeader userId={p.id} name={displayFallbackName}>
         {#snippet details()}
           <ProfileSummaryLine userId={p.id} profile={p} />
-          <ProfileMinesweeperBadge userId={p.id} />
-          <ProfileMinesweeperAchievementCount userId={p.id} />
+          <ProfileMinesweeperHighlights userId={p.id} />
         {/snippet}
         {#snippet actions()}
           <!-- ONE accent button: "Suivre" until the reader follows, then "Message". -->

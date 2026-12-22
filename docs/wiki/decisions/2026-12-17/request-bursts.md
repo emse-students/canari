@@ -30,7 +30,36 @@ in how Canari asks, never by delaying or varying requests.
 - The batch route is remembered missing per session after one 404; a 5xx is held for the groups, not
   answered by one read per group.
 
-## Left (see the backlog entry `request-bursts-what-is-left`)
+## Second pass (2026-12-20)
 
-Role permissions in the community admin panel (one GET per role, admin only), the live card's
-association read, and the true file extension on public images.
+| Opening | Distinct addresses before | After |
+| --- | --- | --- |
+| Community admin panel, roles tab | 1 + one `GET /api/channels/roles/:id/permissions` per role (5 to 15) | 1: the workspace read already carries each role's `permissions` (`rolePermissionsOf`); a role without its list fails the load out loud, never drawn as granting nothing |
+| A feed of live cards (association lives) | one `GET /api/associations/:id` per card | 1: the cached catalogue (`getAssociationFromCatalogue`, the `listAssociations` cache) |
+| Shared-post bubbles and campus-trend rows of one screen | one `GET /api/posts/:id` each | 1: `POST /api/posts/by-ids` (cap `POSTS_BY_IDS_MAX` = 50) |
+
+- `POST /api/posts/by-ids` answers `{ results: { <id>: { post } | { status } } }`: each id goes through
+  the single read (`PostsService.getById`), so a post the reader may not see is the SAME verdict (404,
+  403), now per id, and no second copy of the visibility rule exists. Same guards as the single read.
+- Client: `readPostCoalesced` joins the reads of one turn of the event loop (the cards that became near
+  in one observer callback) into one request; a lone read stays the single `GET`. Coalescing is an
+  optimisation only: a read that misses the window costs one more request. A batch failure fails each
+  card (`failed`, not cached), never one read per post; a server older than the route answers 404, warned
+  once, and each card reads its own post (a shim, [legacy-compatibility](../../legacy-compatibility.md)).
+- The old per-role route stays on the server for builds up to `1.12.0`; the client method is deleted.
+
+## Third pass (2026-12-21)
+
+- Push images: the native halves ask for a public image by its true name (`.webp`), as the web does
+  (`withTrueImageName`): Android through `SocialPushIcon.publicMediaPath`, iOS in the notification
+  extension; `publicImageTrueName.guard.test.ts` pins both (the native halves are verified by
+  compiling). An older image that kept another format is redirected by media-service, which the
+  native clients follow.
+- Per-opening budgets now also cover the feed (`feedOpening.requestBudget.test.ts`: shared-post
+  previews and live cards), the community open (`communityOpening.requestBudget.test.ts`: members and
+  role grid over one workspace read) and the settings sections that list people
+  (`settingsOpening.requestBudget.svelte.test.ts`: blocked people, reduced bells).
+- Built 2026-12-21 earlier: a READ body silent for 30 s is abandoned (typed `BodyStalledError`), and
+  the SEO head names a cover image by its true name.
+
+Nothing is left on this chantier.

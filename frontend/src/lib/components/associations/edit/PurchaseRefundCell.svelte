@@ -51,13 +51,14 @@
 </script>
 
 {#if stateLabel}
-  <span class="text-text-muted mt-1 block text-xs font-semibold" data-testid="refund-state"
-    >{stateLabel}</span
-  >
+  <span class="text-text-muted mt-1 block text-xs font-semibold" data-testid="refund-state">
+    {stateLabel}
+  </span>
 {/if}
 {#if late}
-  <span class="text-red-err mt-1 block text-xs font-semibold" data-testid="refund-late">{late}</span
-  >
+  <span class="text-red-err mt-1 block text-xs font-semibold" data-testid="refund-late">
+    {late}
+  </span>
 {/if}
 {#if waiting}
   <Button

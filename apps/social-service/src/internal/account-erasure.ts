@@ -143,6 +143,20 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'minesweeper_achievements.userId': { action: 'delete' },
   'minesweeper_challenges.userId': { action: 'delete' },
   'minesweeper_bans.userId': { action: 'delete' },
+  'minesweeper_medal_prefs.userId': { action: 'delete' },
+  // The MiGallery notice's outbox (migration 240): one row per person owed a push, deleted once sent.
+  // An account erased in between is owed nothing: the row goes with it.
+  'external_notice_outbox.userId': { action: 'delete' },
+  'external_notice_receipts.recipientCount': NO_ACCOUNT(
+    'how many recipients the batch held: a count that names nobody; the row is purged at 90 days'
+  ),
+  // The same row's two lists (migration 236): achievement ids only, deleted with the row by the statement above.
+  'minesweeper_medal_prefs.strip': NO_ACCOUNT(
+    'the achievement ids of the profile strip, deleted with the row of its player'
+  ),
+  'minesweeper_medal_prefs.masked': NO_ACCOUNT(
+    'the achievement ids hidden from other members, deleted with the row of its player'
+  ),
   // A won game's timed move log (migration 175): a list of digs and flags and when, naming nobody. It
   // hangs off the score by a foreign key with ON DELETE CASCADE, so the score's deletion above removes it.
   'minesweeper_replays.moves': NO_ACCOUNT(
@@ -185,14 +199,16 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // A sealed community state record (migration 220, sealed-names): the minter's id is read by a
   // reader as the session's ENDORSED minter, bound into the sealed header (the AES-GCM additional
   // data) and the endorsement, so the column is a copy of what the record itself carries. Rewriting
-  // the column would break only the reader's author check, never the sealed content; the record
-  // outlives its erased author until slice E1b settles how long an erased id may stay (a server
-  // deadline or a deletion, and a re-seal by a present device), which must be decided BEFORE the
-  // first row is written. Until then nothing writes the table, so the column is empty.
+  // the column would break only the reader's author check, never the sealed content. HOW LONG AN
+  // ERASED ID STAYS IS BOUNDED (E1b, 2026-12-20): the erasure STAMPS `minterErasedAt` on the rows
+  // (migration 241, the statement below), a present permission holder re-seals the record (the new
+  // row carries no stamp), and a daily sweep turns a stamped row into a TOMBSTONE 30 days later
+  // (`SealedStateWriterService.sweepOnce`: the counter kept as the record's floor, no id and no
+  // content).
   'sealed_state_records.minterUserId': {
     action: 'kept',
     reason:
-      'a copy of the minter bound in the sealed header; a reader checks it against the endorsed minter, so how long an erased id stays is settled by E1b before the first write',
+      'a copy of the minter bound in the sealed header; stamped minterErasedAt at the erasure and erased to a tombstone 30 days later (counter kept, no id, no content) unless a present holder re-sealed it',
   },
   // How the account's key-group departures ended (migration 108). Once the account is gone no
   // device of it can take a seat, so the outcomes have nothing left to decide.
@@ -465,7 +481,7 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   'live_chat_messages.mentionedUserIds': {
     action: 'kept',
     reason:
-      'ephemeral: the row goes with its live (C2), and the ids are only the addressees of a one-minute notice window',
+      'ephemeral: the ids are only the addressees of a one-minute notice window, emptied when the line is kept with its replay (migration 238); the row goes with its replay post or its live',
   },
   'live_reaction_bursts.userId': { action: 'delete' },
   // The strike ladder (WP-L8b): a withdrawal is a record ABOUT the account, and goes with it; the
@@ -873,6 +889,14 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   },
   { label: 'minesweeper_bans', sql: `DELETE FROM minesweeper_bans WHERE "userId" = $1` },
   {
+    label: 'external_notice_outbox',
+    sql: `DELETE FROM external_notice_outbox WHERE "userId" = $1`,
+  },
+  {
+    label: 'minesweeper_medal_prefs',
+    sql: `DELETE FROM minesweeper_medal_prefs WHERE "userId" = $1`,
+  },
+  {
     label: 'distribution_departures',
     sql: `DELETE FROM distribution_departures WHERE "userId" = $1`,
   },
@@ -1111,6 +1135,19 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
                    array_remove(string_to_array("allowedUsers", ','), lower($1)), ','),
                  "accessRevision" = "accessRevision" + 1
            WHERE lower($1) = ANY(string_to_array("allowedUsers", ','))`,
+  },
+  // LOCK ORDER (sealed-names E1b): the plaintext rows BEFORE sealed_state_records, everywhere. This
+  // list updates `channel_workspaces` ("channel_workspaces", above) and then `channels`
+  // ("channel_allowed_users", above), and ONLY THEN stamps the records, so it is the LAST statement
+  // touching either plaintext table: a confirm holds a salon `FOR SHARE` then its record, and a stamp
+  // placed before the salon update was a 40P01 cycle with it. Keep it after every such statement.
+  // A sealed state record outlives its erased minter, but not for ever: the stamp starts the 30 days
+  // a present holder has to re-seal it (the new row carries none), after which the daily sweep
+  // erases it to a counter-only tombstone (migration 241 and 242; `SealedStateWriterService.sweepOnce`). `minterUserId` stays: the
+  // sealed header binds it.
+  {
+    label: 'sealed_state_records_minter',
+    sql: `UPDATE sealed_state_records SET "minterErasedAt" = now() WHERE "minterUserId" = $1 AND "minterErasedAt" IS NULL`,
   },
   // Its mention on OTHER people's posts: the column (comma-joined, ids compared lower-cased) ...
   {

@@ -7,12 +7,13 @@
     groupEventsByDayInRange,
   } from '$lib/calendar/feedEvents';
   import { m } from '$lib/paraglide/messages';
+  import { dayHeadingLabel } from '$lib/calendar/agendaPhoneList';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { isToday } from '$lib/utils/dates';
   import Button from '$lib/components/ui/Button.svelte';
 
   /**
-   * THE AGENDA'S LIST OF DAYS - "A venir" in the column and the drawer, the selected day on a phone.
+   * THE AGENDA'S LIST OF DAYS - "A venir" in the column and the drawer (the phone has its own, `AgendaPhone`).
    *
    * PLAIN ROWS, NO BOXES (owner, 2026-12-18): a colour dot, the title, the time and the organisers,
    * grouped under the day. It is the ONLY list on the desktop agenda; the grid beside it is the
@@ -39,15 +40,6 @@
       toDay
     )
   );
-
-  function dayLabel(date: Date): string {
-    const label = new Intl.DateTimeFormat(intlLocale(), {
-      weekday: 'long',
-      day: 'numeric',
-      month: 'long',
-    }).format(date);
-    return label.charAt(0).toUpperCase() + label.slice(1);
-  }
 </script>
 
 {#if groups.length === 0}
@@ -61,7 +53,7 @@
             ? 'text-accent-text'
             : ''}"
         >
-          {dayLabel(group.date)}{#if isToday(group.date)}
+          {dayHeadingLabel(group.date, intlLocale())}{#if isToday(group.date)}
             <span class="ml-1 font-semibold normal-case">· {m.calendar_upcoming_today()}</span>{/if}
         </h3>
         <ul>

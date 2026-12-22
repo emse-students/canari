@@ -64,6 +64,21 @@ to life by the request that was already in flight.
 signing then fails, the browser still holds the `jti` just recorded as previous, so the next request
 is reissued instead of being read as a replay.
 
+**No rotation inside 60 s of the last one (KILL-2, owner decision 2026-12-21).** A refresh that
+presents the CURRENT token while `rotatedAt` is under `MIN_ROTATION_INTERVAL_SECONDS` (60,
+`auth-sessions.service.ts`) is answered with the same token (`reissued`, a fresh access token and the
+same refresh credential, nothing written). The condition is in the rotating `UPDATE`'s `WHERE`
+(`ROTATE_WHERE`), so two refreshes racing inside the window cannot both rotate. Why: a browser killed
+without a clean shutdown right after a rotation lost its cookie commit and relaunched with a token one
+or two generations behind, which read as a replay; if nothing rotates in the window the client cannot
+fall two generations behind in it. **What replay detection keeps:** only the CURRENT token skips the
+rotation. Any other token - the previous one, or one rotated out earlier - goes through the same
+classification as before, so a reuse of a rotated-out token is still a replay (an `older` token still
+revokes the session, inside the window too). **What it widens:** a stolen CURRENT cookie, used inside
+the window, gets an access token without invalidating the owner's copy (before, its rotation made the
+owner's copy the previous token). Bounded by the window, and the first use of the access token it mints
+records the receipt as ever. Log line: `Refresh answered without rotating`.
+
 **Every refusal of a refresh LOGS WHICH ONE IT WAS, at `warn`, because every one ends in a
 sign-out** - the token does not verify (with the error's class), the wrong token type, no session in
 the token, a replay, and the session row missing or expired. Until 2026-09-28 three of them were
@@ -78,7 +93,7 @@ Android phone, two web devices. `previous` with a large `rotatedAgo` is a client
 generation behind: the server rotated, the answer never reached the awaited store write, and the
 device came back - when the user next opened the app, hours later - with the token it had sent. The
 60 s grace (`ROTATION_GRACE_SECONDS`) read that as a theft and revoked the session: a real sign-out,
-about 4 % of the iPhones on `1.8.3` in two days ([entry](device-readings-1-10-1-prod.md)).
+about 4 % of the iPhones on `1.8.3` in two days.
 iOS freezes the process with the request in flight; nothing on the client can guarantee a next
 refresh inside any fixed window.
 
@@ -248,7 +263,7 @@ native builds older than `1.8.7`, which do not declare the receipt and were ther
 the bare clock. A phone updates when its owner lets the store update it, so the fix reached none of the
 phones it was built for until they did.
 
-**Read after the stable carrying it (production `1.10.0`, ~34 h, read-only, 2026-12-11):** zero `replay detected` lines; eight `Refresh answered from the previous token` lines, all `protocol=receipt`, four with `rotatedAgo` over 60 s (309 s to 24290 s) - the lost answer, now answered instead of ending the session ([readings](device-readings-1-10-1-prod.md)).
+**Read after the stable carrying it (production `1.10.0`, ~34 h, read-only, 2026-12-11):** zero `replay detected` lines; eight `Refresh answered from the previous token` lines, all `protocol=receipt`, four with `rotatedAgo` over 60 s (309 s to 24290 s) - the lost answer, now answered instead of ending the session.
 
 **The declaration had stopped deciding anything worth deciding.** Once the receipt rule took the floor
 ("never shorter than the clock", review of `e3affe0e2b`), it was the union of the two rules: answered
@@ -618,6 +633,32 @@ infers the other's platform, and nothing is learnt by being refused.
   built against `webpki-roots` with no platform verifier, so it trusts the bundled Mozilla root set
   and nothing else - not the Android system store, not a user CA, not a network security config. A
   private certificate cannot be made to work on that client at all.
+- **The guard is in `_doRefresh`, the one place every refresh passes (2026-12-20).** Where no cookie can exist
+  (`onlyCarriedCredentialCanExist`: iOS, and a `tauri.localhost` shell against a plain-HTTP API) and the store
+  PROVABLY holds no credential, nothing is sent: the refresh ends as the server's 401 would have (dead
+  credential latched, announced to a saved user, a `SessionExpiredError`), logged `refresh✗not sent ...
+  cause=`. `recoverSessionWithoutSavedUser` covers only the cold start; a resume or push-wake `getToken` of a
+  1.10.0 iPhone reached the server with `x-canari-refresh=absent` (3 of 92 lines in 34 h, 2026-12-11).
+  macOS and Linux desktop builds keep asking (their cookie was never measured). To confirm: re-count that
+  line on the first production window after the fix.
+- **ABSENT AND UNREADABLE ARE TOLD APART AT THE SOURCE (2026-12-21), because an empty store is false
+  evidence.** `tauri-plugin-store` loads with `let _ = store_inner.load();`: a failed read leaves `{}`,
+  cached for the process, and `{}` reads exactly like a sign-out. On iOS `auth-native.json` is under Data
+  Protection (complete until first user authentication), so a push that launches the app after a reboot and
+  before the first unlock cannot read it; acting on the empty map ended a live session, and the sign-out's
+  `save()` on the cached empty map overwrote the valid file after the unlock (a trap that existed before the
+  guard, through the server's 401). The native command `native_credential_probe`
+  (`src-tauri/src/commands/native_credential.rs`) reads the file itself and answers `absent` (no file, or no
+  credential, with the last event `written` or `cleared`), `present`, `unreadable` (kind and errno) or
+  `corrupt` (unparsable, a lost credential). Only the first two are evidence. On `unreadable`: nothing is
+  sent, no verdict, no latch (`NativeCredentialUnreadableError`, re-read at the next resume or process);
+  `openProvenStore` refuses to open the plugin store at all, and refuses again when the opened map
+  disagrees with the file, so `clearNativeRefreshToken` and `writeNativeRefreshToken` can never save an
+  unloaded map over the real file (a sign-out that cannot clear logs an error and goes on).
+  Every read, write and clear of the file goes through ONE queue in `nativeRefreshToken.ts`, because the
+  plugin's `save()` is a truncate-then-write: a probe landing mid-save would read a torn file as `corrupt`,
+  which is taken for a lost credential. A store that disagrees with a readable file is reloaded ONCE and
+  compared again before the refusal, so a stale cached map does not fail every later sign-in.
 - **The cookie is still SET for everyone**, including the clients that will drop it. It is unreadable
   by the page's own JavaScript, so it stays the better credential wherever it survives - and
   `tauri://localhost` is also macOS and a Linux desktop build, where nobody has measured whether it does.
@@ -633,7 +674,7 @@ infers the other's platform, and nothing is learnt by being refused.
   publishes that access token only once this write has returned. So `autoSave` is OFF on that
   store - a debounced write is precisely the hazard - and `writeNativeRefreshToken` does not return
   until `save()` has. The Android incident above is what this is copying.
-- **An empty store is NOT proof of no session.** On the same origin a desktop build may hold a working
+- **An empty store is NOT proof of no session** (and an UNREADABLE one is not an empty store, above). On the same origin a desktop build may hold a working
   HttpOnly cookie that this code cannot see by design, so the request is still made; the header is
   added only when a copy is actually held. **Except where no cookie can exist at all** - iOS, and a
   `tauri.localhost` shell against a plain-HTTP API (`onlyCarriedCredentialCanExist`): there the empty
@@ -963,7 +1004,7 @@ redirect would have built survives; the root and the sign-in pages stay bare. So
 ## A sign-out names who decided it (2026-11-15)
 
 **Every `clearAuth` names its cause** (`SignOutCause`, `frontend/src/lib/stores/signOutCause.ts`: `chosen`,
-`pin-gate`, `platform-gate`, `identity-split`, `account-deleted`, `session-expired`, `device-revoked`,
+`pin-gate`, `platform-gate`, `account-suspended`, `identity-split`, `account-deleted`, `session-expired`, `device-revoked`,
 `account-deleted-in-another-tab`), printed on the `[A] clear (<cause>)` line and handed to the native
 `end_push_registration`, whose first line is `[PushEnd] sign-out decided by: <cause>` - mapped in Rust onto the same closed list (`sign_out_cause_label`), anything else printing `unknown`, so the native log carries nothing a caller wrote. A label for the
 log, never read to decide anything; a closed union so the compiler makes every exit name itself.
@@ -1202,7 +1243,7 @@ which also holds **the contract a site implements**. This section is what Canari
   application is REFUSED, never evaluated in Canari - except the bindings on an ALLOWLIST of policy,
   stage, group and application names (`miconnect-reader.client.ts`), each answered from what the
   reader reads: the two bindings of the terms-of-use flow (`miconnect-authorization`), from the
-  person's `cgu_version` ([authentik](infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16));
+  person's `cgu_version` ([authentik](infrastructure/authentik-terms-of-use.md));
   and since `1.8.0` the Alumni rule (D42-D44, lead 2026-11-23): on the same flow the link step's
   reminder (skippable, so it never stops a mint) and its block, and on MiGallery and Le Cercle the
   gate in its exact shape (engine mode `any`, the policy `miconnect-access-window-post-or-cotisant`

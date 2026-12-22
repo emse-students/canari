@@ -25,7 +25,7 @@ Each check lists its devices, preconditions, steps, the expected result and what
 **Devices / needs:** Mi 9T on dev, a release carrying 046, `push_mode = wake`.
 
 1. Run `SELECT platform, "wakeVersion", count(*) FROM push_token GROUP BY 1, 2` and `SELECT count(*) FROM push_envelope`: the Mi 9T row reads 1 and there are ZERO envelopes.
-2. The envelope wake itself (a salon message, a comment or a chat reaction drawn from the envelope; a repeat fetch draws ONE notification) is the WP-W4 reading, owed now that Android declares wake version 2 (built 2026-12-16); its procedure is in [the entry](backlog.d/push-payloads-1-10-4-internal-pushes-and-android-wakes.md).
+2. The envelope wake itself (a salon message, a comment or a chat reaction drawn from the envelope; a repeat fetch draws ONE notification) is the WP-W4 reading, read PASS on the Mi 9T on 2026-12-19; its procedure and result are in the readings.
 
 ## Seed mirror labelled by account
 

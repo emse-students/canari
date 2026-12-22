@@ -8,6 +8,8 @@
   import Button from '$lib/components/ui/Button.svelte';
   import { localizedWeekdays } from '$lib/calendar/monthGrid';
   import { intlLocale } from '$lib/utils/intlLocale';
+  import { subjectColor } from '$lib/timetable/subjectColor';
+  import { colourOverrides } from '$lib/timetable/personalLayerStore.svelte';
   import {
     eventsOnDay,
     formatTime,
@@ -67,15 +69,17 @@
               <Button
                 variant="bare"
                 class="tt-block min-w-0 truncate rounded-md px-1.5 py-0.5 text-left text-xs font-semibold"
-                style="--ev:{e.color}"
+                style="--ev:{e.color};--subject:{subjectColor(e.title, colourOverrides())}"
+                data-timetable-lesson
                 onclick={(ev: MouseEvent) => onOpen(e, ev.currentTarget as HTMLElement)}
                 onmouseenter={(ev: MouseEvent) => onHover?.(e, ev.currentTarget as HTMLElement)}
                 onmouseleave={() => onHover?.(null, null)}
                 onfocus={(ev: FocusEvent) => onHover?.(e, ev.currentTarget as HTMLElement)}
                 onblur={() => onHover?.(null, null)}
               >
-                {#if !e.allDay}<span class="text-text-muted font-normal">{formatTime(e.start)}</span
-                  >{/if}
+                {#if !e.allDay}<span class="text-text-muted font-normal">
+                    {formatTime(e.start)}
+                  </span>{/if}
                 {e.title}
               </Button>
             {/each}

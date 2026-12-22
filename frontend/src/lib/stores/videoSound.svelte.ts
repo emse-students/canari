@@ -29,9 +29,10 @@ import { isMobileTauriRuntime } from '$lib/utils/appVersion';
  * muted by hand in this page session ({@link decideLiveStart}, `videoSound.startForLive`). It is
  * the LIVE's only: the viewer's `release` puts the app's previous in-memory answer back at unmount.
  *
- * NOT YET: following the device volume (a muted glyph at volume 0). A WebView does not expose the
- * system volume; it needs a native bridge on each phone - the owed work is in
- * `docs/wiki/backlog.d/video-sound-sync-and-playback.md`.
+ * THE DEVICE VOLUME (owner, 2026-11-09): where a phone reports it ({@link deviceVolumeBridge}), a
+ * device at volume 0 shows the struck speaker glyph ({@link videoSound.effectiveMuted}), like
+ * Instagram on the Mi 9T. It is READ-ONLY here: it never writes the reader's stored choice, so
+ * raising the volume again brings the reader's own answer back.
  */
 
 /** The device preference's key: `'on'` or `'off'`; absent on a device that never chose. */
@@ -142,6 +143,12 @@ let muted = $state(
     : initialVideoMuted(readStored(), engineAllowsAudibleStart())
 );
 
+/**
+ * The phone's media volume as a fraction, or null where nothing reports it (a browser, a phone whose
+ * native producer has not spoken yet). Never persisted: the device owns it.
+ */
+let deviceVolume = $state<number | null>(null);
+
 /** The level this run starts at, read once: both variables below begin from it. */
 const startingLevel = typeof localStorage === 'undefined' ? DEFAULT_VIDEO_LEVEL : readStoredLevel();
 /** The last NON-ZERO level: what an unmute restores and what the volume slider rests at. */
@@ -207,6 +214,40 @@ export const videoSound = {
   /** True while every video in the app is silent. */
   get muted(): boolean {
     return muted;
+  },
+  /** The device's media volume in [0, 1], or null where it is not reported. */
+  get deviceVolume(): number | null {
+    return deviceVolume;
+  },
+  /** True while the device reports volume 0: the part of {@link videoSound.effectiveMuted} a LOCAL-scope video shares. */
+  get deviceSilent(): boolean {
+    return deviceVolume === 0;
+  },
+  /**
+   * What the speaker glyph shows: muted by the reader's answer OR by a device at volume 0. Display
+   * only - the element's `muted` and the stored choice stay the reader's ({@link videoSound.muted}).
+   */
+  get effectiveMuted(): boolean {
+    return muted || videoSound.deviceSilent;
+  },
+  /**
+   * The native producer's reading. A non-finite value is ignored (logged); a valid one is clamped.
+   * Logged only when the device crosses silence, never per volume tick, and NEVER written to storage.
+   */
+  setDeviceVolume(raw: number): void {
+    if (!Number.isFinite(raw)) {
+      console.warn(`[VIDEO] a device volume that is not a number was ignored (${String(raw)})`);
+      return;
+    }
+    const next = normalizeLevel(raw);
+    if (next === deviceVolume) return;
+    if ((deviceVolume === 0) !== (next === 0)) {
+      Log.d(
+        'VIDEO',
+        `device volume ${next === 0 ? 'reached 0: the speaker shows muted' : 'is back above 0'}`
+      );
+    }
+    deviceVolume = next;
   },
   /**
    * Sets the answer for every video and REMEMBERS it on this device - called from a reader's gesture

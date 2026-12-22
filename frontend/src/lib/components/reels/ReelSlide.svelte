@@ -533,8 +533,9 @@
           class="text-2xs font-semibold text-white tabular-nums drop-shadow-sm"
           aria-hidden="true"
           data-reel-carousel-counter
-          >{m.reels_carousel_counter({ index: visibleIndex + 1, total: panes.length })}</span
         >
+          {m.reels_carousel_counter({ index: visibleIndex + 1, total: panes.length })}
+        </span>
       </div>
     {/if}
     <div class="flex min-w-0 shrink-0 items-center gap-2">
@@ -567,9 +568,9 @@
            time leave, and truncate to nothing first. The name shrinks only when it alone and the
            time overflow the row. -->
       <span class="contents text-xs font-medium" data-reel-time-line>
-        <span class="shrink-0 opacity-70" title={exactDate(post.publishedAt)}
-          >{timeAgo(post.publishedAt)}</span
-        >
+        <span class="shrink-0 opacity-70" title={exactDate(post.publishedAt)}>
+          {timeAgo(post.publishedAt)}
+        </span>
         {#if post.studentsOnly}
           <StudentsOnlyChip onMedia />
         {/if}
@@ -579,9 +580,9 @@
         {#if republished}
           <span class="shrink-0 opacity-70" aria-hidden="true">&middot;</span>
           <Repeat2 size={12} strokeWidth={2.5} class="shrink-0 opacity-70" aria-hidden="true" />
-          <span class="text-fade min-w-0 flex-1 basis-0 opacity-70" data-reel-republished-by
-            ><EmojiText text={republished} /></span
-          >
+          <span class="text-fade min-w-0 flex-1 basis-0 opacity-70" data-reel-republished-by>
+            <EmojiText text={republished} />
+          </span>
         {/if}
       </span>
     </div>
@@ -626,15 +627,15 @@
         />
       </div>
       {#if overflows || expanded}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="tap-target pointer-events-auto mt-1 shrink-0 self-start text-xs font-bold outline-none hover:underline focus-visible:underline"
           aria-expanded={expanded}
           onclick={() => setExpanded(!expanded)}
           data-reel-caption-toggle
         >
           {expanded ? m.post_voir_moins() : m.post_voir_plus()}
-        </button>
+        </Button>
       {/if}
     {/if}
   </div>
@@ -809,8 +810,8 @@
            posts' are in the viewer's column. Buttons, so neither the swipe nor the double tap takes
            them (`NOT_A_GESTURE`, `tapBelongsToInnerControl`). -->
       {#if visibleIndex > 0}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="ui-icon-button focus-visible:ring-accent-icon absolute top-1/2 left-3 z-30 hidden -translate-y-1/2 rounded-full bg-white/15 text-white outline-none hover:bg-white/25 focus-visible:ring-2 md:flex"
           aria-label={m.reels_carousel_prev()}
           title={m.reels_carousel_prev()}
@@ -818,11 +819,11 @@
           data-reel-carousel-prev
         >
           <ChevronLeft size={22} strokeWidth={2.5} />
-        </button>
+        </Button>
       {/if}
       {#if visibleIndex < panes.length - 1}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="ui-icon-button focus-visible:ring-accent-icon absolute top-1/2 right-16 z-30 hidden -translate-y-1/2 rounded-full bg-white/15 text-white outline-none hover:bg-white/25 focus-visible:ring-2 md:flex"
           aria-label={m.reels_carousel_next()}
           title={m.reels_carousel_next()}
@@ -830,7 +831,7 @@
           data-reel-carousel-next
         >
           <ChevronRight size={22} strokeWidth={2.5} />
-        </button>
+        </Button>
       {/if}
     {/if}
   {/if}
@@ -841,8 +842,8 @@
          so it covered the first slide's place and a later reel's tap went to the video. A button,
          so the viewer's swipe and the double tap leave it alone; above the caption (`z-20`), under
          the rail (`z-30`) whose drawer must stay tappable. -->
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="absolute inset-0 z-25 cursor-default"
       tabindex="-1"
       aria-hidden="true"
@@ -851,7 +852,7 @@
         railDrawerOpen = false;
       }}
       data-reel-rail-drawer-dismiss
-    ></button>
+    ></Button>
   {/if}
 
   {#if expanded}
@@ -860,13 +861,13 @@
          stray swipe on it neither pauses the video under it nor turns the reel. Hidden from
          assistive tech and out of the tab order: "Voir moins" is the named way back. Under the
          caption (`z-10` against its `z-20`). -->
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="absolute inset-0 z-10 cursor-default"
       tabindex="-1"
       aria-hidden="true"
       onclick={() => setExpanded(false)}
       data-reel-caption-backdrop
-    ></button>
+    ></Button>
   {/if}
 </div>

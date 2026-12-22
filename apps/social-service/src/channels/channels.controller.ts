@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   HttpException,
   HttpStatus,
@@ -43,8 +44,15 @@ import {
 } from './dto/channel.dto';
 import { type SetRoleLabelDto, type SetRolePermissionDto } from './dto/channel-permission.dto';
 import { LiveGraineSessionsDto } from './dto/live-graine-sessions.dto';
+import { ConfirmSealedStateRecordDto, PutSealedStateRecordDto } from './dto/sealed-state-write.dto';
 import { SealedStateService } from './sealed-state.service';
+import {
+  SealedStateWriterService,
+  isSealedStateWriterEnabled,
+} from './sealed-state-writer.service';
 import { CHANNEL_MESSAGE_RETENTION_DAYS } from './channel-retention.scheduler';
+import { CHANNEL_SEND_FAILED, channelAreaRefusal } from '../common/channel-refusal-codes';
+import { refusalBody } from '../common/refusal-body';
 
 /**
  * Releases one user may announce per minute. A release is one per key group a removal touched and
@@ -52,6 +60,13 @@ import { CHANNEL_MESSAGE_RETENTION_DAYS } from './channel-retention.scheduler';
  * so an honest burst is a handful; the bound keeps a loop from fanning events out to every member.
  */
 export const REMOVAL_RELEASES_PER_MINUTE = 60;
+
+/**
+ * State record writes (PUT and confirm) one user may make per minute. An honest writer makes one
+ * pair per rename, role edit or salon creation; the bound keeps a loop from fanning the record event
+ * out to every member (sealed-names E2).
+ */
+export const STATE_RECORD_WRITES_PER_MINUTE = 30;
 
 /** Manages workspace and channel resources including membership and messages. */
 @RouteParams({
@@ -69,7 +84,8 @@ export class ChannelsController {
 
   constructor(
     private readonly service: ChannelService,
-    private readonly sealedState: SealedStateService
+    private readonly sealedState: SealedStateService,
+    private readonly sealedStateWriter: SealedStateWriterService
   ) {}
 
   /** Returns the health status of the channel service. */
@@ -216,13 +232,22 @@ export class ChannelsController {
     @Body() body: PublishDistributionGroupInfoDto
   ) {
     if (typeof body?.groupInfo !== 'string' || body.groupInfo.length === 0) {
-      throw new HttpException('groupInfo (base64) is required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_GROUP_INFO_MISSING'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     if (!Number.isInteger(body?.baseEpoch) || body.baseEpoch < 0) {
-      throw new HttpException('baseEpoch must be a non-negative integer', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_BASE_EPOCH_INVALID'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     if (typeof body?.deviceId !== 'string' || body.deviceId.length === 0) {
-      throw new HttpException('deviceId is required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_DEVICE_ID_MISSING'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     return this.service.publishDistributionGroupInfoForMember(
       workspaceId,
@@ -284,7 +309,10 @@ export class ChannelsController {
       .trim()
       .toLowerCase();
     if (!forUserId) {
-      throw new HttpException('forUser is required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_FOR_USER_MISSING'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     const sessionIds = String(sessions ?? '')
       .split(',')
@@ -307,13 +335,22 @@ export class ChannelsController {
     @Body() body: PublishDistributionGroupInfoDto
   ) {
     if (typeof body?.groupInfo !== 'string' || body.groupInfo.length === 0) {
-      throw new HttpException('groupInfo (base64) is required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_GROUP_INFO_MISSING'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     if (!Number.isInteger(body?.baseEpoch) || body.baseEpoch < 0) {
-      throw new HttpException('baseEpoch must be a non-negative integer', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_BASE_EPOCH_INVALID'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     if (typeof body?.deviceId !== 'string' || body.deviceId.length === 0) {
-      throw new HttpException('deviceId is required', HttpStatus.BAD_REQUEST);
+      throw new HttpException(
+        channelAreaRefusal('DISTRIBUTION_DEVICE_ID_MISSING'),
+        HttpStatus.BAD_REQUEST
+      );
     }
     return this.service.publishChannelDistributionGroupInfoForMember(
       channelId,
@@ -666,15 +703,12 @@ export class ChannelsController {
     @Body() body: UpdateChannelAccessDto
   ) {
     if (body.writePolicy && !CHANNEL_WRITE_POLICIES.includes(body.writePolicy)) {
-      throw new HttpException(
-        { statusCode: HttpStatus.BAD_REQUEST, message: 'Invalid write policy' },
-        HttpStatus.BAD_REQUEST
-      );
+      throw new HttpException(channelAreaRefusal('WRITE_POLICY_INVALID'), HttpStatus.BAD_REQUEST);
     }
     const base = body.baseAccessRevision;
     if (base !== undefined && !(Number.isSafeInteger(base) && base >= 0)) {
       throw new HttpException(
-        { statusCode: HttpStatus.BAD_REQUEST, message: 'Invalid base access revision' },
+        channelAreaRefusal('BASE_ACCESS_REVISION_INVALID'),
         HttpStatus.BAD_REQUEST
       );
     }
@@ -730,10 +764,7 @@ export class ChannelsController {
       if (err instanceof HttpException) throw err;
       this.logger.error(`[CHANNEL] send failed channel=${channelId}: ${err?.message ?? err}`);
       throw new HttpException(
-        {
-          statusCode: err.status || 500,
-          message: err.message || 'Internal server error',
-        },
+        refusalBody(err.status || 500, CHANNEL_SEND_FAILED, err.message || 'Internal server error'),
         err.status ? Number(err.status) : HttpStatus.INTERNAL_SERVER_ERROR
       );
     }
@@ -775,7 +806,7 @@ export class ChannelsController {
   ) {
     if (!CHANNEL_NOTIFICATION_LEVELS.includes(body?.level)) {
       throw new HttpException(
-        { statusCode: HttpStatus.BAD_REQUEST, message: 'Invalid notification level' },
+        channelAreaRefusal('NOTIFICATION_LEVEL_INVALID'),
         HttpStatus.BAD_REQUEST
       );
     }
@@ -882,6 +913,20 @@ export class ChannelsController {
     return { at: moved?.at ?? null };
   }
 
+  /**
+   * ONE salon's unread count, in the batch's own answer shape (`{ asOf, counts, muted, ... }`
+   * restricted to `:channelId`): what a live frame naming a salon re-reads instead of every salon.
+   * A salon the caller may not read is absent from `counts`, exactly as in the batch.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get(':channelId/unread-count')
+  getSalonUnreadCount(
+    @Headers('x-user-id') xUserId: string,
+    @Param('channelId') channelId: string
+  ) {
+    return this.service.listUnreadCounts(xUserId.trim().toLowerCase(), channelId.toLowerCase());
+  }
+
   /** Every current reader's read mark on the salon, `{ [userId]: epochMs }`. */
   @UseGuards(NginxAuthGuard)
   @Get(':channelId/read-marks')
@@ -952,15 +997,53 @@ export class ChannelsController {
   /**
    * The sealed state records (sealed-names, slice E1) of a community the caller may read: the
    * community's and roles' records for a member, a salon's under the salon's own readability.
-   * Ciphertext only; read-only in E1a.
+   * Ciphertext only, plus what a writer seals against: the plaintext revisions, and whether the
+   * server accepts a write at all (`writerEnabled`, the deploy switch), so no client learns it by
+   * failing a PUT. `myPending` is the caller's OWN unconfirmed rows (kind, channelId, counter,
+   * sessionId; no ciphertext, none of anyone else's).
    */
   @UseGuards(NginxAuthGuard)
   @Get('workspace/:workspaceId/state-records')
-  listStateRecords(
+  async listStateRecords(
     @Headers('x-user-id') xUserId: string,
     @Param('workspaceId') workspaceId: string
   ) {
-    return this.sealedState.listForUser(workspaceId, xUserId.trim().toLowerCase());
+    const user = xUserId.trim().toLowerCase();
+    // ONE snapshot: a confirm committing between separate reads gave an old current row and no pending row.
+    const { records, plainRevs, myPending } = await this.sealedStateWriter.readSnapshot(
+      workspaceId,
+      user,
+      (em) => this.sealedState.listForUser(workspaceId, user, em)
+    );
+    return { writerEnabled: isSealedStateWriterEnabled(), records, plainRevs, myPending };
+  }
+
+  /**
+   * Stores a sealed state record as `pending` (sealed-names, slice E1b). Refused with typed codes:
+   * 503 `sealed_state_writer_off`, 403 on a missing permission, 409 `sealed_state_counter_stale` /
+   * `sealed_state_counter_jump`. Not served until confirmed.
+   */
+  @UseGuards(NginxAuthGuard, UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: STATE_RECORD_WRITES_PER_MINUTE, ttl: 60_000 } })
+  @Put('workspace/:workspaceId/state-records')
+  putStateRecord(
+    @Headers('x-user-id') xUserId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() body: PutSealedStateRecordDto
+  ) {
+    return this.sealedStateWriter.put(workspaceId, xUserId, body);
+  }
+
+  /** Promotes the caller's pending record, named by its session, to current (E1b). */
+  @UseGuards(NginxAuthGuard, UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: STATE_RECORD_WRITES_PER_MINUTE, ttl: 60_000 } })
+  @Post('workspace/:workspaceId/state-records/confirm')
+  confirmStateRecord(
+    @Headers('x-user-id') xUserId: string,
+    @Param('workspaceId') workspaceId: string,
+    @Body() body: ConfirmSealedStateRecordDto
+  ) {
+    return this.sealedStateWriter.confirm(workspaceId, xUserId, body);
   }
 
   /**
@@ -1013,11 +1096,14 @@ function parseBatchIds(ids: string | undefined): string[] {
     .map((id) => id.trim())
     .filter((id) => id.length > 0);
   if (list.length === 0) {
-    throw new HttpException('ids is required', HttpStatus.BAD_REQUEST);
+    throw new HttpException(channelAreaRefusal('BOOT_READ_IDS_MISSING'), HttpStatus.BAD_REQUEST);
   }
   if (list.length > COMMUNITY_BOOT_READS_MAX) {
     throw new HttpException(
-      `at most ${COMMUNITY_BOOT_READS_MAX} ids per request`,
+      channelAreaRefusal(
+        'BOOT_READ_IDS_TOO_MANY',
+        `at most ${COMMUNITY_BOOT_READS_MAX} ids per request`
+      ),
       HttpStatus.BAD_REQUEST
     );
   }

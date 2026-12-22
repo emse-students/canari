@@ -167,7 +167,7 @@ another account the scoped wipe left the key, which is why it was missed.
 
 **And MiConnect is not the only session** (review of #4438): authentik's end-session runs its
 invalidation flow, which ends authentik's session alone. The school CAS keeps its own
-([authentik](infrastructure/authentik.md#signing-out-of-canari-ends-the-miconnect-session-2026-10-14)), so
+([authentik](infrastructure/authentik.md#rules-in-force)), so
 on an account that signs in through the CAS the next person's « Se connecter » went through the CAS
 silently, as the account that left. The dev readings used a password test account and could not see it.
 

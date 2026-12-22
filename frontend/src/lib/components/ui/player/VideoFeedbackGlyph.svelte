@@ -7,6 +7,7 @@
   import { Volume2, VolumeX } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
   import { videoGlass } from '$lib/utils/videoGlass';
+  import { videoSound } from '$lib/stores/videoSound.svelte';
   import VideoGlassGlyph from './VideoGlassGlyph.svelte';
 
   /**
@@ -17,6 +18,10 @@
    * NO TIMER: the fade is a CSS animation that ends invisible, and its `animationend` unmounts the
    * glyph; a new gesture remounts it through its `n`. Under `prefers-reduced-motion` it only fades
    * (no scale), so its end is still an event.
+   *
+   * AT DEVICE VOLUME 0 a "sound on" tap pops the STRUCK speaker, like the speaker button
+   * (`VideoSoundButton`): the reader's answer is on but the phone is silent, and a bright speaker
+   * would promise sound the video cannot make. The pop is still shown, so the tap never looks dead.
    *
    * A SOUND CHANGE IS ANNOUNCED (`aria-live="polite"`) because it is the reader's own action and the
    * picture gives no other cue to a screen reader; an autoplay never is. The text leaves with the
@@ -74,7 +79,7 @@
     >
       {#if live.kind === 'pause' || live.kind === 'play'}
         <VideoGlassGlyph kind={live.kind} size={64} />
-      {:else if live.kind === 'sound-on'}
+      {:else if live.kind === 'sound-on' && !videoSound.deviceSilent}
         <Volume2 size={22} strokeWidth={2.25} class="text-accent drop-shadow" />
       {:else}
         <VolumeX size={22} strokeWidth={2.25} class="drop-shadow" />

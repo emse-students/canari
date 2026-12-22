@@ -26,6 +26,8 @@
 
 import { isContractRefusalCode } from './refusalContract';
 import { TransportFailureError } from './transportFailure';
+import { redactRequestText } from './requestPath';
+import { isAccountSuspendedBody } from './suspensionRefusal';
 
 /**
  * WHO ANSWERED: our gateway (`gateway`, a JSON body) or something in front of it (`edge`: the host's
@@ -94,6 +96,15 @@ export async function refusalOrigin(res: Response): Promise<ResponseOrigin> {
     return 'edge';
   }
   const { statusCode, code } = body as { statusCode?: unknown; code?: unknown };
+  // A SUSPENSION IS NEITHER A MEMBERSHIP NOR A SESSION VERDICT: nginx writes it in Nest's envelope
+  // (`statusCode` repeats the 403), which would otherwise read as the delivery service's own refusal.
+  // Read as the edge's, so no destructive reader acts on it; `raiseIfSuspended` is the typed path.
+  if (isAccountSuspendedBody(body)) {
+    console.debug(
+      `[HTTP] a ${res.status} carrying ACCOUNT_SUSPENDED - read as no verdict on anything`
+    );
+    return 'edge';
+  }
   if (statusCode === res.status || isContractRefusalCode(code)) return 'gateway';
   if (isAwaitingAdmissionBody(res.status, body)) return 'gateway';
   console.debug(
@@ -129,9 +140,11 @@ export function isAwaitingAdmissionBody(status: number, body: unknown): boolean 
  * and retries exactly as for any other transport failure.
  */
 export class NotFromApiError extends TransportFailureError {
+  /** What was being asked, for the log (`POST /api/mls/send`), as a log may name it (requestPath.ts). */
+  readonly where: string;
+
   constructor(
-    /** What was being asked, for the log (`POST /api/mls/send`). */
-    readonly where: string,
+    where: string,
     /** The status the impostor answered with - a 2xx, which is the whole point. */
     readonly status: number,
     /** The `Content-Type` it sent, or null when it sent none. */
@@ -141,10 +154,11 @@ export class NotFromApiError extends TransportFailureError {
   ) {
     super(
       cause,
-      `${where} answered ${status} with ${contentType ?? 'no content type'}` +
+      `${redactRequestText(where)} answered ${status} with ${contentType ?? 'no content type'}` +
         `${cause === null ? '' : ` and an unparseable body (${String(cause)})`}` +
         ' - not the API, read as no answer'
     );
+    this.where = redactRequestText(where);
     this.name = 'NotFromApiError';
   }
 }

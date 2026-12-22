@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { fromAction } from 'svelte/attachments';
+  import Button from '$lib/components/ui/Button.svelte';
   import { Plus } from '@lucide/svelte';
   import type { BookerResource, BookerSpace, SlotUnit } from '$lib/bookings/api';
   import {
@@ -119,8 +121,8 @@
                 <span class="min-w-0 truncate">{text}</span>
               </div>
             {:else}
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 data-row={run.kind}
                 aria-label={m.bookings_cell_label({
                   resource: resource.name,
@@ -140,14 +142,14 @@
                 {/if}
                 <span class="min-w-0 flex-1 truncate font-semibold">{text}</span>
                 {#if isInvitedUnit(unit)}
-                  <span class="text-text-muted text-2xs shrink-0" data-invited
-                    >{m.bookings_cell_invited()}</span
-                  >
+                  <span class="text-text-muted text-2xs shrink-0" data-invited>
+                    {m.bookings_cell_invited()}
+                  </span>
                 {/if}
                 {#if takeable}
                   <Plus size={18} aria-hidden="true" />
                 {/if}
-              </button>
+              </Button>
             {/if}
           </li>
         {/each}
@@ -156,12 +158,12 @@
   {/each}
 </div>
 
-<button
-  type="button"
+<Button
+  variant="bare"
   onclick={onAdd}
-  use:guideAnchorWhen={guideAnchorId}
+  {@attach fromAction(guideAnchorWhen, () => guideAnchorId)}
   aria-label={blockMode ? m.bookings_planning_add_block() : m.bookings_planning_add()}
   class="bg-accent text-on-accent hover:bg-accent-hover focus-visible:ring-accent-icon sticky bottom-[calc(var(--bottom-nav-reserve)+1rem)] z-20 mt-4 ml-auto flex h-14 w-14 items-center justify-center rounded-full shadow-lg outline-none focus-visible:ring-2"
 >
   <Plus size={28} aria-hidden="true" />
-</button>
+</Button>

@@ -72,6 +72,15 @@ pub(crate) enum Purpose {
     /// The `groups` of `group_names.json` (`commands/group_names.rs`): the names this account's
     /// groups carry on the device, which the server is never told (sealed names, slice B).
     GroupNames,
+    /// `mail_watch/mail_faces_<account>.bin`, sealed whole (`commands/mail_faces.rs`): which school
+    /// addresses of a reader's correspondents are Canari members, for the Android native mail
+    /// watcher's notice (D13).
+    #[cfg_attr(not(any(target_os = "android", test)), allow(dead_code))]
+    MailFaces,
+    /// The keyed name of a mirrored mail sender's face file on iOS ([`keyed_face_stem`]): not a
+    /// seal, a name that is not the member id, so the directory listing is not the list.
+    #[cfg(any(target_os = "ios", test))]
+    MailFaceName,
 }
 
 impl Purpose {
@@ -86,6 +95,9 @@ impl Purpose {
             #[cfg(any(target_os = "ios", test))]
             Purpose::AnnouncedLedger => b"canari/native-cache/v1/announced-ledger",
             Purpose::GroupNames => b"canari/native-cache/v1/group-names",
+            Purpose::MailFaces => b"canari/native-cache/v1/mail-faces",
+            #[cfg(any(target_os = "ios", test))]
+            Purpose::MailFaceName => b"canari/native-cache/v1/mail-face-name",
         }
     }
 }
@@ -132,6 +144,24 @@ impl<T> Opened<T> {
             Opened::Sealed(v) | Opened::Plaintext(v) => v,
         }
     }
+}
+
+/// The file stem (`avatar_<32 hex>`) a mail sender's mirrored face has on iOS: HKDF-SHA256 (an
+/// HMAC construction) of the member id under the install's cache key and [`Purpose::MailFaceName`],
+/// so who wrote to a mailbox the reader opened is not readable from a directory listing, and only
+/// this install can recompute a name. The banner path resolves the same name. Deterministic per
+/// key: a wiped key is a new set of names, and the old files are swept by age and by the erasures.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn keyed_face_stem(key: &CacheKey, member_id: &str) -> String {
+    let mut info = Purpose::MailFaceName.label().to_vec();
+    info.push(0);
+    info.extend_from_slice(member_id.as_bytes());
+    let mut out = [0u8; 16];
+    Hkdf::<Sha256>::new(None, key)
+        .expand(&info, &mut out)
+        .expect("16 bytes is a valid HKDF-SHA256 output length");
+    let hex: String = out.iter().map(|b| format!("{b:02x}")).collect();
+    format!("avatar_{hex}")
 }
 
 fn cipher(key: &CacheKey, purpose: Purpose) -> Aes256Gcm {
@@ -872,5 +902,19 @@ mod tests {
         assert!(remove_legacy_channel_keys(&dir));
         assert!(!remove_legacy_channel_keys(&dir));
         assert!(!dir.join("channel_keys.json").exists());
+    }
+
+    #[test]
+    fn a_mail_face_name_is_keyed_stable_and_never_the_member_id() {
+        let a = keyed_face_stem(&[1u8; 32], "member-1");
+        assert_eq!(a, keyed_face_stem(&[1u8; 32], "member-1"));
+        assert_ne!(
+            a,
+            keyed_face_stem(&[2u8; 32], "member-1"),
+            "another key, another name"
+        );
+        assert_ne!(a, keyed_face_stem(&[1u8; 32], "member-2"));
+        assert!(a.starts_with("avatar_") && a.len() == "avatar_".len() + 32);
+        assert!(!a.contains("member"));
     }
 }

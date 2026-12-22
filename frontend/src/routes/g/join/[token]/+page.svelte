@@ -131,7 +131,7 @@
         <p class="text-text-main text-sm font-semibold">{m.invite_invalid_or_expired()}</p>
         {#if error}<p class="text-text-muted text-xs">{error}</p>{/if}
         <a href={resolve('/chat')} class="text-cn-dark text-sm font-semibold hover:underline">
-          {m.group_join_back_chat()}
+          {m.group_join_open_chat()}
         </a>
       </div>
     {:else}
@@ -149,9 +149,9 @@
       <Button onclick={join} disabled={joining} class="w-full">
         {joining ? m.common_sending_label() : m.group_join_btn()}
       </Button>
-      <a href={resolve('/chat')} class="text-text-muted hover:text-text-main block text-xs"
-        >{m.common_cancel_button()}</a
-      >
+      <a href={resolve('/chat')} class="text-text-muted hover:text-text-main block text-xs">
+        {m.common_cancel_button()}
+      </a>
     {/if}
   </div>
 </PageContainer>

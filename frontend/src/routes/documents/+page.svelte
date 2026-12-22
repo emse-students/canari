@@ -1,4 +1,7 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
@@ -152,19 +155,15 @@
       {:else if error}
         <p class="text-sm text-red-500" role="alert">{error}</p>
       {:else if groups.length === 0}
-        <p
-          class="border-cn-border text-text-muted rounded-2xl border bg-(--cn-surface) px-4 py-10 text-center text-sm"
-        >
-          {m.reviewer_docs_empty()}
-        </p>
+        <EmptyState layout="inline" titleLevel="p" title={m.reviewer_docs_empty()} />
       {:else}
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <input
+          <Input
             type="text"
             bind:value={query}
             placeholder={m.reviewer_docs_search_placeholder()}
             aria-label={m.reviewer_docs_search_placeholder()}
-            class="border-cn-border text-text-main w-full max-w-sm rounded-xl border bg-transparent px-3 py-2 text-sm focus:outline-none"
+            class="w-full max-w-sm"
           />
           <span class="text-text-muted text-xs font-semibold">
             {m.reviewer_docs_count_label({ assos: groups.length, docs: totalDocs })}
@@ -176,7 +175,8 @@
             {@const logo = associationLogoSrc(group.logoUrl)}
             {@const isOpen = expanded.has(group.associationId)}
             <div class="border-cn-border overflow-hidden rounded-2xl border bg-(--cn-surface)">
-              <button
+              <Button
+                variant="bare"
                 type="button"
                 onclick={() => toggle(group.associationId)}
                 aria-expanded={isOpen}
@@ -207,7 +207,7 @@
                   size={18}
                   class="text-text-muted shrink-0 transition-transform {isOpen ? 'rotate-180' : ''}"
                 />
-              </button>
+              </Button>
 
               {#if isOpen}
                 <ul class="divide-cn-border/70 border-cn-border/70 divide-y border-t">
@@ -220,7 +220,8 @@
                           {formatFileSize(doc.size)} · {doc.mimeType}
                         </p>
                       </div>
-                      <button
+                      <Button
+                        variant="bare"
                         type="button"
                         onclick={() => handleDownload(doc)}
                         disabled={downloadingId === doc.id}
@@ -234,7 +235,7 @@
                         {:else}
                           <Download size={15} />
                         {/if}
-                      </button>
+                      </Button>
                     </li>
                   {/each}
                 </ul>

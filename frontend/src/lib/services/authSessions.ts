@@ -12,6 +12,7 @@
  * lists and no way to say which row on one was which row on the other.
  */
 
+import { readJsonBody } from '$lib/utils/readJsonBody';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { coreUrl } from '$lib/utils/apiUrl';
 import {
@@ -174,7 +175,7 @@ export async function bindCurrentSessionDevice(deviceId: string): Promise<void> 
     body: JSON.stringify({ deviceId }),
   });
   if (res.status === 409) {
-    const code = ((await res.json().catch(() => null)) as { code?: unknown } | null)?.code;
+    const code = (await readJsonBody<{ code?: unknown }>(res, 'SESSIONS'))?.code;
     if (isDeviceBindingRefusal(code)) {
       console.warn(`[SESSIONS] [VISITOR] Binding to device ${deviceId} refused: ${code}`);
       throw new DeviceBindingRefusedError(code);

@@ -2,6 +2,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import type { PostEntity } from '$lib/posts/api';
 import { Log } from '$lib/utils/Log';
 import { isSessionEnded } from '$lib/utils/tokenVerdict';
+import { isTransportFailure } from '$lib/utils/transportFailure';
 
 /** One form a post names: its id, and its title when the post carries it (the `forms` list). */
 export interface AttachedFormSource {
@@ -121,10 +122,10 @@ export function attachedFormsLoader(
         return;
       }
       if (!src.title) {
-        console.error(
-          `[POSTS] attached form ${src.id} could not be read - left as a placeholder`,
-          e
-        );
+        // A TRANSPORT FAILURE IS NO ANSWER AND NO DEFECT (a stalled or reset request, a deadline): said at
+        // warn, like the titled card's. Anything else here is a read that failed for a reason of its own.
+        const say = isTransportFailure(e) ? console.warn : console.error;
+        say(`[POSTS] attached form ${src.id} could not be read - left as a placeholder`, e);
         return;
       }
       console.warn(

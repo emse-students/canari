@@ -1,6 +1,6 @@
 ## P2 - Alumni: merge across the sites, duplicate notices and directory
 
-target: 1.11.3
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026). What remains is mostly production readings by the lead; the design and as-built are in [profiles-and-access](../profiles-and-access.md#the-alumni-merge-extended-d52-d58-planned-for-183)._
 
@@ -34,7 +34,7 @@ Built in `1.8.3` (D54, D55, D57). Still owed, by the lead:
 
 ### P2 - Le Cercle: an Alumni duplicate's account is transferred to the real account, then erased
 
-Merged on Le Cercle's `main` (!45); code lives there, the entry here by the ecosystem convention. Owed, by the lead: confirm the deploy (a backup first, migration 10 `ledger_transfer`), then the reading: the next `[ALUMNI_MERGE_SITE]` call turns its job from UNREADY to done; `bun run db:check` agrees the balances with the ledger. Two P3 follow-ups of the 2026-11-29 review: (1) the early `202` for a parked top-up delays one whose apply failed at sign-in to the NEXT sign-in; (2) in `erase` mode with an old parked row, skip the early `202` when the row is still filed under the re-sent subject and that account is closed. Canari's side of the same money path is [closed by a production reading](../device-readings-1-10-1-prod.md).
+Merged on Le Cercle's `main` (!45); code lives there, the entry here by the ecosystem convention. Owed, by the lead: confirm the deploy (a backup first, migration 10 `ledger_transfer`), then the reading: the next `[ALUMNI_MERGE_SITE]` call turns its job from UNREADY to done; `bun run db:check` agrees the balances with the ledger. Two P3 follow-ups of the 2026-11-29 review: (1) the early `202` for a parked top-up delays one whose apply failed at sign-in to the NEXT sign-in; (2) in `erase` mode with an old parked row, skip the early `202` when the row is still filed under the re-sent subject and that account is closed. Canari's side of the same money path is closed by a production reading.
 
 ### P2 - MiGallery: an Alumni duplicate's account is transferred to the real account, then erased
 
@@ -46,7 +46,7 @@ Merged (#195, 2026-11-29) and deployed (v1.5.0, 2026-12-03). Owed, by the lead: 
 
 ### P3 - the first connection of an alumnus: what the 2026-12-11 pass left
 
-What the first-connection pass ([texts](../infrastructure/miconnect-sign-in-paths.md#the-texts-of-the-first-connection-2026-12-11)) did not do:
+What the first-connection pass ([texts](../infrastructure/miconnect-sign-in-paths.md#the-texts-of-the-first-connection)) did not do:
 
 - Pre-tick "Je suis ou j'ai été élève" on the enrolment page for an Alumni arrival (needs the enrolment test to drive it).
 - Hide Canari's profile-photo invite when MiGallery refuses the person (to verify first).

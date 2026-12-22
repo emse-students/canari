@@ -27,6 +27,18 @@ function foldedName(name: string): string {
     .trim();
 }
 
+/**
+ * The twins last warned about, as one key. The warning is about a LIST, and the mention list
+ * recomputes it on every keystroke while the same rows stay on screen: said again only when the set
+ * of twins changes, so the line stays the visible end of a real fact and not of typing.
+ */
+let lastWarnedTwins = '';
+
+/** Forgets the twins already warned about (tests: a new list is a new fact). */
+export function resetHomonymWarning(): void {
+  lastWarnedTwins = '';
+}
+
 const formationKey = (f: string | null | undefined) => (f ? f.trim().toLowerCase() : '');
 
 /**
@@ -43,7 +55,7 @@ export function distinguishHomonyms(rows: readonly HomonymCandidate[]): Map<stri
     if (!key) continue;
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
-  let undistinguished = 0;
+  const twins: string[] = [];
   for (const group of groups.values()) {
     if (group.length < 2) continue;
     for (const row of group) {
@@ -62,14 +74,18 @@ export function distinguishHomonyms(rows: readonly HomonymCandidate[]): Map<stri
       }
       // Only a TWIN - another row with this promo AND this formation - is nothing tells apart. A row
       // missing a promo or a formation that every other homonym has is told apart by theirs.
-      if (samePromo.some((o) => formationKey(o.formation) === formation)) undistinguished += 1;
+      if (samePromo.some((o) => formationKey(o.formation) === formation)) twins.push(row.id);
       const fallback = promoLabel ?? (row.formation?.trim() || null);
       if (fallback) details.set(row.id, fallback);
     }
   }
-  if (undistinguished > 0) {
+  const twinsKey = twins.sort().join(',');
+  if (twins.length === 0) {
+    lastWarnedTwins = '';
+  } else if (twinsKey !== lastWarnedTwins) {
+    lastWarnedTwins = twinsKey;
     console.warn(
-      `[PICKER] homonyms with nothing to tell apart: ${undistinguished} row(s) share a name, a promo and a formation`
+      `[PICKER] homonyms with nothing to tell apart: ${twins.length} row(s) share a name, a promo and a formation`
     );
   }
   return details;

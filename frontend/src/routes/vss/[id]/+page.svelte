@@ -32,6 +32,15 @@
   import { ApiRefusalError } from '$lib/utils/apiRefusalError';
   import { Log } from '$lib/utils/Log';
   import { isTauriRuntime } from '$lib/utils/tauriRuntime';
+  import { accessOf, heldBlobs, putBlobChunk } from '$lib/vss/anonymousApi';
+  import {
+    ATTACHMENT_MAX_BYTES,
+    forgetStaged,
+    sealStagedAnswers,
+    sendAttachments,
+    stageAttachment,
+    type SealedAttachment,
+  } from '$lib/vss/attachments';
   import { fileReport, isStale, sealReport, type Filing } from '$lib/vss/deposit';
   import { judged, vssEngine, VssError } from '$lib/vss/engine';
   import { canSignAsMember, signAsMember } from '$lib/vss/identity';
@@ -74,6 +83,11 @@
   let filing = $state<Filing | null>(null);
   /** Another report is on the server under this very code. */
   let taken = $state(false);
+  /** The files of the sealed report, kept until the server holds every chunk of them. */
+  let files = $state.raw<SealedAttachment[]>([]);
+  /** The share of the files' chunks sent, while they travel. */
+  let filesShare = $state<number | null>(null);
+  let filesFailure = $state('');
 
   let code: VssCode | null = null;
   const left = new AbortController();
@@ -85,14 +99,43 @@
   const memberHere = $derived(canSignAsMember());
 
   guardUnsavedChanges(
-    () => step !== 'welcome' && step !== 'filed',
+    () => (step !== 'welcome' && step !== 'filed') || files.length > 0,
     () => (sending || taken || filing?.inDoubt ? m.vss_leave_in_doubt() : m.vss_leave_confirm())
   );
 
   onDestroy(() => {
     left.abort();
     code?.free();
+    forgetStaged();
   });
+
+  /**
+   * Sends the files of the filed report, resuming after what the server holds. The report is filed
+   * whatever happens here: a failure says so and offers to resume while the page is open.
+   */
+  async function sendFiles(): Promise<void> {
+    if (!code || files.length === 0) return;
+    const access = accessOf(code);
+    filesFailure = '';
+    filesShare = 0;
+    try {
+      await sendAttachments(
+        files,
+        {
+          held: () => heldBlobs(access),
+          put: (blob, count, index, data) => putBlobChunk(access, { blob, count, index, data }),
+        },
+        (share) => (filesShare = share)
+      );
+      files = [];
+      forgetStaged();
+    } catch (e) {
+      Log.d('VSS', 'the files were not all sent', e);
+      filesFailure = failureMessage(e);
+    } finally {
+      filesShare = null;
+    }
+  }
 
   async function load(): Promise<void> {
     failure = '';
@@ -127,7 +170,7 @@
 
   async function finishForm(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    missing = firstMissingAnswer(items, selections, true);
+    missing = firstMissingAnswer(items, selections);
     if (missing) {
       document
         .getElementById(`q-${missing.itemId}`)
@@ -181,19 +224,21 @@
     failure = '';
     try {
       if (filing === null) {
-        const answers = visibleAnswers(items, selections);
+        const sealed = await sealStagedAnswers(visibleAnswers(items, selections));
         const identity = signed ? await signAsMember(scheme.id, code) : undefined;
         const entry = await sealReport(
           scheme,
           code,
-          { answers, ...(identity ? { identity } : {}) },
+          { answers: sealed.answers, ...(identity ? { identity } : {}) },
           { excluded, kept }
         );
         filing = { entry, inDoubt: false };
+        files = sealed.files;
       }
       await fileReport(scheme.id, filing, code, left.signal);
       selections = {};
       await go('filed');
+      void sendFiles();
     } catch (e) {
       if (left.signal.aborted) return;
       Log.d('VSS', 'the report was not filed', e);
@@ -307,6 +352,9 @@
                 disabled={false}
                 formId="vss"
                 error={questionError(item)}
+                uploadFile={(_question, file) => stageAttachment(file)}
+                fileMaxBytes={ATTACHMENT_MAX_BYTES}
+                fileHint={m.vss_file_hint()}
               />
             {/if}
           {/each}
@@ -390,10 +438,26 @@
           <Check size={24} />
         </div>
         <ProfileBioMarkdown source={form.document.acknowledgement} />
+        <p class="text-text-muted mt-3 text-sm" data-testid="vss-ack-erase-delay">
+          {m.vss_life_ack_erase_delay({ days: form.document.eraseDelayDays })}
+        </p>
         <div class="border-cn-border mt-5 border-t pt-5">
           <p class="text-text-main mb-3 text-sm font-bold">{m.vss_filed_code()}</p>
           <FollowUpCode code={codeText} />
         </div>
+        {#if filesShare !== null}
+          <p class="text-text-muted mt-4 text-sm" role="status">
+            {m.vss_files_sending({ percent: Math.round(filesShare * 100) })}
+          </p>
+        {:else if files.length > 0}
+          <div class="mt-4 space-y-3" role="alert">
+            <p class="text-red-err text-sm font-medium">{m.vss_files_unsent()}</p>
+            {#if filesFailure}<p class="text-text-muted text-sm">{filesFailure}</p>{/if}
+            <Button variant="secondary" onclick={() => void sendFiles()}>
+              {m.vss_files_retry()}
+            </Button>
+          </div>
+        {/if}
       </section>
       <div class="mt-5"><EmergencyContacts contacts={form.document.emergency} /></div>
     {/if}

@@ -3,6 +3,7 @@ import * as crypto from 'crypto';
 import { isUUID } from 'class-validator';
 import type { SpaceSelection } from './directory-query';
 import type { SpacePair } from '../spaces/reader-spaces';
+import { associationRefusal } from '../common/association-refusal-codes';
 
 /**
  * THE AGENDA LINKS A CALENDAR APP OPENS WITH NO IDENTITY (docs/wiki/profiles-and-access.md).
@@ -44,7 +45,7 @@ function signingKey(): string {
   const key = process.env.AGENDA_SIGNING_KEY ?? '';
   if (key.length < MIN_KEY_LENGTH) {
     logger.error(`[AGENDA_SIG] AGENDA_SIGNING_KEY is unset or shorter than ${MIN_KEY_LENGTH}`);
-    throw new ServiceUnavailableException('Agenda signing is not configured');
+    throw new ServiceUnavailableException(associationRefusal('AGENDA_SIGNING_NOT_CONFIGURED'));
   }
   return key;
 }
@@ -87,6 +88,7 @@ export function assertAgendaSignature(sel: SignedSelection, sig: string | undefi
   const received = sig?.trim();
   if (!received) {
     throw new ForbiddenException({
+      statusCode: 403,
       code: AGENDA_SIGNATURE_REQUIRED,
       message: 'This agenda selection needs a signed link: subscribe again from the Canari app',
     });
@@ -96,6 +98,7 @@ export function assertAgendaSignature(sel: SignedSelection, sig: string | undefi
   if (got.length !== expected.length || !crypto.timingSafeEqual(expected, got)) {
     logger.warn(`[AGENDA_SIG] refused a signature for ${canonicalAgendaSelection(sel)}`);
     throw new ForbiddenException({
+      statusCode: 403,
       code: AGENDA_SIGNATURE_INVALID,
       message: 'The signature does not match this agenda selection',
     });

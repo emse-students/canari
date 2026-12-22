@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { refusalBody } from '../common/refusal-body';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { AccountBell } from './entities/account-bell.entity';
@@ -139,7 +140,7 @@ export class AccountBellsService {
   ): Promise<{ level: BellLevel }> {
     if (!BELL_TARGET_KINDS.includes(kind) || !BELL_LEVELS.includes(level)) {
       this.logger.debug(`[BELL] ${short(userId)} refused: kind=${kind} level=${level}`);
-      throw new BadRequestException({ code: BELL_CODES.invalid, message: 'Invalid bell' });
+      throw new BadRequestException(refusalBody(400, BELL_CODES.invalid, 'Invalid bell'));
     }
     // ONE entry point for every write (the bell routes AND the legacy push-mute routes): an
     // association id is a uuid whatever its case, and every reader of this table compares it to the
@@ -309,7 +310,7 @@ export function resetLegacyMuteOnNewFollowSql(source: string): string {
 }
 
 const targetNotFound = () =>
-  new NotFoundException({ code: BELL_CODES.targetNotFound, message: 'No bell for that account' });
+  new NotFoundException(refusalBody(404, BELL_CODES.targetNotFound, 'No bell for that account'));
 
 const short = (id: string) => id.slice(0, 8);
 

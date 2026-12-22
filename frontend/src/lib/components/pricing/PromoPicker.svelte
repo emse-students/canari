@@ -1,10 +1,8 @@
 <script lang="ts">
   import { Plus, X } from '@lucide/svelte';
-  import {
-    CONTROL_HINT_CLASS,
-    CONTROL_LABEL_CLASS,
-    controlClass,
-  } from '$lib/components/ui/controlClasses';
+  import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
+  import { CONTROL_HINT_CLASS, CONTROL_LABEL_CLASS } from '$lib/components/ui/controlClasses';
   import {
     FIRST_PROMO_YEAR,
     isPromoYear,
@@ -77,14 +75,15 @@
           class="border-cn-border/70 text-text-main inline-flex items-center gap-1.5 rounded-xl border-2 bg-(--cn-surface) py-1 pr-1 pl-2.5 text-sm font-bold"
         >
           {year}
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="compact"
+            icon
             onclick={() => onChange(selected.filter((y) => y !== year))}
-            class="ui-icon-button text-text-muted hover:bg-red-err/10 rounded-lg transition-colors hover:text-red-600"
             aria-label={m.form_promo_remove({ year })}
           >
             <X size={13} />
-          </button>
+          </Button>
         </span>
       {/each}
     </div>
@@ -93,7 +92,7 @@
   {/if}
 
   <div class="flex items-center gap-2">
-    <input
+    <Input
       bind:value={draft}
       list={listId}
       inputmode="numeric"
@@ -106,22 +105,19 @@
           add();
         }
       }}
-      class="{controlClass(showError, 'compact')} flex-1"
+      invalid={showError}
+      density="compact"
+      class="flex-1"
     />
     <datalist id={listId}>
       {#each available as year (year)}
         <option value={String(year)}></option>
       {/each}
     </datalist>
-    <button
-      type="button"
-      onclick={add}
-      disabled={!canAdd}
-      class="border-cn-border text-text-main hover:border-accent/40 inline-flex shrink-0 items-center gap-1.5 rounded-xl border-2 px-3 py-2 text-xs font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-    >
+    <Button variant="secondary" size="compact" onclick={add} disabled={!canAdd}>
       <Plus size={13} />
       {m.form_promo_add()}
-    </button>
+    </Button>
   </div>
 
   {#if showError}

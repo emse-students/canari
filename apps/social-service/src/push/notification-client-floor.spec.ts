@@ -11,7 +11,7 @@ import {
   PUSH_KEY_MIN_CLIENT,
   notificationTypesRenderableBy,
 } from './notification-client-floor';
-import { PushService } from './push.service';
+import { PushService, UNTRACED_DATA_KEY } from './push.service';
 import { campusTrendContent, mentionContent, liveStartedContent } from './push-content';
 
 /**
@@ -78,6 +78,11 @@ describe('the client floor of every notification type', () => {
     ] as const) {
       expect(PUSH_KEY_MIN_CLIENT[key]).toBe(CAMPUS_TREND_MIN_CLIENT_VERSION);
     }
+  });
+
+  it('spells the untraced key as chat-delivery reads and strips it', () => {
+    const source = read('apps/chat-delivery-service/src/utils/untraced-push.ts');
+    expect(source).toContain(`UNTRACED_DATA_KEY = '${UNTRACED_DATA_KEY}'`);
   });
 
   it('spells the push floor key as chat-delivery reads and strips it', () => {

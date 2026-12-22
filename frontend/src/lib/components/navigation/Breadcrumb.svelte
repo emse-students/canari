@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ArrowLeft, ChevronRight } from '@lucide/svelte';
+  import { ChevronRight } from '@lucide/svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import { m } from '$lib/paraglide/messages';
   import { foldedCrumbCount, previousCrumb, type Crumb } from './breadcrumb';
 
@@ -22,15 +23,12 @@
 -->
 <nav aria-label={m.nav_breadcrumb_label()} class="mb-1 flex items-center gap-2" data-breadcrumb>
   {#if previous}
-    <a
+    <BackArrow
       href={previous.href}
-      aria-label={m.common_back_to({ label: previous.label })}
+      label={m.common_back_to({ label: previous.label })}
       data-breadcrumb-back
-      data-back-link
-      class="text-text-muted hover:text-text-main -ml-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors"
-    >
-      <ArrowLeft size={18} />
-    </a>
+      class="-ml-1"
+    />
   {/if}
   <ol class="text-text-muted flex min-w-0 flex-1 items-center gap-1 text-sm">
     {#each crumbs as crumb, i (i)}
@@ -53,8 +51,10 @@
         <a
           href={crumb.href}
           aria-current={last ? 'page' : undefined}
-          class="hover:text-text-main block truncate transition-colors">{crumb.label}</a
+          class="hover:text-text-main block truncate transition-colors"
         >
+          {crumb.label}
+        </a>
       </li>
     {/each}
   </ol>

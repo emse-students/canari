@@ -28,7 +28,7 @@ vi.mock('$lib/utils/users/displayName', () => ({
   resolveUserDisplayName: async (id: string) => `Name ${id}`,
 }));
 vi.mock('$lib/associations/api', () => ({
-  getAssociation: async (id: string) => ({ id, name: `Asso ${id}`, logoUrl: null }),
+  getAssociationFromCatalogue: async (id: string) => ({ id, name: `Asso ${id}`, logoUrl: null }),
 }));
 
 const item = (

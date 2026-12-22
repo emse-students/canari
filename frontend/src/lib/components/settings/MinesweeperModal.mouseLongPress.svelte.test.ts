@@ -86,7 +86,7 @@ describe('a long left-click with the mouse', () => {
     expect(target).toBeGreaterThan(0);
     vi.useFakeTimers();
     pointer('pointerdown', target);
-    vi.advanceTimersByTime(349);
+    vi.advanceTimersByTime(99);
     flushSync();
     expect(hasFlag(target)).toBe(false);
     vi.advanceTimersByTime(2);
@@ -125,7 +125,7 @@ describe('a long left-click with the mouse', () => {
     const target = await startedGame();
     vi.useFakeTimers();
     pointer('pointerdown', target);
-    vi.advanceTimersByTime(100);
+    vi.advanceTimersByTime(50);
     pointer('pointerleave', target);
     vi.advanceTimersByTime(1000);
     flushSync();

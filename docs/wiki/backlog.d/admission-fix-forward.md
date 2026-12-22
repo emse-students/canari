@@ -1,13 +1,11 @@
 ## P1 - admission fix-forward: re-arm the refusal at the commit gate
 
-target: 1.11.3
+target: 1.12.3
 
 ### P1 - the admission fix-forward, slice 5 only: re-arm the refusal at the commit gate behind its gate (slice 4, the disarmed reading, is built and read)
 
-Slices 1 to 4 are built and read; the gate's readings (slice 3's 14 days, the members' count by `kind`, slice 4's `gate-%` reading) were CONCLUDED early by the owner on 2026-12-15 (all zero at 9 of 14 days, [decisions](../decisions/2026-12-15/timed-production-readings-may-conclude-early.md)), so the re-arm is unblocked. Design and the gate: [admission-fix-forward](../protocols/admission-fix-forward.md#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01).
+Slices 1 to 5 are BUILT. Slice 5 (the refusal at the commit gate, `403 EXTERNAL_ENTRY_NOT_ADMITTED`, behind `platform_config.admission_gate_mode`, default `count`) and its three prerequisites (provenance `writtenBy`, the reading under the row's lock in the advance's transaction, the witness line) are in [the design page](../protocols/admission-fix-forward-slice-5.md). The earlier readings were CONCLUDED early by the owner on 2026-12-15 ([decisions](../decisions/2026-12-15/timed-production-readings-may-conclude-early.md)).
 
-Still DISARMED: `readServerAdmission` / `countServerAdmission` (`apps/chat-delivery-service/src/services/messaging.service.ts`) read the committer's standing on every external commit into a group conversation and count `gate-no-leaf` / `gate-unread` in `uninvited_entries`, refusing nothing.
+**Readings taken 2026-12-22** (production read-only, the page lists the queries): bases written by a commit `writtenBy` commit=14, refresh=556; 0 `gate-%` rows since `1.12.1` shipped (2026-12-21 17:22Z). Dev was switched to `refuse`; the rig's ADM-11 and ADM-12 both PASS, marked PASS-DIRTY only because of startup debug lines (W6) the rig classifier does not list, and no `[ADMISSION_GATE]` line appeared (the gate was not exercised by them). **Production was switched from `count` to `refuse` at 2026-12-22 13:45:25Z.**
 
-**To build:** the same predicate refusing instead of counting, with a typed code an honest client reads as "ask a member" (slice 3's path), after its three [prerequisites](../protocols/admission-fix-forward.md#slice-5s-prerequisites): the gate reads only a base the accepted commit itself wrote, read inside the commit's transaction with its row locked, and the members' witness either reaches the user or removes the entrant.
-
-**How to check:** a test that an external commit by a user holding no leaf is refused with the typed code and leaves nothing (no epoch advance, no freeze); one holding a leaf, a 1:1 and a key group still pass; then the re-arm behind its own production reading (zero `gate-%` rows served as refusals to honest clients). *Size: about one week.*
+**What is left is one reading, the lead's, on or after 2026-12-29:** read the `[ADMISSION_GATE] REFUSED` lines of the production chat-delivery log. Any honest refusal sets `admission_gate_mode` back to `count`; none, and this entry is deleted. (It is not titled `Reading owed - `, so [gate 9](../cicd.md#gate-9-a-stable-is-refused-while-a-reading-is-owed-2026-12-11) does not hold a stable for it; the date is after `1.12.2`, hence the target.) *Size: a log read.*

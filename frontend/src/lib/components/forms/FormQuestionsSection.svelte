@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import FormBuilder from './FormBuilder.svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import FormSection from './FormSection.svelte';
   import AddQuestionWizard from './AddQuestionWizard.svelte';
   import PriceChoicePreview from './PriceChoicePreview.svelte';
@@ -150,7 +151,7 @@
   /** The add wizard, and where its question goes: after that index, or at the end (null). */
   let wizard = $state<{ afterIndex: number | null } | null>(null);
   let listEl = $state<HTMLElement | null>(null);
-  let addButtonEl = $state<HTMLButtonElement | null>(null);
+  let addButtonEl = $state<HTMLElement | null>(null);
   /** The one question being edited; the others are a single line each. */
   let expandedId = $state<string | null>(null);
   /** The copy of a question opens with its title selected. */
@@ -318,16 +319,16 @@
     {/each}
   </div>
 
-  <button
-    bind:this={addButtonEl}
-    type="button"
+  <Button
+    bind:el={addButtonEl}
+    variant="secondary"
+    class="w-full"
     onclick={() => openWizard(null)}
     aria-haspopup="dialog"
-    class="border-cn-border text-text-muted hover:border-accent-icon hover:text-cn-dark hover:bg-accent/5 flex min-h-11 w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed py-3 text-sm font-bold transition-all"
   >
     <Plus size={18} />
     {m.form_add_question_button()}
-  </button>
+  </Button>
 
   <AddQuestionWizard
     open={wizard !== null}

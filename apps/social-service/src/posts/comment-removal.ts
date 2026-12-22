@@ -62,6 +62,7 @@ export function refuseRemovedByModeration(c: StoredComment, act: 'reply' | 'like
   if (c.removedByModeration !== true) return;
   logger.warn(`[MODERATION] ${act} refused: comment ${String(c.id).slice(0, 12)} is a tombstone`);
   throw new ConflictException({
+    statusCode: 409,
     code: COMMENT_REMOVED_BY_MODERATION,
     message: 'This comment was removed by moderation',
   });

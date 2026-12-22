@@ -16,9 +16,17 @@ import { HttpException } from '@nestjs/common';
 import { Client } from 'pg';
 import { DataSource } from 'typeorm';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
+import { BLOB_CHUNK_STORED_BYTES } from './vss-blobs';
 import { sha256 } from './vss-codec';
 import { isWork } from './vss-work';
 import { VssService, weekOf } from './vss.service';
+
+// The dispositif's disk cap, made small enough to reach: eight chunks (the attachment tests below).
+const CAP_CHUNKS = 8;
+jest.mock('./vss-blobs', () => {
+  const actual = jest.requireActual('./vss-blobs');
+  return { ...actual, BLOB_BYTES_CAP: 8 * actual.BLOB_CHUNK_STORED_BYTES };
+});
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -45,6 +53,13 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
   let document: string | undefined;
   const opened: { id: string; entry: string }[] = [];
   const codes: { locator: string; token: string }[] = [];
+  /** Every call the neutral activity push was asked for, in order (the push itself is not run here). */
+  const told: string[][] = [];
+  const activity = {
+    tell: async (accounts: string[]) => {
+      told.push(accounts);
+    },
+  };
 
   /** The HTTP status and code of a refusal. One with a code is logged, by that code; a 404 is not. */
   async function refusal(run: Promise<unknown>): Promise<[number, string | undefined]> {
@@ -78,7 +93,7 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     } else if (kind === 'open') {
       await vss.deposit(ID, await paid(words[1]));
       opened.push({ id: words[0], entry: words[1] });
-    } else if (kind === 'spare') {
+    } else if (kind === 'spare' || kind === 'unpublished') {
       return;
     } else if (kind === 'idle') {
       idle.push(words);
@@ -117,10 +132,20 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     const migration = readFileSync(join(__dirname, '../migrations/222_vss_dossiers.sql'), 'utf8');
     await db.query(migration);
     await db.query(migration); // idempotent: a second run is a no-op
-    vss = new VssService(db, {
-      evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
-      get: async () => String(filed),
-    } as never);
+    const blobs = readFileSync(join(__dirname, '../migrations/233_vss_dossier_blobs.sql'), 'utf8');
+    await db.query(blobs);
+    await db.query(blobs);
+    const life = readFileSync(join(__dirname, '../migrations/237_vss_dossier_life.sql'), 'utf8');
+    await db.query(life);
+    await db.query(life);
+    vss = new VssService(
+      db,
+      {
+        evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
+        get: async () => String(filed),
+      } as never,
+      activity as never
+    );
   });
 
   afterAll(async () => {
@@ -159,7 +184,30 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     expect(await refusal(vss.referentRead('bob', 'f'.repeat(64)))).toEqual([404, undefined]);
     expect(await refusal(vss.referentAppend('bob', quiet.id, 'AAAA'))).toEqual([404, undefined]);
     const read = await vss.referentRead('ana', quiet.id);
-    expect(read).toEqual({ dispositif: ID, entries: [base64(quiet.entry)], length: 1 });
+    expect(read).toEqual({
+      dispositif: ID,
+      entries: [base64(quiet.entry)],
+      length: 1,
+      // The weeks the server keeps are served beside the log: a dossier never closed has none.
+      life: { closedWeek: null, destroyWeek: null, eraseDueWeek: null },
+      filedRetentionYears: 5,
+    });
+  });
+
+  it('names the account a report names to its readers alone, by the same refusal as the dossier', async () => {
+    await db.query(
+      `CREATE TABLE users ("id" varchar PRIMARY KEY, "displayName" text, "firstName" text, "lastName" text)`
+    );
+    await db.query(
+      `INSERT INTO users VALUES ('signer', ' Sam ', 'Samuel', 'X'), ('plain', NULL, 'Pat', 'Y')`
+    );
+    const [quiet] = opened;
+    expect(await vss.signerName('ana', quiet.id, 'signer')).toEqual({ name: 'Sam' });
+    expect(await vss.signerName('ana', quiet.id, 'plain')).toEqual({ name: 'Pat Y' });
+    expect(await vss.signerName('ana', quiet.id, 'gone')).toEqual({ name: null });
+    // Not a reader: the dossier does not exist for them, and neither does the name.
+    expect(await refusal(vss.signerName('bob', quiet.id, 'signer'))).toEqual([404, undefined]);
+    await db.query('DROP TABLE users');
   });
 
   it('takes a report once, paid for, and as it was signed', async () => {
@@ -180,6 +228,11 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
   it('keeps no key nobody needed', async () => {
     const [[account, dossier, entry]] = idle;
     expect(await refusal(vss.referentAppend(account, dossier, base64(entry)))).toEqual([
+      400,
+      'idle',
+    ]);
+    // Nor handed back as "lost": a restore is judged by the same room, never a way round it.
+    expect(await refusal(vss.restoreDossier(account, dossier, [base64(entry)]))).toEqual([
       400,
       'idle',
     ]);
@@ -282,10 +335,14 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     const [, entry] = story.find(([kind]) => kind === 'spare')!;
     const deposit = await paid(entry);
     filed = 0;
-    const racing = new VssService(db, {
-      get: async () => '0',
-      evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
-    } as never);
+    const racing = new VssService(
+      db,
+      {
+        get: async () => '0',
+        evalScript: async (script: string) => (script.includes('DECR') ? --filed : ++filed),
+      } as never,
+      activity as never
+    );
     filed = 60;
     await expect(racing.deposit(ID, deposit)).rejects.toMatchObject({
       status: 409,
@@ -296,6 +353,15 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     filed = 59;
     await racing.deposit(ID, deposit);
     expect(filed).toBe(60);
+  });
+
+  it('refuses a report filed under a form the scheme never published, and keeps nothing', async () => {
+    const [, entry] = story.find(([kind]) => kind === 'unpublished')!;
+    const before = await db.query('SELECT count(*)::int AS n FROM vss_dossiers');
+    filed = 0;
+    expect(await refusal(vss.deposit(ID, await paid(entry)))).toEqual([400, 'form']);
+    const after = await db.query('SELECT count(*)::int AS n FROM vss_dossiers');
+    expect(after[0].n).toBe(before[0].n);
   });
 
   it('refuses a price paid before the flood', async () => {
@@ -318,5 +384,163 @@ maybe('the reporting scheme against PostgreSQL (migration 222)', () => {
     const deposit = await paid(bent);
     filed = 500;
     expect(await refusal(vss.deposit(ID, deposit))).toEqual([429, 'too-many']);
+  });
+
+  it('takes back from a referent what a restored server lost, and from nobody else', async () => {
+    const toldBefore = told.length;
+    const rows = async (table: string, key: string, id: unknown): Promise<string[]> =>
+      (await db.query(`SELECT "entry" FROM ${table} WHERE "${key}" = $1 ORDER BY "seq"`, [id])).map(
+        (r: { entry: Buffer }) => r.entry.toString('base64')
+      );
+
+    // The chain, as a backup older than its last two entries left it.
+    const chain = await rows('vss_chain_entries', 'dispositifId', ID);
+    const lostActs = chain.slice(-2);
+    await db.query('DELETE FROM vss_chain_entries WHERE "dispositifId" = $1 AND "seq" >= $2', [
+      ID,
+      chain.length - 2,
+    ]);
+    expect(await refusal(vss.restoreChain('nobody', ID, lostActs))).toEqual([404, undefined]);
+    expect(await rows('vss_chain_entries', 'dispositifId', ID)).toHaveLength(chain.length - 2);
+    expect(await vss.restoreChain('root', ID, lostActs)).toEqual({ length: chain.length });
+    takeLogged('warn', /^\[VSS\] chain of .*: 2 lost entries handed back$/);
+    expect(await vss.restoreChain('root', ID, lostActs)).toEqual({ length: chain.length });
+    expect(await rows('vss_chain_entries', 'dispositifId', ID)).toEqual(chain);
+
+    // A dossier that lost its last entry: handed back by a referent who reads it. Not the second one,
+    // which the paging test filled with bytes that are no entry.
+    const rootReads = (await vss.listDossiers('root', ID)).map((d) => d.id);
+    const target = opened.find((o, at) => at !== 1 && rootReads.includes(o.id));
+    if (!target) throw new Error('root reads no clean dossier of the story');
+    const other = opened.find((o) => o.id !== target.id)!;
+    const id = Buffer.from(target.id, 'hex');
+    const log = await rows('vss_dossier_entries', 'dossierId', id);
+    await db.query('DELETE FROM vss_dossier_entries WHERE "dossierId" = $1 AND "seq" = $2', [
+      id,
+      log.length - 1,
+    ]);
+    const lost = log.slice(-1);
+    const outsider = (
+      await Promise.all(
+        ['ana', 'bob', 'cleo', 'nobody'].map(async (a) => ({
+          a,
+          reads: (await vss.listDossiers(a, ID).catch(() => [])).some((d) => d.id === target.id),
+        }))
+      )
+    ).find((x) => !x.reads)!.a;
+    expect(await refusal(vss.restoreDossier(outsider, target.id, lost))).toEqual([404, undefined]);
+    expect(await vss.restoreDossier('root', target.id, lost)).toEqual({ length: log.length });
+    takeLogged('warn', /^\[VSS\] a dossier of .*: 1 lost entries handed back$/);
+    expect(await rows('vss_dossier_entries', 'dossierId', id)).toEqual(log);
+    // Another dossier's entry does not continue this log: refused, not kept.
+    const stranger = [base64(other.entry)];
+    expect(await refusal(vss.restoreDossier('root', target.id, stranger))).toEqual([
+      409,
+      'broken-chain',
+    ]);
+    // Handing back what a restore lost is no news to anybody: no push asked for.
+    expect(told).toHaveLength(toldBefore);
+    expect(await rows('vss_dossier_entries', 'dossierId', id)).toEqual(log);
+  });
+
+  it('tells the referents of an opening or a message, once each, and of nothing else (owner, 2026-12-19)', () => {
+    // Whatever the story did - openings, messages, admissions, exclusions, keys, restores - only the
+    // first two asked for a push, and each asked with accounts that are sorted and unique.
+    expect(told.length).toBeGreaterThan(0);
+    for (const accounts of told) {
+      expect(accounts.length).toBeGreaterThan(0);
+      expect(accounts).toEqual([...new Set(accounts)].sort());
+      expect(accounts).not.toContain('admin');
+    }
+  });
+
+  it('stops at the disk cap counting chunks stored, and two uploads never both take the last room', async () => {
+    // Two dossiers of the story still open under their codes.
+    const open: { code: { locator: string; token: string }; id: string }[] = [];
+    for (const candidate of codes) {
+      const read = await vss.depositorRead(candidate).catch(() => null);
+      if (read && !open.some((o) => o.id === read.id)) open.push({ code: candidate, id: read.id });
+    }
+    if (open.length < 2) throw new Error('the story leaves fewer than two dossiers open');
+    const [a, b] = open;
+    const put = (code: (typeof open)[0]['code'], blob: string, count: number, index: number) =>
+      vss.putBlobChunk({
+        ...code,
+        blob,
+        count,
+        index,
+        data: Buffer.alloc(BLOB_CHUNK_STORED_BYTES, index + 1).toString('base64'),
+      });
+    // A first chunk reserves nothing: a 24-chunk file begun takes one chunk of the cap.
+    await put(b.code, 'bb'.repeat(16), 24, 0);
+    for (let index = 0; index < CAP_CHUNKS - 2; index++)
+      await put(a.code, 'aa'.repeat(16), 8, index);
+    // One chunk of room left, asked for at once from both dossiers: exactly one is kept.
+    const raced = await Promise.allSettled([
+      put(a.code, 'aa'.repeat(16), 8, CAP_CHUNKS - 2),
+      put(b.code, 'bb'.repeat(16), 24, 1),
+    ]);
+    expect(raced.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const [lost] = raced.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+    expect((lost.reason as HttpException).getResponse()).toEqual({ code: 'storage-full' });
+    takeLogged('error', /attachments are at their disk cap$/);
+    takeLogged('warn', /refused: storage-full$/);
+    expect((await db.query('SELECT count(*)::int AS "n" FROM vss_dossier_blobs'))[0].n).toBe(
+      CAP_CHUNKS
+    );
+    await db.query('DELETE FROM vss_dossier_blobs');
+  });
+
+  it('keeps the chunks of an attachment for its depositor and its readers, gone with the dossier', async () => {
+    let code: { locator: string; token: string } | undefined;
+    let dossier = '';
+    const rootReads = (await vss.listDossiers('root', ID)).map((d) => d.id);
+    for (const candidate of [...codes].reverse()) {
+      const read = await vss.depositorRead(candidate).catch(() => null);
+      if (read && rootReads.includes(read.id)) {
+        code = candidate;
+        dossier = read.id;
+        break;
+      }
+    }
+    if (!code) throw new Error('no code of the story opens a dossier root reads');
+    const blob = 'ab'.repeat(16);
+    const chunk = (fill: number) => ({
+      ...code,
+      blob,
+      count: 2,
+      index: 0,
+      data: Buffer.alloc(BLOB_CHUNK_STORED_BYTES, fill).toString('base64'),
+    });
+    await vss.putBlobChunk(chunk(1));
+    await vss.putBlobChunk(chunk(1)); // sent again: kept once
+    expect(await refusal(vss.putBlobChunk(chunk(2)))).toEqual([400, 'taken']);
+    expect(await refusal(vss.putBlobChunk({ ...chunk(1), count: 4 }))).toEqual([400, 'blob-size']);
+    const held = [{ blob, count: 2, held: [0] }];
+    expect(await vss.heldBlobs(code)).toEqual(held);
+    expect(await vss.referentBlobs('root', dossier)).toEqual(held);
+    expect((await vss.referentBlobChunk('root', dossier, blob, 0)).data).toBe(chunk(1).data);
+    expect((await vss.depositorBlobChunk({ ...code, blob, index: 0 })).data).toBe(chunk(1).data);
+    expect(await refusal(vss.referentBlobChunk('nobody', dossier, blob, 0))).toEqual([
+      404,
+      undefined,
+    ]);
+    expect(await refusal(vss.depositorBlobChunk({ ...code, blob, index: 1 }))).toEqual([
+      404,
+      undefined,
+    ]);
+    expect(await refusal(vss.heldBlobs({ ...code, token: '00'.repeat(32) }))).toEqual([
+      404,
+      undefined,
+    ]);
+    for (const other of ['1', '2', '3', '4']) {
+      await vss.putBlobChunk({ ...chunk(1), blob: other.repeat(32) });
+    }
+    expect(await refusal(vss.putBlobChunk({ ...chunk(1), blob: 'cd'.repeat(16) }))).toEqual([
+      400,
+      'too-many-files',
+    ]);
+    await db.query('DELETE FROM vss_dossiers WHERE "id" = $1', [Buffer.from(dossier, 'hex')]);
+    expect((await db.query('SELECT count(*)::int AS "n" FROM vss_dossier_blobs'))[0].n).toBe(0);
   });
 });

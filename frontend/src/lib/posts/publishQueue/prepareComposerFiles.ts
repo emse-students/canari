@@ -1,5 +1,6 @@
 import { MediaService, looksLikeVideo } from '$lib/media';
 import type { VideoPreparationState } from '$lib/video/videoPreparationState.svelte';
+import { getVideoTrim } from '$lib/video/videoTrim';
 import { prepareForQueue } from './prepareForQueue';
 import {
   prepareOversizedVideos,
@@ -38,7 +39,8 @@ export async function prepareFilesBeforeQueue(
           file,
           opts.onProgress ?? (() => {}),
           opts.signal ?? new AbortController().signal,
-          undefined
+          undefined,
+          getVideoTrim(file)
         );
       } finally {
         state.finish();

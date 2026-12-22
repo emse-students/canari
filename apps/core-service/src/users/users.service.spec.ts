@@ -73,6 +73,39 @@ describe('UsersService.search type guard', () => {
 });
 
 /**
+ * The batch read names an Alumni duplicate waiting for its merge (D56), so a roster-fed mention
+ * list can leave it out as the search does: `merging: true` on that row and nowhere else.
+ */
+describe('UsersService.findManyPublic merging duplicates', () => {
+  function makeService(users: Partial<User>[], merging: string[]) {
+    const qb = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(merging.map((id) => ({ id }))),
+    };
+    const userRepository = {
+      find: jest.fn().mockResolvedValue(users),
+      createQueryBuilder: jest.fn().mockReturnValue(qb),
+    } as unknown as Repository<User>;
+    return { service: new UsersService(userRepository, {} as DataSource, makeBlocksStub()), qb };
+  }
+
+  it('marks the duplicate of an open merge and only that row', async () => {
+    const { service } = makeService([{ id: 'dup' }, { id: 'target' }], ['dup']);
+    const out = await service.findManyPublic(['dup', 'target']);
+    expect(out.find((u) => u.id === 'dup')?.merging).toBe(true);
+    expect(out.find((u) => u.id === 'target')).not.toHaveProperty('merging');
+  });
+
+  it('asks for the OPEN merges only', async () => {
+    const { service, qb } = makeService([{ id: 'a' }], []);
+    await service.findManyPublic(['a']);
+    expect(String(qb.andWhere.mock.calls[0][0])).toContain('"completedAt" IS NULL');
+  });
+});
+
+/**
  * The notepad is stored as opaque ciphertext under a per-user key, and is RETIRED into "Mes notes"
  * (`notepad.ts`). These cover what would silently defeat either: leaking the legacy plaintext once
  * an encrypted copy exists, regenerating the key on every read, writing or minting for a notepad
@@ -275,7 +308,10 @@ describe('UsersService notepad', () => {
 
 /** The admin flag is ONE column update plus its journal row, in one transaction. */
 describe('UsersService.setAdmin', () => {
-  const make = () => {
+  const make = (suspended = false) => {
+    const query = jest
+      .fn()
+      .mockResolvedValue([{ suspendedAt: suspended ? new Date('2026-12-20T10:00:00Z') : null }]);
     const update = jest
       .fn()
       .mockResolvedValueOnce({ affected: 1 })
@@ -286,12 +322,13 @@ describe('UsersService.setAdmin', () => {
     const manager = {
       getRepository: () => ({ update, findOne, save }),
       insert,
+      query,
     };
     const dataSource = {
       transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => fn(manager)),
     } as unknown as DataSource;
     const service = new UsersService({} as Repository<User>, dataSource, makeBlocksStub());
-    return { service, update, findOne, save, insert };
+    return { service, update, findOne, save, insert, query };
   };
 
   it('updates the flag alone, keyed by the id, and answers 404 for a row that is gone', async () => {
@@ -320,6 +357,45 @@ describe('UsersService.setAdmin', () => {
     await expect(service.setAdmin('u2', true, 'a1')).rejects.toBeInstanceOf(UserRowGoneError);
     expect(insert).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+});
+
+/** A suspended account is never granted the administrator flag (a suspension is refused for an admin). */
+describe('UsersService.setAdmin and a suspended target', () => {
+  it('refuses a grant to a suspended account, under the row lock, and writes and journals nothing', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const query = jest.fn().mockResolvedValue([{ suspendedAt: new Date('2026-12-20T10:00:00Z') }]);
+    const update = jest.fn();
+    const insert = jest.fn();
+    const manager = { getRepository: () => ({ update }), insert, query };
+    const dataSource = {
+      transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => fn(manager)),
+    } as unknown as DataSource;
+    const service = new UsersService({} as Repository<User>, dataSource, makeBlocksStub());
+
+    await expect(service.setAdmin('u1', true, 'a1')).rejects.toMatchObject({
+      response: { code: 'ADMIN_OF_SUSPENDED' },
+    });
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('FOR UPDATE'), ['u1']);
+    expect(update).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('still removes the flag of a suspended account (nothing to protect, and it needs no read)', async () => {
+    const query = jest.fn();
+    const update = jest.fn().mockResolvedValue({ affected: 1 });
+    const insert = jest.fn().mockResolvedValue(undefined);
+    const manager = { getRepository: () => ({ update }), insert, query };
+    const dataSource = {
+      transaction: jest.fn(async (fn: (m: typeof manager) => unknown) => fn(manager)),
+    } as unknown as DataSource;
+    const service = new UsersService({} as Repository<User>, dataSource, makeBlocksStub());
+
+    await service.setAdmin('u1', false, 'a1');
+
+    expect(query).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledWith({ id: 'u1' }, { admin: false });
   });
 });
 

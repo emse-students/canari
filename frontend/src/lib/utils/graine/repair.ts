@@ -34,7 +34,9 @@ import { distributionEpochFor, GraineDistributionUnavailableError } from './seed
 import { isInEpochGap } from '$lib/utils/chat/epochGapRegistry';
 import { canonicalUserId, deviceIdOfLeaf, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import { isStateChannelId, stateScopeOf } from './stateScope';
+import { forgetStateAsks, resetStateAsks } from './stateReadLedger';
 import { forgetStateSeedNotes } from './stateSeedNotes';
+import { forgetStateIntents } from './stateIntentJournal';
 import { describeKeyGroupFrameLosses } from '$lib/mls-client/keyGroupFrameLosses';
 import { describeKeptFrames } from '$lib/mls-client/keptKeyGroupFrames';
 import {
@@ -1939,6 +1941,7 @@ export function forgetWorkspaceRepairState(
   sessionIds: readonly string[]
 ): void {
   historyAsked.delete(workspaceId);
+  forgetStateAsks(workspaceId);
   historyUnanswerableAt.delete(workspaceId);
   closeHistoryRequest(workspaceId, 'the community left this device');
   if (isGraineReady()) {
@@ -1947,6 +1950,7 @@ export function forgetWorkspaceRepairState(
     forgetHistoryClosedSeen(userId, workspaceId);
     forgetPagedHistoryAnswer(userId, workspaceId);
     forgetStateSeedNotes(userId, workspaceId);
+    forgetStateIntents(userId, workspaceId);
   } else {
     // Left in place: it names this community's key group and epoch, which a re-join replaces, so it
     // answers nothing then - but a leave with no runtime is worth naming.
@@ -2045,6 +2049,7 @@ export function releaseRequestsHeldForKeyGroup(groupId: string, rejoinedWorkspac
 
 /** Test seam: drops every in-memory trace of what has been asked. */
 export function resetGraineRepairState(): void {
+  resetStateAsks();
   asked.clear();
   handedToLeader.clear();
   handoverLanes.clear();

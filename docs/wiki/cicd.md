@@ -322,7 +322,7 @@ which is how three chains came to each re-derive the same fact:
 5. MiConnect's blueprints: a pre-release DRY-RUNS them against the production MiConnect, and a
    stable APPLIES them before `prod-released` moves. The same runner lives on MiConnect's host, so
    `apply-blueprints.sh` reaches the worker container directly. The fresh-instance gate before both
-   is the CI job `test-miconnect-blueprints` ([authentik](infrastructure/authentik.md#the-configuration-is-code-infrastructureauthentikblueprints-2026-09-30)),
+   is the CI job `test-miconnect-blueprints` ([authentik](infrastructure/authentik-blueprints.md)),
    a two-leg matrix since 2026-11-25 - `fresh` (an empty authentik, budget 40 min since 2026-11-29:
    its last ten runs took 12.8-18.1 min and two were cancelled at the old 20) and `upgraded` (main's
    blueprints first, budget 35 min, max 21.3 over the same runs) - in parallel,
@@ -361,7 +361,7 @@ exit 0) and the estate's rollback goes on - authentik's migrations do not run ba
 release's blueprints are then NOT applied** onto the newer authentik: the step's output is
 `outcome=kept-newer`, and "Apply MiConnect's blueprints" is skipped on it (the health check after
 still runs). A pre-release passes `--newer refuse`, so the test stack never skips rehearsing the
-upgrade the stable will make ([authentik](infrastructure/authentik.md#the-release-deploys-miconnects-version-2026-11-13)).
+upgrade the stable will make ([authentik](infrastructure/authentik-release-deploy.md)).
 **The guard exists only in releases that carry it**: a rollback to a release OLDER than the one that
 introduced MiConnect's deploy (#3486) runs that release's own `serve-prod.yml`, which has no MiConnect
 step and no `kept-newer` output, so its "Apply MiConnect's blueprints" writes its OLD blueprints onto
@@ -1259,7 +1259,7 @@ mentioned. Everything about the estate itself is on
 
 `scheduled.yml`'s `dev-reset` job empties dev and loads the fictional seed, on demand only (no cron,
 not part of `all`), behind the same gate. Nothing copies production's data into dev since 2026-10-16
-([dev-environment](infrastructure/dev-environment.md#3-the-data-a-fictional-seed-and-nothing-from-production-owner-2026-10-16)).
+([dev-environment](infrastructure/dev-environment.md#the-data-a-fictional-seed-and-nothing-from-production)).
 
 ### Housekeeping: only what Canari owns (2026-12-03)
 
@@ -1360,7 +1360,7 @@ answer; the message names it, and says "second factor" only for an `ak-stage-aut
 
 **The smoke account accepts MiConnect's terms, as a person does (2026-11-18).** Since #3839 the dev
 provider names the terms flow (`miconnect-authorization`,
-[authentik](infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16))
+[authentik](infrastructure/authentik-terms-of-use.md))
 as its authorization flow, so an account whose `cgu_version` is not the current text gets one
 `ak-stage-prompt` after the sign-in flow. The `v1.7.1-alpha.1` deploy died on it ("a stage this account
 cannot answer: ak-stage-prompt"). The script now recognises THAT prompt and no other - an
@@ -1784,6 +1784,11 @@ proved the rest of the chain, but it made publishing a release a two-step manual
 token is the fix; bump-before-tag stays available as the emergency path if the App is ever
 uninstalled.
 
+**It was taken again for `v1.12.0-alpha.1` (2026-12-19)**, when the owner renamed the next stable:
+the what's-new id is tied to the manifest version, so the rename pull request carried the bump. Such
+a first alpha pushes nothing, so `release/vX.Y.Z` is created by the version's SECOND alpha, not its
+first; nothing in the preflight needs the branch before then.
+
 #### The bump promotes the release notes, and that is the one modification nothing was making (2026-09-03)
 
 Every version-bearing manifest is rewritten by the script; `CHANGELOG.md` was not touched at all.
@@ -2166,7 +2171,7 @@ runs `docker compose up`, all of which a GitHub-hosted runner could do over SSH.
 The migration target does not accept SSH from GitHub-hosted runners (a per-port filter upstream of the
 host, not a ban on one address), so a GitHub-hosted runner has no route in at all. The measurement
 is on
-[estate-migration](infrastructure/estate-migration.md#canari---moved-2026-09-24-it-was-two-estates-and-a-ci-runner-not-one-estate).
+[estate-migration](infrastructure/estate-migration.md#shape).
 
 **So the model is the same in all five repositories, and it is one sentence: `release.yml` is the
 only thing that deploys, and its deploy job runs on the machine it deploys to. Nothing deploys
@@ -2400,7 +2405,7 @@ Xcode 27.0, 27.1 (default) and 27.2, iOS SDKs 27.0-27.2, and no preinstalled Rus
 it with `dtolnay/rust-toolchain`). The standard label, not `-xlarge`: the larger runner is billed.
 `ios-compile-job.test.mjs` asserts the two jobs name the SAME runner and the SAME pin, so a pull
 request never compiles on another toolchain than the one the release archives with. The move and
-what closes it: [the backlog entry](device-readings-1-10-1-iphone.md).
+what closes it: the backlog entry.
 
 **Xcode 27 makes a Swift `@_cdecl` export a LOCAL symbol.** The first compile on the new runner
 failed at the link with `Undefined symbols: _init_plugin_customtabs`, `_init_plugin_gallery`,
@@ -2507,6 +2512,32 @@ the secret is unset - `Info.plist` stays as committed, and the TestFlight upload
 `scripts/bump-app-version.sh` must patch the NSE's `MARKETING_VERSION` and
 `CURRENT_PROJECT_VERSION` alongside the app's - an NSE left behind on an older version is rejected
 at upload.
+
+### The news is checked before the version moves (2026-12-22)
+
+The first pre-release of a new `X.Y.Z` wrote it into `frontend/package.json`, and `guideNews.test.ts`
+then failed on `main` and on every open pull request until a what's-new named it (#5044, #5066, 1.12.2;
+about thirty Dependabot pull requests stopped at once on 2026-12-21). The test was right and the
+moment was wrong. The gate is ONE step of the release run: `release.yml`, preflight job, "A what's-new
+names this version", right after `release-preflight.sh` (owner-only, untouched) and before any build or
+bump. It is deliberately NOT in `bump-app-version.sh`: the landing (`land-release.sh`) runs that script on
+`main` for a version the release already judged, in a job with no bun, and a second copy there would
+fail the landing (127) or hide behind a silent skip.
+
+`.github/scripts/news-gate.mjs` judges only a NEW base: a version strictly above the base of the tree's
+`frontend/package.json` (numeric compare). A later alpha, the stable of the tree's own base and a hotfix
+on an older base are not new and pass untouched. A new base needs a `whats-new-X-Y-Z` guide id (or its
+`-mail` twin) or `NO_NEWS_FOR = 'X.Y.Z'`, AND `store/whats-new.txt` starting `version: X.Y.Z`; the
+refusal names each line to write.
+
+The reading lives once, in `frontend/src/lib/guidance/newsDeclaration.ts`, imported by the gate and by
+`guideNews.test.ts`. The gate cannot import the guides (they pull svelte and the message catalogue), so it
+scans their source: every `id: 'whats-new-...'` in `guides/*.ts` (tests excluded) and the
+`export const NO_NEWS_FOR` line of `guides/index.ts`. A vitest case in `guideNews.test.ts` asserts that
+scan equals the runtime `GUIDES` news ids and `NO_NEWS_FOR`, so the two cannot drift.
+`.github/scripts/tests/news-gate.test.mjs` (in `make test-ci-scripts`) covers the refusals, the
+not-a-new-base cases, the wiring in `release.yml` and a mutation (the check removed lets an undeclared
+version through).
 
 **`bump-version.yml` used to stage an explicit `git add` list, and that was a standing hazard this
 page carried as a warning: any new file the script learned to patch had to be added there too, or
@@ -2664,7 +2695,7 @@ rehearse the upgrade in place and record it in `infrastructure/dev/version-gap.y
 `evidence: in_place_upgrade`. That lifts production's arm only. The identity provider's database
 has no rehearsal mechanism, so its major moves by a person's pull request, which carries the data
 migration. #2742 itself went that way on 2026-10-31: closed, and its 16 -> 18 shipped by hand with its
-operation ([authentik](infrastructure/authentik.md#postgresql-16---18-2026-10-31)).
+operation ([authentik](infrastructure/authentik.md#database-and-backup)).
 
 ### A Dependabot cargo bump that is incomplete by construction is completed and merged (WP-RUST-LOCK-AUTOMERGE, 2026-10-18)
 
@@ -2709,7 +2740,7 @@ operation ([authentik](infrastructure/authentik.md#postgresql-16---18-2026-10-31
 | A lockfile as a carrier | a git or other-registry `source`, or a moved Tauri-runtime crate, in the App's lock commit | the refresh refuses a non-crates.io source before committing (`A34`, any spelling `A36`, `A36b`); the arming refuses one (`B24`, `B24b`, any spelling `B31`) and refuses a moved or added runtime crate (`B25`, `B25b`, any spelling `B31b`); the ceiling refuses runtime and breaking updates on the refresh branch |
 | A hostile title, branch, body or trailer | shell or option injection | no `${{ }}` of an untrusted string in any `run:`; the branch is matched against an anchored regex before use and the head is fetched as `refs/pull/<n>/head`; pull-request numbers must be digits; crate names must start with a letter and versions be full semver before they reach cargo or a regex; the title is stripped to printable characters and passed as ONE argument; the arming compares strings inside `jq`, never in the shell; nothing is `eval`ed |
 | An upstream crate | a malicious release Dependabot proposes | out of scope here, as for every Dependabot update: `CI passed`, the ceiling, and the fact that a merge does not deploy |
-| The job's credentials | the App token sits in the job while cargo reads Dependabot's manifests | `cargo metadata` and `cargo update` resolve and fetch, they run no build script; the token is minted with `contents: write` and `pull-requests: write` ONLY (`permission-contents` / `permission-pull-requests`, inputs read in the action's own `v3` `action.yml`; the ARMING token is not narrowed, because its minting step is shared by the four repos and arms everybody's pull requests), and the issue is written with `GITHUB_TOKEN` (`issues: write`), so the App needs no Issues permission |
+| The job's credentials | the App token sits in the job while cargo reads Dependabot's manifests | `cargo metadata` and `cargo update` resolve and fetch, they run no build script; the token is minted with `contents: write` and `pull-requests: write` ONLY (`permission-contents` / `permission-pull-requests`, inputs read in the action's own `v3` `action.yml`; the arming token is the one still unnarrowed, its file being owner-only: see "The App token is minted per step"), and the issue is written with `GITHUB_TOKEN` (`issues: write`), so the App needs no Issues permission |
 
 **Tests**, all offline: `tests/cargo-lock-refresh.test.sh` (a real git with a bare remote serving `refs/pull/<n>/head`, a fake `cargo`, and a STATEFUL fake `gh` whose pull requests and issues live in JSON, every `--jq` run by the real jq, commit identities derived from the commits the way GitHub derives them), `tests/arm-auto-merge-app.test.sh` (extracts the YAML's own `run:` text and runs it against API-shaped fixtures), `tests/ceiling.test.sh` (the shared trailer parser and the breaking predicate), and `tests/dependency-ceiling.test.sh` (the runtime and breaking refusals on a refresh branch, and their absence on Dependabot's own). `shape.mjs` cuts the `# canari-only:` region before comparing the four copies of `arm-auto-merge.yml`, so every edit outside it still forks.
 
@@ -2823,7 +2854,7 @@ fails on any failed check, rolled back or not, so no Canari stable ships while p
 cannot take the pin and pass its checks - and a pre-release whose test stack fails keeps `dev-deployed`
 where it was, which gate 4 then reads as "no stable". The test stack had to be recreated by hand on
 the version it runs before the first pre-release after the merge, and was, on 2026-11-20
-([the order](infrastructure/authentik.md#the-order-the-hand-step-then-the-merge)).
+([the order](infrastructure/authentik-release-deploy.md#rules-in-force)).
 
 ONE script, `infrastructure/authentik/deploy-stack.sh`, restarts only when the image a container
 RUNS differs from the pin (durable state, never a clock), dumps the database first, checks Docker's
@@ -2833,7 +2864,7 @@ own system migrations) - and FAILS the job (exit 2, with the
 hand procedure, when the rollback itself fails or cannot decide). No new secret and no new route: the
 runner already lives on the host, as for `Apply MiConnect's blueprints`; what it needs is read and
 write access to each stack's `.env` (granted 2026-11-13), and it refuses by name without it. The mechanism,
-each decision and its test: [authentik](infrastructure/authentik.md#the-release-deploys-miconnects-version-2026-11-13).
+each decision and its test: [authentik](infrastructure/authentik-release-deploy.md).
 
 **And a daily job asks the host what it runs**: `scheduled.yml`, job `drift`, four read-only reports.
 The third-party images every RELEASED compose file pins (production and MiConnect from
@@ -2847,7 +2878,7 @@ runs in the `production` environment, as the deploy it mirrors, with `deployment
 in `infrastructure/deploy/image-drift-known.txt`, and red after. No fifth visible workflow: it is
 one more job on the 07:30 slot, and it cannot overlap a deploy because the one runner runs one job at
 a time (it does NOT join `cd-deploy`, where a queued report could cancel a waiting deploy)
-([authentik](infrastructure/authentik.md#the-daily-report-does-the-host-run-what-was-released-and-was-miconnect-edited-by-hand)).
+([authentik](infrastructure/authentik-release-deploy.md#the-daily-drift-report)).
 
 ### Native and identity-provider manifests (2026-10-23)
 
@@ -2932,6 +2963,30 @@ literal (`image: ghcr.io/goauthentik/server:<version>`, Dependabot does not reso
 one), the docker-compose block of `infrastructure/authentik` carries a group `authentik` that keeps
 the server and worker lines in one pull request, and `test-miconnect-blueprints` gates it by booting
 the file.
+
+### The blueprint jobs never reach the school's CAS (2026-12-19)
+
+**What failed.** `MiConnect blueprints (upgraded)` went red on main (run 50446468397, attempt 1)
+because applying `30-sources.yaml` makes authentik validate the CAS source by fetching its
+`oidc_well_known_url` live; the school's server timed out from the runner (`ConnectTimeoutError`) and
+a rerun passed. A gate that waits on a third party is neither deterministic nor reproducible, and a
+retry or a longer timeout would only hide the dependency.
+
+**The mechanism.** `infrastructure/authentik/test-blueprints.sh` (both legs, and the previous-ref
+build of the upgraded one) adds a `cas-stub` service to the throwaway project: the nginx image the
+`gate` already pins, serving fixed copies of the discovery document and the JWKS
+(`infrastructure/authentik/cas-stub/`) under a certificate generated for the run, with the network
+alias `cas.emse.fr`. The worker, where blueprints are applied, trusts that certificate only
+(`REQUESTS_CA_BUNDLE`). The blueprint file is byte-identical to production's, the production apply
+(`apply-blueprints.sh` on the host) is untouched, and the fixture carries exactly the URLs the
+blueprint names, so the second apply still changes nothing. After the first apply the script reads the
+stub's access log and FAILS unless it served the discovery: a lost alias would otherwise fall back to
+the real CAS and stay green until that server is down.
+
+**Other remote fetches at validation time:** none. The only other external URL a blueprint validates
+is the Alumni SAML source, whose certificate is pasted into the file (no metadata URL is fetched);
+every other `https://` value is stored text. When a blueprint gains a source with a discovery or
+metadata URL, add its documents to the stub in the same change.
 
 **One thing this does not cover, owed a decision rather than code:**
 
@@ -3715,7 +3770,7 @@ asserted per target, never assumed from the file name.
 - **2026-11-23, the image scan red on every pull request from ~02:00Z: 14 HIGH krb5 advisories on Debian `1.21.3-5+deb13u1`**, each reported on the six binary packages of source krb5 in `goauthentik/server:2026.8.6` (84 findings), fixed by Debian `1.21.3-5+deb13u2`. Read from ghcr.io that day, no authentik tag is newer than 2026.8.6 and its digest is still the 2026-11-20 build, so there was no pin to move to. The libraries are there for authentik's optional Kerberos source (`gssapi`, `python-kadmin-rs`), and no Kerberos source, LDAP source or LDAP provider is configured (counted read-only in both estates' authentik databases that day: 0 each); nine advisories are in kadmind and two in the KDC, neither shipped in the image, one in ticket authdata a Kerberos service verifies, and two in the ASN.1 decoder a client shares, reachable only if authentik speaks Kerberos. **Allowlisted by purl** (14 entries, the six Debian purls each, separate from the Alpine `krb5-libs` entries with the same ids), retiring with the next authentik release that ships deb13u2, or an in-place rebuild of the 2026.8.6 tag (the pin is a tag, not a digest). The pin did not move, so gate 8 and the dev pass are not newly owed.
 - **2026-11-25, the image scan red on main and every pull request from ~08:15Z: `CVE-2026-124851`**, Debian `libzstd1 1.5.7+dfsg-1` (HIGH, fixed by `1.5.7+dfsg-1+deb13u1`, DSA-6657-1) in `goauthentik/server:2026.8.6`; no authentik release is newer (2026.11.0 is an rc) and the tag is still the 2026-11-20 digest. The flaw leaks the decoder's internal buffer into the DECOMPRESSED output, so it needs an attacker who supplies zstd data and reads the result. Measured in the image (ELF `DT_NEEDED`, `ldd`): only `libcrypto.so.3` links libzstd, for TLS certificate decompression (RFC 8879), which authentik's TLS client offers (`compress_certificate: zlib, zstd` in a handshake run in the image) - but a decompressed certificate is parsed locally and never returned to the peer. Python 3.14 is built without `_zstd`, urllib3 and aiohttp advertise `gzip,deflate` only, no `zstandard` package is installed, and the Go binary links no libzstd. **Allowlisted by purl** (`pkg:deb/debian/libzstd1@1.5.7+dfsg-1`), retiring with the next authentik release or an in-place rebuild of the tag that ships deb13u1 (the allowlist entry retires itself with the bump: [scan](#container-images-are-scanned-2026-10-23)). A patched authentik image (the adminer route) was not taken: the advisory does not reach us, and it would put a third-party identity provider's rebuild, push and gate-8 preflight on every release. **Owed later, not today:** postgres, nginx and redis (Alpine `zstd-libs 1.5.7-r2`) and `debian:bookworm-slim` (`1.5.4+dfsg2-5`) carry affected versions too; no fix is published for their distribution yet, so `--ignore-unfixed` hides them, and they will go red on their own the day one is.
 - **2026-12-04, the dependency audit red on every pull request: DOMPurify `GHSA-hrxw-jjj6-2g2j` and `GHSA-qm7q-q8h9-jg8q` (frontend, via jsPDF) and OpenSSL `CVE-2026-107494`, `CVE-2026-124709` on Debian `3.5.7-1~deb13u3` (HIGH, fixed in `3.5.10-1~deb13u1`) in `goauthentik/server:2026.8.6`.** DOMPurify moved to `^3.5.1`. The OpenSSL half has no digest to move to: authentik `2026.8.7` and `2026.11.0` carry the same OpenSSL (read with `dpkg -l` in each image), so both ids are **allowlisted by purl** on the four packages (`openssl`, `openssl-provider-legacy`, `libssl3t64`, `libssl-dev`), both being OpenSSL QUIC code paths the image never uses; they retire with the first authentik release carrying 3.5.10-1~deb13u1.
-- **2026-12-05, authentik 2026.11.0 (#4228) retired the 15 Debian krb5 and zstd entries** (deb13u2 and deb13u1 in the image), named dead by the scan of the bump's own pull request and deleted in it; setuptools 70.3.0 and the OpenSSL pair stay. The gate's `nginx:1.31.10-alpine` (#4229, same pull request) carries `libxml2 2.13.9-r3`, so the six libxml2 entries cover r3 too ([authentik](infrastructure/authentik.md#authentik-202611-2026-12-05-what-changed-the-rollout-the-way-back)). Four purls were ADDED in the same pull request, each a QUIC-only OpenSSL advisory on a package version the scan found: `pkg:apk/alpine/libcrypto3@3.5.9-r1` and `pkg:apk/alpine/libssl3@3.5.9-r1` (the gate's `nginx:1.31.10-alpine`) under CVE-2026-124709 (fixed in Alpine's 3.5.9-r2) and CVE-2026-107494 (fixed in 3.5.10-r0) - nginx is not built for and not asked to `listen ... quic`; and `pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1` (authentik 2026.11.0, which moved that one package from 3.5.7-1~deb13u3) under the same two CVEs, fixed in Debian 3.5.10-1~deb13u1 - authentik opens no QUIC listener and dials no QUIC peer (Python ssl, Go crypto/tls and libpq over TCP). The rescan retires each when a rebuilt image drops the version.
+- **2026-12-05, authentik 2026.11.0 (#4228) retired the 15 Debian krb5 and zstd entries** (deb13u2 and deb13u1 in the image), named dead by the scan of the bump's own pull request and deleted in it; setuptools 70.3.0 and the OpenSSL pair stay. The gate's `nginx:1.31.10-alpine` (#4229, same pull request) carries `libxml2 2.13.9-r3`, so the six libxml2 entries cover r3 too ([authentik](infrastructure/authentik-release-deploy.md#rules-in-force)). Four purls were ADDED in the same pull request, each a QUIC-only OpenSSL advisory on a package version the scan found: `pkg:apk/alpine/libcrypto3@3.5.9-r1` and `pkg:apk/alpine/libssl3@3.5.9-r1` (the gate's `nginx:1.31.10-alpine`) under CVE-2026-124709 (fixed in Alpine's 3.5.9-r2) and CVE-2026-107494 (fixed in 3.5.10-r0) - nginx is not built for and not asked to `listen ... quic`; and `pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1` (authentik 2026.11.0, which moved that one package from 3.5.7-1~deb13u3) under the same two CVEs, fixed in Debian 3.5.10-1~deb13u1 - authentik opens no QUIC listener and dials no QUIC peer (Python ssl, Go crypto/tls and libpq over TCP). The rescan retires each when a rebuilt image drops the version.
 
 **2026-12-16, the image scan red on every pull request: Go stdlib CVE-2026-97044, -97047, -97048, -97049, -97053** (HIGH, fixed in Go 1.26.12 and 1.27.5) in `gosu`, in both postgres pins (`postgres:18-alpine`), and shadow `CVE-2026-150246` (`login.defs`, `passwd`, fixed in Debian 1:4.17.5-0+deb13u1) in `ghcr.io/goauthentik/server:2026.11.0`. No digest to bump to: the newest `18-alpine` still ships gosu 1.20 (the latest gosu release) on Go 1.24.6, and 2026.11.0 is the latest authentik (2026.5.10 and 2026.8.7 are older branches). **Allowlisted by purl, with their reasons** (gosu runs once and `exec`s postgres; the shadow tools need AccountsService or a shell nobody has in the container); each retires with its pin. **The patched adminer image is gone** (the same day): the scan's no-op warning named every upgrade of `Dockerfile.adminer` (libxml2, OpenSSL, busybox, ssl_client, sqlite-libs), so the file was deleted and production's `adminer` service is `adminer:6.3.2@sha256:e015fdd6...` again, `pinned`, moved by Dependabot's docker-compose ecosystem. The next release replaces the `canari/adminer` container with upstream's (a short gap on a console only a global admin opens, once).
 
@@ -3743,9 +3798,9 @@ root bought them nothing - the four Bun services run as the image's `bun` user, 
 `node`, the two Rust binaries as `nobody` (65534), and the Rust stages install with
 `--no-install-recommends` (plus `make`, which cmake only recommends). `image-user.test.mjs`
 (`make test-ci-scripts`) fails a final stage left as root, a compose `user: root`, and an `apt-get
-install` with recommends. Two images stay root BY NAME in its allowlist, each with its reason, and
-the entry fails once its image gains a `USER`: the nginx frontend (port 80) and media-service
-(root-owned volumes) - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---two-service-images-still-run-as-root-the-nginx-frontend-and-media-service-trivy-ds-0002-2026-10-23-narrowed-2026-11-11).
+install` with recommends. One image stays root BY NAME in its allowlist, with its reason, and
+the entry fails once it gains a `USER`: the nginx frontend (port 80). media-service moved to `USER bun` on 2026-12-20:
+its only mount is `media_meta`, read-only, and root-owned 755 directories stay readable by uid 1000 - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---nginx-root-and-the-two-dev-checks-the-media-service-the-trixie-base-shipped-miconnect-impersonation-merged-and-applied-by-the-1122-stable).
 
 ### The images production RUNS are scanned weekly, and each finding is one issue (2026-12-07)
 
@@ -3923,6 +3978,8 @@ no ignore at all; call-service keeps `-0387` on its webrtc dtls edge alone.
 
 `RUSTSEC-2026-0441` (pin-utils, an "unmaintained" status warning only, 2026-11-09) is ignored in call-service on the same webrtc 0.17 edge (webrtc-util -> nix 0.26.4 -> pin-utils): no lockfile bump drops it, the webrtc 0.21 port does; re-examine by then or 2027-01-31.
 
+**Both lifted 2026-12-22 by a lockfile bump** (webrtc 0.17.2 -> 0.17.4, Dependabot): webrtc-util left `nix 0.26` (so `pin-utils`, `RUSTSEC-2026-0441`, is gone) and dtls left p256/p384 0.13 (so `crypto-bigint 0.5.5`, `RUSTSEC-2026-0387`, is gone from call-service). The retirement step of the `cargo audit` job failed on the two dead ignores, as designed, and their entries were deleted from `apps/call-service/.cargo/audit.toml`. The mls-wasm and src-tauri trees keep `RUSTSEC-2026-0387` (still reported there).
+
 `RUSTSEC-2026-0459` (bundled SQLite before 3.54 returns uninitialised page-cache memory for a crafted
 database and `-wal` pair; fix only in libsqlite3-sys 0.39) turned the `cargo audit` job red in
 `frontend/src-tauri` on 2026-11-09. No lockfile change could take it then - no released sqlx accepted
@@ -4039,7 +4096,7 @@ any other reader's. No workflow file changed.
 | When | What runs | Costs |
 | --- | --- | --- |
 | **commit** (`local-ci.sh commit`) | oxlint and oxfmt on the STAGED frontend and service files (two threads), `cargo fmt` only for a crate that stages Rust; re-stages only what it rewrote | seconds |
-| **push** (`local-ci.sh push`) | the path rules over the pushed range (doc links, plan, private-data guard, ratchet, ci-definition guards, shellcheck when installed), the whole-tree scans, the lockfile and Tauri-parity guards, each touched service's `typecheck`, `frontend-lint-changed` | seconds |
+| **push** (`local-ci.sh push`) | the path rules over the pushed range (doc links, plan, private-data guard, ci-definition guards, shellcheck when installed), the whole-tree scans, the lockfile and Tauri-parity guards, each touched service's `typecheck`, `frontend-lint-changed` | seconds |
 | **CI** | everything, on every pull request; `CI passed` is what merges | minutes |
 
 Every check dropped from the hooks is covered by the CI job named for it in the inventory below: the module tests of a commit (`vitest` of the touched modules, jest of the touched services) by `test-frontend-shards` and `test-typescript-backend`; the whole-tree lint, `svelte-check` and the related vitest run of a ready push by `test-frontend` and `test-frontend-shards`; the path rules a commit used to run by the same rules at push and by `test-ci-scripts`. Nothing is unchecked: a check that no CI job covered would have moved to CI first, and none was found.
@@ -4087,6 +4144,8 @@ Four scripts, and nothing else names a check's command:
 | `test-call-service-e2e` | CI only | - | - | coturn and five headless browsers on a Linux runner |
 | `dependency-ceiling` | CI only | - | - | decides on a Dependabot pull request only |
 | `dependency-audit` | CI only | - | - | a verdict on the advisory databases, not on the commit; ~5 min per tree |
+| `visual-shoot` | CI only, advisory | - | - | builds the demo of the base and of the head and shoots 40 screens each (headless Chrome); not part of `CI passed` |
+| `visual-comment` | CI only, advisory | - | - | posts the before/after pictures on the pull request, from base code only |
 | `test-miconnect-blueprints` | CI only | - | - | a full Authentik pair in Docker, in two parallel legs (fresh, upgraded) |
 | `upstream-monitor-freshness` | CI only | - | - | a push to `main` only; reads GitHub |
 | `ci-passed` | CI only | - | - | the aggregation of the jobs above |
@@ -4222,6 +4281,36 @@ exists (the lockfile refresh opens its own with the App token, which raises it).
 The file has no checkout, as before. For the sibling repositories (the workflow is shared through the
 `canari-only` markers that `tools/ecosystem-shape` cuts before comparing) the gate stays Canari's until
 they adopt it: [ecosystem-convergence](ecosystem-convergence.md).
+
+### The App token is minted per step, with the permissions that step needs (2026-12-20)
+
+`actions/create-github-app-token@v3` mints a token with EVERY permission the `canari-auto-merge`
+installation holds unless a `permission-<name>:` input narrows it (inputs read in the action's own
+`action.yml`). Every mint therefore names what it needs, and `app-token-permissions.test.mjs` (in
+`make test-ci-scripts` and `local-ci.sh`) fails on a mint that names none, so a new one cannot
+quietly inherit the whole installation. The installation itself should hold: contents, pull requests
+and checks write, metadata read, environments read (for the dev-environment check, #5041), and
+`workflows` write only if the arm step proves it needs it (see below).
+
+| Mint (file, job) | Why it mints | Inputs |
+| --- | --- | --- |
+| `release.yml` `bump` | pushes `release/vX.Y.Z` and the stable's tag | `permission-contents: write` |
+| `release.yml` `land` | one commit on `main` through the ruleset bypass | `permission-contents: write` |
+| `release.yml` `notes` | PATCHes the release body | `permission-contents: write` |
+| `scheduled.yml` arming-bypass | reads the four repositories' rulesets | `permission-contents: read` (+ `permission-environments: read` once #5041 merges, an owner-only PR) |
+| `scheduled.yml` cargo-lock-refresh | pushes the lock branch and opens its pull request | `permission-contents: write`, `permission-pull-requests: write` |
+| `arm-auto-merge.yml` arm step | arms and disarms merges, reads checks | OWNER-ONLY FILE, not narrowed yet: it should get `permission-pull-requests: write`, `permission-contents: write`, `permission-checks: read` (add `permission-workflows: write` only if merging a pull request that edits `.github/workflows/*` is refused without it; unmeasured). `PENDING_OWNER` in the test names it |
+
+**Why `bump`, `land` and `notes` carry no `workflows` scope.** GitHub refuses a push from an App
+without `workflows` only when a commit it NEWLY creates changes a path under `.github/workflows/`.
+(1) `bump` pushes the commit the release was cut at (already reachable from `main`, so not new) plus
+ONE bump commit built by `git add -u` after `bump-app-version.sh`, which writes manifests, version
+files and the changelog and names no workflow path (asserted by the test). The tag push creates no
+commit. (2) `land` commits what `land-release.sh` writes: the same script, or the folded changelog.
+(3) `notes` calls the releases API, which needs `contents: write` and no more. Evidence from history:
+no commit authored by the App touches `.github/` over its last 300. If a future bump ever edits a
+workflow file the push is refused loudly (a red `bump`), never silently; the fix is then to add the
+scope to THAT mint and a row above, not to widen the others.
 
 ### A fork's pull request is never armed; the approval status is what works (2026-12-17)
 

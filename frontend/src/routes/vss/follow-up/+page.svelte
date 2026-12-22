@@ -5,6 +5,7 @@
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
+  import DepositorLife from '$lib/components/vss/DepositorLife.svelte';
   import DemonstrationNotice from '$lib/components/vss/DemonstrationNotice.svelte';
   import EmergencyContacts from '$lib/components/vss/EmergencyContacts.svelte';
   import ExcludeReferent from '$lib/components/vss/ExcludeReferent.svelte';
@@ -156,12 +157,22 @@
       </section>
 
       <section class="border-cn-border bg-cn-surface rounded-2xl border p-5">
+        <h2 class="text-text-main mb-4 text-lg font-bold">{m.vss_state_title()}</h2>
+        <DepositorLife own={dossier} {nameOf} {act} {busy} />
+      </section>
+
+      <section class="border-cn-border bg-cn-surface rounded-2xl border p-5">
         <h2 class="text-text-main mb-4 text-lg font-bold">{m.vss_report_title()}</h2>
         {#if dossier.report}
           <p class="text-text-muted mb-4 text-sm">
             {dossier.report.identity ? m.vss_report_signed() : m.vss_report_anonymous()}
           </p>
-          <ReportAnswers document={dossier.document} answers={dossier.report.answers} />
+          <ReportAnswers
+            document={dossier.document}
+            answers={dossier.report.answers}
+            source={dossier.files}
+            resume={(file, picked) => dossier.resume(file, picked)}
+          />
         {:else}
           <p class="text-text-muted text-sm">{m.vss_error_update()}</p>
         {/if}

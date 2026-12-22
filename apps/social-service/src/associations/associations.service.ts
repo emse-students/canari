@@ -313,6 +313,8 @@ import { sanitizeLog, describeError } from '../common/log.utils';
 import { announceOpeningToFollowers } from '../openings/opening-reminders';
 import { type PublicMember, publicMemberAvatarUrl } from '../public/public-member';
 import type { NotificationType } from '../push/notification-client-floor';
+import { associationRefusal } from '../common/association-refusal-codes';
+import { associationNotFoundBody, eventNotFoundBody } from '../common/refusal-codes';
 
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
@@ -417,7 +419,7 @@ function assertMayDecideKind(
   mayValidate: boolean | undefined
 ): void {
   if (next === current || mayValidate) return;
-  throw new ForbiddenException('Only the BDE decides whether an entry is a school-wide break');
+  throw new ForbiddenException(associationRefusal('BREAK_BDE_ONLY'));
 }
 
 /**
@@ -447,7 +449,7 @@ function calendarDateRefusal(
   code: (typeof CALENDAR_ERROR_CODES)[keyof typeof CALENDAR_ERROR_CODES],
   message: string
 ): BadRequestException {
-  return new BadRequestException({ code, message });
+  return new BadRequestException({ statusCode: 400, code, message });
 }
 
 /** CRUD, logo management, membership, and payment-account helpers for student associations. */
@@ -517,6 +519,7 @@ const MANAGES_NO_BUSINESS_SQL = `(SELECT ${managedVendorTokenSql('x', 'b')}
 
 function responsableAlreadySet(): ConflictException {
   return new ConflictException({
+    statusCode: 409,
     code: LYDIA_RESPONSABLE_ALREADY_SET,
     message: 'This association already has a Responsable',
   });
@@ -524,6 +527,7 @@ function responsableAlreadySet(): ConflictException {
 
 function responsablePhoneLocked(): ConflictException {
   return new ConflictException({
+    statusCode: 409,
     code: LYDIA_RESPONSABLE_PHONE_LOCKED,
     message: 'An earlier number change of the Responsable is not finished',
   });
@@ -531,6 +535,7 @@ function responsablePhoneLocked(): ConflictException {
 
 function lydiaBusinessChanged(): ConflictException {
   return new ConflictException({
+    statusCode: 409,
     code: LYDIA_BUSINESS_CHANGED,
     message: 'The Lydia Business of this association changed meanwhile',
   });
@@ -913,6 +918,7 @@ export class AssociationsService {
     }
     this.logger.error(`[slug] no free slug in ${SLUG_MAX_ATTEMPTS} attempts for "${dto.name}"`);
     throw new BadRequestException({
+      statusCode: 400,
       code: SLUG_EXHAUSTED,
       message: 'No free slug could be derived from this name',
     });
@@ -1157,7 +1163,8 @@ export class AssociationsService {
     let labelId: string | null = null;
     if (named !== null) {
       const parent = await manager.findOne(Association, { where: { id: named } });
-      if (!parent) throw new NotFoundException('Parent association not found');
+      if (!parent)
+        throw new NotFoundException(associationNotFoundBody('Parent association not found'));
       const governs = (await manager.count(Space, { where: { bdeAssociationId: named } })) > 0;
       if (parent.type === 'association' && governs) {
         parentId = named;
@@ -1241,6 +1248,7 @@ export class AssociationsService {
     if (known.length === 0) {
       this.logger.warn(`[create] first admin ${firstAdmin.userId.slice(0, 8)} names no account`);
       throw new BadRequestException({
+        statusCode: 400,
         code: ADMIN_ASSOCIATION_ERROR.FIRST_ADMIN_UNKNOWN,
         message: 'The first admin picked names no account.',
       });
@@ -1399,9 +1407,9 @@ export class AssociationsService {
     // a plain miss, which TypeORM surfaces as an uncaught 500 instead of the 404 every caller
     // expects. A malformed id and a well-formed id nothing points to are the same fact to the
     // caller, so both are reported identically.
-    if (!isUUID(id)) throw new NotFoundException('Association not found');
+    if (!isUUID(id)) throw new NotFoundException(associationNotFoundBody());
     const asso = await this.assoRepo.findOne({ where: { id } });
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     const memberCount = await this.memberRepo.count({
       where: { associationId: id },
     });
@@ -1427,7 +1435,7 @@ export class AssociationsService {
 
   async findBySlug(slug: string) {
     const asso = await this.assoRepo.findOne({ where: { slug } });
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     const memberCount = await this.memberRepo.count({
       where: { associationId: asso.id },
     });
@@ -1476,6 +1484,7 @@ export class AssociationsService {
           `[ASSO] association=${id.slice(0, 8)} refused neutralEventColor: not a BDE`
         );
         throw new ForbiddenException({
+          statusCode: 403,
           code: CALENDAR_NEUTRAL_ERROR_CODES.COLOUR_NOT_A_BDE,
           message: 'Only a BDE chooses the colour of neutral events',
         });
@@ -1496,6 +1505,7 @@ export class AssociationsService {
         `[ASSO] association=${id.slice(0, 8)} refused: the neutral events colour would equal the association colour`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: CALENDAR_NEUTRAL_ERROR_CODES.COLOUR_IS_THE_BDE_COLOUR,
         message: 'The colour of neutral events must differ from the association colour',
       });
@@ -1544,7 +1554,7 @@ export class AssociationsService {
       await this.assoRepo.manager.transaction(async (manager) => {
         if (citedLogo2 !== null) {
           // No actor means no proof of ownership: refused, never stored on trust.
-          if (!actorUserId) throw new ForbiddenException('That image is not yours to use');
+          if (!actorUserId) throw new ForbiddenException(associationRefusal('IMAGE_NOT_YOURS'));
           await citePublicMediaInTx(
             manager,
             this.logger,
@@ -1636,6 +1646,7 @@ export class AssociationsService {
         `[DEPENDENCY] DELETE ${id} refused to a non-admin: governs ${governs} space(s), ${children} child(ren)`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: DEPENDENCY_DELETE_ADMIN_ONLY,
         message:
           'Only the platform admin deletes an association that governs a space or has children',
@@ -1763,7 +1774,7 @@ export class AssociationsService {
   private requireBearer(authorization: string | undefined): string {
     const h = authorization?.trim();
     if (!h?.startsWith('Bearer ')) {
-      throw new BadRequestException('Missing Bearer token');
+      throw new BadRequestException(associationRefusal('BEARER_TOKEN_MISSING'));
     }
     return h;
   }
@@ -1806,7 +1817,7 @@ export class AssociationsService {
         })
       );
       if (!data?.mediaId) {
-        throw new BadRequestException('Media service returned no mediaId');
+        throw new BadRequestException(associationRefusal('MEDIA_SERVICE_NO_MEDIA_ID'));
       }
       return data.mediaId;
     } catch (err) {
@@ -1818,7 +1829,9 @@ export class AssociationsService {
             ? ax.response.data
             : ax.message;
       this.logger.warn(`Logo upload to media-service failed: ${detail}`);
-      throw new BadRequestException(`Logo storage failed: ${detail}`);
+      throw new BadRequestException(
+        associationRefusal('LOGO_STORAGE_FAILED', `Logo storage failed: ${detail}`)
+      );
     }
   }
 
@@ -1854,11 +1867,13 @@ export class AssociationsService {
     await this.findById(associationId);
     const bearer = this.requireBearer(authorization);
     if (file.size > LOGO_MAX_BYTES) {
-      throw new BadRequestException(`Logo must be at most ${LOGO_MAX_BYTES} bytes`);
+      throw new BadRequestException(
+        associationRefusal('LOGO_TOO_LARGE', `Logo must be at most ${LOGO_MAX_BYTES} bytes`)
+      );
     }
     const mime = file.mimetype?.toLowerCase() ?? '';
     if (!ALLOWED_LOGO_MIMES.has(mime)) {
-      throw new BadRequestException('Logo must be JPEG, PNG, or WebP');
+      throw new BadRequestException(associationRefusal('LOGO_TYPE_UNSUPPORTED'));
     }
 
     const previous = await this.assoRepo.findOne({
@@ -1874,7 +1889,7 @@ export class AssociationsService {
     } else {
       await this.assoRepo.update(associationId, { logoMediaId: mediaId });
       const asso = await this.assoRepo.findOne({ where: { id: associationId } });
-      if (!asso) throw new NotFoundException('Association not found');
+      if (!asso) throw new NotFoundException(associationNotFoundBody());
       const v = asso.updatedAt instanceof Date ? asso.updatedAt.getTime() : Date.now();
       // The cache-buster belongs to the column that HAS one. The second slot is read from its media
       // id, which changes on every upload and is therefore its own buster.
@@ -1923,11 +1938,11 @@ export class AssociationsService {
     await this.findById(associationId);
     const bearer = this.requireBearer(authorization);
     if (file.size > LOGO_MAX_BYTES * 4) {
-      throw new BadRequestException('Event image must be at most 8 MB');
+      throw new BadRequestException(associationRefusal('EVENT_IMAGE_TOO_LARGE'));
     }
     const mime = file.mimetype?.toLowerCase() ?? '';
     if (!ALLOWED_LOGO_MIMES.has(mime)) {
-      throw new BadRequestException('Image must be JPEG, PNG, or WebP');
+      throw new BadRequestException(associationRefusal('IMAGE_TYPE_UNSUPPORTED'));
     }
 
     // OWNER OR CO-OWNER, through the finder every other write on an event goes through: an
@@ -1938,7 +1953,7 @@ export class AssociationsService {
       associationId,
       mayCrossAsso(tier)
     );
-    if (!ev) throw new NotFoundException('Event not found');
+    if (!ev) throw new NotFoundException(eventNotFoundBody());
     const oldMediaId = ev.imageMediaId;
 
     const mediaId = await this.uploadLogoToMedia(file, bearer);
@@ -1960,7 +1975,7 @@ export class AssociationsService {
       associationId,
       mayCrossAsso(tier)
     );
-    if (!ev) throw new NotFoundException('Event not found');
+    if (!ev) throw new NotFoundException(eventNotFoundBody());
     const oldMediaId = ev.imageMediaId;
     await this.calendarRepo.update(eventId, { imageMediaId: null, imageUrl: null });
 
@@ -2127,7 +2142,7 @@ export class AssociationsService {
 
     const existing = await this.memberRepo.findOne({ where: { associationId, userId } });
     if (existing) {
-      throw new BadRequestException('User is already a member');
+      throw new BadRequestException(associationRefusal('MEMBER_ALREADY'));
     }
 
     // Append new members at the END of the ordered list (not the top): take the current
@@ -2183,7 +2198,7 @@ export class AssociationsService {
       where: { associationId, userId: targetUserId },
     });
     if (!membership) {
-      throw new NotFoundException('Member not found');
+      throw new NotFoundException(associationRefusal('MEMBER_NOT_FOUND'));
     }
     const kind = await this.kindOf(associationId);
     // Judged against the stored bitmask seen through the same kind filter, so a right the SERVER
@@ -2243,6 +2258,7 @@ export class AssociationsService {
         `updateMemberRole: membership changed or gone since its read association=${associationId} target=${targetUserId.slice(0, 8)} affected=${updated.affected ?? 'unknown'}`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: MEMBER_CHANGED_MEANWHILE,
         message: 'This member changed meanwhile, retry.',
       });
@@ -2298,7 +2314,7 @@ export class AssociationsService {
       where: { associationId, userId: targetUserId },
     });
     if (!membership) {
-      throw new NotFoundException('Member not found');
+      throw new NotFoundException(associationRefusal('MEMBER_NOT_FOUND'));
     }
     // LEAVING (the "Quitter" button, `leaveAssociation`): the ceiling judges a write on SOMEONE
     // ELSE; removing oneself writes no right onto anyone. Only the last-member-manager guard below
@@ -2342,6 +2358,7 @@ export class AssociationsService {
         `removeMember: membership changed or gone since its read association=${associationId} affected=${deleted.affected ?? 'unknown'}`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: MEMBER_CHANGED_MEANWHILE,
         message: 'This member changed meanwhile, retry.',
       });
@@ -2418,6 +2435,7 @@ export class AssociationsService {
         `${leaving ? 'leaver' : 'member removed'} is the Lydia Responsable - the role is handed over first`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: LYDIA_RESPONSABLE_MUST_HAND_OVER,
       message: 'The Lydia Responsable hands the role over before leaving',
     });
@@ -2522,6 +2540,7 @@ export class AssociationsService {
       `[MEMBER-CEILING] ${what} refused: association=${associationId} would lose its last member manager`
     );
     throw new BadRequestException({
+      statusCode: 400,
       code: LAST_MEMBER_MANAGER,
       message: 'Impossible de retirer le dernier administrateur de cette association',
     });
@@ -2766,7 +2785,7 @@ export class AssociationsService {
   ): Promise<string | null> {
     if (!eventId?.trim()) return null;
     if (!associationId?.trim()) {
-      throw new BadRequestException('associationId is required to link an agenda event');
+      throw new BadRequestException(associationRefusal('AGENDA_LINK_ASSOCIATION_REQUIRED'));
     }
     const repo = manager?.getRepository(AssociationCalendarEvent) ?? this.calendarRepo;
     const ev = await repo.findOne({
@@ -2774,7 +2793,7 @@ export class AssociationsService {
       ...(manager ? { lock: { mode: 'pessimistic_read' as const } } : {}),
     });
     if (!ev) {
-      throw new BadRequestException('Agenda event not found or not validated yet');
+      throw new BadRequestException(associationRefusal('AGENDA_EVENT_NOT_AVAILABLE'));
     }
     if (ev.associationId !== associationId.trim()) {
       const coOrganiser = await (
@@ -2788,6 +2807,7 @@ export class AssociationsService {
           `[AGENDA] post link refused: event ${sanitizeLog(ev.id.slice(0, 8))} is neither organised nor co-organised by ${sanitizeLog(associationId.trim().slice(0, 8))}`
         );
         throw new BadRequestException({
+          statusCode: 400,
           code: POST_EVENT_NOT_OF_AUTHOR_ASSOCIATION,
           message:
             'An agenda event can be linked only to a post of the association that organises it or of one that co-organises it',
@@ -2916,6 +2936,7 @@ export class AssociationsService {
     if (f.status === FORM_DRAFT) {
       this.logger.debug(`[AGENDA] link refused: form ${formId.slice(0, 8)} is a draft`);
       throw new BadRequestException({
+        statusCode: 400,
         code: FORM_IS_DRAFT,
         message: 'A draft form cannot be linked to an event: publish it first.',
       });
@@ -3411,7 +3432,7 @@ export class AssociationsService {
         this.logger.debug(
           `[PERM] event write refused: ${sanitizeLog(userId.slice(0, 8))} via ${sanitizeLog(associationId.slice(0, 8))}`
         );
-        throw new ForbiddenException('PROPOSE_EVENT flag or BDE admin required');
+        throw new ForbiddenException(associationRefusal('PROPOSE_EVENT_REQUIRED'));
       }
     }
     const side = await this.writeSideOf(eventId, associationId, isGlobalAdmin || isBde);
@@ -3863,7 +3884,7 @@ export class AssociationsService {
     this.logger.log(
       `[MODERATION] refused user=${sanitizeLog((userId ?? '').slice(0, 8))} target=${target.kind}:${sanitizeLog(target.id)} code=${code}`
     );
-    throw new ForbiddenException({ code, message });
+    throw new ForbiddenException({ statusCode: 403, code, message });
   }
 
   /** Is `target` published in an institution's or a BDE's name (`MODERATION_RESERVED_SQL`)? */
@@ -4204,6 +4225,7 @@ export class AssociationsService {
         `[AGENDA_SIG] refused campus=${selection.campus} formation=${selection.formation} for ${userId.slice(0, 8)}: outside their spaces`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: AGENDA_SELECTION_FORBIDDEN,
         message: 'You can only subscribe to the agenda of your own campus and formations',
       });
@@ -4227,6 +4249,7 @@ export class AssociationsService {
         `[AGENDA_SIG] refused a legacy signature for ${userId.slice(0, 8)}: not a pair (shape=${legacyAgendaLinkShape(selection)})`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: AGENDA_SELECTION_FORBIDDEN,
         message: 'Update the app to subscribe to this agenda',
       });
@@ -4267,7 +4290,7 @@ export class AssociationsService {
         this.logger.warn(
           `[AGENDA_SUBSCRIPTION] association ${associationId?.slice(0, 8)} deleted while ${userId.slice(0, 8)} subscribed`
         );
-        throw new NotFoundException('Association not found');
+        throw new NotFoundException(associationNotFoundBody());
       }
       throw err;
     }
@@ -4342,19 +4365,21 @@ export class AssociationsService {
     // halves of a selection to narrow it, it would hand every space's students' events to its caller.
     if (opts?.spaceReader && !(opts.selection?.campus && opts.selection?.formation)) {
       this.logger.error('[AGENDA] a space-reader feed asked without a full selection - refused');
-      throw new InternalServerErrorException('A space-reader feed needs a campus and a formation');
+      throw new InternalServerErrorException(
+        associationRefusal('SPACE_READER_FEED_AUDIENCE_MISSING')
+      );
     }
     const defaultRange = AssociationsService.defaultCalendarFeedRange();
     const from = fromIso?.trim() ? new Date(fromIso.trim()) : defaultRange.from;
     const to = toIso?.trim() ? new Date(toIso.trim()) : defaultRange.to;
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
-      throw new BadRequestException('Invalid from or to');
+      throw new BadRequestException(associationRefusal('CALENDAR_RANGE_INVALID'));
     }
     if (from > to) {
-      throw new BadRequestException('from must be before or equal to to');
+      throw new BadRequestException(associationRefusal('CALENDAR_RANGE_REVERSED'));
     }
     if (to.getTime() - from.getTime() > AssociationsService.CALENDAR_FEED_MAX_MS) {
-      throw new BadRequestException('Date range too large (max ~18 months)');
+      throw new BadRequestException(associationRefusal('CALENDAR_RANGE_TOO_LARGE'));
     }
 
     const aid = associationId?.trim() || null;
@@ -5128,7 +5153,7 @@ ${rejectionReason}`
       canCrossAsso === true,
       repo
     );
-    if (!ev) throw new NotFoundException('Event not found');
+    if (!ev) throw new NotFoundException(eventNotFoundBody());
 
     // Before any mutation: a refusal must leave the entity as it was found.
     if (dto.kind !== undefined) assertMayDecideKind(dto.kind, ev.kind, canCrossAsso);
@@ -5237,7 +5262,7 @@ ${rejectionReason}`
     let coOrganiserRequest: CoOrganiserSyncRequest | null = null;
     if (dto.coOwnerIds !== undefined) {
       if (!callerOpts?.callerUserId) {
-        throw new ForbiddenException('A co-organiser change needs a caller');
+        throw new ForbiddenException(associationRefusal('COORGANISER_CALLER_REQUIRED'));
       }
       coOrganiserRequest = {
         eventId: ev.id,
@@ -5344,7 +5369,7 @@ ${rejectionReason}`
       this.logger.debug(
         `[INSTITUTION_REACH] event options of ${sanitizeLog(associationId.slice(0, 8))}: ${sanitizeLog(userId.slice(0, 8))} files none of its events`
       );
-      throw new ForbiddenException('You may not file events for this association');
+      throw new ForbiddenException(associationRefusal('EVENT_FILING_FORBIDDEN'));
     }
     return institutionReachOptionsOffered(
       this.calendarRepo.manager,
@@ -5416,7 +5441,7 @@ ${rejectionReason}`
     // Under the event's lock, so a validation never overwrites an edit or an acceptance it did not see.
     const outcome = await this.withEventLock(eventId, async (repo, manager) => {
       const ev = await this.findCalendarEventForAssociation(eventId, associationId, false, repo);
-      if (!ev) throw new NotFoundException('Event not found');
+      if (!ev) throw new NotFoundException(eventNotFoundBody());
       if (ev.status === AssociationCalendarEventStatus.Validated) {
         return { ev, changed: false };
       }
@@ -5453,7 +5478,7 @@ ${rejectionReason}`
     await this.findById(associationId);
     const outcome = await this.withEventLock(eventId, async (repo) => {
       const ev = await this.findCalendarEventForAssociation(eventId, associationId, false, repo);
-      if (!ev) throw new NotFoundException('Event not found');
+      if (!ev) throw new NotFoundException(eventNotFoundBody());
       if (ev.status === AssociationCalendarEventStatus.Rejected) {
         return { ev, changed: false };
       }
@@ -5492,7 +5517,7 @@ ${rejectionReason}`
     // For BDE cross-asso, find the event first to get its associationId for notifications
     if (canCrossAsso) {
       const ev = await this.calendarRepo.findOne({ where: { id: eventId } });
-      if (!ev) throw new NotFoundException('Event not found');
+      if (!ev) throw new NotFoundException(eventNotFoundBody());
       const targetAssocId = ev.associationId;
       const title = ev.title;
       await this.calendarRepo.delete({ id: eventId });
@@ -5513,7 +5538,7 @@ ${rejectionReason}`
       }
     } else {
       const ev = await this.findCalendarEventForAssociation(eventId, associationId, false);
-      if (!ev) throw new NotFoundException('Event not found');
+      if (!ev) throw new NotFoundException(eventNotFoundBody());
       // E2: only the organiser deletes; a partner withdraws instead (`coOwnerIds` without itself).
       if (eventWriteSide(ev.associationId, associationId, false) === 'partner') {
         this.logger.debug(
@@ -5544,7 +5569,7 @@ ${rejectionReason}`
       where: { id: associationId },
       select: { id: true, documentVaultKey: true },
     });
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     if (asso.documentVaultKey) return asso.documentVaultKey;
 
     const key = randomBytes(32).toString('hex');
@@ -5559,7 +5584,7 @@ ${rejectionReason}`
       where: { id: associationId },
       select: { id: true, notesCiphertext: true },
     });
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     return asso.notesCiphertext ?? '';
   }
 
@@ -5623,7 +5648,7 @@ ${rejectionReason}`
       where: { id: associationId },
       select: { id: true, documentQuotaBytes: true },
     });
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
 
     // Duplicate name check
     const existing = await this.docRepo
@@ -5634,9 +5659,12 @@ ${rejectionReason}`
 
     if (existing) {
       throw new ConflictException({
+        ...associationRefusal(
+          'DOCUMENT_NAME_TAKEN',
+          `A document named "${existing.name}" already exists in this vault`
+        ),
         conflict: true,
         existingDocId: existing.id,
-        message: `A document named "${existing.name}" already exists in this vault`,
       });
     }
 
@@ -5651,7 +5679,10 @@ ${rejectionReason}`
 
     if (usedBytes + dto.size > quotaBytes) {
       throw new PayloadTooLargeException(
-        `Upload would exceed the vault quota (${quotaBytes} bytes). Currently used: ${usedBytes} bytes.`
+        associationRefusal(
+          'VAULT_QUOTA_EXCEEDED',
+          `Upload would exceed the vault quota (${quotaBytes} bytes). Currently used: ${usedBytes} bytes.`
+        )
       );
     }
 
@@ -5682,13 +5713,13 @@ ${rejectionReason}`
         this.logger.error(
           `Vault document refused, ownership of ${sanitizeLog(dto.mediaId)} could not be read: ${sanitizeLog(String(e))}`
         );
-        throw new ServiceUnavailableException('The file could not be checked, try again');
+        throw new ServiceUnavailableException(associationRefusal('VAULT_FILE_CHECK_FAILED'));
       }
       if (refused.length > 0) {
         this.logger.warn(
           `Vault document refused: ${sanitizeLog(dto.mediaId)} is not the caller's upload`
         );
-        throw new ForbiddenException('That file is not yours to add');
+        throw new ForbiddenException(associationRefusal('VAULT_FILE_NOT_YOURS'));
       }
       return m.save(doc);
     });
@@ -5707,7 +5738,7 @@ ${rejectionReason}`
   async getDocumentDetail(associationId: string, docId: string) {
     await this.findById(associationId);
     const doc = await this.docRepo.findOne({ where: { id: docId, associationId } });
-    if (!doc) throw new NotFoundException('Document not found');
+    if (!doc) throw new NotFoundException(associationRefusal('DOCUMENT_NOT_FOUND'));
     return { ...doc, size: Number(doc.size) };
   }
 
@@ -5715,7 +5746,7 @@ ${rejectionReason}`
   async deleteDocument(associationId: string, docId: string): Promise<{ ok: boolean }> {
     await this.findById(associationId);
     const doc = await this.docRepo.findOne({ where: { id: docId, associationId } });
-    if (!doc) throw new NotFoundException('Document not found');
+    if (!doc) throw new NotFoundException(associationRefusal('DOCUMENT_NOT_FOUND'));
 
     await this.docRepo.delete(docId);
     this.logger.debug(
@@ -5738,13 +5769,13 @@ ${rejectionReason}`
   async updateDocument(associationId: string, docId: string, dto: UpdateAssociationDocumentDto) {
     await this.findById(associationId);
     const doc = await this.docRepo.findOne({ where: { id: docId, associationId } });
-    if (!doc) throw new NotFoundException('Document not found');
+    if (!doc) throw new NotFoundException(associationRefusal('DOCUMENT_NOT_FOUND'));
 
     const patch: Partial<AssociationDocument> = {};
 
     if (dto.name !== undefined) {
       const name = dto.name.trim();
-      if (!name) throw new BadRequestException('Document name cannot be empty');
+      if (!name) throw new BadRequestException(associationRefusal('DOCUMENT_NAME_EMPTY'));
       const clash = await this.docRepo
         .createQueryBuilder('d')
         .where('d.associationId = :associationId', { associationId })
@@ -5753,7 +5784,10 @@ ${rejectionReason}`
         .getOne();
       if (clash) {
         throw new ConflictException(
-          `A document named "${clash.name}" already exists in this vault`
+          associationRefusal(
+            'DOCUMENT_NAME_TAKEN',
+            `A document named "${clash.name}" already exists in this vault`
+          )
         );
       }
       patch.name = name;
@@ -5761,7 +5795,7 @@ ${rejectionReason}`
 
     if (dto.visibility !== undefined) {
       if (dto.visibility === 'public' && isPasswordProtected(doc.description)) {
-        throw new BadRequestException('A password-protected document cannot be made public');
+        throw new BadRequestException(associationRefusal('DOCUMENT_PROTECTED_NOT_PUBLIC'));
       }
       patch.visibility = dto.visibility;
     }
@@ -5811,7 +5845,7 @@ ${rejectionReason}`
   /** Grants document-reviewer access to a user (idempotent upsert). */
   async addDocumentReviewer(userId: string, grantedBy: string) {
     const target = userId.trim();
-    if (!target) throw new BadRequestException('userId is required');
+    if (!target) throw new BadRequestException(associationRefusal('MEMBER_USER_ID_REQUIRED'));
     const existing = await this.reviewerGrantRepo.findOne({ where: { userId: target } });
     if (existing) {
       return {
@@ -5968,15 +6002,15 @@ ${rejectionReason}`
         `[LYDIA] Business link refused on association ${sanitizeLog(id)}: ` +
           `${vendorToken ? 'no usable private token' : 'no vendor token'}`
       );
-      throw new BadRequestException(
-        'A Lydia Business link needs its vendor token and private token'
-      );
+      throw new BadRequestException(associationRefusal('LYDIA_BUSINESS_LINK_TOKENS_REQUIRED'));
     }
     if (!isSecretBoxConfigured()) {
       this.logger.error(
         `[LYDIA] Business link refused on association ${sanitizeLog(id)}: LYDIA_KEY_ENCRYPTION_SECRET is not configured`
       );
-      throw new ServiceUnavailableException('Business key storage is not configured');
+      throw new ServiceUnavailableException(
+        associationRefusal('BUSINESS_KEY_STORAGE_NOT_CONFIGURED')
+      );
     }
     // Only an association holds a Business of its own: a list collects through a delegate, an
     // institution not at all. An absent row is left to the UPDATE below (404).
@@ -6039,12 +6073,13 @@ ${rejectionReason}`
         return 'active';
       }
     );
-    if (linked === 'missing') throw new NotFoundException('Association not found');
+    if (linked === 'missing') throw new NotFoundException(associationNotFoundBody());
     if (linked === 'taken') {
       this.logger.warn(
         `[LYDIA] Business link refused on association ${sanitizeLog(id)}: a Business is already linked`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_ACCOUNT_ALREADY_LINKED,
         message: 'A Lydia Business is already linked to this association',
       });
@@ -6143,7 +6178,7 @@ ${rejectionReason}`
          FROM associations a ${bridgeJoinSql()} WHERE a.id = $1`,
       [id]
     );
-    if (!row) throw new NotFoundException('Association not found');
+    if (!row) throw new NotFoundException(associationNotFoundBody());
     const historicalCollects = row.state === 'historical';
     const business = historicalCollects ? row.enrolled : row.active;
     const iso = (at: Date | string | null) => (at ? new Date(at).toISOString() : null);
@@ -6899,7 +6934,7 @@ ${rejectionReason}`
            FROM associations a ${bridgeJoinSql()} WHERE a.id = $1`,
         [id]
       );
-    if (!row) throw new NotFoundException('Association not found');
+    if (!row) throw new NotFoundException(associationNotFoundBody());
     return row.managed?.trim() || row.active?.trim() || null;
   }
 
@@ -6972,13 +7007,14 @@ ${rejectionReason}`
          FROM associations a ${bridgeJoinSql()} WHERE a.id = $1`,
       [id]
     );
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     if (asso.managed && asso.state === 'historical') {
       this.logger.warn(
         `${LYDIA_BRIDGE_LOG_TAG} enrolment refused on association ${sanitizeLog(id)}: its enrolled ` +
           `Business still waits for Lydia's validation`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_BUSINESS_PENDING_VALIDATION,
         message: 'The Lydia Business of this association is waiting for Lydia to validate it',
       });
@@ -6988,6 +7024,7 @@ ${rejectionReason}`
         `[LYDIA] enrolment refused on association ${sanitizeLog(id)}: a Business is linked`
       );
       throw new ConflictException({
+        statusCode: 409,
         code: LYDIA_ACCOUNT_ALREADY_LINKED,
         message: 'A Lydia Business is already linked to this association',
       });
@@ -6997,6 +7034,7 @@ ${rejectionReason}`
         `${asso.startedAt ? new Date(asso.startedAt).toISOString() : 'an unknown time'}`
     );
     throw new ConflictException({
+      statusCode: 409,
       code: LYDIA_ENROLMENT_IN_FLIGHT,
       message: 'An enrolment of this association is in flight; its outcome must be checked first',
     });
@@ -7157,6 +7195,7 @@ ${rejectionReason}`
       );
     }
     throw new ConflictException({
+      statusCode: 409,
       code: LYDIA_CASHIER_PHONE_IN_USE,
       message: 'This number already is a cashier number',
     });
@@ -7196,12 +7235,12 @@ ${rejectionReason}`
     this.logger.debug(`[LYDIA] Responsable claim asked on ${sanitizeLog(id)}`);
     if (!E164_RE.test(phone)) {
       this.logger.warn(`[LYDIA] Responsable claim refused on ${sanitizeLog(id)}: phone not E.164`);
-      throw new BadRequestException('An E.164 phone is required');
+      throw new BadRequestException(associationRefusal('CASHIER_PHONE_REQUIRED'));
     }
     const member = await this.isMember(userId, id);
     return this.assoRepo.manager.transaction(async (manager) => {
       const asso = await lockAssociation(manager, id);
-      if (!asso) throw new NotFoundException('Association not found');
+      if (!asso) throw new NotFoundException(associationNotFoundBody());
       const vendorToken = asso.vendorToken;
       const live: Array<{
         userId: string;
@@ -7257,6 +7296,7 @@ ${rejectionReason}`
           `[LYDIA] Responsable claim refused on ${sanitizeLog(id)}: another cashier operation is in flight`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: LYDIA_RESPONSABLE_IN_FLIGHT,
           message:
             'A Responsable is being added to this association; its outcome must be known first',
@@ -7337,7 +7377,7 @@ ${rejectionReason}`
     const claimToken = claimTokenOf(input.claimToken);
     if (!claimToken) {
       this.logger.warn(`[LYDIA] Responsable record refused on ${sanitizeLog(id)}: no claim token`);
-      throw new BadRequestException('claimToken is required');
+      throw new BadRequestException(associationRefusal('CASHIER_CLAIM_TOKEN_REQUIRED'));
     }
     let confirmed: boolean;
     try {
@@ -7345,9 +7385,7 @@ ${rejectionReason}`
         this.logger.warn(
           `[LYDIA] Responsable record refused on ${sanitizeLog(id)}: malformed body`
         );
-        throw new BadRequestException(
-          'vendorToken, userId, addedByUserId and an E.164 phone are required'
-        );
+        throw new BadRequestException(associationRefusal('CASHIER_ADD_FIELDS_REQUIRED'));
       }
       confirmed = confirmedOf(input.confirmed);
     } catch (err: unknown) {
@@ -7359,7 +7397,9 @@ ${rejectionReason}`
       this.logger.error(
         `[LYDIA] Responsable record refused on ${sanitizeLog(id)}: LYDIA_KEY_ENCRYPTION_SECRET is not configured`
       );
-      throw new ServiceUnavailableException('Cashier phone storage is not configured');
+      throw new ServiceUnavailableException(
+        associationRefusal('CASHIER_PHONE_STORAGE_NOT_CONFIGURED')
+      );
     }
     const sealed = sealSecret(LYDIA_CASHIER_PHONE_PURPOSE, id, phone);
     const phoneEnd = phone.slice(-2);
@@ -7367,7 +7407,7 @@ ${rejectionReason}`
     try {
       outcome = await this.assoRepo.manager.transaction(async (manager) => {
         const asso = await lockAssociation(manager, id);
-        if (!asso) throw new NotFoundException('Association not found');
+        if (!asso) throw new NotFoundException(associationNotFoundBody());
         if (asso.claimToken !== claimToken) {
           this.logger.error(
             `[LYDIA] Responsable record refused on ${sanitizeLog(id)}: the claim no longer carries ` +
@@ -7615,6 +7655,7 @@ ${rejectionReason}`
         );
         if (taken.n > 0) {
           throw new ConflictException({
+            statusCode: 409,
             code: LYDIA_BUSINESS_HOLDS_PAYMENTS,
             message: 'This Lydia Business took payments that may still be confirmed or refunded',
           });
@@ -7750,7 +7791,9 @@ ${rejectionReason}`
           `[LYDIA] callback key of association ${sanitizeLog(row.id)} cannot be opened: ` +
             `LYDIA_KEY_ENCRYPTION_SECRET is not configured`
         );
-        throw new ServiceUnavailableException('Business key storage is not configured');
+        throw new ServiceUnavailableException(
+          associationRefusal('BUSINESS_KEY_STORAGE_NOT_CONFIGURED')
+        );
       }
       this.logger.error(
         `[LYDIA] callback key of association ${sanitizeLog(row.id)} does not open ` +
@@ -7909,12 +7952,14 @@ ${rejectionReason}`
   async assertPaymentsReady(associationId: string): Promise<void> {
     const asso = await this.assoRepo.findOne({ where: { id: associationId } });
     if (!asso) {
-      throw new NotFoundException('Association not found');
+      throw new NotFoundException(associationNotFoundBody());
     }
     const target = await this.resolvePaymentTarget(asso);
     if (target.ready) return;
     if (target.provider === 'disabled') {
-      throw new BadRequestException(PAYMENTS_DISABLED_MESSAGE);
+      throw new BadRequestException(
+        associationRefusal('PAYMENTS_DISABLED', PAYMENTS_DISABLED_MESSAGE)
+      );
     }
     this.logger.warn(
       `[PAYMENTS] association ${sanitizeLog(associationId)} cannot take payments: ` +
@@ -7936,7 +7981,7 @@ ${rejectionReason}`
     parentReady: boolean;
   }> {
     const asso = await this.assoRepo.findOne({ where: { id: associationId } });
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     if (!asso.paymentParentAssociationId || !asso.paymentDelegationStatus) {
       return { status: null, parentAssociationId: null, parentName: null, parentReady: false };
     }
@@ -7969,14 +8014,15 @@ ${rejectionReason}`
       `[DELEGATION] request assoc=${associationId.slice(0, 8)} -> parent=${parentAssociationId.slice(0, 8)}`
     );
     if (associationId === parentAssociationId) {
-      throw new BadRequestException('An association cannot delegate payments to itself');
+      throw new BadRequestException(associationRefusal('DELEGATION_TO_SELF'));
     }
     const [asso, parent] = await Promise.all([
       this.assoRepo.findOne({ where: { id: associationId } }),
       this.assoRepo.findOne({ where: { id: parentAssociationId } }),
     ]);
-    if (!asso) throw new NotFoundException('Association not found');
-    if (!parent) throw new NotFoundException('Parent association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
+    if (!parent)
+      throw new NotFoundException(associationNotFoundBody('Parent association not found'));
     assertMayRequestDelegation(this.logger, associationId, asso.type);
     assertMayHoldOwnAccount(
       this.logger,
@@ -7987,18 +8033,14 @@ ${rejectionReason}`
 
     // No chains: the parent must not itself route its payments to a further association.
     if (parent.paymentParentAssociationId) {
-      throw new BadRequestException(
-        'The chosen parent association itself delegates its payments and cannot be a parent'
-      );
+      throw new BadRequestException(associationRefusal('DELEGATION_PARENT_DELEGATES'));
     }
     // The requester must not already be receiving delegated payments from other associations.
     const childCount = await this.assoRepo.count({
       where: { paymentParentAssociationId: associationId },
     });
     if (childCount > 0) {
-      throw new BadRequestException(
-        'This association already receives delegated payments from others and cannot delegate its own'
-      );
+      throw new BadRequestException(associationRefusal('DELEGATION_ALREADY_A_PARENT'));
     }
 
     const withheld = await this.assoRepo.manager.transaction(async (manager) => {
@@ -8118,6 +8160,7 @@ ${rejectionReason}`
           `of receiver ${parentAssociationId.slice(0, 8)} nor the platform administrator`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: DELEGATION_ACCEPT_RECEIVER_ONLY,
         message: "Only the receiving association's own managers may accept a payment delegation",
       });
@@ -8135,7 +8178,8 @@ ${rejectionReason}`
           where: { id: parentAssociationId },
           lock: { mode: 'pessimistic_read' },
         });
-        if (!parent) throw new NotFoundException('Parent association not found');
+        if (!parent)
+          throw new NotFoundException(associationNotFoundBody('Parent association not found'));
         const child = await this.lockAssociation(manager, childId);
         assertMayHoldOwnAccount(
           this.logger,
@@ -8152,16 +8196,14 @@ ${rejectionReason}`
             `[DELEGATION] approval refused: no pending request from ${childId.slice(0, 8)} to ` +
               `${parentAssociationId.slice(0, 8)} (status=${child.paymentDelegationStatus ?? 'none'})`
           );
-          throw new BadRequestException('No pending delegation request from this association');
+          throw new BadRequestException(associationRefusal('DELEGATION_NO_PENDING_REQUEST'));
         }
         await this.assertNoDelegationChain(manager, parent, childId);
         if (!parent.lydiaOnboardingComplete || !parent.lydiaAccountId) {
           this.logger.debug(
             `[DELEGATION] approval refused: receiver ${parentAssociationId.slice(0, 8)} is not ready`
           );
-          throw new BadRequestException(
-            'Complete your payment account onboarding before accepting delegated payments'
-          );
+          throw new BadRequestException(associationRefusal('DELEGATION_ONBOARDING_INCOMPLETE'));
         }
         // A pending child collects only on an account of its own (never a list); approved, it
         // collects through the receiver, proven ready above.
@@ -8229,6 +8271,7 @@ ${rejectionReason}`
           `manager of receiver ${parentAssociationId.slice(0, 8)} nor the platform administrator`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: DELEGATION_REVOKE_RECEIVER_ONLY,
         message: "Only the receiving association's own managers may refuse or end a delegation",
       });
@@ -8237,7 +8280,7 @@ ${rejectionReason}`
       async (manager) => {
         const child = await this.lockAssociation(manager, childId);
         if (child.paymentParentAssociationId !== parentAssociationId) {
-          throw new BadRequestException('This association does not delegate payments to you');
+          throw new BadRequestException(associationRefusal('DELEGATION_NOT_TO_YOU'));
         }
         const approved = isDelegating(child);
         const parent = approved
@@ -8334,6 +8377,7 @@ ${rejectionReason}`
           : `- requester ${childId.slice(0, 8)} already receives ${childReceives} approved delegation(s)`)
     );
     throw new ConflictException({
+      statusCode: 409,
       code: DELEGATION_CHAIN_REFUSED,
       message: parentDelegates
         ? 'The receiving association itself delegates its payments and cannot receive a delegation'
@@ -8346,7 +8390,7 @@ ${rejectionReason}`
       where: { id },
       lock: { mode: 'pessimistic_write' },
     });
-    if (!row) throw new NotFoundException('Association not found');
+    if (!row) throw new NotFoundException(associationNotFoundBody());
     return row;
   }
 
@@ -8432,7 +8476,7 @@ ${rejectionReason}`
     childId: string
   ): Promise<{ onlyRecordIds: string[] | null }> {
     const child = await this.assoRepo.findOne({ where: { id: childId } });
-    if (!child) throw new NotFoundException('Association not found');
+    if (!child) throw new NotFoundException(associationNotFoundBody());
     if (child.paymentParentAssociationId === parentId && isDelegating(child)) {
       return { onlyRecordIds: null };
     }
@@ -8451,7 +8495,7 @@ ${rejectionReason}`
         `[DELEGATION] accounting of ${childId.slice(0, 8)} refused to ${parentId.slice(0, 8)}: ` +
           'no approved delegation and no payment its Business took'
       );
-      throw new ForbiddenException('This association does not delegate its payments to you');
+      throw new ForbiddenException(associationRefusal('DELEGATION_NOT_TO_YOU_FORBIDDEN'));
     }
     this.logger.debug(
       `[DELEGATION] accounting of ${childId.slice(0, 8)} read by former receiver ` +

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { ImagePlus, Trash2 } from '@lucide/svelte';
   import SpacePoster from '$lib/components/bookings/SpacePoster.svelte';
   import { CONTROL_HINT_CLASS, CONTROL_LABEL_CLASS } from '$lib/components/ui/controlClasses';
@@ -167,15 +168,10 @@
           : m.bookings_poster_choose()}
     </label>
     {#if poster}
-      <button
-        type="button"
-        onclick={remove}
-        disabled={busy}
-        class="text-text-muted hover:text-red-err inline-flex min-h-10 items-center gap-2 rounded-xl px-2 text-sm font-semibold transition-colors disabled:opacity-40"
-      >
+      <Button variant="ghost" onclick={remove} disabled={busy}>
         <Trash2 size={16} />
         {m.bookings_poster_remove()}
-      </button>
+      </Button>
     {/if}
   </div>
   <p class={CONTROL_HINT_CLASS}>

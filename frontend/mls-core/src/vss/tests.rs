@@ -184,9 +184,14 @@ pub(super) struct Case {
 
 impl Case {
     pub(super) fn open(world: &World, excluded: &[&str]) -> Self {
+        Self::open_under(world, FORM, excluded)
+    }
+
+    /// A report filed under the form version `form`.
+    pub(super) fn open_under(world: &World, form: Bytes32, excluded: &[&str]) -> Self {
         let me = code();
         let (id, entry) =
-            Dossier::write_open(&world.chain, &me, FORM, &names(excluded), b"the report").unwrap();
+            Dossier::write_open(&world.chain, &me, form, &names(excluded), b"the report").unwrap();
         Self {
             dossier: Dossier::replay(&world.chain, id, std::slice::from_ref(&entry)).unwrap(),
             entries: vec![entry],
@@ -944,7 +949,7 @@ fn nobody_rotates_in_a_key_that_did_not_accept_this_dossier() {
         let consent = rotation_bytes(&DISPOSITIF, dossier, &target.id, &target.hpke);
         let (_, key) = c
             .dossier
-            .new_key(&w.chain, &target, &Exclusions::default())
+            .new_key(&w.chain, Some(&target), &Exclusions::default())
             .unwrap();
         DossierAction::RotateDepositor {
             id: target.id,
@@ -996,7 +1001,7 @@ fn a_key_must_reach_exactly_the_readers_owed() {
     let key_for = |excluded: &[&str]| {
         let made = c
             .dossier
-            .new_key(&w.chain, &depositor, &names(excluded))
+            .new_key(&w.chain, Some(&depositor), &names(excluded))
             .unwrap();
         made.1
     };
@@ -1027,7 +1032,7 @@ fn a_false_seal_is_seen_reported_and_repaired() {
     // Ana hands the root another key than everybody else's.
     let (_, mut key) = c
         .dossier
-        .new_key(&w.chain, &reader(&me.keys), &Exclusions::default())
+        .new_key(&w.chain, Some(&reader(&me.keys)), &Exclusions::default())
         .unwrap();
     let place = KeyPlace {
         log_label: DOSSIER_LABEL,

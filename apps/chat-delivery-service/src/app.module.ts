@@ -24,6 +24,8 @@ import { CloudflareSfuController } from './controllers/cloudflare-sfu.controller
 import { PushController } from './controllers/push.controller';
 import { MailCheckPushService } from './services/mail-check-push.service';
 import { MailCheckRound } from './entities/mail-check-round.entity';
+import { GroupEnding } from './entities/group-ending.entity';
+import { EndedFeedCursor } from './entities/ended-feed-cursor.entity';
 import { InternalController } from './controllers/internal.controller';
 import { AdminStorageController } from './controllers/admin-storage.controller';
 import { QueuedMessage } from './entities/queued-message.entity';
@@ -134,6 +136,8 @@ class RedisShutdown implements OnModuleDestroy {
         GroupLastMessage,
         ReportAccusation,
         MailCheckRound,
+        GroupEnding,
+        EndedFeedCursor,
       ],
       synchronize: typeormSynchronize(),
       // The session zone is pinned: see `PG_SESSION_OPTIONS`.

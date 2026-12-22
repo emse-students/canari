@@ -31,6 +31,7 @@ import type {
   RefusedAdmit,
   SentFrame,
   WelcomeAddressability,
+  RevocationVerdict,
 } from './mlsDeliveryApi';
 
 /**
@@ -1099,6 +1100,23 @@ export type DeviceMembershipRow = {
  */
 export type DismissedGroupsRead =
   | { kind: 'listed'; groupIds: string[] }
+  | { kind: 'refused'; status: number }
+  | { kind: 'failed'; transport: boolean; error: unknown };
+
+/**
+ * The endings feed read (`GET mls/users/:id/ended-groups`), CLASSIFIED WHERE IT IS MADE like
+ * {@link DismissedGroupsRead}: never rejects, never logs - the one consumer
+ * (`consumeEndedGroupsFeed`) says the failure. `through` is what to acknowledge once the entries
+ * are consumed; `pending` is how many server rows the answer covers (0 owes no acknowledgement).
+ */
+export type EndedGroupsRead =
+  | {
+      kind: 'listed';
+      entries: { groupId: string; reason: 'deleted' | 'excluded' }[];
+      through: string;
+      more: boolean;
+      pending: number;
+    }
   | { kind: 'refused'; status: number }
   | { kind: 'failed'; transport: boolean; error: unknown };
 
@@ -2280,6 +2298,14 @@ export interface IMlsService {
    * only where the list is actually used.
    */
   getDismissedGroups(): Promise<DismissedGroupsRead>;
+  /**
+   * The conversations that ENDED for this person (deleted, or their seat removed) since this device
+   * last acknowledged the feed: a positive server signal, read at the catch-up
+   * (`consumeEndedGroupsFeed`).
+   */
+  getEndedGroups(): Promise<EndedGroupsRead>;
+  /** Moves this device's endings cursor to `through`; THROWS on a refusal (the caller logs it). */
+  acknowledgeEndedGroups(through: string): Promise<void>;
   /** Marks a group as dismissed (manual deletion/leave) - propagates the purge to the other devices. */
   dismissGroup(groupId: string): Promise<void>;
   /** Lifts a group's dismiss (re-add via Welcome). */
@@ -2519,6 +2545,12 @@ export interface IMlsService {
    * reached. Ids are explicit because the answer gates a wipe and must not depend on init order.
    */
   isDeviceRevoked(userId: string, deviceId: string): Promise<boolean>;
+
+  /**
+   * {@link isDeviceRevoked} with the answer "nothing was asked" told apart from "the server said
+   * no": `not-asked` is an ended session (no request left). For a caller that logs a disagreement.
+   */
+  revocationVerdict(userId: string, deviceId: string): Promise<RevocationVerdict>;
 
   /**
    * Ask the server to elect ONE online member to reconcile a conversation's history with us. The

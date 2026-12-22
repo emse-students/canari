@@ -305,9 +305,9 @@
                       class="text-text-muted text-2xs rounded-lg bg-black/5 px-2 py-1 font-bold select-none dark:bg-white/10"
                     >
                       <span aria-hidden="true">{voteCount}</span>
-                      <span class="sr-only"
-                        >{m.post_poll_vote_count_label({ count: voteCount })}</span
-                      >
+                      <span class="sr-only">
+                        {m.post_poll_vote_count_label({ count: voteCount })}
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -347,9 +347,9 @@
             {m.post_poll_total_votes_label({ count: totalVotes })}
           </span>
           {#if isOver(poll)}
-            <span class="text-text-muted text-xs font-bold opacity-60"
-              >{m.post_poll_ended_full_label()}</span
-            >
+            <span class="text-text-muted text-xs font-bold opacity-60">
+              {m.post_poll_ended_full_label()}
+            </span>
           {:else if locked(poll)}
             <span class="text-text-muted text-xs font-bold opacity-60">
               {m.post_poll_anonymous_locked()}

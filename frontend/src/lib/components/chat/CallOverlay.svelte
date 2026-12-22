@@ -899,14 +899,14 @@
           >
             {#if ringHasVideo}
               <Video size={16} class="shrink-0" />
-              <span
-                >{call.isGroupCall ? m.call_group_video_label() : m.chat_video_call_label()}</span
-              >
+              <span>
+                {call.isGroupCall ? m.call_group_video_label() : m.chat_video_call_label()}
+              </span>
             {:else}
               <Phone size={16} class="shrink-0" />
-              <span
-                >{call.isGroupCall ? m.call_group_audio_label() : m.call_audio_only_label()}</span
-              >
+              <span>
+                {call.isGroupCall ? m.call_group_audio_label() : m.call_audio_only_label()}
+              </span>
             {/if}
           </p>
         {:else}

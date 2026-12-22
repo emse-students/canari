@@ -29,6 +29,7 @@
  * marked {@link ENDED} and never ended twice.
  */
 
+import { Log } from '$lib/utils/Log';
 import { SvelteSet } from 'svelte/reactivity';
 
 /** Ids whose row was re-keyed onto another id, noted since the watcher last looked. */
@@ -36,6 +37,13 @@ import { SvelteSet } from 'svelte/reactivity';
 const rekeyedAway = new SvelteSet<string>();
 /** Ids whose `removed` transition carried positive evidence, noted since the watcher last looked. */
 const confirmedEndings = new SvelteSet<string>();
+
+/**
+ * Ids the SERVER said ended (the endings feed, `consumeEndedGroupsFeed`), noted since the watcher
+ * last looked. A positive signal that needs no list change: it covers a conversation already gone
+ * or `removed` at boot, which the list watcher never saw end.
+ */
+const serverEndings = new SvelteSet<string>();
 
 /** The facts the watcher is given besides the two lists. */
 export interface EndingFacts {
@@ -53,6 +61,56 @@ export function recordRekey(oldId: string): void {
 /** Notes that the row `id` was retired on positive evidence: its banners may be ended. */
 export function confirmEnding(id: string): void {
   if (id) confirmedEndings.add(id);
+}
+
+/** Notes that the SERVER reported the conversation `id` ended: its banners may be ended. */
+export function recordServerEnding(id: string): void {
+  if (id) serverEndings.add(id);
+}
+
+/** How many server-reported endings wait: read TRACKED by the watcher's effect so a new one wakes it. */
+export function serverEndingCount(): number {
+  return serverEndings.size;
+}
+
+/**
+ * The ids the server reported ended that the watcher must now take down, drained once: the facts
+ * are cleared whether or not they apply. A re-keyed id is skipped (the conversation continues
+ * under another id, which the banner-less old one never ends - the same guard as the list). Signed
+ * out, nothing ends and the facts are dropped, like every other fact.
+ *
+ * Read INSIDE the watcher's effect so a feed consumed after the last list change still wakes it.
+ */
+export function takeServerEndings(signedIn: boolean, rekeyed: ReadonlySet<string>): string[] {
+  const ids = [...serverEndings];
+  if (ids.length === 0) return [];
+  serverEndings.clear();
+  if (!signedIn) {
+    // Decision: a lost session ends nothing; the waiters are dropped with the facts, so no cursor
+    // moves for banners that were never taken down.
+    Log.d('Endings', `signed out: dropping ${ids.length} server-reported ending(s), nothing ended`);
+    takedownWaiters.length = 0;
+    return [];
+  }
+  return ids.filter((id) => !rekeyed.has(id));
+}
+
+/** Resolvers of {@link whenServerEndingsTaken}, released by {@link markServerEndingsTaken}. */
+const takedownWaiters: (() => void)[] = [];
+
+/**
+ * Resolves once the watcher has TAKEN DOWN what the server reported (immediately when nothing is
+ * waiting). The feed's cursor is acknowledged on this, never on the mere recording: a kill between
+ * the two must leave the cursor where it was. Never resolves for facts dropped by a sign-out.
+ */
+export function whenServerEndingsTaken(): Promise<void> {
+  if (serverEndings.size === 0) return Promise.resolve();
+  return new Promise((resolve) => takedownWaiters.push(resolve));
+}
+
+/** Called by the watcher after it fired `onEnded` for the reported ids: releases the waiters. */
+export function markServerEndingsTaken(): void {
+  for (const release of takedownWaiters.splice(0)) release();
 }
 
 /** The facts noted so far, as a copy: they are dropped by {@link settleEndingFacts} once used. */
@@ -143,6 +201,14 @@ export function settleEndingFacts(signedIn: boolean, next: KnownConversations): 
   if (!signedIn) {
     rekeyedAway.clear();
     confirmedEndings.clear();
+    serverEndings.clear();
+    if (takedownWaiters.length > 0) {
+      Log.d(
+        'Endings',
+        `signed out: dropping ${takedownWaiters.length} feed acknowledgement(s), cursor kept`
+      );
+    }
+    takedownWaiters.length = 0;
     return;
   }
   for (const id of new Set(rekeyedAway)) {

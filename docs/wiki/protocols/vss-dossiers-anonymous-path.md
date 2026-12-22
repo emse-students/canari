@@ -5,15 +5,18 @@ Second half of [vss-dossiers](vss-dossiers.md), split to stay under the page bud
 ## The anonymous path
 
 - Routes under `/api/public/vss/`, on `canari.emse.fr` only, the page included: the legacy names pass through a third-party
-  edge that would read the access token. No cookie, token, account header or app identifier; a separate
+  edge that would read the access token. `VssEnabledGuard` answers a 404 on any host but `FRONTEND_URL`'s, and
+  the legacy name sends every page navigation to the canonical one. The shared host's reverse proxy still writes
+  its access line for these routes ([backlog](../backlog.d/vss-reporting-scheme.md)). No cookie, token, account header or app identifier; a separate
   HTTP client on phones, so no connection is shared with the signed-in traffic. No access log and no
   client address forwarded by our nginx.
 - **The pages leave no trace either.** nginx answers `/vss` with the prerendered shell, asking frontend-ssr
   nothing and logging nothing; it logs no content-hashed chunk; and a referer on `/vss` reads as the home page in
   any OTHER request's line. `access-log-redaction.test.mjs` holds all three. In the app, this code and the core log
   at debug only, which the exportable log never keeps, and that log hides every `/vss` path (`appLogRedact.ts`).
-- **Attachments** use their own anonymous blob routes, padded, deleted with the dossier. The messaging's
-  media routes require a session and would name the depositor.
+- **Attachments** use their own anonymous blob routes, padded, deleted with the dossier
+  ([vss-attachments](vss-attachments.md)). The messaging's media routes require a session and would
+  name the depositor.
 - **No push for an anonymous dossier.** A push token is the account's device, so storing one beside a
   dossier would name its author in the database. The app checks its dossiers when
   their page is opened, not at every launch, which would pair the two traffics day after day.
@@ -59,7 +62,12 @@ from there.
 
 Stated, because the promise is exact: how many dossiers a dispositif has, their entries and size
 classes, each week of activity, and WHO READS each, so whom a depositor excluded. An excluded referent
-is answered as if the dossier did not exist: no row, no count, no notification. A live request has a
+is answered as if the dossier did not exist: no row, no count, no notification. A SIGNED report is
+checked by each referent phone against the keys the server lists for the signing device, and named
+by a lookup under `/api/vss/`. No line keeps either request (no access log, no id in a service's
+log), and an anonymous report makes the phone ask both about its own account, which evens out their
+number only: a server watching LIVE sees who asks and about whom, so the depositor who signs is named
+to the referents, and to such a server. A live request has a
 network address, which Canari does not keep and the network in front of it may. A server watching live
 could match an anonymous request with the same phone's other traffic. It can withhold: a hole inside a log is detected, a missing tail
 is not, so each side is shown the last entry the other had seen. And a depositor's WEB page is served by

@@ -3,6 +3,7 @@
   "core": {
     "businessNotValidated": "LYDIA_BUSINESS_NOT_VALIDATED",
     "businessBlocked": "LYDIA_BUSINESS_BLOCKED",
+    "providerUnknown": "LYDIA_PROVIDER_UNKNOWN",
     "signatureRefused": "LYDIA_SIGNATURE_REFUSED",
     "cashierPermissionsInvalid": "LYDIA_CASHIER_PERMISSIONS_INVALID",
     "businessTokenRejected": "LYDIA_BUSINESS_TOKEN_REJECTED",

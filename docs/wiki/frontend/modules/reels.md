@@ -257,7 +257,7 @@ bench log shows a `500` (Postgres refusing "reel-limits" as a UUID), and a serve
 
 The deadline that ends a full take IS the product rule (C4), not a timer standing in for a fact.
 
-**The take is the platform's container** (`reels/reelRecorder.ts`): MP4 on iOS, hardware H.264 in WebM on Android (VP9 only without it: software, it kept 19 of 30 fps, [device readings 2026-10-09](../../device-readings-2026-10.md)), the microphone with echo cancellation, noise suppression and gain control OFF (`RECORDING_AUDIO_CONSTRAINTS`, `utils/audio/recordingConstraints.ts`, shared with voice notes), the review a full-bleed looping `object-cover` media with no player controls,
+**The take is the platform's container** (`reels/reelRecorder.ts`): MP4 on iOS, hardware H.264 in WebM on Android (VP9 only without it: software, it kept 19 of 30 fps, device readings 2026-10-09), the microphone with echo cancellation, noise suppression and gain control OFF (`RECORDING_AUDIO_CONSTRAINTS`, `utils/audio/recordingConstraints.ts`, shared with voice notes), the review a full-bleed looping `object-cover` media with no player controls,
 at up to 4 Mb/s (`REEL_RECORD_BITRATE_MAX`, scaled DOWN with the pixels of a smaller screen) - above
 the 2.5 Mb/s target on purpose, since the preparation re-encodes once and recording at the target
 would compress twice. Its bytes are handed over at the recorder's `stop`
@@ -1338,12 +1338,11 @@ ugly, and then asked for the IGTV shape instead of a filter. C7 still holds: no 
    **RANKED SINCE 1.6.9 (owner, 2026-11-10): no tabs in the viewer** (there were none to remove), the
    same set, ordered by the SAME score as Pour toi (`forYouScoreSql`, no bands, no suggestion) and
    paged by the same snapshot (`asOf`, `feedPosition`): the 1.6.9 client sends `feed=reels&ranked=true`
-   to an estate that declares `rankedFeeds`, and `allReelsLoader` keeps the rows it served so a later
+   and `allReelsLoader` keeps the rows it served so a later
    page is asked of the same ranking, through the feed's one path (`readNextPage`: a ranking gone
    `410` is ranked anew and no reel the viewer holds is handed back; a `503` keeps the viewer's
    toast) ([posts](posts.md#pour-toi---the-ranked-tab-owner-2026-11-10)).
-   Without `ranked` - every installed client - the list is newest first as before, and an estate
-   older than `rankedFeeds` is asked the old shape.
+   Without `ranked` - every installed client - the list is newest first as before.
 4. **The first page is read BEFORE the viewer opens**, because an empty viewer is no answer: with no
    reel yet, a small sheet says "Pas encore de CanaReels" and offers the camera (`ReelsEmptyState`,
    `CAMERA_PLACE`). That page becomes the viewer's own first page (`allReelsLoader(firstPage)`), not a
@@ -1436,7 +1435,7 @@ video` at error level (`ReelSlide.svelte`), which reaches the in-app log - the r
 this in the database. **What is owed to the user:** the copy should DELETE reels (with their
 `post_notifications`, as the expiry worker does) instead of emptying them; a deletion in the copy
 script waits for the user's yes. Since 2026-10-16 that copy reaches only a developer's LOCAL stack -
-dev holds a fictional seed with no reel ([dev-environment](../../infrastructure/dev-environment.md#what-the-copy-was-kept-so-nobody-rebuilds-it)).
+dev holds a fictional seed with no reel ([dev-environment](../../infrastructure/dev-environment.md#the-reset-and-what-it-keeps)).
 
 ## Saving before the deletion (C6)
 

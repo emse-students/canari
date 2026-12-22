@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MEDIA_CORNER_CLASS } from '$lib/utils/chat/messageDisplay';
   import VideoPlayer from '$lib/components/shared/VideoPlayer.svelte';
   import Button from '../ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -17,6 +18,7 @@
   import { isRetryableMediaFailure, type MediaFailureCause } from '$lib/utils/mediaErrors';
   import { mediaFailureLabel } from '$lib/utils/mediaFailureLabel';
   import VoiceMessagePlayer from './VoiceMessagePlayer.svelte';
+  import { loadVoiceTranscript } from '$lib/transcription/voiceTranscriptLoader';
   import type { MediaRef } from '$lib/media';
   import MediaFrame from '$lib/components/shared/MediaFrame.svelte';
   import { formatFileSize } from '$lib/utils/fileSize';
@@ -454,7 +456,7 @@
   <div
     class="{bleed ? (mediaStack ? '' : 'overflow-hidden') : fanned ? '' : 'overflow-hidden'} {bleed
       ? '-mx-3 -mt-2'
-      : 'rounded-3xl'}"
+      : MEDIA_CORNER_CLASS}"
     use:nearViewport={{ onnear: () => onNear?.(), onleave: onLeave }}
   >
     <!-- ================= IMAGE / VIDEO ================= -->
@@ -494,8 +496,8 @@
           class="group/media max-w-full {bleed
             ? 'w-68'
             : fanned
-              ? 'max-h-56! w-48 rounded-3xl'
-              : 'w-56 rounded-3xl'} {frameSurfaceClass}"
+              ? `max-h-56! w-48 ${MEDIA_CORNER_CLASS}`
+              : `w-56 ${MEDIA_CORNER_CLASS}`} {frameSurfaceClass}"
         >
           {#snippet children(frame)}
             {#if blobUrl && mediaRef.type === 'image'}
@@ -759,6 +761,17 @@
             loudness={mediaRef.loudness}
             onDownload={() => downloadBlob(blobUrl!, mediaRef.fileName ?? 'vocal.webm')}
           />
+          <!--
+            LOADED ONLY WHEN IT CAN RUN: `loadVoiceTranscript` is null while the switch is off (a module-level
+            constant the bundler folds), so the dynamic import is dropped and the block, its worker and the speech runtime are not in the build
+            (`scripts/check-transcription-chunks.mjs` asserts it). The block itself picks the web engine or, in the
+            native shells, the system's offline recogniser, and draws nothing where neither can run.
+          -->
+          {#if loadVoiceTranscript && conversationId && messageId}
+            {#await loadVoiceTranscript() then { default: VoiceTranscript }}
+              <VoiceTranscript {conversationId} {messageId} src={blobUrl} />
+            {/await}
+          {/if}
         </div>
       {:else if failure}
         <div

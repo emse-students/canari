@@ -135,8 +135,10 @@
           <Button
             variant="ghost"
             class="w-full justify-start text-left"
-            onclick={() => pickAssociation(a)}>{a.name}</Button
+            onclick={() => pickAssociation(a)}
           >
+            {a.name}
+          </Button>
         </li>
       {:else}
         <li class="text-text-muted px-3.5 py-2 text-sm">{m.posts_search_filter_none()}</li>

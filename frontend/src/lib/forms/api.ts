@@ -110,11 +110,6 @@ export interface AudienceCondition {
 }
 
 export interface CreateFormPayload {
-  /**
-   * `true` from this editor, which draws each priced grid's "Obligatoire" switch: the `required`
-   * it sends on a grid is the manager's choice (`GRID_REQUIRED_SWITCH`). Never stored.
-   */
-  gridRequiredSwitch?: boolean;
   title: string;
   description?: string;
   basePrice: number;
@@ -123,8 +118,7 @@ export interface CreateFormPayload {
   maxSubmissions?: number;
   /**
    * A limited form's waiting list (migration 183, owner decision of 2026-11-23): past the capacity,
-   * a member's answer waits in line and a freed place registers the first. Sent only to an estate
-   * that serves it (`serverFormWaitlist`).
+   * a member's answer waits in line and a freed place registers the first.
    */
   waitlistEnabled?: boolean;
   /** ISO 8601 - submissions blocked until this instant. */
@@ -374,16 +368,6 @@ export async function getForm(id: string): Promise<Form> {
   return JSON.parse(text) as Form;
 }
 
-/** Updates a form's metadata and questions. Requires owner, co-owner, or MANAGE_FORMS flag. */
-export async function updateForm(id: string, payload: CreateFormPayload): Promise<Form> {
-  const res = await apiFetch(`${socialUrl()}/api/forms/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify(packWhenOverBudget(payload, 'updateForm')),
-  });
-  if (!res.ok) throw await refusal(res, 'Failed to update form');
-  return res.json();
-}
-
 /** Reads the unpublished revision of a form (managers only). */
 export async function getFormDraft(id: string): Promise<FormDraft> {
   const res = await apiFetch(`${socialUrl()}/api/forms/${id}/draft`);
@@ -602,12 +586,6 @@ export async function keepFormOpen(id: string): Promise<{ id: string; changed: b
 export async function deleteFormImage(id: string): Promise<Form> {
   const res = await apiFetch(`${socialUrl()}/api/forms/${id}/image`, { method: 'DELETE' });
   if (!res.ok) throw await refusal(res, 'Failed to delete form image');
-  return res.json();
-}
-
-export async function getSubmission(formId: string): Promise<any> {
-  const res = await apiFetch(`${socialUrl()}/api/forms/${formId}/submission`);
-  if (!res.ok) throw await refusal(res, 'Failed to fetch submission');
   return res.json();
 }
 

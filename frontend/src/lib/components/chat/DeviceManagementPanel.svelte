@@ -1,5 +1,6 @@
 <script lang="ts">
   import Input from '$lib/components/ui/Input.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import {
     Monitor,
@@ -480,8 +481,8 @@
                           {/if}{m.settings_sessions_last_used({
                             when: timeAgo(latest.lastUsedAt),
                           })}{#if row.sessions.length > 1}<span class="opacity-70">
-                              - {m.chat_device_session_count({ count: row.sessions.length })}</span
-                            >{/if}
+                              - {m.chat_device_session_count({ count: row.sessions.length })}
+                            </span>{/if}
                         </p>
                         <p class="text-text-muted mt-0.5 text-xs font-medium">
                           {m.settings_sessions_started({ when: exactDate(latest.createdAt) })}
@@ -561,11 +562,7 @@
         </div>
 
         {#if rows.length === 0}
-          <div
-            class="text-text-muted rounded-3xl border border-dashed border-black/10 bg-black/5 py-10 text-center text-sm font-medium dark:border-white/10 dark:bg-white/5"
-          >
-            {m.chat_no_devices_registered()}
-          </div>
+          <EmptyState layout="inline" titleLevel="p" title={m.chat_no_devices_registered()} />
         {/if}
 
         <!-- Stated because it is surprising: an access token already handed out is verified

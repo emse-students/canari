@@ -147,7 +147,7 @@ export type TabOutboxEvent =
   | {
       type: 'outbox_entry_sent';
       messageId: string;
-      conversationId?: string;
+      conversationId: string;
       content?: string;
       receivedAt?: number;
     }
@@ -155,13 +155,13 @@ export type TabOutboxEvent =
   | {
       type: 'outbox_entry_failed';
       messageId: string;
-      conversationId?: string;
+      conversationId: string;
       serverErrors: number;
     }
   | {
       type: 'outbox_entry_retired';
       messageId: string;
-      conversationId?: string;
+      conversationId: string;
       reason: UnsentReason;
     }
   /** A follower's write to a chat-reel take (RC-13), done by the leader: see {@link forwardReelTakeWrite}. */
@@ -352,21 +352,21 @@ export function acknowledgeReelTakeAdoption(takeId: string): void {
  */
 export function publishOutboxEntrySent(
   messageId: string,
-  content?: string,
+  content: string | undefined,
   /**
    * The server's receive time the send answered. The follower's echo is ordered by it like the
    * leader's copy (`messageOrder.ts`): without it the echo would leave the "awaiting its server
    * time" tier at its `sentAt`, a place no other device draws it.
    */
-  receivedAt?: number | null,
+  receivedAt: number | null | undefined,
   /** The conversation the message was queued for: the follower patches its row there only. */
-  conversationId?: string
+  conversationId: string
 ): void {
   if (!getIsTabLeader()) return;
   ensureChannel()?.postMessage({
     type: 'outbox_entry_sent',
     messageId,
-    ...(conversationId ? { conversationId } : {}),
+    conversationId,
     ...(content ? { content } : {}),
     ...(typeof receivedAt === 'number' ? { receivedAt } : {}),
   } satisfies TabOutboxEvent);
@@ -380,13 +380,13 @@ export function publishOutboxEntrySent(
 export function publishOutboxEntryFailed(
   messageId: string,
   serverErrors: number,
-  conversationId?: string
+  conversationId: string
 ): void {
   if (!getIsTabLeader()) return;
   ensureChannel()?.postMessage({
     type: 'outbox_entry_failed',
     messageId,
-    ...(conversationId ? { conversationId } : {}),
+    conversationId,
     serverErrors,
   } satisfies TabOutboxEvent);
 }
@@ -399,13 +399,13 @@ export function publishOutboxEntryFailed(
 export function publishOutboxEntryRetired(
   messageId: string,
   reason: UnsentReason,
-  conversationId?: string
+  conversationId: string
 ): void {
   if (!getIsTabLeader()) return;
   ensureChannel()?.postMessage({
     type: 'outbox_entry_retired',
     messageId,
-    ...(conversationId ? { conversationId } : {}),
+    conversationId,
     reason,
   } satisfies TabOutboxEvent);
 }

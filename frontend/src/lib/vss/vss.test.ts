@@ -124,7 +124,6 @@ describe('the signed document', () => {
   };
 
   it.each([
-    ['a file question', { type: 'file' }],
     ['a picture', { imageUrl: '/api/media/public/x' }],
     ['a picture in a text', { description: 'Lis ![](https://elsewhere.test/x.png)' }],
     ['a picture by reference', { description: 'Lis ![x][a]\n\n[a]: https://elsewhere.test/x.png' }],
@@ -147,6 +146,34 @@ describe('the signed document', () => {
         Object.assign((document.questions as object[])[0], { description: text })
       )
     ).resolves.toBeTruthy();
+  });
+
+  it.each([
+    ['no retention', { retentionYears: 0 }],
+    ['a retention of a century', { retentionYears: 100 }],
+    ['half a year', { retentionYears: 0.5 }],
+    ['a retention that is no number', { retentionYears: '5' }],
+    ['no delay', { eraseDelayDays: 0 }],
+    ['a delay of a decade', { eraseDelayDays: 3650 }],
+  ])(
+    'refuses %s, which would make a dossier last for ever or vanish at once',
+    async (_what, change) => {
+      await expect(signed((document) => Object.assign(document, change))).rejects.toEqual(
+        new VssError('document')
+      );
+    }
+  );
+
+  it('takes the numbers the referents chose, and defaults them when an old document has none', async () => {
+    const chosen = await signed((document) =>
+      Object.assign(document, { retentionYears: 8, eraseDelayDays: 30 })
+    );
+    expect([chosen.retentionYears, chosen.eraseDelayDays]).toEqual([8, 30]);
+    const old = await signed((document) => {
+      delete document.retentionYears;
+      delete document.eraseDelayDays;
+    });
+    expect([old.retentionYears, old.eraseDelayDays]).toEqual([5, 14]);
   });
 
   it('says to update for a later version', async () => {
@@ -462,10 +489,98 @@ describe('coming back with the code', () => {
   });
 });
 
+describe('the life of the report, against the built core', () => {
+  it('starts received, with the default numbers an old document gets', async () => {
+    const own = await OwnDossier.open(CASE.code);
+    expect(own.caseView).toMatchObject({
+      state: 'received',
+      erasePending: false,
+      consentOpen: false,
+    });
+    expect(own.document.retentionYears).toBe(5);
+    expect(own.document.eraseDelayDays).toBe(14);
+  });
+
+  it('withdraws once, and says so in the talk', async () => {
+    const own = await OwnDossier.open(CASE.code);
+    await own.withdraw();
+    expect(own.caseView.state).toBe('withdrawn');
+    expect(own.talk.at(-1)).toMatchObject({ kind: 'life', event: 'withdraw', account: null });
+    const length = log.length;
+    // Nothing is written for a dossier that is no longer open to the referents.
+    await own.withdraw();
+    expect(log).toHaveLength(length);
+  });
+
+  it('asks for the erase, takes it back, and each is one entry', async () => {
+    const own = await OwnDossier.open(CASE.code);
+    await own.requestErase();
+    expect(own.caseView.erasePending).toBe(true);
+    const length = log.length;
+    await own.requestErase();
+    expect(log).toHaveLength(length);
+    await own.cancelErase();
+    expect(own.caseView.erasePending).toBe(false);
+    expect(own.talk.filter((line) => line.kind === 'life').map((line) => line.event)).toEqual([
+      'erase-request',
+      'erase-cancel',
+    ]);
+  });
+
+  it('keeps the withdrawal and the erase apart: withdrawing erases nothing', async () => {
+    const own = await OwnDossier.open(CASE.code);
+    await own.withdraw();
+    expect(own.caseView.erasePending).toBe(false);
+    await own.requestErase();
+    expect(own.caseView).toMatchObject({ state: 'withdrawn', erasePending: true });
+  });
+
+  it('gives and takes back a consent, whose scope the talk carries', async () => {
+    const own = await OwnDossier.open(CASE.code);
+    await own.consent(true, 'le PDF');
+    expect(own.caseView.consentOpen).toBe(true);
+    const line = own.talk.at(-1);
+    expect(line).toMatchObject({ kind: 'life', event: 'consent', text: 'le PDF' });
+    // The consent is no message of the talk, whatever its text.
+    expect(own.talk.filter((l) => l.kind === 'message').some((l) => l.text === 'le PDF')).toBe(
+      false
+    );
+    const length = log.length;
+    await own.consent(true, 'le PDF');
+    expect(log).toHaveLength(length);
+    await own.consent(false, 'le PDF');
+    expect(own.caseView.consentOpen).toBe(false);
+  });
+
+  it('draws the weeks the server serves, and none when it serves none', async () => {
+    const own = await OwnDossier.open(CASE.code);
+    expect(own.weeks).toBeNull();
+    vi.mocked(api.readLog).mockImplementationOnce(async (_access, from = 0) => ({
+      dispositif: ID,
+      id: CASE.dossier,
+      entries: log.slice(from),
+      life: { closedWeek: '2026-12-14', destroyWeek: '2031-12-22', eraseDueWeek: null },
+    }));
+    await own.refresh();
+    expect(own.weeks?.destroyWeek).toBe('2031-12-22');
+  });
+});
+
 describe('what is sealed', () => {
   it('is unreadable, never empty, from a later version', () => {
     expect(decodeMessage('{"v":2,"text":"x"}')).toBeNull();
     expect(decodeMessage('not json')).toBeNull();
+    expect(decodeMessage('{"v":1,"check":{"account":"a","device":"d"}}')).toBeNull();
+    expect(decodeMessage('{"v":1,"check":{"account":"a","device":"d","key":null}}')).toEqual({
+      kind: 'check',
+      check: { account: 'a', device: 'd', key: null },
+    });
+    // The sight of a report that names nobody: a verdict too, so every dossier gets one.
+    expect(decodeMessage('{"v":1,"check":{"anonymous":true}}')).toEqual({
+      kind: 'check',
+      check: { anonymous: true },
+    });
+    expect(decodeMessage('{"v":1,"check":{"anonymous":false}}')).toBeNull();
     expect(decodeReport('{"v":1,"answers":[]}')).toBeNull();
   });
 });

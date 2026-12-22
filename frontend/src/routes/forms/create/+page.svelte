@@ -27,14 +27,7 @@
     type CreateFormPayload,
   } from '$lib/forms/api';
   import { draftRefusalMessage, FORM_CREATE_KEY_REUSED, publishBlocker } from '$lib/forms/publish';
-  import {
-    serverFormAnswerEdit,
-    serverFormDrafts,
-    serverFormWaitlist,
-  } from '$lib/stores/appVersionCheck.svelte';
   import { waitlistPayload } from '$lib/forms/waitlist';
-  import { answerEditPayload } from '$lib/forms/answerEditGate';
-  import { gridRequiredSwitchOn } from '$lib/forms/gridRequiredGate';
   import { deviceCopyOf, formDraftCopyStore, holdFormEditor } from '$lib/forms/draftCopies';
   import { currentUserId } from '$lib/stores/user';
   import { FormAutosave } from '$lib/forms/autosave.svelte';
@@ -78,7 +71,7 @@
     firstItemsFaultQuestion,
     refusedProductGridFault,
   } from '$lib/forms/questionFault';
-  import { gridRequiredPayload, toFormItemsPayload } from '$lib/forms/itemsPayload';
+  import { toFormItemsPayload } from '$lib/forms/itemsPayload';
   import {
     firstProductGridProblem,
     multipleSubmissionsAfterGridAdded,
@@ -113,12 +106,8 @@
   let allowMultipleSubmissions = $state(false);
   /** Whether a respondent may change their own answer while the form is open (migration 166). */
   let allowAnswerEdit = $state(false);
-  /** Whether this estate serves it (`formAnswerEdit`): an older server drops the switch. */
-  const answerEditAvailable = serverFormAnswerEdit() === true;
   /** The waiting list past the capacity (migration 183), off by default. */
   let waitlistEnabled = $state(false);
-  /** Whether this estate keeps it (`formWaitlist`): an older server drops the switch. */
-  const waitlistAvailable = serverFormWaitlist() === true;
   let anonymous = $state(false);
   let isPublic = $state(false);
   /** What a public form asks a guest (`guestIdentity.ts`); none by default. */
@@ -308,15 +297,6 @@
   let isPublishing = $state(false);
 
   /**
-   * Whether this estate builds forms as drafts (`formDrafts` in `/api/version`). An older server
-   * strips `draft` and publishes at once, and has no publish route: the builder then saves as it
-   * always did, one "Enregistrer" that publishes (docs/wiki/legacy-compatibility.md).
-   */
-  const formDrafts = serverFormDrafts() === true;
-  /** Whether this estate stores each priced grid's own switch ([LEGACY] gate, `gridRequiredGate.ts`). */
-  const gridSwitch = $derived(gridRequiredSwitchOn());
-
-  /**
    * The draft this page is building, created at the first autosave once the form has a title
    * (owner, 2026-11-08): a shell holding its association and its title; everything else is its
    * unpublished revision, saved as it is typed. The association stays the builder's choice after
@@ -367,7 +347,7 @@
     Log.d('forms-editor', `draft created ${created.id}`);
     createdId = created.id;
     // The device copy is the form's from now on: an editor of it finds it under its id.
-    if (formDrafts && userId) {
+    if (userId) {
       await formDraftCopyStore(userId)
         .rekey(createKey, created.id)
         .catch((e: unknown) =>
@@ -383,15 +363,14 @@
       saveFormDraft(await draftId(), base, document, saveId, { leaving }),
     // Kept on the device until a save lands: a page closed first loses nothing, and the background
     // resend creates the draft and sends it (`draftResend.ts`).
-    device:
-      formDrafts && userId
-        ? deviceCopyOf(userId, () => ({
-            formId: createdId,
-            clientCreateId: createKey,
-            // What the create names when the resend sends it: the one already sent, else the choice.
-            createAssociationId: createAssociation ?? associationId,
-          }))
-        : null,
+    device: userId
+      ? deviceCopyOf(userId, () => ({
+          formId: createdId,
+          clientCreateId: createKey,
+          // What the create names when the resend sends it: the one already sent, else the choice.
+          createAssociationId: createAssociation ?? associationId,
+        }))
+      : null,
   });
 
   // Every edit is saved, debounced, once the form has a title to be listed under.
@@ -401,7 +380,7 @@
     const json = JSON.stringify(document);
     const named = !titleMissing;
     untrack(() => {
-      if (!formDrafts || !named || json === lastSaved) return;
+      if (!named || json === lastSaved) return;
       lastSaved = json;
       autosave.schedule(document);
     });
@@ -409,19 +388,17 @@
 
   // Hidden, left or torn down: saved at once; back online: an edit that reached no server is sent
   // again. The cleanup saves too - an in-app navigation fires no `pagehide`.
-  $effect(() => (formDrafts ? autosave.attach() : undefined));
+  $effect(() => autosave.attach());
   beforeNavigate(() => {
-    if (formDrafts) void autosave.flush();
+    void autosave.flush();
   });
   // While this page is open, the background resend leaves its device copy to it.
-  $effect(() => (formDrafts ? holdFormEditor(createKey) : undefined));
-  $effect(() => (formDrafts && createdId ? holdFormEditor(createdId) : undefined));
+  $effect(() => holdFormEditor(createKey));
+  $effect(() => (createdId ? holdFormEditor(createdId) : undefined));
 
   /** The new form's payload: what the autosave stores and the publication applies. */
   function buildPayload(): CreateFormPayload {
     return {
-      // Each priced grid's "Obligatoire" switch is the manager's, on an estate that stores it.
-      ...gridRequiredPayload(gridSwitch),
       title,
       description,
       basePrice: requiresPayment ? Math.round(basePrice * 100) : 0,
@@ -429,11 +406,11 @@
       submitCondition,
       ...cotisationPayload(cotisation, requiresPayment),
       currency: 'eur',
-      items: toFormItemsPayload(items, gridSwitch),
+      items: toFormItemsPayload(items),
       maxSubmissions,
       allowMultipleSubmissions,
-      ...answerEditPayload(answerEditAvailable, allowAnswerEdit),
-      ...waitlistPayload(waitlistAvailable, waitlistEnabled, {
+      allowAnswerEdit,
+      ...waitlistPayload(waitlistEnabled, {
         maxSubmissions,
         anonymous,
         allowMultipleSubmissions,
@@ -537,30 +514,19 @@
     error = '';
     try {
       let publishedId: string;
-      if (!formDrafts) {
-        // An estate older than drafts: one create that publishes, as this page always did.
-        // A create names an association or nothing: `''` is an edit's word for none.
-        const created = await createForm({
-          ...buildPayload(),
-          associationId: associationId || undefined,
-        });
-        Log.d('forms-editor', `created and published ${created.id} (an estate without drafts)`);
-        publishedId = created.id;
-      } else {
-        // What is on the page now is what is published: saved first, whatever the debounce holds.
-        lastSaved = JSON.stringify(buildPayload());
-        autosave.schedule(buildPayload());
-        await autosave.flush();
-        if (!autosave.settled || !createdId) {
-          error = unsavedReason ?? m.form_publish_blocked_unsaved();
-          return;
-        }
-        isPublishing = true;
-        const result = await publishFormDraft(createdId, autosave.revision);
-        autosave.closed(result.revision, 'published');
-        Log.d('forms-editor', `created and published ${createdId}`);
-        publishedId = createdId;
+      // What is on the page now is what is published: saved first, whatever the debounce holds.
+      lastSaved = JSON.stringify(buildPayload());
+      autosave.schedule(buildPayload());
+      await autosave.flush();
+      if (!autosave.settled || !createdId) {
+        error = unsavedReason ?? m.form_publish_blocked_unsaved();
+        return;
       }
+      isPublishing = true;
+      const result = await publishFormDraft(createdId, autosave.revision);
+      autosave.closed(result.revision, 'published');
+      Log.d('forms-editor', `created and published ${createdId}`);
+      publishedId = createdId;
       if (fromPostComposer) {
         sessionStorage.setItem(POST_NEW_FORM_ID_KEY, publishedId);
         goto(resolve('/posts'));
@@ -693,9 +659,7 @@
         }
       }
       bind:allowAnswerEdit
-      {answerEditAvailable}
       bind:waitlistEnabled
-      {waitlistAvailable}
       bind:anonymous
       anonymousFixed={false}
       bind:isPublic
@@ -718,18 +682,16 @@
     {titleMissing}
     {isSubmitting}
     {summary}
-    autosaveStatus={formDrafts ? autosave.status : null}
+    autosaveStatus={autosave.status}
     saveLabel={m.form_save_button()}
-    onSave={formDrafts ? null : handlePublish}
-    publish={formDrafts
-      ? {
-          onPublish: handlePublish,
-          blockedReason: blockedReason ?? unsavedReason,
-          busy: isPublishing,
-          closingSuggestion: () =>
-            suggestClosingDate(buildPayload(), { opensAt, closedAt }, new Date()),
-          onAcceptClosing: (value) => (closedAt = value),
-        }
-      : null}
+    onSave={null}
+    publish={{
+      onPublish: handlePublish,
+      blockedReason: blockedReason ?? unsavedReason,
+      busy: isPublishing,
+      closingSuggestion: () =>
+        suggestClosingDate(buildPayload(), { opensAt, closedAt }, new Date()),
+      onAcceptClosing: (value) => (closedAt = value),
+    }}
   />
 </PageContainer>

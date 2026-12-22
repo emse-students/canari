@@ -16,23 +16,6 @@ measurement or a device nobody here has. None of them is waiting on an implement
 
 ---
 
-### The chat and reactions of a live replayed with the video (PARKED 2026-12-17)
-
-*Asked of the lead's batch brief: build [the replay chat](backlog.d/lives-replay-chat-cap-and-polling.md)?*
-
-The owner wished it on 2026-11-20 and fixed the shape ([decisions](decisions/owner-decisions-of-2026-11-20.md): a fixed
-line under the composer, the author may delete their line from the replay, ONE switch, reactions as anonymous sums). It was
-NOT built in the lives batch because it changes what is KEPT about people: `publishReplay` deletes the chat and the reaction
-bursts today, and the feature keeps every line (sealed under the live key, which social-service holds) for the replay's three days, with
-a new table, a new route (`GET /api/lives/:id/replay/chat`), erasure, block and removal rules, the privacy "Directs" section and
-register rows C19 and C20, and a migration. Principle 1 of [principes](../principes.md) is the one touched.
-
-**Recommendation: build it as designed, in its own pull request**, behind a server switch that ships OFF, after the lead
-confirms the retention (the replay's own expiry, nothing longer, no bound before the first week's measurement) and the
-register wording. What would lift the park: that confirmation, the register rows C19 and C20 written, and the test that the replay's
-purge, an author's delete, a block and an erasure each leave no row.
-
----
 
 ### DECIDED 2026-11-07 (lead, owner's delegation): build with K=100 behind checkpoint_skip_mode, OFF; flip after the dev readings below
 
@@ -298,10 +281,10 @@ the bytes, +40-70 % of the time); a phone's number is not measured.
 blob every platform reads: a second file or a v3 frame whose reader must ship before any writer
 (unknown versions are refused, `state_blob.rs`), a backup envelope that must carry both halves, and
 the reload guards that read KeyPackage identity across the whole store (`key_package_keys`,
-`recharger_mls_au_resume`) must agree on where a bundle lives. The cheaper alternative is to SHRINK
+`recharger_mls_au_resume`) must agree on where a bundle lives. The cheaper alternative was to SHRINK
 the pile - the unclaimed-but-handed-out bundles that only the 84-day expiry reclaims
-([key-package-pool](protocols/key-package-pool.md)) - which needs the server's claimed-at column
-that page already owes. **Options**: (a) shrink first, measure again; (b) a v3 frame with a
+([key-package-pool](protocols/key-package-pool.md)) - which a server claimed-at column was thought to
+allow; it does not (a ledger reclaims nothing past the expiry, refuted 2026-12-20, see option (a)). **Options**: (a) shrink first, measure again (REFUTED 2026-12-20 for any rule built on what the server lists or on a claim ledger: [key-package-pool](protocols/key-package-pool.md#shrinking-the-pile-by-what-the-server-no-longer-lists-is-refuted-a-claim-ledger-adds-nothing-and-a-device-join-at-the-limit-mints-nothing-2026-12-20); the census on current builds comes first); (b) a v3 frame with a
 KeyPackage segment sealed separately and cached; (c) per-group storage, the structural lever the
 [performance audit](frontend/performance-audit-2026-10-12.md) names third. Nothing is built.
 
@@ -333,6 +316,8 @@ release): 80 groups are 7.70 MB and 11.1-11.6 ms; adding 2535 bundles makes 12.5
 ceiling of a split, and it is CPU on a desktop. What a phone checkpoint spends on writing to disk and
 on IPC, against encoding, is still not measured. The Mi 9T's 1.4-2.0 s checkpoints after a sign-in
 are far above anything encoding 15 MB costs here.
+
+**Also on the table, 2026-12-20: a shorter queued-Welcome TTL** (below the 84-day bundle life) would make a claim ledger worth building, and is NOT recommended: it drops a Welcome a device was owed (principe 2, the essential is never lost).
 
 **Recommendation (for the user's go).** Do not build the split yet. Settle the phone first with the
 trace the [performance audit](frontend/performance-audit-2026-10-12.md) already owes, which splits
@@ -731,7 +716,7 @@ group the device left), not shown (the page has nowhere to draw it), and said on
 WARN (`not adopted, kept native in the mirror`). The native drain's own notification is the only
 place the member saw it fail.
 
-**BUILT 2026-11-26 (draft PR): a deleted conversation is told apart by a durable mark ([mobile](frontend/mobile.md)); a conversation deleted before that build leaves no mark and its line still waits.** **DECIDED 2026-11-22 (owner): SHOW it** - the conversation is recreated locally and the reply is shown as failed, with Delete ([decisions](decisions/owner-decisions-of-2026-11-22.md), item 7; [reading, taken 2026-12-11](device-readings-1-10-1-mi9t-b2.md)). The options below are kept as the record of what was weighed.
+**BUILT 2026-11-26 (draft PR): a deleted conversation is told apart by a durable mark ([mobile](frontend/mobile.md)); a conversation deleted before that build leaves no mark and its line still waits.** **DECIDED 2026-11-22 (owner): SHOW it** - the conversation is recreated locally and the reply is shown as failed, with Delete ([decisions](decisions/owner-decisions-of-2026-11-22.md), item 7; reading, taken 2026-12-11). The options below are kept as the record of what was weighed.
 
 - **Show it** (recommended, principle 2: the essential is never lost): restore the conversation as a
   read-only "removed" row holding the failed message, with Delete. This creates a row the member
@@ -874,9 +859,6 @@ not, delete this entry; if so, it becomes a backlog entry.
 
 Neither phone engine exposes `getDisplayMedia`, so it is native work (Android `MediaProjection` behind a foreground service, iOS ReplayKit upload extension, both changing the store review); first a design note weighing that against the use, see [live](frontend/modules/live.md#scenes-on-a-desktop-live-owner-2026-11-14).
 
-### DECISION OWED - does "Voir en tant que" write a journal row, reversing "aucune trace"? (2026-12-17)
+### FINDING - the 84-day key-package expiry is safe by measurement, not by construction
 
-The 2026-11-19 decision wants no trace; the lead's wall for the tool is a journal (charter principle 1). The
-design ([view-as design](decisions/2026-12-17/admin-view-as-member-design.md)) journals one row per reading
-session (admin, member, surface, time, no content, member not told), migration 224 reserved. Recommended: yes.
-Nothing is built until the owner answers.
+The client prunes a bundle at its `not_after` (84 days). A queued Welcome lives `RETENTION_WINDOW_MS` (90 days) and a bundle can be claimed on any day of its life, so a bundle claimed on day 80 can have its Welcome queued until day 170 while the private half is gone at day 84. The shipped horizon holds because the Welcome window was MEASURED at 46 days at worst on production (2026-09-12, [key-package-pool](protocols/key-package-pool.md)), not because anything bounds it. Recorded as a finding, not as work: a bound would be a server TTL on queued Welcomes under the bundle life, which drops a Welcome a device was owed (principe 2).

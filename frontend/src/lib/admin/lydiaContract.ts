@@ -1,3 +1,4 @@
+import { readJsonBody } from '$lib/utils/readJsonBody';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
@@ -118,10 +119,7 @@ export async function saveLydiaContract(
     body: JSON.stringify(settings),
   });
   if (res.status === 400) {
-    const body = (await res.json().catch(() => null)) as {
-      field?: unknown;
-      reason?: unknown;
-    } | null;
+    const body = await readJsonBody<{ field?: unknown; reason?: unknown }>(res, 'admin.lydia');
     const field = typeof body?.field === 'string' ? body.field : null;
     const reason = typeof body?.reason === 'string' ? body.reason : null;
     Log.w('admin.lydia', `terms refused field=${field ?? 'none'} reason=${reason ?? 'none'}`);

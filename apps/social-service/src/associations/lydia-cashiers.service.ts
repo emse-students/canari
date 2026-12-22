@@ -61,6 +61,8 @@ import {
 import { coreUrl } from '../internal/service-urls';
 import { internalCoreRequestConfig } from '../internal/core-request';
 import { describeHttpError } from '../common/http-error-log';
+import { associationRefusal } from '../common/association-refusal-codes';
+import { associationNotFoundBody } from '../common/refusal-codes';
 
 /**
  * What a hand-over's record answers core: its outcome, and the number core removes next through the
@@ -152,13 +154,13 @@ const LIVE_ROWS_SQL = `SELECT id, "userId", role, "phoneSealed", "previousPhoneS
  FOR UPDATE`;
 
 function conflict(code: string, message: string): ConflictException {
-  return new ConflictException({ code, message });
+  return new ConflictException({ statusCode: 409, code, message });
 }
 
 /** The claim token of a body, or the 400 that says it is missing. */
 function requiredClaimToken(value: unknown): string {
   const token = claimTokenOf(value);
-  if (!token) throw new BadRequestException('claimToken is required');
+  if (!token) throw new BadRequestException(associationRefusal('CASHIER_CLAIM_TOKEN_REQUIRED'));
   return token;
 }
 
@@ -445,7 +447,8 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
       );
     }
     const phone = this.open(id, responsable.phoneSealed, "the Responsable's number");
-    if (!phone) throw new ServiceUnavailableException("The Responsable's number cannot be read");
+    if (!phone)
+      throw new ServiceUnavailableException(associationRefusal('RESPONSABLE_NUMBER_UNREADABLE'));
     return { row: responsable, phone };
   }
 
@@ -465,7 +468,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
   ): Promise<T & { vendorToken: string; claimToken: string }> {
     return this.assoRepo.manager.transaction(async (manager: EntityManager) => {
       const asso = await lockAssociation(manager, id);
-      if (!asso) throw new NotFoundException('Association not found');
+      if (!asso) throw new NotFoundException(associationNotFoundBody());
       if (!asso.vendorToken) {
         this.logger.warn(
           `[LYDIA-CASHIER] ${what} refused on ${sanitizeLog(id)}: no Business linked`
@@ -520,11 +523,12 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
     this.logger.debug(`[LYDIA-CASHIER] add claim asked on ${sanitizeLog(id)}`);
     if (!E164_RE.test(input.phone) || (input.role !== 'tresorier' && input.role !== 'vendeur')) {
       this.logger.warn(`[LYDIA-CASHIER] add claim refused on ${sanitizeLog(id)}: malformed body`);
-      throw new BadRequestException('An E.164 phone and a role (tresorier | vendeur) are required');
+      throw new BadRequestException(associationRefusal('CASHIER_PHONE_AND_ROLE_REQUIRED'));
     }
     if (!(await this.associations.isMember(input.userId, id))) {
       this.logger.warn(`[LYDIA-CASHIER] add refused on ${sanitizeLog(id)}: not a member`);
       throw new BadRequestException({
+        statusCode: 400,
         code: LYDIA_CASHIER_NOT_A_MEMBER,
         message: 'A cashier must be a member of the association',
       });
@@ -564,20 +568,25 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
     input: { cashierId: string; role: string }
   ): Promise<{ vendorToken: string; phone: string; userId: string; claimToken: string }> {
     if (input.role !== 'tresorier' && input.role !== 'vendeur') {
-      throw new BadRequestException('role must be tresorier or vendeur');
+      throw new BadRequestException(associationRefusal('CASHIER_ROLE_INVALID'));
     }
     const claimed = await this.claimWithin(id, 'role change', (_vendor, rows) => {
       const row = rows.find((r) => r.id === input.cashierId);
       if (!row) {
         this.logger.warn(`[LYDIA-CASHIER] role change refused on ${sanitizeLog(id)}: no such row`);
-        throw new NotFoundException({ code: LYDIA_CASHIER_NOT_FOUND, message: 'No such cashier' });
+        throw new NotFoundException({
+          statusCode: 404,
+          code: LYDIA_CASHIER_NOT_FOUND,
+          message: 'No such cashier',
+        });
       }
       if (row.role === 'responsable') {
         this.logger.warn(`[LYDIA-CASHIER] role change refused on ${sanitizeLog(id)}: Responsable`);
         throw conflict(LYDIA_CASHIER_ROLE_FIXED, "The Responsable's role is not changed here");
       }
       const phone = this.open(id, row.phoneSealed, "a cashier's number");
-      if (!phone) throw new ServiceUnavailableException("The cashier's number cannot be read");
+      if (!phone)
+        throw new ServiceUnavailableException(associationRefusal('CASHIER_NUMBER_UNREADABLE'));
       const match = numberHeldBy(
         rows
           .filter((r) => r.role === 'responsable')
@@ -601,6 +610,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
       this.logger.warn(`[LYDIA-CASHIER] role change refused on ${sanitizeLog(id)}: not a member`);
       await this.release(id, claimed.claimToken);
       throw new BadRequestException({
+        statusCode: 400,
         code: LYDIA_CASHIER_NOT_A_MEMBER,
         message: 'A cashier must be a member of the association',
       });
@@ -625,7 +635,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
       this.logger.warn(
         `[LYDIA-CASHIER] hand-over claim refused on ${sanitizeLog(id)}: malformed body`
       );
-      throw new BadRequestException('actorId, userId and an E.164 phone are required');
+      throw new BadRequestException(associationRefusal('CASHIER_ACTOR_USER_PHONE_REQUIRED'));
     }
     const claimed = await this.claimWithin(
       id,
@@ -768,9 +778,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
         this.logger.warn(
           `[LYDIA-CASHIER] hand-over record refused on ${sanitizeLog(id)}: malformed body`
         );
-        throw new BadRequestException(
-          'vendorToken, userId, actorId, previousResponsableId and an E.164 phone are required'
-        );
+        throw new BadRequestException(associationRefusal('CASHIER_HANDOVER_FIELDS_REQUIRED'));
       }
       confirmed = confirmedOf(input.confirmed);
     } catch (err: unknown) {
@@ -781,7 +789,9 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
       this.logger.error(
         `[LYDIA-CASHIER] hand-over record refused on ${sanitizeLog(id)}: LYDIA_KEY_ENCRYPTION_SECRET is not configured`
       );
-      throw new ServiceUnavailableException('Cashier phone storage is not configured');
+      throw new ServiceUnavailableException(
+        associationRefusal('CASHIER_PHONE_STORAGE_NOT_CONFIGURED')
+      );
     }
     const sealed = sealSecret(LYDIA_CASHIER_PHONE_PURPOSE, id, phone);
     const phoneEnd = phone.slice(-2);
@@ -905,7 +915,9 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
                 `${sanitizeLog(old.id).slice(0, 8)} stores no number - the number ending ${phoneEnd} ` +
                 `holds every right at Lydia with no row; the claim stays until a global admin clears it`
             );
-            throw new ServiceUnavailableException("The Responsable's number is not stored");
+            throw new ServiceUnavailableException(
+              associationRefusal('RESPONSABLE_NUMBER_NOT_STORED')
+            );
           }
           assoName = await this.nameIn(manager, id);
           await closeHeirRow();
@@ -1039,9 +1051,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
         (role !== 'tresorier' && role !== 'vendeur')
       ) {
         this.logger.warn(`[LYDIA-CASHIER] record refused on ${sanitizeLog(id)}: malformed body`);
-        throw new BadRequestException(
-          'vendorToken, userId, addedByUserId, an E.164 phone and a role are required'
-        );
+        throw new BadRequestException(associationRefusal('CASHIER_ADD_WITH_ROLE_FIELDS_REQUIRED'));
       }
       confirmed = confirmedOf(input.confirmed);
     } catch (err: unknown) {
@@ -1053,7 +1063,9 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
       this.logger.error(
         `[LYDIA-CASHIER] record refused on ${sanitizeLog(id)}: LYDIA_KEY_ENCRYPTION_SECRET is not configured`
       );
-      throw new ServiceUnavailableException('Cashier phone storage is not configured');
+      throw new ServiceUnavailableException(
+        associationRefusal('CASHIER_PHONE_STORAGE_NOT_CONFIGURED')
+      );
     }
     let rowId = cashierId;
     try {
@@ -1070,6 +1082,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
           if (rows.length === 0) {
             this.logger.warn(`[LYDIA-CASHIER] record refused on ${sanitizeLog(id)}: row gone`);
             throw new NotFoundException({
+              statusCode: 404,
               code: LYDIA_CASHIER_NOT_FOUND,
               message: 'No such cashier',
             });
@@ -1155,7 +1168,7 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
     what: string
   ): Promise<void> {
     const asso = await lockAssociation(manager, id);
-    if (!asso) throw new NotFoundException('Association not found');
+    if (!asso) throw new NotFoundException(associationNotFoundBody());
     if (asso.claimToken !== claimToken) {
       this.logger.error(
         `[LYDIA-CASHIER] ${what} refused on ${sanitizeLog(id)}: the claim no longer carries its ` +
@@ -1218,7 +1231,11 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
     const row = rows.find((r) => r.id === input.cashierId);
     if (!row || (input.number === 'previous' && !row.previousPhoneSealed)) {
       this.logger.warn(`[LYDIA-CASHIER] revoke refused on ${sanitizeLog(id)}: no such number`);
-      throw new NotFoundException({ code: LYDIA_CASHIER_NOT_FOUND, message: 'No such cashier' });
+      throw new NotFoundException({
+        statusCode: 404,
+        code: LYDIA_CASHIER_NOT_FOUND,
+        message: 'No such cashier',
+      });
     }
     if (input.number === 'current' && row.role === 'responsable') {
       this.logger.warn(
@@ -1235,7 +1252,8 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
       input.number === 'previous' ? row.previousPhoneSealed : row.phoneSealed,
       'the number to remove'
     );
-    if (!cashierPhone) throw new ServiceUnavailableException('The number cannot be read');
+    if (!cashierPhone)
+      throw new ServiceUnavailableException(associationRefusal('NUMBER_UNREADABLE'));
     if (cashierPhone === responsable.phone) {
       this.logger.error(
         `[LYDIA-CASHIER] revoke refused on ${sanitizeLog(id)}: the number to remove is the ` +
@@ -1410,7 +1428,12 @@ export class LydiaCashiersService implements OnModuleInit, LydiaCashierDeparture
     const id = mine.associationId;
     const row = all.find((r) => r.id === mine.id);
     if (!row || vendorToken !== mine.vendorToken) {
-      throw new NotFoundException(`the row is no longer live on the Business of ${where}`);
+      throw new NotFoundException(
+        associationRefusal(
+          'CASHIER_ROW_NOT_LIVE',
+          `the row is no longer live on the Business of ${where}`
+        )
+      );
     }
     const responsable = this.confirmedResponsableOrThrow(id, all);
     const othersSealed = all

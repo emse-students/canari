@@ -164,8 +164,14 @@ with_release_1_8_3() {
 
 # build <version> [<frontend conf>] - the API and the frontend of one release.
 build() {
+  # The fixture's nginx is the one production's frontend image is built on, read from its Dockerfile
+  # (one source of truth: Dependabot bumps that file only).
+  local nginx_image
+  nginx_image="$(grep -m1 -E '^FROM ' "$REPO/infrastructure/local/Dockerfile.frontend" | awk '{ print $2 }')"
+  echo "build: fixture frontend base is $nginx_image" >&2
   docker build -q -t "rolltest/api:$1" --build-arg "VERSION=$1" -f "$FIX/api.Dockerfile" "$FIX" >/dev/null &&
     docker build -q -t "rolltest/frontend:$1" --build-arg "VERSION=$1" --build-arg "CONF=${2:-frontend.conf}" \
+      --build-arg "NGINX_IMAGE=$nginx_image" \
       -f "$FIX/frontend.Dockerfile" "$FIX" >/dev/null
 }
 
@@ -252,7 +258,8 @@ auth_held() {
 # ── 0. The real configurations accept the lists ──────────────────────────────
 printf 'deploy-rolling: the real frontend image and edge configuration, with rendered lists\n'
 CTX="$TMP/frontend-ctx"
-mkdir -p "$CTX/frontend/build/client" "$CTX/frontend/build/prerendered"
+mkdir -p "$CTX/frontend/build/client" "$CTX/frontend/build/prerendered" "$CTX/frontend/build/transcription"
+: >"$CTX/frontend/build/transcription/.keep"
 : >"$CTX/frontend/build/client/.keep"
 : >"$CTX/frontend/build/prerendered/.keep"
 if docker build -q -t rolltest/frontend-real -f "$REPO/infrastructure/local/Dockerfile.frontend" "$CTX" >/dev/null; then

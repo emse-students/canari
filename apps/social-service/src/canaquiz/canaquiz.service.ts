@@ -1,3 +1,4 @@
+import { quizNotFoundBody } from '../common/refusal-codes';
 import {
   ConflictException,
   ForbiddenException,
@@ -116,6 +117,7 @@ export class CanaquizService {
           `[CANAQUIZ] create refused: user=${userId.slice(0, 8)} does not manage the forms of association ${dto.associationId.slice(0, 8)}`
         );
         throw new ForbiddenException({
+          statusCode: 403,
           code: CANAQUIZ_ASSOCIATION_NOT_YOURS,
           message: "Only a member allowed to manage this association's forms may create its quiz.",
         });
@@ -173,6 +175,7 @@ export class CanaquizService {
           `[CANAQUIZ] update of ${quizId.slice(0, 8)} refused: stale revision ${String(dto.revision)}`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: CANAQUIZ_REVISION_CONFLICT,
           message: 'The quiz was saved by someone else since this editor was opened.',
         });
@@ -196,7 +199,7 @@ export class CanaquizService {
         `[CANAQUIZ] read of ${quizId.slice(0, 8)} refused: user=${userId.slice(0, 8)} does not manage it`
       );
       // The same answer as a quiz that does not exist: a stranger learns nothing about its id.
-      throw new NotFoundException('Quiz not found');
+      throw new NotFoundException(quizNotFoundBody());
     }
     const rows = await this.questionRepo.find({ where: { quizId }, order: { position: 'ASC' } });
     const questions = rows.map((r) => ({
@@ -236,7 +239,7 @@ export class CanaquizService {
       this.logger.log(
         `[CANAQUIZ] remove of ${quizId.slice(0, 8)} refused: user=${userId.slice(0, 8)} does not manage it`
       );
-      throw new NotFoundException('Quiz not found');
+      throw new NotFoundException(quizNotFoundBody());
     }
     await this.quizRepo.update({ id: quizId }, { deletedAt: new Date() });
     this.logger.log(`[CANAQUIZ] quiz ${quizId.slice(0, 8)} retired by user=${userId.slice(0, 8)}`);
@@ -244,7 +247,7 @@ export class CanaquizService {
 
   private async findLive(quizId: string): Promise<Quiz> {
     const quiz = await this.quizRepo.findOne({ where: { id: quizId, deletedAt: IsNull() } });
-    if (!quiz) throw new NotFoundException('Quiz not found');
+    if (!quiz) throw new NotFoundException(quizNotFoundBody());
     return quiz;
   }
 
@@ -259,12 +262,13 @@ export class CanaquizService {
       this.logger.log(
         `[CANAQUIZ] rewrite of ${quiz.id.slice(0, 8)} refused: user=${userId.slice(0, 8)} does not manage it, answered 404`
       );
-      throw new NotFoundException('Quiz not found');
+      throw new NotFoundException(quizNotFoundBody());
     }
     this.logger.log(
       `[CANAQUIZ] rewrite of ${quiz.id.slice(0, 8)} refused: user=${userId.slice(0, 8)} regulates it but is not its organiser's own member`
     );
     throw new ForbiddenException({
+      statusCode: 403,
       code: CANAQUIZ_REWRITE_OWNER_ONLY,
       message:
         "Only the organising association's members allowed to manage its forms, or a personal quiz's owner, may rewrite a quiz.",

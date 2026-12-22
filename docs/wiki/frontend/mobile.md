@@ -380,7 +380,7 @@ the OS connect timeout (20-21 s on the Mi 9T) before IPv4 was tried, past the pa
 every time: the phone sent, fetched and dialled (HTTP is `reqwest`/`hyper-util`, which falls back to
 IPv4 after 300 ms; call signalling is the WebView's own socket), and received NO live frame and NO
 call invite for as long as it stayed on that network (CALL-WS-V6,
-[readings](../device-readings-2026-10.md)).
+readings).
 
 - **The connect is Happy Eyeballs (RFC 8305)**, in [happy_eyeballs.rs](../../../frontend/src-tauri/src/happy_eyeballs.rs):
   addresses interleaved by family, the next attempt started 250 ms after the previous one (at once if
@@ -2560,7 +2560,7 @@ the eight `--text-*` tokens of `app.css` AND their `--text-*--line-height` multi
   project and every target, extensions included - an extension above the phone's iOS is never run), `project.yml`,
   the `Podfile`, and `bundle.iOS.minimumSystemVersion` in `tauri.conf.json` - plus the Rust prebuild's
   `IPHONEOS_DEPLOYMENT_TARGET` in `ios.yml`. `csp.test.ts` asserts them
-  ([cloudflare-edge](../infrastructure/cloudflare-edge.md#no-script-runs-unless-the-policy-names-it-2026-10-22)).
+  ([cloudflare-edge](../infrastructure/cloudflare-edge.md#no-script-runs-unless-the-policy-names-it)).
 
 ### A build for the phone on the bench
 
@@ -3577,7 +3577,7 @@ pushed with the app in the background, then the app brought back - one line each
 `0 added, 2 upgraded`. That was a WARM resume, whose path already injected first; the owner's case is
 a page started anew (whether its native process survived is not in the log), and the reading owed
 is one:
-[the entry](../device-readings-1-10-1-mi9t-final.md).
+the entry.
 Tests: `AlertedMessageTest`, `SupersededLinesTest`, `ReadElsewhereMarksTest` (JVM),
 `announced_wire_tests` (Rust), `dismissedNotificationReplay.test.ts`, `startupOrder.test.ts`,
 `nativeNotification.test.ts`.
@@ -4490,7 +4490,7 @@ Tests (JVM, `frontend/src-tauri/android-tests`): `ServerFetchTest`, `HeldFramesT
 `SupersededLinesTest` (including the insertion place), `PlaceholderRepliesTest` (including own lines
 skipped), and the ladder cases in `PushDecryptLadderTest` (an unreachable catch-up, a yielding one and
 a locality the lock kept from being read are handed on, never left refused). Owed on the Mi 9T:
-[the reading](../device-readings-1-10-1-mi9t-final.md).
+the reading.
 
 ##### A wake-up push the network refused is held too (2026-12-03)
 
@@ -4945,6 +4945,9 @@ only its own: [auth](modules/auth.md#the-seed-mirror-labels-each-entry-with-its-
 - **No key, nothing written**: a writer with no key writes nothing (the message is still on the
   server), a sealed file with no key is an error and never "empty", and a take with no key does not
   hand over (so never acks) a file holding sealed lines.
+- **The mail notice's faces map (Android, 2026-12-20)** is a third sealed purpose: `mail_watch/mail_faces_<account>.bin`, which
+  school addresses are Canari members, bounded by count and age, opened only by Rust for the native mail watcher
+  ([mail-client](../mail-client.md#the-new-mail-notice-draws-the-senders-face-on-android-2026-12-20)).
 - **Only Rust opens the mirror.** The Kotlin service, the NSE and `canari_push.mm` ask
   `graineSeedHeld` (1 / 0 / -1) and pass the key to `open_graine_push`; the seed never enters the
   JVM or Swift.
@@ -5478,7 +5481,7 @@ Tests: `SweepFailureLedgerTest` (runs that did not fail raise nothing, three rea
 notice on the third, a success resets the streak, a late request raises no second notice) and the
 two `cleanup_pending_db` tests in `background.rs` (no table is a success; exhausted and expired rows
 are pruned, the rest kept). The phone reading is
-[owed](../device-readings-1-10-1-mi9t-final.md).
+owed.
 
 ### Outbox mirror
 
@@ -6547,7 +6550,7 @@ both halves run only on hardware.
 
 **Decided and implemented 2026-10-06 (design b, #1550)**: `push/GenericBannerLedger.kt` pairs the real banner and the generic one in either order, and one batched real banner answers every refused push it covers (`covers`). Kotlin-side only; the service cannot be compiled outside the Tauri Android project, so the ledger is JVM-tested. One on-device NOTIF-10 re-read is owed (the batched-banner half was added after the `messages=5` reading); the Mi 9T third pass on `v1.0.4-alpha.5` read NOTIF-10 failing in a new shape (#1555).
 
-**Real banners that no push was waiting for are remembered, bounded (2026-10-09, NOTIF-10 `FAIL` of 2026-10-07).** With the push channel cut, five messages each got their OWN real banner (`covers=1`) while NO push was in flight, so they left no credit; the pushes then arrived ~9 min later, were refused `SecretReuse`, and the shade ended with the summary plus one generic `Nouveau message de ...` nothing would replace ([device readings](../device-readings-2026-10.md#2026-10-07---mi-9t-v104-alpha5-debug-apk-from-tag-1be223001-versioncode-100000405)). A refusal PROVES the other engine held that generation, so a real banner for the group exists or is being posted: `GenericBannerLedger` now keeps, per group, a count of real posts no push claimed (`unclaimed`, capped at `MAX_UNCLAIMED = 8`), a refused push with no credit consumes one and posts nothing, and `groupCleared` / `allCleared` forget them when the group's notification is cancelled or the app opens (`cancelConversationNotification`, `cancelAllMessageNotifications`) - no clock. The ACK-won-race case the old rule protected now costs at most one swallowed generic line for a message whose real banner the refusal proves. Proven in `GenericBannerLedgerTest` (the 2026-10-07 case is a test; `cd frontend/src-tauri/android-tests && ./gradlew test`); the two cancel call sites are in the service and were NOT compiled from here. Owed: `bun archive/notif.mjs 10` on the Mi 9T, which must end with no generic line in the shade.
+**Real banners that no push was waiting for are remembered, bounded (2026-10-09, NOTIF-10 `FAIL` of 2026-10-07).** With the push channel cut, five messages each got their OWN real banner (`covers=1`) while NO push was in flight, so they left no credit; the pushes then arrived ~9 min later, were refused `SecretReuse`, and the shade ended with the summary plus one generic `Nouveau message de ...` nothing would replace. A refusal PROVES the other engine held that generation, so a real banner for the group exists or is being posted: `GenericBannerLedger` now keeps, per group, a count of real posts no push claimed (`unclaimed`, capped at `MAX_UNCLAIMED = 8`), a refused push with no credit consumes one and posts nothing, and `groupCleared` / `allCleared` forget them when the group's notification is cancelled or the app opens (`cancelConversationNotification`, `cancelAllMessageNotifications`) - no clock. The ACK-won-race case the old rule protected now costs at most one swallowed generic line for a message whose real banner the refusal proves. Proven in `GenericBannerLedgerTest` (the 2026-10-07 case is a test; `cd frontend/src-tauri/android-tests && ./gradlew test`); the two cancel call sites are in the service and were NOT compiled from here. Owed: `bun archive/notif.mjs 10` on the Mi 9T, which must end with no generic line in the shade.
 
 **The web-side overlap (HEAL-NEW).** One line on W3 on every HEAL-NEW run with a fresh device pulling while a socket is live: `[QUEUE] delivery ... arrived twice - the pull listed a row the socket had already handed in ...; not decrypting it again`. Nothing is lost or decrypted twice, but it is the visible end of two delivery paths overlapping BY CONSTRUCTION, and a race that heals cleanly is still a defect. Declaring it `ignoringExpectedLog` would demote a real overlap to keep a cell green, so HEAL-NEW-2 stays `PASS-DIRTY` until the overlap goes. **The direction is small**: the duplicate is caught at the DRAIN, by a queue that already holds the row; the pull that lists it again could ask the same question one step earlier (a row already queued for this device is not a row to queue). Both halves are in memory in the same module, so it is a membership test, not a new ledger. **Owed before the change**: the RATE against the population - `notableCount` on the same record was 91, so the counted-not-printed tail holds the real number.
 
@@ -6792,6 +6795,10 @@ Each line was either explained and made one honest line, or fixed where it start
   it: seconds old means a stream (channel) whose callback was dropped, milliseconds means a native
   command answered twice. The next log decides the owner; muting the line would hide it.
   (1.10.1: the audit line never reached the log; see the 1.10.0 section below, which holds the mechanism now.)
+
+## The six logs members submitted (2026-12-19)
+
+Six production logs (android 1.10.1, 1.10.2, 1.11.1 x2; ios 1.10.1; web 1.11.1), read as aggregated patterns. Changed: the web mail relay token ([mail](../mail-client-transport.md#the-relay-token-is-asked-at-every-open-2026-12-19)); `staleBuild.takeNavigationReload` (a tab behind a deploy loads the new build with its next navigation, once per build, even after the reload prompt was declined; `routes/+layout.svelte` `beforeNavigate`); an untitled attached form with no answer and an FCM registration with no answer are `warn` (a transport failure is no defect); the WebKit stream loudness sentence is said for the session's first stream and counted for the rest (`LoudnessAudio.noteWebKitStream`). Read, not changed: `[QUEUE] ... arrived twice` (`pull:done`) came from clients paging the pull by a ms-truncated date, which #4998 (keyset cursor, in 1.11.2) replaced, so the 1.10.x counts are expected to vanish and the 1.11.1 ones are the reading to take against 1.11.2; the boxless-row line is already once per row (#4866) and its cause is still the open one above; `[GROUP_LABEL] ... undated stored name` repairs the row once per group; `idbConnection.closedBySystem` is WebKit closing a connection, reopened by the next transaction ([offline](offline-and-weak-network.md)); `keystore_empty` is the saved unlock being unusable and lands on the PIN keypad; `[WS] N pings without server response` is the zombie detector. Filed: [mail cut](../backlog.d/p2-web-mail-relay-cut-mid-session.md) (the relay never ties a socket to its token, so the hourly expiry is refuted). **Also fixed (second round, with the PROCESS_EXIT reasons of the same logs: user-requested/cached 102, other/cached 72, low-memory/cached 70, exit-self/foreground-service 12, package-updated 9, exit-self/cached 1; no crash, no ANR):** the 78 "ended while on screen" were all cached or service deaths, so the page's marker was wrong, not the process. `reportPreviousSessionEnd` now takes the native verdict (`window.canariProcessExit.take()`, once per process; `ProcessExitLine.diedInFront` decides: a crash, native crash, ANR, initialisation failure or excessive-resource death, or any death at foreground/visible importance) and says an `I` "ended in the background" line otherwise; only a death in front still accuses. The 12 `exit-self` from a foreground service are tao ending its event loop with `std::process::exit` when the activity is destroyed (see "Back at a root tab goes to the background"): the app does not call exit itself, and the service keeps the process importance at foreground-service until then. The unreadable attached forms are withheld by the server (`PostsService.serveReadableForms`, the rule of `FormsService.readVerdict`), so the client line only remains for an older server (a form made draft or deleted can still show on a cached feed page for its 30 s: form changes do not sweep the feed cache, and the summaries answer is the client's own fallback). **Third round:** a deleted form is absent for managers and admins too (`deletedAt: IsNull()`, as `FormsService.get`); the forced document load of a stale tab is for a link or a goto that changes the page (a hash-only link keeps its guard); the WebKit stream sentences are said again when a later stream's outcome differs; `play() refused` with `NotAllowedError` on a MUTED ambient video is the engine's standing refusal (Low Power Mode, data saving), said for the first of the session and counted (`isStandingAutoplayRefusal`), while `NotSupportedError` and an unexplained `AbortError` stay a warning each; the relay's end line names its cause and lifetime ([entry](../backlog.d/p2-web-mail-relay-cut-mid-session.md)).
 
 ## The lines of the 1.10.0 log (owner's Mi 9T, 2026-12-10)
 

@@ -18,7 +18,7 @@
 import { awaitGatewayConnected, send } from '../chat.mjs';
 import { psql } from '../estate.mjs';
 import { armFault } from '../fault.mjs';
-import { GAP4_SKIP, GAP_ROWS, COMMIT_LOG, PENDING_PULL, captureRows, dropCommitRows, gapOneOwn, injectRows, linesAbout, ownEchoLine, pastFrameOwn, readdressRow, startAfter, tooDistantOwn } from '../gaprows.mjs';
+import { GAP4_SKIP, GAP_ROWS, COMMIT_LOG, PENDING_PULL, captureRows, dropCommitRows, gapOneOwn, injectRows, linesAbout, ownEchoLine, pastFrameOwn, observeFirstRow, pullCursorToken, pullMoved, readdressRow, startAtCursor, tooDistantOwn } from '../gaprows.mjs';
 import { closeOverlays, openGroup } from '../groupnav.mjs';
 import { checkInvariant, receivedOn } from '../invariant.mjs';
 import {
@@ -280,6 +280,7 @@ const ACTIONS = {
     if (premise.length) return { premise, records: {} };
     let f = null;
     let cutAt = null;
+    let oldestQueuedId = null;
     let queuedRows = 0;
     const back = await offAndBack(
       W2,
@@ -294,12 +295,27 @@ const ACTIONS = {
         onReturn: async () => {
           const where = `"groupId" = '${c.group.id}' AND "deviceId" = '${w2dev}' AND "isCommit" IS NOT TRUE AND "isWelcome" IS NOT TRUE`;
           queuedRows = Number(String(psql(`SELECT count(*) FROM queued_message WHERE ${where}`)).trim()) || 0;
-          cutAt =
-            String(
-              psql(`SELECT to_char("createdAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') FROM queued_message WHERE ${where} ORDER BY "createdAt" OFFSET ${spec.skip - 1} LIMIT 1`)
-            ).trim() || null;
+          // The 2050th row as the SERVER spells its position: the instant at six digits, no zone (the
+          // same `to_char` as `PULL_CURSOR_INSTANT_SQL`), and its id. The first page is rewritten to
+          // resume strictly after that row.
+          const cut = String(
+            psql(`SELECT to_char("createdAt", 'YYYY-MM-DD"T"HH24:MI:SS.US') || '|' || id FROM queued_message WHERE ${where} ORDER BY "createdAt", id OFFSET ${spec.skip - 1} LIMIT 1`)
+          ).trim();
+          const [instant, rowId] = cut.split('|');
+          cutAt = instant && rowId ? instant : null;
+          // What a pull from `start` would answer first: the proof, later, that the rewritten pull moved.
+          oldestQueuedId =
+            String(psql(`SELECT id FROM queued_message WHERE "deviceId" = '${w2dev}' AND addressed = false ORDER BY "createdAt", id LIMIT 1`)).trim() || null;
           if (queuedRows <= spec.skip || !cutAt) premise.push(`only ${queuedRows} frame(s) queued for W2 - ${spec.skip + 1}+ needed`);
-          f = await armFault(W2, [{ ...PENDING_PULL, fault: 'rewrite-url once', url: startAfter(cutAt ?? '') }]);
+          if (cutAt) {
+            f = await armFault(W2, [
+              { ...PENDING_PULL, fault: 'rewrite-url once', url: startAtCursor(pullCursorToken(instant, rowId)) },
+              // Observes the answer to that same request: where the server actually began.
+              { ...PENDING_PULL, fault: 'rewrite once', transform: observeFirstRow },
+            ]);
+          } else {
+            f = await armFault(W2, [{ ...PENDING_PULL, fault: 'rewrite-url once', url: (original) => original }]);
+          }
         },
       }
     );
@@ -312,7 +328,7 @@ const ACTIONS = {
     return {
       premise,
       records: { W2: rep.records },
-      vacuous: rep.records.some((r) => r.changed) ? [] : [{ rule: 0, fault: 'W2 rewrite-url once (the pull was not moved)' }],
+      vacuous: pullMoved(rep.records, oldestQueuedId) ? [] : [{ rule: 0, fault: 'W2 rewrite-url once (the pull was not moved: the cursor was not rewritten, or the server still answered from the oldest row)' }],
       offline: ['W2'],
       joiners: [],
       narration: { W2: [`[MLS] LOST frame for ${c.group.id.slice(0, 8)}`, `[MLS] Frames are being lost in ${c.group.id.slice(0, 8)}`] },

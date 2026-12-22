@@ -5,6 +5,7 @@ import { createHmac } from 'crypto';
 import type { AddressInfo } from 'net';
 import { ChannelService } from './channel.service';
 import { SealedStateService } from './sealed-state.service';
+import { SealedStateWriterService } from './sealed-state-writer.service';
 import { ChannelsController } from './channels.controller';
 
 /**
@@ -43,6 +44,7 @@ describe('the removed channels-MVP members/join route', () => {
       providers: [
         { provide: ChannelService, useValue: service },
         { provide: SealedStateService, useValue: {} },
+        { provide: SealedStateWriterService, useValue: {} },
       ],
     })
     class RouteOnlyModule {}

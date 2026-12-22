@@ -80,9 +80,10 @@ async function openWithRedirect(redirect: string) {
   }
 }
 
+/** The form's one Back: the header's step-back arrow (`BackArrow`), named by its label. */
 function clickBack() {
-  const back = [...document.querySelectorAll('button')].find(
-    (b) => b.textContent?.trim() === m.common_back()
+  const back = [...document.querySelectorAll<HTMLButtonElement>('button[data-step-back]')].find(
+    (b) => b.getAttribute('aria-label') === m.common_back()
   )!;
   back.click();
 }

@@ -77,7 +77,7 @@ describe('NotificationPreferencesController', () => {
     expect(merged()).toEqual([
       'u1',
       '["forms","posts"]',
-      ['moderation', 'booking_managers'],
+      ['moderation', 'booking_managers', 'referent_activity', 'gallery'],
       '["suggestions"]',
       true,
     ]);
@@ -108,19 +108,32 @@ describe('NotificationPreferencesController', () => {
 
   it('keeps the stored choice for every category a headerless build (up to 1.6.9) cannot name', async () => {
     await controller.put('u1', { disabled: ['posts'], enabled: ['suggestions'] });
-    expect(merged()[2]).toEqual(['suggestions', 'moderation', 'booking_managers']);
+    expect(merged()[2]).toEqual([
+      'suggestions',
+      'moderation',
+      'booking_managers',
+      'referent_activity',
+      'gallery',
+    ]);
     // It cannot turn the push on: it never drew the switch.
     expect(merged()[3]).toEqual('[]');
   });
 
   it('keeps what a 1.6.8 build draws no switch for: birthdays and suggestions', async () => {
     await controller.put('u1', { disabled: [] }, '1.6.8');
-    expect(merged()[2]).toEqual(['birthdays', 'suggestions', 'moderation', 'booking_managers']);
+    expect(merged()[2]).toEqual([
+      'birthdays',
+      'suggestions',
+      'moderation',
+      'booking_managers',
+      'referent_activity',
+      'gallery',
+    ]);
   });
 
   it('a pre-release of 1.6.10 names suggestions; an unreadable build names only the oldest set', async () => {
     await controller.put('u1', { disabled: [] }, '1.6.10-alpha.1');
-    expect(merged()[2]).toEqual(['moderation', 'booking_managers']);
+    expect(merged()[2]).toEqual(['moderation', 'booking_managers', 'referent_activity', 'gallery']);
     manager.query.mockClear();
     await controller.put('u1', { disabled: [] }, 'latest');
     expect(merged()[2]).toEqual([
@@ -130,6 +143,8 @@ describe('NotificationPreferencesController', () => {
       'suggestions',
       'moderation',
       'booking_managers',
+      'referent_activity',
+      'gallery',
     ]);
   });
 

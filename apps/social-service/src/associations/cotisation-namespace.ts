@@ -101,6 +101,7 @@ export async function assertCotisationStemFree(
       `its tag names can coincide with another association's`
   );
   throw new ConflictException({
+    statusCode: 409,
     code: COTISATION_TAG_COLLISION,
     message: "This name would make the cotisation's tags coincide with another association's",
   });

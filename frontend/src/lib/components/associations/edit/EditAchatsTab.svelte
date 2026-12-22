@@ -300,9 +300,9 @@
       </p>
     </div>
     <div class="w-full space-y-1 sm:w-64">
-      <label for="purchase-filter" class="text-text-muted text-xs font-semibold"
-        >{m.asso_achats_filter_label()}</label
-      >
+      <label for="purchase-filter" class="text-text-muted text-xs font-semibold">
+        {m.asso_achats_filter_label()}
+      </label>
       <Picker
         id="purchase-filter"
         value={purchaseFilterProductId}
@@ -327,9 +327,9 @@
     </h3>
     <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <div class="sm:col-span-2">
-        <label for="grant-user" class="text-text-muted mb-1 block text-xs font-semibold"
-          >{m.asso_achats_grant_user_label()}</label
-        >
+        <label for="grant-user" class="text-text-muted mb-1 block text-xs font-semibold">
+          {m.asso_achats_grant_user_label()}
+        </label>
         <UserAutocomplete
           value={grantUserId}
           onValueChange={(v) => (grantUserId = v)}
@@ -339,9 +339,9 @@
         />
       </div>
       <div>
-        <label for="grant-product" class="text-text-muted mb-1 block text-xs font-semibold"
-          >{m.asso_achats_grant_product_label()}</label
-        >
+        <label for="grant-product" class="text-text-muted mb-1 block text-xs font-semibold">
+          {m.asso_achats_grant_product_label()}
+        </label>
         <Picker
           id="grant-product"
           value={grantProductId}
@@ -354,9 +354,9 @@
       </div>
       {#if grantSelectedProduct}
         <div>
-          <label for="grant-amount" class="text-text-muted mb-1 block text-xs font-semibold"
-            >{m.asso_achats_grant_amount_label()}</label
-          >
+          <label for="grant-amount" class="text-text-muted mb-1 block text-xs font-semibold">
+            {m.asso_achats_grant_amount_label()}
+          </label>
           <Input
             id="grant-amount"
             type="number"
@@ -507,8 +507,9 @@
                     : m.asso_achats_source_form()}
                 </span>
               </td>
-              <td class="text-text-muted px-4 py-3">{paymentMethodLabel(purchase.paymentMethod)}</td
-              >
+              <td class="text-text-muted px-4 py-3">
+                {paymentMethodLabel(purchase.paymentMethod)}
+              </td>
               <td class="px-4 py-3 text-right font-semibold tabular-nums">
                 {amountLabel(purchase)}
                 {#if refundView}

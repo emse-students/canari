@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { onMount } from 'svelte';
   import { X } from '@lucide/svelte';
   import {
@@ -149,11 +151,7 @@
       ></div>
     </div>
   {:else if !loading && items.length === 0 && !error}
-    <p
-      class="border-cn-border text-text-muted rounded-2xl border border-dashed p-6 text-center text-sm"
-    >
-      {m.bookings_upcoming_empty()}
-    </p>
+    <EmptyState layout="inline" titleLevel="p" title={m.bookings_upcoming_empty()} />
   {:else}
     {#each days as day (day.date)}
       <div class="space-y-2">
@@ -186,9 +184,9 @@
                   <p class="text-text-main truncate text-sm">
                     {booking.holderName ?? ''}
                     {#if booking.bookedOnBehalf}
-                      <span class="text-text-muted text-xs"
-                        >· {m.bookings_upcoming_on_behalf()}</span
-                      >
+                      <span class="text-text-muted text-xs">
+                        · {m.bookings_upcoming_on_behalf()}
+                      </span>
                     {/if}
                   </p>
                   {#if booking.participantNames?.length}
@@ -198,14 +196,14 @@
                   {/if}
                 </div>
                 {#if !underWay && confirming !== booking.id}
-                  <button
-                    type="button"
+                  <Button
+                    variant="danger-outline"
+                    size="compact"
                     onclick={() => openCancel(booking.id)}
-                    class="border-cn-border text-red-err hover:border-red-err/40 inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors"
                   >
                     <X size={12} />
                     {m.bookings_upcoming_cancel()}
-                  </button>
+                  </Button>
                 {/if}
               </div>
               {#if confirming === booking.id && !underWay}
@@ -233,25 +231,25 @@
                     <p class="text-text-muted text-xs">{m.bookings_cancel_confirm_organiser()}</p>
                   {/if}
                   <div class="flex flex-wrap justify-end gap-2">
-                    <button
-                      type="button"
+                    <Button
+                      variant="secondary"
+                      size="compact"
                       disabled={cancelling}
                       onclick={() => {
                         confirming = null;
                         message = '';
                       }}
-                      class="border-cn-border text-text-main hover:border-accent/40 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-40"
                     >
                       {m.bookings_cancel_keep()}
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="compact"
                       disabled={cancelling}
                       onclick={() => void cancel(booking)}
-                      class="bg-red-err rounded-lg px-3 py-2 text-xs font-semibold text-(--cn-surface-solid) transition-opacity hover:opacity-90 disabled:opacity-40"
                     >
                       {m.bookings_cancel_action()}
-                    </button>
+                    </Button>
                   </div>
                 </div>
               {/if}
@@ -262,14 +260,9 @@
     {/each}
     {#if nextOffset !== null}
       <div class="flex justify-center">
-        <button
-          type="button"
-          disabled={loading}
-          onclick={() => void more()}
-          class="border-cn-border text-text-main hover:border-accent/40 rounded-lg border px-4 py-2 text-sm font-semibold transition-colors disabled:opacity-40"
-        >
+        <Button variant="secondary" disabled={loading} onclick={() => void more()}>
           {m.bookings_upcoming_more()}
-        </button>
+        </Button>
       </div>
     {/if}
   {/if}

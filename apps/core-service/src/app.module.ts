@@ -12,6 +12,7 @@ import { UserBlock } from './users/entities/user-block.entity';
 import { ProfileChange } from './users/entities/profile-change.entity';
 import { PlatformConfigChange } from './platform/entities/platform-config-change.entity';
 import { AdminFlagChange } from './users/entities/admin-flag-change.entity';
+import { AccountSuspension } from './users/entities/account-suspension.entity';
 import { BioErasure } from './users/entities/bio-erasure.entity';
 import { AvatarChoice } from './users/entities/avatar-choice.entity';
 import { CanaquizCharacterRow } from './users/entities/canaquiz-character.entity';
@@ -64,6 +65,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
           UserBlock,
           ProfileChange,
           AdminFlagChange,
+          AccountSuspension,
           PlatformConfigChange,
           BioErasure,
           AvatarChoice,

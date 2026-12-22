@@ -1,6 +1,6 @@
 {
   "name": "media-service",
-  "version": "1.11.3-alpha.1",
+  "version": "1.12.2-alpha.4",
   "scripts": {
     "start": "ts-node src/main.ts",
     "start:dev": "nest start --watch",
@@ -14,9 +14,9 @@
     "build": "nest build"
   },
   "dependencies": {
-    "@nestjs/common": "^12.6.3",
-    "@nestjs/core": "^12.6.3",
-    "@nestjs/platform-express": "^12.6.3",
+    "@nestjs/common": "^12.7.3",
+    "@nestjs/core": "^12.7.3",
+    "@nestjs/platform-express": "^12.7.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "fs-extra": "^11.4.1",
@@ -35,9 +35,9 @@
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "jest": "^30.5.2",
-    "oxfmt": "^0.82.0",
-    "oxlint": "^1.97.0",
-    "oxlint-tsgolint": "^7.0.2009",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.1.2000",
     "ts-jest": "^29.4.15",
     "ts-node": "^10.9.2",
     "typescript": "^6.0.3"

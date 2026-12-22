@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BodyInterruptedError, StalledRequestError } from '$lib/mls-client/progressDeadline';
+import { BodyStalledError } from '$lib/utils/requestDeadline';
 import { MEDIA_BODY_STALL_MS, readBodyUnderProgressDeadline } from './mediaBodyReader';
 
 /** A body the test feeds by hand: `push` delivers a chunk, `end` closes it, nothing else moves. */
@@ -23,6 +24,15 @@ afterEach(() => {
 });
 
 describe('readBodyUnderProgressDeadline', () => {
+  it("reports the request guard's BodyStalledError as the same typed stall, whichever timer wins", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start: (c) => c.error(new BodyStalledError('read', MEDIA_BODY_STALL_MS, 'GET', '/api/m', 5)),
+    });
+    const err = await readBodyUnderProgressDeadline(new Response(stream)).catch((e) => e);
+    expect(err).toBeInstanceOf(BodyInterruptedError);
+    expect(err.cause).toBeInstanceOf(StalledRequestError);
+  });
+
   it('interrupts a body that stops after its first chunk, typed, naming the bytes that came', async () => {
     const body = manualBody();
     const read = readBodyUnderProgressDeadline(body.res);

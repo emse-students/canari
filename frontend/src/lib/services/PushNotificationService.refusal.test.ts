@@ -131,6 +131,21 @@ describe('the push registration and the answers it gets', { timeout: 30_000 }, (
     expect(reports()).toHaveLength(0);
   });
 
+  it('a suspended account stops the ladder by TYPE: nothing sent, nothing reported, nothing accused', async () => {
+    registerAnswers(200);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const tokenNow = vi.fn(async () => {
+      const { AccountSuspendedError } = await import('$lib/stores/authErrors');
+      throw new AccountSuspendedError();
+    });
+    await runLadder({ tokenNow, renew: vi.fn(async () => 'never') });
+
+    expect(tokenNow).toHaveBeenCalledTimes(1);
+    expect(registerBearers()).toHaveLength(0);
+    expect(reports()).toHaveLength(0);
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it('a session with no token to give stops before any request', async () => {
     registerAnswers(200);
     const renew = vi.fn(async () => 'never');
@@ -176,14 +191,23 @@ describe('the push registration and the answers it gets', { timeout: 30_000 }, (
   });
 
   it('a transport failure keeps the existing retry ladder', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
-      if (String(url).includes('/api/mls/push/register')) throw new TypeError('Failed to fetch');
+      // Imported here: the module registry is reset between tests, so the service holds a later copy.
+      const { TransportFailureError } = await import('$lib/utils/transportFailure');
+      if (String(url).includes('/api/mls/push/register'))
+        throw new TransportFailureError(new TypeError('Failed to fetch'));
       return Response.json({});
     });
     await runLadder(renewingAuth());
 
     expect(registerBearers()).toHaveLength(7);
     expect(reports().map((r) => r.reason)).toEqual(['rejected']);
+    // No answer is not a defect: the ladder asks again, so no attempt accuses at error.
+    expect(error.mock.calls.filter((c) => String(c[0]).includes('FCM token registration'))).toEqual(
+      []
+    );
+    error.mockRestore();
   });
 
   it('a renewal that got no verdict is retried, not taken for a dead session', async () => {

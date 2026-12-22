@@ -23,6 +23,7 @@ import { MessagingService } from '../services/messaging.service';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { QueuedPayload } from '../entities/queued-payload.entity';
 import { KeyPackage } from '../entities/key-package.entity';
+import { EndedFeedCursor } from '../entities/ended-feed-cursor.entity';
 import { OneTimeKeyPackage } from '../entities/one-time-key-package.entity';
 import { GroupMember } from '../entities/group-member.entity';
 import { Group } from '../entities/group.entity';
@@ -41,6 +42,7 @@ import { SentFrameReceipt } from '../entities/sent-frame-receipt.entity';
 import { UninvitedEntry } from '../entities/uninvited-entry.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
 import { deleteGroupOwnedRows } from '../utils/group-purge';
+import { lockFeedExclusive, readEndedFeed } from '../utils/group-endings';
 
 const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -48,6 +50,7 @@ const maybe = URL ? describe : describe.skip;
 const MIGRATION = readFileSync(join(__dirname, '041_revoked_device_groups.sql'), 'utf8');
 /** The table every purge writes its owed routes to, in its own transaction. */
 const MIGRATION_062 = readFileSync(join(__dirname, '062_device_routes_owed.sql'), 'utf8');
+const MIGRATION_066 = readFileSync(join(__dirname, '066_group_endings_feed.sql'), 'utf8');
 
 /** Every table the purge and the group's end touch, as the estate holds them before 041. */
 const BEFORE_041 = [
@@ -120,7 +123,7 @@ maybe('migration 041 (dm_revoked_device_groups) against PostgreSQL', () => {
     ds = new DataSource({
       type: 'postgres',
       url: URL,
-      entities: [...BEFORE_041, RevokedDeviceGroup],
+      entities: [...BEFORE_041, RevokedDeviceGroup, EndedFeedCursor],
       synchronize: false,
       uuidExtension: 'pgcrypto',
       installExtensions: false,
@@ -131,6 +134,7 @@ maybe('migration 041 (dm_revoked_device_groups) against PostgreSQL', () => {
     await q(MIGRATION);
     await q(MIGRATION);
     await q(MIGRATION_062);
+    await q(MIGRATION_066);
 
     service = new MessagingService(
       ds.getRepository(QueuedMessage),
@@ -206,6 +210,35 @@ maybe('migration 041 (dm_revoked_device_groups) against PostgreSQL', () => {
     await holds('erin', 'e1', KEY_GROUP);
     await service.purgeDeviceFootprintRows('erin', 'e1', { recordKeyGroupsHeld: true });
     expect(await bindings()).toEqual(['1:erin:e1']);
+  });
+
+  it('a purge waits for a feed read in flight, so no orphan cursor survives it', async () => {
+    await q(
+      `INSERT INTO key_package ("userId", "deviceId", "keyPackage") VALUES ('gil', 'g1', 'kp')`
+    );
+    // A feed read mid-flight: it holds the person's exclusive feed lock and has created the cursor.
+    const reader = ds.createQueryRunner();
+    await reader.connect();
+    await reader.startTransaction();
+    await lockFeedExclusive(reader.manager, 'gil');
+    await reader.manager.query(
+      `INSERT INTO dm_ended_feed_cursors ("userId", "deviceId") VALUES ('gil', 'g1')`
+    );
+    let settled = false;
+    const purging = service.purgeDeviceFootprintRows('gil', 'g1').then(() => {
+      settled = true;
+    });
+    await new Promise((r) => setTimeout(r, 700));
+    expect(settled).toBe(false);
+    await reader.commitTransaction();
+    await reader.release();
+    await purging;
+    // The purge ran AFTER the read, so the cursor it created is gone with the device.
+    expect(await q(`SELECT 1 FROM dm_ended_feed_cursors WHERE "userId" = 'gil'`)).toHaveLength(0);
+    // And a read after the purge finds no key package: an empty feed, no cursor.
+    const feed = await readEndedFeed(ds.manager, 'gil', 'g1');
+    expect(feed.entries).toEqual([]);
+    expect(await q(`SELECT 1 FROM dm_ended_feed_cursors WHERE "userId" = 'gil'`)).toHaveLength(0);
   });
 
   it("the group's end takes its bindings, and leaves another group's", async () => {

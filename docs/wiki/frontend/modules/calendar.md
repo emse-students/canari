@@ -5,7 +5,7 @@
 
 ## Responsibilities
 
-- Display a global campus calendar (all associations' public events).
+- Display the Événements page (`/calendar`, formerly "Agenda": all associations' public events) - NOT the personal timetable (`/timetable`, "Emploi du temps").
 - Show individual association calendars.
 - Allow association admins to create/edit events.
 - ICS export for subscribing in external calendar apps.
@@ -58,15 +58,15 @@ the breakpoints stated once in `utils/viewport.ts` (`AGENDA_COLUMN_MIN_WIDTH` = 
 
 | Shape | Width | What is drawn |
 | --- | --- | --- |
-| `phone` | below 768 | `AgendaMiniMonth` (bars, "+N", folds to a week), the selected day's `AgendaUpcoming`, the event in `CalendarEventDetailModal` (a bottom sheet there), a round "+" for creators |
+| `phone` | below 768 | list first since 2026-12-21, see the next section: `AgendaPhone` (week strip, the days to come from today), the month poster as a sheet, the event in `CalendarEventDetailModal` (a bottom sheet there), a round "+" for creators |
 | `drawer` | 768 to 1239 | `MonthCalendarGridRich` (scrolls sideways under 7 x 124px), the list and the detail in `AgendaDrawer` |
 | `column` | 1240 and up | the grid and ONE column: `AgendaUpcoming`, replaced by `AgendaDetailPane` ("<- A venir") when an event is open |
 
 - **One detail body.** `CalendarEventDetailBody` is the modal's content, shared by the modal (an association's tab,
   the search, the admin agenda), the column and the drawer. A deep link (`?event=`, `?fromPost=`) lands on
   `agenda.detailEvent`; all three read it.
-- **Phones read a month now.** `createAgendaMonth({ rolling: false })`: the page asks for a month on a phone too, because the
-  mini month needs a selected day. An association's tab keeps the rolling window (its default).
+- **Phones read the rolling window, desktops a month.** `createAgendaMonth` picks by width: below `md` the window from today
+  (the association's tab and `/calendar` alike, since 2026-12-21), a month above it.
 - **The grid** takes `onEventClick` (blocks become buttons; the day is a button UNDER them, so a click on a block never
   selects the day) and `onAddDay` ("+ ajouter", passed only when `canCreateEvent`). Without them it behaves as before.
   Layout logic is still ONE (`daySlotLayout`, `fitEventText`, `dayOccupancy`) with two markups; the PDF sheet is pinned
@@ -74,6 +74,10 @@ the breakpoints stated once in `utils/viewport.ts` (`AGENDA_COLUMN_MIN_WIDTH` = 
 - **The association filter** (`calendar/agendaAssociationFilter.ts`) stores the HIDDEN ids per reader
   (`ACCOUNT_KEY.agendaAssociationFilter`, swept on account deletion). Decisions:
   [agenda-redesign](../../decisions/2026-12-18/agenda-redesign.md).
+
+### THE PHONE AGENDA IS A LIST FIRST (2026-12-21)
+
+See [calendar-phone-agenda](calendar-phone-agenda.md): week strip, the days to come from today, the month as a sheet, the moderation shield, and the names Événements and Emploi du temps.
 
 ### BELOW `md` THE UNIT IS A WINDOW, NOT A MONTH - AND THE ARROWS WENT WITH IT
 
@@ -789,9 +793,12 @@ a reload: the BDE rebuilt the month from nothing every time, and only officers c
 | `calendar_month_publications` | one row per project: `pdf`, `png` (media references), two fingerprints, `publishedAt` | the frozen files, attached to every space the project covers |
 
 **Migration 218** copies every 190 row 1:1 (one project, one link), non-destructively. The legacy
-`calendar_month_projects."spaceId"` stays, nullable and unused, so the migration holds no DROP
-COLUMN and needs no owner approval; the backlog entry `calendar-month-spaceid-column-drop` removes
-it once 218 has shipped. The rollback is the commented `DOWN` block of the file: it copies a shared
+`calendar_month_projects."spaceId"` stayed, nullable and unused, so 218 holds no DROP COLUMN.
+**Migration 235** drops it (a HELD migration: it needs its approval line in
+`infrastructure/migration-approvals.txt`) once 218 had shipped in stable 1.11.1 and 1.11.2; its own
+commented `DOWN` block restores the nullable column, refilled with the lowest linked space, and the
+218 rollback then applies as written. Nothing reads or writes the column: the service's project
+insert names only `month, settings, photo`, and every read goes through the link table. The column is gone only once a stable ships 235 (a held migration, so its approval line comes first); the lead measures it on dev through a pre-release before that stable. **Measured on dev, `1.12.1-alpha.1` (2026-12-19):** 235 applied with its approved hash, the column is gone, and both dev projects keep their link rows (0 without one). The rollback is the commented `DOWN` block of the file: it copies a shared
 project once per space (publication included), so the 190 shape comes back with no data lost.
 `calendar-month-project-spaces.integration.spec.ts` applies 190 then 218 on a real database and
 proves both ways. **There is no trigger**: a project whose every space was deleted (the link rows
@@ -967,8 +974,7 @@ stays beside it.
 The SQL runs against an in-memory fake in `calendar-months.service.spec.ts` and
 `calendar-month-media.spec.ts`; the real migration and queries are owed a pass on dev, as is the
 claim and release round trip against a real media service. The download in the Android and iOS
-apps, a real BDE photograph, and a busy month's files through the chunked upload are owed a reading
-([backlog](../../device-readings-1-10-1-mi9t-last.md)).
+apps, a real BDE photograph, and a busy month's files through the chunked upload are owed a reading.
 
 ## ICS export
 
@@ -1266,3 +1272,7 @@ Owner's reading on 1.11.1: tapping "X a publie un evenement : Maraude" (`event_o
 - **The push** carries `eventId` in its data beside `action` (the id of an event is not content: `postId` and `associationId` already travel); `socialDeepLink` writes the `calendar?event=` link when `action` is not `proposed` and an id is present. Both native platforms already open the server's `deepLink` verbatim (`post/<id>?comment=` precedent), so no native change. A build from before this reads the host `calendar`, ignores the query and lands on the agenda, as before.
 
 A PostgreSQL spec (`calendar-event-by-id.integration.spec.ts`) pins the rules: promo cutoff and out-of-space both 404, an accepted co-organiser's door, a masked neutral event, a multi-day event, microseconds, a pending event shown to a proposer only.
+
+## Association filter menu lists only active associations (2026-12-21)
+
+The "Associations" filter menu (and the "..." sheet on a phone) lists only associations that own or co-own an event in the period on screen, derived client-side from the loaded events BEFORE the hide filter (`associationsWithEvents`, `lib/calendar/agendaAssociationFilter.ts`): it is what would show if nothing were hidden, so a hidden association with events stays listed, unchecked, and one without is not listed while its hidden choice is kept. With none to list the menu shows a short empty line.

@@ -33,12 +33,6 @@ import { currentFeedEpoch, forgetStoredFeeds } from './feedStoreEpoch';
 import { getStorage } from '$lib/db';
 import type { IStorage } from '$lib/db/types';
 
-// The estate's answer on ranked lists: unknown (`null`) unless a test says the estate serves none.
-const estate = vi.hoisted(() => ({ rankedFeeds: null as boolean | null }));
-vi.mock('$lib/stores/appVersionCheck.svelte', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('$lib/stores/appVersionCheck.svelte')>()),
-  serverRankedFeeds: () => estate.rankedFeeds,
-}));
 vi.mock('$lib/posts/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/posts/api')>()),
   fetchFeedAudience: vi.fn(),
@@ -91,7 +85,6 @@ async function openStore(): Promise<IndexedDbStorage> {
 }
 
 beforeEach(() => {
-  estate.rankedFeeds = null;
   localStorage.clear();
   localStorage.setItem('canari_saved_user', 'alice');
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -315,37 +308,7 @@ describe("a list never holds another list's rows (alpha.6, 2026-11-10)", () => {
     expect((await readStoredFeedPage(storage, ALICE, ALL))?.map((p) => p.id)).toEqual(['a1']);
   });
 
-  it('on an estate with no ranked list, the older rows ARE its Pour toi page: stored and read back', async () => {
-    estate.rankedFeeds = false;
-    const storage = await openStore();
-    await writeStoredFeedPage(storage, ALICE, FOLLOWED, [post('club-randonnee')]);
-    expect((await readStoredFeedPage(storage, ALICE, FOLLOWED))?.map((p) => p.id)).toEqual([
-      'club-randonnee',
-    ]);
-    // The same copy on an estate that serves ranked lists is another list's: refused and deleted.
-    estate.rankedFeeds = true;
-    expect(await readStoredFeedPage(storage, ALICE, FOLLOWED)).toBeNull();
-    expect(await storage.getFeedPage(storedFeedKey(FOLLOWED)!, KEY)).toBeNull();
-  });
-
-  it('a copy stored on an estate with no ranked list survives a cold start, and goes once the estate is ranked', async () => {
-    estate.rankedFeeds = false;
-    const storage = await openStore();
-    await writeStoredFeedPage(storage, ALICE, FOLLOWED, [post('club-randonnee')]);
-    // Cold start: the capability is unknown again, the copy is drawn and kept.
-    estate.rankedFeeds = null;
-    expect((await readStoredFeedPage(storage, ALICE, FOLLOWED))?.map((p) => p.id)).toEqual([
-      'club-randonnee',
-    ]);
-    expect(await storage.getFeedPage(storedFeedKey(FOLLOWED)!, KEY)).not.toBeNull();
-    // The estate is later known ranked: the copy is another list's, deleted.
-    estate.rankedFeeds = true;
-    expect(await readStoredFeedPage(storage, ALICE, FOLLOWED)).toBeNull();
-    expect(await storage.getFeedPage(storedFeedKey(FOLLOWED)!, KEY)).toBeNull();
-  });
-
-  it('an unmarked copy (alpha.6) is still deleted while the estate is unknown', async () => {
-    estate.rankedFeeds = null;
+  it('a Pour toi copy of the old list is deleted whatever stored it', async () => {
     const storage = await openStore();
     await storage.saveFeedPage(
       storedFeedKey(FOLLOWED)!,

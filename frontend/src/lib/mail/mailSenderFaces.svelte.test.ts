@@ -22,6 +22,27 @@ vi.mock('$lib/stores/connectivity.svelte', () => ({
     onReconnect: () => () => undefined,
   },
 }));
+const mirror = vi.hoisted(() => ({
+  remembered: [] as Array<[string | null, Record<string, string>, string[]]>,
+  forgotten: [] as Array<string | null>,
+  former: [] as string[],
+}));
+vi.mock('./mailFacesMirror', () => ({
+  forgetMailFaceOf: async (id: string) => {
+    mirror.former.push(id);
+  },
+  mirrorMailFaces: async (
+    userId: string | null,
+    faces: Record<string, string>,
+    removed: string[] = []
+  ) => {
+    mirror.remembered.push([userId, faces, removed]);
+  },
+  forgetMailFacesMirror: async (userId: string | null) => {
+    mirror.forgotten.push(userId);
+  },
+}));
+vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'reader-1' }));
 const hooks = vi.hoisted(() => ({
   blocks: [] as Array<() => void>,
   reader: [] as Array<() => void>,
@@ -46,6 +67,7 @@ import {
   canariSenderOf,
   forgetMailSenderFaces,
   reaskUnmatchedMailSenders,
+  revalidateHeldMailSenders,
   wantCanariSender,
 } from './mailSenderFaces.svelte';
 
@@ -63,6 +85,9 @@ beforeEach(() => {
   net.calls = [];
   net.answer = () => json({});
   link.offline = false;
+  mirror.remembered = [];
+  mirror.forgotten = [];
+  mirror.former = [];
 });
 
 describe('mailSenderFaces', () => {
@@ -113,6 +138,93 @@ describe('mailSenderFaces', () => {
     wantCanariSender('prof@emse.fr');
     await tick();
     expect(net.calls).toHaveLength(1);
+  });
+
+  it('writes down, for the native notice, ONLY the members this lookup found - from the answer alone', async () => {
+    net.answer = () => json({ 'jane@etu.emse.fr': 'u1' });
+    await askCanariSenders(['jane@etu.emse.fr', 'nobody@etu.emse.fr']);
+    expect(net.calls).toEqual([['jane@etu.emse.fr', 'nobody@etu.emse.fr']]);
+    expect(mirror.remembered).toEqual([
+      ['reader-1', { 'jane@etu.emse.fr': 'u1' }, ['nobody@etu.emse.fr']],
+    ]);
+  });
+
+  it('writes nothing down for a refusal, a "cannot tell" or a failed ask', async () => {
+    net.answer = () => new Response('', { status: 500 });
+    await askCanariSenders(['a@etu.emse.fr']);
+    net.answer = () =>
+      new Response(JSON.stringify({ senders: {}, unknown: true }), { status: 200 });
+    await askCanariSenders(['b@etu.emse.fr']);
+    // A refusal, a "cannot tell" and a failed ask change NOTHING in the map: no write, no removal.
+    expect(mirror.remembered).toEqual([]);
+  });
+
+  it('a "no member" answer REMOVES the address from the native map; "cannot tell" does not', async () => {
+    net.answer = () => json({});
+    await askCanariSenders(['gone@etu.emse.fr']);
+    expect(mirror.remembered).toEqual([['reader-1', {}, ['gone@etu.emse.fr']]]);
+  });
+
+  it('drops an answer whose body is read after a forget (a block changed, the reader left)', async () => {
+    net.answer = () =>
+      ({
+        status: 200,
+        ok: true,
+        json: async () => {
+          // The forget lands WHILE the body is being read.
+          forgetMailSenderFaces();
+          return { senders: { 'jane@etu.emse.fr': 'u1' } };
+        },
+      }) as unknown as Response;
+    await askCanariSenders(['jane@etu.emse.fr']);
+    expect(mirror.remembered).toEqual([]);
+    expect(canariSenderOf('jane@etu.emse.fr')).toBeUndefined();
+  });
+
+  it('a held member who now answers "no member" is removed from the map and loses the iOS face', async () => {
+    net.answer = () => json({ 'jane@etu.emse.fr': 'u1' });
+    await askCanariSenders(['jane@etu.emse.fr']);
+    mirror.remembered = [];
+    net.answer = () => json({});
+    await revalidateHeldMailSenders('test');
+    expect(canariSenderOf('jane@etu.emse.fr')).toBeNull();
+    expect(mirror.former).toEqual(['u1']);
+    expect(mirror.remembered).toEqual([['reader-1', {}, ['jane@etu.emse.fr']]]);
+  });
+
+  it('revalidation asks only the held MEMBERS, keeps them on "cannot tell", and asks nothing offline', async () => {
+    net.answer = () => json({ 'jane@etu.emse.fr': 'u1' });
+    await askCanariSenders(['jane@etu.emse.fr', 'nobody@etu.emse.fr']);
+    net.calls = [];
+    net.answer = () =>
+      new Response(JSON.stringify({ senders: {}, unknown: true }), { status: 200 });
+    await revalidateHeldMailSenders('test');
+    expect(net.calls).toEqual([['jane@etu.emse.fr']]);
+    expect(canariSenderOf('jane@etu.emse.fr')).toBe('u1');
+    net.calls = [];
+    link.offline = true;
+    await revalidateHeldMailSenders('test');
+    expect(net.calls).toEqual([]);
+  });
+
+  it('a member with two addresses keeps their face while another address still names them', async () => {
+    net.answer = () => json({ 'jane@etu.emse.fr': 'u1', 'jane.doe@etu.emse.fr': 'u1' });
+    await askCanariSenders(['jane@etu.emse.fr', 'jane.doe@etu.emse.fr']);
+    net.answer = () => json({ 'jane.doe@etu.emse.fr': 'u1' });
+    await revalidateHeldMailSenders('test');
+    expect(canariSenderOf('jane@etu.emse.fr')).toBeNull();
+    expect(mirror.former).toEqual([]);
+    net.answer = () => json({});
+    await revalidateHeldMailSenders('test');
+    expect(mirror.former).toEqual(['u1']);
+  });
+
+  it("a block changed here erases the native notice's map, and the screen asks again", async () => {
+    net.answer = () => json({ 'jane@etu.emse.fr': 'u1' });
+    await askCanariSenders(['jane@etu.emse.fr']);
+    for (const l of hooks.blocks) l();
+    expect(mirror.forgotten).toEqual(['reader-1']);
+    expect(canariSenderOf('jane@etu.emse.fr')).toBeUndefined();
   });
 
   it('splits a long read into chunks of the server bound', async () => {
@@ -242,7 +354,8 @@ describe('mailSenderFaces', () => {
     expect(canariSenderOf(known)).toBe('u-known');
     wantCanariSender(early);
     await tick();
-    expect(net.calls).toEqual([[early]]);
+    // The held member is asked again too (a block made elsewhere), then the dropped negative.
+    expect(net.calls).toEqual([[known], [early]]);
     expect(canariSenderOf(early)).toBe('u-early');
   });
 

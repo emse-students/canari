@@ -297,6 +297,7 @@ describe('FormsService - product grid: the save', () => {
     expect(refusal).toBeInstanceOf(BadRequestException);
     const body = (refusal as BadRequestException).getResponse() as ProductGridRefusalBody;
     expect(body).toEqual({
+      statusCode: 400,
       code: 'PRODUCT_GRID_TIER_INVALID',
       message: expect.any(String),
       itemId: 'q-grid',
@@ -327,7 +328,6 @@ describe('FormsService - product grid: the save', () => {
     const { service } = makeService();
     const form: any = await service.create(
       createInput({
-        gridRequiredSwitch: true,
         items: [
           gridItem(SINGLE_TIERED, { required: true }),
           gridItem(SINGLE_TIERED, { id: 'q-2' }),
@@ -335,18 +335,9 @@ describe('FormsService - product grid: the save', () => {
       })
     );
     expect(form.items.map((item: any) => item.required)).toEqual([true, false]);
-    expect(form).not.toHaveProperty('gridRequiredSwitch');
   });
 
-  it('[LEGACY] an older editor sends required: true on every grid - a new grid is stored optional', async () => {
-    const { service } = makeService();
-    const form: any = await service.create(
-      createInput({ items: [gridItem(SINGLE_TIERED, { required: true })] })
-    );
-    expect(form.items[0].required).toBe(false);
-  });
-
-  it('[LEGACY] an older editor edit keeps each stored grid flag, both ways', async () => {
+  it('an edit stores each grid flag as sent, both ways, and a stored grid can be turned off', async () => {
     const stored = baseForm({
       items: [
         gridItem(SINGLE_TIERED, { required: true }),
@@ -355,29 +346,50 @@ describe('FormsService - product grid: the save', () => {
     });
     const { service, formRepo } = makeService({ form: stored });
     const sent = [
-      gridItem(SINGLE_TIERED, { required: true }),
+      gridItem(SINGLE_TIERED, { required: false }),
       gridItem(SINGLE_TIERED, { id: 'q-2', required: true }),
       gridItem(SINGLE_TIERED, { id: 'q-3', required: true }),
     ];
     await service.update('f1', { items: sent } as any, 'u-owner', false);
     const written = formRepo.save.mock.calls.at(-1)[0];
     expect(written.items.map((item: any) => [item.id, item.required])).toEqual([
-      ['q-grid', true],
-      ['q-2', false],
-      ['q-3', false],
+      ['q-grid', false],
+      ['q-2', true],
+      ['q-3', true],
     ]);
   });
 
-  it('an edit from an editor that draws the switch turns a stored grid off', async () => {
-    const stored = baseForm({ items: [gridItem(SINGLE_TIERED, { required: true })] });
-    const { service, formRepo } = makeService({ form: stored });
-    await service.update(
-      'f1',
-      { gridRequiredSwitch: true, items: [gridItem(SINGLE_TIERED, { required: false })] } as any,
-      'u-owner',
-      false
-    );
-    expect(formRepo.save.mock.calls.at(-1)[0].items[0].required).toBe(false);
+  it('a stored revision still carrying a stale gridRequiredSwitch is read without it, each grid keeping its flag', async () => {
+    const { service, formRepo } = makeService({
+      form: baseForm({
+        items: [
+          gridItem(SINGLE_TIERED, { required: true }),
+          gridItem(SINGLE_TIERED, { id: 'q-2', required: false }),
+        ],
+      }),
+    });
+    const document = {
+      ...createInput({
+        items: [
+          gridItem(SINGLE_TIERED, { required: true }),
+          gridItem(SINGLE_TIERED, { id: 'q-2', required: false }),
+        ],
+      }),
+      gridRequiredSwitch: true,
+    };
+    const dto = await (service as any).validatedRevision(document);
+    expect(dto).not.toHaveProperty('gridRequiredSwitch');
+    expect(dto.items.map((item: any) => [item.id, item.required])).toEqual([
+      ['q-grid', true],
+      ['q-2', false],
+    ]);
+    await service.update('f1', dto, 'u-owner', false);
+    const written = formRepo.save.mock.calls.at(-1)[0];
+    expect(written).not.toHaveProperty('gridRequiredSwitch');
+    expect(written.items.map((item: any) => [item.id, item.required])).toEqual([
+      ['q-grid', true],
+      ['q-2', false],
+    ]);
   });
 
   it('an edit that only switches payment off is judged against the stored grid', async () => {

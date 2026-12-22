@@ -11,6 +11,7 @@ import { releaseAppLockHold } from '$lib/stores/callAnswerUnlock.svelte';
 import { bindGroupTreeReader } from '$lib/utils/chat/groupTreeMembers';
 import { forgetConversationNicknames } from '$lib/utils/users/conversationNicknames.svelte';
 import { forgetGroupNameMirror } from '$lib/utils/chat/groupNameMirror';
+import { forgetMailFacesMirror } from '$lib/mail/mailFacesMirror';
 import { forgetSeenPosts } from '$lib/posts/seenPosts.svelte';
 import { forgetMailSwipeSetting } from '$lib/mail/mailSwipeSetting.svelte';
 import { forgetMailPreviewLines } from '$lib/mail/mailListDensity.svelte';
@@ -177,6 +178,7 @@ import {
   resetGraineSweepState,
   runGraineSweep,
 } from '$lib/utils/graine/retention';
+import { installStateWriteResume, resumeStateWrites } from '$lib/utils/graine/stateWriter';
 import { endSessionStatePersister, whenEndedSessionStateWritten } from './sessionStatePersisterEnd';
 import { forgetRefusedRotationReloads } from '$lib/mls-client/refusedRotationReloads';
 import { disarmForegroundRerun, disarmStrayOwed } from '$lib/mls-client/initializeConnection';
@@ -863,6 +865,8 @@ async function eraseAccountRecordsLocally(
   forgetConversationNicknames(userIdToReset);
   forgetConversationPins(userIdToReset);
   void forgetGroupNameMirror(userIdToReset);
+  // The sealed map of which mail senders are members (Android's new-mail notice) leaves too.
+  void forgetMailFacesMirror(userIdToReset);
   void forgetSeenPosts(userIdToReset);
   forgetMailSwipeSetting(userIdToReset);
   forgetMailPreviewLines(userIdToReset);
@@ -1114,11 +1118,11 @@ async function runRevokedDeviceWipe(
 export async function answerDeviceRevokedFrame(
   ctx: SessionContext,
   cb: ChatSessionCallbacks,
-  mlsService: Pick<IMlsService, 'resolveDeviceId' | 'isDeviceRevoked'>
+  mlsService: Pick<IMlsService, 'resolveDeviceId' | 'revocationVerdict'>
 ): Promise<void> {
   // GATED ON A SERVER FACT, NEVER ON THE FRAME. The frame says "you were deleted"; erasing a
   // device on the strength of a message is exactly the destructive-control shape that has to
-  // be confirmed first. `isDeviceRevoked` answers false when it cannot reach the server, so a
+  // be confirmed first. `revocationVerdict` answers `not-revoked` when it cannot reach the server (and `not-asked` on an ended session), so a
   // transport failure can never destroy anything - a status code is an answer, a transport
   // failure is not. The revocation ENDS this device's session, so the check usually meets a
   // dead credential: the refresh refusal then SAYS it died by this revocation, which is the
@@ -1131,12 +1135,20 @@ export async function answerDeviceRevokedFrame(
   // disagreement that was not one - how early `clearAuth` runs in the wipe decided the line.
   if (revokedDeviceWipe === null) {
     const deviceId = await mlsService.resolveDeviceId(ctx.getUserId());
-    const revoked = await mlsService.isDeviceRevoked(ctx.getUserId(), deviceId);
-    if (!revoked && revokedDeviceWipe === null) {
+    const verdict = await mlsService.revocationVerdict(ctx.getUserId(), deviceId);
+    if (verdict === 'not-asked' && revokedDeviceWipe === null) {
+      // The session ended before the check could be sent, so the server was never asked: this is
+      // NOT a disagreement, and the frame alone confirms nothing (it is gated on a server fact).
+      cb.log(
+        '[SECURITY] device_revoked frame received but the session had already ended - the server was not asked, ignored.'
+      );
+      return;
+    }
+    if (verdict !== 'revoked' && revokedDeviceWipe === null) {
       cb.log('[SECURITY] device_revoked frame received but the server disagrees - ignored.');
       return;
     }
-    if (revoked) {
+    if (verdict === 'revoked') {
       cb.log('[SECURITY] This device was revoked by its owner - signing out and resetting.');
     }
   }
@@ -2153,7 +2165,8 @@ export async function loginImpl(
       // The revocation is a server fact with a route of its own, so ASK IT, on every login path.
       // `resolveDeviceId` is safe here for the same reason the PIN path calls it before `init()`:
       // it reads the stored id and decrypts nothing. `isDeviceRevoked` answers `false` when it
-      // cannot reach the server, so an offline login is never wiped by a transport failure.
+      // cannot reach the server or the session has ended (nothing is asked then, `revocationVerdict`
+      // tells the two apart where a line must), so an offline login is never wiped by a transport failure.
       beginBootSpan('resolve-device-id');
       const deviceId = await mlsService.resolveDeviceId(ctx.getUserId());
       endBootSpan('resolve-device-id');
@@ -2255,7 +2268,7 @@ export async function loginImpl(
     // device they have already declared lost. Revocation is the stronger fact, so it is consulted
     // first - which is also the order the awaited version had, one round trip earlier.
     //
-    // `isDeviceRevoked` answers `false` when it cannot reach the server and never rejects, so this
+    // `isDeviceRevoked` answers `false` when it cannot reach the server or the session ended, and never rejects, so this
     // await can neither throw into the destructive catch below nor leave a rejection unhandled when
     // an earlier line throws past it.
     endBootSpan('mls-init-and-storage');
@@ -2762,6 +2775,7 @@ export async function loginImpl(
       onRolePermissionsChanged: cb.onRolePermissionsChanged,
       onChannelDeleted: cb.onChannelDeleted,
       onWorkspaceUpdated: cb.onWorkspaceUpdated,
+      onStateRecordWritten: cb.onStateRecordWritten,
       onSalonUnreadCleared: cb.onSalonUnreadCleared,
       onSalonArrivalUncounted: cb.onSalonArrivalUncounted,
       onWorkspaceRoleChanged: cb.onWorkspaceRoleChanged,
@@ -3316,6 +3330,9 @@ export async function loginImpl(
     // swallowed inside; the catch here only exists because this call site cannot await it.
     installGraineSweepResume();
     void runGraineSweep();
+    // A sealed state write begun and not ended (a crash between its steps) is carried to its end.
+    void resumeStateWrites();
+    installStateWriteResume();
 
     for (const delay of [35_000, 70_000]) {
       setTimeout(() => {

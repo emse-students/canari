@@ -591,13 +591,22 @@ export class PushController {
     // WHICH WAKE THIS BINARY UNDERSTANDS, written on every registration and 0 unless said: unlike
     // the locale, an absent field is a statement - the build predates the wake handler (or is a
     // downgrade), and a wake sent to it would be dropped. See `PushToken.wakeVersion`. `wakeCapable`
-    // is still written beside it, for a rollback to a server that reads it.
+    // is still written beside it for one release, read by nothing (WP-W3c step 1).
     const declared = parseWakeVersion(body);
     if (declared.malformed) {
       this.logger.warn(
         `[PUSH_REGISTER] user=${userId} device=${deviceId} declared an unreadable wakeVersion=` +
           `${sanitizeLogValue(typeof body.wakeVersion === 'number' ? String(body.wakeVersion) : body.wakeVersion)} ` +
           `- stored 0, the device gets the full push`
+      );
+    }
+    if (!declared.malformed && body.wakeVersion === undefined && body.wake === true) {
+      // A FALLBACK, SO A SIGNAL: a build below the 1.12.0 floor (it sends only the step-1 boolean) is
+      // stored at version 0, like an iOS version-0 row, so the table can no longer tell them apart -
+      // this line is the count of that population (WP-W7 reading, docs/wiki/legacy-compatibility.md).
+      this.logger.warn(
+        `[PUSH_REGISTER] [LEGACY] user=${userId} device=${deviceId} platform=${platform} sent only ` +
+          `wake=true (no wakeVersion, a build below the floor) - stored 0, the device gets the full push`
       );
     }
     const wakeVersion = declared.version;

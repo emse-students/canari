@@ -1359,6 +1359,22 @@ describe('settleUnresolvedCommits - a kept invitation that did not land', () => 
     );
   });
 
+  // A REFUSAL OF A STATE THAT CAN FLIP IS RE-PLANNED, NOT SETTLED AS FINAL (ADM-3 review, 2026-10-26).
+  it.each(['welcome_target_unknown', 'welcome_target_not_member', 'admit_redundant'])(
+    'a commit refused `%s` - a state that can change or an answered ask - is re-planned as a race, not told as final',
+    async (reason) => {
+      const c = ctx(submitting({ accepted: false, reason, currentEpoch: 5 }), {
+        state: keptInvite(),
+      });
+      const replanner = vi.fn(async (): Promise<ReplanVerdict> => 'concluded');
+      register(c, replanner);
+      await settled(c);
+      expect(replanner).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ cause: 'race', reason })
+      );
+    }
+  );
+
   it('a WAITING verdict keeps the entry, and the event that lifts the wait drains it again', async () => {
     const c = ctx(raceLost(), { state: keptInvite() });
     const replanner = vi

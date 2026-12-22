@@ -460,7 +460,7 @@ const survivedEscape = await gateUp();
 let reopenedAfterNavigation = null;
 let navigatedTo = null;
 if (!survivedEscape) {
-  navigatedTo = await activate(w1, 'text=Agenda').catch(() => null);
+  navigatedTo = await activate(w1, 'text=Événements').catch(() => null);
   if (navigatedTo) {
     await awaitAppReady(w1).catch(() => null);
     reopenedAfterNavigation = (await pollFact(() => gateUp(), { timeoutMs: 10000, everyMs: 400 })).ok;

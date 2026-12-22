@@ -644,6 +644,7 @@ jobs:
             refonte-portail-etu
           # Reading only, whatever the installation grants.
           permission-contents: read
+          # OWED once #5041 merges: `permission-environments: read` (a separate, owner-only pull request).
 
       - name: Read each ruleset as the App and judge it
         env:

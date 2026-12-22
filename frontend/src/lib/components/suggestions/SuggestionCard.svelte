@@ -114,9 +114,9 @@
           {/each}
         </span>
       {/if}
-      <span class="text-text-muted text-2xs"
-        >{m.suggestions_common_count({ count: card.person.mutual })}</span
-      >
+      <span class="text-text-muted text-2xs">
+        {m.suggestions_common_count({ count: card.person.mutual })}
+      </span>
     </span>
   {/if}
   <div class="mt-auto">

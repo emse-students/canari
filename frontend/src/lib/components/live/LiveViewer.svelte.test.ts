@@ -34,7 +34,7 @@ vi.mock('$lib/utils/users/displayName', () => ({
   resolveUserDisplayName: async () => 'Ada',
 }));
 vi.mock('$lib/associations/api', () => ({
-  getAssociation: vi.fn(),
+  getAssociationFromCatalogue: vi.fn(),
   ensureContentModerator: vi.fn(async () => false),
 }));
 vi.mock('$lib/stores/userState.svelte', async (orig) => ({
@@ -712,6 +712,19 @@ describe('LiveViewer', () => {
     expect(document.querySelector('[data-live-chat-toggle]')).toBeNull();
     expect(document.querySelector('[data-live-reactions]')).not.toBeNull();
     expect(document.querySelector('[data-live-reaction="canari"]')).not.toBeNull();
+  });
+
+  it('the composer carries the replay notice only when the live answer says the chat is kept (the server switch, no probe)', async () => {
+    await render();
+    expect(document.querySelector('[data-live-chat-replay-notice]')).toBeNull();
+    document.body.innerHTML = '';
+    const plainLive = deps.fetchLive!;
+    deps.fetchLive = vi.fn(async (...args: Parameters<typeof plainLive>) => ({
+      ...(await plainLive(...args)),
+      replayChatKept: true,
+    }));
+    await render();
+    expect(document.querySelector('[data-live-chat-replay-notice]')).not.toBeNull();
   });
 
   /** Every manifest carries one line from another member. */

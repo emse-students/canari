@@ -13,8 +13,12 @@
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
   import {
+    DEFAULT_ERASE_DELAY_DAYS,
+    DEFAULT_RETENTION_YEARS,
     EMPTY_DOCUMENT,
     encodeDocument,
+    ERASE_DELAY_DAYS_RANGE,
+    RETENTION_YEARS_RANGE,
     readSignedDocument,
     REPORT_QUESTION_TYPES,
     type EmergencyContact,
@@ -40,6 +44,9 @@
   let emergency = $state<EmergencyContact[]>([]);
   let questions = $state<any[]>([]);
   let acknowledgement = $state('');
+  /** Typed as text so an empty or half-typed field is not a number; read again in `draft`. */
+  let retention = $state(String(DEFAULT_RETENTION_YEARS));
+  let eraseDelay = $state(String(DEFAULT_ERASE_DELAY_DAYS));
   let requiresPayment = $state(false);
   let published = $state('');
   let loaded = $state(false);
@@ -55,6 +62,15 @@
     ...(note?.trim() ? { note: note.trim() } : {}),
   });
 
+  /**
+   * A typed number kept as is, even out of bounds: `readSignedDocument` then refuses it before anything
+   * is signed. An empty field falls back to the default, never to a silent 0.
+   */
+  function numberOf(typed: string, fallback: number, range: { min: number; max: number }): number {
+    const value = typed.trim() === '' ? fallback : Number(typed);
+    return Number.isFinite(value) ? value : range.min - 1;
+  }
+
   const draft = $derived(
     encodeDocument({
       names,
@@ -62,6 +78,8 @@
       emergency: emergency.map(signedContact),
       questions: $state.snapshot(questions),
       acknowledgement,
+      retentionYears: numberOf(retention, DEFAULT_RETENTION_YEARS, RETENTION_YEARS_RANGE),
+      eraseDelayDays: numberOf(eraseDelay, DEFAULT_ERASE_DELAY_DAYS, ERASE_DELAY_DAYS_RANGE),
     })
   );
 
@@ -85,6 +103,8 @@
       emergency = from.emergency.map((c) => ({ ...c }));
       questions = structuredClone(from.questions);
       acknowledgement = from.acknowledgement;
+      retention = String(from.retentionYears);
+      eraseDelay = String(from.eraseDelayDays);
       published = team.document ? encodeDocument(team.document) : '';
       loaded = true;
     } catch (e) {
@@ -195,6 +215,7 @@
           offerPricedGrid={false}
           offerChoiceNotes={false}
           onlyTypes={REPORT_QUESTION_TYPES}
+          fileHint={m.vss_builder_file_hint()}
         />
       </section>
 
@@ -205,6 +226,13 @@
           label={m.vss_ref_doc_acknowledgement_hint()}
           rows={4}
         />
+      </section>
+
+      <section class="space-y-3">
+        <Input bind:value={retention} type="number" label={m.vss_ref_doc_retention()} />
+        <p class="text-text-muted text-sm">{m.vss_ref_doc_retention_hint()}</p>
+        <Input bind:value={eraseDelay} type="number" label={m.vss_ref_doc_erase_delay()} />
+        <p class="text-text-muted text-sm">{m.vss_ref_doc_erase_delay_hint()}</p>
       </section>
 
       {#if failure}<p class="text-red-err text-sm" role="alert">{failure}</p>{/if}

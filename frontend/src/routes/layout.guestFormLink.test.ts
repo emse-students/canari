@@ -16,6 +16,7 @@ vi.mock('$lib/stores/user', () => ({ currentUserId: () => user.id }));
 vi.mock('$lib/stores/auth', () => ({
   recoverSessionWithoutSavedUser: vi.fn(),
   leaveAfterPassingEnding: () => false,
+  startPendingRevocationRetry: () => {},
 }));
 vi.mock('$lib/utils/sessionProfileCheck', () => ({ checkSessionUserInBackground: vi.fn() }));
 vi.mock('$lib/stores/bootSession.svelte', () => ({

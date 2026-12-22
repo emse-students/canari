@@ -763,8 +763,9 @@
             {#if deco.content}<EmojiText
                 text={deco.content}
                 emojiStyle="canari"
-              />{:else if editable}<span style:opacity="0.45">{m.carte_text_placeholder()}</span
-              >{/if}
+              />{:else if editable}<span style:opacity="0.45">
+                {m.carte_text_placeholder()}
+              </span>{/if}
           </div>
 
           {#if dsel}

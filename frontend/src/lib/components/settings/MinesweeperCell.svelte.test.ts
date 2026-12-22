@@ -17,10 +17,15 @@ import { animationFactor } from '$lib/minesweeper/settings';
 
 /** The component's own `<style>` block. */
 const css = source.slice(source.indexOf('<style>'));
+/**
+ * The block as the browser sees it: the bundler unwraps `:global(...)` (the cell is a `Button`, so a class handed to it
+ * never reaches a scoped rule), and so does the injection below.
+ */
+const shipped = css.replace(/:global\(([^)]*)\)/g, '$1');
 
 describe('MinesweeperCell transition', () => {
   it('takes NO transition: a dig, a flag and a chord paint their final state at once (owner, 2026-11-28)', () => {
-    expect(css).toMatch(/\bbutton\s*\{[^}]*transition:\s*none/);
+    expect(css).toMatch(/:global\(\.ms-cell\)\s*\{[^}]*transition:\s*none/);
     expect(css).not.toContain('180ms');
   });
 
@@ -30,7 +35,7 @@ describe('MinesweeperCell transition', () => {
     // No filter anywhere: a lit cell is a static ring (the hint's drop-shadow glow was removed, 2026-12-16).
     expect(css).not.toMatch(/\bfilter\s*:/);
     expect(css).not.toContain('ms-hint');
-    const hidden = css.slice(css.indexOf('.ms-hidden {'));
+    const hidden = css.slice(css.indexOf('.ms-hidden) {'));
     expect(hidden.slice(0, hidden.indexOf('}'))).not.toContain('filter');
     expect(css).not.toContain('.ms-hidden:hover');
     expect(css).not.toContain('.ms-hidden:active');
@@ -51,7 +56,7 @@ describe('MinesweeperCell computed transition', () => {
 
   function durationAt(speed: Parameters<typeof animationFactor>[0]): string {
     const style = document.createElement('style');
-    style.textContent = css.replace(/<\/?style>/g, '');
+    style.textContent = shipped.replace(/<\/?style>/g, '');
     document.head.appendChild(style);
     const stage = document.createElement('div');
     stage.style.setProperty('--ms-anim', String(animationFactor(speed)));
@@ -72,7 +77,7 @@ describe('MinesweeperCell computed transition', () => {
   /** The cell's computed style with its own CSS injected, on a stage that sets the cell size. */
   function styleOf(state: 'hidden' | 'revealed'): CSSStyleDeclaration {
     const style = document.createElement('style');
-    style.textContent = css.replace(/<\/?style>/g, '');
+    style.textContent = shipped.replace(/<\/?style>/g, '');
     document.head.appendChild(style);
     const stage = document.createElement('div');
     stage.style.setProperty('--ms-cell', '40px');

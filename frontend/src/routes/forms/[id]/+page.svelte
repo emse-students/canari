@@ -20,7 +20,6 @@
     submitForm as submitFormService,
     checkSubmission,
     type CursusSlice,
-    getSubmission,
     cancelPendingSubmission,
     confirmSubmissionPayment,
     editFormAnswer,
@@ -85,6 +84,7 @@
   import type { PaymentReturnOutcome } from '$lib/forms/paymentReturnPoll';
   import { useFormReminder } from '$lib/posts/useFormReminder.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import FormHeader from '$lib/components/forms/FormHeader.svelte';
   import FormQuestion from '$lib/components/forms/FormQuestion.svelte';
   import FormBlock from '$lib/components/forms/FormBlock.svelte';
@@ -112,9 +112,6 @@
     firstMissingAnswer,
     formatAmount as formatCurrency,
     initialSelections,
-    isOrderEmpty,
-    ORDER_MISSING_ID,
-    revealOrderMissing,
     selectionsFromAnswers,
     isItemAnswered,
     missingAnswerMessage,
@@ -125,9 +122,7 @@
   import { commentKey, otherKey } from '$lib/forms/answerText';
   import { errorShownWhileUploading, setUploadBusy } from '$lib/forms/uploadWait';
   import { useFormWindow } from '$lib/forms/useFormWindow.svelte';
-  import { gridRequiredSwitchOn } from '$lib/forms/gridRequiredGate';
   import {
-    ArrowLeft,
     Check,
     CalendarDays,
     Bell,
@@ -162,7 +157,6 @@
   } from '$lib/forms/answerBounds';
   import { offersAnswerEdit } from '$lib/forms/answerEditGate';
   import { isOptionShutFor, OPTION_FULL, type FullOption } from '$lib/forms/optionQuota';
-  import { serverFormAnswerEdit } from '$lib/stores/appVersionCheck.svelte';
   import { FORM_PREVIEW_PARAM, isDraftForm, isPreview, offersOnlyCash } from '$lib/forms/publish';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { PAGE_WIDTHS } from '$lib/components/layout/pageWidth';
@@ -310,8 +304,7 @@
   let editing = $state<EditableAnswer | null>(null);
   /**
    * The respondent's own answers, read-only (owner, 2026-11-21): the server's rows of this account
-   * (`ownAnswers.ts`), none on an anonymous form; `null` when the estate does not serve them (older
-   * than `myAnswers`), and the page draws what it drew before.
+   * (`ownAnswers.ts`), none on an anonymous form; `null` until the check has been read.
    */
   let ownAnswers = $state<OwnAnswer[] | null>(null);
   /**
@@ -681,12 +674,12 @@
       if (!hasSubmitted && formOpensAtIso(f.opensAt)) {
         void reminder.load();
       }
-      if (offersAnswerEdit(f, !!userId, serverFormAnswerEdit())) void loadEditableAnswers(f.id);
+      if (offersAnswerEdit(f, !!userId)) void loadEditableAnswers(f.id);
       const own = ownAnswersOf(submission.myAnswers);
       ownAnswers = own;
       // An account that already answered keeps no draft of a new answer.
       if (hasSubmitted) clearAnswersDraft(f.id);
-      if (hasSubmitted && own) {
+      if (hasSubmitted) {
         // Their own answer, read-only, whether or not the form lets them change it.
         shownAnswer = f.allowMultipleSubmissions
           ? null
@@ -695,18 +688,6 @@
           selections = selectionsFromAnswers(f.items, shownAnswer.answers as Record<string, any>);
         } else {
           Log.d('FormView', `answered, no answer of theirs served (anonymous=${!!f.anonymous})`);
-        }
-      } else if (hasSubmitted) {
-        // [LEGACY] An estate older than `myAnswers`: the single answer, as the page always read it.
-        try {
-          const sub = await getSubmission(f.id);
-          if (stale()) return;
-          if (sub?.answers) selections = selectionsFromAnswers(f.items, sub.answers);
-        } catch (err) {
-          console.warn(
-            `[FormView] own answer read failed status=${refusalStatus(err) ?? 'transport'}`,
-            err
-          );
         }
       } else {
         // Answering: what was typed before and never sent comes back (a failed send, a kill). Nothing
@@ -1054,22 +1035,15 @@
   }
 
   /**
-   * Judges the answer as the send does - a required question, the order across the grids, what an
+   * Judges the answer as the send does - a required question, what an
    * anonymous form asks to be declared - and says the first problem where the reader is looking
    * (the question's own card, brought into view). ONE judgement for the real send and the preview's
    * "Tester l'envoi", so the test passes none of the answer-content refusals a send makes (the upload wait is
    * `refusedWhileUploading`, shared the same way). True when nothing holds the answer back.
    */
   async function answerHoldsNothingBack(): Promise<boolean> {
-    const missing = firstMissingAnswer(visibleItems, selections, gridSwitch);
+    const missing = firstMissingAnswer(visibleItems, selections);
     missingAnswer = missing;
-    if (missing?.itemId === null) {
-      // An empty ORDER is the form's, no card's: said once, announced, and brought into view.
-      Log.d('FormView', 'submit held: the order across the grids is empty');
-      error = '';
-      await revealOrderMissing();
-      return false;
-    }
     if (missing) {
       // Said on the question's own card, which is brought into view: the bar is far from it.
       error = '';
@@ -1712,22 +1686,9 @@
     if (!form) return 0;
     return visibleQuestions.filter((item) => isItemAnswered(item, selections[item.id])).length;
   });
-  /**
-   * Whether this estate stores each priced grid's own switch: off ([LEGACY], an estate older than
-   * it), a grid's flag means nothing and the ORDER is held empty-or-not across the grids.
-   */
-  const gridSwitch = $derived(gridRequiredSwitchOn());
   /** What `reachedEnd` waits on: `handleSubmit`'s own validation as a yes/no - every visible
-   * REQUIRED question answered - a required grid one unit of its own, or, before the switch
-   * ([LEGACY] `gridSwitch` off), one unit across the grids. */
-  const allRequiredAnswered = $derived(allRequiredAnsweredOf(visibleItems, selections, gridSwitch));
-  /**
-   * The empty-order sentence, shown after a send refused for it and only while the order is still
-   * empty: it goes the moment a unit is added. The form's, no card's (`MissingAnswer` itemId null).
-   */
-  const orderMissing = $derived(
-    missingAnswer?.itemId === null && isOrderEmpty(visibleItems, selections)
-  );
+   * REQUIRED question answered - a required grid one unit of its own. */
+  const allRequiredAnswered = $derived(allRequiredAnsweredOf(visibleItems, selections));
   const progressPct = $derived(totalCount > 0 ? Math.round((answeredCount / totalCount) * 100) : 0);
 
   $effect(() => {
@@ -1874,8 +1835,10 @@
 {#snippet statusChip(status: string)}
   <span
     class="rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap {statusClass(status)}"
-    data-testid="form-own-answer-status">{statusLabel(status)}</span
+    data-testid="form-own-answer-status"
   >
+    {statusLabel(status)}
+  </span>
 {/snippet}
 
 <!-- Who is answering and at which price category: a form whose grids price by category. -->
@@ -1907,29 +1870,15 @@
 <PageContainer width="reading">
   <!-- Back + Share -->
   <div class="mb-6 flex items-center justify-between">
-    <button
-      class="text-text-muted hover:text-text-main inline-flex items-center gap-1.5 text-sm font-semibold transition-colors"
-      onclick={leaveForm}
-    >
-      <ArrowLeft size={15} />
-      {m.common_back()}
-    </button>
+    <BackArrow onclick={leaveForm} label={m.common_back()} />
     {#if form}
       <div class="flex items-center gap-1">
-        <button
-          type="button"
-          onclick={copyFormLink}
-          class="text-text-muted hover:text-text-main hover:bg-cn-border/30 inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors"
-        >
+        <Button variant="ghost" size="compact" onclick={copyFormLink}>
           <Link size={13} />{m.form_view_share()}
-        </button>
-        <button
-          type="button"
-          onclick={() => (qrOpen = true)}
-          class="text-text-muted hover:text-text-main hover:bg-cn-border/30 inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors"
-        >
+        </Button>
+        <Button variant="ghost" size="compact" onclick={() => (qrOpen = true)}>
           <QrCode size={13} />{m.qr_button()}
-        </button>
+        </Button>
       </div>
     {/if}
   </div>
@@ -1943,9 +1892,6 @@
   {:else if error && !form}
     <div class="border-cn-border space-y-3 rounded-3xl border bg-(--cn-surface) p-10 text-center">
       <p class="text-red-err font-semibold">{error}</p>
-      <button class="text-text-muted text-sm hover:underline" onclick={leaveForm}
-        >{m.common_back()}</button
-      >
     </div>
   {:else if form}
     {#if fromCopy}
@@ -2028,20 +1974,18 @@
           {m.form_view_opens_at({ date: formatFormOpensAt(form.opensAt) })}
         </p>
         {#if reminder.loaded}
-          <button
-            type="button"
+          <Button
+            variant={reminder.subscribed ? 'primary' : 'secondary'}
+            size="compact"
             onclick={reminder.toggle}
             disabled={reminder.toggling}
-            class="flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-colors {reminder.subscribed
-              ? 'text-on-accent bg-accent hover:bg-accent-hover'
-              : 'bg-amber-warn/20 text-amber-warn-text hover:bg-amber-warn/30'}"
           >
             {#if reminder.subscribed}
               <BellOff size={13} />{m.form_view_reminder_active()}
             {:else}
               <Bell size={13} />{m.form_view_remind_me()}
             {/if}
-          </button>
+          </Button>
         {/if}
       </div>
     {/if}
@@ -2375,17 +2319,6 @@
       <PaymentMethodChoice bind:method={paymentMethodChoice} />
     {/if}
 
-    <!-- ── The empty order: the form's, announced, gone once a unit is added ── -->
-    {#if orderMissing}
-      <div
-        id={ORDER_MISSING_ID}
-        role="alert"
-        class="border-red-err/30 bg-red-err/10 text-red-err mt-4 rounded-2xl border px-4 py-3 text-sm font-medium dark:bg-red-950/20"
-      >
-        {m.form_view_error_order_empty()}
-      </div>
-    {/if}
-
     <!-- ── Error ── -->
     {#if shownError}
       <div
@@ -2465,9 +2398,9 @@
           {:else if submitted}
             <!-- ONE LINE when it fits, wraps when it does not (owner, 2026-11-14): status and short edit action share a row; the sent button already carries the check, so neither text carries an icon. -->
             <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span class="text-green-ok text-sm font-bold whitespace-nowrap"
-                >{m.form_view_response_sent()}</span
-              >
+              <span class="text-green-ok text-sm font-bold whitespace-nowrap">
+                {m.form_view_response_sent()}
+              </span>
               <!-- One answer to this form: it is reopened from here (several: the list above). -->
               {#if !form.allowMultipleSubmissions && editableAnswers.length > 0}
                 <Button

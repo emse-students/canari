@@ -726,12 +726,21 @@ export interface OutboxDeps {
  * An entry of which only the NEWEST per conversation needs to be sent - a read watermark, merged as
  * `max` on every receiver. See history-reconciliation, "The sender says only what is new".
  */
-export interface LatestWins {
-  /** What this entry carries; larger is newer. */
-  value: number;
-  /** What a queued entry carries when it is of the same kind, else null (it is left alone). */
-  valueOf: (queued: OutboxEntry) => number | null;
-}
+export type LatestWins =
+  | {
+      /** What this entry carries; larger is newer. */
+      value: number;
+      /** What a queued entry carries when it is of the same kind, else null (it is left alone). */
+      valueOf: (queued: OutboxEntry) => number | null;
+    }
+  | {
+      /**
+       * The entry being queued is ALWAYS the newest (its caller serialises the encode and the enqueue), so it
+       * is never covered by a queued one and supersedes every queued entry `matches` accepts.
+       */
+      always: true;
+      matches: (queued: OutboxEntry) => boolean;
+    };
 
 /** Options of {@link OutboxController.enqueue}. */
 export interface EnqueueOptions {
@@ -1711,37 +1720,6 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
       return;
     }
     if (getIsTabLeader()) return;
-    // LEGACY SHIM (docs/wiki/legacy-compatibility.md): a leader tab of the previous build, during a
-    // rolling deploy, publishes these three without `conversationId`. THE QUEUE ENTRY IS USUALLY
-    // GONE by the time this tab looks (the old leader deletes it right after posting `sent` or
-    // `retired`), so the entry is read first and the rows THIS TAB HOLDS second: the one conversation
-    // holding an OWN row of that id is the message's. A peer's row of the same id is never picked,
-    // and two own rows of one id are ambiguous - accused, nothing patched.
-    if (
-      (event.type === 'outbox_entry_sent' ||
-        event.type === 'outbox_entry_failed' ||
-        event.type === 'outbox_entry_retired') &&
-      !event.conversationId
-    ) {
-      void readQueue('legacy tab event').then((queue) => {
-        const queued = queue.find((e) => e.id === event.messageId)?.conversationId;
-        const held = queued ? [] : ownConversationsHolding(event.messageId);
-        const conversationId = queued ?? (held.length === 1 ? held[0] : undefined);
-        if (!conversationId) {
-          // NONE HELD is routine in the deploy window (a conversation not loaded here, a control
-          // entry on a peer's message): said, not accused. Only an AMBIGUOUS id is a defect.
-          const line = `[OUTBOX] ${event.messageId.slice(0, 8)}… ${event.type} from a tab that names no conversation, ${held.length > 1 ? 'and several conversations hold an own row of it' : 'and no queue entry or own row is held here'} - nothing is patched`;
-          if (held.length > 1) console.warn(line);
-          else log(line);
-          return;
-        }
-        log(
-          `[OUTBOX] ${event.messageId.slice(0, 8)}… ${event.type} carried no conversation (older leader tab) - read from ${queued ? 'its queue entry' : 'the own row held here'}`
-        );
-        onTabOutboxEvent({ ...event, conversationId });
-      });
-      return;
-    }
     if (event.type === 'outbox_entry_retired') {
       // ONLY A MESSAGE THIS TAB HOLDS: a reason for any other would sit in the map for the session,
       // and the row, when it loads, reads its own reason from the store anyway.
@@ -1775,13 +1753,6 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     if (event.content) updateMessageContent(event.messageId, event.content, event.conversationId);
   };
   const unsubscribeTabOutbox = subscribeTabOutboxEvents(onTabOutboxEvent);
-
-  /** The map keys of the conversations holding an OWN row of `messageId` (the legacy shim's lookup). */
-  function ownConversationsHolding(messageId: string): string[] {
-    return [...conversations]
-      .filter(([, convo]) => convo.messages.some((m) => m.id === messageId && m.isOwn))
-      .map(([key]) => key);
-  }
 
   /**
    * Locates a message in ITS OWN conversation: the one it was queued for, followed through a re-key
@@ -5889,6 +5860,10 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
     for (const queued of snapshot) {
       if (queued.conversationId !== entry.conversationId || queued.id === entry.id) continue;
       if (cancelled.has(queued.id)) continue;
+      if ('always' in latestWins) {
+        if (latestWins.matches(queued)) siblings.push(queued);
+        continue;
+      }
       const value = latestWins.valueOf(queued);
       if (value === null) continue;
       if (value >= latestWins.value) return 'covered';
@@ -5937,7 +5912,7 @@ export function createOutbox(deps: OutboxDeps): OutboxController {
           const found = supersededBy(entry, opts.latestWins, snapshot);
           if (found === 'covered') {
             log(
-              `[OUTBOX] ${entry.id.slice(0, 8)}… (${entry.kind}) not queued: an unsent entry for ${entry.conversationId.slice(0, 8)}… already carries ${opts.latestWins.value} or more`
+              `[OUTBOX] ${entry.id.slice(0, 8)}… (${entry.kind}) not queued: an unsent entry for ${entry.conversationId.slice(0, 8)}… already carries as much`
             );
             return;
           }

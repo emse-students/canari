@@ -1,6 +1,6 @@
 ## Infrastructure: image pins, root images, advisories and dated shims
 
-target: 1.11.3
+target: 1.12.2
 
 ### The server images keep themselves up to date: pinned digests, Dependabot, a server-only release and a weekly scan
 
@@ -9,20 +9,15 @@ Goal (owner, 2026-11-16 and 2026-11-19): a vulnerable base image is replaced wit
 Left:
 
 - **The server-only release kind does not exist** in `release_kind()` (`.github/scripts/lib/release-preconditions.sh`). A label such as `-server.N` is already a valid pre-release, so the kind needs its own tag shape, and `release.yml` must skip the stores and the version bump behind a health check and an automatic rollback to the previous images. Until then the scan (`scheduled.yml` `deployed-images`, `deployed-image-issues.sh`) only opens the issue and cannot trigger a release for a digest bump already merged on `main`.
-- **The authentik server image is the one unpinned digest**: the release gate (`ak_pin_image` / `ak_decide`) reads `infrastructure/authentik/compose.yml` as one literal orderable version. Teach the gate a `tag@digest` line, then delete its `EXEMPT` row in `.github/scripts/tests/image-digest-pins.test.mjs`.
+- **The authentik server image is the one unpinned digest**: the release gate (`ak_pin_image` / `ak_decide`) reads `infrastructure/authentik/compose.yml` as one literal orderable version. Teaching it a `tag@digest` line is NOT a repository-only change (read 2026-12-22): the host's own compose file builds the reference from `${AUTHENTIK_IMAGE}:${AUTHENTIK_TAG}` alone, `deploy-stack.sh` writes only the tag into the stack's `.env` and checks `compose config --images` against the pin, and the gate's reader sits in `release-preconditions.sh` (owner-held). It closes in this order: (a) the host's compose line takes a digest (a host action, the school IT department's agreement first), (b) `ak_pin_image`, `ak_tag_of` and the `config --images` check in `deploy-stack.sh` accept `tag@digest`, with `authentik-release.test.sh` flipping its "a digest pin is refused" case, (c) the owner (or the lead on his files) lets the gate call the new reader, (d) the `EXEMPT` row of `image-digest-pins.test.mjs` goes.
 
 Check: a merged digest bump on `main` produces a server-only release with no store build, and a failing health check rolls back.
 
-### P3 - the Debian trixie base for the two Rust runtimes, and one MiConnect hardening still to do
+### P3 - nginx root and the two dev checks (the media-service, the trixie base shipped, MiConnect impersonation merged and applied by the 1.12.2 stable)
 
-(1) `Dockerfile.chat-gateway` and `Dockerfile.call-service` still build `FROM debian:bookworm-slim`; the target is the trixie base. (2) Under MiConnect, impersonation is to be disabled; it is not set anywhere in `infrastructure/authentik/`, so the first step is to state where it is set ([decisions](../decisions/decided-by-the-user-on-2026-10-23-bookings-redesign-sharing-reels-calls.md)).
+(1) `Dockerfile.frontend` (nginx) runs as `nginx` (2026-12-21), still on port 80, with NO file capability: the compose `sysctls` `net.ipv4.ip_unprivileged_port_start: 0` (prod, dev, local) lets uid 101 bind it, and the pid file sits under `/tmp`. **A first version put `setcap cap_net_bind_service` on the binary and broke the dev deploy of 1.12.1-alpha.7**: every worker then held `CapPrm` 0x400, the rolling read runs `docker exec -u 101` with an empty permitted set, the kernel's ptrace check refused it, `readlink` on each fd returned nothing and the pairing check read `?` until it gave up (the old replica stayed up, dev stayed on alpha.6). The rolling fixture's frontend now runs non-root like the real image, so `deploy-rolling.test.sh` meets that read; `image-user.test.mjs` requires no capability and the sysctl. **Check on dev once the next alpha is deployed:** the frontend is healthy, `docker top` shows a non-root master and workers, and a release replaces it with overlap (the pairing read prints a number, never `?`). Rolling target files are written mode 644 so the non-root nginx reads them.
 
-### P3 - two service images still run as root: the nginx frontend and media-service (Trivy DS-0002, 2026-10-23, narrowed 2026-11-11)
-
-Both are in `ROOT_ALLOWED` of `.github/scripts/tests/image-user.test.mjs`; the test fails the day one gains a `USER`, until its row is deleted.
-
-- **`Dockerfile.frontend` (nginx).** It binds port 80 and writes its pid and temp files under root-owned paths. The move: listen above 1024 (`nginx-unprivileged` does 8080) and change that port together in the edge's upstream lists, both compose files, the rolling-replace scripts and their fixture.
-- **`Dockerfile.media-service`.** Since slice 5 the service mounts no writable volume: `live_segments` and `upload_sessions` are gone and `media_meta` is read-only (`docker-compose.prod.yml`, `docker-compose.dev.yml`). The re-own plan this entry once carried is obsolete: root-owned 755 directories stay readable by uid 1000, so the move is a `USER bun` line at the end of `infrastructure/local/Dockerfile.media-service` plus deleting its `ROOT_ALLOWED` row. Check on dev: `id` reads uid 1000, the one-time legacy import still reads `media_meta`, one upload and one live segment pass. Removing the legacy import (see the media entry) makes it moot.
+(2) Check on dev once the next alpha is deployed: `media-service` reads uid 1000 (`id`), the one-time legacy import still reads `media_meta`, one upload and one live segment pass; `chat-gateway` and `call-service` answer their healthchecks on the trixie base.
 
 ### Watch - two dev chunk URLs answered 522 at the Cloudflare edge for a while (2026-12-14)
 

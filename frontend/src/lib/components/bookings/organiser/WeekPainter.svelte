@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import {
     DAY_SLOTS,
     GRAIN_MIN,
@@ -215,8 +216,8 @@
             >
               <!-- The exact and the keyboard's route: a press on the run itself paints, so the
                    run has its own button, which the grid's gesture never sees. -->
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 data-run-edit
                 class="ui-icon-button ui-icon-button--sm bg-cn-surface border-cn-border text-text-main absolute top-0 right-0 z-10 rounded border"
                 aria-label={m.bookings_avail_run_aria({
@@ -229,7 +230,7 @@
                 onclick={() => select({ day, start, end })}
               >
                 <Pencil size={11} />
-              </button>
+              </Button>
             </div>
           {/each}
         </div>
@@ -278,13 +279,9 @@
           {refused === 'order' ? m.bookings_avail_problem_order() : m.bookings_avail_run_refused()}
         </p>
       {/if}
-      <button
-        type="button"
-        onclick={() => (picked = null)}
-        class="border-cn-border text-text-main hover:border-accent/40 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors"
-      >
+      <Button variant="secondary" size="compact" onclick={() => (picked = null)}>
         {m.bookings_avail_run_close()}
-      </button>
+      </Button>
     </div>
   {/if}
   <p class="text-text-muted px-1 pt-2 text-xs">

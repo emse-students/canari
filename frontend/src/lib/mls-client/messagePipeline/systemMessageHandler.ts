@@ -13,6 +13,7 @@ import {
   mkChannelInviteEnvelope,
   mkChannelInviteSentEnvelope,
   channelInviteMessageId,
+  groupNameNoticeId,
 } from '$lib/envelope';
 import { resolveDisplayNames } from '$lib/utils/users/displayName';
 import {
@@ -116,6 +117,7 @@ import {
   parseClearedMarks,
   withSeedRaisedTo,
 } from '$lib/utils/chat/discussionsClearedFrame';
+import { CALENDAR_PERSONAL_EVENT } from '$lib/timetable/personalLayerFrame';
 import { resolveConversationKey } from '$lib/utils/chat/openConversationFromId';
 import { recordNativeReadElsewhere } from '$lib/utils/nativeNotification';
 import {
@@ -146,14 +148,14 @@ export interface SystemEventContext extends MessageHandlerDeps {
   /** Normalised (lowercase) sender user id. */
   senderNorm: string;
   /**
-   * The frame's OWN id, as the sender minted it (`mkVisibleSystem`), or undefined for a frame from
-   * a build that sent none.
+   * The frame's OWN id, as the sender minted it (`mkVisibleSystem`), or undefined for a frame that
+   * sent none (a transport frame, or a silent `groupNamed` statement whose notice derives its id).
    *
    * It is what makes a notice written here the SAME ROW as the one the archive replay writes for
    * the same event, and as the one a peer's `history_bundle` carries - all three compare ids, and
    * before this existed all three minted their own, so one membership change drew one bubble per
-   * replay and per bundle. Undefined keeps the old behaviour for an old frame, which is a
-   * duplicate-prone row this build cannot repair: see `docs/wiki/legacy-compatibility.md`.
+   * replay and per bundle. A notice with no id, and none derivable, is REFUSED (`writeNotice`), never
+   * given a random one.
    */
   messageId?: string;
   /**
@@ -861,6 +863,63 @@ async function applyDiscussionsCleared(
   log(`${tag} ${applied}/${marks.length} badge(s) cleared`);
 }
 
+/** A dropped snapshot is asked for again: the durable mark makes this device announce its own next. */
+async function markLost(userId: string): Promise<void> {
+  const { markPersonalLayerLost } = await import('$lib/timetable/personalLayerLost');
+  markPersonalLayerLost(userId);
+}
+
+/**
+ * Applies one `calendar_personal` frame: a snapshot of the Calendrier's personal layer sent by one of
+ * the account's own devices on its self thread. Refused unless it is the account's own frame on its
+ * self thread (a member of any other group must not write the layer). The merge, the sealed copy and
+ * the answer to a peer that lacked something are in `timetable/personalLayerSync.ts`.
+ *
+ * A frame that cannot be kept (a self row this device still types `group`, no device key, a copy it
+ * cannot examine) is consumed, so the drop is MARKED durably (`personalLayerLost.ts`) and this device
+ * announces its own snapshot at its next flush: the devices holding more answer.
+ */
+async function applyCalendarPersonal(
+  data: Record<string, unknown>,
+  ctx: SystemEventContext
+): Promise<void> {
+  const { conversations, convoKey, senderNorm, userId, log } = ctx;
+  const tag = `[CAL-PERSONAL] snapshot from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}...`;
+  log(`${tag} received`);
+  if (
+    senderNorm !== userId.toLowerCase() ||
+    conversations.get(convoKey)?.conversationType !== 'self'
+  ) {
+    console.error(`${tag} REFUSED: not this account's own frame on its self thread`);
+    // Another account's frame is nothing to ask again for; our own on a row not yet typed self is.
+    if (senderNorm === userId.toLowerCase()) await markLost(userId);
+    return;
+  }
+  const key = ctx.deviceKey();
+  if (!key) {
+    console.error(
+      `${tag} NOT KEPT: no device key in hand; this device asks again at its next announcement`
+    );
+    await markLost(userId);
+    return;
+  }
+  const { receivePersonalSnapshot } = await import('$lib/timetable/personalLayerSync');
+  // The device the delivery says sent the frame must be the snapshot's own: acknowledgements are credited to it.
+  const outcome = await receivePersonalSnapshot(
+    userId,
+    key,
+    convoKey,
+    data,
+    ctx.deliveryMeta?.senderDeviceId
+  );
+  if ('refused' in outcome) {
+    console.error(`${tag} REFUSED: ${outcome.refused}`);
+    return;
+  }
+  if (outcome.dropped > 0) console.error(`${tag} ${outcome.dropped} unreadable entry(ies) dropped`);
+  log(`${tag} merged=${outcome.merged} answered=${outcome.answered}`);
+}
+
 /**
  * Dispatches a decoded MLS system event to the appropriate handler.
  *
@@ -908,6 +967,15 @@ export async function handleSystemEvent(
    */
   const writeNotice = async (content: string, id: string | undefined): Promise<void> => {
     const dated = receivedNoticeTime(sentAt, deliveryMeta?.queuedCreatedAt);
+    if (!id) {
+      // No id-less notice is drawn any more (floor 1.12.0, legacy-compatibility): a random id here is
+      // exactly the row a replay and a bundle would duplicate. The senders mint one (`mkVisibleSystem`)
+      // or derive one both ends compute alike (`groupNameNoticeId`); reaching this means a route lost it.
+      console.error(
+        `[NOTICE] REFUSED to draw '${event}' from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}...: ${dated ? 'the frame carries no message id and none is derivable' : 'there is no date to derive an id from (no sentAt, no server time)'} - an id minted on this device would duplicate on every replay`
+      );
+      return;
+    }
     if (!dated) {
       console.error(
         `[NOTICE] REFUSED to draw '${event}' from ${senderNorm.slice(0, 8)} in ${convoKey.slice(0, 8)}… (id ${id?.slice(0, 8) ?? 'none'}): the frame carries no sentAt and its delivery no server time - no durable instant dates it, and this device's clock is not one`
@@ -1512,7 +1580,19 @@ export async function handleSystemEvent(
           { newName: outcome.row.name },
           senderNorm
         );
-        if (text) await writeNotice(text, messageId);
+        // A statement carries no id of its own: derive one every device (and a replay) computes alike.
+        const noticeId =
+          messageId ??
+          groupNameNoticeId(
+            convoKey,
+            senderNorm,
+            outcome.row.name,
+            // The signed `sentAt` alone: `applyNameStatement` refuses a frame without it, so a
+            // statement that reaches here always has one, and no server-time form can diverge.
+            sentAt
+          );
+        log(`[GROUP_NAME] notice id ${noticeId ?? 'none'} (${messageId ? 'frame' : 'derived'})`);
+        if (text) await writeNotice(text, noticeId);
       }
     } else if ('refused' in outcome) {
       reportRenameRefusal(convo.id, outcome.refused, where);
@@ -2527,6 +2607,11 @@ export async function handleSystemEvent(
 
   if (event === DISCUSSIONS_CLEARED_EVENT) {
     await applyDiscussionsCleared(data, ctx);
+    return true;
+  }
+
+  if (event === CALENDAR_PERSONAL_EVENT) {
+    await applyCalendarPersonal(data, ctx);
     return true;
   }
 

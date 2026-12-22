@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
   import { markQueueSeen } from '$lib/admin/adminQueueCounts.svelte';
@@ -162,11 +163,7 @@
       ></div>
     </div>
   {:else if events.length === 0}
-    <div
-      class="border-cn-border text-text-muted rounded-2xl border border-dashed px-6 py-12 text-center text-sm"
-    >
-      {m.admin_agenda_empty()}
-    </div>
+    <EmptyState layout="inline" titleLevel="p" title={m.admin_agenda_empty()} />
   {:else}
     <ul class="space-y-3">
       {#each events as ev (ev.id)}
@@ -217,13 +214,14 @@
                 </a>
               {/each}
             </p>
-            <button
+            <Button
+              variant="bare"
               type="button"
               onclick={() => (previewEvent = ev)}
               class="text-text-main hover:text-accent-text block text-left font-bold transition-colors"
             >
               {ev.title}
-            </button>
+            </Button>
             <p class="text-text-muted text-xs">{formatEventDateTimeRange(ev)}</p>
             {#if ev.description?.trim()}
               <p class="text-text-muted line-clamp-2 text-sm whitespace-pre-wrap">
@@ -307,9 +305,9 @@
       {m.admin_agenda_reject_modal_desc()}
     </p>
     <div class="space-y-1.5">
-      <span class="text-text-muted text-xs font-semibold"
-        >{m.admin_agenda_reject_reason_label()}</span
-      >
+      <span class="text-text-muted text-xs font-semibold">
+        {m.admin_agenda_reject_reason_label()}
+      </span>
       <Textarea
         bind:value={rejectReason}
         rows={3}

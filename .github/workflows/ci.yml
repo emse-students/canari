@@ -105,6 +105,7 @@ jobs:
       ts-matrix: ${{ steps.matrix.outputs.ts }}
       run-frontend: ${{ steps.matrix.outputs.frontend }}
       run-frontend-build: ${{ steps.matrix.outputs.frontend_build }}
+      run-visual: ${{ steps.matrix.outputs.visual }}
       run-harness: ${{ steps.matrix.outputs.harness }}
       run-android: ${{ steps.matrix.outputs.android }}
       run-android-app: ${{ steps.matrix.outputs.android_app }}
@@ -1151,7 +1152,7 @@ jobs:
       # would restore a large directory this job never reads. The Swatinem cache this action
       # carries is scoped to `frontend/src-tauri`, and it keys on the target and the lock.
       - name: Setup Rust
-        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           target: aarch64-linux-android,armv7-linux-androideabi
           cache-workspaces: frontend/src-tauri
@@ -1492,12 +1493,6 @@ jobs:
             (cd "apps/$s" && bun install --frozen-lockfile --silent)
           done
           make test-migration-baseline
-
-      # The raw-controls ratchet may only go down, and only a comparison with the base can see a
-      # hand edit raise it (docs/wiki/frontend/controls.md). HEAD^1 is the base of a pull request's
-      # synthesised merge commit, and the previous main for a push.
-      - name: Raw-controls ratchet is not raised
-        run: bun .github/scripts/ratchet-not-raised.mjs HEAD^1
 
       # `.github/scripts/` is the only code in this repository that MERGES things, so it is linted
       # rather than merely parsed. This step was refused once, for the right reason - the linter was
@@ -1860,6 +1855,161 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: bash .github/scripts/upstream-monitor-freshness.sh
+
+  # =================================================================================================
+  # VISUAL DIFF (docs/wiki/frontend/demo-mode.md, "Before and after on a pull request")
+  # The same screens of the demo build on the base and on the pull request, light and dark, phone and
+  # desktop, compared pixel for pixel; ONE comment shows the ones that differ.
+  #
+  # NOT PART OF `CI passed`, deliberately (owner, 2026-12-16): a difference is information for the
+  # reviewer, never a verdict. `ci-passed-gate.test.mjs` names these two jobs as the only exemption. A
+  # crash of the TOOL still shows: the job goes red here, and `visual-comment` says so on the pull
+  # request.
+  #
+  # TWO JOBS, SO NO UNTRUSTED CODE EVER HOLDS A WRITE TOKEN. `visual-shoot` builds and runs the pull
+  # request's code with `contents: read` only (a fork's token is read-only anyway) and ends in an
+  # ARTIFACT. `visual-comment` has the write permissions, runs only code checked out from the BASE
+  # commit, treats the artifact as data (every name is checked against the base's own screen list)
+  # and is skipped for a fork. The fork's reviewer reads the artifact and the job summary instead.
+  # =================================================================================================
+  visual-shoot:
+    name: Visual diff - shoot
+    needs: [changes]
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.run-visual == 'true' && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      # The pull request's synthesised merge commit, and the base it merges into: the difference is
+      # exactly what the merge changes.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: "head/.bun-version"
+
+      - name: Build the demo of the pull request
+        working-directory: head/frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run demo:build
+
+      # A base from before the demo existed has nothing to compare: said, never failed.
+      - name: Build the demo of the base
+        id: base
+        working-directory: base/frontend
+        run: |
+          if ! grep -q '"demo:build"' package.json; then
+            echo "The base has no demo build yet."
+            echo "status=no-base-demo" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          bun install --frozen-lockfile
+          bun run demo:build
+          echo "status=ok" >> "$GITHUB_OUTPUT"
+
+      # BOTH SIDES ARE SHOT BY THE PULL REQUEST'S TOOL: a change to the shooter must not look like a
+      # change to the interface.
+      - name: Shoot both
+        if: steps.base.outputs.status == 'ok'
+        run: |
+          bun head/tools/demo-screenshots/shoot.mjs --build base/frontend/build --out shots/before
+          bun head/tools/demo-screenshots/shoot.mjs --build head/frontend/build --out shots/after
+
+      - name: Compare
+        env:
+          BASE_STATUS: ${{ steps.base.outputs.status }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mkdir -p visual
+          if [ "$BASE_STATUS" = "ok" ]; then
+            bun head/tools/demo-screenshots/compare.mjs --before shots/before --after shots/after --out visual
+          else
+            echo '{"differing":[],"identical":0,"missing":[]}' > visual/report.json
+          fi
+          echo "$BASE_STATUS" > visual/status.txt
+          echo "$PR_NUMBER" > visual/pr.txt
+          {
+            echo "### Visual diff"
+            echo
+            echo '```json'
+            cat visual/report.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the pictures
+        uses: actions/upload-artifact@v7
+        with:
+          name: visual-diff
+          path: visual
+          retention-days: 14
+
+  visual-comment:
+    name: Visual diff - comment
+    needs: [changes, visual-shoot]
+    # `!cancelled()`: a crashed shooter is the one case that most needs a word on the pull request, but
+    # a CANCELLED run (a newer push replaced it) says nothing: the script reads the shoot result and
+    # only `failure` is a crash. A fork's token cannot write, and its code must not be given one; a
+    # Dependabot run has no interface change worth a comment.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.run-visual == 'true' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # One publisher per pull request, and none ever cancelled or dropped: a group holds ONE pending run,
+    # so a single shared group would drop a third pull request's publish. Two pull requests may push
+    # the pictures branch at once: the script's push is a compare-and-swap that refetches and redoes the
+    # publish when it loses, with no timer.
+    concurrency:
+      group: visual-diff-publish-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # BASE CODE ONLY: this job holds a write token. The checkout is of the base commit, and nothing
+      # the pull request wrote is executed here.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: "trusted/.bun-version"
+
+      - name: Fetch the pictures
+        if: needs.visual-shoot.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: visual-diff
+          path: art
+
+      - name: Publish the pictures and update the comment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHOOT_RESULT: ${{ needs.visual-shoot.result }}
+        run: |
+          if [ ! -f trusted/.github/scripts/visual-diff-publish.sh ]; then
+            echo "::notice::The base has no visual-diff publisher yet (this pull request adds it): nothing to publish."
+            exit 0
+          fi
+          bash trusted/.github/scripts/visual-diff-publish.sh
 
   ci-passed:
     name: CI passed

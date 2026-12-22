@@ -137,18 +137,18 @@
     class="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-start gap-2 p-3 pt-[calc(var(--safe-area-inset-top,0px)+0.75rem)]"
   >
     <div class="pointer-events-auto flex items-center gap-2">
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class={roundButton}
         aria-label={m.reels_review_edit()}
         title={m.reels_review_edit()}
         onclick={() => onedit?.()}
       >
         <Pencil size={22} strokeWidth={2.5} />
-      </button>
+      </Button>
       {#if !isImage && soundRemoval}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           class="{roundButton} {soundRemoved ? 'text-accent' : ''}"
           aria-label={soundRemoved ? m.reels_review_sound_restore() : m.reels_review_sound_remove()}
           title={soundRemoved ? m.reels_review_sound_restore() : m.reels_review_sound_remove()}
@@ -161,17 +161,17 @@
           {:else}
             <Volume2 size={22} strokeWidth={2.5} />
           {/if}
-        </button>
+        </Button>
       {/if}
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class={roundButton}
         aria-label={m.reels_review_discard()}
         title={m.reels_review_discard()}
         onclick={ondiscard}
       >
         <X size={24} strokeWidth={2.5} />
-      </button>
+      </Button>
     </div>
     {#if soundRemoved}
       <p
@@ -201,8 +201,8 @@
         {secondaryLabel}
       </Button>
     {/if}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       class="text-on-accent bg-accent hover:bg-accent-hover pointer-events-auto inline-flex min-w-0 items-center gap-2 rounded-full px-5 py-3 text-sm font-bold outline-none focus-visible:ring-2 focus-visible:ring-white"
       aria-label={nextAriaLabel}
       onclick={onnext}
@@ -214,6 +214,6 @@
       {:else}
         <ArrowRight size={18} strokeWidth={2.5} class="shrink-0" />
       {/if}
-    </button>
+    </Button>
   </div>
 </div>

@@ -2,6 +2,7 @@
   import { intlLocale } from '$lib/utils/intlLocale';
   import { paidMethodOf } from '$lib/forms/paymentMethod';
   import { ChevronDown, ChevronRight, Download, X } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import type { Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import { reportClipped } from '$lib/actions/reportClipped';
@@ -238,8 +239,10 @@
       {#if sub.reference}<span class="font-mono text-xs">{sub.reference}</span>{/if}
       <span
         class="bg-control-fill text-text-main rounded-full px-2 py-0.5 text-xs font-bold"
-        data-testid="guest-badge">{m.form_submitter_guest()}</span
+        data-testid="guest-badge"
       >
+        {m.form_submitter_guest()}
+      </span>
     </span>
   {:else}
     {submitterName(sub)}
@@ -249,13 +252,16 @@
 <!-- Disabled, rather than absent, when the panel holds nothing new: the control keeps its place in
      the row, so the columns of a table whose rows differ still line up under their headers. -->
 {#snippet expandControl(sub: Submission, answered: AnsweredItem[], drawn: FormItem[])}
-  <button
+  <Button
+    variant="ghost"
+    size="compact"
+    icon
     onclick={() => toggle(sub.id)}
     disabled={panelAddsNothing(answered, drawn, (itemId) =>
       clippedCells.has(cellKey(sub.id, itemId))
     )}
-    class="ui-icon-button text-text-muted hover:text-text-main hover:bg-cn-border/30 rounded-lg transition-colors disabled:opacity-30"
     aria-expanded={expanded[sub.id] === true}
+    aria-label={expanded[sub.id] ? m.form_list_answers_hide() : m.form_list_answers_show()}
     title={expanded[sub.id] ? m.form_list_answers_hide() : m.form_list_answers_show()}
   >
     {#if expanded[sub.id]}
@@ -263,19 +269,22 @@
     {:else}
       <ChevronRight size={16} />
     {/if}
-  </button>
+  </Button>
 {/snippet}
 
 {#snippet deleteControl(sub: Submission)}
   {@render rowActions?.(sub)}
-  <button
+  <Button
+    variant="ghost"
+    size="compact"
+    icon
     onclick={() => onDelete(sub)}
     disabled={deletingId === sub.id}
-    class="ui-icon-button text-text-muted hover:bg-red-err/10 rounded-lg transition-colors hover:text-red-600 disabled:opacity-50"
+    aria-label={m.form_list_delete_response_title()}
     title={m.form_list_delete_response_title()}
   >
     <X size={13} />
-  </button>
+  </Button>
 {/snippet}
 
 <!-- Every answer this person gave, label above value. A two-column grid from `sm` up, because a
@@ -295,16 +304,16 @@
           </dt>
           {#if file}
             <dd class="mt-0.5">
-              <button
-                type="button"
+              <Button
+                variant="bare"
                 onclick={() => void downloadFile(file)}
                 disabled={downloadingFileId === file.id}
-                class="text-text-main hover:text-accent-text inline-flex max-w-full items-center gap-1.5 text-sm font-medium underline-offset-2 hover:underline disabled:opacity-50"
+                class="text-text-main hover:text-accent-text inline-flex max-w-full items-center gap-1.5 text-sm font-medium underline-offset-2 hover:underline"
                 title={m.form_answer_file_download()}
               >
                 <Download size={14} class="shrink-0" />
                 <span class="truncate">{file.name}</span>
-              </button>
+              </Button>
             </dd>
             {#if sub.userId === null}
               <!-- A guest's file: stored after its type and size were read, never opened (decision 2026-12-17). -->
@@ -338,9 +347,9 @@
     <thead>
       <tr class="text-text-muted border-cn-border border-b text-left text-xs font-bold">
         <th class="w-10 pb-2"><span class="sr-only">{m.form_list_answers_show()}</span></th>
-        <th class="pr-4 pb-2 whitespace-nowrap"
-          >{anonymous ? m.form_list_col_week() : m.form_list_col_date()}</th
-        >
+        <th class="pr-4 pb-2 whitespace-nowrap">
+          {anonymous ? m.form_list_col_week() : m.form_list_col_date()}
+        </th>
         {#if !anonymous}
           <th class="pr-4 pb-2 whitespace-nowrap">{m.form_list_col_name()}</th>
         {/if}
@@ -374,9 +383,9 @@
         {@const answered = answersById.get(sub.id) ?? []}
         <tr class="text-text-main">
           <td class="py-2">{@render expandControl(sub, answered, columns)}</td>
-          <td class="text-text-muted py-2 pr-4 font-mono text-xs whitespace-nowrap"
-            >{formatDate(sub.createdAt)}{@render editedMark(sub)}</td
-          >
+          <td class="text-text-muted py-2 pr-4 font-mono text-xs whitespace-nowrap">
+            {formatDate(sub.createdAt)}{@render editedMark(sub)}
+          </td>
           {#if !anonymous}
             <td class="py-2 pr-4 whitespace-nowrap">{@render submitter(sub)}</td>
           {/if}
@@ -414,8 +423,10 @@
             <td
               class="py-2 pr-4 text-xs font-medium {sub.paymentStatus === 'refunded'
                 ? 'line-through'
-                : ''}">{formatAmount(sub.totalPaid)}</td
+                : ''}"
             >
+              {formatAmount(sub.totalPaid)}
+            </td>
           {/if}
           <td class="py-2">
             <div class="flex items-center justify-end gap-1">{@render deleteControl(sub)}</div>

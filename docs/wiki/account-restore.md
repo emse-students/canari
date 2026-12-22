@@ -137,10 +137,30 @@ state, not a server factor.
 sign-out revokes under a deadline (`clearAuthUnderway`); past it, the row lives on for its idle
 life, and the key's copy in the Google backup with it - clearing the key on the phone does not
 reach a backup already taken. This is the SAME residual the refresh row already has (the session
-is alive, only this phone forgot it); the restore makes it reachable from a restored phone. Closing
-it needs a durable sign-out (a revocation retried until answered), which is filed in the
-[backlog](backlog.d/auth-refresh-sign-out-and-sessions.md#p3---a-sign-out-that-never-reached-the-server-leaves-a-restore-key-alive-in-the-google-backup)
-rather than built here.
+is alive, only this phone forgot it); the restore makes it reachable from a restored phone.
+
+**A durable sign-out closes the general "session row alive after sign-out" residual where the app carries its own credential (owner, 2026-12-21); the restore-key residual itself stays open, Android-only.** On a
+runtime that carries the refresh credential itself (`usesBodyRefreshTransport`: iOS, a desktop
+`tauri://` build, a plain-HTTP estate), the sign-out MOVES the credential, in one save, from the
+live key into its own record in the same protected store file (`pending_revocations`, a list), and
+sends the logout with that token. An answer FROM THE SERVER erases the record: a 2xx from the gateway, or a gateway 401/403
+(`refusalOrigin`). An edge-origin status (nginx, CDN, WAF) or any 5xx keeps it, as does a transport
+failure (the request rejected: network, abort, the deadline); the endpoint only ever answers 200 or
+a 5xx, so any other status is the edge's ([decision](decisions/2026-12-22/durable-sign-out-server-answer.md)). A kept record
+is retried at the next start and at each `online` event - never from a timer
+(`retryPendingRevocations`, armed from the root `load`). A new sign-in writes the live key afresh,
+so the pending token is never confused with it, and a retry presents ONLY the parked token (the
+server reads the header before any cookie). The read, the park and the erase all go through the
+proven-loaded store of #5095 (a store that cannot be proven to hold the file's content refuses, and
+a file holding only parked tokens is proven through the last-event marker, since it has no live
+credential). Tests: `auth.durableSignOut.test.ts`, `nativeRefreshToken.test.ts`.
+
+**Still open: Android, where the credential is an HttpOnly cookie.** The restore key lives on
+Android, and Android keeps its session in the WebView's cookie jar, which the page cannot read, so
+there is no token to park and a retry from the page would present whatever cookie the jar holds
+THEN (possibly a new sign-in's). Closing it needs a native read of the cookie at sign-out or a
+server-side route that revokes by session id; it stays in the
+[backlog](backlog.d/auth-refresh-sign-out-and-sessions.md#p3---a-sign-out-that-never-reached-the-server-leaves-a-restore-key-alive-in-the-google-backup).
 
 **Server-side theft.** The tables hold public keys and session ids. A database leak yields nothing
 that signs in (unlike a refresh token, which is a bearer secret).
@@ -299,7 +319,7 @@ exactly the origin the verifier accepts. The FORM is pinned on both sides by one
 Which certificate `PackageManager` hands over is proven on a phone only: on the
 sideloaded bench Mi the `register not attempted` line must name the origin dev's log named for the
 same APK, and a Play-installed build must keep registering keys on production (`key registered` in
-core-service's log). Read on production 2026-12-11, PASS ([readings](device-readings-1-10-1-prod.md)).
+core-service's log). Read on production 2026-12-11, PASS.
 
 ### Schema - migration `013_restore_credentials.sql`
 

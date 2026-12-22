@@ -1,6 +1,6 @@
 ## P2 - Ecosystem sign-in handoff to Sky, Le Cercle and MiGallery
 
-target: 1.11.3
+target: 1.12.2
 
 ### P2 - One tap from Canari signs the user into Sky and Le Cercle: the production reading, after the first stable (2026-12-03)
 
@@ -25,8 +25,9 @@ Decisions that hold (owner, 2026-11-07): no separate MiGallery app, its notifica
 notice is OFF by default (opt-in); it is sent ONLY to devices on content-free push (wake); no "announce this album"
 action, ever; the handoff covers only the sites Canari opens that sign in through MiConnect.
 
-**Still to build: the notification path (N1, N2, C1) and the tap route.** Nothing of it exists in the code
-(no receiver, no `gallery` category, no `/ecosystem/[site]` route).
+**Still to build: N2, C1 and the tap route.** N1 (the receiver, the `gallery` category, the receipts, migration 240) is
+BUILT and switched off ([migallery-notices](../migallery-notices.md)); there is still no `/ecosystem/[site]` route, so the
+push opens the notification list for now.
 
 - **MiGallery side (N2, repo `../MiGallery`)**: ledger `face_notice_ledger (user_id, asset_id)` (batch = visible matches
   minus ledger, keyed by asset because the engine re-decides faces), a batch closes at the first ingestion tick whose
@@ -44,8 +45,7 @@ action, ever; the handoff covers only the sites Canari opens that sign in throug
   opt-out others). Text composed on the device from `contentKey` and counts (Paraglide fr and en).
 - **Tap route**: `/ecosystem/[site]?dest=` in the frontend: mints through `openEcosystemSite` and opens; the push
   `deepLink` is `/ecosystem/migallery?dest=/mes-photos` (never `/mes-photos/confirmer`, off the dest allowlist).
-- **C1, the owner's, BEFORE N2's switch**: register rows G2-G3, the privacy policy, MiGallery's `/cgu` and the DPIA rows
-  for the new recipient and the ledger ([register](../compliance/register-of-processing.md#4-migallery-controller-mitv),
+- **C1, DONE on Canari's side 2026-12-21 (owner delegated it to the lead): register row C43 and section 4, the privacy policy, the DPIA rows. Still before N2's switch: MiGallery's `/cgu`** ([register](../compliance/register-of-processing.md#4-migallery-controller-mitv),
   [dpia](../compliance/dpia-migallery-faces.md)).
 - **How to check**: integration tests: same key twice -> one push; unknown `sub` -> counted, no push; category off -> no
   push; full-mode device -> no push; a two-tick import -> one outbox row; withdrawal deletes the ledger rows; a retried

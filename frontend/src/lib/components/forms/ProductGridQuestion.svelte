@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { FormItem } from '$lib/forms/api';
   import { formatAmount } from '$lib/forms/fillAnswers';
-  import { gridRequiredSwitchOn } from '$lib/forms/gridRequiredGate';
   import { associationLogoSrc } from '$lib/associations/api';
   import {
     cellQuantity,
@@ -18,6 +17,7 @@
   } from '$lib/forms/productGridContract';
   import { tick } from 'svelte';
   import { CircleAlert, Minus, Plus } from '@lucide/svelte';
+  import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { inGuestVoice } from '$lib/forms/guestVoice';
   import { Log } from '$lib/utils/Log';
@@ -69,8 +69,6 @@
   /** The public form says "vous" (owner, 2026-12-18); a member's page keeps "tu". */
   const guest = inGuestVoice();
 
-  /** Whether this estate stores each grid's own switch, so the asterisk says something ([LEGACY]). */
-  const gridSwitch = $derived(gridRequiredSwitchOn());
   /** The product photo, resolved to the media base: a relative path loads only on the web. */
   const productImageSrc = $derived(associationLogoSrc(item.imageUrl));
 
@@ -161,8 +159,9 @@
       role="img"
       aria-label={m.form_grid_cell_closed_aria({ name })}
       class="border-text-muted/60 bg-cn-border/30 text-text-muted text-2xs mx-auto flex h-8 w-11 items-center justify-center rounded-lg border border-dashed line-through"
-      >{col.label}</span
     >
+      {col.label}
+    </span>
   {:else if checkbox}
     <label class="mx-auto flex h-11 w-11 cursor-pointer items-center justify-center">
       <input
@@ -175,17 +174,18 @@
       />
     </label>
   {:else if qty === 0}
-    <button
-      type="button"
+    <Button
+      variant="secondary"
+      icon
       data-cell-add
-      class="ui-icon-button border-cn-border text-text-main hover:bg-cn-border/40 mx-auto rounded-full border bg-(--cn-surface) transition-colors disabled:opacity-50"
+      class="mx-auto"
       aria-label={m.form_grid_add_cell({ name })}
       data-cell-entry={productGridCellKey(row.id, col.id)}
       {disabled}
       onclick={(event) => setQuantity(row, col, 1, event)}
     >
       <Plus size={16} strokeWidth={2.5} />
-    </button>
+    </Button>
   {:else}
     <span
       role="group"
@@ -193,18 +193,18 @@
       data-cell-stepper
       class="border-accent-icon bg-accent/20 text-text-main mx-auto flex w-fit items-center rounded-full border"
     >
-      <button
-        type="button"
-        class="flex h-11 w-8 items-center justify-center disabled:opacity-50"
+      <Button
+        variant="bare"
+        class="flex h-11 w-8 items-center justify-center"
         aria-label={m.form_grid_remove_one({ name })}
         {disabled}
         onclick={(event) => setQuantity(row, col, qty - 1, event)}
       >
         <Minus size={14} strokeWidth={2.5} />
-      </button>
+      </Button>
       <span aria-live="polite" class="min-w-4 text-center font-bold tabular-nums">{qty}</span>
-      <button
-        type="button"
+      <Button
+        variant="bare"
         class="flex h-11 w-8 items-center justify-center disabled:opacity-35"
         aria-label={m.form_grid_add_one({ name })}
         data-cell-entry={productGridCellKey(row.id, col.id)}
@@ -212,7 +212,7 @@
         onclick={(event) => setQuantity(row, col, qty + 1, event)}
       >
         <Plus size={14} strokeWidth={2.5} />
-      </button>
+      </Button>
     </span>
   {/if}
 {/snippet}
@@ -228,11 +228,12 @@
       role="img"
       aria-label={m.form_grid_cell_closed_aria({ name })}
       class="border-text-muted/60 text-text-muted flex h-11 min-w-12 items-center justify-center rounded-full border border-dashed px-3 text-xs line-through"
-      >{col.label}</span
     >
+      {col.label}
+    </span>
   {:else if checkbox || qty === 0}
-    <button
-      type="button"
+    <Button
+      variant="bare"
       data-cell-pill
       class="flex h-11 min-w-12 items-center justify-center gap-1.5 rounded-full border px-3 font-bold transition-colors disabled:opacity-50 {qty >
       0
@@ -246,7 +247,7 @@
     >
       {col.label}
       {#if price}<span class="text-text-muted text-2xs font-semibold">{price}</span>{/if}
-    </button>
+    </Button>
   {:else}
     <!-- The - and + are h-11 themselves, never h-full: the pill's 1px border leaves 42px inside it,
          and the centred buttons overlap that border to keep the 44px touch target. -->
@@ -256,20 +257,20 @@
       data-cell-stepper
       class="border-accent-icon bg-accent/20 text-text-main flex h-11 items-center rounded-full border"
     >
-      <button
-        type="button"
-        class="flex h-11 w-11 shrink-0 items-center justify-center disabled:opacity-50"
+      <Button
+        variant="bare"
+        class="flex h-11 w-11 shrink-0 items-center justify-center"
         aria-label={m.form_grid_remove_one({ name })}
         {disabled}
         onclick={(event) => setQuantity(row, col, qty - 1, event)}
       >
         <Minus size={14} strokeWidth={2.5} />
-      </button>
-      <span aria-live="polite" class="font-bold whitespace-nowrap tabular-nums"
-        >{m.form_grid_pill_quantity({ size: col.label, quantity: qty })}</span
-      >
-      <button
-        type="button"
+      </Button>
+      <span aria-live="polite" class="font-bold whitespace-nowrap tabular-nums">
+        {m.form_grid_pill_quantity({ size: col.label, quantity: qty })}
+      </span>
+      <Button
+        variant="bare"
         class="flex h-11 w-11 shrink-0 items-center justify-center disabled:opacity-35"
         aria-label={m.form_grid_add_one({ name })}
         data-cell-entry={productGridCellKey(row.id, col.id)}
@@ -277,7 +278,7 @@
         onclick={(event) => setQuantity(row, col, qty + 1, event)}
       >
         <Plus size={14} strokeWidth={2.5} />
-      </button>
+      </Button>
     </span>
   {/if}
 {/snippet}
@@ -303,22 +304,18 @@
   {/if}
   <div class="flex flex-col gap-3 p-4 sm:px-6 sm:py-5">
     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-      <!-- The asterisk of a grid switched "Obligatoire" (owner, 2026-11-13), as every question's - on
-           an estate that stores the switch ([LEGACY] `gridRequiredSwitchOn`; an older one stores
-           every grid required, meaning nothing). -->
+      <!-- The asterisk of a grid switched "Obligatoire" (owner, 2026-11-13), as every question's. -->
       <h2
         id={headingId}
         class="text-text-main flex-1 text-sm font-bold whitespace-pre-line sm:text-base"
       >
         {item.label}
-        {#if item.required && gridSwitch}<span class="text-red-err ml-0.5" aria-hidden="true"
-            >*</span
-          >{/if}
+        {#if item.required}<span class="text-red-err ml-0.5" aria-hidden="true">*</span>{/if}
       </h2>
       {#if headerPrice}
-        <span class="text-text-main text-sm font-bold sm:text-base" data-grid-price
-          >{headerPrice}</span
-        >
+        <span class="text-text-main text-sm font-bold sm:text-base" data-grid-price>
+          {headerPrice}
+        </span>
       {/if}
     </div>
     {#if item.description}
@@ -337,9 +334,9 @@
               <th scope="col" class="text-text-main w-20 px-1 py-1.5 text-center text-xs font-bold">
                 {col.label}
                 {#if axisPrice('column', col)}
-                  <span class="text-text-muted text-2xs block font-semibold"
-                    >{axisPrice('column', col)}</span
-                  >
+                  <span class="text-text-muted text-2xs block font-semibold">
+                    {axisPrice('column', col)}
+                  </span>
                 {/if}
               </th>
             {/each}
@@ -356,9 +353,9 @@
                 >
                   {row.label}
                   {#if axisPrice('row', row)}
-                    <span class="text-text-muted block text-xs font-normal"
-                      >{axisPrice('row', row)}</span
-                    >
+                    <span class="text-text-muted block text-xs font-normal">
+                      {axisPrice('row', row)}
+                    </span>
                   {/if}
                 </th>
               {/if}

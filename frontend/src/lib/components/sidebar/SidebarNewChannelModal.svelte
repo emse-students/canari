@@ -43,9 +43,9 @@
 <Modal {open} {onClose} topAnchored title={m.chat_modal_channel_name_label()}>
   <div class="space-y-4 pt-2">
     <div>
-      <label for="new-channel-name" class="text-text-main mb-1 block text-sm font-medium"
-        >{m.chat_modal_channel_name_label()}</label
-      >
+      <label for="new-channel-name" class="text-text-main mb-1 block text-sm font-medium">
+        {m.chat_modal_channel_name_label()}
+      </label>
       <Input
         bind:el={channelInput}
         id="new-channel-name"
@@ -60,9 +60,9 @@
 
     <!-- Visibility toggle -->
     <div>
-      <span class="text-text-main mb-2 block text-sm font-medium"
-        >{m.chat_channel_visibility_label()}</span
-      >
+      <span class="text-text-main mb-2 block text-sm font-medium">
+        {m.chat_channel_visibility_label()}
+      </span>
       <div class="flex gap-2">
         <Button
           variant="bare"

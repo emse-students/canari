@@ -1,6 +1,6 @@
 ## P2 - Documentation overhaul: condense the remaining wiki areas to the standard
 
-target: 1.11.3
+target: 1.12.2
 
 Owner decision, 2026-12-16 ([record](../decisions/2026-12-16/documentation-keeps-how-it-works-not-the-history.md)):
 the wiki keeps how things work today, the rules in force and their reason; history is deleted.
@@ -21,13 +21,13 @@ sides. One pull request per area (fewer, larger pull requests).
 
 | # | Area (files) | Words | Work |
 | --- | --- | --- | --- |
-| 1 | Pure history: `device-readings-*` (about 45 pages), `cross-client-*` and `readings-campaign-1-10-1`, `*-audit-2026-*`, `forms-capability-audit`, `prod-queue-and-epoch-audit`, `realtime-media-feasibility`, `stripe-archive`, `phone-comparison`, `store-phone-reading` | about 330k | Delete, keeping only an unresolved rule (move it to its area) and the one page saying how to take a reading. `device-verification.md` (192k) is DONE (phase 2: index plus 14 `device-*.md` pages, about 24k words; the `device-readings-*` pages are still to delete) |
+| 1 | Pure history, what is left: `cross-client-*` (the live `1.4.1` board and its runners are kept until the stable; `cross-client-campaign`, `-resume`, `-ios` and `harness-findings` condense or go after it), `readings-campaign-1-10-1` (keep only how to take a reading), `*-audit-2026-*`, `prod-queue-and-epoch-audit`, `realtime-media-feasibility`, `stripe-archive`, `phone-comparison`, `store-phone-reading` | about 80k | Delete, keeping only an unresolved rule (move it to its area). DONE: the 31 `device-readings-*` pages (only `device-readings-owed.md` stays), both `cross-client-testing-archive*` pages about 80k words; `forms-capability-audit-2026-11-06` is KEPT, an open entry cites its ranking and the owner's answers Q1-Q8 |
 | 2 | `decisions/` (154 files) | 59k | Each decision still in force becomes a rule with its reason on the page it governs; then the file goes. Last, after the area pages exist; keep `README.md` and today's records until their work ships |
 | 3 | `protocols/` (17) | 270k | MLS, Graine, history, push: mostly design narrative; one page per mechanism. `channel-encryption.md`, `content-free-push.md`, `sealed-names.md` only after their open pull requests merge |
 | 4 | `frontend/modules/` (25) | 560k | `chat` (132k, DONE: an index plus 17 `chat-*.md` pages, about 49k words), `calls` (72k), `forms` (65k), `posts` (49k), `auth` (45k), `reels*`, `live*`: split by feature |
 | 5 | `frontend/` top level (35) | 380k | `mobile.md` (97k), `design-reference` (46k), `offline-and-weak-network` (39k), `architecture` |
 | 6 | Product pages at `docs/wiki/` (about 40) | 420k | `profiles-and-access` (57k), `legacy-compatibility` (31k), `mail-client*`, `cotisations`, `engagement`, `bookings-chantier`, `sessions`, `spaces-and-audiences-reform`, `moderation-*` |
-| 7 | `infrastructure/` (24) and `runbooks/` | 100k | `authentik.md` (26k) first; keep operations steps, drop incident chapters |
+| 7 | `infrastructure/` (24) and `runbooks/` | 100k | DONE (about 88k to about 41k words, excluding the two row 1 audit pages: `authentik.md` is an index plus five pages, `dev-environment-deploy.md` added) |
 | 8 | CI and quality: `cicd.md` (63k), `testing-methodology` (49k), `test-suite-reform`, `workflow-migration`, `ecosystem-convergence`, `development`, `durable-rules` | 330k | `cicd.md` only after the open pull requests editing it merge. `durable-rules.md` (DONE: an index plus 49 `durable-rules-<area>.md` pages, each rule one bullet) |
 | 9 | `compliance/` (5) | 32k | Register of processing (24k) is a legal table: restructure, do not summarise away rows |
 | 10 | `backlog.d/` (55 entries) | 116k | Each entry shrinks to what is not done; shipped detail goes |

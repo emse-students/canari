@@ -31,8 +31,7 @@ spare):** `/games/play` is a full-screen place (`isFullScreenPlace` in `lib/navi
 camera), so the shell draws no header or bar and the page pads itself by the safe area. Leaving it is
 navigation: the close and the trophy are `<a href="/games" data-back-link>`, so Back returns to the page the
 player came from, and the game starts on mount and stops on destroy (it was an effect on an `open` flag).
-**The component kept its name and path**: the raw-controls ratchet reads a moved file as a NEW entry, so a
-rename of a file that carries raw controls cannot pass it. Everything else floats over the board:
+**The component kept its name and path.** Everything else floats over the board:
 
 | Control | Where | Notes |
 | --- | --- | --- |
@@ -49,7 +48,7 @@ tap DUG - a second tap on a cell the first tap flagged is a real second action (
 **Controls.** The board is FITTED as large as the padded screen allows (it used to stop at 1x), refits on
 rotation or resize until the player has moved it, and can never be dragged or zoomed out of reach
 (`clampView`). A drag works with a plain mouse press too, a flick glides and stops against an edge, the
-long press is 350 ms (was 450) with a progress ring drawn above the finger, and the phone vibrates on a
+long press is 100 ms since 2026-12-19 (was 350, 450 before) with a progress ring drawn above the finger, and the phone vibrates on a
 long press, a win and a loss. Cell handlers are delegated from the grid (one set, not five per cell).
 
 **Fixed on the way:** a pinch left `justPanned` set, so the NEXT tap was swallowed; and the browser's
@@ -132,7 +131,7 @@ target 0 stops before any swap), `MinesweeperModal.levels.svelte.test.ts` (a new
 a level pick redraws nothing and is stored; the mode locked after the first dig; each level generates with its
 own target; a ranked game asks for its challenge as before and generates with the ranked target whatever Libre
 last used). **Owed:** the phone
-reading ([reading](../../device-readings-1-10-1-emulator-final.md)), and the first-dig time of Expert on
+reading, and the first-dig time of Expert on
 a phone, unchanged from ranked.
 
 ## The mode sheet (owner, 2026-11-26)
@@ -166,7 +165,7 @@ reaches the caller, the three ways out, the tutorial link), `MinesweeperModal.ch
 Libre on Debutant and the mode locked after the first dig, the sheet and a remembered pick, a ranked pick asks for
 its challenge), `MinesweeperModal.levels.svelte.test.ts`, `MinesweeperModal.hint.svelte.test.ts` (the pastille is
 locked while the challenge is awaited). **Owed:** the phone reading
-([reading](../../device-readings-1-10-1-emulator-final.md), items 7 and 13).
+(reading, items 7 and 13).
 
 ## The game mode modal (owner, 2026-11-27)
 
@@ -191,7 +190,7 @@ stats note says "mode Entraînement"; English: "Training"). The stored keys did 
 
 **It opens by itself at EVERY launch of a game** (owner, 2026-11-28: *"quand j'appuie sur Jouer, la modale qui propose classé ou non classé n'apparaît pas ?"*). The first version opened it only at the very first game on a device (no mode stored AND no minesweeper history, `isFirstMinesweeperGame()`), so any player with a level, a setting or a stat on the device pressed "Jouer" and landed on a board whose mode had been chosen for them: the modal was not broken, it was gated off by design, and the design was wrong for the people who press "Jouer". Now `/games/play` mounts `MinesweeperModal` with `askMode` (the route is the launch: the Games page's "Jouer", the tutorial's game link), so the modal is open on arrival, on the STORED mode (a returning player confirms with one tap on "Jouer"), and never while `modeLocked` or `board.minesPlaced`. The component's own default is `askMode = false`, so a mount that is not a launch (every other test, a future embed) does not ask. The three history helpers (`hasStoredMinesweeperMode`, `hasMinesweeperHistory`, `isFirstMinesweeperGame`) are DELETED with the gate they fed. **On the page itself (not the modal), Escape closes the settings panel, then follows the Back link; the page carries a visually hidden `h1` (2026-12-16).** **Dismissing it without a pick (Escape, scrim, cross, Back, "Jouer" on Apprentissage) STORES NOTHING**: the default or the stored mode just plays, and the pastille of the bottom bar opens the same modal again before the first dig (charter, principle 3: it is asked, it never counts or calls anyone back). Focus moves into the dialog on open and back on close (`focusTrap`), and both radiogroups are roving (one tab stop, arrows move and pick). "Jouer" writes exactly what the sheet's pick wrote (`canari.minesweeper.unranked`, and `canari.minesweeper.level` for a level); the draft inside the modal writes nothing until then. Ranked offers no hint, as before (`hintOffered`).
 
-**The Android Back key closes the modal and the game stays** (reading on the Mi 9T, 2026-11-27, [reading](../../device-readings-1-10-1-emulator-final.md) item 13: Back on the old sheet left `/games/play`). The modal takes a history entry through `historyOverlayStack` exactly as `shared/Modal` does, released when it goes; pinned in `MinesweeperModeModal.svelte.test.ts` and `MinesweeperModal.chrome.svelte.test.ts`.
+**The Android Back key closes the modal and the game stays** (reading on the Mi 9T, 2026-11-27, reading item 13: Back on the old sheet left `/games/play`). The modal takes a history entry through `historyOverlayStack` exactly as `shared/Modal` does, released when it goes; pinned in `MinesweeperModeModal.svelte.test.ts` and `MinesweeperModal.chrome.svelte.test.ts`.
 
 **Pinned:** `MinesweeperModeModal.svelte.test.ts` (the cards and their lines, the levels under Entraînement only, "Jouer"
 commits and nothing before, the ways out, Apprentissage turning "Jouer" into the tutorial link), `MinesweeperModal.chrome.svelte.test.ts` (opens by itself
@@ -265,8 +264,7 @@ invalid values logged and ignored, unknown ids dropped, a refusing storage survi
 (tabs, tiles, done and current from the storage, every tile a link, Continue, no streak or medal),
 `MinesweeperLessonRunner.svelte.test.ts` (the bubble and the mood, the lamp and its pulse, a mine, solved once and
 recorded, the solved panel with the grid locked, the marks kept and the focus announcement, Passer), `routes/games/tutorial/[id]/page.svelte.test.ts`, `LePic.svelte.test.ts` (poses,
-moods, no raw colour, the lamp's flame). **Owed:** the phone reading
-([reading](../../device-readings-1-10-1-emulator-final.md)).
+moods, no raw colour, the lamp's flame). **Owed:** the phone reading.
 
 ### No edge-swipe Back over the board (user, 2026-12-15)
 
@@ -395,7 +393,7 @@ open cell. `lessonDone` also refuses a lucky flag beside the right ones: the poi
 chord in either mode, the automatic flags, the counter, a mine ends the lesson, solved ONCE, one outline per
 rectangle and its colour and badge), `routes/games/tutorial/page.svelte.test.ts` (the lessons chain to a closing
 screen that leads to a game, the hint cycle with its legend, restart, Back to `/games`).
-**Owed:** the phone reading ([reading](../../device-readings-1-10-1-emulator-final.md), items 11 and 12).
+**Owed:** the phone reading (reading, items 11 and 12).
 
 ## The pattern catalogue, the tutorial's annex (owner, 2026-11-26)
 
@@ -488,7 +486,7 @@ subject. This replaced a search for boards on which the counter never decides.
 **Pinned:** `lessons.test.ts` (the whole catalogue, with the tutorial: goals, highlights, the counter's role,
 the reduction labels, the list of reference names, the families kept together), `MinesweeperMiniGrid.svelte.test.ts`
 (an open grid, a reduction label), `routes/games/tutorial/page.svelte.test.ts` (the tabs, the tiles). **Owed:** the phone
-reading ([reading](../../device-readings-1-10-1-emulator-final.md)).
+reading.
 
 ## The bulb: a hint in an unranked game (owner, 2026-11-25)
 
@@ -552,8 +550,7 @@ it explains itself in one line. Principle 7 (simple): one control, in the mode n
 hints on a workstation): 0.03 ms on average, 1.6 ms at most; never "none". **Pinned:** `hint.test.ts` (each
 tier on a hand-drawn board, safe preferred, the wrong flag first, nothing on a 50/50, determinism, the board
 untouched, a real generator-2 board), `MinesweeperModal.hint.svelte.test.ts` (no bulb ranked, the cells and the
-counter lit, the highlight cleared by the next move). **Owed:** one reading on a phone
-([reading](../../device-readings-1-10-1-emulator-final.md)).
+counter lit, the highlight cleared by the next move). **Owed:** one reading on a phone.
 
 ## Stats, paging, settings and the cell diff (2026-11-04)
 
@@ -581,7 +578,7 @@ shows `verifiedAt` through `formatRelative` (`utils/time.ts`), the exact date in
 | Setting | Default | Reads |
 | --- | --- | --- |
 | Double-tap zoom | on | the double-tap branch of `handleGridClick` |
-| Long-press delay | 350 ms, 150-600 in steps of 50 (the floor was 200 until 2026-11-13) | the long-press timer AND the ring's duration |
+| Long-press delay | 100 ms, 100-600 in steps of 50 (the default was 350 and the floor 200, then 150, until 2026-12-19) | the long-press timer AND the ring's duration |
 | Vibrations | on | `buzz()` in front of every `haptic()` call |
 | Animation speed | normal; `off` when the system asks for reduced motion and nothing is stored | zoom transition, overlay fade/scale, win glow (CSS `--ms-anim`) |
 
@@ -1231,6 +1228,16 @@ plain member a 404. The scrubber both ways and the refit on a stage change are `
 
 **Tests.** Client: `pendingSubmits.test.ts`, `spareChallenge.test.ts` (offline start on the spare, one held, older generator dropped), `pendingResend.test.ts` (session, online, foreground), the modal's stats-settings test (a lost answer resent on the next mount, a terminal refusal dropped, the failed start told, a ranked start offline on the spare). Server: `minesweeper.replay.spec.ts` (a late, a superseded and a spare-long-held challenge accepted at the claimed time; an unverifiable one still refused and stored `rejected`; the minimum on the claim; the pace warning; the idempotent answer) and `minesweeper.timings.spec.ts`.
 
+## The medals (owner, 2026-12-19)
+
+The 37 achievements are drawn as MEDALS in the style of the validated sheet of 2026-12-17 ([mock-up decisions](../../decisions/2026-12-17/minesweeper-medals-mockup.md), the owner's go on the sheet 2026-12-19). A medal is a RING (bronze, silver, gold for the four tiered ones; navy with a yellow line for a single level; violet and dotted for a secret; a dashed placeholder for a secret nobody earned), then the ART, which already holds its family disc: `ACHIEVEMENT_ART` (28, client) and `SECRET_ART` (9, server, sent once earned). Every colour is a `--color-ach-*` token (`fam-<family>-a/-b`, `ring-<kind>-0/1/2`, hex-named for the drawings); `medalsCatalogue.test.ts` pins the 37 drawings, their tokens and the rings. `You'll be back` is King George III, an original caricature (id `youllbeback`, unchanged).
+
+**The profile strip of five.** The player chooses up to five medals; with no choice it is the five RAREST they hold (`resolveStrip`, ties broken by catalogue order). Any medal can be HIDDEN from the other members: it is absent from their view of the earned list and of the strip. The choice is stored on the server (`minesweeper_medal_prefs`, migration 236: `strip` NULL = default, `masked`; erased with the account) so that another member's read answers from it. `PUT minesweeper/achievements/choice { strip, masked }` accepts only medals the caller HOLDS (a refusal tells nothing about the others) and answers with the refreshed own view. Both reads (`GET minesweeper/achievements`, `GET minesweeper/users/:id/achievements`) now carry `strip`, `rarity` and, on one's own view only, `masked` and `chosen` (`MinesweeperMedalsService.decorate`).
+
+**Rarity** is the share of players holding a medal (percent, one decimal), shown on the medal's sheet and never on the shelf tile, never as a rank. It is computed OFF the request path: one aggregate over `minesweeper_achievements` (banned players left out; players = those with a ranked score or an achievement), run by `MinesweeperRarityScheduler` (the ONLY caller of the aggregate) once at boot and every ten minutes, held in memory per replica. **Cold start:** a read never computes the figures, so before the first success it answers `rarity` with no figure (the default strip then falls back to the catalogue order) and logs nothing; a failed tick keeps the previous figures and logs ONE error, so a database that is down is never hammered by readers. Another member's `lockedSecrets` is counted from what THEY are shown, so a hidden secret cannot be inferred from it. A medal named twice in a saved choice is refused with a 400, and the answer of the save is in the caller's language like the read.
+
+**The shelf** (`ProfileMinesweeperAchievements`) is a grid of tiles by family. On one's own view the strip sits on top (with a reset to the five rarest once chosen) and the medals still to earn are greyed; another member sees earned medals only, no figure and no "not yet". A medal's sheet (`MinesweeperMedalSheet`) shows the name, the condition, the tiers, the date, the rarity, and on one's own earned medals the two controls (on the strip, hide from the others). No italic reference line (owner, 2026-12-18). Medals are never revoked by this feature: it reads what the judge awarded.
+
 ## Achievements (owner, 2026-12-15)
 
 **Read on the Mi 9T, 2026-12-16 (`1.11.1-alpha.1`, dev): PASS.** One ranked win named its six achievements on the end
@@ -1292,20 +1299,18 @@ was refused).
 span, idempotence, revocation, declarations, events, the secrets' count, ban, the lock), `movePacking.spec.ts`. The SQL needs a real
 PostgreSQL and is not covered by the suite.
 
-**The screens.** `achievements.ts` is the 27 PUBLIC achievements' catalogue (name, condition, tier chips; Paraglide) and the
+**The screens.** `achievements.ts` is the 28 PUBLIC achievements' catalogue (name, condition, tier chips; Paraglide) and the
 list builder: every public one is drawn, earned in colour and the others greyed with their condition, by family in the owner's
 order (Debut, Chrono, Doigte, Podium, Endurance, Defaite, Ultime), then a "Secret" section holding the earned secret ones and a
 generic placeholder per locked one (the server sends a COUNT). The 9 secret ones (id, name, art) live on the server only:
 they arrive as `label` and `art` once earned, and `achievementsSecretText.test.ts` fails if an id, a name or a picture
 reaches the messages, the catalogue or `achievementArt.ts`, or if a colour token of the server art is missing from `app.css`.
-`MinesweeperAchievementBadge` is the ONE art component (a medal gradient from the family's `--color-ach-fam-*` tokens, the
-flat-polygon art by id from `achievementArt.ts` or the server's SVG). `MinesweeperAchievementCard`: image, name, condition,
-tier chips; a tap shows the date; an earned secret one shows image and name only. The full list lives on the MINESWEEPER profile,
+`MinesweeperAchievementBadge` is the ONE medal component (see [The medals](#the-medals-owner-2026-12-19)). `MinesweeperMedalTile` and `MinesweeperMedalSheet` replace the old card: a tile on the shelf, a sheet on a tap; an earned secret one shows image and name only. The full list lives on the MINESWEEPER profile,
 `/games/player/[id]` (`ProfileMinesweeperAchievements`, own route for one's own id, the public one otherwise); the main
-profile only shows the small "N succes" counter (`ProfileMinesweeperAchievementCount`) linking to it. `MinesweeperAchievementBanner`
+profile shows the small "N succes" counter (`ProfileMinesweeperAchievementCount`) and the strip of five (`ProfileMinesweeperMedalStrip`), both linking to it. `MinesweeperAchievementBanner`
 is the ONLY announcement: the end-of-game banner, fed by the submit's `achievements` and by what the phone declared.
 
-**The Stats tab** (`MinesweeperStats`) loads the player's own profile and draws it with the ONE figures component, then the strip of earned achievements ("7 sur 37"): see [the player profile](#the-player-profile-owner-2026-12-17). `GET minesweeper/stats` (the old read of this tab) stays for installed builds ([legacy](../../legacy-compatibility.md)); its `firstMs` and `bestRank` come from `rankedRecord` (SQL `/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
+**The Stats tab** (`MinesweeperStats`) loads the player's own profile and draws it with the ONE figures component, then the strip of earned achievements ("7 sur 37"): see [the player profile](#the-player-profile-owner-2026-12-17). `GET minesweeper/stats` (the old read of this tab) was removed with the `1.12.0` floor, 2026-12-21 ([legacy](../../legacy-compatibility.md)); the profile's `firstMs` and `bestRank` come from `rankedRecord` (SQL `/* stats:first */`, `/* stats:bestrank */`, `/* stats:promorank */`) that the unit suite's fake does not run; `minesweeper.achievements.integration.spec.ts` (REAL PostgreSQL, gated on `SOCIAL_IT_DATABASE_URL`, run by CI) runs them, with migration 217 and the three `/* ach:* */` rank queries, `declare` and the revocation on a removed score.
 
 **Declaration ordering and ownership.** A declaration that reaches the server before the first-dig ping set `playedAt` is answered with a typed 409 (`code: challenge_not_started`), which the client keeps owed (`declareSettled` in `api.ts`, by the code, never the message); every other 4xx is a verdict. The owed list is stored per account (`owedDeclaresKey`), so one account's debt is never sent as another's after a re-login. With no signed-in account there is no bucket: `oweDeclare` logs a warning and drops the declaration (an `.anonymous` bucket was never resent, so it would be owed for ever). **A game that never starts settles by its own date:** the owed entry carries `until` (the challenge's `expiresAt`, a fact the phone holds), and the expected `challenge_not_started` refusal is logged at debug, never warned; once `until` has passed the game can no longer start and the debt is settled. No counter: the date is the proof of termination. The settings page posts `legacy_entry` only when the account does not already hold `og`.
 
@@ -1343,3 +1348,11 @@ older rows. A replay costs about 380 ms, hence stored rather than computed at re
 the totals and their coverage, the drain tick, the global lock, the terminal mark, an old row without facts, no loss NUMBER for another member, ban and unban, no win, a removed score, an unreadable replay),
 `minesweeper.achievements.spec.ts` (another member sees the achievements of defeats; "any%" judged against its award date and still revoked; `flagsPlaced`); client `MinesweeperPlayerFigures.svelte.test.ts`, `MinesweeperStats.svelte.test.ts`,
 `routes/games/player/[id]/page.svelte.test.ts`, `routes/games/page.svelte.test.ts` (the row link).
+
+## Double flag guard (2026-12-19)
+
+`doubleFlag.ts`: `flag()` in the modal ignores a second flag toggle of the same cell within 150 ms (a double click would put the flag on and straight off). The ignored toggle is never pushed to the move list.
+
+## Chord on press (2026-12-19)
+
+`chordOnPress.ts`: a press on a revealed number runs the chord (`dig` -> `chordCell`, the flag chord and the open chord alike) from `pointerdown`, and the click that ends the press is swallowed through `longPress.fired`. Only while the view is at its fit scale: zoomed in, a finger on a number may start a pan, so the chord waits for the release. Side effect: the double-tap zoom no longer works on a revealed number at fit scale (hidden cells still zoom).

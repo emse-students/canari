@@ -13,7 +13,7 @@
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { gifSizeFromUrl } from '$lib/utils/chat/messageDisplay';
+  import { gifSizeFromUrl, MEDIA_CORNER_CLASS } from '$lib/utils/chat/messageDisplay';
   import { proxiedGifUrl } from '$lib/utils/gifMediaProxy';
   import { ensurePreviewTicket } from '$lib/utils/previewTicket.svelte';
   import { Log } from '$lib/utils/Log';
@@ -24,9 +24,11 @@
     url: string;
     /** Extra classes for the box. */
     class?: string;
+    /** The corner; the quote default is the original media's, a composer preview passes its own. */
+    cornerClass?: string;
   }
 
-  let { url, class: className = '' }: Props = $props();
+  let { url, class: className = '', cornerClass = MEDIA_CORNER_CLASS }: Props = $props();
 
   const declared = $derived(gifSizeFromUrl(url));
   const src = $derived(proxiedGifUrl(url));
@@ -53,7 +55,7 @@
     loading="lazy"
     draggable="false"
     data-testid="reply-gif-thumb"
-    class="block h-auto max-h-20 w-auto max-w-40 rounded-lg object-contain opacity-60 select-none {className}"
+    class="block h-auto max-h-20 w-auto max-w-40 {cornerClass} object-contain opacity-60 select-none {className}"
     onerror={onError}
   />
 {/if}

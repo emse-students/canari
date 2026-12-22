@@ -25,7 +25,6 @@ import {
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
 import { createPkcePair } from '$lib/utils/pkce';
 import { authentikUrl } from '$lib/utils/authentikUrl';
-import { getAppVersionCheck } from '$lib/stores/appVersionCheck.svelte';
 import { isTauri } from '@tauri-apps/api/core';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { showToast } from '$lib/stores/toast.svelte';
@@ -90,12 +89,17 @@ import {
   SessionExpiredError,
   SessionEndedByDeviceRevocationError,
   SignOutInProgressError,
+  AccountSuspendedError,
 } from '$lib/stores/authErrors';
+import { noteSuspensionFromBody, clearAccountSuspension } from '$lib/stores/accountSuspension';
 import {
   REFRESH_HEADER,
-  clearNativeRefreshToken,
+  NativeCredentialUnreadableError,
   onlyCarriedCredentialCanExist,
+  parkNativeRefreshTokenForRevocation,
   readNativeRefreshToken,
+  readPendingRevocations,
+  settlePendingRevocation,
   usesBodyRefreshTransport,
   whyNoNativeRefreshToken,
   writeNativeRefreshToken,
@@ -649,20 +653,13 @@ export async function startOidcLogin(
   await setOidcEntry(OIDC_RETURN_KEY, returnTo);
 
   // PKCE binds the code MiConnect hands back to the verifier kept here until the redemption, so a
-  // code captured on its way back is refused without it. Sent only to a core-service that says it
-  // forwards the verifier (`oidcPkce`, read by the login preamble's `refreshAppVersionCheck()`): an
-  // older one drops it, and MiConnect refuses a challenged code redeemed without it. A CAPABILITY
-  // read before the request, not a fallback - no failed attempt sits behind it.
-  const pkce = getAppVersionCheck()?.oidcPkce === true ? await createPkcePair() : null;
-  if (pkce) {
-    await setOidcEntry(OIDC_VERIFIER_KEY, pkce.verifier, sessionStorage);
-    await setOidcEntry(OIDC_CHALLENGED_KEY, 'S256');
-  } else {
-    // A verifier left by a sign-in that never came back must not ride this unchallenged code:
-    // MiConnect refuses a verifier sent for a code issued without a challenge. Its marker goes too.
-    await removeOidcEntry(OIDC_VERIFIER_KEY, sessionStorage);
-    await removeOidcEntry(OIDC_CHALLENGED_KEY);
-  }
+  // code captured on its way back is refused without it. Every sign-in carries it: both estates
+  // forward the verifier and the client floor is past the first release that did not (the former
+  // `oidcPkce` capability, retired 2026-12-22). A verifier left by a sign-in that never came back is
+  // simply overwritten here.
+  const pkce = await createPkcePair();
+  await setOidcEntry(OIDC_VERIFIER_KEY, pkce.verifier, sessionStorage);
+  await setOidcEntry(OIDC_CHALLENGED_KEY, 'S256');
 
   const redirectUri = oidcRedirectUri();
   const params = new URLSearchParams({
@@ -674,17 +671,15 @@ export async function startOidcLogin(
     scope: 'openid profile promo name formation school_mail',
     state,
   });
-  if (pkce) {
-    params.set('code_challenge', pkce.challenge);
-    params.set('code_challenge_method', 'S256');
-  }
+  params.set('code_challenge', pkce.challenge);
+  params.set('code_challenge_method', 'S256');
 
   const authorizePath = `/application/o/authorize/?${params}`;
   const authUrl = options?.flowSlug
     ? `${baseUrl}/if/flow/${options.flowSlug}/?next=${encodeURIComponent(authorizePath)}`
     : `${baseUrl}${authorizePath}`;
   alog(
-    `login returnTo=${pathWithoutFragment(returnTo)} uri=${redirectUri} flow=${options?.flowSlug ?? 'default'} pkce=${pkce ? 'S256' : 'none (server has no oidcPkce)'}`
+    `login returnTo=${pathWithoutFragment(returnTo)} uri=${redirectUri} flow=${options?.flowSlug ?? 'default'} pkce=S256`
   );
 
   // On Tauri mobile (Android + iOS), open in a dedicated in-app browser session so the main
@@ -878,8 +873,8 @@ async function handleOidcCallbackUnderway(
   }
   await removeOidcEntry(OIDC_STATE_KEY);
   // Read once and spent: a code can be redeemed once, and so can the proof that goes with it. None is
-  // held when the sign-in sent no challenge (a server without `oidcPkce`, or a build before PKCE), and
-  // then its code carries no challenge either.
+  // held when the sign-in was started by a build before PKCE, and then its code carries no
+  // challenge either.
   const challenged = (await getOidcEntry(OIDC_CHALLENGED_KEY)) !== null;
   const codeVerifier = await getOidcEntry(OIDC_VERIFIER_KEY, sessionStorage);
   await removeOidcEntry(OIDC_CHALLENGED_KEY);
@@ -923,7 +918,13 @@ async function handleOidcCallbackUnderway(
       const msgField = parsed.message;
       const nested = typeof msgField === 'string' ? msgField : msgField?.message;
       const code = parsed.code ?? (typeof msgField === 'object' ? msgField?.code : undefined);
-      if (code === 'MAINTENANCE') {
+      if (code === 'ACCOUNT_SUSPENDED') {
+        // A sign-in the server refused as suspended: the same screen as any request of a suspended
+        // account (`AccountSuspendedOverlay`), details from this body.
+        console.warn('[auth] sign-in refused: account suspended');
+        noteSuspensionFromBody(parsed);
+        message = m.auth_account_suspended();
+      } else if (code === 'MAINTENANCE') {
         message =
           nested || 'Canari est en maintenance. Seuls les administrateurs peuvent se connecter.';
       } else if (code === 'ACCOUNT_ERASURE_PENDING') {
@@ -1674,18 +1675,26 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     return new SignOutInProgressError(stage);
   };
 
-  // On a platform whose WebView can refuse the cookie, the credential is ours to carry. An EMPTY
-  // store is not proof of no session though: `tauri://` is also the desktop origin, where the
-  // HttpOnly cookie may work perfectly and is invisible to this code by design. So the request is
-  // still made - the header is added only when we actually hold a copy, and it is authoritative
-  // when present.
+  // On a platform whose WebView can refuse the cookie, the credential is ours to carry. A store that
+  // PROVABLY holds none is not proof of no session everywhere: `tauri://` is also the desktop
+  // origin, where the HttpOnly cookie may work perfectly and is invisible to this code by design. So
+  // the request is still made there - the header is added only when we actually hold a copy, and it
+  // is authoritative when present. Where no cookie can exist (`onlyCarriedCredentialCanExist`) the
+  // proof is complete and the guard below sends nothing. A store that could NOT BE READ is not
+  // "empty" at all (`NativeCredentialUnreadableError`): it throws before anything is decided.
   const bodyTransport = usesBodyRefreshTransport();
   let carried: string | null = null;
   if (bodyTransport) {
     try {
       carried = await readNativeRefreshToken();
     } catch (e) {
-      awarn(`refresh: the carried credential could not be read (cause=read-failed): ${String(e)}`);
+      // UNREADABLE IS NO ANSWER (iOS before the first unlock, a transient I/O error): nothing is
+      // sent, no verdict is reached, no latch is set - the next resume or process reads again.
+      awarn(
+        e instanceof NativeCredentialUnreadableError
+          ? `refresh✗not sent - the carried credential is not readable now, so nothing is known about the session (no verdict, no latch): ${String(e)}`
+          : `refresh: the carried credential could not be read (cause=read-failed): ${String(e)}`
+      );
       throw e;
     }
     if (carried) alog('refresh carries=stored credential');
@@ -1694,6 +1703,27 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
   // The stored credential is read across an await, during which a sign-out may have begun.
   const droppedBeforeSend = supersededBySignOut('request');
   if (droppedBeforeSend) throw droppedBeforeSend;
+
+  // THE ANSWER IS KNOWN WHEN NO COOKIE CAN EXIST AND NO CREDENTIAL IS CARRIED (iOS): the server could
+  // only refuse, and it did - `Refresh refused for the NATIVE app ... x-canari-refresh=absent` from a
+  // 1.10.0 iPhone at night (2026-12-11), a resume or push-wake `getToken` that reached here with the
+  // store empty, after a sign-out or a lost credential. This is the ONE place every refresh passes,
+  // so the guard lives here and not in each caller (`recoverSessionWithoutSavedUser` covers only the
+  // cold start). It ends as the server's 401 would have: dead credential, announced to a saved user
+  // (`notifySessionExpired` is gated on one), nothing sent.
+  if (bodyTransport && !carried && onlyCarriedCredentialCanExist()) {
+    awarn(
+      `refresh✗not sent - no cookie can carry this session and no credential is held (cause=${await missingCredentialCause()}): the server could only refuse`
+    );
+    _accessToken = null;
+    clearWsSessionCookie();
+    _refreshCredentialProvenDead = true;
+    _sessionEndedByDeviceRevocation = null;
+    setAvatarToken(null);
+    noteSessionAnswered(null);
+    notifySessionExpired();
+    throw new SessionExpiredError();
+  }
 
   // The refresh is the first call of every cold start, so it is also the app's primary
   // connectivity probe. A transport failure here means "no network"; an HTTP status - any status -
@@ -1724,7 +1754,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
         // Alive past the head: `readRefreshBody` aborts it when the body overruns its deadline.
         signal: exchange.signal,
       },
-      { requestClass: 'read', deadlineMs: REFRESH_DEADLINE_MS }
+      { requestClass: 'read', deadlineMs: REFRESH_DEADLINE_MS, readsSuspension: true }
     );
   let res: Response;
   try {
@@ -1783,6 +1813,20 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     // verdict on the network path, never on the credential, so it is transient like a 5xx. Read
     // from Nest's error envelope, not the header alone: an edge can answer in JSON too.
     const origin = await readRefreshBody(exchange, () => refusalOrigin(res));
+    // A SUSPENDED ACCOUNT IS AN ANSWER ABOUT THE ACCOUNT, NOT ABOUT THE CREDENTIAL (design of
+    // 2026-12-17): read from the body's `code` BEFORE the 403 below is taken for a dead cookie. Nothing
+    // is latched, no session-expired is announced, the stored identity stays, so a lift needs no
+    // re-enrolment (the next refresh then answers the ordinary 401 of the ended session).
+    // (`refusalOrigin` reads that body as no verdict on purpose, so the JSON type is the test here.)
+    if (res.status === 403 && responseOrigin(res) === 'gateway') {
+      const suspension = await readRefreshBody(exchange, () => readRefusalBody(res));
+      if (noteSuspensionFromBody(suspension)) {
+        awarn(
+          'refresh✗403 ACCOUNT_SUSPENDED - the account is suspended, the credential is not judged'
+        );
+        throw new AccountSuspendedError();
+      }
+    }
     if ((res.status === 401 || res.status === 403) && origin === 'gateway') {
       // The proof, latched: only a new credential can change this answer. WHY it is dead is latched
       // with it, from the refusal's CODE and the device it NAMES - the one cause a device answers
@@ -1790,6 +1834,8 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
       const revoked = revokedDeviceOfRefusal(
         await readRefreshBody(exchange, () => readRefusalBody(res))
       );
+      // The ended session of a LIFTED suspension answers this 401: the screen has served its purpose.
+      clearAccountSuspension();
       _refreshCredentialProvenDead = true;
       _sessionEndedByDeviceRevocation = revoked;
       // The session is PROVEN gone, so the server refuses its avatar token too - drop it. A transport
@@ -1921,6 +1967,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     setAvatarToken(null);
   }
   // The session answered AND rotated, so both the verdict and the latch are void.
+  clearAccountSuspension();
   noteRefreshCredentialAlive();
 
   // The rotation above is persisted whatever the verdict, so the sign-out that follows a split can
@@ -2072,6 +2119,7 @@ async function clearAuthUnderway(
   // deletion, `clearAuthLocally`) after the next person signed in elsewhere - owing then would sign
   // the NEW person out of MiConnect and the CAS at their next load. The first sign-out of the
   // passing account already owed it, while the saved user still named it.
+  clearAccountSuspension();
   const leaving = currentUserId();
   if (leaving && isVisitorAccount(leaving)) {
     if (getSavedUserId() === leaving) owePassingLeave();
@@ -2167,8 +2215,72 @@ async function clearAuthUnderway(
   // bounded because on a stalled link it used to hold the sign-out, with no feedback, for as long as
   // the engine tolerates. Past the deadline the local sign-out goes on - that is what signing out
   // IS - and the line says the server did not revoke, because the session row then lives on.
-  const carried = usesBodyRefreshTransport() ? await readNativeRefreshToken() : null;
+  // An unreadable store must not stop the sign-out: it goes on without a header, accused by name.
+  //
+  // THE CREDENTIAL IS PARKED, NOT ERASED, until the server answers (owner, 2026-12-21): a revocation
+  // that never arrived leaves the session row alive for its idle life, and with it any restore key
+  // a Google backup holds. The token moves into its own pending record in the same protected file;
+  // only a status erases it, a transport failure keeps it for a retry (`retryPendingRevocations`).
+  let parked: string | null = null;
+  let presented: string | null = null;
+  if (usesBodyRefreshTransport()) {
+    try {
+      parked = await parkNativeRefreshTokenForRevocation();
+      presented = parked;
+    } catch (e) {
+      // A REFUSED PARK MUST NOT DROP THE HEADER: without it the server revokes nothing on a device
+      // with no cookie, while the live credential stays on disk and signs the user back in at the
+      // next start. The probe-read token is presented as before; it stays where it is.
+      console.error(
+        `[A] logout: the carried credential could not be parked (${String(e)}) - presenting the token as read`
+      );
+      try {
+        presented = await readNativeRefreshToken();
+      } catch (e2) {
+        console.error(
+          `[A] logout: the carried credential could not be read either (${String(e2)}) - the revocation is sent without it`
+        );
+      }
+    }
+  }
   const t0 = Date.now();
+  const outcome = await sendLogout(presented);
+  if (outcome.kind === 'answered') {
+    if (outcome.ok) alog(`logout✓${outcome.status} ${Date.now() - t0}ms`);
+    else
+      awarn(
+        `logout✗${outcome.status} ${Date.now() - t0}ms - signed out locally, the server answered but did NOT revoke the session`
+      );
+  } else {
+    awarn(
+      `logout✗${outcome.status ?? ''} ${Date.now() - t0}ms: ${outcome.detail} - signed out locally, the server did NOT revoke the session${parked ? '; the credential is kept and the revocation retried' : ''}`
+    );
+  }
+  // Same reasoning as the rotation: the cookie DELETION must reach disk too, or a process death
+  // resurrects a revoked cookie at the next launch.
+  await flushAndroidCookies('logout');
+  // And the copy we carry ourselves, which no `Set-Cookie` can clear: erased ONLY once the SERVER answered.
+  if (parked && outcome.kind === 'answered') await settleParked(parked);
+}
+
+/**
+ * What one `POST /api/auth/logout` came to. `answered`: the SERVER (our gateway) answered - a 2xx, or
+ * a refusal whose origin is the gateway - and the parked credential may be erased. `unanswered`:
+ * nothing came back, or what came back is not the server's verdict (an edge page, any 5xx): the
+ * credential is KEPT. The endpoint itself only ever answers 200 or a 5xx, so a 401/403/429/502/503/52x
+ * seen here is the edge's (nginx, CDN, WAF) and says nothing about the session.
+ */
+export type LogoutOutcome =
+  | { kind: 'answered'; status: number; ok: boolean }
+  | { kind: 'unanswered'; detail: string; status?: number };
+
+/**
+ * Sends one logout, presenting `carried` as the credential when there is one. Classified at the
+ * throw, by TYPE: a resolved fetch is judged by its status and ORIGIN ({@link refusalOrigin}), a
+ * {@link TransportFailureError} or {@link RequestDeadlineError} never reached an answer, anything
+ * else is accused at error level and also keeps the record (fail safe). Never throws.
+ */
+export async function sendLogout(carried: string | null): Promise<LogoutOutcome> {
   try {
     const res = await trackedFetch(
       fetch,
@@ -2180,23 +2292,95 @@ async function clearAuthUnderway(
       },
       { requestClass: 'write', deadlineMs: LOGOUT_DEADLINE_MS }
     );
-    // A status is an answer, but only a 2xx says the row was revoked: a 5xx is the server saying it
-    // could not, and the session then lives on exactly as after a deadline.
-    if (res.ok) alog(`logout✓${res.status} ${Date.now() - t0}ms`);
-    else
-      awarn(
-        `logout✗${res.status} ${Date.now() - t0}ms - signed out locally, the server did NOT revoke the session`
-      );
+    if (res.ok) {
+      // A 2xx is the server's only if it is the gateway's: a captive portal or an SPA fallback
+      // answers 200 HTML. The real logout returns JSON `{ ok: true }`.
+      if (responseOrigin(res) === 'gateway')
+        return { kind: 'answered', status: res.status, ok: true };
+      return { kind: 'unanswered', status: res.status, detail: "a 2xx that is not the gateway's" };
+    }
+    if (res.status >= 500) {
+      return {
+        kind: 'unanswered',
+        status: res.status,
+        detail: `the server could not revoke`,
+      };
+    }
+    // ONLY 401/403 are a verdict on the session: a gateway 404 is Nest's "no such route", not
+    // "session gone". The branch exists for future guards on this route.
+    if ((res.status === 401 || res.status === 403) && (await refusalOrigin(res)) === 'gateway') {
+      return { kind: 'answered', status: res.status, ok: false };
+    }
+    return {
+      kind: 'unanswered',
+      status: res.status,
+      detail: "the answer is the edge's, not the server's",
+    };
   } catch (e) {
-    awarn(
-      `logout✗ ${Date.now() - t0}ms: ${String(e)} - signed out locally, the server did NOT revoke the session`
+    if (!(e instanceof TransportFailureError) && !(e instanceof RequestDeadlineError)) {
+      console.error(`[A] logout: an unexpected failure, the credential is kept: ${String(e)}`);
+    }
+    return { kind: 'unanswered', detail: String(e) };
+  }
+}
+
+/** Erases an answered revocation's parked credential; a refusal is accused and the entry stays. */
+async function settleParked(token: string): Promise<void> {
+  try {
+    await settlePendingRevocation(token);
+  } catch (e) {
+    console.error(
+      `[A] logout: the answered revocation's credential was NOT erased (${String(e)}) - retried at the next start`
     );
   }
-  // Same reasoning as the rotation: the cookie DELETION must reach disk too, or a process death
-  // resurrects a revoked cookie at the next launch.
-  await flushAndroidCookies('logout');
-  // And the copy we carry ourselves, which no `Set-Cookie` can clear.
-  if (usesBodyRefreshTransport()) await clearNativeRefreshToken();
+}
+
+/** A retry pass under way, so `online` and a start never run two at once. */
+let _revocationRetry: Promise<void> | null = null;
+
+/**
+ * Retries every owed revocation once: an answer from the server erases the entry, anything else
+ * keeps it and ends the pass (the link is down or the edge refuses; the rest would fail the same).
+ * Called once at the start and at each `online` event - never from a timer. Never throws.
+ */
+export function retryPendingRevocations(reason: string): Promise<void> {
+  if (_revocationRetry) return _revocationRetry;
+  _revocationRetry = (async () => {
+    try {
+      if (!usesBodyRefreshTransport()) return;
+      const pending = await readPendingRevocations();
+      if (pending.length === 0) return;
+      alog(`revocation retry (${reason}): ${pending.length} owed`);
+      for (const token of pending) {
+        const outcome = await sendLogout(token);
+        if (outcome.kind === 'unanswered') {
+          awarn(`revocation retry (${reason}): no answer (${outcome.detail}) - kept for the next`);
+          return;
+        }
+        alog(`revocation retry (${reason}): answered ${outcome.status} - erased`);
+        await settlePendingRevocation(token);
+      }
+    } catch (e) {
+      console.error(`[A] revocation retry (${reason}) failed: ${String(e)}`);
+    } finally {
+      _revocationRetry = null;
+    }
+  })();
+  return _revocationRetry;
+}
+
+let _revocationRetryArmed = false;
+
+/**
+ * Arms the owed-revocation retry: ONE pass now and one at each `online`, once per process (the root
+ * `load` re-runs at every navigation and calls this each time).
+ */
+export function startPendingRevocationRetry(): void {
+  if (typeof window === 'undefined' || !isTauri()) return;
+  if (_revocationRetryArmed) return;
+  _revocationRetryArmed = true;
+  window.addEventListener('online', () => void retryPendingRevocations('online'));
+  void retryPendingRevocations('start');
 }
 
 /** The recorded cause of an empty credential store (`whyNoNativeRefreshToken`), never throwing. */
@@ -2317,6 +2501,31 @@ export async function hasStoredSession(): Promise<boolean> {
  * is still latched (`isRefreshCredentialProvenDead`, `revokedDeviceOfEndedSession`), so every later
  * reader sees it, and the caller must answer it: a verdict dropped here is announced to nobody.
  */
+/** The in-flight lookup of {@link learnSuspensionDetails}: one at a time, however many requests were refused. */
+let _suspensionLookup: Promise<void> | null = null;
+
+/**
+ * Asks the server why this account is refused (date, reason) once a request was answered
+ * `403 ACCOUNT_SUSPENDED`, which carries neither: the refresh answers them. SINGLE-FLIGHT, and it
+ * never throws - the refusal it expects IS the answer, and anything else is logged and leaves the
+ * bare screen. The refresh refuses a suspended account BEFORE rotating anything, so this costs the
+ * session nothing.
+ */
+export function learnSuspensionDetails(): Promise<void> {
+  if (_suspensionLookup) return _suspensionLookup;
+  alog('suspension details asked of the refresh');
+  _suspensionLookup = refresh(fetch, 'suspension-details')
+    .then(() => undefined)
+    .catch((e: unknown) => {
+      if (e instanceof AccountSuspendedError) return;
+      awarn(`suspension details unavailable, the screen stays bare: ${String(e)}`);
+    })
+    .finally(() => {
+      _suspensionLookup = null;
+    });
+  return _suspensionLookup;
+}
+
 export async function refreshAnswerHeldByCaller(why: string): Promise<string> {
   _verdictHeldByCaller++;
   try {

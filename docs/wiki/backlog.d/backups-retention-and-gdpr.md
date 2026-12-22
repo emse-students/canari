@@ -1,6 +1,6 @@
 ## P2 - Backups, erasure and the GDPR register
 
-target: 1.11.3
+target: 1.12.2
 
 ### P2 - Coherent campus backups: one design, archive encryption, a nightly restore test, one report
 

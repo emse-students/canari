@@ -50,6 +50,9 @@ export interface LinkRead {
   status: LinkReadStatus;
   events: TimetableEvent[];
   truncated: boolean;
+  /** VEVENTs the parse could not read, and rule parts it did not understand: a read with any is partial. */
+  skipped?: number;
+  unsupported?: number;
 }
 
 export interface TimetableRead {
@@ -138,6 +141,11 @@ interface Feed {
 /** One relayed file's parse as the link's read; a link the server could not read is only its status. */
 function readFeed(feed: Feed, parsedByLink: Map<string, ParseJobResult['parsed']>): LinkRead {
   const parsed = parsedByLink.get(feed.linkId);
+  if (feed.status === 'ok' && (feed.ics === null || !parsed)) {
+    // A file the server relayed and the device did not parse is not a calendar that is empty.
+    Log.w('timetable', `link ${feed.linkId}: the relayed file has no parse result`);
+    return { linkId: feed.linkId, status: 'unavailable', events: [], truncated: false };
+  }
   if (feed.status !== 'ok' || feed.ics === null || !parsed) {
     return { linkId: feed.linkId, status: feed.status, events: [], truncated: false };
   }
@@ -152,6 +160,8 @@ function readFeed(feed: Feed, parsedByLink: Map<string, ParseJobResult['parsed']
     status: 'ok',
     events: parsed.events,
     truncated: parsed.truncated,
+    skipped: parsed.skipped,
+    unsupported: parsed.unsupported,
   };
 }
 

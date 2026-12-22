@@ -169,6 +169,10 @@ The off-screen handler of `MainChatPage` runs its delivery (debounced mark, owed
 
 Whether iOS keeps the WebView process running under the hold is read on hardware (check LF in [device-checks-native](../../device-checks-native.md)).
 
+### A read before any server time is held
+
+See [held read](chat-read-state-held-read.md): the reading waits for the first server time, and the restore keeps the badge down meanwhile.
+
 ### Undated push previews
 
 The iOS notification extension writes its cache entry with NO `serverTimestamp` (Android's carries it), so the

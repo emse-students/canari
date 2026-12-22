@@ -276,8 +276,10 @@
               onclick={() => {
                 Log.d('CANAQUIZ', 'host toggles a pseudonym');
                 onHideName(p.playerId, !p.nameHidden);
-              }}>{p.nameHidden ? m.canaquiz_game_show_name() : m.canaquiz_game_hide_name()}</Button
+              }}
             >
+              {p.nameHidden ? m.canaquiz_game_show_name() : m.canaquiz_game_hide_name()}
+            </Button>
           {/if}
         {/each}
       </div>
@@ -347,17 +349,19 @@
           {#if typedList.length > 0}
             <div class="typedl">
               {#each typedList as t, i (t.text)}
-                <span class:good={t.correct} style="animation-delay:{i * 0.08}s"
-                  >{#if onHideText}<Button
+                <span class:good={t.correct} style="animation-delay:{i * 0.08}s">
+                  {#if onHideText}<Button
                       variant="bare"
                       class="pv-text-hide"
                       title={m.canaquiz_game_hide_text()}
                       onclick={() => {
                         Log.d('CANAQUIZ', 'host hides a typed spelling');
                         onHideText(t.text);
-                      }}>{t.text} · {t.count}</Button
-                    >{:else}{t.text} · {t.count}{/if}</span
-                >
+                      }}
+                    >
+                      {t.text} · {t.count}
+                    </Button>{:else}{t.text} · {t.count}{/if}
+                </span>
               {/each}
             </div>
           {/if}
@@ -409,9 +413,9 @@
       <div class="slidebody">
         <div class="slideshapes">
           {#each [0, 1, 2, 3] as i (i)}
-            <span style="color:var(--cq-{['a', 'b', 'c', 'd'][i]});animation-delay:{i * 0.15}s"
-              ><AnswerShape index={i} /></span
-            >
+            <span style="color:var(--cq-{['a', 'b', 'c', 'd'][i]});animation-delay:{i * 0.15}s">
+              <AnswerShape index={i} />
+            </span>
           {/each}
         </div>
         <h2>{question?.prompt ?? ''}</h2>
@@ -450,16 +454,17 @@
             />
             <span>{nameOf(p)}</span>
             {#if stage >= 2 && upBy(p) > 0}<span class="up">▲ {upBy(p)}</span>{/if}
-            {#if p.streak >= 2}<span class="up">{m.canaquiz_game_row_streak({ n: p.streak })}</span
-              >{/if}
+            {#if p.streak >= 2}<span class="up">
+                {m.canaquiz_game_row_streak({ n: p.streak })}
+              </span>{/if}
             <span class="gain" style="animation-delay:{0.3 + slot * 0.12}s">+{p.gain ?? 0}</span>
             {#if stage >= 2 && slot > 0}
-              <span class="up"
-                >{m.canaquiz_game_row_gap({
+              <span class="up">
+                {m.canaquiz_game_row_gap({
                   gap: rows[slot - 1].points - p.points,
                   rank: rankLabel(slot),
-                })}</span
-              >
+                })}
+              </span>
             {/if}
             <span class="sc">{shown[p.playerId] ?? p.points}</span>
           </div>

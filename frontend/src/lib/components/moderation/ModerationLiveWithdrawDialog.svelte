@@ -120,9 +120,9 @@
       {/each}
     </div>
     <label class="block">
-      <span class="text-text-muted mb-1.5 block text-xs font-semibold"
-        >{m.moderation_live_cut_details_label()}</span
-      >
+      <span class="text-text-muted mb-1.5 block text-xs font-semibold">
+        {m.moderation_live_cut_details_label()}
+      </span>
       <textarea
         bind:value={details}
         rows="3"

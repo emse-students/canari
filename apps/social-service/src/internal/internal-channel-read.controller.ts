@@ -12,6 +12,7 @@ import { ChannelService } from '../channels/channel.service';
 import { RepeatCounter } from '../common/log-repeat';
 import { assertInternalSecret } from './internal-secret.util';
 import { RouteParams } from '../common/route-params';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
 
 interface ChannelReadBody {
   /** Whose read mark moves. chat-delivery has proven the caller holds this account's push secret. */
@@ -59,7 +60,7 @@ export class InternalChannelReadController {
       .toLowerCase();
     if (!userId || !Number.isSafeInteger(body?.at) || body.at <= 0) {
       this.logger.warn(`[CHANNEL_READ_PUSH] refused: malformed body channel=${channelId}`);
-      throw new BadRequestException('userId and a positive integer at are required');
+      throw new BadRequestException(internalAreaRefusal('CHANNEL_READ_USER_AND_AT_REQUIRED'));
     }
     // `at` is the notification's own message instant, which for a salon IS the row's server
     // `createdAt`: passed twice so the mark takes it whole and the newest-message bound still caps it.
@@ -99,7 +100,7 @@ export class InternalChannelReadController {
       .toLowerCase();
     if (!userId) {
       this.logger.warn(`[SALON_READER] refused: no userId channel=${channelId.slice(0, 8)}`);
-      throw new BadRequestException('userId is required');
+      throw new BadRequestException(internalAreaRefusal('USER_ID_REQUIRED'));
     }
     const reader = await this.channels.isReaderOfChannel(channelId, userId);
     if (!reader) {

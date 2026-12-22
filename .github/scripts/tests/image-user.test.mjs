@@ -25,12 +25,7 @@ const LOCAL = join(ROOT, 'infrastructure', 'local');
  * The images still root, and why. Each reason is the thing that must change first - see the backlog
  * fragment `infrastructure-images-pins-and-dated-drift.md`.
  */
-const ROOT_ALLOWED = {
-  'Dockerfile.frontend':
-    'nginx binds port 80 and writes its cache and pid under root-owned paths; moving it means a port above 1024 across the edge, both compose files and the rotation',
-  'Dockerfile.media-service':
-    'its named volume (media_meta, read-only since slice 5) holds files written by root on both estates; a USER needs it re-owned on each estate first, or the volume dropped with the legacy import',
-};
+const ROOT_ALLOWED = {};
 
 const COMPOSE_FILES = [
   'infrastructure/docker-compose.prod.yml',
@@ -123,6 +118,36 @@ for (const file of dockerfiles) {
 for (const name of Object.keys(ROOT_ALLOWED)) {
   if (!dockerfiles.includes(name))
     fail(`ROOT_ALLOWED names ${name}, which no longer exists - delete it`);
+}
+
+console.log('\nthe nginx image binds port 80 without root and WITHOUT a file capability');
+{
+  const text = readFileSync(join(LOCAL, 'Dockerfile.frontend'), 'utf8');
+  // A capability on the binary puts CapPrm on every worker; the rolling pairing read runs as a bare
+  // uid (empty permitted set), the kernel's ptrace check refuses it, and every worker reads `?`
+  // (dev deploy of 1.12.1-alpha.7). The port comes from the compose sysctl instead.
+  const code = text.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
+  if (/setcap|libcap|cap_net_bind_service/.test(code))
+    fail('Dockerfile.frontend gives nginx a file capability: the rolling read then sees `?`');
+  else ok('Dockerfile.frontend carries no file capability on nginx');
+  if (!/pid \/tmp\/nginx\.pid/.test(text)) fail('Dockerfile.frontend does not move the pid file to /tmp');
+  else ok('Dockerfile.frontend writes its pid under /tmp');
+  const SYSCTL = /sysctls:\s*\n\s+net\.ipv4\.ip_unprivileged_port_start:\s*0\b/;
+  const services = [
+    ['infrastructure/docker-compose.prod.yml', 'frontend'],
+    ['infrastructure/docker-compose.dev.yml', 'frontend'],
+    ['infrastructure/local/docker-compose.yml', 'nginx'],
+  ];
+  for (const [file, name] of services) {
+    const yml = readFileSync(join(ROOT, file), 'utf8');
+    const start = yml.search(new RegExp(`^  ${name}:\\s*$`, 'm'));
+    const rest = start < 0 ? '' : yml.slice(start + 1);
+    const end = rest.search(/^  [A-Za-z0-9_-]+:\s*$/m);
+    const block = end < 0 ? rest : rest.slice(0, end);
+    if (start < 0 || !SYSCTL.test(block))
+      fail(`${file}: service ${name} lacks sysctls net.ipv4.ip_unprivileged_port_start: 0`);
+    else ok(`${file}: ${name} lowers the unprivileged port floor itself`);
+  }
 }
 
 console.log('\ndeployed compose files');

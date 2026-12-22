@@ -585,6 +585,28 @@ export function channelInviteMessageId(channelId: string, inviteeId: string): st
   return `channel-invite:${channelId}:${inviteeId.toLowerCase()}`;
 }
 
+/**
+ * Stable id for the notice a SILENT `groupNamed` statement draws when it changes the name shown.
+ *
+ * A statement is sent with `mkSystem`, which carries no id (it draws no bubble in the ordinary case),
+ * yet the day it changes the name every device writes a notice, and so does every replay and every
+ * peer's `history_bundle`: with no shared id each minted its own and stacked a duplicate. The id is
+ * derived from what EVERY device holds identically about the frame - the group, its MLS sender, the
+ * name stated and the instant (the frame's own signed `sentAt`, the same on the live path and
+ * on the replay; a name statement without one is refused upstream, `readRenameFrame`) - so two devices and a replay compute the same string.
+ *
+ * Returns undefined when no instant is known: such a notice is refused for want of a date anyway.
+ */
+export function groupNameNoticeId(
+  groupId: string,
+  senderNorm: string,
+  name: string,
+  instantMs: number | undefined
+): string | undefined {
+  if (instantMs === undefined || !Number.isFinite(instantMs)) return undefined;
+  return `group-named:${groupId}:${senderNorm}:${Math.trunc(instantMs)}:${name}`;
+}
+
 /** Build a channel-invite system envelope that the UI renders as an actionable Join card. */
 export function mkChannelInviteEnvelope(
   channelId: string,

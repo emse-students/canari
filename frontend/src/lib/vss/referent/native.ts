@@ -10,7 +10,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { Log } from '$lib/utils/Log';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
-import { VssError, type VssRefusalCode } from '../engine';
+import { VssError, parseRefusal, type VssRefusalCode } from '../engine';
+import type { CaseView, SealedText } from '../lifecycle';
 
 /** A device as the team list shows it. */
 interface TeamDevice {
@@ -107,7 +108,27 @@ export interface DossierView {
   untoldFaults: number[];
   arrivals: { seq: number; account: string }[];
   forked: boolean;
-  /** The report, then the messages; `text` null when it does not open here. */
+  /** The report, then the messages and the texts of consents and exports; `text` null when it does not open here. */
+  texts: SealedText[];
+  /** Where the dossier stands, judged from its signed log. */
+  case: CaseView;
+}
+
+/** What a log owes from this phone: a new key, a faulty seal told, a newcomer's keys. */
+export interface OwedView {
+  needsRekey: boolean;
+  untoldFaults: number[];
+  admissions: DeviceReader[];
+}
+
+/** A dossier's notes as this phone judges them (`notes_view` in the core). */
+export interface NotesView extends OwedView {
+  length: number;
+  /** Whether anybody wrote a note yet: the first one opens the notes. */
+  open: boolean;
+  holdsKey: boolean;
+  forked: boolean;
+  /** The notes; `text` null when it does not open here. */
   texts: { seq: number; account: string | null; text: string | null }[];
 }
 
@@ -142,7 +163,13 @@ export type DossierAct =
   | { kind: 'message'; text: string }
   | { kind: 'admit'; device: string }
   | { kind: 'rekey' }
-  | { kind: 'seal-fault'; generation: number };
+  | { kind: 'seal-fault'; generation: number }
+  | { kind: 'take-charge' }
+  | { kind: 'close'; years: number }
+  | { kind: 'reopen' }
+  | { kind: 'extend-retention'; years: number }
+  /** One export of the dossier, written once it was made; `text` says what it covers. */
+  | { kind: 'export-record'; text: string };
 
 /** The native side's own refusals, beside the core's (`VssError::code`). */
 const NATIVE_CODES: ReadonlySet<string> = new Set([
@@ -164,6 +191,7 @@ const NATIVE_CODES: ReadonlySet<string> = new Set([
   'not-the-scanned-chain',
   'not-anchored',
   'keystore-unreadable',
+  'device-unsecured',
 ]);
 
 async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -172,7 +200,13 @@ async function call<T>(command: string, args: Record<string, unknown> = {}): Pro
     return await invoke<T>(command, args);
   } catch (e) {
     // The native side rejects with a bare code, or with a sentence for a failure it did not name.
-    if (typeof e === 'string' && NATIVE_CODES.has(e)) throw new VssError(e as VssRefusalCode);
+    // Only the void refusal carries a rule after a colon; any other string is read whole.
+    if (typeof e === 'string') {
+      const { code, reason } = e.startsWith('would-be-void:')
+        ? parseRefusal(e)
+        : { code: e, reason: undefined };
+      if (NATIVE_CODES.has(code)) throw new VssError(code as VssRefusalCode, reason);
+    }
     Log.d('VSS', `${command} failed: ${String(e)}`);
     throw e instanceof Error ? e : new Error(String(e));
   }
@@ -231,5 +265,38 @@ export const syncDossier = (dispositif: string, dossier: string, entries: string
 export const writeDossierAct = (dispositif: string, dossier: string, action: DossierAct) =>
   call<string>('vss_referent_dossier_write', { dispositif, dossier, action });
 
+/**
+ * Which of `keys` (base64, published for `device` of `account`) signed the report's claim to be theirs,
+ * judged on the log held; null when none did.
+ */
+export const identityKey = (
+  dispositif: string,
+  dossier: string,
+  claim: { account: string; device: string; signature: string },
+  keys: string[]
+) => call<string | null>('vss_referent_identity', { dispositif, dossier, ...claim, keys });
+
+/** A dossier's notes as served, set against the ones held. The dossier is read first. */
+export const syncNotes = (dispositif: string, dossier: string, entries: string[]) =>
+  call<Synced<NotesView>>('vss_referent_notes', { dispositif, dossier, entries });
+
+/** Writes in a dossier's notes, judged on the logs held: the first note opens them. */
+export const writeNotesAct = (dispositif: string, dossier: string, action: DossierAct) =>
+  call<string>('vss_referent_notes_write', { dispositif, dossier, action });
+
 /** Wipes this phone's VSS data for `account`: the key, then what it remembers. */
 export const forget = (account: string) => call<void>('vss_referent_forget', { account });
+
+/**
+ * Notes `note` in the scheme's forget ledger (durably, BEFORE the confirmation that may settle them) and
+ * answers the whole ledger: the dossiers a confirmation may have settled and this phone has not yet dropped.
+ */
+export const forgetLedger = (dispositif: string, note: string[]) =>
+  call<string[]>('vss_referent_forget_ledger', { dispositif, note });
+
+/**
+ * Drops the log and the notes of `dropping` (the ids the server CONFIRMED it settled, or a read answered
+ * gone), and takes them and `releasing` (kept: not settled) off the ledger once the files are gone.
+ */
+export const dropDossiers = (dispositif: string, dropping: string[], releasing: string[]) =>
+  call<number>('vss_referent_drop_dossiers', { dispositif, dropping, releasing });

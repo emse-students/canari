@@ -1,6 +1,6 @@
 ## P2 - Authentik and identity provider operations: admin screens, pins, drift and gates
 
-target: 1.11.3
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -8,7 +8,7 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 Owner request, 2026-12-13. The public stages (identification, password, fallback refusal, enrolment refusal, 404)
 were read at 360 / 768 / 1280 px and the clipped source buttons, double padding and edge-to-edge divider are fixed
-in `70-brand.yaml` ([authentik](../infrastructure/authentik.md#login-page-branding)). Defects are in the brand
+in `70-brand.yaml` ([authentik](../infrastructure/authentik-blueprints.md#login-page-branding)). Defects are in the brand
 theme, not in delivery. **Left:**
 
 1. The stages behind a sign-in (consent, MFA, source selection after a first sign-in, recovery), read at the three
@@ -30,10 +30,10 @@ its own project name and domain and runs **PostgreSQL 16 on the volume `database
 (`infrastructure/deploy/image-drift-known.txt`, until 2026-12-31) and goes red after that date.
 
 **Done when** the test stack is on 18 (the 2026-10-31 procedure,
-[authentik](../infrastructure/authentik.md#postgresql-16---18-2026-10-31)), the domain and project name are
+[authentik](../infrastructure/authentik.md#database-and-backup)), the domain and project name are
 parameters of ONE compose file, and the release copies that file, refusing a named volume that does not exist
 yet (a new volume is a data migration, never a deploy). Then the `.env` line and its interpolation can go.
-Mechanism: [authentik](../infrastructure/authentik.md#the-release-deploys-miconnects-version-2026-11-13).
+Mechanism: [authentik](../infrastructure/authentik-release-deploy.md).
 
 ### P3 - The dev and test MiConnect stacks run the in-app-browser gate
 
@@ -56,7 +56,7 @@ start (Authentik recreates the connection only when it finds the socket).
 
 The owner asked (2026-11-23) for something visible INSIDE authentik's admin saying that a hand edit to MiConnect's
 configuration is overwritten at the next stable (the stable re-applies the blueprints, the daily drift job reports
-differences, [authentik](../infrastructure/authentik.md#the-configuration-is-code-infrastructureauthentikblueprints-2026-09-30)).
+differences, [authentik](../infrastructure/authentik-blueprints.md)).
 Candidates, each to be MEASURED on the current authentik: the brand's custom CSS or a banner shown in the admin;
 the blueprint's description or managed metadata as the admin displays it; a notice in each managed object's name
 or description. If one is cheap and clearly correct, build it directly and delete this entry.

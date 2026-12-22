@@ -40,6 +40,7 @@ import type { IMlsService } from '$lib/mls-client/IMlsService';
 import { GroupExitRefusedError } from '$lib/mls-client/mlsDeliveryApi';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isTransportFailure } from '$lib/utils/transportFailure';
+import { AccountSuspendedError } from '$lib/stores/authErrors';
 
 /** Logger shape shared with the rest of `utils/chat` - the caller owns where the line goes. */
 type Log = (message: string) => void;
@@ -78,6 +79,10 @@ export type ExitFailure = 'already-gone' | 'refused' | 'unreachable';
  * halves swapped. A shared classifier is the only way that disagreement cannot arise.
  */
 export function classifyExitFailure(error: unknown): ExitFailure {
+  // A SUSPENSION SAYS NOTHING ABOUT THE GROUP: no verdict, so the exit is KEPT and replayed once the
+  // account is lifted (never `already-gone`, which would drop an owed leave). Not a defect either: it
+  // is said by the suspension screen, so it does not accuse as `refused` does.
+  if (error instanceof AccountSuspendedError) return 'unreachable';
   if (error instanceof GroupExitRefusedError) {
     return exitAlreadyHappened(error) ? 'already-gone' : 'refused';
   }

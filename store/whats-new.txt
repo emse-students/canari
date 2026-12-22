@@ -1,12 +1,5 @@
-version: 1.11.2
+version: 1.12.2
 Nouveau :
-- Rejoindre un appel de groupe en cours
-- Un nouvel agenda pour les associations, plus clair
-- Des fonds décorés par section, désactivables dans Apparence
-- Places limitées et liste d'attente dans les formulaires
-- Un invité peut joindre un fichier à un formulaire public
-- Une notification d'événement ouvre l'événement
-Corrigé :
-- Un appel entrant sonne app fermée
-- Plus de blocage en ouvrant beaucoup de pages
-- L'app et les photos de profil se chargent plus vite
+- Sur téléphone, l'agenda s'ouvre en liste : la semaine en haut, puis les jours à venir
+- Le mois en affiche s'ouvre d'un geste depuis son titre
+- Deux calendriers bien nommés : Événements (les associations) et Emploi du temps (le tien)

@@ -28,6 +28,9 @@ const PREFIXES = [
 /** The school mailbox's owed sends and actions (`mailOutbox.svelte.ts`): kept by an end nobody chose. */
 const OUTBOX_PREFIX = everyAccount(ACCOUNT_KEY.mailOutbox('', ''));
 
+/** The Calendrier's personal layer (`timetable/personalLayerSync.ts`): kept like the outbox, by an end nobody chose. */
+const PERSONAL_PREFIX = everyAccount(ACCOUNT_KEY.timetablePersonal('', ''));
+
 /**
  * Ends EVERY account's drafts at sign-out, by the key prefix alone (nothing else in storage is
  * touched): after a sign-out no account is signed in here, and no text may wait for the next one.
@@ -40,7 +43,7 @@ const OUTBOX_PREFIX = everyAccount(ACCOUNT_KEY.mailOutbox('', ''));
 export function clearLocalDrafts(options: { keepOwedMail?: boolean } = {}): number {
   signOutEpoch++;
   if (typeof localStorage === 'undefined') return 0;
-  const prefixes = options.keepOwedMail ? PREFIXES : [...PREFIXES, OUTBOX_PREFIX];
+  const prefixes = options.keepOwedMail ? PREFIXES : [...PREFIXES, OUTBOX_PREFIX, PERSONAL_PREFIX];
   const keys: string[] = [];
   try {
     for (let i = 0; i < localStorage.length; i++) {

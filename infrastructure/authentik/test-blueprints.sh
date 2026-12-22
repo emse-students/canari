@@ -25,14 +25,55 @@ project="${MICONNECT_TEST_PROJECT:-miconnect-blueprint-test-$(printf '%s' "$here
 work="$(mktemp -d)"
 
 cleanup() {
-  docker compose -p "$project" --project-directory "$work" -f "$work/compose.yml" down -v --remove-orphans >/dev/null 2>&1 || true
+  compose down -v --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$work"
 }
+# The stack as production runs it, plus the CAS stand-in (written below). One place names both files.
+compose() { docker compose -p "$project" --project-directory "$work" -f "$work/compose.yml" -f "$work/compose.cas-stub.yml" "$@"; }
 trap cleanup EXIT
 
 cp "$here/compose.yml" "$work/compose.yml"
 # The gate's generated configuration, mounted by the `gate` service (compose.yml).
 cp -R "$here/leave-in-app-browser" "$work/leave-in-app-browser"
+# THE SCHOOL'S CAS IS NEVER REACHED (2026-12-19). Applying 30-sources.yaml makes authentik fetch the
+# CAS source's discovery document (and trust its JWKS URL) from https://cas.emse.fr, so a CI runner
+# that could not reach the school's server failed the gate with a connect timeout. The blueprint stays
+# identical to production's; instead the name resolves, inside this project's network only, to a
+# static nginx that serves fixed copies of the two documents under a throwaway certificate, which the
+# worker is told to trust (REQUESTS_CA_BUNDLE). The fixtures carry exactly the URLs the blueprint
+# names, so the second apply still changes nothing. docs/wiki/cicd.md, "the blueprint jobs never
+# reach the school's CAS".
+mkdir -p "$work/cas-stub"
+cp "$here"/cas-stub/openid-configuration.json "$here"/cas-stub/jwks.json "$here"/cas-stub/nginx.conf "$work/cas-stub/"
+echo "cas-stub: generating the throwaway certificate for cas.emse.fr"
+# Relative output paths and no path conversion: a Windows openssl under Git Bash rewrites "/CN=" and
+# cannot open a /tmp path, and neither matters on Linux.
+(cd "$work/cas-stub" && MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=cas.emse.fr" \
+  -addext "subjectAltName=DNS:cas.emse.fr" -keyout key.pem -out cert.pem >/dev/null 2>&1) ||
+  { echo "::error::openssl could not make the CAS stand-in's certificate"; exit 1; }
+chmod 644 "$work/cas-stub/key.pem"
+stub_image="$(sed -n 's/^    image: \(nginx:[^ ]*\)$/\1/p' "$here/compose.yml" | sed -n 1p)"
+[ -n "$stub_image" ] || { echo "::error::no nginx image in compose.yml for the CAS stand-in"; exit 1; }
+cat >"$work/compose.cas-stub.yml" <<YML
+services:
+  cas-stub:
+    image: $stub_image
+    command: ["nginx", "-c", "/etc/stub/nginx.conf", "-g", "daemon off;"]
+    volumes:
+      - ./cas-stub:/etc/stub:ro
+    networks:
+      default:
+        aliases:
+          - cas.emse.fr
+  worker:
+    depends_on:
+      - cas-stub
+    environment:
+      REQUESTS_CA_BUNDLE: /etc/stub/cert.pem
+    volumes:
+      - ./cas-stub/cert.pem:/etc/stub/cert.pem:ro
+YML
+
 # Throwaway values. The secret key only has to be long; the CAS secret only has to be SET, since
 # this instance never talks to the CAS.
 cat >"$work/.env" <<EOF
@@ -71,7 +112,7 @@ if [ -n "${PREVIOUS_REF:-}" ]; then
 fi
 
 echo "starting a fresh MiConnect ($(ak_pin_image "$work/compose.yml"))"
-docker compose -p "$project" --project-directory "$work" -f "$work/compose.yml" up -d --quiet-pull
+compose up -d --quiet-pull
 
 worker="${project}-worker-1"
 # READY MEANS authentik's OWN blueprints have all applied - ours !Find its default flows, stages
@@ -135,7 +176,7 @@ SQL
     ak_env_set_base_url "$rendered" <"$work/.env" >"$work/.env.next" && mv "$work/.env.next" "$work/.env"
     sed -i "s|image: $previous_image\$|image: $current_image|" "$work/compose.yml"
     echo "version upgrade: $previous_image -> $current_image, server and worker recreated (postgres kept)"
-    docker compose -p "$project" --project-directory "$work" -f "$work/compose.yml" up -d --quiet-pull --no-deps --wait --wait-timeout 900 server worker
+    compose up -d --quiet-pull --no-deps --wait --wait-timeout 900 server worker
     wait_for_default_blueprints "$worker"
     # shellcheck source-path=SCRIPTDIR
     # shellcheck source=ak-shell.sh
@@ -156,6 +197,17 @@ else
   echo "first apply: builds everything"
 fi
 bash "$here/apply-blueprints.sh" apply "$worker"
+
+# The discovery document came from the stand-in, never from the school: the gate depends on no third
+# party only if the name really resolved to it. Without this line a lost alias would fall back to the
+# real CAS and stay green until the day that server is down.
+stub_log="$(compose logs cas-stub 2>&1 || true)"
+if ! grep -q '"GET /cas/oidc/.well-known/openid-configuration HTTP/1.1" 200' <<<"$stub_log"; then
+  echo "::error::authentik did not read the CAS discovery from the stand-in (cas-stub) - the apply is depending on the real cas.emse.fr"
+  tail -20 <<<"$stub_log" >&2
+  exit 1
+fi
+echo "cas-stub: the CAS discovery was served by the stand-in, the school's server was not asked"
 
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=ak-shell.sh
@@ -223,6 +275,15 @@ if ! run_ak_shell "$worker" <"$here/test-password-guard.py" 2>&1 | tee >(cat >&2
   exit 1
 fi
 echo "password sign-in is guarded and enrolment starts only from a source"
+
+# IMPERSONATION IS OFF. apply-blueprints.py (exact_instance_settings) turns it off; only reading the row back
+# shows it reached the instance (infrastructure/authentik/test-system-settings.py).
+echo "system settings: impersonation must be disabled"
+if ! run_ak_shell "$worker" <"$here/test-system-settings.py" 2>&1 | tee >(cat >&2) | grep -x 'SYSTEM-SETTINGS-OK' >/dev/null; then
+  echo "::error::the instance still allows impersonation - read the assertion above"
+  exit 1
+fi
+echo "the instance refuses impersonation"
 
 # THE PROFILE EDITOR, USED. Applying 80-profile-editor.yaml proves the account, role and token exist;
 # only calling the API with the token shows what a holder of it can DO - read and change users, and
@@ -764,6 +825,29 @@ if [ "$(grep -E '^\[miconnect-blueprints\] [0-9]+ change\(s\)$' <<<"$after")" !=
 fi
 echo "the drift dry run sees the reseau gate deleted or disabled, and an apply puts it back"
 
+# A DRY RUN SEES IT SWITCHED BACK ON, AND WRITES NOTHING: impersonation turned on by hand is reported as
+# exactly one change (the instance is at 0 here), the row is still true afterwards (rolled back), and an apply puts it off again.
+sql_settings() { docker exec -i "${project}-postgresql-1" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v ON_ERROR_STOP=1' <<<"$1" | tr -d '[:space:]'; }
+sql_settings "UPDATE authentik_admin_systemsettings SET impersonation = true" >/dev/null
+dry="$(bash "$here/apply-blueprints.sh" dry-run "$worker" 2>&1 || true)"
+if [ "$(grep -cE '^\[miconnect-blueprints\] (CREATED|CHANGED|DELETED) ' <<<"$dry")" != 1 ] ||
+  ! grep -Fq '[miconnect-blueprints] CHANGED  system settings .impersonation: true -> false' <<<"$dry" ||
+  ! grep -Fqx '[miconnect-blueprints] 1 change(s)' <<<"$dry"; then
+  grep -E '^\[miconnect-blueprints\] (CREATED|CHANGED|DELETED|[0-9]+ change)' <<<"$dry" || true
+  echo "::error::the dry run does not report impersonation switched back on by hand as its one change"
+  exit 1
+fi
+if [ "$(sql_settings "SELECT impersonation FROM authentik_admin_systemsettings")" != t ]; then
+  echo "::error::the dry run wrote the impersonation setting - it must roll back"
+  exit 1
+fi
+bash "$here/apply-blueprints.sh" apply "$worker" >/dev/null 2>&1
+if [ "$(sql_settings "SELECT impersonation FROM authentik_admin_systemsettings")" != f ]; then
+  echo "::error::an apply did not put impersonation off again"
+  exit 1
+fi
+echo "impersonation switched on by hand: the dry run reports it and writes nothing, an apply reverts it"
+
 # THE GATE IN FRONT OF EVERY PAGE, DRIVEN (owner decision of 2026-11-25). The real nginx, with the
 # generated configuration, in front of this real authentik: every user agent of the shared fixtures
 # gets the interstitial for a page request when it is a Meta in-app browser and authentik's own
@@ -812,7 +896,7 @@ for probe in "-H Sec-Fetch-Dest:empty $gate/if/flow/default-authentication-flow/
   fi
 done
 echo "the gate sent $gated in-app browser(s) away and let every other client, fetch, API and outpost call through"
-docker compose -p "$project" --project-directory "$work" -f "$work/compose.yml" up -d --no-deps --force-recreate --wait server >/dev/null
+compose up -d --no-deps --force-recreate --wait server >/dev/null
 status="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$gate/-/health/live/")"
 [ "$status" = 200 ] || { echo "::error::after recreating server, the gate answers $status on /-/health/live/ (stale upstream address?)"; exit 1; }
 echo "a recreated server is reached through the gate with no restart of it"

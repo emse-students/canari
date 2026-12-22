@@ -145,6 +145,97 @@ describe('the vectors shared with mls-core', () => {
   });
 });
 
+describe('the notes vectors shared with mls-core', () => {
+  it('gives every notes entry its verdict, judged against its main log, and the same readers', () => {
+    const notesLines = linesOf('vss-notes-vectors.txt');
+    const referents = new VssChain(dispositif);
+    for (const [kind, , hex] of notesLines) {
+      if (kind === 'chain') verdict(() => referents.push(Buffer.from(hex, 'hex')));
+    }
+    const [told, judged]: string[][] = [[], []];
+    let main = new VssDossier(dispositif, '');
+    let notes = new VssDossier(dispositif, '', 'notes');
+    for (const [kind, ...words] of notesLines) {
+      if (kind === 'dossier') main = new VssDossier(dispositif, words[0]);
+      if (kind === 'entry') main.push(referents, Buffer.from(words[1], 'hex'));
+      if (kind === 'notes') {
+        if (notes.id !== main.id) notes = new VssDossier(dispositif, main.id, 'notes').see(main);
+        told.push(words[0]);
+        judged.push(verdict(() => notes.push(referents, Buffer.from(words[1], 'hex'))));
+      }
+      if (kind === 'readers') {
+        told.push(words[0]);
+        judged.push(`[${notes.readers.join(',')}]`);
+      }
+    }
+    expect(judged).toEqual(told);
+    expect(told).toEqual(
+      expect.arrayContaining(['void:Readers', 'void:Head', 'error:update-required'])
+    );
+  });
+});
+
+describe('the life cycle vectors shared with mls-core', () => {
+  /** The words Rust wrote after each entry: `state:by:years:erase:consent`. */
+  const summary = (d: VssDossier) =>
+    [
+      d.caseState,
+      d.caseBy ?? '-',
+      d.caseState === 'closed' ? d.retentionYears : 0,
+      d.erasePending ? 1 : 0,
+      d.consentOpen ? 1 : 0,
+    ].join(':');
+
+  it('gives every life cycle entry its verdict and leaves the same state', () => {
+    const life = linesOf('vss-life-vectors.txt');
+    const referents = new VssChain(dispositif);
+    for (const [kind, , hex] of life) {
+      if (kind === 'chain') verdict(() => referents.push(Buffer.from(hex, 'hex')));
+    }
+    const [told, judged]: string[][] = [[], []];
+    const needs = new Set<string>();
+    let dossier = new VssDossier(dispositif, '');
+    for (const [kind, ...words] of life) {
+      if (kind === 'dossier') dossier = new VssDossier(dispositif, words[0]);
+      if (kind === 'entry') {
+        told.push(words[0]);
+        judged.push(
+          verdict(() => {
+            const { action, room } = dossier.push(referents, Buffer.from(words[1], 'hex'));
+            needs.add(`${room.byDepositor ? 'depositor' : 'referent'} ${action.kind} ${room.need}`);
+          })
+        );
+      }
+      if (kind === 'case') {
+        told.push(words[0]);
+        judged.push(summary(dossier));
+      }
+    }
+    expect(judged).toEqual(told);
+    // A depositor's safeguards always go through while the log has room; the referents' acts wait their turn.
+    expect([...needs]).toEqual(
+      expect.arrayContaining([
+        'referent take-charge ordinary',
+        'referent close ordinary',
+        'depositor withdraw owed',
+        'depositor erase-request owed',
+        'depositor erase-cancel owed',
+        'depositor consent ordinary',
+        'referent export-record ordinary',
+      ])
+    );
+    expect(told.filter((w) => w === 'applied')).toHaveLength(11);
+    expect(told).toEqual(
+      expect.arrayContaining([
+        'void:Authority',
+        'void:Subject',
+        'void:Payload',
+        'closed:ana:10:0:0',
+      ])
+    );
+  });
+});
+
 describe('the proof of work of a deposit', () => {
   const saved = process.env.JWT_SECRET;
   beforeAll(() => {

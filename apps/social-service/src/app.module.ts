@@ -28,6 +28,7 @@ import { UsageModule } from './usage/usage.module';
 import { BirthdaysModule } from './birthdays/birthdays.module';
 import { TimetableModule } from './timetable/timetable.module';
 import { VssModule } from './vss/vss.module';
+import { GalleryNoticesModule } from './gallery-notices/gallery-notices.module';
 import { HealthController } from './health.controller';
 import { typeormSynchronize } from './typeorm-synchronize';
 import { ROUTE_PARAMS_GUARD } from './common/route-params';
@@ -80,6 +81,7 @@ import { ROUTE_PARAMS_GUARD } from './common/route-params';
     ModerationModule,
     InternalModule,
     PublicModule,
+    GalleryNoticesModule,
     CanaquizModule,
     MinesweeperModule,
     // Event co-organisation by proposal (D39): registers the `coorganise` kind and the event port.

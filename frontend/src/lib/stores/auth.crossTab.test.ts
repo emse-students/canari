@@ -23,9 +23,10 @@ vi.mock('$lib/stores/user', () => ({
 vi.mock('$lib/stores/nativeRefreshToken', () => ({
   REFRESH_HEADER: 'X-Canari-Refresh',
   usesBodyRefreshTransport: () => false,
+  onlyCarriedCredentialCanExist: () => false,
   readNativeRefreshToken: async () => null,
   writeNativeRefreshToken: vi.fn(async () => {}),
-  clearNativeRefreshToken: vi.fn(async () => {}),
+  parkNativeRefreshTokenForRevocation: vi.fn(async () => null),
 }));
 
 /**

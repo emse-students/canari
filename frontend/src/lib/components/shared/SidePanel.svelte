@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import { X } from '@lucide/svelte';
   import { fade, fly } from 'svelte/transition';
@@ -118,16 +119,21 @@
 {#if open}
   <!-- The scrim belongs to the drawer, so it exists only where the drawer does. A panel that never
        becomes a column is always a drawer, and always owes one. -->
-  <button
-    type="button"
+  <!-- `transition:` and `style:` cannot sit on a component, so the wrapper carries them. -->
+  <div
     style:z-index={layer.z}
-    class="fixed inset-0 bg-black/40 {column ? 'xl:hidden' : ''}"
-    aria-label={m.chat_panel_close_label()}
-    onclick={onClose}
+    class="fixed inset-0 {column ? 'xl:hidden' : ''}"
     use:portalWhile={escapes}
     use:coversScreen={escapes}
     transition:fade={{ duration: 180 }}
-  ></button>
+  >
+    <Button
+      variant="bare"
+      class="absolute inset-0 h-full w-full bg-black/40"
+      aria-label={m.chat_panel_close_label()}
+      onclick={onClose}
+    ></Button>
+  </div>
 
   <aside
     style:--overlay-z={layer.zAbove}
@@ -142,14 +148,15 @@
       <h2 class="text-text-main truncate text-base font-bold">{title}</h2>
       <div class="flex shrink-0 items-center gap-1">
         {#if actions}{@render actions()}{/if}
-        <button
+        <Button
+          variant="bare"
           type="button"
           onclick={onClose}
           class="ui-icon-button text-text-muted hover:text-text-main rounded-xl transition-colors hover:bg-black/5 dark:hover:bg-white/10"
           aria-label={m.common_close_label()}
         >
           <X size={18} />
-        </button>
+        </Button>
       </div>
     </div>
 

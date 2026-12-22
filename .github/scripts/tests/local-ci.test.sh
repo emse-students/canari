@@ -122,7 +122,6 @@ if (existsSync('FAIL_ME')) { console.log('stub: FAIL_ME is present'); process.ex
     control-characters no-nul-in-source line-endings; do
     printf '%s\n' "$stub" >"$dir/.github/scripts/tests/$name.test.mjs"
   done
-  printf '%s\n' "$stub" >"$dir/.github/scripts/ratchet-not-raised.mjs"
   printf '#!/usr/bin/env bash\necho "stub checks.sh $*"\n' >"$dir/.github/scripts/checks.sh"
   git -C "$dir" add -A
   git -C "$dir" commit -qm stubs

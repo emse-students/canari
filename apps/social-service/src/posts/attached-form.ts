@@ -22,6 +22,7 @@ export function assertNoInlineFormsList(forms: unknown): void {
   if (Array.isArray(forms) && forms.length === 0) return;
   logger.warn('[POSTS] create refused: the retired inline forms list was sent');
   throw new BadRequestException({
+    statusCode: 400,
     code: POST_FORMS_RETIRED,
     message: 'A post attaches its form by attachedFormId',
   });
@@ -35,6 +36,7 @@ export function assertNoFormOnAnonymousPost(
   if (!anonymous || !formId) return;
   logger.log(`[POSTS] attach refused: form ${formId.slice(0, 8)} on an anonymous post`);
   throw new BadRequestException({
+    statusCode: 400,
     code: FORM_NOT_ON_ANONYMOUS_POST,
     message: 'An anonymous post carries no form',
   });

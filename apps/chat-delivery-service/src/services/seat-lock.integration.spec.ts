@@ -39,6 +39,8 @@ import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { GroupInvite } from '../entities/group-invite.entity';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
+import { GroupEnding } from '../entities/group-ending.entity';
+import { EndedFeedCursor } from '../entities/ended-feed-cursor.entity';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { DeviceSignatureKey } from '../entities/device-signature-key.entity';
 import { NotificationPreference } from '../entities/notification-preference.entity';
@@ -282,6 +284,8 @@ maybe('the seat lock orders claims, evictions, routes and queued rows (PostgreSQ
         MlsGroupInfo,
         GroupInvite,
         GroupMembershipInterval,
+        GroupEnding,
+        EndedFeedCursor,
         // The rest of what an account erasure deletes, for `deleteUserData` run whole.
         PinVerifier,
         DeviceSignatureKey,

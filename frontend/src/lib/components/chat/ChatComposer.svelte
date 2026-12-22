@@ -953,14 +953,18 @@
         ></div>
         <div class="min-w-0 flex-1 pl-1.5">
           <div class="text-accent-text mb-0.5 flex items-center gap-1.5 text-xs font-bold">
-            <span class="truncate"
-              >{m.chat_reply_to_message({
+            <span class="truncate">
+              {m.chat_reply_to_message({
                 replySenderDisplayName: replySenderDisplayName || m.user_unknown_label(),
-              })}</span
-            >
+              })}
+            </span>
           </div>
           {#if replyGifUrl}
-            <ReplyGifThumb url={replyGifUrl} class="text-text-muted text-xs" />
+            <ReplyGifThumb
+              url={replyGifUrl}
+              class="text-text-muted text-xs"
+              cornerClass="rounded-lg"
+            />
           {:else}
             <div class="text-text-muted truncate text-xs leading-snug font-medium">
               <EmojiText text={replyPreviewText} />

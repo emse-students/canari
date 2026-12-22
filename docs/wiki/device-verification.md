@@ -21,7 +21,7 @@ A past sitting, kept in git history only (the command above); the plan entries t
 | The checks, by area | [push](device-checks-push.md), [wake and lifecycle](device-checks-wake-and-lifecycle.md), [sign-in and accounts](device-checks-auth.md), [native shell](device-checks-native.md), [interface](device-checks-ui.md), [media, live and calls](device-checks-media-calls.md), [release](device-checks-release.md) |
 | The latest measured values to compare with | [reference values](device-reference-values.md) |
 | What is still unread, and what the bench can never settle | [readings owed](device-readings-owed.md) |
-| The verdicts of the first `1.11.2` alpha | [readings](device-readings-1-11-2-alpha-1.md) |
+| The verdicts of the first `1.11.2` alpha | readings |
 
 ## Before a release
 
@@ -50,4 +50,4 @@ A past sitting, kept in git history only (the command above); the plan entries t
 
 [Testing methodology](testing-methodology.md) (why a result may be believed), [cross-client testing](cross-client-testing.md) (the multi-client
 campaign), [mobile](frontend/mobile.md) (how the native shells work), [harness README](../../tools/cross-client-harness/README.md) (the rig),
-[plan](plan.md#readings-owed) (readings owed), [device-readings-2026-10](device-readings-2026-10.md) (October readings, scheduled for removal).
+[plan](plan.md#readings-owed) (readings owed).

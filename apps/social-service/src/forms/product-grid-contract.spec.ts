@@ -52,29 +52,10 @@ describe('product grid contract - the "Obligatoire" switch (owner, 2026-11-13)',
     }
   });
 
-  it('an editor that draws the switch stores what the manager chose', () => {
-    const stored = [{ id: 'g', type: 'product_grid', required: false }];
-    expect(productGridRequiredOnSave({ id: 'g', required: true }, true, stored)).toBe(true);
-    expect(productGridRequiredOnSave({ id: 'g', required: false }, true, stored)).toBe(false);
-    expect(productGridRequiredOnSave({ id: 'new' }, true, stored)).toBe(false);
-  });
-
-  it('[LEGACY] an older editor (required: true on every grid) keeps the stored flag, a new grid optional', () => {
-    const stored = [
-      { id: 'kept-on', type: 'product_grid', required: true },
-      { id: 'kept-off', type: 'product_grid', required: false },
-      { id: 'was-text', type: 'short_text', required: true },
-    ];
-    expect(productGridRequiredOnSave({ id: 'kept-on', required: true }, false, stored)).toBe(true);
-    expect(productGridRequiredOnSave({ id: 'kept-off', required: true }, false, stored)).toBe(
-      false
-    );
-    // A required text question turned into a grid by an old editor: a grid not stored yet.
-    expect(productGridRequiredOnSave({ id: 'was-text', required: true }, false, stored)).toBe(
-      false
-    );
-    expect(productGridRequiredOnSave({ id: 'new', required: true }, false, stored)).toBe(false);
-    expect(productGridRequiredOnSave({ id: 'new', required: true }, false, null)).toBe(false);
+  it('stores what the manager chose, and a grid that sends no flag is optional', () => {
+    expect(productGridRequiredOnSave({ required: true })).toBe(true);
+    expect(productGridRequiredOnSave({ required: false })).toBe(false);
+    expect(productGridRequiredOnSave({})).toBe(false);
   });
 
   it('a grid is ordered from by ONE unit, whatever the cell', () => {

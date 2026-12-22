@@ -31,6 +31,7 @@ import { Log } from '$lib/utils/Log';
 import { getPost, isReel } from '$lib/posts/api';
 import { getGroupInvitePreview } from '$lib/mls/groupInvites';
 import { fragmentOf, inviteCardName, readInviteNameFragment } from '$lib/mls/groupInviteName';
+import { readCommunityInviteFragment } from '$lib/utils/chat/communityInviteName';
 import { pathWithoutFragment } from '$lib/utils/logSanitize';
 import { channelService } from '$lib/services/ChannelService';
 import { markdownToPlainText, truncateForMeta } from '$lib/seo/text';
@@ -191,9 +192,21 @@ async function fetchProfilePreview(userId: string): Promise<CanariLinkPreview> {
   };
 }
 
-async function fetchCommunityInvitePreview(token: string): Promise<CanariLinkPreview> {
+/**
+ * The card of a community invite link. While the server still answers the community's name it is
+ * the card's name; a link's fragment names the card only when the server gives none (sealed names,
+ * slice E2b: the server's preview stops naming at E3, behind the floor). The ordinary path, server
+ * named, logs nothing.
+ */
+async function fetchCommunityInvitePreview(
+  token: string,
+  href: string
+): Promise<CanariLinkPreview> {
   const preview = await channelService.getInvitePreview(token);
-  const communityName = preview.workspaceName?.trim() || m.link_label_community();
+  const serverName = preview.workspaceName?.trim() || '';
+  const fragmentName = serverName ? null : readCommunityInviteFragment(fragmentOf(href)).name;
+  if (fragmentName) console.info('[INVITE] the server named no community, the link does');
+  const communityName = serverName || fragmentName || m.link_label_community();
   return {
     kind: 'route',
     categoryLabel: m.link_label_community_invite(),
@@ -443,7 +456,7 @@ async function readCanariLinkPreview(href: string): Promise<CanariLinkPreview | 
         preview = await fetchProfilePreview(target.userId);
         break;
       case 'community-invite':
-        preview = await fetchCommunityInvitePreview(target.token);
+        preview = await fetchCommunityInvitePreview(target.token, href);
         break;
       case 'group-invite':
         preview = await fetchGroupInvitePreview(target.token, href);

@@ -8,7 +8,7 @@
 # of editor-reach-known.txt, plus the SAME tree's 50-providers.yaml (beside the given file) for the
 # refresh-grant check on gated providers (part 4 of editor-reach.py). Prints `EDITOR-REACH-OK` or one `FINDING` per problem. Run daily by
 # `scheduled.yml` (job `drift`) against production, and by test-blueprints.sh after the editor's
-# token test. docs/wiki/infrastructure/authentik.md, "The profile editor's one write path".
+# token test. docs/wiki/infrastructure/authentik-blueprints.md, "The profile editor's one write path".
 #
 # Exit: 0 clean; 1 a finding or no verdict.
 set -euo pipefail

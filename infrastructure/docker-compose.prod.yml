@@ -661,8 +661,14 @@ services:
       LIVE_ENABLED: ${LIVE_ENABLED:-false}
       # CanaQuiz authoring routes: 404 unless exactly `true` (docs/wiki/frontend/modules/canaquiz.md).
       CANAQUIZ_ENABLED: ${CANAQUIZ_ENABLED:-false}
-      # The VSS reporting scheme's routes: 404 unless exactly `true` (docs/wiki/vss-reporting.md).
+      # The VSS reporting scheme's routes: 404 unless exactly `true`, and only on FRONTEND_URL's host
+      # (docs/wiki/vss-reporting.md). render-env.sh writes `true` since 1.12.1.
       VSS_ENABLED: ${VSS_ENABLED:-false}
+      # The sealed community state writer (sealed-names E1b): 503 unless exactly `true`. ON in
+      # production from 1.12.1 (2026-12-21), after production's minClientVersion was raised to
+      # 1.12.0 (the readers' floor) and with the privacy policy wording, step 5 of
+      # docs/wiki/decisions/2026-12-20/. A LITERAL like the other deploy locks.
+      SEALED_STATE_WRITER_ENABLED: "true"
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
       # nothing unless this is exactly `true`. render-env.sh computes it - `true` on both
       # estates (production since the measurement of 2026-12-17).
@@ -672,6 +678,7 @@ services:
       SERVICE_ACCOUNT_USER_ID: ${SERVICE_ACCOUNT_USER_ID:-}
       DELIVERY_INTERNAL_URL: http://mesh:3010
       CERCLE_API_KEY: ${CERCLE_API_KEY:-}
+      MIGALLERY_NOTICE_KEY: ${MIGALLERY_NOTICE_KEY:-}
       # Signs the calendar subscription URLs; unset, the signing route answers 503 and every
       # selection feed is refused (fails closed). Rotating it ends every saved subscription URL.
       AGENDA_SIGNING_KEY: ${AGENDA_SIGNING_KEY:-}
@@ -778,6 +785,12 @@ services:
     # docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to
     volumes:
       - ./edge/targets:/etc/nginx/targets:ro
+    # The image runs as uid 101 and binds 80 WITHOUT a file capability: this namespaced, per-container
+    # sysctl lowers the unprivileged-port floor. A capability on the binary makes every worker carry
+    # CapPrm, and then the rolling read (docker exec -u 101, empty permitted set) is refused by the
+    # kernel's ptrace check and sees no socket. docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
     expose:
       - "80"
     # `/nginx-health` answers from this nginx alone (no upstream, no access-log line), so healthy means

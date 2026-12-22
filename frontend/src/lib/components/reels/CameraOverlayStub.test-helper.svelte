@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   /**
    * Stands in for `CameraOverlay` in the composer tests: it records what the composer handed the
    * camera, and its buttons do what the real overlay would at the end of a reel publish step -
@@ -26,11 +27,13 @@
   });
 </script>
 
-<button
-  type="button"
+<Button
+  variant="bare"
   data-camera-overlay-stub-publish
   onclick={() => {
     onpublished?.(composerStart?.identity ?? '');
     onclose();
-  }}>publish</button
+  }}
 >
+  publish
+</Button>

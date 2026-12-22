@@ -332,6 +332,7 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/box-cleanup.test.sh
 	@bash .github/scripts/tests/workflow-expressions.test.sh
 	@bun .github/scripts/tests/action-pins.test.mjs
+	@bun .github/scripts/tests/app-token-permissions.test.mjs
 	@bun .github/scripts/tests/image-digest-pins.test.mjs
 	@bun .github/scripts/tests/ecosystem-shape-vendored.test.mjs
 	@bun .github/scripts/tests/secret-levels.test.mjs
@@ -384,12 +385,15 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/dependency-ceiling.test.sh
 	@bash .github/scripts/tests/mls-forward-compat.test.sh
 	@bash .github/scripts/tests/android-scope.test.sh
+	@bash .github/scripts/tests/visual-scope.test.sh
+	@bash .github/scripts/tests/visual-diff-pictures.test.sh
 	@bun .github/scripts/tests/changes-outputs.test.mjs
 	@bun .github/scripts/tests/ci-passed-gate.test.mjs
 	@bash .github/scripts/tests/ci-base.test.sh
 	@bun .github/scripts/tests/gradle-cache-key.test.mjs
 	@bun .github/scripts/tests/smoke-login.test.mjs
 	@bun .github/scripts/tests/ssr-routes.test.mjs
+	@bun .github/scripts/tests/news-gate.test.mjs
 	@bash .github/scripts/tests/dependabot-cargo-reach.test.sh
 	@bash .github/scripts/tests/cargo-blocked-update-report.test.sh
 	@bash .github/scripts/tests/cargo-lock-refresh.test.sh
@@ -420,7 +424,6 @@ test-ci-scripts: lint-ci-scripts
 	@bash .github/scripts/tests/backup-retention.test.sh
 	@bash .github/scripts/tests/backup-sources.test.sh
 	@bun .github/scripts/tests/no-nul-in-source.test.mjs
-	@bun .github/scripts/tests/ratchet-not-raised.test.mjs
 	@bun .github/scripts/tests/wry-main-pipe-patch.test.mjs
 	@bun .github/scripts/tests/wry-ipc-destroyed-webview.test.mjs
 	@bun .github/scripts/tests/android-keyboard-media-hook.test.mjs
@@ -457,6 +460,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/shellcheck-scope.test.mjs
 	@bun .github/scripts/tests/husky-hookspath.test.mjs
 	@bun .github/scripts/tests/auth-request-coverage.test.mjs
+	@bun .github/scripts/tests/suspension-coverage.test.mjs
 	@bun .github/scripts/tests/claude-md-cap.test.mjs
 	@bun .github/scripts/tests/control-characters.test.mjs
 	@bun .github/scripts/tests/executable-bit.test.mjs
@@ -476,9 +480,11 @@ test-ci-scripts: lint-ci-scripts
 	@bun tools/test-inventory/lib.test.mjs
 	@bun test tools/store-listings
 	@bun test tools/store-screenshots
+	@bun test tools/demo-screenshots
 	@bun test tools/call-audio-fidelity
 	@bun test tools/video-av-sync
 	@bun test tools/sfu-e2ee-probe
+	@bun test tools/transcription-assets
 
 # THE 158 SCRIPTS THAT PRODUCE EVERY CAMPAIGN VERDICT ARE LINTED HERE, and were linted by nothing at
 # all until 2026-09-07. `bun run lint` is scoped to `frontend/`; this recipe ran the self-tests and
@@ -662,6 +668,8 @@ local-frontend:
 	@echo "${BLUE}🔄 Building SvelteKit pour la pile locale (BUILD_WEB=1, adapter-node)…${RESET}"
 	@cd frontend && BUILD_WEB=1 VITE_FRONTEND_URL=http://localhost:$${CANARI_LOCAL_API_PORT:-8081} bun run build
 	@for f in frontend/build/index.js frontend/build/client frontend/build/prerendered; do 	  if [ ! -e "$$f" ]; then 	    echo "${RED}❌ $$f absent : le build n'a pas la forme web. BUILD_WEB=1 a-t-il été pris ?${RESET}"; 	    exit 1; 	  fi; 	done
+	@echo "${BLUE}🔄 Kit de transcription sur l'appareil (le modèle, vérifié par SHA-256)…${RESET}"
+	@bun tools/transcription-assets/build.mjs --out frontend/build/transcription
 	@echo "${GREEN}✅ Forme web vérifiée (index.js + client/ + prerendered/)${RESET}"
 	@echo "${BLUE}🔄 Rebuild des DEUX images frontend (nginx sert les assets, ssr sert le HTML)…${RESET}"
 	@$(LOCAL_COMPOSE) up -d --build frontend-ssr nginx

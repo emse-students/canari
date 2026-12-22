@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { ChevronLeft, ChevronRight } from '@lucide/svelte';
   import { m } from '$lib/paraglide/messages';
 
@@ -57,31 +58,21 @@
   <!-- A calendar app's order: the way back to today first, an outlined pill that is always drawn
        (dimmed while the week shown holds today), then the arrows, then the week. Dimmed with
        aria-disabled, never disabled: a disabled button drops the focus its own press put there. -->
-  <button
-    type="button"
-    class="border-cn-border text-text-main hover:bg-cn-border/30 rounded-full border px-4 py-1.5 text-sm font-semibold transition-colors aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent"
+  <Button
+    variant="secondary"
+    size="compact"
     aria-disabled={!away}
     onclick={() => away && onToday?.()}
   >
     {m.bookings_week_today()}
-  </button>
+  </Button>
   <div class="flex items-center">
-    <button
-      type="button"
-      class="ui-icon-button text-text-muted hover:text-text-main hover:bg-cn-border/30 rounded-lg"
-      aria-label={m.bookings_week_previous()}
-      onclick={onPrevious}
-    >
+    <Button variant="ghost" icon aria-label={m.bookings_week_previous()} onclick={onPrevious}>
       <ChevronLeft size={20} />
-    </button>
-    <button
-      type="button"
-      class="ui-icon-button text-text-muted hover:text-text-main hover:bg-cn-border/30 rounded-lg"
-      aria-label={m.bookings_week_next()}
-      onclick={onNext}
-    >
+    </Button>
+    <Button variant="ghost" icon aria-label={m.bookings_week_next()} onclick={onNext}>
       <ChevronRight size={20} />
-    </button>
+    </Button>
   </div>
   <h2 class="text-text-main min-w-0 grow text-sm font-bold">{label}</h2>
   <ul class="text-text-muted flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">

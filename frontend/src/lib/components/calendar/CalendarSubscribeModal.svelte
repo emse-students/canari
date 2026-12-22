@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Input from '$lib/components/ui/Input.svelte';
   import type { Snippet } from 'svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import Button from '$lib/components/ui/Button.svelte';
@@ -123,20 +124,17 @@
 {#snippet copyRow()}
   {#if icsUrl}
     <div class="flex flex-col gap-2 sm:flex-row">
-      <input
+      <Input
         type="text"
         readonly
         value={icsUrl}
-        class="border-cn-border bg-cn-bg text-text-main min-w-0 flex-1 rounded-xl border px-3 py-2 font-mono text-xs"
-        onclick={(e) => e.currentTarget.select()}
+        class="min-w-0 flex-1"
+        inputClass="font-mono text-xs"
+        onclick={(e: MouseEvent) => (e.currentTarget as HTMLInputElement).select()}
       />
-      <button
-        type="button"
-        onclick={copyCalendarLink}
-        class="border-cn-border hover:bg-cn-bg shrink-0 rounded-xl border px-4 py-2 text-sm font-semibold transition-colors"
-      >
+      <Button variant="secondary" onclick={copyCalendarLink} class="shrink-0">
         {m.asso_calendar_copy_button()}
-      </button>
+      </Button>
     </div>
   {/if}
 {/snippet}
@@ -199,13 +197,9 @@
       {isPhone ? m.calendar_subscribe_app_intro() : m.asso_calendar_apple_intro()}
     </p>
     {#if appUrl}
-      <button
-        type="button"
-        onclick={openInCalendarApp}
-        class="bg-accent text-on-accent hover:bg-accent-hover inline-flex w-full items-center justify-center rounded-xl px-4 py-2.5 text-sm font-bold shadow-sm transition-colors"
-      >
+      <Button variant="primary" onclick={openInCalendarApp} class="w-full">
         {isPhone ? m.calendar_subscribe_app_button() : m.asso_calendar_apple_subscribe_button()}
-      </button>
+      </Button>
     {/if}
     {#if appOpenFailed}
       <p class="text-red-err text-xs" role="alert">{m.calendar_subscribe_app_none()}</p>

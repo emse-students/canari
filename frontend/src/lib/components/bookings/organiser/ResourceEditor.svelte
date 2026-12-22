@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { untrack } from 'svelte';
   import { Save, Trash2 } from '@lucide/svelte';
   import { deleteResource, updateResource, type ManagedResource } from '$lib/bookings/api';
@@ -157,15 +158,16 @@
           oninput={() => (saved = false)}
         />
       </div>
-      <button
-        type="button"
-        class="ui-icon-button text-text-muted hover:text-red-err mt-7 shrink-0 rounded-full"
+      <Button
+        variant="ghost"
+        icon
+        class="mt-7"
         aria-label={m.bookings_resource_delete_aria({ name: resource.name })}
         disabled={deleting}
         onclick={remove}
       >
         <Trash2 size={18} />
-      </button>
+      </Button>
     </div>
   {/if}
 
@@ -191,8 +193,9 @@
     </div>
   {/if}
   <div class={hidden ? 'border-cn-border bg-cn-surface rounded-2xl border p-3 sm:p-4' : ''}>
-    <label class={CONTROL_LABEL_CLASS} for={fieldId('linked')}>{m.bookings_resource_linked()}</label
-    >
+    <label class={CONTROL_LABEL_CLASS} for={fieldId('linked')}>
+      {m.bookings_resource_linked()}
+    </label>
     <UserAutocomplete
       inputId={fieldId('linked')}
       value={linkedUserId}
@@ -217,15 +220,10 @@
     {#if saved}
       <p class="text-green-ok text-sm" role="status">{m.bookings_resource_saved()}</p>
     {/if}
-    <button
-      type="button"
-      onclick={save}
-      disabled={!name.trim() || saving}
-      class="border-cn-border text-text-main hover:border-accent/40 inline-flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-    >
+    <Button variant="secondary" onclick={save} disabled={!name.trim() || saving}>
       <Save size={16} />
       {saving ? m.form_saving_label() : m.bookings_resource_save()}
-    </button>
+    </Button>
   </div>
 
   <div

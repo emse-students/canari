@@ -19,6 +19,7 @@ vi.mock('$lib/stores/toast.svelte', () => ({ showToast }));
 import {
   maxVideoMinutes,
   maxVideoSeconds,
+  trimQualityFor,
   vetPickedFiles,
   warnLowerQuality,
   withoutOverLongVideos,
@@ -113,6 +114,39 @@ describe('the lower-quality warning', () => {
     expect(showToast).not.toHaveBeenCalled();
     meta.width = 1280;
     meta.height = 720;
+  });
+});
+
+describe('the trim offered from the warning', () => {
+  it('the toast carries a Trim action that hands the lowest reduced video to the composer', async () => {
+    meta.durationMs = 582_000;
+    const onTrim = vi.fn();
+    await withoutOverLongVideos([video], media(50 * 1024 * 1024), onTrim);
+    const options = showToast.mock.calls[0][2] as { action: { label: string; run: () => void } };
+    expect(options.action.label).toBe(m.video_trim_action());
+    options.action.run();
+    expect(onTrim).toHaveBeenCalledWith(video);
+  });
+
+  it('offers nothing when no composer listens (the old two-argument call)', async () => {
+    meta.durationMs = 582_000;
+    await withoutOverLongVideos([video], media(50 * 1024 * 1024));
+    expect(showToast).toHaveBeenCalledWith(m.video_pick_lower_quality({ resolution: 360 }), 'info');
+  });
+});
+
+describe('trimQualityFor', () => {
+  const facts = (durationSeconds: number) => ({ width: 1280, height: 720, durationSeconds });
+  const MIB50 = 50 * 1024 * 1024;
+  it('a clip that fits under the ceiling no longer warns', () => {
+    expect(trimQualityFor(facts(582), MIB50).reducedShortSide).toBe(360);
+    expect(trimQualityFor(facts(60), MIB50)).toEqual({ tooLong: false, reducedShortSide: null });
+  });
+  it('says too long past the silent-video limit, without a resolution', () => {
+    expect(trimQualityFor(facts(maxVideoSeconds(MIB50) + 1), MIB50)).toEqual({
+      tooLong: true,
+      reducedShortSide: null,
+    });
   });
 });
 

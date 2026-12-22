@@ -282,10 +282,12 @@ describe('adminQueueCounts', () => {
       expect(adminQueueCounts.news).toBe(1);
     });
 
-    it('an answer with no unseen (an older server) counts the whole queue, as before', async () => {
-      apiFetch.mockResolvedValueOnce(answer(200, { counts: { agenda: 2, moderation: 3 } }));
+    it('a seen queue with no unseen lights nothing, the other queues still count whole', async () => {
+      apiFetch.mockResolvedValueOnce(
+        answer(200, { counts: { agenda: 2, moderation: 3, 'profile-corrections': 4 } })
+      );
       await loadAdminQueueCounts();
-      expect(adminQueueCounts.news).toBe(5);
+      expect(adminQueueCounts.news).toBe(4);
     });
 
     it('marks the listed ids seen and draws the status the server answers, with no second request', async () => {
@@ -373,23 +375,6 @@ describe('adminQueueCounts', () => {
       );
       await marking;
       expect(adminQueueCounts.news).toBe(0);
-    });
-
-    it('accuses the whole-queue fallback of an older server, once', async () => {
-      ended.listeners.forEach((l) => l());
-      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-      try {
-        apiFetch.mockImplementation(async () =>
-          answer(200, { counts: { agenda: 2, moderation: 1 } })
-        );
-        await loadAdminQueueCounts();
-        await loadAdminQueueCounts();
-        expect(adminQueueCounts.news).toBe(3);
-        expect(error).toHaveBeenCalledTimes(1);
-        expect(String(error.mock.calls[0][0])).toContain('older server');
-      } finally {
-        error.mockRestore();
-      }
     });
 
     it('sends nothing for an empty page, nor when the server already counts none unseen', async () => {

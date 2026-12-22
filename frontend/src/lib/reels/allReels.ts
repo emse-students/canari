@@ -12,9 +12,7 @@ import { DEFAULT_REEL_ORDER, type ReelOrder } from './reelOrder';
  *
  * RANKED LIKE POUR TOI (owner, 2026-11-10): `ranked=true` orders it by the same freshness and
  * popularity score, from a snapshot paged by `asOf` (`posts/rankedFeeds.ts`) - or NEWEST FIRST with
- * no ranking when the reader picks "Récents" (`reelOrder.ts`, "Nos principes" the same day). An estate older than
- * `rankedFeeds` is asked the older shape (`feed=all`, newest first), which it reads as `reels`
- * (docs/wiki/legacy-compatibility.md, "`kind=reel` on `feed=all` read as the CanaReels viewer list").
+ * no ranking when the reader picks "Récents" (`reelOrder.ts`, "Nos principes" the same day).
  * Opened from a reel it follows that reel; opened from the CanaReels icon beside the feed's tabs it
  * starts at the top of the list (docs/wiki/frontend/modules/reels.md, "The CanaReels entry").
  */
@@ -34,8 +32,7 @@ export const NO_FURTHER_REELS: ReelPageLoader = async () => [];
 /**
  * One read of the C7 list: the first page, or the page a snapshot names. In the `recent` order
  * (`reels/reelOrder.ts`) nothing is ranked - the server's newest-first list, paged by offset - and
- * the page's shape is the estate's to say (`rankedFeeds` left to `listPosts`), never the older
- * `feed=all` shape a page with no ranking facts would otherwise be asked in.
+ * a page with no ranking facts is paged by its offset.
  */
 function readReels(page: ListPage & { limit: number }, order: ReelOrder): Promise<PostEntity[]> {
   if (order === 'recent') {

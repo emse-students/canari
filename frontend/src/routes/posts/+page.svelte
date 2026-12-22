@@ -1,5 +1,6 @@
 <script lang="ts">
   import { internalPath } from '$lib/utils/internalPath';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
   import { feedToShowAfterPublish } from '$lib/posts/landingFeed';
@@ -72,6 +73,7 @@
   import BirthdayFeedCard from '$lib/components/posts/BirthdayFeedCard.svelte';
   import AlumniLinkCard from '$lib/components/posts/AlumniLinkCard.svelte';
   import SchoolMailActivationCard from '$lib/components/posts/SchoolMailActivationCard.svelte';
+  import CalendarActivationCard from '$lib/components/posts/CalendarActivationCard.svelte';
   import LiveViewer from '$lib/components/live/LiveViewer.svelte';
   import { livesAvailable } from '$lib/utils/livesAvailability';
   import { serverLivesMode } from '$lib/stores/appVersionCheck.svelte';
@@ -606,8 +608,8 @@
    * params as it took them BEFORE its await, never `data.feedParams` read after it.
    */
   function buildListOptions(params: FeedCacheParams, page: ListPage & { limit: number }) {
-    // A ranked tab (Pour toi) is paged by its snapshot, after the last place served, in the shape
-    // its first page was served in (`rankedFeeds.ts`); a chronological one by the count on screen.
+    // A ranked tab (Pour toi) is paged by its snapshot, after the last place served
+    // (`rankedFeeds.ts`); a chronological one by the count on screen.
     return { ...page, ...params };
   }
 
@@ -857,9 +859,9 @@
         role="alert"
       >
         <span>{m.posts_card_render_failed()}</span>
-        <Button variant="bare" class="tap-target ml-auto font-bold underline" onclick={reset}
-          >{m.common_retry_button()}</Button
-        >
+        <Button variant="bare" class="tap-target ml-auto font-bold underline" onclick={reset}>
+          {m.common_retry_button()}
+        </Button>
       </div>
     {/snippet}
   </svelte:boundary>
@@ -979,6 +981,7 @@
     <BirthdayFeedCard />
     <AlumniLinkCard />
     <SchoolMailActivationCard />
+    <CalendarActivationCard />
   {/if}
   <!-- THE SCHEDULED POSTS, above the first post of EVERY tab (owner, 2026-11-13), only for those who may
        edit them (the server hands nobody else one): the same cards, dimmed and dashed like a proposed
@@ -1039,9 +1042,9 @@
         class="bg-red-err/10 text-red-err border-red-err/20 mb-6 flex items-center gap-3 rounded-2xl border p-4 text-sm"
       >
         <span>{errorMessage}</span>
-        <Button variant="bare" class="ml-auto text-xs font-bold underline" onclick={refreshPosts}
-          >{m.common_retry_button()}</Button
-        >
+        <Button variant="bare" class="ml-auto text-xs font-bold underline" onclick={refreshPosts}>
+          {m.common_retry_button()}
+        </Button>
       </div>
     {/if}
 
@@ -1055,8 +1058,10 @@
           <Button
             variant="bare"
             class="tap-target ml-auto font-bold underline"
-            onclick={refreshPosts}>{m.common_retry_button()}</Button
+            onclick={refreshPosts}
           >
+            {m.common_retry_button()}
+          </Button>
         {:else}
           <RefreshCw size={14} class="animate-spin opacity-60" />
           <span>{m.posts_stored_refreshing()}</span>
@@ -1089,29 +1094,26 @@
           {#if loading || storedReadPending}
             {@render skeletonCards()}
           {:else if noAudience || isFeedAudienceRefusal(err)}
-            <div
-              class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
-            >
-              <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
-              <h3 class="text-text-main mb-1 text-lg font-bold">
-                {m.posts_no_audience_title()}
-              </h3>
-              <p class="text-text-muted text-sm">{m.posts_no_audience_hint()}</p>
-            </div>
+            <EmptyState
+              layout="inline"
+              titleLevel="h3"
+              icon={Inbox}
+              iconSize={48}
+              title={m.posts_no_audience_title()}
+              description={m.posts_no_audience_hint()}
+            />
           {:else}
-            <div
-              class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
+            <EmptyState
+              layout="inline"
+              titleLevel="h3"
+              icon={Inbox}
+              iconSize={48}
+              title={m.posts_load_error_title()}
             >
-              <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
-              <h3 class="text-text-main mb-1 text-lg font-bold">
-                {m.posts_load_error_title()}
-              </h3>
-              <Button
-                variant="bare"
-                class="text-text-muted mt-1 text-sm underline"
-                onclick={refreshPosts}>{m.common_retry_button()}</Button
-              >
-            </div>
+              <Button variant="secondary" onclick={refreshPosts}>
+                {m.common_retry_button()}
+              </Button>
+            </EmptyState>
           {/if}
         {/await}
       {/if}
@@ -1129,30 +1131,24 @@
         {#if placement === 'banner'}
           <FeedSuggestions placement="banner" />
         {/if}
-        <div
-          class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
+        <EmptyState
+          layout="inline"
+          titleLevel="h3"
+          icon={Inbox}
+          iconSize={48}
+          title={m.posts_empty_title()}
+          description={activeFeed === 'associations'
+            ? m.posts_no_results_asso()
+            : activeFeed === 'foryou'
+              ? m.posts_empty_foryou()
+              : m.posts_empty_cta()}
         >
-          <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
-          <h3 class="text-text-main mb-1 text-lg font-bold">{m.posts_empty_title()}</h3>
-          {#if activeFeed === 'associations'}
-            <p class="text-text-muted text-sm">
-              {m.posts_no_results_asso()}
-            </p>
-          {:else if activeFeed === 'foryou'}
-            <p class="text-text-muted text-sm">
-              {m.posts_empty_foryou()}
-              <Button
-                variant="bare"
-                class="tap-target font-medium underline"
-                onclick={() => navigateFeed('all')}>{m.posts_tab_campus()}</Button
-              >.
-            </p>
-          {:else}
-            <p class="text-text-muted text-sm">
-              {m.posts_empty_cta()}
-            </p>
+          {#if activeFeed === 'foryou'}
+            <Button variant="secondary" onclick={() => navigateFeed('all')}>
+              {m.posts_tab_campus()}
+            </Button>
           {/if}
-        </div>
+        </EmptyState>
         {#if placement === 'page'}
           <FeedSuggestions placement="page" />
         {/if}
@@ -1201,8 +1197,10 @@
             <Button
               variant="secondary"
               size="compact"
-              onclick={() => void loadMorePosts(resolvedPosts)}>{m.posts_load_more_retry()}</Button
+              onclick={() => void loadMorePosts(resolvedPosts)}
             >
+              {m.posts_load_more_retry()}
+            </Button>
           </div>
         {:else if !hasMore && !fromStore && resolvedPosts.length >= FEED_PAGE_SIZE}
           <p class="text-text-muted text-2xs py-4 text-center opacity-50">

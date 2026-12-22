@@ -1,3 +1,4 @@
+import { Log } from '$lib/utils/Log';
 import {
   buildAppVersionCheckResult,
   fetchServerAppVersionOnce,
@@ -48,6 +49,13 @@ function saveRetentionRead(read: { days: ServedRetention['days']; readAt: number
 
 let lastCheck = $state<AppVersionCheckResult | null>(null);
 let inflight: Promise<AppVersionCheckResult> | null = null;
+/**
+ * Whether the LAST refresh of this process ended on a live answer. It is what lets a reader that
+ * only needs an answer ({@link RefreshOptions.reuseAnswer}) take the one already here instead of
+ * asking again; it is cleared by nothing but a refresh that failed, because every event that could
+ * have changed the answer (a return to the app, a reconnect) already forces a refresh of its own.
+ */
+let liveAnswered = false;
 /** The checkpoint-skip mode of the last LIVE answer this process obtained; see {@link serverCheckpointSkipMode}. */
 let liveCheckpointSkipMode: CheckpointSkipMode = 'off';
 /** The call-answer mode of the last LIVE answer this process obtained; see {@link serverCallAnswerUnlockMode}. */
@@ -348,77 +356,6 @@ export function serverQueuedWrites(): boolean | null {
   return loadCachedServerInfo()?.queuedWrites ?? null;
 }
 
-/**
- * Whether this estate builds forms as drafts (`formDrafts`), as the last `/api/version` answer said -
- * or `null` when no server has ever answered. The form editors use drafts only when it is `true`,
- * and save as before otherwise (docs/wiki/legacy-compatibility.md, "a form editor newer than its
- * server"). The cached answer counts, for the reason {@link serverPresencePost} gives.
- */
-export function serverFormDrafts(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.formDrafts;
-  return loadCachedServerInfo()?.formDrafts ?? null;
-}
-
-/**
- * Whether this estate stores each priced grid's own "Obligatoire" switch (`gridRequiredSwitch`), as
- * the last `/api/version` answer said - or `null` when no server has ever answered. Read through
- * `gridRequiredSwitchOn` (`forms/gridRequiredGate.ts`): only `true` draws the switch and drops the
- * order rule (docs/wiki/legacy-compatibility.md, "a form editor or fill page newer than its server's
- * priced grids"). The cached answer counts, for the reason {@link serverPresencePost} gives.
- */
-export function serverGridRequiredSwitch(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.gridRequiredSwitch;
-  return loadCachedServerInfo()?.gridRequiredSwitch ?? null;
-}
-
-/**
- * Whether this estate serves the ranked lists (`rankedFeeds`: Pour toi and the ranked CanaReels
- * viewer), as the last `/api/version` answer said - or `null` when no server has ever answered. Read
- * by `listPosts` (`posts/api.ts`, `rankedFeedsKnown`, which waits for the answer while it is `null`): only `true` asks them (docs/wiki/legacy-compatibility.md,
- * "a feed client newer than its server"). The cached answer counts, for the reason
- * {@link serverPresencePost} gives.
- */
-export function serverRankedFeeds(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.rankedFeeds;
-  return loadCachedServerInfo()?.rankedFeeds ?? null;
-}
-
-/**
- * Whether this estate lets a respondent change their own answer (`formAnswerEdit`), as the last
- * `/api/version` answer said - or `null` when no server has ever answered. The form editors show the
- * switch, and the fill page asks for the caller's changeable answers, only when it is `true`: an
- * older server answers those routes `404` and strips the switch (docs/wiki/legacy-compatibility.md,
- * "an answer editor newer than its server"). The cached answer counts, for the reason
- * {@link serverPresencePost} gives.
- */
-export function serverFormAnswerEdit(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.formAnswerEdit;
-  return loadCachedServerInfo()?.formAnswerEdit ?? null;
-}
-
-/**
- * Whether this estate stores an institution event's reach (`eventReach`), as the last
- * `/api/version` answer said - or `null` when no server has ever answered. The event form offers
- * the reach only when it is `true` (docs/wiki/legacy-compatibility.md, "an event form newer than
- * its server"). The cached answer counts, for the reason {@link serverPresencePost} gives.
- */
-export function serverEventReach(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.eventReach;
-  return loadCachedServerInfo()?.eventReach ?? null;
-}
-
-/**
- * Whether this estate keeps a limited form's waiting list (`formWaitlist`), as the last
- * `/api/version` answer said - or `null` when no server has ever answered. The form editors draw the
- * switch only when it is `true`: an older server strips it from a save (docs/wiki/
- * legacy-compatibility.md, "a form editor newer than its server's waiting list"). The cached answer
- * counts, for the reason {@link serverPresencePost} gives.
- */
-export function serverFormWaitlist(): boolean | null {
-  if (lastCheck && lastCheck.serverVersion !== null) return lastCheck.formWaitlist;
-  return loadCachedServerInfo()?.formWaitlist ?? null;
-}
-
 /** True when the client is below the server-enforced minimum version. */
 export function isBelowMinClientVersion(): boolean {
   return lastCheck?.belowMinVersion === true;
@@ -436,12 +373,30 @@ export function shouldBlockSessionUnlock(isGlobalAdmin: boolean): boolean {
   return isMaintenanceBlockingCurrentUser(isGlobalAdmin);
 }
 
+/** What a caller of {@link refreshAppVersionCheck} may ask for. */
+export interface RefreshOptions {
+  /**
+   * Settle with the live answer this process already holds instead of asking again. For a READER
+   * that needs a verdict (a login page booting, an unlock) and not a new fact: the events that
+   * can change the answer (return to the app, reconnect, an admin's save) force their own refresh,
+   * so a reader never needs to ask on their behalf. Falls through to a request when no live answer
+   * is held (none yet, or the last refresh failed). Never a clock: nothing here ages.
+   */
+  reuseAnswer?: boolean;
+}
+
 /**
  * Calls `GET /api/version` and updates {@link getAppVersionCheck}.
  * Dedupes concurrent calls; retries on failure; uses cached metadata for instant UI.
  */
-export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
+export async function refreshAppVersionCheck(
+  opts: RefreshOptions = {}
+): Promise<AppVersionCheckResult> {
   if (inflight) return inflight;
+  if (opts.reuseAnswer && liveAnswered && lastCheck) {
+    Log.d('VERSION', 'a live answer is held - reused, no request');
+    return lastCheck;
+  }
   // Only THIS refresh's live answer may say `wake` (see serverPushMode): a failure or an offline
   // start below leaves `full`, never the value of an earlier answer.
   livePushMode = 'full';
@@ -452,6 +407,9 @@ export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
   // would sit in front of the unlock for ~26 s before falling back to exactly the cached verdict
   // returned here. The verdict is unchanged - only the wait is dropped.
   if (connectivity.isOffline) {
+    // The resets above dropped this process's live modes to their defaults, so no live answer is
+    // held any more: a reader asking to reuse one must not be handed those defaults as an answer.
+    liveAnswered = false;
     const cached = buildAppVersionCheckResult(loadCachedServerInfo());
     if (!cached.upToDate || cached.belowMinVersion || cached.maintenance.enabled) {
       lastCheck = cached;
@@ -480,6 +438,7 @@ export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
         }
       }
 
+      liveAnswered = live !== null;
       lastCheck = buildAppVersionCheckResult(serverInfo);
       return lastCheck;
     } catch (e) {
@@ -488,6 +447,7 @@ export async function refreshAppVersionCheck(): Promise<AppVersionCheckResult> {
       console.warn(
         `[VERSION] /api/version unreachable, falling back to cached metadata: ${String(e)}`
       );
+      liveAnswered = false;
       const fallback = buildAppVersionCheckResult(loadCachedServerInfo());
       if (!fallback.upToDate || fallback.belowMinVersion || fallback.maintenance.enabled) {
         lastCheck = fallback;

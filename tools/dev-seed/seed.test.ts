@@ -112,12 +112,29 @@ describe('the SQL is data and nothing else', () => {
 });
 
 describe('every person and every address is fake', () => {
-  test('every user carries the marker as last name and in the display name', () => {
+  test('every user carries the marker as the end of the last name and of the display name', () => {
     expect(rows.users.length).toBeGreaterThan(0);
     for (const u of rows.users) {
-      expect(u.lastName).toBe(SEED_MARKER);
+      expect(String(u.lastName)).toEndWith(SEED_MARKER);
       expect(String(u.displayName)).toEndWith(` ${SEED_MARKER}`);
+      expect(String(u.displayName)).toBe(`${u.firstName} ${u.lastName}`);
     }
+  });
+
+  test('the family names sort differently from the given names, so a family-name sort discriminates', () => {
+    const byGiven = [...rows.users].sort((a, b) => String(a.firstName).localeCompare(String(b.firstName)));
+    const byFamily = [...rows.users].sort(
+      (a, b) =>
+        String(a.lastName).localeCompare(String(b.lastName)) ||
+        String(a.firstName).localeCompare(String(b.firstName)),
+    );
+    expect(byFamily.map((u) => u.id)).not.toEqual(byGiven.map((u) => u.id));
+    // Alice, Bruno and Chloe: given order A < B < C, family order reversed.
+    const ranks = ['alice', 'bruno', 'chloe'].map((k) =>
+      byFamily.findIndex((u) => u.id === userId(k)),
+    );
+    expect(ranks[0]).toBeGreaterThan(ranks[1]);
+    expect(ranks[1]).toBeGreaterThan(ranks[2]);
   });
 
   test('every user id is the sha256 derivation of a public key, in the shape mentions expect', () => {
@@ -273,6 +290,10 @@ const CHECK_PREDICATES: Record<string, CheckPredicate> = {
   CHK_platform_config_group_calls_mode: {
     sql: "group_calls_mode IN ('off', 'mesh')",
     holds: oneOf('group_calls_mode', ['off', 'mesh']),
+  },
+  CHK_platform_config_admission_gate_mode: {
+    sql: "admission_gate_mode IN ('count', 'refuse')",
+    holds: oneOf('admission_gate_mode', ['count', 'refuse'], true),
   },
   CHK_platform_config_call_relay: {
     sql: "call_relay IN ('none', 'call-service', 'cloudflare')",

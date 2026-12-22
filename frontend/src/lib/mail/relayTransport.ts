@@ -44,16 +44,18 @@ export type RelayPurpose = 'screen' | 'watch';
 /**
  * The relay's URL for an API base (`https://host` -> `wss://host/api/mail/relay`). `token` rides in
  * the query for a client whose socket cannot carry the `canari_ws_token` cookie, as on `/api/ws`;
- * `purpose` adds `use=watch` for the new-mail watcher; `redacted` is the only form a log line may
- * hold.
+ * `purpose` adds `use=watch` for the new-mail watcher; `cid` is this socket's tag (see
+ * {@link newSocketTag}), echoed by the relay in its own lines so the two logs join on it;
+ * `redacted` is the only form a log line may hold.
  */
 export function mailRelayUrl(
   apiBase: string,
   token?: string,
-  purpose: RelayPurpose = 'screen'
+  purpose: RelayPurpose = 'screen',
+  cid?: string
 ): { url: string; redacted: string } {
   const base = `${apiBase.replace(/\/+$/, '').replace(/^http/, 'ws')}/api/mail/relay`;
-  const use = purpose === 'watch' ? ['use=watch'] : [];
+  const use = [...(purpose === 'watch' ? ['use=watch'] : []), ...(cid ? [`cid=${cid}`] : [])];
   const query = (tokenPart: string[]) => {
     const parts = [...tokenPart, ...use];
     return parts.length > 0 ? `${base}?${parts.join('&')}` : base;
@@ -61,6 +63,51 @@ export function mailRelayUrl(
   return {
     url: query(token ? [`token=${encodeURIComponent(token)}`] : []),
     redacted: query(token ? ['token=***'] : []),
+  };
+}
+
+/**
+ * A short random tag for one relay socket (6 hex characters, the relay accepts 1 to 12 letters or
+ * digits): carried on the upgrade and in every `[MAIL-RELAY]` line of the socket, so a failed
+ * `ended` line is matched to the relay's own end line of the SAME socket. For the logs only: never
+ * an identity, never read for a decision.
+ */
+export function newSocketTag(): string {
+  const bytes = new Uint8Array(3);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** The last thing the page itself noticed about its own state, see {@link relayEndContext}. */
+export type PageEdgeKind = 'visible' | 'hidden' | 'freeze' | 'resume' | 'online';
+
+/**
+ * What the page knew when a relay socket ended, for the `ended` line of a failure. The relay's own
+ * line says which hop ended the socket; this says whether the PAGE was awake to see it. A socket
+ * that died while the tab was hidden, frozen or the machine asleep is only DISCOVERED at the wake.
+ *
+ * `quietMs` counts DATA frames only (the relay's 20 s keep-alive pings are control frames the page
+ * never sees), so a healthy quiet watch has a `quietMs` growing toward `aliveMs`: it is NOT a
+ * liveness clock. `edgeKind`/`edgeAgoMs` name the last visibility, lifecycle or `online` edge the
+ * socket saw (null when none); `visible` is the state at the close. The table of readings is in
+ * docs/wiki/backlog.d/p2-web-mail-relay-cut-mid-session.md.
+ */
+export function relayEndContext(
+  now: number,
+  lastFrameAt: number,
+  lastEdge: { at: number; kind: PageEdgeKind } | null,
+  visible: boolean
+): {
+  quietMs: number;
+  edgeKind: PageEdgeKind | null;
+  edgeAgoMs: number | null;
+  visible: boolean;
+} {
+  return {
+    quietMs: Math.max(0, now - lastFrameAt),
+    edgeKind: lastEdge === null ? null : lastEdge.kind,
+    edgeAgoMs: lastEdge === null ? null : Math.max(0, now - lastEdge.at),
+    visible,
   };
 }
 
@@ -108,7 +155,8 @@ export function relayEnd(code: number, ours: boolean): TransportEnd {
 export function relayTransport(
   url: string,
   redacted: string,
-  socketFactory: (url: string) => WebSocket = (u) => new WebSocket(u)
+  socketFactory: (url: string) => WebSocket = (u) => new WebSocket(u),
+  tag?: string
 ): TransportOpener {
   return (handlers: ByteTransportHandlers) =>
     new Promise<ByteTransport>((resolve, reject) => {
@@ -118,9 +166,39 @@ export function relayTransport(
       let opened = false;
       let closedByUs = false;
       let ended = false;
+      let openedAt = 0;
+      let lastFrameAt = 0;
+      let lastEdge: { at: number; kind: PageEdgeKind } | null = null;
+      const isVisible = () =>
+        typeof document === 'undefined' || document.visibilityState !== 'hidden';
+      const edge = (kind: PageEdgeKind) => () => {
+        lastEdge = { at: Date.now(), kind };
+      };
+      // `visibilitychange` is read for its state; `freeze`/`resume` (Page Lifecycle) and `online`
+      // catch a sleep that fires no visibility edge (a lid closed with the tab visible).
+      const onVisibility = () => edge(isVisible() ? 'visible' : 'hidden')();
+      const onFreeze = edge('freeze');
+      const onResume = edge('resume');
+      const onOnline = edge('online');
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibility);
+        document.addEventListener('freeze', onFreeze);
+        document.addEventListener('resume', onResume);
+      }
+      if (typeof window !== 'undefined') window.addEventListener('online', onOnline);
+      const stopEdges = () => {
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', onVisibility);
+          document.removeEventListener('freeze', onFreeze);
+          document.removeEventListener('resume', onResume);
+        }
+        if (typeof window !== 'undefined') window.removeEventListener('online', onOnline);
+      };
 
       ws.onopen = () => {
         opened = true;
+        openedAt = Date.now();
+        lastFrameAt = openedAt;
         Log.d('MAIL-RELAY', 'open');
         resolve({
           send(bytes) {
@@ -144,6 +222,7 @@ export function relayTransport(
         });
       };
       ws.onmessage = (event: MessageEvent) => {
+        lastFrameAt = Date.now();
         if (event.data instanceof ArrayBuffer) {
           handlers.onBytes(new Uint8Array(event.data));
           return;
@@ -153,6 +232,7 @@ export function relayTransport(
         ws.close(1002);
       };
       ws.onclose = (event: CloseEvent) => {
+        stopEdges();
         if (!opened) {
           Log.w('MAIL-RELAY', `could not open ${redacted} (close code ${event.code})`);
           reject(new MailTransportError('unreachable', `relay refused or unreachable`));
@@ -161,7 +241,16 @@ export function relayTransport(
         if (ended) return;
         ended = true;
         const end = relayEnd(event.code, closedByUs);
-        if (end.kind === 'failed' || end.kind === 'refused') Log.w('MAIL-RELAY', 'ended', end);
+        // `aliveMs` tells a cut at a hop's idle bound (a round number) from a reset or a refusal (near 0).
+        const now = Date.now();
+        const aliveMs = now - openedAt;
+        if (end.kind === 'failed' || end.kind === 'refused')
+          Log.w('MAIL-RELAY', 'ended', {
+            ...end,
+            cid: tag ?? null,
+            aliveMs,
+            ...relayEndContext(now, lastFrameAt, lastEdge, isVisible()),
+          });
         else Log.d('MAIL-RELAY', 'ended', end);
         handlers.onEnd(end);
       };

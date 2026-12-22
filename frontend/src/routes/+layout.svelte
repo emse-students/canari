@@ -6,6 +6,8 @@
   import { pageScrollPaddingClass } from '$lib/components/layout/pageScrollPadding';
   import { ensureMyAssociations, retryFailedMyAssociationsProbe } from '$lib/associations/api';
   import { followAdminQueueCounts } from '$lib/admin/adminQueueCounts.svelte';
+  import { installedStaleBuildRecovery } from '$lib/utils/staleBuild';
+  import { unloadPromptAllowed } from '$lib/navigation/unloadPrompt';
   import { afterNavigate, beforeNavigate, goto, onNavigate, preloadData } from '$app/navigation';
   import {
     onArrivedAtEntry,
@@ -35,6 +37,7 @@
   import { screenCover } from '$lib/actions/coversScreen.svelte';
   import { isAndroidTauriRuntime, isIosTauriRuntime } from '$lib/utils/appVersion';
   import { watchPendingSaveOutcome } from '$lib/utils/pendingSaveOutcome';
+  import { watchLongTasks } from '$lib/utils/longTaskWatch';
   import {
     askCallChannelDndIfOwed,
     DND_REGRANT_TOAST_MS,
@@ -43,8 +46,10 @@
   import { showToast } from '$lib/stores/toast.svelte';
   import { releaseIosProximityOfPreviousPage } from '$lib/mobile/iosCallProximity';
   import { releaseIosIdleTimerOfPreviousPage } from '$lib/mobile/screenAwake';
+  import { setPrivacyScreen } from '$lib/mobile/privacyScreen';
   import { initScreenOrientation } from '$lib/mobile/screenOrientation.svelte';
   import { initCameraHardware } from '$lib/mobile/cameraHardware.svelte';
+  import { attachDeviceVolumeBridge } from '$lib/mobile/deviceVolumeBridge';
   import {
     clearEdgeExclusionsForNewDocument,
     excludeLeftEdgeOver,
@@ -63,13 +68,14 @@
     refreshAppVersionCheck,
     getAppVersionCheck,
     isBelowMinClientVersion,
-    serverFormDrafts,
   } from '$lib/stores/appVersionCheck.svelte';
+  import { watchVersionReturns } from '$lib/stores/versionReturn';
   import { connectivity } from '$lib/stores/connectivity.svelte';
   import BootGate from '$lib/components/layout/BootGate.svelte';
   import { bootSessionBlocks } from '$lib/stores/bootSession.svelte';
   import { appLockHeldForCall } from '$lib/stores/callAnswerUnlock.svelte';
   import PlatformGateOverlay from '$lib/components/shared/PlatformGateOverlay.svelte';
+  import AccountSuspendedOverlay from '$lib/components/shared/AccountSuspendedOverlay.svelte';
   import IdentitySplitOverlay from '$lib/components/shared/IdentitySplitOverlay.svelte';
   import MaintenanceAdminBanner from '$lib/components/shared/MaintenanceAdminBanner.svelte';
   import {
@@ -136,6 +142,7 @@
   import { m } from '$lib/paraglide/messages';
   import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
   import { Log } from '$lib/utils/Log';
+  import { loadTranscriptErasure } from '$lib/transcription/voiceTranscriptLoader';
   import { TAB_FADE_CLASS, shouldFadeTabEntry } from '$lib/navigation/tabFade';
 
   let { children } = $props();
@@ -245,7 +252,32 @@
     syncNativeGround('boot-gate');
   });
 
-  beforeNavigate(({ from, to, shallow, type }) => {
+  beforeNavigate(({ from, to, shallow, type, cancel }) => {
+    // A tab left behind by a deploy (a lazy module failed and the server serves another build) loads
+    // the new build with this very navigation, once per build (`staleBuild.takeNavigationReload`).
+    // Only a link or a goto that changes the page: a hash-only link stays on this document, so it
+    // must not spend the once-per-build guard, and Back/Forward (`popstate`) is left to Kit.
+    if (
+      to &&
+      !shallow &&
+      (type === 'link' || type === 'goto') &&
+      !(
+        from &&
+        from.url.origin === to.url.origin &&
+        from.url.pathname + from.url.search === to.url.pathname + to.url.search
+      )
+    ) {
+      // THE ONE UNLOAD-PROMPT GATE (`unloadPrompt.ts`, `unloadPrompt.callSites.test.ts`): a departure
+      // that prompts are suppressed for (a sign-out) is never held by this load. A reader with unsaved
+      // work still gets the ONE prompt: `assign` raises `beforeunload`, which only the gate's own
+      // listener answers.
+      if (!unloadPromptAllowed()) return;
+      if (installedStaleBuildRecovery()?.takeNavigationReload()) {
+        cancel();
+        window.location.assign(to.url.href);
+        return;
+      }
+    }
     // The entry being left keeps its offset for a Back to it (`lib/navigation/navigationMemory.ts`,
     // which ignores a shallow navigation of any type itself).
     onLeavingEntry({ type, shallow, from, to }, pageScrollWrap?.scrollTop ?? 0, pageScrollWrap);
@@ -276,6 +308,12 @@
     const disposeKeyboardMedia = installKeyboardMediaDispatcher();
     // What became of a save the OS killed the app behind (the picker outlived the process), told once.
     const disposePendingSaveOutcome = watchPendingSaveOutcome();
+    // Every main-thread stall of 250 ms or more is said with its start, so a log names the phase it fell in.
+    const stopLongTaskWatch = watchLongTasks();
+    // A stored transcript lives and dies with its message, so the erasure watches every message write
+    // from the START of the app, not from the first transcript block that mounts (null while the
+    // feature is not compiled in: nothing was ever stored, and none of it is in the build).
+    void loadTranscriptErasure?.().then((wiring) => wiring.ensureTranscriptErasure());
     // A page that has just loaded holds no call: an ongoing-call service still up is the orphan of
     // the page before it (a reload mid-call). Once per page load (WP-C-BG-A).
     if (isAndroidTauriRuntime()) {
@@ -285,11 +323,15 @@
     // may have left set.
     if (isIosTauriRuntime()) releaseIosProximityOfPreviousPage();
     if (isIosTauriRuntime()) releaseIosIdleTimerOfPreviousPage();
+    // And the privacy screen the referents' space of the previous page may have left held.
+    setPrivacyScreen(false);
     // And the orientation a video or camera screen of the previous page may have left turned.
     const teardownOrientation = initScreenOrientation();
     // And the camera's volume-key and sensor flag a camera of the previous page may have left armed.
     initCameraHardware();
     themeStore.init();
+    // The phone's media volume, when its shell reports it: a device at 0 shows the speaker struck.
+    const detachDeviceVolume = attachDeviceVolumeBridge();
     // A device already over the media cache's cap comes under it now, not at its next download (the
     // cache is device-wide, so no account is needed). Never throws; says one line only if it evicts.
     void enforceMediaCacheCap();
@@ -336,27 +378,27 @@
 
     const onVersionCheckTrigger = () => void refreshAppVersionCheck();
     void refreshAppVersionCheck();
-    window.addEventListener('focus', onVersionCheckTrigger);
+    // ONE read per return to the app (focus, visibility and the shell's edge are one event).
+    const stopVersionReturns = watchVersionReturns(onVersionCheckTrigger);
     window.addEventListener('online', onVersionCheckTrigger);
     // THE `online` EVENT FIRES BEFORE THE REACHABILITY PROBE HAS RESTORED THE LINK, so its refresh ran
     // offline and asked nothing. The reconnect is the event that settles it (no timer).
     const stopVersionReconnect = connectivity.onReconnect(onVersionCheckTrigger);
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') void refreshAppVersionCheck();
-    });
 
     return () => {
       cancelRestore(); // a restore left running would keep its document key listener
       disposePressedClickGuard();
       disposeKeyboardMedia();
       disposePendingSaveOutcome();
+      stopLongTaskWatch();
       stopOwedDmMarkDrain();
       stopDeletedAccountGuards();
       disposeDynamicType();
       teardownHistory();
       teardownKeyboard();
       teardownOrientation();
-      window.removeEventListener('focus', onVersionCheckTrigger);
+      detachDeviceVolume();
+      stopVersionReturns();
       window.removeEventListener('online', onVersionCheckTrigger);
       stopVersionReconnect();
     };
@@ -474,10 +516,10 @@
   });
 
   // -- The forms' device copies: edits a closed editor left unsent reach the server -------------
-  // Once the session is up AND the estate says it stores revisions; again at each `online`.
+  // Once the session is up; again at each `online`.
   $effect(() => {
     const userId = !inAppBrowser && globalSession.isLoggedIn ? globalSession.userId : null;
-    if (userId && serverFormDrafts() === true) startFormDraftResend(userId);
+    if (userId) startFormDraftResend(userId);
     else stopFormDraftResend();
   });
 
@@ -969,6 +1011,7 @@
   <a href="#main-content" class="skip-link">{m.layout_skip_to_content()}</a>
 
   <PlatformGateOverlay />
+  <AccountSuspendedOverlay />
   <IdentitySplitOverlay />
 
   <!-- The swipe gesture's touch listeners are bound to this node in script, and only on a screen that

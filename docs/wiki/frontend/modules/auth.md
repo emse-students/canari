@@ -31,17 +31,11 @@ without the verifier, which the client secret cannot ensure, since core-service 
 that secret. What authentik refuses is measured by `infrastructure/authentik/test-pkce.py`
 ([authentik](../../infrastructure/authentik.md)).
 
-- **Sent only to a server that can redeem it.** The challenge goes out only when the last
-  `/api/version` answer carried `oidcPkce: true` (`getAppVersionCheck()`, refreshed by the login
-  preamble just before). A core-service older than that field drops the verifier, and MiConnect
-  refuses a challenged code redeemed without one, so a challenge sent to it would make the sign-in
-  fail. This is a CAPABILITY read before the request, not a fallback: no failed attempt sits behind
-  it, and a new client facing an older server simply signs in without PKCE, as before. A verifier
-  left by a sign-in that never returned is removed when no challenge is sent, since MiConnect also
-  refuses a verifier for an unchallenged code.
-- **Ship order.** The server half ships first, and core-service is never rolled back below the
-  release that publishes `oidcPkce`; the condition that later makes PKCE required lives in
-  [legacy-compatibility](../../legacy-compatibility.md).
+- **Every sign-in is challenged** (since 2026-12-22). The client no longer reads the `oidcPkce`
+  capability: both estates forward the verifier and the floor is past the first release that did
+  not. A verifier left by a sign-in that never returned is overwritten by the next one. core-service
+  is never rolled back below the release that forwards the verifier; the condition that later makes
+  PKCE required lives in [legacy-compatibility](../../legacy-compatibility.md).
 - **Where the verifier lives.** On the web, `sessionStorage`: the redirect to MiConnect and back stays
   in one tab, and the secret dies with it rather than staying readable by every tab of the origin. In
   the apps, the `oidc-state.json` plugin store, with the state, because the WebView's navigation can
@@ -68,6 +62,36 @@ that secret. What authentik refuses is measured by `infrastructure/authentik/tes
   fetched by core-service straight from the token endpoint over TLS, bound to the code (and now to
   the verifier), never received through the browser, so the replay a `nonce` guards against has no
   path here. The client keeps that id_token only as the sign-out's `id_token_hint`.
+
+### How many `GET /api/version` a boot and a return cost (2026-12-20)
+
+One production day measured ~6 reads per client (2 906 for 491). Three rules now bound it, none a clock:
+
+- **One read per return to the app.** `watchVersionReturns` (`stores/versionReturn.ts`, mounted by the
+  root layout) latches that the app LEFT (blur, hidden page, background edge) and the first return
+  signal after it asks; `focus`, `visibilitychange` and the shell's edge of one return are one read.
+  The login page no longer asks on its own copies of those signals.
+- **A reader asks for the answer, not for a new one.** `refreshAppVersionCheck({ reuseAnswer: true })`
+  (login mount and init, the unlock, the privacy page) settles with the live answer the process holds,
+  and asks only when it holds none (none yet, or the last read failed). Events that can change the
+  answer (a return, a reconnect, an admin save, a login press, the About page) stay forced.
+- **An unchanged answer is a 304.** The server marks it `Cache-Control: no-cache` (it was never
+  stored, `no-store`) and the client reads with `cache: 'no-cache'`; Express's weak ETag matches while
+  the body does (no clock field in it), and a flipped maintenance switch is a new ETag and a full 200
+  (`version.controller.http.spec.ts`).
+
+**Read on dev, 2026-12-21 (1.12.1-alpha.3), PASS:** a request carrying `If-None-Match` with the weak ETag
+of the previous answer to `/api/version` on the dev estate answers 304 through the edge and nginx, so
+the 304 reaches the client.
+
+**Deliberate behaviour change: the unlock no longer re-asks.** The session unlock
+(`ChatBackgroundService.svelte`) used to raise a fresh read on every unlock; it now reuses the held live
+answer. Nothing it decides is weakened: a blocking verdict still refuses the prompt from the held answer,
+and a return, a reconnect or an admin change forces its own read. An offline refresh clears the held
+answer (its live modes are reset to defaults), so a reader after it asks again.
+
+Tests: `appVersionCheck.requestCount.test.ts` (a boot with four readers is one request),
+`versionReturn.test.ts` (one read per return).
 
 ### The press is not the first thing that happens, and the button must say so
 
@@ -522,7 +546,7 @@ this release) has none, so its first sign-out is `local-only` and says so.
 
 The "Rester connecte" vault, `mls.bin` and the message database are untouched, as before. The
 provider half (flow, `logout` redirect URIs) and why authentik needs the hint are on
-[authentik](../../infrastructure/authentik.md#signing-out-of-canari-ends-the-miconnect-session-2026-10-14).
+[authentik](../../infrastructure/authentik.md#rules-in-force).
 Tests: `stores/auth.miconnectSignOut.test.ts`, `mobile/oidcSignOutRegistration.test.ts`,
 `mobile/deepLinkHostsDeclared.test.ts`.
 
@@ -947,7 +971,7 @@ app's one request deadline (`requestDeadline.ts`) and the connectivity reading. 
 `pin_attempts_throttled`, classified at the throw (`pinThrottle.ts`), its `Retry-After` shown as the
 minute to retry at, rounded up, never a countdown (row 12). The password sign-in link reads "Se
 connecter avec un mot de passe", not "Connexion externe (service-account)" (row 25). Row 19 (salt
-rotation between two devices) is [an entry](../../device-readings-1-10-1-mi9t-final.md).
+rotation between two devices) is an entry.
 
 **The same audit: the gate's states (rows 15, 16, 18).** A first setup asks the PIN twice: "Confirmez
 votre PIN"; a second entry that differs is emptied and the confirmation asked again, and "Choisir un
@@ -1381,8 +1405,7 @@ renamed, never read or rewritten** - no MLS byte and no key is touched by a swit
 
 #### The attempt fence (2026-12-02)
 
-The salt alone could not answer two questions a lost `pin-reset` answer raises
-([backlog](../../device-readings-1-10-1-mi9t-final.md)): is the
+The salt alone could not answer two questions a lost `pin-reset` answer raises: is the
 request still IN FLIGHT (it could land after the rollback and delete the PIN under the state just
 put back), and did a changed salt come from THIS attempt or from another device's reset? Each reset
 is now an ATTEMPT the client names, and the server keeps its fate (`pin_reset_attempt`, migration

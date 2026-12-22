@@ -134,13 +134,14 @@ describe('a visible system notice carries the sender’s id', () => {
     expect(pushed[0].messageId).toBe(liveId);
   });
 
-  it('a frame from an older build still renders - it just cannot converge', async () => {
+  it('a notice with no id and none derivable is REFUSED, never given a random one', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const ctx = makeCtx(undefined);
     await handleSystemEvent('memberAdded', { newUsers: ['carol'] }, ctx as any);
 
-    expect(ctx.addMessageToChat).toHaveBeenCalledTimes(1);
-    // Undefined lets `addMessageToChat` mint one, which is the pre-fix behaviour and the reason
-    // old frames stay duplicate-prone until the floor rises: see docs/wiki/legacy-compatibility.md.
-    expect(ctx.addMessageToChat.mock.calls[0][3].messageId).toBeUndefined();
+    // A random id is exactly the row a replay and a bundle duplicate: floor 1.12.0, no shim left.
+    expect(ctx.addMessageToChat).not.toHaveBeenCalled();
+    expect(error.mock.calls.map((c) => String(c[0])).join('\n')).toContain('carries no message id');
+    error.mockRestore();
   });
 });

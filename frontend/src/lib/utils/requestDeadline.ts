@@ -11,11 +11,15 @@
  * user out. It is classified AT THE THROW, as {@link RequestDeadlineError}, and `isTransportFailure`
  * recognises it by type - no caller reads a sentence.
  *
- * WHAT THE DEADLINE BOUNDS. The wait for the RESPONSE HEAD only. Once the head is in, the server has
- * answered and what remains is the transfer, which is honest at any size and any speed - the same
- * reasoning as `mls-client/progressDeadline.ts`, whose silence-based timer cannot be used here
- * because `apiFetch` hands the caller a live `Response` rather than a parsed body.
+ * WHAT THE DEADLINE BOUNDS. The wait for the RESPONSE HEAD, and for a READ the SILENCE of its body
+ * ({@link guardBodySilence}). A transfer is honest at any size and any speed, so no total time bounds
+ * it; but a body that stops arriving after its head holds a connection for ever, and so does the
+ * queue behind it. The body guard is the silence timer of `mls-client/progressDeadline.ts`, applied
+ * to the stream the caller will read, because `apiFetch` hands the caller a live `Response` rather
+ * than a parsed body.
  */
+
+import { loggedRequestPath } from './requestPath';
 
 /** What kind of call a request is, which is what picks its deadline. */
 export type RequestClass = 'read' | 'write' | 'probe';
@@ -66,6 +70,147 @@ export class RequestDeadlineError extends Error {
     );
     this.name = 'RequestDeadlineError';
   }
+}
+
+/**
+ * The longest silence a READ body may have once its head is in. It bounds silence, never transfer:
+ * every chunk buys another full window, so a big answer on a bad link is never cut for its size.
+ * Armed only while the consumer is waiting for a chunk, so a slow consumer is not charged for it.
+ *
+ * WHAT 30 s MEANS. Longer than the 20 s head deadline plus a margin, and never reached by a bounded
+ * server page (a page is assembled before its head is sent, so a quiet stretch inside a body is a
+ * dead socket, not work). A choice, not a measurement. IF IT IS WRONG a read is cut: a transport
+ * failure ({@link BodyStalledError}), no retry (the `apiFetch` single retry covers the head only),
+ * and it does NOT count toward `STALLS_BEFORE_UNREACHABLE` (the connectivity store has already
+ * recorded the answer). Intended: the caller refreshes or retries by its own rules, as for any
+ * transport failure.
+ */
+export const BODY_STALL_MS = 30_000;
+
+/**
+ * A read whose response head arrived and whose body then went silent for {@link BODY_STALL_MS}. A
+ * {@link RequestDeadlineError} (so it is a transport failure, never an answer), typed apart so a log
+ * line separates a server that never answered from one that stopped half way.
+ */
+export class BodyStalledError extends RequestDeadlineError {
+  constructor(
+    requestClass: RequestClass,
+    stallMs: number,
+    method: string,
+    path: string,
+    readonly bytesReceived: number
+  ) {
+    super(requestClass, stallMs, method, path, 0);
+    this.name = 'BodyStalledError';
+    this.message = `${method} ${path} body silent for ${stallMs} ms after ${bytesReceived} byte(s) (${requestClass})`;
+  }
+}
+
+/**
+ * The same response with a body that errors with {@link BodyStalledError} after `stallMs` of silence.
+ * A response with no body (204, 304) is returned as is. `url`, `redirected` and `type` are carried
+ * over because a constructed `Response` has none of them.
+ *
+ * `signal` is the CALLER's: aborting it after the head still reaches the body (the request's own
+ * controller is released with the head), cancels the source and errors the body with the caller's
+ * reason - an abandoned read, never reported as a stall. A consumer that cancels the body releases
+ * the source the same way and gets no error line.
+ */
+function guardBodySilence(
+  res: Response,
+  stallMs: number,
+  describe: { requestClass: RequestClass; method: string; path: string },
+  signal?: AbortSignal | null
+): Response {
+  const source = res.body;
+  if (!source) return res;
+  const reader = source.getReader();
+  const label = `[REQUEST] ${describe.method} ${describe.path}`;
+  let received = 0;
+  let finished = false;
+  let abandon: (() => void) | undefined;
+  const release = (why: string, reason?: unknown): void => {
+    // Not awaited: a source that never settles its cancel must not hang the consumer.
+    reader
+      .cancel(reason)
+      .catch((e: unknown) => console.debug(`${label} cancel (${why}) failed:`, e));
+  };
+  const finish = (): void => {
+    finished = true;
+    if (abandon) signal?.removeEventListener('abort', abandon);
+  };
+  const guarded = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        if (!signal) return;
+        abandon = () => {
+          if (finished) return;
+          finish();
+          console.debug(`${label} body abandoned by the caller after ${received} byte(s)`);
+          controller.error(signal.reason);
+          release('caller abort', signal.reason);
+        };
+        if (signal.aborted) abandon();
+        else signal.addEventListener('abort', abandon, { once: true });
+      },
+      async pull(controller) {
+        if (finished) return;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const silence = new Promise<'stalled'>((resolve) => {
+          timer = setTimeout(() => resolve('stalled'), stallMs);
+        });
+        try {
+          const next = await Promise.race([reader.read(), silence]);
+          if (finished) return; // cancelled or aborted while waiting: nothing left to report
+          if (next === 'stalled') {
+            finish();
+            console.warn(
+              `${label} body silent for ${stallMs} ms after ${received} byte(s), abandoned`
+            );
+            controller.error(
+              new BodyStalledError(
+                describe.requestClass,
+                stallMs,
+                describe.method,
+                describe.path,
+                received
+              )
+            );
+            release('stall');
+            return;
+          }
+          if (next.done) {
+            finish();
+            controller.close();
+          } else {
+            received += next.value.byteLength;
+            controller.enqueue(next.value);
+          }
+        } catch (e) {
+          if (finished) return;
+          finish();
+          console.debug(`${label} body read failed:`, e);
+          controller.error(e);
+        } finally {
+          clearTimeout(timer);
+        }
+      },
+      cancel(reason) {
+        finish();
+        release('consumer cancel', reason);
+      },
+    },
+    // Pull only when the consumer asks: the silence timer is for a consumer that is WAITING.
+    { highWaterMark: 0 }
+  );
+  const wrapped = new Response(guarded, {
+    status: res.status,
+    statusText: res.statusText,
+    headers: res.headers,
+  });
+  for (const key of ['url', 'redirected', 'type'] as const)
+    Object.defineProperty(wrapped, key, { value: res[key] });
+  return wrapped;
 }
 
 /** Best-effort size of a request body, in bytes. Unknown shapes count as zero (the base deadline). */
@@ -133,12 +278,26 @@ export async function fetchUnderDeadline(
     ctrl.abort();
   }, deadlineMs);
   try {
-    return await fetchImpl(url, { ...init, signal: ctrl.signal });
+    const res = await fetchImpl(url, { ...init, signal: ctrl.signal });
+    // A READ's body is guarded by silence once the head is in; a write answers a short body and a
+    // probe none that matters.
+    if (requestClass !== 'read') return res;
+    return guardBodySilence(
+      res,
+      BODY_STALL_MS,
+      {
+        requestClass,
+        method: (init.method ?? 'GET').toUpperCase(),
+        path: loggedRequestPath(url),
+      },
+      caller
+    );
   } catch (e) {
     // The abort this function raised is indistinguishable from a caller's at the catch site, so
     // the classification is made HERE, where the reason is known, and travels as a type.
     if (expired) {
-      const path = url.replace(/^https?:\/\/[^/]+/, '').split('?')[0];
+      // The path a log may name (requestPath.ts): this message reaches the log ring.
+      const path = loggedRequestPath(url);
       throw new RequestDeadlineError(
         requestClass,
         deadlineMs,

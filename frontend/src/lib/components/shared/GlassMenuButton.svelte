@@ -16,6 +16,7 @@
 </script>
 
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { bindHistoryOverlay } from '$lib/utils/bindHistoryOverlay.svelte';
   import { isMobileOverlayLayout } from '$lib/utils/historyOverlayStack';
   import { scale } from 'svelte/transition';
@@ -127,7 +128,7 @@
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
-  let button: HTMLButtonElement | undefined = $state();
+  let button: HTMLButtonElement | null = $state(null);
   let panel: HTMLDivElement | undefined = $state();
 
   $effect(() => {
@@ -155,8 +156,9 @@
   class="shrink-0"
   use:clickOutside={{ enabled: open, callback: () => setOpen(false, 'outside') }}
 >
-  <button
-    bind:this={button}
+  <Button
+    variant="bare"
+    bind:el={button}
     type="button"
     onclick={toggle}
     onmousedown={holdFocus}
@@ -167,7 +169,7 @@
     class={buttonClass}
   >
     <Icon size={20} strokeWidth={2.25} />
-  </button>
+  </Button>
 
   {#if open}
     <div
@@ -183,7 +185,8 @@
     >
       {#each items as item (item.id)}
         {@const ItemIcon = item.icon}
-        <button
+        <Button
+          variant="bare"
           type="button"
           role={item.active === undefined ? 'menuitem' : 'menuitemcheckbox'}
           onclick={() => pick(item)}
@@ -213,7 +216,7 @@
               </span>
             </span>
           {/if}
-        </button>
+        </Button>
       {/each}
     </div>
   {/if}

@@ -36,6 +36,7 @@ import { isBlockedWith } from '$lib/users/blocks';
 import { dropGroupState } from './dropGroupState';
 import { logBestEffortGroupDeleteFailure } from './pendingGroupExits';
 import { holdsGroupState } from './groupUsability';
+import { selfTreeState, type SelfTreeState } from './selfThreadTree';
 import { markGroupInCreation } from './groupsInCreation';
 import { noteGroupsAudited } from './historyReconcile';
 import {
@@ -358,6 +359,8 @@ export async function createSelfConversation(
 ): Promise<ConversationOutcome> {
   const held = findSelfConversation(deps.conversations);
   if (held) {
+    const state = await selfTreeState(deps.mlsService, held[0], deps.userId);
+    if (state !== 'mine') return selfRefusal(state, held[0], deps);
     deps.log(`[SELF] self conversation ${held[0].slice(0, 8)}... already held - opened`);
     deps.selectConversation(held[0]);
     return { ok: true, key: held[0] };
@@ -366,12 +369,22 @@ export async function createSelfConversation(
   let replaceUnheld = false;
   for (;;) {
     try {
-      return await createOwnedGroup({ kind: 'self', replaceUnheld }, deps);
+      const created = await createOwnedGroup({ kind: 'self', replaceUnheld }, deps);
+      // A group this device just made is the account's alone by construction, but the check is cheap
+      // and is the one rule: every key returned for "Mes notes" was confirmed from its tree.
+      if (created.ok && created.key) {
+        const state = await selfTreeState(deps.mlsService, created.key, deps.userId);
+        if (state !== 'mine') return selfRefusal(state, created.key, deps);
+      }
+      return created;
     } catch (e) {
       // `createOwnedGroup` answers every other failure as a refusal; this one it hands back.
       if (!(e instanceof SelfConversationExistsError)) throw e;
       const short = e.groupId.slice(0, 8);
       if (holdsGroupState(deps.mlsService, e.groupId)) {
+        // The server's 409 names a group; only its MLS tree says it is the account's own.
+        const state = await selfTreeState(deps.mlsService, e.groupId, deps.userId);
+        if (state !== 'mine') return selfRefusal(state, e.groupId, deps);
         deps.log(`[SELF] the live self conversation ${short}... is held here - its row put right`);
         return openHeldSelfConversation(e.groupId, deps);
       }
@@ -387,6 +400,22 @@ export async function createSelfConversation(
       replaceUnheld = true;
     }
   }
+}
+
+/** The refusal for a group typed self that its MLS tree does not confirm: arriving, or a failure (logged by the check). */
+function selfRefusal(
+  state: SelfTreeState,
+  groupId: string,
+  deps: GroupCreationDeps
+): ConversationOutcome {
+  if (state === 'not_held') {
+    deps.log(`[SELF] ${groupId.slice(0, 8)}... not installed here yet - its Welcome brings it`);
+    return { ok: false, reason: 'self-conversation-arriving' };
+  }
+  deps.log(
+    `[SELF] ${groupId.slice(0, 8)}... is not confirmed as this account's own (${state}) - not used`
+  );
+  return { ok: false, reason: 'creation-failed' };
 }
 
 /**
@@ -1528,8 +1557,8 @@ export type LostInvitationOutcome =
    */
   | { kind: 'waiting'; on: 'add-lock' | 'tree-unconfirmed' | 'connection' }
   /**
-   * The gate refused the lost commit for something other than a race - `reason` is its token
-   * (`committer_not_member`, `welcome_target_not_member`, ...). Not re-planned: the same invitation
+   * The gate refused the lost commit for something other than a race or a state that can change -
+   * `reason` is its token (`committer_not_on_roster`, ...). Not re-planned: the same invitation
    * meets the same answer, so the member is told, never asked to invite again.
    */
   | { kind: 'refused'; reason: string | undefined }
@@ -1546,8 +1575,8 @@ export type LostInvitationOutcome =
  * - one who already holds a leaf - another member's Add - is not added twice (`already-in-tree`);
  * - a tree that cannot be confirmed, or a roster that cannot be read, adds nobody.
  *
- * A `refused` loss (the gate refused it for anything but a race, its typed reason recorded) is not
- * re-planned: the same invitation would meet the same refusal, so the member is told. Another
+ * A `refused` loss (the gate refused it for a reason about the commit itself, its typed reason
+ * recorded; a state that can flip is re-planned as a race) is not re-planned: the same invitation would meet the same refusal, so the member is told. Another
  * device's add lock (`add-lock-busy`) is `waiting`: nothing was staged and the invitation is not
  * over, so the entry stays for the next drain.
  *

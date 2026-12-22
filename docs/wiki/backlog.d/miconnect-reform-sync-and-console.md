@@ -1,6 +1,6 @@
 ## P2 - MiConnect: profile reform, sync in every service and the console
 
-target: 1.11.3
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -10,14 +10,14 @@ Thirty-two decisions and the eleven-package plan are on [profiles-and-access](..
 copy. WP0, WPA, WP1, WP4 and WP6a-6b are in production. Owner, 2026-11-19: WP5 is built behind the lives and the
 security work, with an adversarial review ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
 
-**WP5 is partly built** ([as built](../infrastructure/authentik.md#wp5-the-per-application-gates-written-disabled-2026-12-07)):
+**WP5 is partly built** ([as built](../infrastructure/authentik-alumni-and-gates.md#the-per-application-gates-written-disabled)):
 the policies `profile-valid` and `cursus-icm`, the groups `acces-<app>` and Sky's, Canari's and Jeu BDE's bindings
 are in the blueprint, DISABLED; CI runs `libs/contracts/app-access.json` on both sides. **Left, in order:**
 (1) the lead fills `acces-sky` from Sky's admin list, then enables Sky's two bindings (production); (2) Sky deletes
 its ICM gate (callback and `hooks.server.ts`, `SKY_ADMIN_SUBS`); (3) the Cercle drops `promo` and `formation` from
 `requiredClaims` (nullable columns, a rebuild migration); (4) WP7's grants table; (5) WP9. WP8 is unblocked (the
 Alumni SAML source is enabled, not promoted,
-[authentik](../infrastructure/authentik.md#the-alumni-saml-source-enabled-not-promoted-measured-2026-11-23)).
+[authentik](../infrastructure/authentik-alumni-and-gates.md#the-alumni-saml-source)).
 
 ### The MiConnect sync in every service
 

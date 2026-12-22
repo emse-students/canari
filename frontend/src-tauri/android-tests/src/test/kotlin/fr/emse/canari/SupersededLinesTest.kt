@@ -71,23 +71,36 @@ class SupersededLinesTest {
     fun `a line inserted at its place hands the actions the newest line's instants`() {
         assertEquals(
             900L to 950L,
-            SupersededLines.actionInstants(posted = 100L to 150L, newest = 900L to 950L, insertedInPlace = true),
+            SupersededLines.actionInstants(posted = 100L to 150L, shown = listOf(500L to 550L, 900L to 950L), insertedInPlace = true),
+        )
+    }
+
+    /**
+     * A PLACEHOLDER IS THE NEWEST LINE AND KNOWS ONLY THE SERVER'S INSTANT (sentAt 0): the actions
+     * used to fall back to the replayed line's older pair and named an instant older than a line on
+     * screen. Each instant is the maximum across the lines.
+     */
+    @Test
+    fun `a newest placeholder with no sent instant still lifts the actions to the newest instants`() {
+        assertEquals(
+            500L to 950L,
+            SupersededLines.actionInstants(posted = 100L to 150L, shown = listOf(500L to 550L, 0L to 950L), insertedInPlace = true),
         )
     }
 
     @Test
-    fun `an appended line, or a newest line with no instant, keeps the posted instants`() {
+    fun `an appended line, or lines with no instant, keeps the posted instants`() {
         assertEquals(
             100L to 150L,
-            SupersededLines.actionInstants(posted = 100L to 150L, newest = 900L to 950L, insertedInPlace = false),
+            SupersededLines.actionInstants(posted = 100L to 150L, shown = listOf(900L to 950L), insertedInPlace = false),
         )
         assertEquals(
             100L to 150L,
-            SupersededLines.actionInstants(posted = 100L to 150L, newest = 0L to 0L, insertedInPlace = true),
+            SupersededLines.actionInstants(posted = 100L to 150L, shown = listOf(0L to 0L), insertedInPlace = true),
         )
         assertEquals(
             100L to 150L,
-            SupersededLines.actionInstants(posted = 100L to 150L, newest = null, insertedInPlace = true),
+            SupersededLines.actionInstants(posted = 100L to 150L, shown = emptyList(), insertedInPlace = true),
         )
     }
 

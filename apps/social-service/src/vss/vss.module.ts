@@ -2,12 +2,20 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import {
   VssChainEntryRow,
+  VssDossierBlobRow,
   VssDispositifRow,
   VssDocumentRow,
   VssDossierEntryRow,
+  VssDossierNoteRow,
   VssDossierReaderRow,
+  VssDossierRevocationRow,
   VssDossierRow,
+  VssDossierTombstoneDeviceRow,
+  VssDossierTombstoneRow,
 } from './entities/vss.entity';
+import { PushService } from '../push/push.service';
+import { VssActivityService } from './vss-activity';
+import { VssLifeScheduler, VssLifeService } from './vss-life.service';
 import { VssPublicController } from './vss-public.controller';
 import { VssController } from './vss.controller';
 import { VssService } from './vss.service';
@@ -21,10 +29,15 @@ import { VssService } from './vss.service';
       VssDocumentRow,
       VssDossierRow,
       VssDossierEntryRow,
+      VssDossierNoteRow,
       VssDossierReaderRow,
+      VssDossierBlobRow,
+      VssDossierTombstoneRow,
+      VssDossierTombstoneDeviceRow,
+      VssDossierRevocationRow,
     ]),
   ],
   controllers: [VssController, VssPublicController],
-  providers: [VssService],
+  providers: [VssService, VssActivityService, VssLifeService, VssLifeScheduler, PushService],
 })
 export class VssModule {}

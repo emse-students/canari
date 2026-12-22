@@ -36,8 +36,10 @@
   <a
     href={profileHref(userId)}
     class="{className} hover:underline"
-    onclick={(e) => e.stopPropagation()}><EmojiText text={displayName} /></a
+    onclick={(e) => e.stopPropagation()}
   >
+    <EmojiText text={displayName} />
+  </a>
 {:else}
   <span class={className}><EmojiText text={displayName} /></span>
 {/if}

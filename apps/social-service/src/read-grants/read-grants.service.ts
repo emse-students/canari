@@ -4,6 +4,7 @@ import { RedisService } from '../common/redis/redis.service';
 import { invalidatePostListCache } from '../posts/post-list-cache';
 import type { SpaceCampus, SpaceFormation } from '../spaces/space.entity';
 import { sanitizeLog } from '../common/log.utils';
+import { userNotFoundBody } from '../common/refusal-codes';
 
 /** One cell granted to one named account. `formation: null` is the whole campus. */
 export interface ReadGrantView {
@@ -110,7 +111,7 @@ export class ReadGrantsService {
         ])) as unknown[];
         if (known.length === 0) {
           this.logger.warn(`[READ_GRANT] refused: unknown account ${sanitizeLog(userId)}`);
-          throw new NotFoundException('Unknown user');
+          throw new NotFoundException(userNotFoundBody());
         }
       }
       if (!seesComments) return this.turnCommentsOff(manager, userId, actor);
@@ -187,7 +188,7 @@ export class ReadGrantsService {
         ])) as unknown[];
         if (known.length === 0) {
           this.logger.warn(`[READ_GRANT] refused: unknown account ${sanitizeLog(userId)}`);
-          throw new NotFoundException('Unknown user');
+          throw new NotFoundException(userNotFoundBody());
         }
       }
       const rows = (await manager.query(

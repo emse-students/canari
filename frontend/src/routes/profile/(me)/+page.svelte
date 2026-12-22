@@ -3,8 +3,7 @@
   import ProfileHeader from '$lib/components/profile/ProfileHeader.svelte';
   import SectionHub from '$lib/components/navigation/SectionHub.svelte';
   import ProfileSummaryLine from '$lib/components/profile/ProfileSummaryLine.svelte';
-  import ProfileMinesweeperBadge from '$lib/components/profile/ProfileMinesweeperBadge.svelte';
-  import ProfileMinesweeperAchievementCount from '$lib/components/profile/ProfileMinesweeperAchievementCount.svelte';
+  import ProfileMinesweeperHighlights from '$lib/components/profile/ProfileMinesweeperHighlights.svelte';
   import { useMyProfile } from '$lib/profile/myProfileModel.svelte';
   import { profileHubRows } from '$lib/profile/profileSections';
   import ProfileView from '$lib/components/profile/ProfileView.svelte';
@@ -70,23 +69,19 @@
   {#key avatarEpoch}
     <ProfileHeader userId={profile.id} name={displayFallbackName}>
       {#snippet avatarBadge()}
-        <button
-          type="button"
+        <Button
+          variant="bare"
           onclick={changeProfilePhoto}
           title={m.profile_photo_change_label()}
           aria-label={m.profile_photo_change_label()}
-          class="tap-target bg-accent hover:bg-accent-hover text-on-accent shadow-accent/30 absolute right-0 bottom-0 z-10 flex h-8
- w-8 items-center justify-center
- rounded-full shadow-md ring-2 ring-white transition-all
- active:scale-95 dark:ring-(--cn-bg)"
+          class="tap-target bg-accent hover:bg-accent-hover text-on-accent shadow-accent/30 absolute right-0 bottom-0 z-10 flex h-8 w-8 items-center justify-center rounded-full shadow-md ring-2 ring-white transition-all active:scale-95 dark:ring-(--cn-bg)"
         >
           <Camera size={15} strokeWidth={2.5} />
-        </button>
+        </Button>
       {/snippet}
       {#snippet details()}
         <ProfileSummaryLine userId={profile!.id} {profile} self />
-        <ProfileMinesweeperBadge userId={profile!.id} />
-        <ProfileMinesweeperAchievementCount userId={profile!.id} self />
+        <ProfileMinesweeperHighlights userId={profile!.id} self />
       {/snippet}
       {#snippet actions()}
         <!-- The one own action, in the slot "Suivre" and "Message" hold on someone else's profile. -->

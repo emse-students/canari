@@ -33,6 +33,7 @@ import {
 import { LivesService, liveEnded, type LiveOwners } from './lives.service';
 import { short } from './live-log';
 import { liveMentionRecipientsSql, parseChatMentions } from './live-mention';
+import { isReplayChatKept } from './live-enabled.guard';
 import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 
 /** A message as the poll serves it: ciphertext under the live key, base64 (C12). */
@@ -245,7 +246,7 @@ export class LiveChatService {
   async post(
     authorId: string,
     liveId: string,
-    body: { clientId?: unknown; sealed?: unknown; mentions?: unknown }
+    body: { clientId?: unknown; sealed?: unknown; mentions?: unknown; replayNotice?: unknown }
   ): Promise<LiveChatMessageView | LiveChatTombstone> {
     const input = parseChatMessageInput(body);
     const candidates = parseChatMentions(body.mentions, authorId);
@@ -313,12 +314,19 @@ export class LiveChatService {
           `[LIVE_CHAT] mentions on ${liveId} by ${short(authorId)}: ${addressed.length} of ${candidates.length} addressed`
         );
       }
+      // CONSENT IS RECORDED HERE, PER LINE (charter principle 1): the line may be kept with the replay only if
+      // the switch is on NOW and the client proves it drew the notice (`replayNotice: true`, sent only by a
+      // client that renders it). Never inferred later from the switch at publication.
+      const replayConsent = isReplayChatKept() && body.replayNotice === true;
+      this.logger.debug(
+        `[LIVE_CHAT] message ${input.clientId} on ${liveId}: replay consent ${replayConsent}`
+      );
       const seq = await this.nextSeq(tx, liveId, 'chatSeq');
       const rows: MessageRow[] = await tx.query(
-        `INSERT INTO live_chat_messages ("liveId", seq, "authorId", "clientId", sealed, "mentionedUserIds")
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO live_chat_messages ("liveId", seq, "authorId", "clientId", sealed, "mentionedUserIds", "replayConsent")
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING id, seq, "authorId", "clientId", sealed, "createdAt"`,
-        [liveId, seq, authorId, input.clientId, input.sealed, addressed]
+        [liveId, seq, authorId, input.clientId, input.sealed, addressed, replayConsent]
       );
       this.logger.debug(`[LIVE_CHAT] message ${rows[0].id} on ${liveId} is seq ${seq}`);
       return toMessageView(rows[0]);
@@ -593,12 +601,18 @@ export class LiveChatService {
       if (!rows[0] || rows[0].hidden) {
         return { by: null, closed, ended: live.endedAt !== null };
       }
+      // A line KEPT WITH THE REPLAY is deleted, not tombstoned: nothing stays kept that nobody can see.
+      const [, droppedKept] = (await tx.query(
+        `DELETE FROM live_chat_messages WHERE id = $1 AND "liveId" = $2 AND "replayPostId" IS NOT NULL`,
+        [id, liveId]
+      )) as [unknown, number];
       const seq = await this.nextSeq(tx, liveId, 'chatSeq');
-      await tx.query(
-        `UPDATE live_chat_messages SET sealed = NULL, "hiddenAt" = now(), seq = $3
+      if (droppedKept === 0)
+        await tx.query(
+          `UPDATE live_chat_messages SET sealed = NULL, "hiddenAt" = now(), seq = $3
           WHERE id = $1 AND "liveId" = $2`,
-        [id, liveId, seq]
-      );
+          [id, liveId, seq]
+        );
       // The act its peers read (decision 13): whoever speaks for the live hides as its owner (the
       // bureau after the end included) unless this call closed reports, which only staff do.
       const asOwner = (side === 'broadcaster' || side === 'association') && closed.length === 0;

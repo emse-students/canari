@@ -64,6 +64,7 @@ export function assertAudienceAllowedForType(type: string, rules: readonly RuleL
   if (type === 'institution') return;
   if (rules.some(isEveryoneRule)) {
     throw new BadRequestException({
+      statusCode: 400,
       code: AUDIENCE_ERROR.EVERYONE_INSTITUTION_ONLY,
       message:
         'Only an institution may address everyone; an association or a list addresses a campus.',
@@ -73,6 +74,7 @@ export function assertAudienceAllowedForType(type: string, rules: readonly RuleL
   // order the two checks are ever put in.
   if (new Set(rules.map((r) => r.campus).filter((c) => c !== null)).size > 1) {
     throw new BadRequestException({
+      statusCode: 400,
       code: AUDIENCE_ERROR.ONE_CAMPUS_ONLY,
       message: 'An association or a list addresses one campus; present on two, it is two entities.',
     });
@@ -109,6 +111,7 @@ export function defaultRulesFromParent<T extends RuleLike>(
     : [];
   if (ofCampus.length > 0) return ofCampus;
   throw new BadRequestException({
+    statusCode: 400,
     code: AUDIENCE_ERROR.DEFAULT_CAMPUS_UNDECIDED,
     message:
       'This BDE addresses two campuses and your profile names neither: ask a platform admin to create it on the campus it belongs to.',
@@ -125,6 +128,7 @@ export function defaultCampusRules(
 ): { formation: null; campus: SpaceCampus }[] {
   if (!campus || !(SPACE_CAMPUSES as readonly string[]).includes(campus)) {
     throw new BadRequestException({
+      statusCode: 400,
       code: AUDIENCE_ERROR.CREATOR_CAMPUS_REQUIRED,
       message: 'Complete your profile with a campus before creating an association or a list.',
     });
@@ -210,6 +214,7 @@ export function assertBdeMayWriteAudience(
   );
   if (beyond.length > 0) {
     throw new ForbiddenException({
+      statusCode: 403,
       code: AUDIENCE_ERROR.RULE_BEYOND_BDE_SPACES,
       message:
         "A BDE adds or removes rules inside its own spaces only; a wider rule is the platform admin's.",
@@ -238,12 +243,14 @@ export function assertBdeMayReadAudience(
 ): void {
   if (type === 'institution') {
     throw new ForbiddenException({
+      statusCode: 403,
       code: AUDIENCE_ERROR.INSTITUTION_ADMIN_ONLY,
       message: 'Only a global admin sets the audience of an institution.',
     });
   }
   if (!spaces.some((s) => s.governed)) {
     throw new ForbiddenException({
+      statusCode: 403,
       code: AUDIENCE_ERROR.ADMIN_OR_BDE_REQUIRED,
       message: 'Global admin or MANAGE_ASSO in a BDE required.',
     });
@@ -259,6 +266,7 @@ export function assertBdeMayReadAudience(
 
 function outsideBdeCampus(): ForbiddenException {
   return new ForbiddenException({
+    statusCode: 403,
     code: AUDIENCE_ERROR.OUTSIDE_BDE_CAMPUS,
     message: 'A BDE sets the audience of the associations and lists it governs only.',
   });

@@ -133,7 +133,7 @@ cause, the measurement and the reader half are in
 | Short side | 720 px, never scaled up | C3's 720p, whichever way the phone was held |
 | Video bitrate | 2.5 Mb/s, LOWERED to fit `maxBytes` over the duration, floor 400 kb/s | C3: ~28 MB for 90 s; a longer video fits by losing bitrate, not by being cut |
 | Resolution ladder | 720, 540, 480, 360 (short side; `chat` starts at 540). The sharpest rung whose density is at least 0.054 bits per pixel per frame at 30 fps (720p = 1.5 Mb/s, 540p 0.84, 480p 0.66, 360p 0.37) | the 9 min 42 s clip measured 2026-12-14 got 0.49 Mb/s at 720p, blocky; at fixed bitrate a smaller picture is sharper. At 50 MB it now gets 360p, at 200 MB 720p. The frame rate stays a constant 30 (60 fps would cost twice for no reader) |
-| Quality warning | the composer toasts the expected resolution (`video_pick_lower_quality`) at pick when the ladder drops below the profile's own size | `reducedResolutionFor`, told ONCE per pick by `warnLowerQuality` on every path: the post forms (`withoutOverLongVideos`), the conversation composer (`vetPickedFiles`, which skips a file the native picker already encoded) and the native pick itself (`nativeAttachPicker`); no trim UI exists yet ([backlog](../backlog.d/a-video-trim-in-the-post-composer.md)) |
+| Quality warning | the composer toasts the expected resolution (`video_pick_lower_quality`) at pick when the ladder drops below the profile's own size | `reducedResolutionFor`, told ONCE per pick by `warnLowerQuality` on every path: the post forms (`withoutOverLongVideos`), the conversation composer (`vetPickedFiles`, which skips a file the native picker already encoded) and the native pick itself (`nativeAttachPicker`); the warning offers a trim (`VideoTrimSheet`, [decision](../decisions/2026-12-13/a-large-video-is-compressed-before-it-is-queued.md#the-trim-2026-12-22)) |
 | Budget share | 90 % of `maxBytes` asked of the encoder | the fragments' boxes and a variable-rate encoder's overshoot |
 | Audio | AAC, 128 kb/s; an AAC-LC (`mp4a.40.2`) source at most 128 kb/s, or on an engine with no AAC encoder, is COPIED and budgeted at its measured bitrate | a copy loses nothing; a dearer track is re-encoded where it can be, so a long clip's video keeps its budget; where it cannot (no AAC encoder) it is copied and the debug line `[video-prep] audio: copy, N kb/s, AAC encoder absent` carries the facts |
 | Frame rate | a CONSTANT 30 (`VIDEO_FRAME_RATE`), every source resampled onto the grid | the Canari camera's rate; a 60 fps clip costs twice for no reader, and a variable-rate one hands every player [timestamps to interpret](#constant-frame-rate-and-the-audio-holes-the-decoder-closes) |
@@ -199,6 +199,20 @@ measurable here.
 
 **Limits.** The encoder is a desktop Chrome one, a phone's may differ; VMAF under-reports dark
 banding; clips are 10 s. Phone reading PASSED 2026-12-17 (Mi 9T, 1.11.1-alpha.2): a 60 s 1280x720 clip (14 Mb/s, AAC 256 kb/s) came out H.264 High, key frames at exactly 0, 5, 10 ... 55 s, 3.0 Mb/s, AAC-LC 128 kb/s, 114 MB to 23.5 MB.
+
+## Images and voice notes, measured 2026-12-22
+
+Same method (freely licensed samples, scored at equal size), the numbers and the decision:
+[image-and-voice-encode-quality](../decisions/2026-12-22/image-and-voice-encode-quality.md), tools
+[image-encode-quality](../../../tools/image-encode-quality/README.md) and
+[voice-encode-quality](../../../tools/voice-encode-quality/README.md).
+
+- **Images** (`compressImage`): WebP is 12 % smaller than JPEG at the same ssimulacra2 score in Chrome's
+  encoders, so WebP first stays and iOS (no WebP encoder) pays about a quarter more bytes; no box beats
+  1600 px at 0.85 in every view, so presets are unchanged; AVIF cannot be encoded by any canvas.
+- **Voice notes** (`utils/audio/voiceNoteEncoding.ts`): the recorder asked no bitrate and got 128 kb/s
+  mono; it now asks 48 kb/s (`VOICE_NOTE_AUDIO_BPS`), same codec and container, STOI 0.990 (AAC) to
+  0.993 (Opus) against 0.9999, 37 % of the bytes. Opus-first is refused: Safari cannot decode Opus in WebM.
 
 ## Why WebCodecs + mediabunny, and not the alternatives
 

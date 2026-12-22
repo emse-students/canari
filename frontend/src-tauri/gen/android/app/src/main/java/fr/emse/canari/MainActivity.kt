@@ -124,6 +124,9 @@ class MainActivity : TauriActivity() {
      */
     private var liveWebView: WebView? = null
 
+    /** The phone's media volume, told to the page while the app is in front (`DeviceVolumeWatch`). */
+    private val deviceVolumeWatch by lazy { DeviceVolumeWatch(this) { liveWebView } }
+
     /**
      * How many overlays the page says a Back can still close (`BackBridge`). Lowered by
      * `onBackPressed` at the moment it hands a Back over, so two fast Backs close one overlay each.
@@ -432,7 +435,9 @@ class MainActivity : TauriActivity() {
         webView.addJavascriptInterface(AudioBridge(), "canariAudio")
         webView.addJavascriptInterface(DeviceLockBridge(), "canariDeviceLock")
         webView.addJavascriptInterface(WakeSessionBridge(), "canariWakes")
+        webView.addJavascriptInterface(ProcessExitBridge(), "canariProcessExit")
         webView.addJavascriptInterface(OrientationBridge(), "canariOrientation")
+        webView.addJavascriptInterface(PrivacyScreenBridge(), "canariPrivacyScreen")
         webView.addJavascriptInterface(CameraBridge(), "canariCamera")
         // The ongoing-call service (WP-C-BG-A) is declared in the main manifest since the calls flip;
         // the page reads an absent `canariCall` as a build that lost the declaration.
@@ -644,6 +649,22 @@ class MainActivity : TauriActivity() {
     private var lastOrientation = Configuration.ORIENTATION_UNDEFINED
 
     /**
+     * NOTHING OF THE REFERENTS' SPACE IN THE APP SWITCHER, NOR IN A SCREENSHOT: while a screen holds it
+     * (`privacyScreen.ts`), the window is `FLAG_SECURE`. Every page boot releases it, so a reload never
+     * leaves it on.
+     */
+    private inner class PrivacyScreenBridge {
+        @JavascriptInterface
+        fun set(hold: Boolean) {
+            runOnUiThread {
+                if (hold) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                // No line: one saying the space was opened would date its opening (privacyScreen.ts).
+            }
+        }
+    }
+
+    /**
      * `window.canariOrientation`: which way the app may turn (`screenOrientation.svelte.ts`). The page
      * sends `portrait` at every boot (a reload must not inherit a screen's landscape) and whatever the
      * mounted video or camera screen asks; anything else is logged and ignored. One line per change.
@@ -808,6 +829,14 @@ class MainActivity : TauriActivity() {
      * here with its cause.
      */
     private inner class AudioBridge {
+        /**
+         * The media volume as a fraction in [0, 1], or -1 when it cannot be read: what the page PULLS
+         * when it attaches its device-volume bridge (`deviceVolumeBridge.ts`), so a cold start or a
+         * reload never waits for a key press.
+         */
+        @JavascriptInterface
+        fun mediaVolume(): Double = DeviceVolumeWatch.read(this@MainActivity) ?: -1.0
+
         @JavascriptInterface
         fun ringerMode(): Int = try {
             (getSystemService(AUDIO_SERVICE) as AudioManager).ringerMode
@@ -837,6 +866,16 @@ class MainActivity : TauriActivity() {
             Log.e("MainActivity", "canariDeviceLock: reading the keyguard failed - answered locked", e) // log-safe: message of a system or native call (Exception); this try parses and names no user input
             false
         }
+    }
+
+    /**
+     * `window.canariProcessExit.take()`: the verdict on how the PREVIOUS process died, once per
+     * process (`CanariApplication.takePreviousProcessExitVerdict`), so the page's "ended while on
+     * screen" line accuses only a death in front. Empty when there is none.
+     */
+    private inner class ProcessExitBridge {
+        @JavascriptInterface
+        fun take(): String = (application as? CanariApplication)?.takePreviousProcessExitVerdict() ?: ""
     }
 
     /**
@@ -1180,6 +1219,7 @@ class MainActivity : TauriActivity() {
         isInForeground = true
         val sessionCount = foregroundSession.incrementAndGet()
         Log.d("MainActivity", "onResume: foreground session $sessionCount") // log-safe: a counter
+        deviceVolumeWatch.start()
         // What an earlier process shared out, once per process - HERE because every door a share
         // comes in by (`onCreate`, `onNewIntent`) has been passed by the first resume, so a share
         // being taken back keeps its token and file (IncomingShare.sweepSharedOutOnce).
@@ -1245,6 +1285,7 @@ class MainActivity : TauriActivity() {
         // No stale camera flag survives the app leaving the screen: the page re-arms it on its return
         // if its camera is still live (`cameraHardware.svelte.ts`).
         applyCameraArmed(false, "onPause")
+        deviceVolumeWatch.stop()
         pushForeground(false)
         CallForegroundService.appOnScreenChanged(false)
         Log.d("MainActivity", "onPause: isInForeground=false")

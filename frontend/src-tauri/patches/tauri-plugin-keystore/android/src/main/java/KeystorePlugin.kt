@@ -1,8 +1,12 @@
 package app.tauri.keystore
 
 import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import java.security.KeyStore
 import app.tauri.annotation.Command
@@ -22,6 +26,9 @@ import javax.crypto.spec.GCMParameterSpec
 
 private const val ANDROID_KEYSTORE = "AndroidKeyStore"
 
+/// The IV the Keystore's AES-GCM ciphers generate, in bytes.
+private const val GCM_IV_BYTES = 12
+
 /// Fallback wording for the unlock prompt, used only when the caller supplies none.
 /// French because that is what shipped; the localized values arrive in GetKeyBytesRequest.
 private const val DEFAULT_UNLOCK_TITLE = "Déverrouiller Canari"
@@ -37,6 +44,18 @@ private const val KEY_NOT_WRAPPED = "KEY_NOT_WRAPPED"
 /// cancel) - read by `keystore_bridge::read_device_key`, never by a message. Kept in step with
 /// `PROMPT_DISMISSED` there.
 private const val PROMPT_DISMISSED = "PROMPT_DISMISSED"
+
+/// The rejection code for "this phone cannot hold a presence-bound key": no secure lock screen, or -
+/// before Android 11, where a per-use key opens to a strong biometric only - none enrolled. Read by
+/// `bound_key::store_outcome`, never by a message. Kept in step with `BOUND_KEY_UNAVAILABLE` there.
+private const val BOUND_KEY_UNAVAILABLE = "BOUND_KEY_UNAVAILABLE"
+
+/// Where the PRESENCE-BOUND entries live, apart from every other alias: their own SharedPreferences
+/// file and their own Keystore names, so no write of the shared path can touch one.
+private const val BOUND_PREFS = "keystore_bound"
+
+/// The Keystore name of a presence-bound entry.
+private fun boundAlias(alias: String) = "bound_$alias"
 
 @TauriPlugin
 class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
@@ -70,6 +89,30 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
 
     @InvokeArg
     class DeleteKeyBytesRequest {
+        lateinit var alias: String
+    }
+
+    /// A presence-bound write raises the sheet (the key encrypts only once the user is there), so it
+    /// carries the sheet's text like a read.
+    @InvokeArg
+    class StoreBoundKeyRequest {
+        lateinit var alias: String
+        lateinit var keyBytes: String  // base64-encoded 32-byte key
+        var title: String? = null
+        var subtitle: String? = null
+        var cancelTitle: String? = null
+    }
+
+    @InvokeArg
+    class GetBoundKeyRequest {
+        lateinit var alias: String
+        var title: String? = null
+        var subtitle: String? = null
+        var cancelTitle: String? = null
+    }
+
+    @InvokeArg
+    class BoundKeyAliasRequest {
         lateinit var alias: String
     }
 
@@ -395,4 +438,279 @@ class KeystorePlugin(private val activity: Activity) : Plugin(activity) {
         val ciphertext = Base64.decode(ctEncoded, Base64.DEFAULT)
         return Pair(iv, ciphertext)
     }
+
+    // --- PRESENCE-BOUND ENTRIES (the referents' VSS key) --------------------------------------------
+    //
+    // Reached only from Rust (`bound_key.rs`), never from JS: not in the plugin's command ACL. The
+    // wrapping key is made with `setUserAuthenticationRequired(true)`, valid for ONE operation, and used
+    // through a `CryptoObject`: the Keystore itself refuses to encrypt or decrypt until the user has
+    // passed the sheet, so a copy of the app's files and a phone unlocked once since boot open nothing.
+    // There is no unattended read of these entries, by construction.
+
+    /// Writes a 32-byte key under a FRESH presence-bound wrapping key, behind the sheet. A dismissed
+    /// sheet is [PROMPT_DISMISSED]; a phone that cannot hold such a key is [BOUND_KEY_UNAVAILABLE].
+    @Command
+    fun storeBoundKey(invoke: Invoke) {
+        val args = invoke.parseArgs(StoreBoundKeyRequest::class.java)
+        val keyBytes = Base64.decode(args.keyBytes, Base64.DEFAULT)
+        val why = boundKeyUnavailable()
+        if (why != null) {
+            android.util.Log.w("KeystorePlugin", "no presence-bound key on this phone: $why")
+            invoke.reject("unavailable: $why", BOUND_KEY_UNAVAILABLE)
+            return
+        }
+        val cipher = try {
+            deleteBoundEntry(args.alias)
+            generateBoundKey(args.alias)
+            Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, boundKey(args.alias)) }
+        } catch (e: Exception) {
+            android.util.Log.e("KeystorePlugin", "storeBoundKey failed before the sheet: ${e.javaClass.simpleName}")
+            invoke.reject("storeBoundKey failed: ${e.message}")
+            return
+        }
+        authenticateWith(cipher, args.title, args.subtitle, args.cancelTitle, invoke) { authorised ->
+            val ciphertext = authorised.doFinal(keyBytes)
+            storeBoundData(args.alias, authorised.iv, ciphertext)
+            invoke.resolve()
+        }
+    }
+
+    /// Reads a presence-bound key behind the sheet. `keyBytes: null` means PROVEN gone: no Keystore
+    /// name (a restore or a transfer: the Keystore never travels), or a key the Keystore invalidated
+    /// for good (the secure lock screen was removed). A name with no wrapped key beside it is
+    /// [KEY_NOT_WRAPPED]; a dismissed sheet [PROMPT_DISMISSED]; anything else a plain rejection, which
+    /// the caller reads as unreadable - never as gone.
+    @Command
+    fun getBoundKey(invoke: Invoke) {
+        val args = invoke.parseArgs(GetBoundKeyRequest::class.java)
+        val state = try {
+            boundEntryState(args.alias)
+        } catch (e: Exception) {
+            invoke.reject("unreadable: the Android Keystore could not be asked: ${e.message}")
+            return
+        }
+        val present = when (state) {
+            is StoredEntry.Gone -> {
+                android.util.Log.w("KeystorePlugin", "the bound key entry is gone: ${state.why}")
+                invoke.resolve(JSObject().apply { put("keyBytes", null) })
+                return
+            }
+            is StoredEntry.Unproven -> {
+                invoke.reject("unreadable: ${state.why}", KEY_NOT_WRAPPED)
+                return
+            }
+            is StoredEntry.Present -> state
+        }
+        val cipher = try {
+            Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.DECRYPT_MODE, boundKey(args.alias), GCMParameterSpec(128, present.iv))
+            }
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            android.util.Log.w("KeystorePlugin", "the bound key was invalidated by the Keystore")
+            invoke.resolve(JSObject().apply { put("keyBytes", null) })
+            return
+        } catch (e: Exception) {
+            invoke.reject("unreadable: ${e.message}")
+            return
+        }
+        // The key is there and valid; a phone that can raise no sheet it opens to (Android 10 and
+        // older with every fingerprint removed) says so, rather than "try again" for ever.
+        val why = boundKeyUnavailable()
+        if (why != null) {
+            android.util.Log.w("KeystorePlugin", "the bound key cannot be opened on this phone now: $why")
+            invoke.reject("unavailable: $why", BOUND_KEY_UNAVAILABLE)
+            return
+        }
+        authenticateWith(cipher, args.title, args.subtitle, args.cancelTitle, invoke) { authorised ->
+            // NO_WRAP: the value crosses into Rust's STANDARD base64 decoder (see getKeyBytes).
+            val key = Base64.encodeToString(authorised.doFinal(present.ciphertext), Base64.NO_WRAP)
+            invoke.resolve(JSObject().apply { put("keyBytes", key) })
+        }
+    }
+
+    /// Whether a presence-bound entry is there, WITHOUT the sheet and without reading it: `present`
+    /// from the two facts [boundEntryState] reads, [KEY_NOT_WRAPPED] for a name with no wrapped key.
+    @Command
+    fun probeBoundKey(invoke: Invoke) {
+        val args = invoke.parseArgs(BoundKeyAliasRequest::class.java)
+        val state = try {
+            boundEntryState(args.alias)
+        } catch (e: Exception) {
+            invoke.reject("unreadable: the Android Keystore could not be asked: ${e.message}")
+            return
+        }
+        when (state) {
+            is StoredEntry.Present -> invoke.resolve(JSObject().apply { put("present", true) })
+            is StoredEntry.Gone -> invoke.resolve(JSObject().apply { put("present", false) })
+            is StoredEntry.Unproven -> invoke.reject("unreadable: ${state.why}", KEY_NOT_WRAPPED)
+        }
+    }
+
+    /// Deletes a presence-bound entry, both halves. Nothing there is no error.
+    @Command
+    fun deleteBoundKey(invoke: Invoke) {
+        val args = invoke.parseArgs(BoundKeyAliasRequest::class.java)
+        try {
+            deleteBoundEntry(args.alias)
+            invoke.resolve()
+        } catch (e: Exception) {
+            invoke.reject("Could not delete the bound key entry: ${e.localizedMessage}")
+        }
+    }
+
+    /// Why this phone cannot hold or open a presence-bound key, or null when it can. Read from the
+    /// FACTS, never learned from a refused key generation: a secure lock screen, and an authenticator
+    /// the key can open to - a strong biometric or the device credential from Android 11, a strong
+    /// biometric alone before it (a per-use key takes no device credential there). ONLY the PERMANENT
+    /// causes count: a sensor busy or not ready (`BIOMETRIC_ERROR_HW_UNAVAILABLE`, a status unknown) is
+    /// no reason to tell the user to set a lock screen - the sheet then answers, and that is "try again".
+    private fun boundKeyUnavailable(): String? {
+        val keyguard = activity.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+        if (!keyguard.isDeviceSecure) return "no secure lock screen"
+        val answer = BiometricManager.from(activity).canAuthenticate(boundAuthenticators())
+        return when (answer) {
+            BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED,
+            BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE,
+            BiometricManager.BIOMETRIC_ERROR_UNSUPPORTED -> "no authenticator (code $answer)"
+            else -> null
+        }
+    }
+
+    /// The authenticators a presence-bound key opens to on this Android version (see above).
+    private fun boundAuthenticators(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        } else {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG
+        }
+
+    /// A fresh AES-256 wrapping key, bound to the user's presence for ONE operation. Not invalidated by
+    /// a new fingerprint: the device credential opens it anyway from Android 11, so that would cost a
+    /// referent their key and protect nothing.
+    private fun generateBoundKey(alias: String) {
+        val builder = KeyGenParameterSpec.Builder(
+            boundAlias(alias),
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setUserAuthenticationRequired(true)
+            .setInvalidatedByBiometricEnrollment(false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setUserAuthenticationParameters(
+                0,
+                KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            builder.setUserAuthenticationValidityDurationSeconds(-1)
+        }
+        KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE).apply {
+            init(builder.build())
+            generateKey()
+        }
+    }
+
+    private fun boundKey(alias: String): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        return keyStore.getKey(boundAlias(alias), null) as SecretKey
+    }
+
+    /// Raises the sheet over `cipher`, and hands the AUTHORISED cipher to `then` once the user passed
+    /// it. One finger not recognised is no answer: the sheet stays open for another try. A sheet the
+    /// user closed is [PROMPT_DISMISSED]; a phone with no authenticator the key opens to
+    /// [BOUND_KEY_UNAVAILABLE]; every other end (a lockout) a rejection with its number.
+    private fun authenticateWith(
+        cipher: Cipher,
+        title: String?,
+        subtitle: String?,
+        cancelTitle: String?,
+        invoke: Invoke,
+        then: (Cipher) -> Unit
+    ) {
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                super.onAuthenticationSucceeded(result)
+                val authorised = result.cryptoObject?.cipher
+                if (authorised == null) {
+                    invoke.reject("the sheet answered without its cipher")
+                    return
+                }
+                try {
+                    then(authorised)
+                } catch (e: Exception) {
+                    invoke.reject("the bound key operation failed: ${e.message}")
+                }
+            }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                super.onAuthenticationError(errorCode, errString)
+                val code = errorCode
+                if (errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                    errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                    errorCode == BiometricPrompt.ERROR_CANCELED
+                ) {
+                    invoke.reject("Authentication dismissed: $errorCode", PROMPT_DISMISSED)
+                } else if (errorCode == BiometricPrompt.ERROR_NO_BIOMETRICS ||
+                    errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL ||
+                    errorCode == BiometricPrompt.ERROR_HW_NOT_PRESENT
+                ) {
+                    android.util.Log.w("KeystorePlugin", "no authenticator the bound key opens to: $code")
+                    invoke.reject("unavailable: authenticator $errorCode", BOUND_KEY_UNAVAILABLE)
+                } else {
+                    android.util.Log.w("KeystorePlugin", "the bound key sheet ended: $code")
+                    invoke.reject("Authentication error: $errorCode")
+                }
+            }
+        }
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title ?: DEFAULT_UNLOCK_TITLE)
+            .setSubtitle(subtitle ?: DEFAULT_UNLOCK_SUBTITLE)
+            .setAllowedAuthenticators(boundAuthenticators())
+        // The device credential brings its own way out; a negative button is refused beside it.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            info.setNegativeButtonText(cancelTitle ?: DEFAULT_CANCEL)
+        }
+        BiometricPrompt(
+            activity as androidx.fragment.app.FragmentActivity,
+            ContextCompat.getMainExecutor(activity),
+            callback
+        ).authenticate(info.build(), BiometricPrompt.CryptoObject(cipher))
+    }
+
+    /// IV and ciphertext in ONE value (`iv || ct`), committed DURABLY: half an entry cannot exist.
+    private fun storeBoundData(alias: String, iv: ByteArray, ct: ByteArray) {
+        val written = boundPrefs().edit()
+            .putString(alias, Base64.encodeToString(iv + ct, Base64.NO_WRAP))
+            .commit()
+        if (!written) throw IllegalStateException("the bound key entry could not be written to disk")
+    }
+
+    /// What a presence-bound entry is, from the same two facts as [storedEntryState]: the wrapped key
+    /// in [BOUND_PREFS] and the wrapping key under [boundAlias]. The IV is the first 12 bytes.
+    private fun boundEntryState(alias: String): StoredEntry {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val aliasPresent = keyStore.containsAlias(boundAlias(alias))
+        val packed = boundPrefs().getString(alias, null)?.let { Base64.decode(it, Base64.NO_WRAP) }
+        return when {
+            !aliasPresent -> StoredEntry.Gone(
+                if (packed == null) "no wrapped key, no Keystore alias" else "a wrapped key whose Keystore alias is gone"
+            )
+            packed == null || packed.size <= GCM_IV_BYTES ->
+                StoredEntry.Unproven("the Keystore holds the bound alias but no wrapped key could be read")
+            else -> StoredEntry.Present(packed.copyOfRange(0, GCM_IV_BYTES), packed.copyOfRange(GCM_IV_BYTES, packed.size))
+        }
+    }
+
+    /// Both halves of a presence-bound entry, the Keystore name first. `commit()`: a delete that
+    /// answered before reaching the disk would let the next write race it.
+    private fun deleteBoundEntry(alias: String) {
+        KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.deleteEntry(boundAlias(alias))
+        val removed = boundPrefs().edit().remove(alias).commit()
+        if (!removed) throw IllegalStateException("the bound key entry could not be removed from disk")
+    }
+
+    private fun boundPrefs(): SharedPreferences =
+        activity.getSharedPreferences(BOUND_PREFS, Context.MODE_PRIVATE)
 }

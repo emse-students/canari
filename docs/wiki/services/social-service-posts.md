@@ -106,6 +106,18 @@ A post with a future `scheduledAt` is readable by id only by its author and a gl
   FOLLOW_PENDING_LIMIT`), `FOLLOW_ASKS_PER_DAY` = 50 newly told people (`429 FOLLOW_DAILY_LIMIT`),
   `FOLLOW_ASKS_PER_MINUTE` = 30 per caller. The caps are counts, so each ask is ONE transaction that
   first takes a transaction-scoped advisory lock keyed by the asker.
+- **Every refusal of the follow and moderation routes carries a code** (2026-12-20; `FOLLOW_CODES` in
+  `follows/follows.service.ts`, `common/refusal-codes.ts`): `FOLLOW_SELF` (400), `FOLLOW_NOT_FOUND` (an
+  unfollow with no follow), `FOLLOW_REQUEST_NOT_FOUND` (accept, refuse or withdraw with no request),
+  `FOLLOWER_NOT_FOUND`, `FOLLOW_ASSOCIATION_NOT_FOUND` (404), `FOLLOW_CHANGED` (409, retryable),
+  `ACCOUNT_RESTRICTED` (403, a muted account: follow, post, react, repost, republish),
+  `COMMENT_NOT_FOUND`, `REPORT_NOT_FOUND`, `MODERATION_RECORD_NOT_FOUND`. The body is built by
+  `refusalBody(status, code, message)` (`common/refusal-body.ts`) and REPEATS `statusCode`: the client
+  reads WHO refused from the body of a 404 or 403 that decides a destructive step (`refusalOrigin`), and
+  a `{ code, message }` body without it would be read as the edge's. `refusal-body.spec.ts` fails on a
+  bare `throw new XxxException('sentence')` anywhere under `follows/` or `moderation/`. The client words
+  `FOLLOW_CHANGED` and `ACCOUNT_RESTRICTED` (`describeFollowRefusal`); the others are states a screen
+  handles by status or ignores.
 - A request re-reads the block after its insert and deletes its row if one landed meanwhile.
 - Told once per pair from durable state: the first `follow_request` and first `follow_accepted` claim a
   `user_follow_notices` row (never a clock); a claim whose notice is never sent is released.
@@ -115,6 +127,35 @@ A post with a future `scheduledAt` is readable by id only by its author and a gl
 - `DELETE /internal/follows/between` removes every row between two people on a block.
 - `GET users/:userId/follow-status` answers `{ following, status }`, `following` true for a pending request too (the meaning a client older than request screens gives it, [legacy-compatibility](../legacy-compatibility.md)). `GET me/followers` (most recently ACCEPTED first) and `me/follow-requests/sent` are the only lists: no rule says who may read
   another person's followers.
+
+### Typed refusals of the other areas
+
+The third slice (2026-12-21): `coorganisation/`, `proposals/`, `canaquiz/`, `spaces/`, `users/` and
+  `read-grants/` have no bare sentence left either (the guard's list names them): the not-found family
+  (`ASSOCIATION_NOT_FOUND`, `EVENT_NOT_FOUND`, `SPACE_NOT_FOUND`, `QUIZ_NOT_FOUND`, `GAME_NOT_FOUND`,
+  `PLAYER_NOT_FOUND`, `ANSWER_NOT_FOUND`, `USER_NOT_FOUND`, `TAG_NOT_FOUND`, `PROPOSAL_NOT_FOUND`),
+  the co-organiser pair (`COORGANISER_IS_OWNER`, `COORGANISER_ALREADY`), the proposal states
+  (`PROPOSAL_KIND_UNKNOWN`, `PROPOSAL_KIND_MISADDRESSED`, `PROPOSER_NOT_ALLOWED`, `PROPOSAL_ALREADY_MADE`,
+  `PROPOSALS_VIEW_FORBIDDEN`, `PROPOSAL_DECIDE_FORBIDDEN`, `PROPOSAL_NO_RECEIVER`,
+  `PROPOSAL_ALREADY_DECIDED`), the cotisation tier (`COTISATION_NOT_ENABLED`, `COTISATION_TIER_UNKNOWN`,
+  `COTISATION_TIER_REQUIRED`) and `CANAQUIZ_DISABLED` (the switched-off 404). All are builders in
+  `common/refusal-codes.ts`; no client words them yet.
+
+The fourth slice (2026-12-21): `associations/` (about 220 sites: the shop and its checkout, the vault,
+  the Lydia cashiers and the Responsable handover, payment delegation, partnerships, posters, refunds,
+  role history, the calendar range, the three guards) has no bare sentence left. Its 126 codes live in ONE
+  registry, `common/association-refusal-codes.ts` (`ASSOCIATION_REFUSALS`, each row `[status, sentence]`,
+  built by `associationRefusal(code, message?)`; a site with a detail passes it as `message`); the
+  association, event, space and user not-found answers reuse the shared builders. A class that already
+  carries its own code (`ReviewCohortBoundaryException`) is not a bare sentence, and the guard no longer
+  scans project classes. `refusal-body.spec.ts` tests every row (status, code, sentence) and that no code
+  repeats one of `refusal-codes.ts`. **The table form (`association-refusal-codes.ts`: one registry of `[status, sentence]` rows and one builder) is the template of every later area**; the guard also fails when an exception class carries another status than the row or builder it is given, and it flags any built-in `\w+Exception` with a bare sentence, a project class carrying its own code excepted.
+
+The fifth slice (2026-12-21): `forms/` (about 130 sites: the publish rules of the editor, the answer files and their retention, the export labels, the form and submission lookups, the guest receipt and the payment hand-off) has no bare sentence left. Its 51 codes live in ONE registry, `common/form-refusal-codes.ts` (`FORM_REFUSALS`, rows `[status, sentence]`, built by `formAreaRefusal(code, message?)`; the name differs from `formRefusal` of `answer-bounds.ts`, which builds the answer-validation 400). One code per cause: every missing export label is `EXPORT_LABEL_MISSING` with the key in `message`; all the "Form not found" answers are `FORM_NOT_FOUND`, the submission ones `FORM_SUBMISSION_NOT_FOUND`. Refusals that already carried a code (`submit-refusal.ts`, `answer-edit.ts`, the product grid, the guest limits) were left alone. The prose guard is now inverted: in a guarded directory ONLY a builder call (`refusalBody`, `xxxBody`, `associationRefusal`, `formAreaRefusal`), a `{ code, ... }` literal, a `{ ...builder() }` spread, a ternary of those, or a project class with its own code is accepted; a string, a template, an identifier or no argument is flagged (the per-file list of trusted locals of this slice was deleted by the sixth, below). It found, and this slice coded, the six uncoded sites the literal-only scan missed in `associations/` (`PAYMENTS_DISABLED`, two onboarding refusals, the two tier clashes, the tag-gated product). The guard now checks the class status against the row of BOTH registries, reading an `HttpException` status from its `HttpStatus.X` argument, and no code repeats one of `refusal-codes.ts` or of the associations registry.
+
+The sixth and last slice (2026-12-21): `posts/`, `channels/`, `internal/`, `minesweeper/`, `pricing/`, `public/` and `admin-queues/` (about 250 sites in the end, far more than the 50 first counted) have no bare sentence left, so every directory of the service is guarded. One registry per area, all built by `defineRefusals(rows)` of `common/refusal-body.ts` (rows `[status, sentence]`, the builder is `build(code, message?)`): `post-refusal-codes.ts` (`postAreaRefusal`, 50 codes: comments, polls, reels, reposts, republications, queued edits, the feed gate), `channel-refusal-codes.ts` (`channelAreaRefusal`, 37: ordering, polls, key release, distribution reads), `internal-refusal-codes.ts` (`internalAreaRefusal`, 24: the missing-field answers of the service-to-service routes; the shared-secret check stays uncoded on purpose: three services keep a byte-identical copy, and the forms controller calls it too), `minesweeper-refusal-codes.ts` (23, prefixed `MINESWEEPER_`), `pricing-refusal-codes.ts` (36, prefixed `PRICING_`: the grid and rule validation, the facts a price needs), `public-refusal-codes.ts` (4) and `admin-queue-refusal-codes.ts` (3). The community module keeps its own ten codes (`communityRefusal`, [channels](social-service-channels.md#refusal-codes)). Three codes are told with `refusalBody` directly because their status is not fixed by the cause (`CHANNEL_NAME_INVALID` for a salon name, `CHANNEL_SEND_FAILED`, `ERASURE_WORKSPACE_REPAIR_FAILED`, 503 when transient and 409 otherwise); a code already in another registry is reused, never repeated (`IMAGE_NOT_YOURS`, the association and post not-found answers). The not-found, forbidden and "already taken" sentences of the id-idempotent writes (`COMMENT_ID_TAKEN`, `POST_ID_TAKEN`, `EDIT_ID_TAKEN` and their `_DELETED` / `_WITHDRAWN` twins) are separate codes because a client replaying its own write must tell "that is mine, done" from "that is somebody else's". No client words the new codes yet.
+
+**The guard, tightened in the same slice** (`refusal-body.spec.ts`, the scanner is `refusal-scan.ts`): an argument is parsed by balanced brackets, strings and comments skipped, so a multi-line body and a `:` or a `code` of LATER code can no longer fool it; the `CODED_LOCALS` allowlist is gone (the four sites that relied on it throw `refusalBody(...)` directly); an object literal needs `code` AND `statusCode` as TOP-LEVEL keys (`code: X` or the shorthand `code`), so `{ message: 'invalid code' }`, `{ details: { code } }` and a `{ code, message }` with no status are flagged (about 330 older literals of the guarded areas gained their `statusCode`, so a destructive 404 is still read as the service's and not the gateway's, see `refusalOrigin`); a ternary is accepted only when both branches are coded; a `fooBody()` is accepted only when it is a function this spec imports (the builders `refusal-codes.ts` exports, the area builders, `refusalBody`, `communityRefusal`, `permissionMissingRefusal`); `new HttpException(body, status)` is judged by its body and its status; and `refusalBody(409, ...)` must sit in the exception class of that status. Each rule has a control case that fails when the rule is loosened. No code may be in two registries, nor repeat a shared constant.
 
 ### A post created twice is the same post
 

@@ -2425,8 +2425,8 @@ export const MLS_CLIENT_INITIALISING = /^Initialising MLS\.\.\.$/;
 
 export const FRESH_CLIENT_NARRATION = [
   // ` pkce=<method>` is `auth.ts`'s own spelling since the login took PKCE (`startOidcLogin`);
-  // without it the needle matched nothing on DEV-1, 2026-10-25. Only S256: `pkce=none (server has no
-  // oidcPkce)` is a login that skipped PKCE, and it stays dirt.
+  // without it the needle matched nothing on DEV-1, 2026-10-25. Only S256: any other method is a
+  // login that skipped PKCE, and it stays dirt.
   /^\[A\] login returnTo=\S+ uri=\S+ flow=\S+(?: pkce=S256)?$/,
   BROWSER_PASSWORD_FORM_HINT,
   MLS_CLIENT_INITIALISING,
@@ -2870,6 +2870,33 @@ export const OVERLAY_STACK_NARRATION = [
 /** The drain's checkpoint of progress markers: a boot step, said once per ingest. */
 export const BULK_INGEST_CHECKPOINT = /^\[MLS\] Bulk ingest checkpoint landed - committing its progress markers\.$/;
 /**
+ * THE DECISIONS A WEB SEAT LOGS AT DEBUG WHILE IT COMES UP, read on ADM-11 and ADM-12 against dev
+ * (2026-12-22), where W6 was PASS-DIRTY on them with no warn and no error. Each is the entry or
+ * decision log the coding standard asks for, said per boot or per socket (re)open, and each names the
+ * decision it took: the place-seen baseline a place moved to (`placeSeen.svelte.ts`), the live-list
+ * and sibling-call signals heard with or without a reader mounted (`liveListSignal.ts`,
+ * `siblingCallSignal.ts`), and the sibling-in-a-call check run at session start (`callPresence.ts`).
+ * None is the end of a defect: none carries a failure, and each failure of the same tags is a `warn`
+ * with other words (`copy not saved`, `a reader ... threw`, `could not be told`) that stays dirt.
+ * `atLevels(['debug'])`, so the same words at another level stay dirt too.
+ */
+export const STARTUP_DECISION_NARRATION = [
+  atLevels(
+    ['debug'],
+    /^\[NAV\] place-seen \S+: baseline (?:null|\d+) -> \d+ \(total \d+\)$/
+  ),
+  atLevels(
+    ['debug'],
+    /^\[liveListSignal\] (?:(?:frame|socket-open): (?:no feed card is mounted here, nothing asked|the feed card reads the list)|another tab heard a change of the live list)$/
+  ),
+  atLevels(
+    ['debug'],
+    /^\[siblingCallSignal\] (?:(?:frame|socket-open|another tab heard a sibling call change|the return to the foreground): (?:nobody follows the sibling check here, nothing asked|the sibling check runs)|(?:frame|socket-open) while hidden: asked on the return to the foreground|back in the foreground: a change was heard while hidden, asked)$/
+  ),
+  atLevels(['debug'], /^\[callPresence\] checking whether a sibling device is in a call$/),
+];
+
+/**
  * WHAT ANY PAGE LOAD SAYS ABOUT ITSELF, so a row that RELOADS a client names it instead of widening
  * the classifier. Each is a function-entry or restore log the project's standard requires and none
  * carries a value that could be a finding: the brand's fit measurement, the text-zoom measurement,
@@ -2935,7 +2962,7 @@ export const PAGE_BOOT_NARRATION = [
   /^\[QUEUE\] group [0-9a-f]{8} not known drained: pulled=(?:true|false) pulling=(?:true|false) owed=(?:true|false) socket=(?:true|false) idle=(?:true|false)$/,
   /^\[QUEUE\] group [0-9a-f]{8} drained \(pull ended\) - waking \d+ waiter\(s\)$/,
   /^\[RESTORE\] [0-9a-f]{8} unread \d+ of \d+ held, read point: (?:saved|seed|own|none)$/,
-  /^\[RESTORE\] unread census: \d+ conversation\(s\) counted from the upgrade's local read seed, \d+ with a badge, \d+ unread in all, \d+ removed or pending \(they take no mark\)$/,
+  /^\[RESTORE\] unread census: \d+ conversation\(s\) counted from the upgrade's local read seed, \d+ with a badge, \d+ unread in all, \d+ removed or pending \(they take no mark\)(?:, badged: [0-9a-f]{8}(?: [0-9a-f]{8})*)?$/,
   /^\[GRAINE\] \d+ admission voucher\(s\) not observed yet: key group [0-9a-f]{8} is not drained on this device$/,
   /^\[GRAINE\] key group [0-9a-f]{8} drained - observing the admission vouchers of community [0-9a-f]{8}$/,
   /^\[CHANNEL\] channel_[0-9a-f]{8} stored page drawn \(\d+ row\(s\)\) before the server page$/,
@@ -2965,10 +2992,11 @@ export const PAGE_BOOT_NARRATION = [
   /^\[postNotifStore\] \d+ notification\(s\) drawn from the device, no network$/,
   /^\[CHANNEL\] history of every salon declared stale \(0 load\(s\) in flight\)$/,
   /^\[keyboardViewport\] baseline \d+ -> \d+ \(settled\)$/,
-  /^\[RESTORE\] unread census: \d+ conversation\(s\) counted from the upgrade's local read seed, \d+ with a badge, \d+ unread in all, \d+ removed or pending \(they take no mark\) - the history replay of \d+ conversation\(s\) took \d+ ms on screen, \d+ ms hidden$/,
+  /^\[RESTORE\] unread census: \d+ conversation\(s\) counted from the upgrade's local read seed, \d+ with a badge, \d+ unread in all, \d+ removed or pending \(they take no mark\)(?:, badged: [0-9a-f]{8}(?: [0-9a-f]{8})*)? - the history replay of \d+ conversation\(s\) took \d+ ms on screen, \d+ ms hidden$/,
   /^\[CHAT_VIEW\] [0-9a-f]{8} entry settled: pinned=(?:true|false) isNearBottom=(?:true|false) newestVisible=(?:true|false) rows=\d+ fromBottom=\d+$/,
   /^\[chat\.entry\] short thread: asking for older history \(window \d+\)$/,
   /^\[HISTORY_GRANT\] client floor [\d.]+ - "[^"]+" offered$/,
+  ...STARTUP_DECISION_NARRATION,
 ];
 
 /**

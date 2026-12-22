@@ -6,6 +6,7 @@ import { isStrandedSeat } from '$lib/utils/chat/welcomeOwed';
 import { DeviceLimitReachedError } from './mlsDeliveryApi';
 import { KeyPackageRoundNotWrittenError } from './keyPackages';
 import { SessionExpiredError, SignOutInProgressError, signOutGeneration } from '$lib/stores/auth';
+import { AccountSuspendedError } from '$lib/stores/authErrors';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import {
   isAppInForeground,
@@ -31,6 +32,7 @@ import {
   type AbsentGroupVerdicts,
 } from '$lib/utils/chat/groupSweep';
 import { removeStrayLeaves } from '$lib/utils/chat/strayLeaves';
+import { swallowed } from '$lib/utils/swallowed';
 import { inPageDocument } from '$lib/utils/pageScope';
 import {
   closeOpenSweep,
@@ -210,6 +212,7 @@ export async function openGatewayConnection(
     }
     setIsWsConnected(true);
     setReconnectAttempts(0);
+    void import('$lib/utils/suspensionProbe').then((p) => p.rearmSuspensionProbe());
     log('Connected to network!');
     console.log('[WS] Connected to Chat Gateway');
     // Register the disconnect handler BEFORE fetching pending messages
@@ -290,6 +293,12 @@ export async function openGatewayConnection(
       log(`Gateway connection stopped - the session has ended: ${msg}`);
       throw wsErr;
     }
+    // A SUSPENDED ACCOUNT IS AN ANSWER TOO, AND NO RETRY CHANGES IT: re-thrown by type so the callers
+    // stop their ladder (the person's screen is up, a lift ends it - `sessionConnection.ts`).
+    if (wsErr instanceof AccountSuspendedError) {
+      log('Gateway connection stopped - the account is suspended.');
+      throw wsErr;
+    }
     // ONE LINE, BY WHAT IS KNOWN. It was two - `log` and `console.error` - on every attempt, an
     // absent link included: offline, the reconnect ladder logged an ERROR per rung (6 in 61 s on the
     // Mi 9T, a DNS failure at a cold start on a Pixel, production 1.5.1). A socket that could not
@@ -302,6 +311,8 @@ export async function openGatewayConnection(
       log(`[WS] Gateway connection failed - the link is down, the next reconnect opens it: ${msg}`);
     } else {
       console.error('[WS] Gateway connection failed:', msg);
+      // A refused upgrade (a suspended account's) is a bare failure on a native socket: ask once.
+      void import('$lib/utils/suspensionProbe').then((p) => p.probeSuspensionOnce(log));
     }
     // THE REOPEN AFTER A ROTATION FAILED ON A HANDED-IN HANDSHAKE - the login's. No disconnect
     // handler was registered to hear it (that happens above, after the settle), and the login has
@@ -446,6 +457,7 @@ export async function syncConnectionAfterWsOpen(
         continue;
       }
       // requestReAdd handles its own logging, based on the actual outcome.
+      // Another reader: `requestReAdd` classifies and logs its own failure; nothing more to add here.
       await deps.onGroupMissing(g.groupId).catch(() => {});
       continue;
     }
@@ -546,7 +558,9 @@ export async function syncConnectionAfterWsOpen(
   // `null`: this is the connection edge itself, about every group and inside no decrypt session.
   await mlsService.waitForMessageQueueIdle('connection sync', null).catch(() => {});
 
-  processDeviceInvitationsLocally().catch(() => {});
+  processDeviceInvitationsLocally().catch(
+    swallowed('[SYNC]', 'device invitation sweep after the drain')
+  );
 
   // 5. Reconciliation. LAST, and after the drain above for a reason that is the whole shape of this
   // mechanism: a device comparing what it holds while its own mailbox is still being applied

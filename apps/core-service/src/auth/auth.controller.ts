@@ -62,6 +62,8 @@ import {
   type ErasureState,
 } from '../account-erasure/account-erasure.service';
 import type { User } from '../users/entities/user.entity';
+import { AccountSuspensionService, type Suspension } from '../users/account-suspension.service';
+import { socketCredentialsOf } from './socket-credential';
 import { RestoreCredentialsService } from './restore/restore-credentials.service';
 import { HandoffService, type HandoffMint } from './handoff/handoff.service';
 import type { HandoffPublicJwk } from './handoff/handoff-token';
@@ -77,8 +79,7 @@ interface OidcCallbackDto {
   /**
    * The PKCE verifier of the authorization request that produced `code` (RFC 7636). MiConnect checks
    * it against the challenge the client sent, so a code captured on its way back cannot be redeemed
-   * here by anybody but the device that asked for it. Absent from a build that predates PKCE, and
-   * from a client that read no `oidcPkce` capability in `GET /api/version` before it signed in
+   * here by anybody but the device that asked for it. Absent from a build that predates PKCE
    * (docs/wiki/legacy-compatibility.md).
    */
   code_verifier?: string;
@@ -338,6 +339,13 @@ export class AuthController {
    */
   private readonly endedSessionsSaid = new Set<string>();
 
+  /**
+   * Suspended accounts whose refusal this process has already said at `warn`: a suspended client
+   * sends several requests before it settles on its screen, and the refusal is one fact per account,
+   * not per request. Bounded like {@link endedSessionsSaid}.
+   */
+  private readonly suspendedSaid = new Set<string>();
+
   constructor(
     private readonly usersService: UsersService,
     private readonly platformService: PlatformService,
@@ -345,7 +353,8 @@ export class AuthController {
     private readonly adminerAccess: AdminerAccessService,
     private readonly accountErasure: AccountErasureService,
     private readonly restoreCredentials: RestoreCredentialsService,
-    private readonly handoff: HandoffService
+    private readonly handoff: HandoffService,
+    private readonly suspensions: AccountSuspensionService
   ) {
     const secret = process.env.JWT_SECRET;
     if (!secret || secret === 'change-me-in-production') {
@@ -518,6 +527,9 @@ export class AuthController {
     // family, so only an ALLOWLIST of the access kind keeps them from standing in for an access token.
     if (!isAccessTokenType(payload.type)) throw new UnauthorizedException('Not an access token');
     if (!payload.sub) throw new UnauthorizedException('Token carries no subject');
+    // BEFORE the session's liveness: a suspension ends the sessions, and the answer a suspended
+    // person must read is the 403 that keeps their identity, not the 401 of an ended session.
+    await this.refuseIfSuspended(payload.sub, 'session route');
     const session = await this.sessionOfToken({
       sub: payload.sub,
       sid: payload.sid,
@@ -629,8 +641,7 @@ export class AuthController {
       /**
        * MiConnect's id_token, handed on for ONE use: the `id_token_hint` the client's sign-out sends
        * to MiConnect's end-session, which refuses a return address without it. It authenticates
-       * nothing here or there (docs/wiki/infrastructure/authentik.md, "Signing out of Canari ends
-       * MiConnect").
+       * nothing here or there (docs/wiki/infrastructure/authentik.md, "Rules in force").
        */
       id_token?: string;
       /**
@@ -852,6 +863,9 @@ export class AuthController {
     res: Response,
     visitor = false
   ): Promise<IssuedSession> {
+    // A SUSPENDED ACCOUNT MINTS NOTHING: this is the one sequence the MiConnect callback and a restore
+    // share, so the refusal is made once, before any session row exists.
+    await this.refuseIfSuspended(user.id, 'sign-in');
     // The session first: the access token names it (`sid`), so what it registers is bound to this
     // login.
     const session = await this.authSessions.create(user.id, this.clientInfo(req), { visitor });
@@ -904,6 +918,55 @@ export class AuthController {
       },
       ...(visitor ? { visitor: true as const } : {}),
     };
+  }
+
+  /**
+   * THE BODY OF A SUSPENSION REFUSAL (`ACCOUNT_SUSPENDED`, a 403): the code the client branches on,
+   * the date and the reason the person is shown. A 403, never a 401: a client logs out on a 401 and
+   * keeps its stored identity on this one, so the lift needs no re-enrolment
+   * (docs/wiki/services/account-suspension.md). `/api/auth/verify` answers the same code with no
+   * date or reason (nginx replaces that body, `@api_error_403`); the client reads them from the
+   * refresh, which answers THIS body.
+   */
+  private suspensionRefusal(suspension: Suspension): ForbiddenException {
+    return new ForbiddenException({
+      statusCode: 403,
+      code: 'ACCOUNT_SUSPENDED',
+      message: 'This account is suspended',
+      suspendedAt: suspension.suspendedAt.toISOString(),
+      reason: suspension.reason,
+    });
+  }
+
+  /**
+   * Refuses (403 `ACCOUNT_SUSPENDED`) an account a platform admin suspended: the sign-in, the
+   * restore and the refresh ask it, before they mint or rotate anything. One primary-key read.
+   */
+  private async refuseIfSuspended(userId: string, door: string): Promise<void> {
+    const suspension = await this.suspensions.suspensionOf(userId);
+    if (suspension === null) return;
+    this.saySuspended(userId, door, suspension.suspendedAt);
+    throw this.suspensionRefusal(suspension);
+  }
+
+  /**
+   * Says a suspended account's refusal at `warn` ONCE per suspension and process, then at `debug`. The
+   * memory is keyed by the suspension's own `suspendedAt`, so a LIFT followed by a new suspension is a
+   * new key and is said again, with no coupling to the lift route (a different controller).
+   */
+  private saySuspended(userId: string, door: string, since: Date): void {
+    const line = `[SUSPENSION] ${door} refused: user=${userId.slice(0, 8)} is suspended`;
+    const key = `${userId}@${since.getTime()}`;
+    if (this.suspendedSaid.has(key)) {
+      this.logger.debug(`${line} (said once)`);
+      return;
+    }
+    if (this.suspendedSaid.size >= ENDED_SESSIONS_SAID_CAP) {
+      const oldest = this.suspendedSaid.values().next().value;
+      if (oldest !== undefined) this.suspendedSaid.delete(oldest);
+    }
+    this.suspendedSaid.add(key);
+    this.logger.warn(`${line} - said once per suspension`);
   }
 
   /**
@@ -1022,6 +1085,11 @@ export class AuthController {
       this.clearRefreshCookie(res);
       throw new UnauthorizedException('Invalid token type');
     }
+
+    // A SUSPENDED ACCOUNT IS ANSWERED A 403, BEFORE the rotation: the session is not touched, no
+    // cookie is cleared, and the client keeps its stored identity (design point 3). It also carries
+    // the date and the reason the verify route's edge body cannot.
+    await this.refuseIfSuspended(payload.sub, 'refresh');
 
     // Look up the user to get current admin status
     const user = await this.usersService.findOne(payload.sub).catch(() => null);
@@ -1337,6 +1405,9 @@ export class AuthController {
     );
     const user = await this.usersService.findOne(assertion.userId);
     await this.refuseDuringMaintenance(user);
+    // BEFORE `consume`: a refusal keeps the key and the old session, so a restore met by a suspension
+    // can be retried once it is lifted (the sessions a suspension ended are gone either way).
+    await this.refuseIfSuspended(assertion.userId, 'restore');
 
     const consumed = await this.restoreCredentials.consume(assertion);
     if (consumed.status === 'unknown') throw restoreKeyUnknown();
@@ -1558,6 +1629,18 @@ export class AuthController {
     res.set('X-Global-Admin', 'false');
     res.set('X-Session-Id', '');
 
+    // A SOCKET CREDENTIAL (cookie or `?token=`) IS READ ON EVERY REQUEST, WHATEVER HEADERS IT CARRIES:
+    // the chat gateway and the call service take the identity ONLY from the cookie or the query, so a
+    // junk `Authorization`, or a live bearer of ANOTHER account, must not hide a suspended account's
+    // socket credential. Read ONLY to refuse a suspended account (nginx matches its locations on the
+    // normalised URI, so the raw path proves nothing); it never identifies the caller.
+    for (const socketToken of socketCredentialsOf(
+      req.cookies as Record<string, string> | undefined,
+      req.get('x-original-uri')
+    )) {
+      if (await this.answerSuspendedSocket(socketToken, res)) return;
+    }
+
     if (!rawHeaders) {
       return res.status(200).send();
     }
@@ -1583,6 +1666,17 @@ export class AuthController {
     // access token - a 30-day credential would get the reach of a 1-hour one. The ALLOWLIST decides.
     if (!isAccessTokenType(payload.type)) {
       return res.status(200).send();
+    }
+
+    // A SUSPENDED ACCOUNT IS REFUSED HERE, once, for every route behind nginx's `auth_request` (the
+    // choke point of docs/wiki/services/account-suspension.md): a 403 that nginx turns into the
+    // `ACCOUNT_SUSPENDED` body. BEFORE the session's liveness, because a suspension ends the
+    // sessions and the person must read the 403, not the anonymous answer of an ended session.
+    const suspension = await this.suspensions.suspensionOf(payload.sub);
+    if (suspension !== null) {
+      this.saySuspended(payload.sub, 'verify', suspension.suspendedAt);
+      res.set('X-Account-Suspended', 'true');
+      return res.status(403).json({ statusCode: 403, code: 'ACCOUNT_SUSPENDED' });
     }
 
     // AN ACCESS TOKEN IS ONLY AS ALIVE AS THE SESSION IT WAS MINTED FOR - a sign-out, the owner
@@ -1617,6 +1711,53 @@ export class AuthController {
     }
 
     return res.status(200).send();
+  }
+
+  /**
+   * The suspension refusal of a request that carries a socket-style credential (cookie or query) and
+   * no `Authorization` header: the credential is verified as an access token and, when its subject is
+   * suspended, the request is answered 403 (`ACCOUNT_SUSPENDED`, and `true` is returned). Anything else
+   * about the credential (a bad signature, another kind of token) leaves the request anonymous - the
+   * gateway and the call service decide on the token themselves, as they always did.
+   *
+   * A DATABASE ERROR FAILS CLOSED, LOGGED AT ERROR: it propagates, nginx's `auth_request` answers a
+   * 5xx and the upgrade does not happen. Only a credential that VERIFIED reaches the read, so the
+   * refused request is one that would have been admitted by a signature alone; answering anonymous
+   * instead would let a suspended person's socket through exactly while the fact that refuses it is
+   * unreadable. The header path fails the same way, and a client keeps its session on a 5xx (a 5xx is
+   * not an answer, so nothing of the person's is lost, principle 2) and reconnects.
+   */
+  private async answerSuspendedSocket(token: string, res: Response): Promise<boolean> {
+    let payload: { sub?: string; type?: string };
+    try {
+      // EXPIRY IS NOT CHECKED: this only names the subject to REFUSE, and the socket services accept a
+      // token for 60 s past its expiry (their JWT leeway), so refusing an expired token of a suspended
+      // account closes that window and harms nothing.
+      payload = jwt.verify(token, this.jwtSecret, {
+        algorithms: ['HS256'],
+        ignoreExpiration: true,
+      }) as typeof payload;
+    } catch {
+      this.logger.debug(
+        '[SUSPENSION] socket credential does not verify - left to the socket service'
+      );
+      return false;
+    }
+    if (!isAccessTokenType(payload.type) || !payload.sub) return false;
+    let suspension: Awaited<ReturnType<AccountSuspensionService['suspensionOf']>>;
+    try {
+      suspension = await this.suspensions.suspensionOf(payload.sub);
+    } catch (e) {
+      this.logger.error(
+        `[SUSPENSION] socket credential check FAILED, upgrade refused with a 5xx (fails closed): ${e instanceof Error ? e.message : String(e)}`
+      );
+      throw e;
+    }
+    if (suspension === null) return false;
+    this.saySuspended(payload.sub, 'socket upgrade', suspension.suspendedAt);
+    res.set('X-Account-Suspended', 'true');
+    res.status(403).json({ statusCode: 403, code: 'ACCOUNT_SUSPENDED' });
+    return true;
   }
 
   /**

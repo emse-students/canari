@@ -74,6 +74,7 @@ import {
 } from './notificationReport';
 import { pushOutcomeForReport, reconcilePushRegistration } from './PushNotificationService';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
+import { swallowed } from '$lib/utils/swallowed';
 import {
   isCheckpointDeferredByHandOff,
   MlsCheckpointNotWrittenError,
@@ -390,7 +391,7 @@ export class TauriMlsService extends BaseMlsService {
         this.wsUnlisten?.();
         this.wsUnlisten = null;
         this.ws = null;
-        void deadWs.disconnect().catch(() => {});
+        void deadWs.disconnect().catch(swallowed('[WS]', 'disconnect of the dead socket', 'd'));
         this.disconnectCallback?.();
         return;
       }

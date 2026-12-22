@@ -3577,6 +3577,7 @@ describe('FormsService - the seat a pending payment holds', () => {
       'PAYMENT_PROVIDER_REFUSED',
       'LYDIA_BUSINESS_NOT_VALIDATED',
       'LYDIA_BUSINESS_BLOCKED',
+      'LYDIA_PROVIDER_UNKNOWN',
       'AMOUNT_OUT_OF_RANGE',
       'CHECKOUT_REQUEST_INVALID',
     ])('records a typed %s refusal as unissued', async (code) => {

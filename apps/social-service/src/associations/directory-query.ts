@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { assertAgendaSignature } from './agenda-signature';
 import { SPACE_CAMPUSES, SPACE_FORMATIONS } from '../spaces/space.entity';
 import type { SpaceCampus, SpaceFormation } from '../spaces/space.entity';
+import { associationRefusal } from '../common/association-refusal-codes';
 
 /**
  * What `GET /api/associations` lists (D37, docs/wiki/profiles-and-access.md):
@@ -41,7 +42,9 @@ export function parseDirectoryQuery(raw: RawDirectoryQuery): DirectoryQuery {
       : undefined;
   const scope = raw.scope?.trim() || 'directory';
   if (scope !== 'directory' && scope !== 'all') {
-    throw new BadRequestException(`Unknown scope: ${scope}`);
+    throw new BadRequestException(
+      associationRefusal('DIRECTORY_SCOPE_UNKNOWN', `Unknown scope: ${scope}`)
+    );
   }
   const { campus, formation } = parseSpaceSelection(raw);
   return { type, scope, campus, formation };
@@ -61,11 +64,15 @@ export interface SpaceSelection {
 export function parseSpaceSelection(raw: { campus?: string; formation?: string }): SpaceSelection {
   const campus = raw.campus?.trim() || null;
   if (campus !== null && !(SPACE_CAMPUSES as readonly string[]).includes(campus)) {
-    throw new BadRequestException(`Unknown campus: ${campus}`);
+    throw new BadRequestException(
+      associationRefusal('DIRECTORY_CAMPUS_UNKNOWN', `Unknown campus: ${campus}`)
+    );
   }
   const formation = raw.formation?.trim() || null;
   if (formation !== null && !(SPACE_FORMATIONS as readonly string[]).includes(formation)) {
-    throw new BadRequestException(`Unknown formation: ${formation}`);
+    throw new BadRequestException(
+      associationRefusal('DIRECTORY_FORMATION_UNKNOWN', `Unknown formation: ${formation}`)
+    );
   }
   return { campus: campus as SpaceCampus | null, formation: formation as SpaceFormation | null };
 }
@@ -92,6 +99,7 @@ export function assertAgendaAccess(args: {
   const associationId = args.associationId?.trim() || null;
   if (args.selection.campus === null && args.selection.formation === null && !associationId) {
     throw new BadRequestException({
+      statusCode: 400,
       code: AGENDA_SELECTION_REQUIRED,
       message:
         'The public agenda needs a selection: pass campus and/or formation (or associationId)',
@@ -122,6 +130,7 @@ export function assertSubscriptionTokenAlone(args: {
   );
   if (others.length === 0) return;
   throw new BadRequestException({
+    statusCode: 400,
     code: AGENDA_TOKEN_NOT_ALONE,
     message: `A subscription token takes no other selection: drop ${others.join(', ')}`,
   });

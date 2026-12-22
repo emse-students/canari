@@ -872,6 +872,40 @@ export async function getAssociation(id: string): Promise<Association> {
   return request<Association>(`/api/associations/${encodeURIComponent(id)}`);
 }
 
+/** The catalogue snapshots that already had their ONE re-read after a miss (see below). */
+const catalogueReread = new WeakSet<Association[]>();
+/** Ids already reported missing this session: one line per id, never one per card. */
+const catalogueMissLogged = new Set<string>();
+
+/**
+ * One association out of the SHARED, CACHED catalogue ({@link listAssociations}), or `null` when it
+ * is not in it. For a screen that shows MANY associations by id (a feed of live cards): the
+ * catalogue is one request for all of them, where {@link getAssociation} is one distinct address
+ * per association.
+ *
+ * A MISS RE-READS THE CATALOGUE AT MOST ONCE PER SNAPSHOT: an association created after the cache
+ * filled must not wait out its five minutes. Every card that misses on the same snapshot shares that
+ * one re-read (the cache's single flight), and a miss after it stays `null`, logged once per id.
+ */
+export async function getAssociationFromCatalogue(id: string): Promise<Association | null> {
+  let list = await listAssociations();
+  let found = list.find((a) => a.id === id) ?? null;
+  if (!found) {
+    if (!catalogueReread.has(list)) {
+      catalogueReread.add(list);
+      invalidateAssociationDirectory();
+    }
+    list = await listAssociations();
+    catalogueReread.add(list);
+    found = list.find((a) => a.id === id) ?? null;
+  }
+  if (!found && !catalogueMissLogged.has(id)) {
+    catalogueMissLogged.add(id);
+    console.warn(`[ASSOCIATIONS] ${id.slice(0, 8)} is not in the catalogue, even re-read`);
+  }
+  return found;
+}
+
 export async function getAssociationBySlug(slug: string): Promise<Association> {
   return request<Association>(`/api/associations/slug/${encodeURIComponent(slug)}`);
 }
@@ -1716,8 +1750,8 @@ export async function listDocuments(associationId: string): Promise<DocumentVaul
 
 /**
  * Registers a new document in the vault.
- * Throws a 409 error object `{ conflict: true, existingDocId }` on name collision.
- * Throws a 413 error on quota exceeded.
+ * Throws a `SocialApiError` with status 409 and code `DOCUMENT_NAME_TAKEN` on name collision, and
+ * one with status 413 on quota exceeded (the caller tells them apart by status and code).
  */
 export async function createDocument(
   associationId: string,

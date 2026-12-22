@@ -21,7 +21,8 @@ import { UserResourceThrottlerGuard } from '../common/guards/user-resource-throt
 import { PostsService } from './posts.service';
 import { assertCreateKindShape } from './reel-rules';
 import { resolveListFeed } from './list-feed';
-import { MUTED_REFUSAL_MESSAGE, PostInteractionsService } from './post-interactions.service';
+import { PostInteractionsService } from './post-interactions.service';
+import { mutedRefusalBody } from '../common/refusal-codes';
 import { PostNotificationsService, bellPageLimit } from './post-notifications.service';
 import { postPageLimit } from './post-page';
 import { CLIENT_VERSION_HEADER, clientVersionOf } from '../common/client-version';
@@ -45,10 +46,12 @@ import {
   UpdatePostDto,
   WithdrawPostDto,
   MarkNotificationsReadDto,
+  PostsByIdsDto,
 } from './dto/post.dto';
 import { ModerationActReasonDto } from '../moderation/dto/moderation.dto';
 import { composeActReason } from '../moderation/moderation-notice';
 import { RouteParams } from '../common/route-params';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 /** The queue's withdrawals per signed-in user per minute: a long queue deleted at once fits, a loop does not. */
 const WITHDRAWALS_PER_MINUTE = 60;
@@ -77,7 +80,7 @@ export class PostsController {
   /** Throws 403 if the given user is currently muted. */
   private async assertNotMuted(userId: string): Promise<void> {
     const muted = await this.moderationService.isUserMuted(userId);
-    if (muted) throw new ForbiddenException(MUTED_REFUSAL_MESSAGE);
+    if (muted) throw new ForbiddenException(mutedRefusalBody());
   }
 
   /** Returns the health status of the post service. */
@@ -283,6 +286,7 @@ export class PostsController {
         `[PUBLISHED_BY] refused: ${associationId ? 'both publishers' : 'no publisher'} named - 400`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: 'PUBLISHED_BY_ONE_PUBLISHER',
         message: 'Name exactly one of associationId and authorId',
       });
@@ -316,7 +320,9 @@ export class PostsController {
       );
     }
     if ((feed === 'followed' || feed === 'foryou') && !xUserId) {
-      throw new UnauthorizedException(`Authentication required for ${feed} feed`);
+      throw new UnauthorizedException(
+        postAreaRefusal('FEED_AUTH_REQUIRED', `Authentication required for ${feed} feed`)
+      );
     }
     return this.service.listPosts({
       limit: postPageLimit(query.limit, 30),
@@ -353,7 +359,7 @@ export class PostsController {
         isGlobalAdmin,
       });
       if (!canPost) {
-        throw new BadRequestException('You need admin or owner role to post as this association');
+        throw new BadRequestException(postAreaRefusal('POST_AS_ASSOCIATION_ROLE_REQUIRED'));
       }
     }
     // Mutually exclusive with speaking for an association, which already anonymizes its author
@@ -396,6 +402,30 @@ export class PostsController {
       xGlobalAdmin === 'true'
     );
     return { linkedPost };
+  }
+
+  /**
+   * `POST /posts/by-ids` - the posts of MANY ids in ONE request, each answered exactly as
+   * `GET /posts/:postId` would (`{ post }`, or `{ status }` for a post this reader may not see).
+   *
+   * WHY: a screen of shared-post bubbles or campus-trend rows read one post each, one distinct
+   * address per post, which the host's crawl protection counts one by one. Same guards, same
+   * per-post verdict (`getByIds` asks `getById`), so it discloses nothing the single read did not.
+   * A path of its own: no `:postId` route matches `by-ids` on POST. Old clients keep the single read.
+   */
+  @UseGuards(NginxAuthGuard, FeedAudienceGuard)
+  @HttpPost('by-ids')
+  async getPostsByIds(
+    @Body() body: PostsByIdsDto,
+    @Headers('x-global-admin') xGlobalAdmin?: string,
+    @Headers('x-user-id') userId?: string
+  ) {
+    const results = await this.service.getByIds(body.ids, {
+      viewerId: userId,
+      isGlobalAdmin: xGlobalAdmin === 'true',
+      withReplays: body.withReplays === true,
+    });
+    return { results };
   }
 
   /**
@@ -552,7 +582,7 @@ export class PostsController {
         isGlobalAdmin,
       });
       if (!canPost) {
-        throw new ForbiddenException('You may not comment in this association name');
+        throw new ForbiddenException(postAreaRefusal('COMMENT_AS_ASSOCIATION_FORBIDDEN'));
       }
     }
     return this.interactions.addComment(postId, { ...body, userId: xUserId }, isGlobalAdmin);
@@ -692,7 +722,7 @@ export class PostsController {
         this.logger.warn(
           `[OWED] comment delete refused: flagged owed but carries no list of seen replies post=${postId.slice(0, 8)}`
         );
-        throw new BadRequestException('An owed delete must carry seenReplyIds');
+        throw new BadRequestException(postAreaRefusal('OWED_DELETE_NEEDS_SEEN_REPLIES'));
       }
       const { blockedIds } = await this.service.assertVisible(postId, xUserId, 'COMMENT');
       precondition = { seenReplyIds: body.seenReplyIds, blockedIds: blockedIds ?? [] };
@@ -731,6 +761,7 @@ export class PostsController {
     });
     if (!mayModerate) {
       throw new ForbiddenException({
+        statusCode: 403,
         code: MODERATOR_REQUIRED,
         message: 'Content moderator required',
       });

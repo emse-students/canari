@@ -29,7 +29,7 @@ vi.mock('$lib/stores/nativeRefreshToken', () => ({
   usesBodyRefreshTransport: () => usesBodyRefreshTransport(),
   readNativeRefreshToken: () => readNativeRefreshToken(),
   writeNativeRefreshToken: vi.fn(),
-  clearNativeRefreshToken: vi.fn(),
+  parkNativeRefreshTokenForRevocation: vi.fn(async () => null),
 }));
 
 vi.mock('$lib/utils/apiUrl', () => ({ coreUrl: () => 'https://core.test' }));

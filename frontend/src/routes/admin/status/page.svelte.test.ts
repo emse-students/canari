@@ -14,18 +14,39 @@ const NOW = 1_800_000_000 - (1_800_000_000 % 60);
 const responses = vi.hoisted(() => ({
   now: {} as unknown,
   history: {} as unknown,
+  /** core-service's probe of the other services; `null` makes the route fail. */
+  services: {
+    services: [
+      { id: 'core', ok: true, ms: 3 },
+      { id: 'social', ok: true, ms: 12 },
+      { id: 'chat-delivery', ok: false, ms: null },
+      { id: 'media', ok: true, ms: 8 },
+    ],
+  } as unknown,
 }));
 
 vi.mock('$app/navigation', () => ({ goto }));
 vi.mock('$lib/stores/user', () => ({ isGlobalAdmin: () => roles.global }));
-vi.mock('$lib/utils/apiUrl', () => ({ gatewayUrl: () => 'https://gw.test' }));
+vi.mock('$lib/utils/apiUrl', () => ({
+  gatewayUrl: () => 'https://gw.test',
+  coreUrl: () => 'https://core.test',
+}));
 vi.mock('$lib/utils/apiFetch', () => ({
   apiFetch: vi.fn((url: string) =>
-    Promise.resolve(
-      new Response(JSON.stringify(url.includes('/history') ? responses.history : responses.now), {
-        status: 200,
-      })
-    )
+    url.includes('service-health')
+      ? Promise.resolve(
+          responses.services === null
+            ? new Response('{}', { status: 503 })
+            : new Response(JSON.stringify(responses.services), { status: 200 })
+        )
+      : Promise.resolve(
+          new Response(
+            JSON.stringify(url.includes('/history') ? responses.history : responses.now),
+            {
+              status: 200,
+            }
+          )
+        )
   ),
 }));
 
@@ -50,6 +71,14 @@ async function render() {
 }
 
 function seed() {
+  responses.services = {
+    services: [
+      { id: 'core', ok: true, ms: 3 },
+      { id: 'social', ok: true, ms: 12 },
+      { id: 'chat-delivery', ok: false, ms: null },
+      { id: 'media', ok: true, ms: 8 },
+    ],
+  };
   responses.now = {
     devices: 4,
     users: 3,
@@ -154,7 +183,9 @@ it('stops polling while the tab is hidden and reads again when it is shown', asy
   const fetch = await mockedFetch();
   fetch.mockClear();
   const page = await render();
-  const calls = () => fetch.mock.calls.length;
+  // The service probe is a third, independent read: the polling rules below are about the gateway's two.
+  const calls = () =>
+    fetch.mock.calls.filter(([u]) => !String(u).includes('service-health')).length;
   expect(calls()).toBe(2);
 
   const hide = (hidden: boolean) => {
@@ -184,9 +215,9 @@ it('mounted off screen, reads once and polls nothing until it is shown', async (
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
   try {
     await render();
-    expect(fetch.mock.calls.length).toBe(2);
+    expect(fetch.mock.calls.filter(([u]) => !String(u).includes('service-health')).length).toBe(2);
     await vi.advanceTimersByTimeAsync(180_000);
-    expect(fetch.mock.calls.length).toBe(2);
+    expect(fetch.mock.calls.filter(([u]) => !String(u).includes('service-health')).length).toBe(2);
   } finally {
     Object.defineProperty(document, 'visibilityState', {
       configurable: true,
@@ -265,4 +296,29 @@ it('says "not measured" for the connections when the gateway does not answer, an
     expect(text).toMatch(/non mesur|not measured/);
   }
   expect(page.querySelector('[data-testid="status-history-unmeasured"]')).not.toBeNull();
+});
+
+it('draws one tile per service, a service that did not answer as down and never as ok', async () => {
+  seed();
+  const page = await render();
+  await vi.waitFor(() =>
+    expect(page.querySelector('[data-testid="status-service-core"]')).not.toBeNull()
+  );
+  const ok = (id: string) =>
+    page.querySelector(`[data-testid="status-service-${id}"]`)?.getAttribute('data-ok');
+  expect(ok('core')).toBe('true');
+  expect(ok('social')).toBe('true');
+  expect(ok('chat-delivery')).toBe('false');
+  expect(ok('media')).toBe('true');
+  expect(page.querySelector('[data-testid="status-service-social"]')?.textContent).toContain('12');
+});
+
+it('says "not measured" for the services when the probe route fails, and hides no tile as ok', async () => {
+  seed();
+  responses.services = null;
+  const page = await render();
+  await vi.waitFor(() =>
+    expect(page.querySelector('[data-testid="status-services-unmeasured"]')).not.toBeNull()
+  );
+  expect(page.querySelector('[data-testid="status-service-core"]')).toBeNull();
 });

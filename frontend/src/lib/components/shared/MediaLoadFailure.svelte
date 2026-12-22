@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { CircleAlert, ImageOff, RotateCw, WifiOff } from '@lucide/svelte';
   import { isRetryableMediaFailure, type MediaFailureCause } from '$lib/utils/mediaErrors';
   import { mediaFailureLabel } from '$lib/utils/mediaFailureLabel';
@@ -79,13 +80,14 @@
   <Icon size={compact ? 16 : 24} strokeWidth={2} class="shrink-0 opacity-70" />
   <span class="{compact ? 'text-2xs' : 'text-xs'} leading-snug font-semibold">{label}</span>
   {#if onRetry && !permanent}
-    <button
+    <Button
+      variant="bare"
       type="button"
       onclick={retry}
       class="focus-visible:ring-accent-icon inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition-colors outline-none focus-visible:ring-2 {buttonClass}"
     >
       <RotateCw size={14} strokeWidth={2.5} />
       {m.media_retry_button()}
-    </button>
+    </Button>
   {/if}
 </div>

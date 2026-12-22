@@ -139,7 +139,7 @@ describe('PostsService - the form a post attaches', () => {
     );
     expect(
       await create(service, { ...asA, attachedFormId: '00000000-0000-4000-8000-000000000000' })
-    ).toBe('Linked form not found');
+    ).toBe('FORM_LINKED_NOT_FOUND');
   });
 
   it('an anonymous post carries no form, even one its author manages', async () => {

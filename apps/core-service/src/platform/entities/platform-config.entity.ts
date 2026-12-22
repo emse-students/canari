@@ -126,6 +126,20 @@ export class PlatformConfig {
   groupCallsMode!: GroupCallsMode;
 
   /**
+   * What chat-delivery-service's commit gate does with an external commit by a user holding no leaf
+   * (migration 050, slice 5 of the admission fix-forward): `count` accepts and counts it, `refuse`
+   * answers it 403 `EXTERNAL_ENTRY_NOT_ADMITTED` before the epoch moves. Read per commit by that
+   * service; flipped in the database by the lead, with no admin screen.
+   */
+  @Column({
+    name: 'admission_gate_mode',
+    type: 'varchar',
+    length: 8,
+    default: 'count',
+  })
+  admissionGateMode?: 'count' | 'refuse';
+
+  /**
    * Which relay carries a group call (migration 023, `cloudflare` allowed by 026). Read by chat-delivery-service at a
    * group call's `initiate`; published by `GET /api/version` as `calls.relay`.
    */

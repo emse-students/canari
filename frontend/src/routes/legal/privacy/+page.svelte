@@ -29,7 +29,7 @@
   );
 
   onMount(() => {
-    void refreshAppVersionCheck().then(() => {
+    void refreshAppVersionCheck({ reuseAnswer: true }).then(() => {
       if (serverRetention()?.live !== true) {
         console.warn(
           `[privacy] the retention durations could not be read from the server - ${serverRetention() ? 'an earlier answer of this session is shown, dated' : 'the defaults are shown'}, and the page says so`
@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="10/12/2026"
+  updated="21/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -151,27 +151,46 @@
           cache la photo). C'est le prix de ces photos, que nous avons choisi de payer et que nous
           vous disons ici : les adresses extérieures à l'École ne sont jamais envoyées pour cette
           photo Canari, et l'arrivée d'un nouveau mail n'envoie rien (sa notification ne montre une
-          photo que si l'application connaît déjà l'expéditeur). Pour un expéditeur extérieur à
-          l'École (jamais pour une adresse etu.emse.fr ou emse.fr), l'application affiche sa photo
-          Gravatar s'il en a une (réglage « Photos Gravatar des expéditeurs », activé par défaut,
-          que vous pouvez couper) : votre appareil envoie au serveur de Canari, avec votre
-          connexion, une empreinte (SHA-256) de l'adresse de l'expéditeur, jamais l'adresse
-          elle-même, et c'est le serveur de Canari qui la demande à Gravatar (section 4). Le serveur
-          apprend donc, au moment de la demande, l'empreinte des expéditeurs extérieurs affichés sur
-          votre écran ; il ne l'inscrit dans aucun journal et garde 24 heures en mémoire la réponse
-          de Gravatar pour chaque empreinte, sans la rattacher à vous. Vous pouvez y ouvrir
-          n'importe quelle boîte de l'École dont vous avez le mot de passe (la vôtre, ou une boîte
-          partagée ou d'association) en tapant son adresse. Votre mot de passe n'est conservé que si
-          vous cochez « Se souvenir », et seulement sur votre appareil, chiffré avec la clé de cet
-          appareil, avec l'adresse de la boîte qu'il ouvre ; il est effacé à la déconnexion. Sur
-          iPhone, si vous activez « Notifications de nouveaux mails » avec le mot de passe retenu,
-          Canari retient seulement que cet appareil le demande, et lui envoie toutes les dix minutes
-          une notification silencieuse qui ne contient rien d'autre que son type : c'est votre
-          iPhone qui consulte alors votre boîte et affiche ce qui est nouveau ; le serveur n'apprend
-          ni votre adresse, ni vos mails, ni leur nombre. Ce choix est effacé quand vous désactivez
-          la fonction, à la déconnexion et à la suppression du compte. Les images distantes d'un
-          mail ne sont chargées que si vous le demandez pour ce mail, pour qu'aucun expéditeur ne
-          sache quand et où vous l'avez lu (principe 3, votre attention n'est pas à vendre).
+          photo que si l'application connaît déjà l'expéditeur). Pour que cette photo figure aussi
+          dans la notification d'un mail reçu application fermée, votre appareil Android garde,
+          chiffrée avec la clé de cette installation, la liste des adresses de l'École dont
+          l'application a déjà appris, sur votre écran, qu'elles sont celles de membres de Canari
+          que vous pouvez voir, avec l'identifiant du membre : 500 adresses au plus, aucune plus
+          vieille que 30 jours (une adresse plus ancienne est retirée du fichier lui-même, pas
+          seulement masquée, et une adresse dont le serveur répond ensuite qu'elle n'est plus celle
+          d'un membre en est retirée aussi). Cette liste ne quitte jamais l'appareil et ne déclenche
+          aucune demande au serveur ; elle est effacée dès qu'un blocage change, à la déconnexion,
+          quand vous coupez les notifications de mail et à la suppression du compte. Sur iPhone, il
+          n'y a pas de liste : seules les photos des expéditeurs que l'application a reconnus comme
+          membres sont gardées, non chiffrées, dans le stockage de l'application, sous un nom
+          brouillé par la clé de cette installation (le nom du fichier ne révèle pas qui est
+          l'expéditeur), pas plus de 30 jours, et une copie est jointe à la notification ; elles
+          sont effacées aux mêmes moments que la liste Android. Ni la liste Android ni les photos
+          iPhone ne sont gardées tant que les notifications de nouveaux mails sont coupées. Sur
+          Android, les fichiers de photos eux-mêmes (ceux qui servent déjà aux notifications de
+          discussion) sont écrits pour toute photo affichée par l'application, y compris dans
+          l'onglet Mail, que ce réglage soit coupé ou non. Sur ordinateur, aucune photo n'y est
+          ajoutée. Pour un expéditeur extérieur à l'École (jamais pour une adresse etu.emse.fr ou
+          emse.fr), l'application affiche sa photo Gravatar s'il en a une (réglage « Photos Gravatar
+          des expéditeurs », activé par défaut, que vous pouvez couper) : votre appareil envoie au
+          serveur de Canari, avec votre connexion, une empreinte (SHA-256) de l'adresse de
+          l'expéditeur, jamais l'adresse elle-même, et c'est le serveur de Canari qui la demande à
+          Gravatar (section 4). Le serveur apprend donc, au moment de la demande, l'empreinte des
+          expéditeurs extérieurs affichés sur votre écran ; il ne l'inscrit dans aucun journal et
+          garde 24 heures en mémoire la réponse de Gravatar pour chaque empreinte, sans la rattacher
+          à vous. Vous pouvez y ouvrir n'importe quelle boîte de l'École dont vous avez le mot de
+          passe (la vôtre, ou une boîte partagée ou d'association) en tapant son adresse. Votre mot
+          de passe n'est conservé que si vous cochez « Se souvenir », et seulement sur votre
+          appareil, chiffré avec la clé de cet appareil, avec l'adresse de la boîte qu'il ouvre ; il
+          est effacé à la déconnexion. Sur iPhone, si vous activez « Notifications de nouveaux mails
+          » avec le mot de passe retenu, Canari retient seulement que cet appareil le demande, et
+          lui envoie toutes les dix minutes une notification silencieuse qui ne contient rien
+          d'autre que son type : c'est votre iPhone qui consulte alors votre boîte et affiche ce qui
+          est nouveau ; le serveur n'apprend ni votre adresse, ni vos mails, ni leur nombre. Ce
+          choix est effacé quand vous désactivez la fonction, à la déconnexion et à la suppression
+          du compte. Les images distantes d'un mail ne sont chargées que si vous le demandez pour ce
+          mail, pour qu'aucun expéditeur ne sache quand et où vous l'avez lu (principe 3, votre
+          attention n'est pas à vendre).
         </dd>
       </div>
       <div>
@@ -198,18 +217,21 @@
       <div>
         <dt>Communautés et salons</dt>
         <dd>
-          Les messages de salon sont chiffrés de bout en bout ; le nom des communautés et des
-          salons, leurs membres et les accusés de lecture affichés dans un salon sont connus du
-          serveur. Quand un message de salon est supprimé, le serveur garde son auteur et son
-          identifiant aléatoire pendant 30 jours, pour ne pas le republier si l'application renvoie
-          un envoi interrompu. Le pseudo qu'un modérateur donne à un membre dans une communauté est
-          connu du serveur, avec qui l'a défini et quand ; il peut être signalé, il disparaît quand
-          le membre quitte la communauté ou supprime son compte, et le nom de celui qui l'a défini
-          est effacé à la suppression de son compte. Quand un salon est réglé sur « Mentions », le
-          serveur garde, pour chaque message qui nomme un membre, l'identifiant du message, celui du
-          membre nommé et l'heure, uniquement pour compter ce qui le nomme ; cette ligne est effacée
-          dès que le membre a lu le message, quand le message est supprimé, quand le membre quitte
-          la communauté ou supprime son compte.
+          Les messages de salon sont chiffrés de bout en bout. Le nom des communautés et des salons
+          et les libellés des rôles sont aussi chiffrés : le serveur n'en conserve qu'une copie
+          qu'il ne peut pas lire, en plus de la copie en clair que les versions plus anciennes de
+          l'application lisent encore, supprimée à terme. Les membres d'une communauté et les
+          accusés de lecture affichés dans un salon restent connus du serveur. Quand un message de
+          salon est supprimé, le serveur garde son auteur et son identifiant aléatoire pendant 30
+          jours, pour ne pas le republier si l'application renvoie un envoi interrompu. Le pseudo
+          qu'un modérateur donne à un membre dans une communauté est connu du serveur, avec qui l'a
+          défini et quand ; il peut être signalé, il disparaît quand le membre quitte la communauté
+          ou supprime son compte, et le nom de celui qui l'a défini est effacé à la suppression de
+          son compte. Quand un salon est réglé sur « Mentions », le serveur garde, pour chaque
+          message qui nomme un membre, l'identifiant du message, celui du membre nommé et l'heure,
+          uniquement pour compter ce qui le nomme ; cette ligne est effacée dès que le membre a lu
+          le message, quand le message est supprimé, quand le membre quitte la communauté ou
+          supprime son compte.
         </dd>
       </div>
       <div>
@@ -283,13 +305,24 @@
           donné. Les messages du chat sont chiffrés avec la même clé ; leur auteur est connu du
           serveur et son nom est affiché aux autres spectateurs. Les réactions (cœur, rire, bravo,
           feu, poussin) ne sont pas chiffrées : le serveur enregistre qui réagit et compte les
-          réactions. <strong>Rediffusion :</strong> un direct d'au moins 30 secondes devient une publication
-          de rediffusion, visible par le même public que le direct pendant la durée indiquée en section
-          6, avec le temps qu'il lui reste ; elle garde au plus les 3 dernières heures de la vidéo (les
-          mêmes segments chiffrés, avec la clé du direct et sa dernière image d'aperçu), son titre comme
-          texte, et reçoit commentaires et réactions comme une publication. Le chat et les réactions du
-          direct ne sont pas rediffusés : ils sont supprimés quand la rediffusion est publiée. Elle ne
-          peut être ni republiée ni repartagée dans un fil ; ceux qui peuvent la voir peuvent l'enregistrer
+          réactions. <strong>Rediffusion :</strong> un direct d'au moins 30 secondes devient une
+          publication de rediffusion, visible par le même public que le direct pendant la durée
+          indiquée en section 6, avec le temps qu'il lui reste ; elle garde au plus les 3 dernières
+          heures de la vidéo (les mêmes segments chiffrés, avec la clé du direct et sa dernière
+          image d'aperçu), son titre comme texte, et reçoit commentaires et réactions comme une
+          publication. Les réactions du direct ne sont pas rediffusées : elles sont supprimées quand
+          la rediffusion est publiée. <strong>Chat conservé avec la rediffusion :</strong> lorsque l'app
+          l'indique sous la zone de saisie du chat (« Tes messages sont conservés avec la rediffusion
+          »), les messages que vous envoyez pendant que cette indication est affichée sont conservés avec
+          la rediffusion (c'est enregistré pour chaque message au moment de l'envoi, jamais déduit ensuite
+          : un message écrit avant l'indication, ou depuis une version de l'app qui ne l'affiche pas,
+          est supprimé à la publication), toujours chiffrés avec la clé du direct, avec leur place dans
+          la vidéo, et supprimés avec elle (au plus 3 jours, jamais plus), quelle que soit la cause de
+          la suppression. Les messages masqués, ceux d'un spectateur retiré et ceux antérieurs à la première
+          image ne sont pas conservés. Vous pouvez retirer vous-même un de vos messages de la rediffusion
+          à tout moment, et la suppression de votre compte supprime vos messages. Sans cette indication,
+          le chat n'est pas rediffusé : il est supprimé quand la rediffusion est publiée. Elle ne peut
+          être ni republiée ni repartagée dans un fil ; ceux qui peuvent la voir peuvent l'enregistrer
           sur leur appareil, comme un CanaReel. Aucune notification ne l'annonce, et la regarder ne prend
           pas de place de spectateur. Un direct coupé par la modération ou arrêté par la suppression du
           compte n'en laisse pas, et la suppression du compte de la personne qui diffusait met fin à ses
@@ -427,6 +460,29 @@
           (sept jours) et le nombre de suggestions reçues chaque semaine (quatorze jours après la
           fin de la semaine). Une tendance pour une publication que cet appareil a déjà affichée ne
           vous est pas notifiée ; cette vérification se fait sur l'appareil (section 7).
+        </dd>
+      </div>
+      <div>
+        <dt>Notification « Nouvelles photos de toi » (MiGallery)</dt>
+        <dd>
+          Quand de nouvelles photos vous concernent, MiGallery (association MiTV) le dit à Canari,
+          qui ne vous prévient que si vous avez activé la notification « Nouvelles photos de toi sur
+          MiGallery » dans Paramètres &gt; Notifications. MiGallery ne sait pas si vous l'avez
+          activée : il envoie à Canari votre identifiant MiConnect et deux nombres, celui des
+          nouvelles photos et celui des photos à confirmer de votre côté. Aucune photo, aucune
+          donnée de visage, aucun nom d'album ne quitte MiGallery. Canari vérifie ces nombres puis
+          les jette : ils ne sont ni enregistrés ni écrits dans les journaux, pour aucune personne.
+          Canari garde seulement un reçu par envoi de MiGallery (la source, une clé qui évite
+          d'envoyer deux fois, le nombre de destinataires, aucune personne), 90 jours, et, pour les
+          seules personnes qui ont activé cette notification, une ligne d'attente avec l'identifiant
+          du compte, supprimée dès que la notification est remise et avec le compte à son
+          effacement. La notification est une phrase fixe (« Nouvelles photos de toi »), sans
+          nombre, sans photo et sans nom : Google et Apple n'en voient rien d'autre. Elle n'est
+          envoyée qu'à un téléphone en notifications sans contenu. Elle est désactivée par défaut ;
+          vous la coupez en un geste, dans les mêmes réglages, et Canari ne vous envoie alors plus
+          rien. De son côté, MiGallery garde la liste des couples (membre, photo) déjà annoncés,
+          pour ne pas annoncer deux fois la même photo ; cette liste est effacée au retrait de votre
+          accord de reconnaissance faciale et à la suppression de votre compte MiGallery.
         </dd>
       </div>
       <div>
@@ -695,23 +751,30 @@
           qu'une erreur puisse être réparée ; ce n'est jamais réécrit et vous pouvez écrire une
           nouvelle bio. Le texte effacé est supprimé au bout de 90 jours ; il reste alors seulement
           la trace de l'acte (qui, sa fonction, le motif, la date), qui disparaît avec votre compte.
-          Chaque acte de modération (masquer, supprimer, couper un direct, restreindre un compte,
-          traiter un signalement, ouvrir un contenu non publié pour le modérer...) est inscrit dans
-          un journal : l'acte, qui l'a fait et à quel titre, le contenu ou la personne visés, le
-          lieu (l'association, le BDE ou l'institution), le motif s'il y en a un, la date. Ce
-          journal est lu par les autres modérateurs du même lieu et par l'administration de la
-          plateforme. Une personne ne lit pas les actes qui visent son compte ou ses publications et
-          directs ; pour un commentaire ou une ligne de chat, le journal ne garde pas son auteur
-          mais la publication ou le direct où il se trouvait, que seul leur auteur ne lit pas. Il
-          est supprimé au bout de 90 jours, et votre nom en sort à la suppression de votre compte.
-          Quand un modérateur ou l'administration masque ou supprime votre publication, votre
-          commentaire ou votre rediffusion, ou restreint votre compte, une notification de l'app
-          vous dit quel lieu (l'administration de Canari, un BDE ou une institution) est à l'origine
-          de l'acte et, s'il y en a un, le motif, jamais la personne qui l'a décidé ; elle est
-          écrite à partir de ce journal, n'est jamais envoyée sur votre téléphone, se désactive dans
-          les réglages de notifications (« Avis de modération »), ce qui ne retire pas les avis déjà
-          affichés, et est conservée comme vos autres notifications ; celle d'un CanaReel survit à
-          la suppression du CanaReel.
+          Un administrateur de la plateforme peut suspendre votre compte dans Canari seulement
+          (MiConnect n'est pas concerné), pour un motif écrit qui vous est montré avec la date : vos
+          sessions s'arrêtent, mais rien de vos messages ni de vos appareils n'est lu ni effacé, les
+          autres membres de vos conversations n'en sont pas informés, et la levée de la suspension
+          vous laisse retrouver votre compte en vous reconnectant. La suspension et sa levée sont
+          inscrites (qui, pour qui, le motif, la date), pour l'administration de la plateforme
+          seule, et cette trace disparaît avec votre compte. Chaque acte de modération (masquer,
+          supprimer, couper un direct, restreindre un compte, traiter un signalement, ouvrir un
+          contenu non publié pour le modérer...) est inscrit dans un journal : l'acte, qui l'a fait
+          et à quel titre, le contenu ou la personne visés, le lieu (l'association, le BDE ou
+          l'institution), le motif s'il y en a un, la date. Ce journal est lu par les autres
+          modérateurs du même lieu et par l'administration de la plateforme. Une personne ne lit pas
+          les actes qui visent son compte ou ses publications et directs ; pour un commentaire ou
+          une ligne de chat, le journal ne garde pas son auteur mais la publication ou le direct où
+          il se trouvait, que seul leur auteur ne lit pas. Il est supprimé au bout de 90 jours, et
+          votre nom en sort à la suppression de votre compte. Quand un modérateur ou
+          l'administration masque ou supprime votre publication, votre commentaire ou votre
+          rediffusion, ou restreint votre compte, une notification de l'app vous dit quel lieu
+          (l'administration de Canari, un BDE ou une institution) est à l'origine de l'acte et, s'il
+          y en a un, le motif, jamais la personne qui l'a décidé ; elle est écrite à partir de ce
+          journal, n'est jamais envoyée sur votre téléphone, se désactive dans les réglages de
+          notifications (« Avis de modération »), ce qui ne retire pas les avis déjà affichés, et
+          est conservée comme vos autres notifications ; celle d'un CanaReel survit à la suppression
+          du CanaReel.
         </dd>
       </div>
       <div>
@@ -784,6 +847,48 @@
         </dd>
       </div>
       <div>
+        <dt>Signalement de violences sexistes et sexuelles</dt>
+        <dd>
+          Canari peut héberger un dispositif de signalement des violences sexistes et sexuelles, du
+          harcèlement et des discriminations, dont les référents sont nommés dans l'application.
+          Aucun n'est ouvert pour l'instant. Un signalement et la conversation qui le suit sont
+          chiffrés sur votre appareil pour les seuls référents que vous gardez : Canari ne peut pas
+          les lire. Vous pouvez signaler sans compte, ou depuis votre compte sans dire qui vous êtes
+          : votre appareil passe alors par un canal qui n'envoie ni compte, ni cookie, ni
+          identifiant, et les services de Canari ne gardent ni votre adresse IP ni l'heure précise.
+          Si vous signez votre témoignage, les référents savent qu'il vient de vous. Le serveur
+          garde le témoignage, la conversation et les pièces jointes sous forme chiffrée (les
+          fichiers complétés jusqu'à une taille type), la semaine de chaque message et sa classe de
+          taille, les appareils de référents qui peuvent le lire (et donc les référents que vous
+          avez écartés), un identifiant de dossier et l'empreinte de votre code de suivi. Ce code
+          n'est gardé ni par Canari ni sur votre téléphone : vous seul le détenez, et un code perdu
+          ne peut pas être redonné. La liste signée de l'équipe désigne chaque référent par
+          l'identifiant de son compte ; leurs notes sur un dossier sont chiffrées comme lui, et,
+          s'ils l'activent, une notification sans contenu leur signale une nouvelle activité. La
+          machine de l'École qui héberge Canari note encore, comme pour toute requête, l'adresse IP,
+          l'heure et l'adresse de la page dans son journal (section 6) : nous demandons à l'École de
+          ne plus le faire pour ces pages avant l'ouverture d'un dispositif réel. Le réseau d'où
+          vous écrivez peut aussi garder votre adresse. La version web est servie par notre serveur
+          ; l'application installée est plus sûre, et la page le dit. L'état de votre dossier (reçu,
+          pris en charge, clos, retiré) est écrit dans le dossier lui-même, que les référents et
+          vous lisez ; le serveur n'en garde que ce qui lui sert à agir, par semaine : son état, la
+          semaine de clôture et la semaine de destruction prévue. Un dossier clos ou retiré est
+          détruit par la machine cinq ans après sa clôture ou son retrait, et le dispositif peut
+          fixer une autre durée, que vous voyez ; les référents ne peuvent que la prolonger, par une
+          décision inscrite dans le dossier. Vous pouvez retirer votre signalement (les référents
+          n'agissent plus, rien n'est effacé) ou demander l'effacement du dossier, qui a lieu au
+          bout de quatorze jours, ou du délai que fixe le dispositif, et que vous pouvez annuler
+          pendant ce délai, depuis n'importe quel appareil, avec votre code. Un référent ne peut
+          exporter votre dossier en PDF qu'avec votre consentement, valable pour un seul export ; le
+          fichier est fabriqué sur son téléphone, sans passer par notre serveur, et l'export est
+          inscrit dans le dossier. Un effacement atteint la base de données en service, pas les
+          sauvegardes, où la donnée peut subsister jusqu'à 14 jours, ni un PDF déjà exporté sur le
+          téléphone d'un référent. Quand un dossier est détruit, le serveur ne garde de lui qu'un
+          identifiant opaque, sans aucun contenu, jusqu'à ce que chaque téléphone de référent ait
+          confirmé avoir supprimé sa copie ; il est alors effacé.
+        </dd>
+      </div>
+      <div>
         <dt>Cotisations des anciennes bases (personnes sans compte)</dt>
         <dd>
           Pour permettre aux cotisants du BDE et du Cercle d'avant Canari de retrouver leur
@@ -814,17 +919,17 @@
         <tbody>
           <tr>
             <td>Compte, profil, annuaire</td>
-            <td
-              >Vous reconnaître, vous permettre de trouver et d'être trouvé par tout membre
-              connecté, grâce à l'annuaire des membres</td
-            >
+            <td>
+              Vous reconnaître, vous permettre de trouver et d'être trouvé par tout membre connecté,
+              grâce à l'annuaire des membres
+            </td>
             <td>Exécution du service (6.1.b)</td>
           </tr>
           <tr>
             <td>Messagerie, communautés, salons</td>
-            <td
-              >Acheminer et synchroniser vos messages chiffrés entre vos appareils et vos contacts</td
-            >
+            <td>
+              Acheminer et synchroniser vos messages chiffrés entre vos appareils et vos contacts
+            </td>
             <td>Exécution du service (6.1.b)</td>
           </tr>
           <tr>
@@ -833,21 +938,35 @@
             <td>Exécution du service (6.1.b)</td>
           </tr>
           <tr>
+            <td>Notification « Nouvelles photos de toi » (MiGallery)</td>
+            <td>
+              Vous prévenir, par une phrase fixe, que de nouvelles photos vous concernent sur
+              MiGallery
+            </td>
+            <td>
+              Consentement (6.1.a) pour la notification elle-même : réglage activé par vous,
+              désactivé par défaut, retirable en un geste dans Paramètres &gt; Notifications.
+              Intérêt légitime (6.1.f) pour la transmission par MiGallery et la vérification par
+              Canari des deux nombres (des nombres seuls, jetés dès leur réception, sans profil
+              constitué)
+            </td>
+          </tr>
+          <tr>
             <td>Directs, chat et réactions</td>
-            <td
-              >Diffuser un direct aux membres autorisés et prévenir son public : pour le direct
-              d'une association, chaque membre que ses règles ou son adhésion atteignent ; pour le
-              direct d'un membre, ses abonnés acceptés ; conserver votre acceptation des règles du
-              direct, condition pour en lancer un</td
-            >
+            <td>
+              Diffuser un direct aux membres autorisés et prévenir son public : pour le direct d'une
+              association, chaque membre que ses règles ou son adhésion atteignent ; pour le direct
+              d'un membre, ses abonnés acceptés ; conserver votre acceptation des règles du direct,
+              condition pour en lancer un
+            </td>
             <td>Exécution du service (6.1.b)</td>
           </tr>
           <tr>
             <td>Anniversaire</td>
-            <td
-              >Montrer la date à l'audience que vous avez choisie, marquer le jour d'un cercle
-              festif et en prévenir vos abonnés acceptés qui peuvent voir la date</td
-            >
+            <td>
+              Montrer la date à l'audience que vous avez choisie, marquer le jour d'un cercle festif
+              et en prévenir vos abonnés acceptés qui peuvent voir la date
+            </td>
             <td>Exécution du service (6.1.b) ; facultatif, retirable à tout moment</td>
           </tr>
           <tr>
@@ -1013,7 +1132,9 @@
         <p class="legal-block-title">Services de l'écosystème</p>
         <p>
           <strong>MiConnect</strong> (connexion) transmet votre profil à Canari.
-          <strong>MiGallery</strong> (association MiTV) fournit les photos de profil.
+          <strong>MiGallery</strong> (association MiTV) fournit les photos de profil et, si vous
+          avez activé la notification « Nouvelles photos de toi », envoie à Canari deux nombres vous
+          concernant (nouvelles photos, photos à confirmer), sans photo ni donnée de visage.
           <strong>Le Cercle</strong> reçoit, pour un rechargement de votre solde au bar, l'identifiant
           du compte, le montant et la référence du paiement.
         </p>
@@ -1079,17 +1200,17 @@
           </tr>
           <tr>
             <td>Parties CanaQuiz (pseudonyme, personnage, réponses, points)</td>
-            <td
-              >30 jours après la fin de la partie (après sa création si elle n'a jamais été
-              terminée), puis supprimées automatiquement</td
-            >
+            <td>
+              30 jours après la fin de la partie (après sa création si elle n'a jamais été
+              terminée), puis supprimées automatiquement
+            </td>
           </tr>
           <tr>
             <td>Journal de diagnostic envoyé à l'équipe</td>
-            <td
-              >30 jours après l'envoi, puis supprimé automatiquement ; supprimé aussi à la
-              suppression du compte</td
-            >
+            <td>
+              30 jours après l'envoi, puis supprimé automatiquement ; supprimé aussi à la
+              suppression du compte
+            </td>
           </tr>
           <tr>
             <td>Sessions de connexion, et leur clé de restauration sur Android</td>
@@ -1100,14 +1221,14 @@
             <td>Effacée à la déconnexion de l'appareil, 90 secondes au plus après</td>
           </tr>
           <tr>
-            <td
-              >Statistiques d'utilisation : compteurs qui reçoivent une empreinte du compte calculée
-              avec une clé secrète</td
-            >
-            <td
-              >40 jours (30 pour ceux d'une heure) ; les chiffres d'ensemble qui en sont tirés, sans
-              limite</td
-            >
+            <td>
+              Statistiques d'utilisation : compteurs qui reçoivent une empreinte du compte calculée
+              avec une clé secrète
+            </td>
+            <td>
+              40 jours (30 pour ceux d'une heure) ; les chiffres d'ensemble qui en sont tirés, sans
+              limite
+            </td>
           </tr>
           <tr>
             <td>Messages privés en attente de remise (chiffrés)</td>
@@ -1181,9 +1302,9 @@
           </tr>
           <tr>
             <td>Démineur : parties classées, scores, exclusions du classement</td>
-            <td
-              >Jusqu'à la suppression du compte ; un score retiré par la modération est supprimé</td
-            >
+            <td>
+              Jusqu'à la suppression du compte ; un score retiré par la modération est supprimé
+            </td>
           </tr>
           <tr>
             <td>
@@ -1193,18 +1314,19 @@
             <td>
               L'image d'aperçu est remplacée environ toutes les 16 secondes, et la précédente est
               conservée jusqu'au remplacement suivant : une image d'aperçu vit donc environ 32
-              secondes. Avec une rediffusion, le chat et les réactions sont supprimés quand elle est
-              publiée, peu après la fin du direct, et la vidéo et la dernière image d'aperçu sont
-              gardées avec elle (ligne précédente), tout comme la fiche du direct (titre, personne
-              qui diffuse, association, heures) et la liste des spectateurs retirés, jusqu'à la
-              suppression de la rediffusion. Un direct sans rediffusion est entièrement supprimé à
-              sa fin (par vous, après 60 secondes sans vidéo, par une coupure de la modération ou à
-              la suppression de votre compte). Après une coupure, la vidéo est supprimée aussitôt ;
-              après la suppression du compte, dans les 30 secondes ; à une autre fin, elle l'est une
-              fois que les derniers spectateurs ont fini de la recevoir, en principe dans la minute.
-              Une suppression qui échoue est reprise toutes les 30 secondes. Un segment mis en cache
-              par notre serveur web ou par l'appareil d'un spectateur : deux minutes au plus après
-              sa dernière lecture
+              secondes. Avec une rediffusion, les réactions sont supprimées quand elle est publiée,
+              peu après la fin du direct (le chat aussi, sauf s'il est conservé avec la rediffusion
+              : il est alors supprimé avec elle, section Directs), et la vidéo et la dernière image
+              d'aperçu sont gardées avec elle (ligne précédente), tout comme la fiche du direct
+              (titre, personne qui diffuse, association, heures) et la liste des spectateurs
+              retirés, jusqu'à la suppression de la rediffusion. Un direct sans rediffusion est
+              entièrement supprimé à sa fin (par vous, après 60 secondes sans vidéo, par une coupure
+              de la modération ou à la suppression de votre compte). Après une coupure, la vidéo est
+              supprimée aussitôt ; après la suppression du compte, dans les 30 secondes ; à une
+              autre fin, elle l'est une fois que les derniers spectateurs ont fini de la recevoir,
+              en principe dans la minute. Une suppression qui échoue est reprise toutes les 30
+              secondes. Un segment mis en cache par notre serveur web ou par l'appareil d'un
+              spectateur : deux minutes au plus après sa dernière lecture
             </td>
           </tr>
           <tr>
@@ -1227,10 +1349,10 @@
           </tr>
           <tr>
             <td>Coupure d'un direct par la modération</td>
-            <td
-              >90 jours ; elle compte pendant ce délai dans les sanctions des conditions
-              d'utilisation</td
-            >
+            <td>
+              90 jours ; elle compte pendant ce délai dans les sanctions des conditions
+              d'utilisation
+            </td>
           </tr>
           <tr>
             <td>Retrait du droit de lancer un direct</td>
@@ -1281,10 +1403,10 @@
           </tr>
           <tr>
             <td>Documents d'une association</td>
-            <td
-              >Tant que l'association les conserve, y compris après la suppression du compte qui les
-              a déposés</td
-            >
+            <td>
+              Tant que l'association les conserve, y compris après la suppression du compte qui les
+              a déposés
+            </td>
           </tr>
           <tr>
             <td>Fichiers déposés dans un formulaire</td>
@@ -1325,10 +1447,10 @@
           </tr>
           <tr>
             <td>Jeton de notification</td>
-            <td
-              >Supprimé à la déconnexion ou à la suppression du compte ; 90 jours au plus sans
-              renouvellement</td
-            >
+            <td>
+              Supprimé à la déconnexion ou à la suppression du compte ; 90 jours au plus sans
+              renouvellement
+            </td>
           </tr>
           <tr>
             <td>État d'un appel sur le serveur (conversation, appelant, appareils, heure)</td>
@@ -1366,10 +1488,10 @@
           </tr>
           <tr>
             <td>Bio effacée par la modération (texte effacé, motif, fonction de l'auteur)</td>
-            <td
-              >Texte effacé : 90 jours. Trace de l'acte (auteur, fonction, motif, date) : aussi
-              longtemps que votre compte, supprimée avec lui</td
-            >
+            <td>
+              Texte effacé : 90 jours. Trace de l'acte (auteur, fonction, motif, date) : aussi
+              longtemps que votre compte, supprimée avec lui
+            </td>
           </tr>
           <tr>
             <td>Achats, paiements et remboursements</td>
@@ -1380,11 +1502,29 @@
             </td>
           </tr>
           <tr>
+            <td>Dossiers de signalement (violences sexistes et sexuelles)</td>
+            <td>
+              Cinq ans après la clôture ou le retrait du dossier, durée que chaque dispositif peut
+              modifier et que les référents peuvent seulement prolonger, par une décision inscrite
+              dans le dossier ; quatorze jours après une demande d'effacement, délai que chaque
+              dispositif peut modifier et que la personne peut annuler
+            </td>
+          </tr>
+          <tr>
+            <td>Notification « Nouvelles photos de toi » (MiGallery)</td>
+            <td>
+              Les nombres reçus de MiGallery ne sont pas conservés. Reçu d'envoi (sans personne) :
+              90 jours. Ligne d'attente (identifiant du compte, uniquement si vous avez activé la
+              notification) : supprimée une fois la notification remise, ou, à défaut, au bout de 90
+              jours, et à l'effacement du compte
+            </td>
+          </tr>
+          <tr>
             <td>Journaux techniques (IP, date, requête)</td>
-            <td
-              >90 jours au plus ; cette limite est en cours de mise en place sur l'ensemble des
-              journaux</td
-            >
+            <td>
+              90 jours au plus ; cette limite est en cours de mise en place sur l'ensemble des
+              journaux
+            </td>
           </tr>
           <tr>
             <td>Cotisations des anciennes bases</td>
@@ -1452,15 +1592,15 @@
               Vos messages, l'état de chiffrement et la file d'envoi, chiffrés par une clé protégée
               par votre code PIN ; la liste des conversations (noms, dates) n'est pas chiffrée
             </td>
-            <td
-              >Sur l'appareil, jusqu'à l'effacement des données de l'application ou sa
-              désinstallation</td
-            >
+            <td>
+              Sur l'appareil, jusqu'à l'effacement des données de l'application ou sa
+              désinstallation
+            </td>
           </tr>
           <tr>
-            <td
-              >Copie des fichiers déjà ouverts et des logos d'association (stockage du navigateur)</td
-            >
+            <td>
+              Copie des fichiers déjà ouverts et des logos d'association (stockage du navigateur)
+            </td>
             <td>
               Les fichiers restent chiffrés ; la copie évite de les télécharger à nouveau. Sa taille
               est plafonnée (500 Mo par défaut, réglable dans Paramètres) et les logos sont limités
@@ -1491,12 +1631,12 @@
               &gt; Préférences) ; les notifications de message y confient aussi le nom et la photo
               de la conversation. Le système et l'écran d'accueil peuvent donc les afficher
             </td>
-            <td
-              >Effacés à la déconnexion (les suggestions aussi à la désactivation du réglage) ou à
-              la désinstallation. Un raccourci que vous avez épinglé sur l'écran d'accueil ne peut
-              pas être retiré par l'application : il est désactivé, et c'est le lanceur qui décide
-              s'il reste affiché</td
-            >
+            <td>
+              Effacés à la déconnexion (les suggestions aussi à la désactivation du réglage) ou à la
+              désinstallation. Un raccourci que vous avez épinglé sur l'écran d'accueil ne peut pas
+              être retiré par l'application : il est désactivé, et c'est le lanceur qui décide s'il
+              reste affiché
+            </td>
           </tr>
           <tr>
             <td>Suggestions de partage et notifications de message (application iPhone)</td>
@@ -1514,10 +1654,10 @@
               n'empêche pas cette transmission, comme sur Android. Rien de cela n'est envoyé à nos
               serveurs
             </td>
-            <td
-              >Effacés à la déconnexion ; les suggestions de partage aussi à la désactivation du
-              réglage, pas les données des notifications de message</td
-            >
+            <td>
+              Effacés à la déconnexion ; les suggestions de partage aussi à la désactivation du
+              réglage, pas les données des notifications de message
+            </td>
           </tr>
           <tr>
             <td>Publications déjà affichées (application et navigateur)</td>
@@ -1531,14 +1671,14 @@
               n'en est envoyé à nos serveurs, et une publication vue sur un autre appareil n'y est
               pas reconnue
             </td>
-            <td
-              >Publications : environ 25 heures après leur publication, 500 au plus (la copie de
+            <td>
+              Publications : environ 25 heures après leur publication, 500 au plus (la copie de
               l'application et du navigateur peut les garder jusqu'à la prochaine mise à jour de vos
               notifications par l'application) ; décisions sur les notifications : tant que
               celles-ci peuvent figurer dans votre cloche (90 jours). Effacées à la déconnexion, à
               la suppression du compte, à l'effacement des données de l'application ou à sa
-              désinstallation</td
-            >
+              désinstallation
+            </td>
           </tr>
           <tr>
             <td>Identifiant aléatoire <code>klipy_cid</code></td>
@@ -1551,10 +1691,10 @@
           </tr>
           <tr>
             <td>Journal de l'application</td>
-            <td
-              >Diagnostic ; expurgé des jetons et adresses, il ne quitte l'appareil que si vous
-              l'exportez</td
-            >
+            <td>
+              Diagnostic ; expurgé des jetons et adresses, il ne quitte l'appareil que si vous
+              l'exportez
+            </td>
             <td>2 Mo, les lignes les plus anciennes sont effacées</td>
           </tr>
           <tr>
@@ -1624,9 +1764,9 @@
     <h2>9. Âge minimum et mineurs</h2>
     <p>
       Canari est réservé aux membres de la communauté de l'École des Mines de Saint-Étienne qui
-      disposent d'un compte MiConnect. <strong
-        >Il n'est pas destiné aux personnes de moins de 15 ans</strong
-      >
+      disposent d'un compte MiConnect. <strong>
+        Il n'est pas destiné aux personnes de moins de 15 ans
+      </strong>
       : cet âge minimum est fixé par référence à l'article 45 de la loi Informatique et Libertés. Un élève
       mineur de 15 ans ou plus peut utiliser Canari et exercer lui-même ses droits (section 10). Si vous
       pensez qu'une personne de moins de 15 ans utilise Canari, écrivez à

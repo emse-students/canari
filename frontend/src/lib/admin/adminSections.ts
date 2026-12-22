@@ -16,7 +16,7 @@ import {
   BookUser,
   Building2,
   CalendarClock,
-  CalendarDays,
+  PartyPopper,
   ChartColumn,
   CirclePlus,
   Database,
@@ -258,7 +258,7 @@ const ENTRIES: readonly AdminEntry[] = [
     group: 'shortcuts',
     label: () => m.admin_card_global_calendar_label(),
     summary: () => m.admin_card_calendar_desc(),
-    icon: CalendarDays,
+    icon: PartyPopper,
     may: GLOBAL,
   },
 ];

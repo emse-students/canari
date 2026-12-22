@@ -30,6 +30,7 @@ import {
 } from 'typeorm';
 import * as crypto from 'crypto';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
+import { readAdmissionGateMode, type AdmissionGateMode } from '../utils/admission-gate-mode';
 import { describeFcmFailure, fcmErrorCode, isTerminalPushTokenError } from '../utils/fcm-errors';
 import Redis from 'ioredis';
 import {
@@ -66,9 +67,11 @@ import {
 } from '../utils/push-delivery-records';
 import { categoryOfDataPush, pushKindOf } from './push-category';
 import { appVersionAtLeast, MIN_APP_VERSION_DATA_KEY } from '../utils/app-version';
+import { WAKE_ONLY_DATA_KEY } from '../utils/wake-only-push';
+import { UNTRACED_DATA_KEY } from '../utils/untraced-push';
 import { readDisabledCategories, readGroupNotificationLevel } from './notification-preferences';
 import { MlsCommitLog } from '../entities/mls-commit-log.entity';
-import { MlsGroupInfo } from '../entities/mls-group-info.entity';
+import { MlsGroupInfo, type GroupInfoWriter } from '../entities/mls-group-info.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { resolveUserDisplayName, resolveUserDisplayNamesBatch } from '../utils/display-name';
 import { activeRevocationWhere } from '../utils/revocation';
@@ -91,6 +94,7 @@ import {
   salonIdOf,
 } from '../internal/distribution-entitlement';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
+import { lockFeedExclusive } from '../utils/group-endings';
 import {
   ADMITTED_SEAT,
   seatStillAwaits,
@@ -139,7 +143,6 @@ import { isBlockedBetween } from '../utils/user-blocks';
 import { findRoutesOfTargets } from '../utils/erasure-redis';
 import {
   MLS_WAKE_VERSION,
-  effectiveWakeVersion,
   isEnvelopeCapable,
   readPushMode,
   type PushMode,
@@ -423,6 +426,12 @@ export interface ValidateCommitResult {
    */
   userIds?: string[];
   /**
+   * On a refusal `admit_refused` from a KEY GROUP only: why each person is refused, so a client can
+   * tell a person who is not entitled (`not_entitled`) from one whose departure may yet be cancelled
+   * (`departure_in_progress`). `userIds` stays, for clients that read only it.
+   */
+  refused?: Array<{ userId: string; reason: AdmitRefusalReason }>;
+  /**
    * On a refusal `admit_redundant` only: the devices whose seat already holds the answer the commit
    * would give them, each with why ({@link redundantAdmissions}). Nothing advanced, and the ask that
    * led to the commit is ANSWERED - the client drops it, never rebuilds or retries it.
@@ -436,7 +445,9 @@ export interface ValidateCommitResult {
  * is a device with no KeyPackage row (revoked, erased, never registered); `already_active` is no
  * longer answered: an admit of a routed device refuses the whole commit (`admit_redundant`, read
  * under the seat lock), since dropping only the admit accepted a commit that replaced a leaf its
- * device holds; `not_entitled` / `departure_in_progress` are a key group's seat claim refusing it;
+ * device holds; `not_entitled` / `departure_in_progress` are NO LONGER answered as a dropped admit
+ * either (since 2026-12-22 a key group's seat claim refuses the whole commit, `admit_refused` with
+ * `refused: [{userId, reason}]`); they remain here for the refusal's reasons;
  * `not_enrolled` is no longer answered: a person the roster refuses
  * ({@link MessagingService.enrolAdmittedPeople}) refuses the whole commit instead.
  */
@@ -524,6 +535,19 @@ class EpochAdvanceLost extends Error {
 }
 
 /**
+ * Thrown inside the advance's transaction when the commit gate, armed, reads an external commit as an
+ * entry no member made (slice 5 of the admission fix-forward). The rollback undoes the advance; the
+ * catch below answers a duplicate of an accepted commit first, then counts the refusal in a separate
+ * autocommit statement and answers 403 `EXTERNAL_ENTRY_NOT_ADMITTED`. A type, never a message.
+ */
+class AdmissionRefused extends Error {
+  constructor() {
+    super('external entry not admitted');
+    this.name = 'AdmissionRefused';
+  }
+}
+
+/**
  * Thrown inside the advance's transaction when a seat this commit would write - its committer's, or
  * an admit's - stands on a claim an eviction in the group overtook (`utils/seat-eviction.ts`). The
  * generation is the group's, so the eviction may be of someone else: the whole commit rolls back
@@ -553,7 +577,9 @@ class SeatClaimOvertaken extends Error {
 class AdmitRefused extends Error {
   constructor(
     readonly userIds: string[],
-    readonly committerNotOnRoster: boolean
+    readonly committerNotOnRoster: boolean,
+    /** A key group's refusals carry why, per person; a conversation's carry none. */
+    readonly reasons: Array<{ userId: string; reason: AdmitRefusalReason }> | null = null
   ) {
     super(`admit refused: ${userIds.length} person(s)`);
     this.name = 'AdmitRefused';
@@ -1117,6 +1143,12 @@ export interface PullPage {
 }
 
 /** An accepted external commit's admission reading, counted after the lock is released. */
+/** The server's reading of an external commit's standing, see {@link MessagingService.readServerAdmission}. */
+type ServerAdmissionReading = {
+  reading: 'exempt' | 'holds-leaf' | 'no-leaf' | 'unread';
+  why: string;
+};
+
 type ServerAdmissionCount = {
   groupId: string;
   committer: string;
@@ -1470,6 +1502,15 @@ export class MessagingService {
       held.add(groupId);
     }
 
+    // THE PERSON'S ENDINGS-FEED LOCK, EXCLUSIVE, before any row goes: a concurrent feed read checks the
+    // key package and creates the device's cursor under this same lock, so it either finishes before
+    // this purge (the cursor is deleted below) or starts after it (no key package, no cursor) - never
+    // an orphan cursor that would pin the feed's pruning. NO CYCLE: this comes AFTER the seat locks,
+    // the order every feed writer takes them in (seat lock, then the feed lock shared), and a writer
+    // holding the feed lock in a group the seat locks above did not cover holds no row of these
+    // devices (their device rows and queue sit in the groups locked above; a seat admitted meanwhile
+    // makes the TRY above throw). A reader holds only the feed lock.
+    await lockFeedExclusive(manager, userId);
     for (const deviceId of inLockOrder) {
       const memberships = await manager.getRepository(DeviceGroupMembership).find({
         where: { userId, deviceId },
@@ -1501,6 +1542,11 @@ export class MessagingService {
         .getRepository(OneTimeKeyPackage)
         .delete({ userId, deviceId });
       await manager.getRepository(PushToken).delete({ userId, deviceId });
+      // The device's endings cursor goes with it, so a retired device never pins the feed's pruning.
+      await manager.query(
+        `DELETE FROM dm_ended_feed_cursors WHERE "userId" = $1 AND "deviceId" = $2`,
+        [userId, deviceId]
+      );
       const [owedRow] = (await manager.query(
         `INSERT INTO device_routes_owed ("userId", "deviceId", "groupIds") VALUES ($1, $2, $3) RETURNING id`,
         [userId, deviceId, groupIds]
@@ -2011,14 +2057,14 @@ export class MessagingService {
     // token's own `wakeVersion` (its binary declared it understands the MLS wake). The switch is read
     // only when some destination could take a wake, and never cached; an unreadable switch throws,
     // and this device's push is not sent (the fan-out logs it; the frame stays queued).
-    const pushMode = pushTokens.some((pt) => effectiveWakeVersion(pt) >= MLS_WAKE_VERSION)
+    const pushMode = pushTokens.some((pt) => pt.wakeVersion >= MLS_WAKE_VERSION)
       ? await readPushMode(this.groupRepo.manager, this.logger)
       : 'full';
     // A fan-out's devices share its batch's record; a lone send (the deferred push) records its own.
     const delivery = batch?.delivery ?? new PushDeliveryTally('message');
     try {
       for (const pt of pushTokens) {
-        const wake = pushMode === 'wake' && effectiveWakeVersion(pt) >= MLS_WAKE_VERSION;
+        const wake = pushMode === 'wake' && pt.wakeVersion >= MLS_WAKE_VERSION;
         try {
           delivery.attempted(pt);
           await getMessaging().send(
@@ -3273,15 +3319,11 @@ export class MessagingService {
         };
       }
 
-      // THE ORDERING POINT READS THE ADMISSION RULE'S ONE FACT - AND, DISARMED, REFUSES NOTHING.
-      // Slice 4 of the admission fix-forward (docs/wiki/protocols/admission-fix-forward.md): a
-      // refusal a member makes cannot be lifted without splitting the group, because the server has
-      // already moved the epoch past it; the only place a refusal leaves NOTHING behind is here,
-      // before the advance. Read under the lock, on the base this row holds at `baseEpoch` - the
-      // tree the entrant was served and every member judges. Counted after the ACCEPT below.
-      const serverAdmission = frame.external
-        ? await this.readServerAdmission(group, committer, deviceId, baseEpoch, traceId)
-        : null;
+      // THE ORDERING POINT'S READING OF THE ADMISSION RULE (slices 4 and 5 of the admission
+      // fix-forward, docs/wiki/protocols/admission-fix-forward.md): taken INSIDE the advance's
+      // transaction below, under the base row's lock, so nothing can replace the base between the
+      // reading and the advance. Set there; counted after the ACCEPT, or refused before it.
+      let serverAdmission = null as ServerAdmissionReading | null;
 
       // ADVANCE THE EPOCH AND PUBLISH ITS BASE IN ONE TRANSACTION.
       //
@@ -3352,6 +3394,14 @@ export class MessagingService {
         (await this.deviceGroupRepo.count({
           where: { groupId, userId: committer, status: 'active' as const, deviceId: Not(deviceId) },
         })) > 0;
+      // THE ADMISSION GATE'S SWITCH, READ BEFORE THE TRANSACTION: it is not state the advance must be
+      // consistent with, and a read that failed INSIDE it would abort the transaction (25P02 on the
+      // next statement). Only a commit the gate can judge asks (an external one into a group
+      // conversation); an unreadable switch reads `count`, logged at ERROR.
+      const gateMode: AdmissionGateMode =
+        frame.external && group.isGroup && distributionScopeOf(group) === null
+          ? await readAdmissionGateMode(this.groupRepo.manager, this.logger)
+          : 'count';
       // THE ADVANCE, THE BASE AND THE REPLAYABLE COMMIT LAND TOGETHER OR NOT AT ALL.
       //
       // The log row used to be written AFTER this transaction, best-effort, on the reasoning that
@@ -3379,7 +3429,8 @@ export class MessagingService {
           // transaction and an eviction always take their locks in the same order. In a key group
           // each admitted person was asked of social-service before any lock, against a claim
           // (`claimKeyGroupAdmits`); here the claim is re-read, a database read only, and a person
-          // not entitled, evicted since, or departing is not admitted.
+          // not entitled or departing refuses the WHOLE commit, one overtaken by an eviction
+          // refuses it retryably.
           await takeSeatLock(m, groupId);
           // THE COMMITTER'S SEAT IS WRITTEN IN THIS TRANSACTION, against its claim re-read here. An
           // external commit's leaf enters the tree with this advance, and so does a pending device's
@@ -3421,6 +3472,7 @@ export class MessagingService {
           }
           if (admitClaims) {
             const kept: typeof declaredAdmits = [];
+            const refusedPeople = new Map<string, AdmitRefusalReason>();
             for (const a of declaredAdmits) {
               const claim = admitClaims.get(a.userId);
               const refusal = claim ? await seatClaimHolds(m, claim) : 'not_entitled';
@@ -3438,10 +3490,26 @@ export class MessagingService {
                 );
                 throw new SeatClaimOvertaken('admit');
               }
+              // A PERSON NOT ENTITLED (or departing) REFUSES THE WHOLE COMMIT, as in a conversation
+              // ({@link AdmitRefused}): accepting it with the admit dropped merged a leaf no seat
+              // holds into every member's tree. Decided for every declared admit before the throw,
+              // so the answer names everyone at once and the client rebuilds once.
               this.logger.warn(
                 `[COMMIT][${traceId}] ADMIT_REFUSED group=${groupId} device=${a.userId}:${a.deviceId} reason=${refusal}`
               );
-              admitRefusalsInTx.push({ userId: a.userId, deviceId: a.deviceId, reason: refusal });
+              if (!refusedPeople.has(a.userId)) refusedPeople.set(a.userId, refusal);
+            }
+            if (refusedPeople.size > 0) {
+              this.logger.warn(
+                `[COMMIT][${traceId}] REJECT admit_refused group=${groupId} baseEpoch=${baseEpoch} ` +
+                  `users=${[...refusedPeople.keys()].map(cutUserId).join(',')} - key group: the commit would give ` +
+                  `them a leaf no seat holds; nothing advanced`
+              );
+              throw new AdmitRefused(
+                [...refusedPeople.keys()],
+                false,
+                [...refusedPeople].map(([userId, reason]) => ({ userId, reason }))
+              );
             }
             admitted = kept;
           }
@@ -3547,15 +3615,55 @@ export class MessagingService {
           // it under - so it is stable here. The base's own (`epochSeatGeneration` before this
           // write) orders every departure since against this commit ({@link enrolAdmittedPeople}).
           const seatGenerations = await this.readSeatGenerations(m, groupId);
-          const advance = await m
-            .getRepository(Group)
-            .update(
-              { id: groupId, activeEpoch: baseEpoch },
-              { activeEpoch: baseEpoch + 1, epochSeatGeneration: seatGenerations.current }
+          const advance = await m.getRepository(Group).update(
+            // `deletedAt IS NULL` is re-evaluated after any wait on the row: a deletion that
+            // committed meanwhile (`tombstoneGroups` sets it, then removes the group's rows) makes
+            // this match nothing, so a commit is never accepted on a deleted group.
+            { id: groupId, activeEpoch: baseEpoch, deletedAt: IsNull() },
+            { activeEpoch: baseEpoch + 1, epochSeatGeneration: seatGenerations.current }
+          );
+          if ((advance.affected ?? 0) !== 1) {
+            // TWO CAUSES, TOLD APART BY A FACT: the row is read again (a new statement, so it sees
+            // what committed while this one waited). A deleted group answers Gone, never
+            // `epoch_mismatch`: the client drops the conversation instead of rebuilding for ever.
+            const [now] = await m.getRepository(Group).find({
+              where: { id: groupId },
+              select: { id: true, deletedAt: true },
+            });
+            if (!now || now.deletedAt) {
+              this.logger.warn(
+                `[COMMIT][${traceId}] REJECT group_deleted group=${groupId} - the group ended while ` +
+                  `this commit waited on its row, so nothing of it is recorded`
+              );
+              throw new GoneException({ error: 'group_deleted', groupId });
+            }
+            throw new EpochAdvanceLost('epoch_moved');
+          }
+          // THE ADMISSION RULE'S ONE FACT, READ UNDER THE BASE ROW'S LOCK (slice 5, prerequisite B).
+          // LOCK ORDER, and it is load-bearing: `dm_groups` FIRST (the conditional advance just
+          // above holds that row), THEN `mls_group_info` (locked by this read, replaced by
+          // `putGroupInfo` below). `tombstoneGroups` takes the same two in the same order, so a
+          // commit and a group deletion on one group wait on each other and never cycle (a 40P01
+          // otherwise). Read here and not earlier for that reason alone.
+          // A no-leaf reading is refused here when the switch (read before the transaction, never
+          // inside it) is armed: the throw rolls back the advance above and every write before it,
+          // so the refusal leaves nothing behind. A failed read THROWS typed and fails the commit
+          // (a failed statement aborts a Postgres transaction, so there is no "unread" to fall back to).
+          if (frame.external) {
+            serverAdmission = await this.readServerAdmission(
+              m,
+              group,
+              committer,
+              deviceId,
+              baseEpoch,
+              traceId
             );
-          if ((advance.affected ?? 0) !== 1) throw new EpochAdvanceLost('epoch_moved');
+            if (serverAdmission.reading === 'no-leaf' && gateMode === 'refuse') {
+              throw new AdmissionRefused();
+            }
+          }
           if (newBase) {
-            const published = await this.putGroupInfo(groupId, newBase, baseEpoch + 1, m);
+            const published = await this.putGroupInfo(groupId, newBase, baseEpoch + 1, m, 'commit');
             if (!published.stored) {
               // Under the commit lock, with the epoch advanced to `baseEpoch + 1` in this very
               // transaction, nothing may already own that epoch's base: a refresh is held to
@@ -3787,6 +3895,7 @@ export class MessagingService {
           e instanceof AdmitRedundant ||
           e instanceof WelcomeSeatGone ||
           e instanceof AskNotAnswerable ||
+          e instanceof AdmissionRefused ||
           (e instanceof EpochAdvanceLost && e.lost === 'epoch_moved')
         ) {
           const duplicate = await this.answerIfAlreadyAccepted(
@@ -3797,6 +3906,30 @@ export class MessagingService {
             traceId
           );
           if (duplicate) return duplicate;
+        }
+        // THE GATE REFUSED AN ENTRY NO MEMBER MADE (a duplicate of an accepted commit was answered
+        // above): the transaction rolled back, so nothing of it stands. Counted AFTER the rollback,
+        // as one autocommit statement of its own, so the "owed before the flip" reading is a GROUP BY.
+        if (e instanceof AdmissionRefused) {
+          this.logger.warn(
+            `[ADMISSION_GATE][${traceId}] REFUSED group=${groupId} ` +
+              `entrant=${entrantEntryKey(committer, deviceId)} baseEpoch=${baseEpoch} - an entry no ` +
+              `member made, and the advance it had begun was rolled back`
+          );
+          await this.countGateRefusal({
+            groupId,
+            committer,
+            deviceId,
+            epoch: baseEpoch + 1,
+            traceId,
+          });
+          throw new ForbiddenException(
+            refusalBody(
+              RefusalCode.EXTERNAL_ENTRY_NOT_ADMITTED,
+              'this commit is not accepted: ask a member to add you',
+              { error: 'external_entry_not_admitted' }
+            )
+          );
         }
         // A seat this commit writes stood on a claim an eviction overtook: nothing was written, and
         // the client rebuilds the commit and submits it again (`RefusalCode.SEAT_CLAIM_OVERTAKEN`).
@@ -3823,6 +3956,7 @@ export class MessagingService {
                 currentEpoch: group.activeEpoch,
                 reason: 'admit_refused',
                 userIds: e.userIds,
+                ...(e.reasons ? { refused: e.reasons } : {}),
               };
         }
         // The seat already holds what the commit would give: nothing was written, and the ask that
@@ -4553,7 +4687,8 @@ export class MessagingService {
     groupId: string,
     groupInfo: string,
     baseEpoch: number,
-    manager?: EntityManager
+    manager?: EntityManager,
+    writtenBy: GroupInfoWriter = 'refresh'
   ): Promise<{ stored: boolean }> {
     // `manager` is passed by {@link validateCommit} ONLY, to write the base inside the very
     // transaction that advances the epoch it describes. Absent, this runs on its own connection,
@@ -4595,7 +4730,7 @@ export class MessagingService {
       const inserted = await repo
         .createQueryBuilder()
         .insert()
-        .values({ groupId, groupInfo, baseEpoch })
+        .values({ groupId, groupInfo, baseEpoch, writtenBy })
         .orIgnore()
         .execute();
       // REPORTED, NOT ASSUMED. `orIgnore` makes a lost race silent, and this branch used to answer
@@ -4614,7 +4749,7 @@ export class MessagingService {
     const advanced = await repo
       .createQueryBuilder()
       .update()
-      .set({ groupInfo, baseEpoch, updatedAt: () => 'now()' })
+      .set({ groupInfo, baseEpoch, writtenBy, updatedAt: () => 'now()' })
       .where('"groupId" = :groupId AND "baseEpoch" < :baseEpoch', {
         groupId,
         baseEpoch,
@@ -4866,7 +5001,7 @@ export class MessagingService {
 
   /**
    * The server's reading of an EXTERNAL commit against the admission rule, taken under the commit
-   * lock before the epoch moves (slice 4 of the admission fix-forward,
+   * lock inside the advance's transaction (slice 4 of the admission fix-forward,
    * docs/wiki/protocols/admission-fix-forward.md#slice-4---the-refusal-belongs-to-the-ordering-point-designed-2026-12-01):
    *
    * - `exempt`: a 1:1 conversation (its peer IS the conversation) or a key group (an external
@@ -4878,28 +5013,44 @@ export class MessagingService {
    * - `unread`: no base is stored at `baseEpoch`, its tree does not parse, or the read itself threw -
    *   the server cannot say, and `why` says which, rather than guessing either way.
    *
-   * DISARMED: this decides nothing and NEVER THROWS - a failed read is logged at ERROR and read as
-   * `unread`, so the commit goes on exactly as before; only the count reads it. The `unread` WARN is
-   * said once, by {@link countServerAdmission}, and only for a commit the gate accepted.
+   * Called INSIDE the advance's transaction, with the base row locked (slice 5, prerequisite B), and
+   * on a base only when an accepted commit wrote it (`writtenBy = 'commit'`, prerequisite A) -
+   * any other base reads `unread`. It decides nothing itself: the caller refuses a `no-leaf`
+   * reading when `admission_gate_mode` is `refuse`, and an `unread` one is never refused. A failed
+   * read is logged at ERROR and FAILS THE COMMIT, typed (503, retryable): a failed statement aborts
+   * the transaction this runs in. The `unread` WARN is said once, by
+   * {@link countServerAdmission}, and only for a commit the gate accepted.
    *
    * Not shared with {@link assertExternalRemoveIsOwnPriorLeaf}'s read of the same row: that check
-   * runs before the lock and refuses, this one runs under it and never does.
+   * runs before the lock and answers the Remove, this one answers the standing.
    */
   private async readServerAdmission(
+    manager: EntityManager,
     group: Pick<Group, 'id' | 'isGroup' | 'distributionWorkspaceId' | 'distributionChannelId'>,
     committer: string,
     deviceId: string,
     baseEpoch: number,
     traceId: string
-  ): Promise<{ reading: 'exempt' | 'holds-leaf' | 'no-leaf' | 'unread'; why: string }> {
+  ): Promise<ServerAdmissionReading> {
     if (!group.isGroup || distributionScopeOf(group) !== null)
       return { reading: 'exempt', why: '' };
     try {
-      const base = await this.groupInfoRepo.findOne({ where: { groupId: group.id } });
+      const base = await manager.getRepository(MlsGroupInfo).findOne({
+        where: { groupId: group.id },
+        lock: { mode: 'pessimistic_write' },
+      });
       if (!base || base.baseEpoch !== baseEpoch) {
         return {
           reading: 'unread',
           why: `no base at the commit's epoch ${baseEpoch} (stored=${base ? base.baseEpoch : 'none'})`,
+        };
+      }
+      // PROVENANCE (prerequisite A): only a base an accepted commit stored in its own transaction
+      // is one the gate can vouch for. A refresh route's, or a row older than the column, is not.
+      if (base.writtenBy !== 'commit') {
+        return {
+          reading: 'unread',
+          why: `the base at epoch ${baseEpoch} was not written by an accepted commit (writtenBy=${String(base.writtenBy)})`,
         };
       }
       const holds = groupInfoHoldsUser(base.groupInfo, committer);
@@ -4913,13 +5064,55 @@ export class MessagingService {
       );
       return { reading: holds ? 'holds-leaf' : 'no-leaf', why: '' };
     } catch (e) {
+      // INSIDE THE ADVANCE'S TRANSACTION A FAILED STATEMENT ABORTS IT, so reading on as "unread"
+      // would fail the next statement raw (25P02, a 500). The commit fails here instead, typed and
+      // retryable: the committer submits it again.
       this.logger.error(
         `[ADMISSION_GATE][${traceId}] the reading FAILED group=${group.id} ` +
-          `entrant=${entrantEntryKey(committer, deviceId)} baseEpoch=${baseEpoch} - read as ` +
-          `unread, the commit goes on: ` +
+          `entrant=${entrantEntryKey(committer, deviceId)} baseEpoch=${baseEpoch} - the commit ` +
+          `fails, retryable: ` +
           String(e).replace(/\s+/g, ' ').slice(0, 160)
       );
-      return { reading: 'unread', why: 'the read threw' };
+      throw new ServiceUnavailableException(
+        refusalBody(RefusalCode.ADMISSION_UNREADABLE, 'the commit could not be judged, retry', {
+          error: 'admission_unreadable',
+        })
+      );
+    }
+  }
+
+  /**
+   * Counts a REFUSED entry in `uninvited_entries` as `gate-refused`, keyed like {@link countServerAdmission}
+   * (the epoch the commit would have created), as ONE autocommit statement of its own AFTER the
+   * refusal's rollback. One row per distinct entrant device and epoch: a retry of the same refused commit is a
+   * `repeat`. Never throws - a failure is logged at ERROR and the refusal still stands.
+   */
+  private async countGateRefusal(count: {
+    groupId: string;
+    committer: string;
+    deviceId: string;
+    epoch: number;
+    traceId: string;
+  }): Promise<void> {
+    const entry: UninvitedEntryRow = {
+      groupId: count.groupId,
+      entrantUserDevice: entrantEntryKey(count.committer, count.deviceId),
+      epoch: String(count.epoch),
+      kind: 'gate-refused',
+      watchedFrom: '-',
+    };
+    try {
+      const first = await claimUninvitedEntry(this.groupRepo.manager, entry);
+      this.logger.log(
+        `[ADMISSION_GATE][${count.traceId}] ${first ? 'counted' : 'repeat'} kind=gate-refused ` +
+          `group=${count.groupId} entrant=${entry.entrantUserDevice} epoch=${entry.epoch}`
+      );
+    } catch (e) {
+      this.logger.error(
+        `[ADMISSION_GATE][${count.traceId}] NOT COUNTED kind=gate-refused group=${count.groupId} ` +
+          `entrant=${entry.entrantUserDevice} - the row could not be written: ` +
+          String(e).replace(/\s+/g, ' ').slice(0, 160)
+      );
     }
   }
 
@@ -4950,8 +5143,8 @@ export class MessagingService {
       // An entry no member made (or one the server could not read), merged by every member: WARN,
       // like the members' own line - once per accepted commit.
       this.logger.warn(
-        `[ADMISSION_GATE][${count.traceId}] ${first ? 'counted' : 'repeat'} ${said} - the rule is ` +
-          `disarmed, so the commit was accepted`
+        `[ADMISSION_GATE][${count.traceId}] ${first ? 'counted' : 'repeat'} ${said} - the commit was ` +
+          `accepted (a no-leaf reading refuses only when admission_gate_mode is refuse, an unread one never)`
       );
     } catch (e) {
       this.logger.error(
@@ -8776,6 +8969,14 @@ export class MessagingService {
    */
   private readonly withheldReported = new Map<string, number>();
 
+  /**
+   * The devices (`user:device`) already accused of pulling with no cursor, so the refusal is WRITTEN
+   * once per device per process and not once per live frame (a device behind the overlay pulls on
+   * every frame it is sent). IN-PROCESS for the same reason as {@link accusedTombstones}: it answers
+   * "have I already said this here"; the refusal itself is answered every time.
+   */
+  private readonly accusedCursorless = new Set<string>();
+
   async purgeOrphanGroups(
     groupIds: string[]
   ): Promise<{ deliverable: Set<string>; tombstoned: Set<string> }> {
@@ -9302,56 +9503,42 @@ export class MessagingService {
     deviceId: string,
     headerUserId: string | undefined,
     limit = 500,
-    after?: string,
     caps?: string,
     cursor?: string
   ): Promise<QueuedMessage[]> {
-    return (await this.pullMessages(userId, deviceId, headerUserId, limit, after, caps, cursor))
-      .rows;
+    return (await this.pullMessages(userId, deviceId, headerUserId, limit, caps, cursor)).rows;
   }
 
   /**
    * One page of the queued (undelivered) messages of a device, oldest first, and the answer to
    * "where does the next page start, and is there one".
    *
-   * TWO WAYS TO RESUME, SIDE BY SIDE (docs/wiki/legacy-compatibility.md, "Removal once `minClientVersion` passes the release carrying the keyset pull cursor"):
-   *  - `cursor`: the opaque KEYSET token this method hands back ({@link PullPage.next}), or
-   *    `start` for the first page (a request with no cursor is an installed app's), the
-   *    position `(createdAt at full resolution, id)` of the last row served. The next page is the
-   *    rows strictly after that pair, so a row is never listed twice and never skipped, whatever
-   *    shares an instant and whatever was acknowledged or inserted between two pages. A page may
-   *    end anywhere, tie groups included.
-   *  - `after`: the date an INSTALLED APP still sends (the last row's `createdAt` as a JSON date,
-   *    milliseconds). It cannot name a row, so its page keeps the rule that never ends inside a
-   *    group of rows sharing one instant, and compares at the resolution it was handed out in.
-   * `cursor` wins when both are sent. Inside one request the table is read in chunks by KEYSET too
-   * (never OFFSET), for both forms: a row deleted while a request is filling its page moves nothing.
+   * ONE WAY TO RESUME, THE KEYSET (docs/wiki/legacy-compatibility.md, "The keyset pull cursor is the only form"):
+   * `cursor` is the opaque token this method hands back ({@link PullPage.next}), or `start` for
+   * the first page. It names the position `(createdAt at full resolution, id)` of the last row
+   * served. The next page is the rows strictly after that pair, so a row is never listed twice and
+   * never skipped, whatever shares an instant and whatever was acknowledged or inserted between two
+   * pages. A page may end anywhere, tie groups included. A request with NO cursor is refused
+   * (`pull_cursor_required`, 400): the date form it used to mean was an installed app's, and no
+   * client that may connect speaks it any more. Inside one request the table is read in chunks by
+   * KEYSET too (never OFFSET): a row deleted while a request is filling its page moves nothing.
    */
   async pullMessages(
     userId: string,
     deviceId: string,
     headerUserId: string | undefined,
     limit = 500,
-    after?: string,
     caps?: string,
     cursor?: string
   ): Promise<PullPage> {
     let resume = cursor;
     for (let turn = 1; ; turn++) {
-      const page = await this.pullOnePage(
-        userId,
-        deviceId,
-        headerUserId,
-        limit,
-        after,
-        caps,
-        resume
-      );
+      const page = await this.pullOnePage(userId, deviceId, headerUserId, limit, caps, resume);
       // A KEYSET PAGE IS EMPTY ONLY AT AN END, EXCEPT PAST A CAP: when every row read was dropped as
       // undeliverable (a tombstoned group), the read goes on from where it stopped, so an empty body
       // is an end whatever happens to the paging headers on the way. Each turn moves the cursor past
       // at least one row, so it ends; and the turns are COUNTED (below) so one request stays bounded.
-      if (resume?.trim() && page.rows.length === 0 && !page.end && page.next) {
+      if (page.rows.length === 0 && !page.end && page.next) {
         // BOUNDED BY A COUNT: past PULL_MAX_EMPTY_TURNS the empty page goes out WITH its cursor and
         // `end: false` (`X-Pull-End: 0`), which a client follows by design.
         if (turn >= PULL_MAX_EMPTY_TURNS) {
@@ -9373,7 +9560,6 @@ export class MessagingService {
     deviceId: string,
     headerUserId: string | undefined,
     limit: number,
-    after: string | undefined,
     caps: string | undefined,
     cursor: string | undefined
   ): Promise<PullPage> {
@@ -9389,22 +9575,35 @@ export class MessagingService {
 
     const safeLimit = Math.min(Math.max(limit, 1), 1000);
     const keyset = cursor?.trim() ? cursor.trim() : undefined;
-    let position: PullPosition | null = null;
-    if (keyset) {
-      try {
-        position = keyset === PULL_CURSOR_START ? null : decodePullCursor(keyset);
-      } catch (e) {
+    if (!keyset) {
+      // THE DATE FORM IS GONE: a request naming no cursor is a client older than the keyset pull,
+      // below `minClientVersion`. Refused loudly and typed, never answered by guessing a start.
+      const key = `${safeUserId}:${safeDeviceId}`;
+      if (!this.accusedCursorless.has(key)) {
+        this.accusedCursorless.add(key);
         this.logger.warn(
-          `[MSG_FETCH][${traceId}] REFUSED a malformed pull cursor from ${safeUserId}`
+          `[MSG_FETCH][${traceId}] REFUSED a pull with no cursor from ${safeUserId} device=${safeDeviceId} - ` +
+            `the date form is no longer served (said once per device per process)`
         );
-        throw e;
       }
+      throw new BadRequestException({
+        error: 'pull_cursor_required',
+        message: 'the pending pull takes a keyset cursor (start for the first page)',
+      });
     }
-    const legacyAfter = keyset ? undefined : after?.trim() || undefined;
+    let position: PullPosition | null = null;
+    try {
+      position = keyset === PULL_CURSOR_START ? null : decodePullCursor(keyset);
+    } catch (e) {
+      this.logger.warn(
+        `[MSG_FETCH][${traceId}] REFUSED a malformed pull cursor from ${safeUserId}`
+      );
+      throw e;
+    }
 
     this.logger.log(
       `[MSG_FETCH][${traceId}] START user=${safeUserId} device=${safeDeviceId} limit=${safeLimit} ` +
-        `form=${keyset ? 'cursor' : legacyAfter ? 'after' : 'legacy-first'}`
+        `form=cursor`
     );
 
     // Fill the page up to a BYTE budget, reading the table in small chunks.
@@ -9438,16 +9637,6 @@ export class MessagingService {
         .addOrderBy('q.id', 'ASC')
         .limit(PENDING_FETCH_CHUNK_ROWS);
 
-      if (legacyAfter) {
-        // The installed app's cursor travelled as a JSON date, which is MILLISECONDS; a row written
-        // with the database default (`now()`, microseconds) is strictly greater than its own
-        // truncation, so `createdAt > :after` listed the last row of every capped page AGAIN at the
-        // head of the next one - and a device that had acknowledged it meanwhile saw a delivered
-        // row come back. Compare at the resolution the cursor was given.
-        qb.andWhere("date_trunc('milliseconds', q.createdAt) > :after", {
-          after: new Date(legacyAfter),
-        });
-      }
       if (position) {
         // THE KEYSET: strictly after the pair, in the order of the ORDER BY. Compared as a
         // zone-less `timestamp` against the column, never through a JS Date.
@@ -9487,8 +9676,6 @@ export class MessagingService {
 
       for (const row of served) {
         const size = row.proto?.length ?? 0;
-        const last = messages[messages.length - 1];
-        const sameInstant = last !== undefined && +row.createdAt === +last.createdAt;
 
         // ALWAYS at least one row: a frame bigger than the whole budget must still be deliverable,
         // or it blocks its device's queue permanently - which is the failure being fixed, not a
@@ -9498,12 +9685,8 @@ export class MessagingService {
           else if (messages.length >= safeLimit) cappedBy = 'rows';
         }
 
-        // A KEYSET PAGE MAY END ANYWHERE: the cursor names the last row, not an instant. The date
-        // form cannot, so its page never ends inside a group of rows sharing one `createdAt` (the
-        // client resumes with `createdAt > <last row seen>`, strict, and a split group would lose
-        // the rest of it permanently): such rows are taken even past the cap, so a page can exceed
-        // its budget by one group and never by more.
-        if (cappedBy !== null && (keyset !== undefined || !sameInstant)) {
+        // A KEYSET PAGE MAY END ANYWHERE: the cursor names the last row, not an instant.
+        if (cappedBy !== null) {
           done = true;
           break;
         }
@@ -9800,7 +9983,8 @@ export class MessagingService {
     tokens: PushToken[],
     userId: string,
     minAppVersion: string | undefined,
-    traceId: string
+    traceId: string,
+    untraced = false
   ): Promise<PushToken[]> {
     if (!minAppVersion || tokens.length === 0) return tokens;
     const rows = await this.keyPackageRepo.find({
@@ -9817,7 +10001,7 @@ export class MessagingService {
     // Said only when the floor DID something: since every push key carries its floor (#3312), a
     // line per push where every device meets it would be noise.
     const skipped = tokens.length - kept.length;
-    if (skipped > 0 || unknown > 0) {
+    if ((skipped > 0 || unknown > 0) && !untraced) {
       this.logger.log(
         `[SOCIAL_PUSH][${traceId}] floor=${minAppVersion} user=${userId}: ${skipped} device(s) below it skipped, ${unknown} of unknown build kept`
       );
@@ -9860,7 +10044,7 @@ export class MessagingService {
    * envelope.
    *
    * Two locks, ANDed, as for an MLS frame: the estate's `push_mode` (read once per send by
-   * {@link readEnvelopeWakeMode} and passed in) and the token's `effectiveWakeVersion >=
+   * {@link readEnvelopeWakeMode} and passed in) and the token's `wakeVersion >=
    * ENVELOPE_WAKE_VERSION`. When the switch reads `wake`, the push is stored once per capable device
    * (`storeEnvelopes`, ONE transaction for this account) BEFORE any wake leaves, so a device that
    * fetches at once finds it.
@@ -9953,7 +10137,19 @@ export class MessagingService {
   ): Promise<{ sent: number; failed: number }> {
     // The floor is read here and NEVER forwarded: it is an instruction to the server, not a field a
     // device should see.
-    const { [MIN_APP_VERSION_DATA_KEY]: minAppVersion, ...data } = rawData;
+    const {
+      [MIN_APP_VERSION_DATA_KEY]: minAppVersion,
+      [UNTRACED_DATA_KEY]: untracedFlag,
+      [WAKE_ONLY_DATA_KEY]: wakeOnlyFlag,
+      ...data
+    } = rawData;
+    const wakeOnly = wakeOnlyFlag === 'true';
+    // AN UNTRACED PUSH IS DATED NOWHERE HERE (utils/untraced-push.ts): what a working send would log
+    // is not said, and a failure names its code and never the account.
+    const untraced = untracedFlag === 'true';
+    const say = (line: string): void => {
+      if (!untraced) this.logger.log(line);
+    };
     if (getApps().length === 0) {
       // Not a quiet no-op: with Firebase uninitialised NOTHING notifies, on any platform, and the
       // caller's own log would still read as a success.
@@ -9970,9 +10166,7 @@ export class MessagingService {
     if (category) {
       const disabled = await readDisabledCategories(this.pushTokenRepo.manager, userId);
       if (disabled.has(category)) {
-        this.logger.log(
-          `[SOCIAL_PUSH][${traceId}] category=${category} disabled by user=${userId} - not sent`
-        );
+        say(`[SOCIAL_PUSH][${traceId}] category=${category} disabled by user=${userId} - not sent`);
         return { sent: 0, failed: 0 };
       }
     }
@@ -9997,14 +10191,21 @@ export class MessagingService {
     }
 
     const allTokens = await this.pushTokenRepo.find({ where: { userId } });
-    const pushTokens = await this.tokensAbleToOpen(allTokens, userId, minAppVersion, traceId);
+    const pushTokens = await this.tokensAbleToOpen(
+      allTokens,
+      userId,
+      minAppVersion,
+      traceId,
+      untraced
+    );
 
     if (pushTokens.length === 0) {
-      this.logger.log(`[SOCIAL_PUSH][${traceId}] No token for user=${userId}`);
+      say(`[SOCIAL_PUSH][${traceId}] No token for user=${userId}`);
       return { sent: 0, failed: 0 };
     }
 
-    const capableCount = pushTokens.filter(isEnvelopeCapable).length;
+    // An untraced push never takes the envelope path: an envelope row has a time.
+    const capableCount = untraced ? 0 : pushTokens.filter(isEnvelopeCapable).length;
     const mode =
       capableCount > 0
         ? await this.readEnvelopeWakeMode(
@@ -10033,6 +10234,15 @@ export class MessagingService {
         }
         // Not woken, and not a failure: the registration went, or the cap took the new envelope.
         if (refusal) continue;
+        // A WAKE-ONLY push never leaves as the full push: a device with no envelope is skipped, said
+        // once per device (the estate is not in wake mode, or the binary cannot fetch an envelope).
+        if (wakeOnly && !envelopes.get(pt.deviceId)) {
+          this.logger.log(
+            `[SOCIAL_PUSH][${traceId}] wake-only push kind=${pushKindOf(data)} not sent to ` +
+              `device=${pt.deviceId} platform=${pt.platform}: no content-free wake available`
+          );
+          continue;
+        }
         // ONE HALF PER TOKEN, BECAUSE THE PLATFORM IS KNOWN HERE - the duplication `sendFcmForQueued`
         // stopped for its own pushes. Every token used to receive the data map AND an APNs payload the
         // same fields are spread into, so an inlined ciphertext travelled twice in one message and
@@ -10095,15 +10305,15 @@ export class MessagingService {
             });
           }
           sent++;
-          delivery.accepted(pt);
-          this.logger.log(
+          delivery.accepted(pt, !untraced);
+          say(
             `[SOCIAL_PUSH][${traceId}] sent user=${userId} device=${pt.deviceId} platform=${pt.platform} ` +
               `mode=full kind=${pushKindOf(data)} inline=${Object.keys(inline).length === 0 ? 'none' : half.inlined} bytes=${half.bytes}`
           );
           if (Object.keys(inline).length > 0 && !half.inlined) {
             // Not a failure - the device fetches the message and draws the fallback - but a budget
             // that is routinely too small is the fixed fields growing, and nothing else watches them.
-            this.logger.log(
+            say(
               `[PUSH_SIZE][${traceId}] inline group not inlined on ${pt.platform}: ${half.bytes}B without it, ` +
                 Object.entries(inline)
                   .map(([k, v]) => `${k}=${Buffer.byteLength(v, 'utf8')}B`)
@@ -10118,7 +10328,7 @@ export class MessagingService {
             // the refusal of the old one must not delete.
             await this.pushTokenRepo.delete({ id: pt.id, token: pt.token });
             delivery.pruned(pt);
-            this.logger.log(
+            say(
               `[SOCIAL_PUSH][${traceId}] deleted invalid token user=${userId} device=${pt.deviceId} code=${fcmErrorCode(e)} (expected: the provider called the token gone)`
             );
           }
@@ -10126,7 +10336,9 @@ export class MessagingService {
           if (!isTerminalPushTokenError(e)) {
             const failure = describeFcmFailure(e);
             this.logger[failure.level](
-              `[SOCIAL_PUSH][${traceId}] FCM failed user=${userId} device=${pt.deviceId} ${failure.text}`
+              untraced
+                ? `[SOCIAL_PUSH] an untraced push failed: ${pushFailureCode(e)}`
+                : `[SOCIAL_PUSH][${traceId}] FCM failed user=${userId} device=${pt.deviceId} ${failure.text}`
             );
           }
         }

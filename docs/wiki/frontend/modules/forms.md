@@ -367,8 +367,7 @@ platform switch is the client's own read of `payments/provider`, so a member rea
 core-service). They agree on the accounts; publication also checks the kind through
 `assertKindMayPrice`. Merging them would make every form read call core-service.
 
-**The client asks the estate first.** The builder creates drafts only where `/api/version` says
-`formDrafts: true`, and saves as before otherwise ([legacy-compatibility](../../legacy-compatibility.md)).
+**The builder always creates drafts** (the `formDrafts` capability branch was retired 2026-12-22; the server still publishes it, `true`, for older apps - [legacy-compatibility](../../legacy-compatibility.md)).
 
 **A published paid form while online is not ready.** It stays published and readable (unchanged
 behaviour, measured before this change): every read serves `paymentsPaused`, now
@@ -514,7 +513,7 @@ revision dropped.
   a revision another writer moved past is dropped, logged at WARN,
   **and the member TOLD by a toast naming the form** ("Les modifications de « ... » gardées sur cet
   appareil n'ont pas pu être enregistrées ..."). **The background resend** (`draftResend.ts`, started
-  by the layout once the session is up and the estate says `formDrafts`, again at each `online`)
+  by the layout once the session is up, again at each `online`)
   sends the copies no editor holds open - a shared Web Lock per form (`holdFormEditor`) tells it, in
   every tab - creating the form first under its create key when no create of it was answered, then
   re-keying the copy to the form's id. It reads `currentUserId()` before every request and every
@@ -544,9 +543,6 @@ revision dropped.
   Question images uploaded once the draft exists name it; one uploaded before is bound by the save. A
   reload of the create page starts a new form; the draft already saved is in "Mes formulaires" with its
   badge, and edits a closed create page left unsent reach it through the background resend;
-- **an estate older than revisions** (`formDrafts` absent from `/api/version`, or no answer yet): the
-  editor reads no revision and saves as it always did ("Enregistrer les modifications" writes the form),
-  the create page creates the form published ([legacy-compatibility](../../legacy-compatibility.md));
 - **"Voir le formulaire" in the editor saves the pending edit first**: the tab is opened at the press
   (a popup opened after an await is blocked) and pointed at the preview once the save returned;
 - **a revision refused `FORM_CHANGED_SINCE_REVISION`** says so ("Ce formulaire a ete modifie ailleurs
@@ -1677,7 +1673,7 @@ would be a separate decision.
    No service log line names the account or the form on this path. **The HTTP access log no longer
    holds the pair either** (2026-11-23): both submit routes are logged as `/api/forms/redacted/submit`
    and `/api/public/forms/redacted/submit`, and the `/api/ws` line drops its whole query (the `userId`
-   included) - [nginx](../../infrastructure/nginx.md#the-access-log-never-records-a-token-2026-10-06). Not inspected: the review-cohort check. The row itself is never tied to
+   included) - [nginx](../../infrastructure/nginx.md#the-access-log-never-records-a-token). Not inspected: the review-cohort check. The row itself is never tied to
    an account (`userId` empty; register C8). Pinned by the log test of the anonymous join in
    `forms.service.respondent-identity.spec.ts`.
 9. **Every cursus is read, and the organiser sees where each value came from** - the notice and the privacy
@@ -1785,9 +1781,9 @@ seat, the cotisation grant. It never reaches the payment provider.
    non-empty cells), so a retry, a payment or a grant committed meanwhile refuses rather than
    overwrites; then `answers` and `editedAt = now()` - nothing else.
 
-**Version skew.** The client offers the switch and "Modifier ma réponse", and asks the routes below,
-only on an estate whose `/api/version` says `formAnswerEdit: true`; an editor older than the switch
-saving a form keeps the stored value ([legacy-compatibility](../../legacy-compatibility.md#no-date-yet---an-answer-editor-newer-than-its-server---formansweredit-2026-11-13)).
+**Version skew.** The client always offers the switch and "Modifier ma réponse" and asks the routes below
+(the capability gate was retired with the 1.12.0 floor, [legacy-compatibility](../../legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)); an editor
+older than the switch saving a form keeps the stored value.
 
 `GET /api/forms/:id/my-answers` lists the caller's rows that may be changed, newest first, each with
 its `lockedItemIds`; empty when the switch is off, the form anonymous or not open. The fill page
@@ -1827,7 +1823,7 @@ With the switch OFF the answer is still shown, read-only: [a respondent sees the
 NULL` and `submissions."priceLockedItemIds" jsonb NULL` (the price snapshot above). Reverse: drop the
 three columns (written in the file).
 
-**Tests**: `answer-edit.spec.ts` (the lock rule, the row's own `lines` united with it, and `sameAnswer`), `answerEditGate.test.ts` and `appVersion.test.ts` (the capability gate), `forms.service.public.spec.ts` (an older editor's save keeps the switch), `answer-edit.integration.spec.ts`
+**Tests**: `answer-edit.spec.ts` (the lock rule, the row's own `lines` united with it, and `sameAnswer`), `answerEditGate.test.ts` (who is offered the change), `forms.service.public.spec.ts` (an older editor's save keeps the switch), `answer-edit.integration.spec.ts`
 against PostgreSQL (CI's `test-social-integration`): an edit done in place, a locked question refused
 on a paid answer, pending cash locked too, a full form keeping its seat, a hidden answer dropped, a
 closed form, an anonymous form and a switch-off form refused, another person's answer 404, a
@@ -1864,10 +1860,9 @@ is never among them, so another account reads exactly what an account with no an
 first, each the submitter's allowlist (`toSubmitterView`) plus `lockedItemIds` (`rowLockedItemIds`,
 the edit's own lock rule). Only when asked: the feed's cards call the same check and do not ask. On
 an ANONYMOUS form it is always `[]` and no submission is read (`noOwnAnswerOnAnonymous`): its rows
-name nobody. No new route, no migration, no version flag: an estate older than the field omits it,
-and the page then reads the single answer through `GET :id/submission` as it always did, logging
-`[LEGACY] myAnswers not served` at warn
-([legacy-compatibility](../../legacy-compatibility.md#no-date-yet---own-answers-read-back---myanswers-2026-11-21)).
+name nobody. No new route, no migration, no version flag. A check that carries no `myAnswers` although the page asked for them is a defect and is logged
+at warn (`ownAnswersOf`); the page reads it as no answer of the caller's. The `GET :id/submission` fallback and its client reader were
+retired with the 1.12.0 floor ([legacy-compatibility](../../legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
 
 **Anonymous forms: no copy of the answer on the device - owner decision, 2026-11-21.** A device
 copy written at submit (an account-scoped IndexedDB erased at sign-out) was built first and REMOVED
@@ -2968,7 +2963,7 @@ request is READ at Lydia by its order_ref (below) - resuming it blind would make
 request for one answer repeatable. **The decision reads a
 CODE, never a status class** (`coreRefusedRequest`, `CHECKOUT_REFUSAL_CODES` in
 `apps/social-service/src/common/core-payment-error.ts`, review of #3949): only `PAYMENT_PROVIDER_REFUSED`,
-`LYDIA_BUSINESS_NOT_VALIDATED`, `LYDIA_BUSINESS_BLOCKED`, `AMOUNT_OUT_OF_RANGE` and
+`LYDIA_BUSINESS_NOT_VALIDATED`, `LYDIA_BUSINESS_BLOCKED`, `LYDIA_PROVIDER_UNKNOWN` (error 104), `AMOUNT_OUT_OF_RANGE` and
 `CHECKOUT_REQUEST_INVALID` (core refused the payload, the payer e-mail, the lifetime or its own
 configuration BEFORE calling Lydia) - each a 400 core answers on a fact it holds - mean "nothing
 created". A 401/403 (the internal secret: a misconfiguration, left unknown because that reading fails
@@ -3470,8 +3465,7 @@ they are kept.
 where a line means something (`waitlistApplies` in `apps/social-service/src/forms/waitlist.ts`, mirrored
 by `waitlistSettable` in `frontend/src/lib/forms/waitlist.ts`): a capacity, named answers (an anonymous
 answer has nobody to promote) and one answer per person (a second answer is not a place in line, so a
-public form, which takes several, never has one). The editors draw the switch only on an estate that
-says it keeps the list (`formWaitlist` in `/api/version`; an older social-service strips the field), and
+public form, which takes several, never has one). The editors always draw the switch (the `formWaitlist` capability gate went with the 1.12.0 floor), and
 a save sends `false` under a setting that rules it out. Turning the switch off stops NEW arrivals only:
 answers already in line keep their place and are still promoted.
 
@@ -3757,26 +3751,15 @@ and key, and moves the base of an open revision built on the form (so its public
 `FORM_CHANGED_SINCE_REVISION`); `product-grid-required.integration.spec.ts` proves it, the idempotence
 and the ROLLBACK statement of its header.
 
-**An editor older than the switch** (native `1.6.6`..`1.6.11`) sends `required: true` on every grid,
-meaning nothing. This editor marks its payload `gridRequiredSwitch: true` (`GRID_REQUIRED_SWITCH`,
-never stored); a save WITHOUT it keeps each grid's STORED flag and stores a new grid optional
-(`productGridRequiredOnSave`, the contract) - an old editor neither makes a grid required by surprise
-nor drops a choice a newer one made. A revision such an editor saved opens here with the same rule
-(`revisionItems`). [LEGACY] in [legacy-compatibility](../../legacy-compatibility.md). An older FILL
+**An editor older than the switch** (native `1.6.6`..`1.6.11`) sent `required: true` on every grid, meaning nothing; the floor passed it (`1.12.0`) and the server now stores `required` as sent (`productGridRequiredOnSave`, the contract). `gridRequiredSwitch` is no longer sent or read (the whitelist pipe strips it from any client still sending it). An older FILL
 page still holds a send on "Commandez au moins un article" across the grids (stricter than the server)
 and does not mark a required grid's card - the server's `FORM_ANSWER_MISSING` then words it.
 
-**A newer app reaching a SERVER older than the switch** (a store build lives on phones days before
-production deploys) is the reverse hazard: that server refuses a grid sent optional
-(`PRODUCT_GRID_NOT_REQUIRED`), drops `gridRequiredSwitch`, and refuses an empty order
-(`PRODUCT_GRID_EMPTY`). So core-service's `GET /api/version` says `gridRequiredSwitch: true`, and the
-client reads it through ONE gate, `gridRequiredSwitchOn()` (`lib/forms/gridRequiredGate.ts`). Off -
-an older server, or no answer yet - the editor draws no switch and no asterisk on a grid and sends
-every grid `required: true` without the marker; the fill pages ignore a grid's flag and hold an
-empty ORDER across the visible grids beside the send button (`firstMissingAnswer(..., gridSwitch)`,
-kind `order`). The two old codes keep their words. [LEGACY] in
-[legacy-compatibility](../../legacy-compatibility.md), "a form editor or fill page newer than its
-server's priced grids".
+**A newer app reaching a SERVER older than the switch** was the reverse hazard (that server refused a grid sent
+optional, `PRODUCT_GRID_NOT_REQUIRED`, and an empty order, `PRODUCT_GRID_EMPTY`): a client gate read
+`gridRequiredSwitch` from `/api/version` for it. Both estates now serve past the 1.12.0 floor, so the gate, the
+empty-ORDER rule and the two codes' words were retired ([legacy-compatibility](../../legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)); core-service
+still says `gridRequiredSwitch: true`.
 
 **An empty send on a once-only form is that person's answer.** A send with every grid optional and
 empty is stored `free` at 0, and `answerHoldingWhere` counts `free`: on a form with
@@ -3825,7 +3808,7 @@ personal form), `_GUEST_PRICE_MISSING` (a public form without the price a guest 
 the rest of completeness), `_PRICES_INCOMPLETE` (exactly one price per category x axis key),
 `_PRICE_INVALID` (integer cents, 0..1 000 000). The grid is STORED normalised: known fields only,
 labels trimmed, the tier criterion as the parser returned it, `required` as
-`productGridRequiredOnSave` decides (above). An edit that only opens the link or
+`productGridRequiredOnSave` reads (the manager's switch, as sent). An edit that only opens the link or
 switches payment off is judged against the stored grids. A `productGrid` sent on another type is
 dropped. The prices enter `priceFingerprint`, so a list moving a grid price meets
 `assertKindMayPrice` like any other price.

@@ -19,11 +19,12 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
   ForbiddenException,
+  HttpException,
 } from '@nestjs/common';
 import { AssociationsService } from '../associations/associations.service';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { Post } from './entities/post.entity';
 import { isUnsafeObjectKey } from '../common/object-keys';
 import { RedisService } from '../common/redis/redis.service';
@@ -90,7 +91,15 @@ import {
   followedFeedSql,
   forYouFollowedSql,
 } from './republished-feed-sql';
-import { listKind, type ListPostsParams } from './list-feed';
+import {
+  feedVisibilityOpts,
+  listKind,
+  type ListPostsFeed,
+  type ListPostsParams,
+  VIEW_AS_FEEDS,
+  type ViewAsFeed,
+  viewAsReasonsFor,
+} from './list-feed';
 import { engagedAccountsSql } from './engagement-sql';
 import {
   FOR_YOU_WINDOW_DAYS,
@@ -163,6 +172,7 @@ interface RankedArm {
 import {
   authorDoorHoldsSql,
   commentsWithheldFromViewerSql,
+  postVisibilityReasonsSql,
   postVisibleToViewerSql,
   readInFeedAudience,
   reviewCohortAuthorFilterSql,
@@ -178,8 +188,13 @@ import { sameSideOfReviewCohort } from '../review-cohort';
 import { PINNED_FOR_VIEWER_IDS_SQL, pinnedForViewerSql, type PinSpace } from './space-pins';
 import { SpacePinsService } from './space-pins.service';
 import { SCHEDULED_EDIT_CANDIDATES_SQL, SCHEDULED_EDIT_LIMIT } from './scheduled-edit';
-import { assertFormNotDraft } from '../forms/form-status';
-import { assertAuthorManagesForm, assertFormOfAssociation } from '../forms/form-ownership';
+import { assertFormNotDraft, respondentFormWhere } from '../forms/form-status';
+import {
+  assertAuthorManagesForm,
+  assertFormOfAssociation,
+  managesForm,
+} from '../forms/form-ownership';
+import { Form } from '../forms/entities/form.entity';
 import {
   assertNoFormOnAnonymousPost,
   assertNoInlineFormsList,
@@ -199,6 +214,7 @@ import {
   republishersOf,
   type Republisher,
 } from './republication-sql';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 /** What the writer rule (`viewerSeesWriter`) reads of a reader: the moderation half of the context. */
 type WriterViewer = Pick<PostViewerContext, 'viewerId' | 'isGlobalAdmin' | 'moderatedIds'>;
@@ -409,6 +425,9 @@ interface PostCapabilities {
    */
   repostCount?: number;
 }
+
+/** The most `getById` reads of one `getByIds` batch in flight at once. */
+const POSTS_BY_IDS_CONCURRENCY = 8;
 
 /** Core post service: creation, listing (with Redis cache), search, scheduling, and moderation. */
 @Injectable()
@@ -1145,6 +1164,65 @@ export class PostsService {
     delete out.authorLastName;
   }
 
+  /**
+   * WITHHOLDS FROM A SERVED POST THE FORMS ITS READER MAY NOT READ (2026-12-19). `posts.forms` is a
+   * snapshot `[{id, title}]` written at attach time, so a form since turned back to a draft, deleted,
+   * or left in an archived association was still named to everyone, and every card then asked
+   * `GET /api/forms/summaries` about it and was told nothing (production iOS log: 55 `not readable by
+   * this reader`). The rule is `FormsService.readVerdict`'s, restated from its two parts: a form a
+   * respondent can reach (`respondentFormWhere`), or one the reader manages (`managesForm`). Batched
+   * per page and per DISTINCT form: two reads, plus one `mayAct` per unreachable form's association.
+   * Mutates `rows` in place, beside `commentIdentity.serveRows`.
+   */
+  private async serveReadableForms(
+    rows: { forms?: { id: string }[] | null; attachedFormId?: string | null }[],
+    viewer: { userId?: string; isGlobalAdmin: boolean }
+  ): Promise<void> {
+    const ids = [
+      ...new Set(
+        rows
+          .flatMap((r) => [...(r.forms ?? []).map((f) => f.id), r.attachedFormId ?? null])
+          .filter((id): id is string => !!id)
+      ),
+    ];
+    if (ids.length === 0) return;
+    const formRepo = this.postRepo.manager.getRepository(Form);
+    const reachable = new Set(
+      (
+        await formRepo.find({
+          select: { id: true },
+          where: ids.map((id) => respondentFormWhere(id)),
+        })
+      ).map((f) => f.id)
+    );
+    const unreachable = ids.filter((id) => !reachable.has(id));
+    if (unreachable.length === 0) return;
+    const hidden = new Set(unreachable);
+    if (viewer.userId) {
+      const stored = await formRepo.find({
+        select: { id: true, associationId: true, ownerId: true },
+        where: { id: In(unreachable), deletedAt: IsNull() },
+      });
+      for (const form of stored) {
+        const manages = await managesForm(
+          form,
+          { userId: viewer.userId, isGlobalAdmin: viewer.isGlobalAdmin },
+          (userId, associationId, flag, opts) =>
+            this.associationsService.mayAct(userId, associationId, flag, opts)
+        );
+        if (manages) hidden.delete(form.id);
+      }
+    }
+    if (hidden.size === 0) return;
+    this.logger.debug(
+      `[POSTS] ${hidden.size} attached form(s) withheld from a page: the reader may not read them`
+    );
+    for (const r of rows) {
+      if (r.forms) r.forms = r.forms.filter((f) => !hidden.has(f.id));
+      if (r.attachedFormId && hidden.has(r.attachedFormId)) r.attachedFormId = null;
+    }
+  }
+
   /** Strip publisher identity and attach association display for API responses. */
   private shapeListRow(p: any, viewer: PostViewerContext): any {
     const capabilities = this.viewerCapabilities(p, viewer);
@@ -1338,7 +1416,7 @@ export class PostsService {
           e instanceof Error ? e.message : String(e)
         }`
       );
-      throw new ServiceUnavailableException('The reel video could not be verified, try again');
+      throw new ServiceUnavailableException(postAreaRefusal('REEL_VIDEO_UNVERIFIABLE'));
     }
     if (refused.length > 0) {
       this.logger.warn(
@@ -1352,15 +1430,14 @@ export class PostsService {
           `[REEL] ${authorId.slice(0, 8)}: all ${refused.length} refused blob(s) are their own pending upload past its window - answered ${REEL_MEDIA_EXPIRED}`
         );
         throw new BadRequestException({
+          statusCode: 400,
           code: REEL_MEDIA_EXPIRED,
           message: "the reel's upload expired before it was published - upload it again",
         });
       }
       // The pending window is the MEDIA service's (MEDIA_PENDING_REEL_TTL_MS), so it is not spelled
       // here: a duration written in this sentence is one env change away from a lie.
-      throw new BadRequestException(
-        "a reel's video must be a file you uploaded yourself that still exists - an unclaimed upload ('reel-pending') expires after the media service's pending window, upload it again"
-      );
+      throw new BadRequestException(postAreaRefusal('REEL_VIDEO_NOT_OWN_UPLOAD'));
     }
   }
 
@@ -1407,7 +1484,7 @@ export class PostsService {
     const post = await this.postRepo.findOne({ where: { id: postId } });
     if (!post) {
       this.logger.debug(`${intent} ${postId} withheld: no such post`);
-      throw new NotFoundException('Post not found');
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     }
     const blockedIds = await this.assertOpenable(post, { ...opts, viewerId }, intent);
     return { post, blockedIds };
@@ -1568,7 +1645,7 @@ export class PostsService {
       );
       await this.postRepo.delete({ id: clientId });
       await this.mediaRetention.release(postMediaIds({ media: data.media }));
-      throw new GoneException('This post was deleted');
+      throw new GoneException(postAreaRefusal('POST_DELETED'));
     }
     await this.invalidateListCache();
     // The usage dashboard's daily total (docs/wiki/usage-dashboard.md): a post or a CanaReel MADE
@@ -1646,7 +1723,7 @@ export class PostsService {
   async withdrawPost(postId: string, userId: string, mediaIds: string[] = []) {
     const before = await this.postRepo.findOne({ where: { id: postId } });
     if (before && before.authorId !== userId) {
-      throw new ConflictException("This post id is another author's");
+      throw new ConflictException(postAreaRefusal('POST_ID_ANOTHER_AUTHOR'));
     }
     await this.postRepo.query(
       'INSERT INTO deleted_post_ids (id) VALUES ($1) ON CONFLICT (id) DO NOTHING',
@@ -1659,7 +1736,7 @@ export class PostsService {
       this.logger.warn(
         `[POST-WITHDRAW] post ${postId.slice(0, 8)}: another author's row appeared - left, tombstone taken back`
       );
-      throw new ConflictException("This post id is another author's");
+      throw new ConflictException(postAreaRefusal('POST_ID_ANOTHER_AUTHOR'));
     }
     // The ids the queue names are NOT released to the idle window first: released, they would no
     // longer be `archive`, media-service would refuse to delete them, and they would wait out the
@@ -1888,6 +1965,10 @@ export class PostsService {
       viewerId: viewer?.viewerUserId,
       isGlobalAdmin: viewerCtx.isGlobalAdmin,
       moderatedPostIds: viewerCtx.moderatedIds,
+    });
+    await this.serveReadableForms(rawPosts, {
+      userId: viewer?.viewerUserId,
+      isGlobalAdmin: viewerCtx.isGlobalAdmin,
     });
 
     const result = rawPosts.map((p: any) => {
@@ -2257,6 +2338,115 @@ export class PostsService {
   }
 
   /**
+   * "VOIR EN TANT QUE" (owner, 2026-12-17, docs/wiki/decisions/2026-12-17/admin-view-as-member-design.md):
+   * one page of a chronological feed exactly as member `asUserId` is served it, for a platform admin
+   * checking audiences. THE ONE IMPLEMENTATION: the rows come from `listPostRows` and the decoration
+   * from `decorateListRows`, the very functions `listPosts` runs, with the member as the reader and
+   * `isAdmin: false` - an admin member is shown the audience rules, which is what a permission check
+   * is for (the moderation door that opens everything is not what they are checking).
+   *
+   * READ-ONLY BY CONSTRUCTION: no list cache is read or written (the page is not the admin's own, and
+   * not the member's either), no ranked feed is reachable (`ViewAsFeed`; a ranked page writes its
+   * snapshot), nothing is marked read or counted, nobody is notified, and NO LINE NAMES THE PERSON
+   * (owner: "Aucune trace"). Every row carries `viewAsReasons`, the names of the doors that open it
+   * to the member, read from the same fragments as the predicate (`postVisibilityReasonsSql`).
+   */
+  async listPostsAsMember(params: {
+    asUserId: string;
+    feed: ViewAsFeed;
+    limit: number;
+    offset: number;
+    promo?: number;
+    formation?: string;
+    withReplays?: boolean;
+  }): Promise<any[]> {
+    if (!(VIEW_AS_FEEDS as readonly string[]).includes(params.feed)) {
+      // A ranked feed WRITES its snapshot: refused here whatever the caller's validation did.
+      this.logger.warn(`[VIEW_AS] refused feed ${String(params.feed)}: not a read-only feed`);
+      throw new BadRequestException(postAreaRefusal('FEED_NOT_MEMBER_READABLE'));
+    }
+    this.logger.debug(`[VIEW_AS] list ${params.feed}: read-only, no cache, no snapshot`);
+    const listParams: ListPostsParams = {
+      limit: params.limit,
+      offset: params.offset,
+      feed: params.feed,
+      viewerUserId: params.asUserId,
+      isAdmin: false,
+      promo: params.promo,
+      formation: params.formation,
+      withReplays: params.withReplays === true,
+    };
+    const rows = await this.listPostRows(listParams);
+    const reasons = await this.visibilityReasonsFor(
+      rows.map((r: any) => r.id),
+      params.asUserId,
+      params.feed
+    );
+    const decorated = await this.decorateListRows(rows, params.asUserId, false);
+    const page = await this.withAuthorFollowFacts(
+      await this.withReplayRowFacts(decorated),
+      params.asUserId
+    );
+    return (page as any[]).map((p) => ({
+      ...p,
+      viewAsReasons: viewAsReasonsFor(p.anonymous, reasons.get(p.id) ?? []),
+    }));
+  }
+
+  /**
+   * WHY ONE POST IS, OR IS NOT, IN MEMBER `asUserId`'s AUDIENCE: `visible` from the real predicate
+   * (`postVisibleToViewerSql`), `reasons` the doors that open it, `publicGate` whether the post's
+   * "for students" and institution-public gates admit the member. Content-free: no body, no author.
+   * Null when the post or the member does not exist. Read-only, and logs no identity.
+   */
+  async explainPostAsMember(
+    asUserId: string,
+    postId: string
+  ): Promise<{ visible: boolean; reasons: string[]; publicGate: boolean } | null> {
+    this.logger.debug('[VIEW_AS] explain one post: read-only');
+    const { reasons, gate } = postVisibilityReasonsSql('vp', 'vu', { readGrants: true });
+    const rows: {
+      visible: boolean;
+      reasons: string[];
+      publicGate: boolean;
+      anonymous: boolean | null;
+    }[] = await this.postRepo.manager.query(
+      `SELECT ${postVisibleToViewerSql('vp', '$2')} AS visible,
+           ${reasons} AS reasons, ${gate} AS "publicGate", vp.anonymous AS anonymous
+         FROM posts vp JOIN users vu ON vu.id = $2
+         WHERE vp.id = $1::uuid`,
+      [postId, asUserId]
+    );
+    if (!rows[0]) {
+      this.logger.debug('[VIEW_AS] explain: post or member not found');
+      return null;
+    }
+    // An anonymous post's doors would name its writer: see `viewAsReasonsFor`.
+    const { anonymous, ...answer } = rows[0];
+    return { ...answer, reasons: viewAsReasonsFor(anonymous, answer.reasons) };
+  }
+
+  /** The door names that open each post of `ids` to the member, read with the feed's own options. */
+  private async visibilityReasonsFor(
+    ids: string[],
+    asUserId: string,
+    feed: ListPostsFeed
+  ): Promise<Map<string, string[]>> {
+    if (ids.length === 0) return new Map();
+    const { reasons } = postVisibilityReasonsSql('vp', 'vu', {
+      ...feedVisibilityOpts(feed),
+      readGrants: true,
+    });
+    const rows: { id: string; reasons: string[] }[] = await this.postRepo.manager.query(
+      `SELECT vp.id, ${reasons} AS reasons
+       FROM posts vp JOIN users vu ON vu.id = $2
+       WHERE vp.id = ANY($1::uuid[])`,
+      [ids, asUserId]
+    );
+    return new Map(rows.map((r) => [r.id, r.reasons]));
+  }
+
+  /**
    * WHERE THE READER STANDS WITH EACH SERVED AUTHOR, ON THE ROW (`authorFollow`: `accepted`,
    * `pending` or `none`), so the feed's "Suivre" chips draw with the page instead of one round trip
    * after it (the client asked `me/follow-statuses` once the rows had named their authors: the
@@ -2374,6 +2564,10 @@ export class PostsService {
       viewerId: viewerUserId,
       isGlobalAdmin: viewerCtx.isGlobalAdmin,
       moderatedPostIds: viewerCtx.moderatedIds,
+    });
+    await this.serveReadableForms(rawPosts, {
+      userId: viewerUserId,
+      isGlobalAdmin: viewerCtx.isGlobalAdmin,
     });
 
     const result = rawPosts.map((p: any) => {
@@ -2500,12 +2694,12 @@ export class PostsService {
     // user 2026-10-25): what an accepted follower reads across spaces (WP-F5) appears in Suivis,
     // never in these two - the predicate without its follower disjunct.
     const spaceVisibleAt = (index: number) =>
-      `AND ${postVisibleToViewerSql('posts', `$${index}`, { followers: false })} ${this.replayNotRemovedSql(withReplays, `$${index}`)}`;
+      `AND ${postVisibleToViewerSql('posts', `$${index}`, feedVisibilityOpts('all'))} ${this.replayNotRemovedSql(withReplays, `$${index}`)}`;
     // "Associations" lists what associations publish and republish; a MEMBER repost is a person's
     // reach, and appears in Suivis only (WP-F6) - an entity post a reader sees only because someone
     // they follow reposted it is not in this feed.
     const associationsVisibleAt = (index: number) =>
-      `AND ${postVisibleToViewerSql('posts', `$${index}`, { memberReposts: false })} ${this.replayNotRemovedSql(withReplays, `$${index}`)}`;
+      `AND ${postVisibleToViewerSql('posts', `$${index}`, feedVisibilityOpts('associations'))} ${this.replayNotRemovedSql(withReplays, `$${index}`)}`;
 
     if (feed === 'foryou' || (feed === 'reels' && params.ranked === true)) {
       // THE RANKED LISTS (`for-you-feed.ts`): every filter of the arms above, bound per query.
@@ -2676,6 +2870,7 @@ export class PostsService {
         `[RANKED] ${arm.list}: a page at offset ${offset} without the asOf of its ranking - refused`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: RANKING_PAGE_INVALID,
         message: 'A later page of a ranked list names the asOf of its first page',
       });
@@ -2690,6 +2885,7 @@ export class PostsService {
           `[RANKED] ${arm.list}: the ranking of ${params.asOf} could not be read - 503: ${e instanceof Error ? e.message : String(e)}`
         );
         throw new ServiceUnavailableException({
+          statusCode: 503,
           code: RANKING_UNAVAILABLE,
           message: 'The ranking could not be read',
         });
@@ -2700,7 +2896,11 @@ export class PostsService {
         this.logger.log(
           `[RANKED] ${arm.list}: the ranking of ${params.asOf} is gone (offset ${offset}) - 410`
         );
-        throw new GoneException({ code: RANKING_GONE, message: 'The ranking is gone' });
+        throw new GoneException({
+          statusCode: 410,
+          code: RANKING_GONE,
+          message: 'The ranking is gone',
+        });
       }
     } else {
       snapshot = await this.rankWindow(arm);
@@ -2717,6 +2917,7 @@ export class PostsService {
           `[RANKED] ${arm.list}: the ranking of ${snapshot.asOf} could not be kept - 503: ${e instanceof Error ? e.message : String(e)}`
         );
         throw new ServiceUnavailableException({
+          statusCode: 503,
           code: RANKING_UNAVAILABLE,
           message: 'The ranking could not be kept',
         });
@@ -2731,6 +2932,7 @@ export class PostsService {
         `[RANKED] ${arm.list}: offset ${offset} ${params.cursor ? 'with' : 'without'} a tail cursor, window of ${kept.ids.length} - refused`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: RANKING_PAGE_INVALID,
         message: 'A tail page names the cursor of the last tail row, and only past the window',
       });
@@ -2952,7 +3154,7 @@ export class PostsService {
     reason?: string
   ): Promise<{ ok: boolean }> {
     const exists = await this.postRepo.exists({ where: { id: postId } });
-    if (!exists) throw new NotFoundException('Post not found');
+    if (!exists) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     // A CONDITIONAL write, as an unhide's: of two concurrent hides one changes the row, and only that
     // one drops the republications and is journaled.
     await this.moderatePostFlag(
@@ -3161,6 +3363,10 @@ export class PostsService {
       isGlobalAdmin: viewerCtx.isGlobalAdmin,
       moderatedPostIds: viewerCtx.moderatedIds,
     });
+    await this.serveReadableForms([post], {
+      userId: viewerId,
+      isGlobalAdmin: viewerCtx.isGlobalAdmin,
+    });
     return this.stripBigIntForJson(this.shapeListRow(post, viewerCtx));
   }
 
@@ -3179,12 +3385,12 @@ export class PostsService {
     }
   ) {
     const post = await this.postRepo.findOne({ where: { id } });
-    if (!post) throw new NotFoundException('Post not found');
+    if (!post) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     if (post.kind === 'replay' && opts?.withReplays !== true) {
       this.logger.debug(
         `[VISIBILITY] ${id} is a replay, withheld from a client that cannot draw one`
       );
-      throw new NotFoundException('Post not found');
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     }
     const allowHidden = opts?.allowHidden ?? (await this.moderatesPost(post.id, opts));
     // THE ONE PURE READ that opens a post moderation hid to the person whose content it is, read-only
@@ -3214,6 +3420,45 @@ export class PostsService {
       withholdCommentsAndPeople(served, opts?.viewerId);
     }
     return served;
+  }
+
+  /**
+   * MANY POSTS BY ID IN ONE READ (`POST /posts/by-ids`): each id goes through `getById` itself, so a
+   * post the reader may not see is refused with the SAME verdict the single read gives (404, 403)
+   * and no second copy of the visibility rule exists. A refusal is an ANSWER per id (`status`), not
+   * a failure of the batch; anything that is not an HTTP refusal is a defect and fails the request.
+   */
+  async getByIds(
+    ids: string[],
+    opts: { viewerId?: string; isGlobalAdmin?: boolean; withReplays?: boolean }
+  ): Promise<Record<string, { post: unknown } | { status: number }>> {
+    const unique = [...new Set(ids)];
+    this.logger.debug(`[POSTS_BY_IDS] ${unique.length} asked`);
+    // BOUNDED CONCURRENCY: `getById` holds no shared transaction or connection (each call is its own
+    // repository reads), so the reads may overlap; at most `POSTS_BY_IDS_CONCURRENCY` at a time keeps
+    // a 50-id batch from taking 50 pool connections at once. Answers are stored by index, so the
+    // order and every per-id verdict are the ones a serial loop gives.
+    const answers: Array<{ post: unknown } | { status: number }> = [];
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      while (next < unique.length) {
+        const index = next++;
+        const id = unique[index];
+        try {
+          answers[index] = { post: await this.getById(id, opts) };
+        } catch (error) {
+          if (!(error instanceof HttpException)) throw error;
+          this.logger.debug(`[POSTS_BY_IDS] ${id} refused (${error.getStatus()})`);
+          answers[index] = { status: error.getStatus() };
+        }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(POSTS_BY_IDS_CONCURRENCY, unique.length) }, () => worker())
+    );
+    const out: Record<string, { post: unknown } | { status: number }> = {};
+    unique.forEach((id, i) => (out[id] = answers[i]));
+    return out;
   }
 
   /**
@@ -3268,8 +3513,9 @@ export class PostsService {
       `[VISIBILITY] ${intent} ${post.id} withheld from ${opts.viewerId?.slice(0, 8)}: ${verdict.why}`
     );
     // The 403 only ever follows a passed audience term, so it confirms nothing to an outsider.
-    if (verdict.refusal === 'hidden') throw new ForbiddenException('Post not available');
-    throw new NotFoundException('Post not found');
+    if (verdict.refusal === 'hidden')
+      throw new ForbiddenException(postAreaRefusal('POST_NOT_AVAILABLE'));
+    throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
   }
 
   /**
@@ -3367,6 +3613,10 @@ export class PostsService {
         shaped.authorLastName = rows[0].lastName;
       }
     }
+    await this.serveReadableForms([shaped], {
+      userId: reader.viewerId,
+      isGlobalAdmin: reader.isGlobalAdmin === true,
+    });
     // A live replay's cover and the server's clock, as on a list row.
     if (shaped.kind === 'replay') return (await this.withReplayRowFacts([shaped]))[0];
     return shaped;
@@ -3435,7 +3685,7 @@ export class PostsService {
       const locked = await m
         .getRepository(Post)
         .findOne({ where: { id: postId }, lock: { mode: 'pessimistic_write' } });
-      if (!locked) throw new NotFoundException('Post not found');
+      if (!locked) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
       if (editId && (await enterEdit(m, editId, postId, userId)) === 'replay') {
         return { post: locked, applied: false };
       }
@@ -3468,7 +3718,7 @@ export class PostsService {
     if (data.editId)
       await assertEditNotWithdrawn(this.postRepo.manager, data.editId, postId, userId);
     const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
+    if (!post) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     await this.assertMayEdit(post, userId, isGlobalAdmin);
     const proven = new Set(postMediaIds(post));
     if (post.kind === 'reel' || post.kind === 'replay') return proven;
@@ -3536,7 +3786,7 @@ export class PostsService {
     // A reel - and a live replay, whose shape the server wrote (docs/wiki/live-replays.md) - is
     // edited by its caption alone; a post's text-or-media rule is the DTO's.
     if (post.kind === 'reel' || post.kind === 'replay') {
-      if (isExpiredPost(post)) throw new NotFoundException('Post not found');
+      if (isExpiredPost(post)) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
       assertReelEditShape(data);
       post.markdown = data.markdown;
       return repo.save(post);
@@ -3558,6 +3808,7 @@ export class PostsService {
           `[EDIT-QUEUE] post ${post.id.slice(0, 8)} changed between the proofs and the lock: ${unproven.length} media not proven, edit refused`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: POST_EDIT_STALE,
           message: 'This post changed while the edit was sent',
         });
@@ -3657,6 +3908,7 @@ export class PostsService {
       // offered on it, whatever the association's type.
       this.logger.warn(`[STUDENTS_ONLY] refused on live replay ${post.id.slice(0, 8)} (D8)`);
       throw new BadRequestException({
+        statusCode: 400,
         code: STUDENTS_ONLY_NOT_OFFERED,
         message: 'A live replay keeps the audience of its live.',
       });
@@ -3689,6 +3941,7 @@ export class PostsService {
     if (post.kind === 'replay') {
       this.logger.warn(`[INSTITUTION_REACH] refused on live replay ${post.id.slice(0, 8)} (D8)`);
       throw new BadRequestException({
+        statusCode: 400,
         code: INSTITUTION_REACH_CODES.notOffered,
         message: 'A live replay keeps the audience of its live.',
       });
@@ -3726,7 +3979,7 @@ export class PostsService {
       this.logger.debug(
         `[INSTITUTION_REACH] options of ${associationId.slice(0, 8)}: not a publisher`
       );
-      throw new ForbiddenException('You may not publish as this association');
+      throw new ForbiddenException(postAreaRefusal('PUBLISH_AS_ASSOCIATION_FORBIDDEN'));
     }
     // The not-offered refusal and the statement are the shared module's, which the event form's
     // options route asks too (owner, 2026-11-13: one model with posts).
@@ -3771,6 +4024,7 @@ export class PostsService {
       if (post.hiddenByModeration === true) {
         this.logger.log(`[PERM] edit of post ${post.id} refused: moderation hid it (read-only)`);
         throw new ForbiddenException({
+          statusCode: 403,
           code: POST_HIDDEN_READ_ONLY,
           message: 'This post was hidden by moderation and can only be read',
         });
@@ -3781,6 +4035,7 @@ export class PostsService {
       `[PERM] edit of post ${post.id} refused to ${userId ? userId.slice(0, 8) : 'anonymous'} (admin=${isGlobalAdmin}): the author alone edits`
     );
     throw new ForbiddenException({
+      statusCode: 403,
       code: POST_EDIT_PUBLISHER_ONLY,
       message: "Only a post's author may change its text",
     });
@@ -3803,7 +4058,7 @@ export class PostsService {
     isGlobalAdmin: boolean
   ): Promise<'publisher' | 'moderator'> {
     if (isGlobalAdmin) return post.authorId === userId ? 'publisher' : 'moderator';
-    if (!userId) throw new UnauthorizedException('Not your post');
+    if (!userId) throw new UnauthorizedException(postAreaRefusal('NOT_YOUR_POST'));
     if (await this.isPublisherOf(post, userId)) return 'publisher';
     if (await this.associationsService.mayModeratePost(userId, post.id)) return 'moderator';
     this.logger.debug(
@@ -3825,7 +4080,7 @@ export class PostsService {
     } = {}
   ) {
     const post = await this.postRepo.findOne({ where: { id: postId } });
-    if (!post) throw new NotFoundException('Post not found');
+    if (!post) throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     const capacity = await this.assertMayManage(post, userId, isAdmin);
     // Read before the row goes: its media ids are only in the row.
     const orphanedMedia = [...postMediaIds(post), ...commentMediaIds(post.comments)];

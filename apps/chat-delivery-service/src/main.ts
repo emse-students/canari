@@ -53,7 +53,7 @@ async function bootstrap() {
    * compiles, deploys green, and is wrong.
    *
    * `X-Pull-Cursor` and `X-Pull-End` for the same reason: the pending pull's resume token, read by
-   * the Tauri client across origins (without them it would fall back to the date form on mobile only).
+   * the Tauri client across origins (without them the pull cannot page on mobile).
    *
    * `Date` exposed for the same reason: a group row read's `Date` is the server's clock the rename
    * sweep bounds a re-send by (`GroupMeta.serverNow`, sealed-names.md), and a phone that cannot read

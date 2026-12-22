@@ -72,6 +72,8 @@ it in their frames ([sealed-names](../protocols/sealed-names.md)).
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/mls/users/:userId/groups` | the user's groups |
+| GET | `/api/mls/users/:userId/ended-groups` | the conversations that ended since this device's cursor ([endings feed](notification-banners-read-elsewhere.md#a-conversation-that-ended-while-the-app-was-closed-the-endings-feed)) |
+| POST | `/api/mls/users/:userId/ended-groups/ack` | moves this device's endings cursor |
 | GET, POST | `/api/mls/users/:userId/dismissed-groups` | list, mark dismissed |
 | DELETE | `/api/mls/users/:userId/dismissed-groups/:dismissedGroupId` | un-dismiss |
 | POST | `/api/mls/groups/:groupId/members` | write an admitted person's device rows (`409 MEMBER_NOT_ADMITTED` otherwise); enrols only the group's recorded creator, into an empty roster |
@@ -144,6 +146,7 @@ additive: the old `message` text stays beside the code.
 Core-service keeps its own registry (`src/common/refusal-codes.ts`), social-service its own
 ([social-service](social-service.md)). Not coded on purpose: header and shape validation (a client
 bug), shared-secret guards, push-token and link-preview failures.
+Worded but waiting for a caller that types the refusal: `NOT_A_MEMBER` on notification settings, `USER_BLOCKED` on add-member, `ADMIN_SELF_DEMOTE` (no admin screen calls it).
 
 ## No platform-admin bypass on conversation data
 

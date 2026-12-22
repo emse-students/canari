@@ -58,6 +58,7 @@ import { banAndPurgeDevice } from '../utils/device-ban';
 import { PinVerifier } from '../entities/pin-verifier.entity';
 import { RevokedDevice } from '../entities/revoked-device.entity';
 import { KeyPackage } from '../entities/key-package.entity';
+import { EndedFeedCursor } from '../entities/ended-feed-cursor.entity';
 import { OneTimeKeyPackage } from '../entities/one-time-key-package.entity';
 import { PushToken } from '../entities/push-token.entity';
 import { DeviceGroupMembership } from '../entities/device-group-membership.entity';
@@ -278,6 +279,7 @@ maybe('a PIN reset attempt has one fate (PostgreSQL)', () => {
         PinVerifier,
         RevokedDevice,
         KeyPackage,
+        EndedFeedCursor,
         OneTimeKeyPackage,
         PushToken,
         DeviceGroupMembership,

@@ -296,12 +296,27 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.12.2
+
+The what's-new (`guides/whatsNew1122.ts`), replacing 1.12.1's. ONE id, `whats-new-1-12-2`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, two one-line items: the phone agenda opens as a list, and the two calendars are named Événements and Emploi du temps (#5118). Pinned in `guides/whatsNew1122.test.ts`. 1.12.1's id stays on the allowlist for old clients (retirement
+rule below). `store/whats-new.txt` (`version: 1.12.2`) may say more: the month poster, opened from the month title.
+
+## What's new in 1.12.1
+
+The what's-new of 1.12.1 (retired by 1.12.2; `guides/whatsNew1121.ts` is gone), replacing 1.12.0's. ONE id, `whats-new-1-12-1`: the 37 Minesweeper medals, the strip of five medals chosen for the profile.
+
+## What's new in 1.12.0
+
+The what's-new of 1.12.0 (retired by 1.12.1; `guides/whatsNew1120.ts` is gone), replacing 1.11.2's (1.11.3 was never cut: the owner renamed it 1.12.0 on 2026-12-19). ONE id, `whats-new-1-12-0`: the Calendrier, backdrops on every page, the Minesweeper
+player page. 1.11.2's id and the alphas' `whats-new-1-11-3` stay on the allowlist for old clients (retirement
+rule below).
+
 ## What's new in 1.11.2
 
-The what's-new (`guides/whatsNew1112.ts`), replacing 1.11.1's. ONE id, `whats-new-1-11-2`, `news: true`, a centred
+The what's-new of 1.11.2 (retired by 1.12.0), replacing 1.11.1's. ONE id, `whats-new-1-11-2`, `news: true`, a centred
 "Quoi de neuf" summary on `/posts`, three one-line items: joining a group call already in progress, "Tout marquer comme
-lu" on every device, limited places and a waiting list in forms. Pinned in `guides/whatsNew1112.test.ts`.
-1.11.1's id stays on the allowlist for old clients (retirement rule below). **The guide follows the store notes, not
+lu" on every device, limited places and a waiting list in forms. 1.11.1's id stays on the allowlist for old clients (retirement rule below). **The guide follows the store notes, not
 only `package.json`:** `guideNews.test.ts` also requires the declared news id (or `NO_NEWS_FOR`) to match the
 `version:` line of `store/whats-new.txt`, so the pull request that prepares a version's store notes fails until the
 guide moves too, instead of `main` going red at the first alpha.

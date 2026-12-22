@@ -65,6 +65,19 @@ export const NOTIFICATION_CATEGORIES = [
    * the bell row and the push only for an account that did (`recipientsOptedIn`).
    */
   'booking_managers',
+  /**
+   * THE NEUTRAL "NEW ACTIVITY" PUSH OF A REFERENT (owner, 2026-12-19; charter principle 3, docs/wiki/
+   * vss-referents-space.md): ONE switch, OFF until the account turns it on, PUSH ONLY - nothing is
+   * written to the bell. The id is never in a payload and never says what the activity is; the switch
+   * is drawn on the referents' home page and nowhere in the general notification settings.
+   */
+  'referent_activity',
+  /**
+   * NEW PHOTOS OF THE READER ON MIGALLERY (owner, 2026-11-07: the gallery notice is opt-in; docs/wiki/
+   * migallery-notices.md): ONE switch, OFF until the account turns it on, PUSH ONLY - nothing is
+   * written to the bell. The sentence is fixed and carries no count, no album and no photo.
+   */
+  'gallery',
 ] as const;
 
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
@@ -82,6 +95,8 @@ export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 export const OPT_IN_CATEGORIES: readonly NotificationCategory[] = [
   'suggestions',
   'booking_managers',
+  'referent_activity',
+  'gallery',
 ];
 
 /** True for a category that is off until the account turns it on ({@link OPT_IN_CATEGORIES}). */
@@ -155,6 +170,8 @@ export const CATEGORY_MIN_CLIENT: Readonly<Record<NotificationCategory, string |
   // that draws it (the one that ships this change) every build names the category.
   moderation: '1.9.0',
   booking_managers: '1.10.2',
+  referent_activity: '1.12.0',
+  gallery: '1.12.1',
 };
 
 /** The categories a caller running `clientVersion` can name (undefined = a build up to 1.6.9). */
@@ -248,6 +265,10 @@ const CATEGORY_BY_CONTENT_KEY: Readonly<Record<string, NotificationCategory>> = 
   social_booking_changed: 'bookings',
   social_booking_removed: 'bookings',
   social_booking_new: 'booking_managers',
+  // The neutral push of the referents' space (owner, 2026-12-19): a category no payload names.
+  social_quiet_activity: 'referent_activity',
+  // MiGallery has new photos of the reader (N1, docs/wiki/migallery-notices.md): an opt-in category.
+  social_gallery_new_photos: 'gallery',
   // The openings told to an association's followers (engagement WP-4): a booking space that opens
   // is a bookings matter, an event published on the agenda an events one - the EXISTING ids, which
   // the settings screen already draws (a new id would be a switch older clients cannot draw).

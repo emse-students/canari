@@ -630,9 +630,9 @@
         <h2 class="text-text-main text-xl font-bold">{m.chat_channel_overview_tab()}</h2>
         <div class="space-y-4">
           <div class="space-y-2">
-            <label class="text-text-muted text-xs font-bold" for="channel-name"
-              >{m.chat_channel_name_label()}</label
-            >
+            <label class="text-text-muted text-xs font-bold" for="channel-name">
+              {m.chat_channel_name_label()}
+            </label>
             <div class="flex gap-2">
               <Input
                 id="channel-name"

@@ -18,6 +18,7 @@ vi.mock('$lib/stores/auth', async () => {
   const leave = await import('$lib/stores/passingLeave');
   return {
     recoverSessionWithoutSavedUser: recover,
+    startPendingRevocationRetry: () => {},
     leaveAfterPassingEnding: (arrivedAt: URL | null) =>
       leave.continueOwedPassingLeave({
         authentikBase: 'https://auth.example',

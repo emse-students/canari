@@ -26,7 +26,6 @@
     getSubmissions,
     publishFormDraft,
     saveFormDraft,
-    updateForm,
     uploadFormImage,
     uploadFormItemImage,
     deleteFormImage,
@@ -79,12 +78,7 @@
     firstItemsFaultQuestion,
     refusedProductGridFault,
   } from '$lib/forms/questionFault';
-  import {
-    gridRequiredPayload,
-    fromFormItems,
-    revisionItems,
-    toFormItemsPayload,
-  } from '$lib/forms/itemsPayload';
+  import { fromFormItems, toFormItemsPayload } from '$lib/forms/itemsPayload';
   import {
     firstProductGridProblem,
     multipleSubmissionsAfterGridAdded,
@@ -126,14 +120,7 @@
   } from '$lib/forms/draftCopies';
   import { tellCopyDropped } from '$lib/forms/draftResend';
   import { FORM_CHANGED_SINCE_REVISION, openingNotifiesMessage } from '$lib/forms/publish';
-  import {
-    serverFormAnswerEdit,
-    serverFormDrafts,
-    serverFormWaitlist,
-  } from '$lib/stores/appVersionCheck.svelte';
   import { waitlistPayload } from '$lib/forms/waitlist';
-  import { answerEditPayload } from '$lib/forms/answerEditGate';
-  import { gridRequiredSwitchOn } from '$lib/forms/gridRequiredGate';
   import { currentUserId } from '$lib/stores/user';
   import { m } from '$lib/paraglide/messages';
   import { isTauriRuntime } from '$lib/utils/tauriRuntime';
@@ -141,15 +128,6 @@
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
 
   const formId = $derived(page.params.id as string);
-
-  /**
-   * Whether this estate stores revisions (`formDrafts` in `/api/version`). An older server has no
-   * revision routes: the editor then saves as it always did, one "Enregistrer" that writes the form
-   * (docs/wiki/legacy-compatibility.md).
-   */
-  const formDrafts = serverFormDrafts() === true;
-  /** Whether this estate stores each priced grid's own switch ([LEGACY] gate, `gridRequiredGate.ts`). */
-  const gridSwitch = $derived(gridRequiredSwitchOn());
 
   let form = $state<Form | null>(null);
   let loadError = $state('');
@@ -164,12 +142,8 @@
   let allowMultipleSubmissions = $state(false);
   /** Whether a respondent may change their own answer while the form is open (migration 166). */
   let allowAnswerEdit = $state(false);
-  /** Whether this estate serves it (`formAnswerEdit`): an older server drops the switch. */
-  const answerEditAvailable = serverFormAnswerEdit() === true;
   /** The waiting list past the capacity (migration 183), off by default. */
   let waitlistEnabled = $state(false);
-  /** Whether this estate keeps it (`formWaitlist`): an older server drops the switch. */
-  const waitlistAvailable = serverFormWaitlist() === true;
   let anonymous = $state(false);
   let isPublic = $state(false);
   /** What a public form asks a guest (`guestIdentity.ts`); none by default. */
@@ -281,22 +255,17 @@
       return;
     }
     try {
-      const [stored, revision] = await Promise.all([
-        getForm(id),
-        formDrafts ? getFormDraft(id) : Promise.resolve(null),
-      ]);
+      const [stored, revision] = await Promise.all([getForm(id), getFormDraft(id)]);
       form = stored;
       // The editor opens on what was last TYPED: what this device kept and no server holds yet,
       // else the unpublished revision, else the form as published (owner, 2026-11-08).
       const copy = revision ? await unsentCopy(id, revision) : null;
       const typed = copy?.document ?? revision?.document;
-      // A revision an older editor saved carries `required: true` on every grid, meaning nothing:
-      // each grid opens with the flag the form stores ([LEGACY], `revisionItems`).
       const f: Form = typed
         ? ({
             ...stored,
             ...typed,
-            items: revisionItems(typed, stored.items) ?? stored.items,
+            items: (typed.items as Form['items'] | undefined) ?? stored.items,
           } as Form)
         : stored;
       const userId = currentUserId();
@@ -639,14 +608,7 @@
     isSubmitting = true;
     error = '';
     try {
-      if (formDrafts) {
-        await publishRevision();
-      } else {
-        // An estate older than revisions: the form is written as the editor always wrote it.
-        await updateForm(formId, buildPayload());
-        Log.d('forms-editor', `saved ${formId} (an estate without revisions)`);
-        goto(resolve('/forms'));
-      }
+      await publishRevision();
     } catch (e: any) {
       // Written outside the revision since it started: publishing would undo that unseen. Said,
       // and "Publier" becomes "Publier quand meme" for the manager who has read it.
@@ -720,8 +682,6 @@
   /** The editor's payload: what the autosave stores and the publication applies. */
   function buildPayload(): CreateFormPayload {
     return {
-      // Each priced grid's "Obligatoire" switch is the manager's, on an estate that stores it.
-      ...gridRequiredPayload(gridSwitch),
       title,
       description,
       basePrice: requiresPayment ? Math.round(basePrice * 100) : 0,
@@ -729,11 +689,11 @@
       submitCondition,
       ...cotisationPayload(cotisation, requiresPayment),
       currency: 'eur',
-      items: toFormItemsPayload(items, gridSwitch),
+      items: toFormItemsPayload(items),
       maxSubmissions,
       allowMultipleSubmissions,
-      ...answerEditPayload(answerEditAvailable, allowAnswerEdit),
-      ...waitlistPayload(waitlistAvailable, waitlistEnabled, {
+      allowAnswerEdit,
+      ...waitlistPayload(waitlistEnabled, {
         maxSubmissions,
         anonymous,
         allowMultipleSubmissions,
@@ -781,7 +741,7 @@
     void autosave?.flush();
   });
   // While this editor is open, the background resend leaves this form's device copy to it.
-  $effect(() => (formDrafts ? holdFormEditor(formId) : undefined));
+  $effect(() => holdFormEditor(formId));
 
   /**
    * "Voir le formulaire" opens what the respondents would see: the pending edit is saved first, so
@@ -1024,15 +984,16 @@
               class="max-h-56 w-full object-cover"
               loading="lazy"
             />
-            <button
-              type="button"
+            <Button
+              variant="bare"
               onclick={handleImageRemove}
               disabled={uploadingImage}
               class="ui-icon-button absolute top-2 right-2 rounded-full bg-black/60 text-white hover:bg-black/80"
               title={m.form_image_remove_title()}
+              aria-label={m.form_image_remove_title()}
             >
               <X size={14} />
-            </button>
+            </Button>
           </div>
         {:else}
           <label
@@ -1108,9 +1069,7 @@
         }
       }
       bind:allowAnswerEdit
-      {answerEditAvailable}
       bind:waitlistEnabled
-      {waitlistAvailable}
       bind:anonymous
       anonymousFixed={!isDraft}
       bind:isPublic
@@ -1134,8 +1093,8 @@
       {summary}
       autosaveStatus={autosave?.status ?? null}
       saveLabel={m.form_save_changes_button()}
-      onSave={formDrafts ? null : handlePublish}
-      publish={formDrafts && (isDraft || hasUnpublishedChanges)
+      onSave={null}
+      publish={isDraft || hasUnpublishedChanges
         ? {
             onPublish: handlePublish,
             blockedReason: blockedReason ?? unsavedReason,

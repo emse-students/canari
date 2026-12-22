@@ -193,7 +193,32 @@ export class UsersService implements OnModuleInit {
   async findManyPublic(ids: string[]): Promise<PublicUserDto[]> {
     if (ids.length === 0) return [];
     const users = await this.userRepository.find({ where: { id: In(ids) } });
-    return users.map((user) => this.toPublicDto(user));
+    const merging = await this.mergingDuplicateIds(users.map((u) => u.id));
+    this.logger.debug(
+      `[users.batch] ${users.length} profile(s), ${merging.size} Alumni duplicate(s) waiting for their merge`
+    );
+    return users.map((user) => ({
+      ...this.toPublicDto(user),
+      ...(merging.has(user.id) ? { merging: true as const } : {}),
+    }));
+  }
+
+  /**
+   * Which of these accounts is the DUPLICATE of an open Alumni merge (the rule of
+   * {@link applyMergingDuplicateVisibility}, read the other way round): a roster-fed picker cannot
+   * hide it with a query, so the batch read names it.
+   */
+  async mergingDuplicateIds(ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const rows = await this.userRepository
+      .createQueryBuilder('user')
+      .select(['user.id'])
+      .where('user.id IN (:...ids)', { ids })
+      .andWhere(
+        `EXISTS (SELECT 1 FROM alumni_merges merging WHERE merging."duplicateUuid" = user.miconnectUuid AND merging."completedAt" IS NULL)`
+      )
+      .getMany();
+    return new Set(rows.map((r) => r.id));
   }
 
   /**
@@ -555,6 +580,26 @@ export class UsersService implements OnModuleInit {
       `[ADMIN] user=${targetId.slice(0, 8)} admin=${admin} by=${actorId.slice(0, 8)}`
     );
     await this.dataSource.transaction(async (manager) => {
+      if (admin) {
+        // A SUSPENDED ACCOUNT IS NOT MADE AN ADMINISTRATOR (a suspension is refused for an admin, so the
+        // two states never meet): read under the row lock a suspension also takes. A missing row falls
+        // through to the update below, which answers its own 404.
+        const rows: { suspendedAt: Date | null }[] = await manager.query(
+          'SELECT "suspendedAt" FROM users WHERE id = $1 FOR UPDATE',
+          [targetId]
+        );
+        if (rows[0]?.suspendedAt) {
+          this.logger.warn(
+            `[ADMIN] refused: user=${targetId.slice(0, 8)} is suspended - the grant waits for the lift`
+          );
+          throw new ForbiddenException(
+            refusalBody(
+              RefusalCode.ADMIN_OF_SUSPENDED,
+              'A suspended account is not made an administrator: lift the suspension first.'
+            )
+          );
+        }
+      }
       await updateUserColumns(
         manager.getRepository(User),
         targetId,

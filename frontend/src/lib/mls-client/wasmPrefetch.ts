@@ -34,6 +34,7 @@
  */
 
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
+import { swallowed } from '$lib/utils/swallowed';
 
 /** The prefix `BaseMlsService.resolveDeviceId` stores an enrolled device id under, per user. */
 export const MLS_DEVICE_ID_PREFIX = ACCOUNT_KEY.deviceId('');
@@ -82,5 +83,7 @@ export function prefetchMlsWasmAtBoot(): void {
 
   void import('$lib/mls-client/mlsWasmLoader')
     .then(({ loadMlsWasmModule }) => loadMlsWasmModule())
-    .catch(() => {});
+    .catch(
+      swallowed('[WASM]', 'MLS wasm prefetch, the session start-up loads it on its own path', 'd')
+    );
 }

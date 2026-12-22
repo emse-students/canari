@@ -92,3 +92,24 @@ describe('createLastAnswerCache', () => {
     expect(await cache.recall('k')).toBeNull();
   });
 });
+
+describe('createLastAnswerCache.all', () => {
+  it('lists what the account holds, oldest first, and nothing without a key', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    localStorage.clear();
+    sealed.rows.clear();
+    bindLocalCopies(null);
+    const cache = make('copy:t-all', 5);
+    expect(await cache.all()).toEqual([]);
+    bindLocalCopies(ME);
+    await settle();
+    await cache.remember('a', '1');
+    await cache.remember('b', '2');
+    expect(await cache.all()).toEqual([
+      ['a', '1'],
+      ['b', '2'],
+    ]);
+    cache.forget('a');
+    expect(await cache.all()).toEqual([['b', '2']]);
+  });
+});

@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { onMount } from 'svelte';
@@ -152,13 +153,14 @@
       onDelete={() => goto('/posts')}
     />
   {:else}
-    <div
-      class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
-    >
-      <FileX size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
-      <h3 class="text-text-main mb-1 text-lg font-bold">{m.post_not_found_title()}</h3>
-      <p class="text-text-muted text-sm">{m.post_not_found_desc()}</p>
-    </div>
+    <EmptyState
+      layout="inline"
+      titleLevel="h3"
+      icon={FileX}
+      iconSize={48}
+      title={m.post_not_found_title()}
+      description={m.post_not_found_desc()}
+    />
   {/if}
 
   {#if ShareSheet && post}

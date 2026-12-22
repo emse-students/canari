@@ -27,6 +27,17 @@ export function isLiveEnabled(): boolean {
   return process.env.LIVE_ENABLED === 'true';
 }
 
+/**
+ * THE SWITCH OF THE CHAT KEPT WITH A REPLAY: `LIVE_REPLAY_CHAT_ENABLED=true`, and nothing else, keeps
+ * it (docs/wiki/live-replays.md). It ships `false` on both estates (`env-manifest.tsv`): keeping a
+ * line changes what is stored about people (charter principle 1), so it is flipped only once the
+ * composer notice and the readings exist. Off, a published replay deletes its chat as it always did
+ * and the replay chat route is the neutral 404. Read on every call so a test can flip it.
+ */
+export function isReplayChatKept(): boolean {
+  return process.env.LIVE_REPLAY_CHAT_ENABLED === 'true';
+}
+
 /** Metadata key of {@link LiveDeletionRight}. */
 export const LIVE_DELETION_RIGHT = 'canari:live-deletion-right';
 

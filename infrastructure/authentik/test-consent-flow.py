@@ -76,6 +76,7 @@ from django.http import HttpResponseRedirect
 from django.test import Client, RequestFactory
 from structlog.stdlib import get_logger
 
+from authentik.admin.models import SystemSettings
 from authentik.core.models import Application, Group, Source, User, UserSourceConnection
 from authentik.core.sources.flow_manager import SESSION_KEY_OVERRIDE_FLOW_TOKEN
 from authentik.core.sources.matcher import SourceMatcher
@@ -398,9 +399,16 @@ try:
     admin, admin_client = signed_in(PREFIX + "admin")
     admin.groups.add(Group.objects.get(name="authentik Admins"))
     target = User.objects.create(username=PREFIX + "c", name="Consent Impersonated")
-    started = admin_client.post(f"/api/v3/core/users/{target.pk}/impersonate/", data=json.dumps({"reason": "consent-e2e"}), content_type="application/json")
-    check(started.status_code in (200, 201, 204), f"the administrator impersonates the person (got {started.status_code})")
-    target_redirect, seen, _ = authorize(admin_client, canari)
+    # The instance has impersonation OFF (apply-blueprints.py, exact_instance_settings); the policies
+    # below are the second wall, kept if it is ever turned back on, so it is switched on for this step
+    # only and put back at once.
+    try:
+        SystemSettings.objects.filter(pk=True).update(impersonation=True)
+        started = admin_client.post(f"/api/v3/core/users/{target.pk}/impersonate/", data=json.dumps({"reason": "consent-e2e"}), content_type="application/json")
+        check(started.status_code in (200, 201, 204), f"the administrator impersonates the person (got {started.status_code})")
+        target_redirect, seen, _ = authorize(admin_client, canari)
+    finally:
+        SystemSettings.objects.filter(pk=True).update(impersonation=False)
     check(ended_on_code(seen, target_redirect), f"an impersonated authorization is not shown the terms ({seen.get('external') or seen.get('component')})")
     target.refresh_from_db()
     check("cgu_version" not in target.attributes and "cgu_accepted_at" not in target.attributes, f"nothing is written on the impersonated person ({sorted(target.attributes)})")

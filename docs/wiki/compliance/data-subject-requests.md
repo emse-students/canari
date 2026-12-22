@@ -29,7 +29,7 @@ the CNIL and the courts as remedies. Free of charge in every case.
 | Access (Art. 15) | the export below, plus the information of Art. 15(1): purposes, categories, recipients, retention, source (MiConnect, the CAS), rights | message CONTENT is end-to-end encrypted: the server holds only ciphertext; the person reads and backs it up on their own devices (Paramètres > Sauvegarde) |
 | Portability (Art. 20) | the same export, JSON | only data the person provided, processed on 6.1.b |
 | Rectification (Art. 16) | MiConnect profile (formation, promo, campus) via the MiConnect editor or the in-app correction request; name: at the source (the school's CAS) | - |
-| Erasure (Art. 17) | Canari: the person deletes the account in the app, or the admin performs the same deletion (the account's `DELETE /api/users/me` fan-out); other services below | backups keep deleted data 14 days (databases) and up to about 2 months (media: 14 daily and 8 weekly restic points, no monthly one since 2026-12-09); accounting rows are kept detached from the account; a new sign-in re-creates an account |
+| Erasure (Art. 17) | Canari: the person deletes the account in the app, or the admin performs the same deletion (the account's `DELETE /api/users/me` fan-out; **a suspended person has no session, so their erasure always goes through this admin path**, [account-suspension](../services/account-suspension.md#gdpr-rights-during-a-suspension)); other services below | backups keep deleted data 14 days (databases) and up to about 2 months (media: 14 daily and 8 weekly restic points, no monthly one since 2026-12-09); accounting rows are kept detached from the account; a new sign-in re-creates an account |
 | Objection (Art. 21) | stop the processing based on 6.1.f for that person: e.g. delete their `legacy_cotisations` row, remove them from the Portail-etu showcase (30 days), hide them in Sky | the controller may refuse only on compelling legitimate grounds, written |
 | Restriction (Art. 18) | freeze the account: no processing other than storage (today by hand: a moderation mute stops posting, the rest is a written commitment) | no restriction flag exists in code (OPEN) |
 
@@ -57,7 +57,7 @@ WHERE "lastName" ILIKE :'last' AND "firstName" ILIKE :'first';`
 | Forms and payments | `submissions`, `form_respondents`, `form_reminders`, `opening_reminders`, `purchase_records`, `webhook_deliveries`, `product_checkouts` (`userId`); `purchase_record_closings` (`closedByUserId`); `form_files` (`uploaderId`); `forms` (`ownerId`) |
 | Moderation | `content_reports` (`reporterId`, `reportedUserId`), `user_blocks` (`blockerId`, `blockedId`), `user_moderation` (`userId`), `moderation_journal` (`actorId`, `placeAuthorId`, and `targetId` where `targetKind` is `user` or `game_score`: the acts the person took and the acts on them, 90 days) |
 | Legacy | `legacy_cotisations` (`claimedByUserId`, or the match key (last name, first name, promo) for a person with no account) |
-| Games | `minesweeper_scores`, `minesweeper_challenges`, `minesweeper_bans` (`userId`) |
+| Games | `minesweeper_scores`, `minesweeper_challenges`, `minesweeper_bans`, `minesweeper_medal_prefs` (`userId`) |
 | Media index | media-service metadata, by `ownerId` (`GET /api/mls/admin/storage` for totals; the blobs are ciphertext) |
 
 Check the column names against the entity before running: the entity files are under

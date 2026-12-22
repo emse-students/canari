@@ -351,10 +351,11 @@
         <span
           class="text-text-muted text-2xs font-bold opacity-80"
           title={exactDate(comment.createdAt)}
-          >{timeAgo(
-            comment.createdAt
-          )}{#if comment.editedAt}&nbsp;·&nbsp;{m.post_comment_edited_label()}{/if}</span
         >
+          {timeAgo(
+            comment.createdAt
+          )}{#if comment.editedAt}&nbsp;·&nbsp;{m.post_comment_edited_label()}{/if}
+        </span>
 
         <!-- WITHHELD WHILE THE ROW IS PENDING: every one of these names the comment's id to the
            server, and a pending row's id is local. The reader sees the comment; they simply cannot

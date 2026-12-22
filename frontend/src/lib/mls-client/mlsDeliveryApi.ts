@@ -10,6 +10,7 @@ import { ADDRESSED_HISTORY_CAPABILITY, DELIVERY, type FrameDelivery } from './fr
 import type {
   DeviceMembershipRow,
   DismissedGroupsRead,
+  EndedGroupsRead,
   DistributionSeat,
   GroupMeta,
   InvitationReportOutcome,
@@ -25,6 +26,8 @@ import type {
 import { toBase64, fromBase64 } from '$lib/utils/hex';
 import { trackedFetch } from '$lib/utils/trackedFetch';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
+import { routineFailure, swallowed } from '$lib/utils/swallowed';
+import { readJsonBody } from '$lib/utils/readJsonBody';
 import {
   isTransportFailure,
   TransportFailureError,
@@ -38,6 +41,7 @@ import {
 } from '$lib/utils/suspensionEpoch';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { ApiRefusalError, responseOrigin, type ResponseOrigin } from '$lib/utils/apiRefusal';
+import { refusingSuspension } from '$lib/utils/suspensionRefusal';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
 import {
   assertAnsweredByApi,
@@ -52,9 +56,14 @@ import { readServerInstant, type ServerInstant } from './serverInstant';
 import { canonicalIdentity } from './leafIdentity';
 import { packWhenOverBudget } from '$lib/utils/jsonLeafBudget';
 import { RefusedRenewedToken, renewingOn401, resendAfter401 } from '$lib/utils/renewOn401';
-import { RefreshFailedError, SessionEndedByDeviceRevocationError } from '$lib/stores/auth';
+import {
+  RefreshFailedError,
+  SessionEndedByDeviceRevocationError,
+  SessionExpiredError,
+} from '$lib/stores/auth';
 import { DEVICE_REVOKED_BY_OWNER, REVIEW_COHORT_BOUNDARY_CODE } from '$lib/utils/refusalCodes';
 import { isUnavailableStatus } from '$lib/utils/unavailableAnswer';
+import { redactRequestText } from '$lib/utils/requestPath';
 import { readBaseStoreAnswer, type BaseStoreAnswer } from './baseStoreAnswer';
 
 /**
@@ -185,18 +194,6 @@ const PULL_CURSOR_START = 'start';
 const PULL_CURSOR_HEADER = 'X-Pull-Cursor';
 const PULL_END_HEADER = 'X-Pull-End';
 
-/** A JSON date one millisecond earlier; an unreadable one is returned as it was (and the page logs). */
-function oneMillisecondBefore(createdAt: string): string {
-  const t = Date.parse(createdAt);
-  if (!Number.isFinite(t)) {
-    console.warn(
-      `[PENDING] unreadable createdAt "${createdAt.slice(0, 40)}" - not relisting its millisecond`
-    );
-    return createdAt;
-  }
-  return new Date(t - 1).toISOString();
-}
-
 /**
  * The largest number of groups `POST /api/mls/history/batch` will accept in one request.
  *
@@ -285,6 +282,13 @@ export interface ExclusionWindow {
  * has one, keyed by LOWER-CASED user id. A member absent from the map has no window.
  */
 export type GroupExclusions = ReadonlyMap<string, readonly ExclusionWindow[]>;
+
+/**
+ * What a revocation check came to: the server's `revoked` / `not-revoked`, or `not-asked` when the
+ * session had already ended, so no request left and nothing was learned either way. A caller that
+ * logs a DISAGREEMENT with a frame must not log it for `not-asked`.
+ */
+export type RevocationVerdict = 'revoked' | 'not-revoked' | 'not-asked';
 
 /** The answer did not have the shape the exclusions route promises - typed, so no caller reads a message. */
 export class MalformedExclusionsError extends Error {
@@ -1060,7 +1064,11 @@ export type AdmitRefusalReason =
   | 'not_enrolled'
   | (string & {});
 
-/** One declared admit an ACCEPTED commit did not record (`refusedAdmits` of `POST /api/mls/commit`). */
+/**
+ * One declared admit an ACCEPTED commit did not record (`refusedAdmits` of `POST /api/mls/commit`).
+ * `not_entitled`, `departure_in_progress`, `already_active` and `not_enrolled` are NO LONGER answered
+ * by a current server (each now refuses the whole commit); they stay typed for one in a rollback window.
+ */
 export interface RefusedAdmit {
   userId: string;
   deviceId: string;
@@ -1077,10 +1085,11 @@ export interface RefusedAdmit {
  *   `WELCOME_TARGET_UNKNOWN`, and a revoked id never registers again.
  * - `unresolved_identity`: a placeholder id, which no KeyPackage row can carry (registration refuses
  *   one), so the same `WELCOME_TARGET_UNKNOWN`.
- * - `not_entitled`: a key group's member gate answered that this person is not a member of its
+ * - `not_entitled` (an OLD server's answer: since 2026-12-22 a current one refuses the whole commit,
+ *   `admit_refused`, so this holds only for a server in a rollback window): a key group's member gate answered that this person is not a member of its
  *   community or salon, and the Welcome's target is asked the same question - `403
  *   WELCOME_TARGET_NOT_MEMBER`.
- * - `departure_in_progress`: the person's departure from the key group is being written; the
+ * - `departure_in_progress` (an old server's answer, as above): the person's departure from the key group is being written; the
  *   Welcome's seat claim is re-read under the seat lock and refused for it.
  *
  * WHAT BRINGS THE DEVICE BACK, for the two key-group reasons: never this Welcome, and never a
@@ -1369,7 +1378,11 @@ export class MlsDeliveryApi {
     // Wrapped ONCE, here, for every route through `this.f`; the pending pull applies the rule itself,
     // outside its page-halving ladder. The renewal is raced against each caller's deadline signal,
     // which keeps a commit inside the MLS lock-hold budget (`COMMIT_LOCK_HOLD_BUDGET_MS`).
-    this.rawF = f;
+    // EVERY ANSWER PASSES THE SUSPENSION SEAM FIRST (`suspensionRefusal.ts`): a `403 ACCOUNT_SUSPENDED`
+    // leaves as `AccountSuspendedError`, before any reader can take it for the 403 of a group the caller
+    // is not in (`getCommits`, `fetchGroupInfo`, `getGroupMembers`, the exit calls).
+    const guarded = refusingSuspension(f);
+    this.rawF = guarded;
     this.renewal = opts.refreshToken
       ? {
           tokenNow: this.getToken,
@@ -1379,7 +1392,7 @@ export class MlsDeliveryApi {
           refusedTokens: new RefusedRenewedToken(),
         }
       : null;
-    this.f = this.renewal ? renewingOn401(f, this.renewal) : f;
+    this.f = this.renewal ? renewingOn401(guarded, this.renewal) : guarded;
   }
 
   /**
@@ -1474,9 +1487,6 @@ export class MlsDeliveryApi {
     );
   }
 
-  /** Whether the once-per-session line about a server without the keyset cursor was written. */
-  private olderServerReported = false;
-
   /**
    * Raw JSON rows from `GET /api/mls/messages/:userId/:deviceId` (pending queue), page by page.
    *
@@ -1494,8 +1504,8 @@ export class MlsDeliveryApi {
    *
    * RESUMING is by the server's keyset token (`X-Pull-Cursor`, sent back as `cursor`) and ENDS on its
    * own marker (`X-Pull-End`), so no row is listed twice or skipped whatever shares an instant or
-   * changes between two pages. Against a server that sends no token the pull pages by date, as it
-   * always did, and says so once.
+   * changes between two pages. A page with rows and neither header is a server (or a proxy) that
+   * does not speak the keyset form: the pull is INCOMPLETE, never paged by date (that form is gone).
    *
    * @throws {PendingPullIncompleteError} A page answered non-2xx: the pull is INCOMPLETE, never a
    *   drained mailbox (pages already handed to `onPage` stay handed on).
@@ -1513,37 +1523,13 @@ export class MlsDeliveryApi {
     const stallTimeoutMs = opts?.stallTimeoutMs ?? PENDING_PAGE_STALL_MS;
     const all: unknown[] = [];
     let pageLimit = 500;
-    /**
-     * THE RESUME POINT, in one of two forms (docs/wiki/legacy-compatibility.md, "Removal once `minClientVersion` passes the release
-     * carrying the keyset pull cursor"). The keyset token the server hands back in `X-Pull-Cursor`, which starts as
-     * `start` ("I speak the keyset form"); or, against a server that predates it (no header on a
-     * page), the last row's `createdAt` as the older servers want it.
-     */
-    let cursor: string | undefined = PULL_CURSOR_START;
-    /** The `createdAt` of the last row of the previous page, as the server wrote it. */
-    let lastSeen: string | undefined;
-    /** The ids already read of the millisecond `lastSeen`, over every page it spans: what a relist may repeat. */
-    let lastMsIds = new Set<string>();
-    /** The next date-form request starts one millisecond EARLY (after a keyset page, see below). */
-    let relistNext = false;
+    /** THE RESUME POINT: the keyset token the server hands back in `X-Pull-Cursor`, `start` for the first page. */
+    let cursor: string = PULL_CURSOR_START;
 
     while (true) {
-      // THE DATE FORM CAN NAME A MILLISECOND, NEVER A ROW. A keyset page may end between two rows
-      // of one millisecond T, and an older replica (a rolling deploy) that ignores `cursor` and
-      // applies `after=T` STRICTLY would skip the rest of T, which then arrives behind newer frames.
-      // So whenever the date form could be the one that answers, it is sent ONE MILLISECOND EARLY:
-      // the older replica relists T, and the rows of T this pull already has are dropped by id below
-      // (before the drain, so no "arrived twice" accusation is spent on a known relist).
-      const relisting = cursor !== undefined || relistNext;
-      const sentAfter =
-        lastSeen === undefined ? undefined : relisting ? oneMillisecondBefore(lastSeen) : lastSeen;
       const url = new URL(`${this.historyUrl}/api/mls/messages/${this.userId}/${this.deviceId}`);
       url.searchParams.set('limit', String(pageLimit));
-      // BOTH FORMS, WHEN BOTH ARE KNOWN: the server lets `cursor` win, and a page asked of an older
-      // replica during a rolling deploy (it ignores `cursor`) then resumes from `after` instead of
-      // restarting from the top of the queue.
-      if (cursor) url.searchParams.set(PULL_CURSOR_PARAM, cursor);
-      if (sentAfter) url.searchParams.set('after', sentAfter);
+      url.searchParams.set(PULL_CURSOR_PARAM, cursor);
       // The same declaration the socket makes: the server hands an ADDRESSED row only to a session
       // that applies rule 5 (history-answer-addressing, rule 6), and withholds it from any other.
       url.searchParams.set('caps', ADDRESSED_HISTORY_CAPABILITY);
@@ -1658,8 +1644,6 @@ export class MlsDeliveryApi {
         // already handed to `onPage` stay handed on.
         throw new PendingPullIncompleteError(page.status, page.origin);
       }
-      // Spent only once its page ARRIVED: a relist that stalled is asked again as a relist.
-      relistNext = false;
       const batch = page.body;
       // WHAT THE SERVER SAYS ABOUT PAGING, read before the body is judged.
       const nextCursor = page.headers.get(PULL_CURSOR_HEADER) ?? undefined;
@@ -1667,93 +1651,55 @@ export class MlsDeliveryApi {
       const endHeader = page.headers.get(PULL_END_HEADER);
       if (!Array.isArray(batch)) break;
 
-      const lastCreatedAt = batch[batch.length - 1]?.createdAt;
-      // THE RELIST'S REPEATS, dropped by id before anything sees them: rows already read of
-      // the last millisecond. A page full of one millisecond cannot loop on this: the page is dropped
-      // whole, the cursor or `after` still moves (below), and a relisting date request is followed
-      // by a STRICT one.
-      const fresh =
-        relisting && lastMsIds.size > 0
-          ? batch.filter((r) => !(r.id && lastMsIds.has(r.id)))
-          : batch;
-      if (fresh.length !== batch.length) {
-        console.log(
-          `[PENDING] ${batch.length - fresh.length} row(s) of the last millisecond relisted by a date-form answer, dropped by id`
-        );
-      }
-      if (fresh.length > 0) {
-        if (opts?.onPage) await opts.onPage(fresh);
-        else all.push(...fresh);
-      }
       if (batch.length > 0) {
-        // A millisecond may span several pages: its ids add up until a page ends in another one. An
-        // empty page (the server gave up on withheld rows) moves nothing, so it forgets nothing.
-        if (lastCreatedAt !== lastSeen) lastMsIds = new Set();
-        for (const r of batch) if (r.createdAt === lastCreatedAt && r.id) lastMsIds.add(r.id);
+        if (opts?.onPage) await opts.onPage(batch);
+        else all.push(...batch);
       }
-      let transitioned = false;
 
-      // THE KEYSET FORM: the server's own end marker terminates (a read that came up short with no
-      // cap cut in), and the token it hands back is the whole resume point. An EMPTY body with no
-      // header is an end too: the server reads past a page with every row withheld, and only when it
-      // gives up after a count of turns does it answer empty - with the cursor and `X-Pull-End: 0`,
-      // which is followed above. (`X-Pull-End` saves the confirming request an empty page cost.)
-      if (cursor !== undefined) {
-        const advance = (token: string): void => {
-          // A token that does not move would repeat the same page for ever: the server's defect.
-          if (token === cursor) {
-            console.error(
-              '[PENDING] the server answered the same pull cursor again - pull stopped, never looped'
-            );
-            throw new PendingPullIncompleteError(page.status, 'gateway');
-          }
-          cursor = token;
-          if (lastCreatedAt) lastSeen = lastCreatedAt;
-        };
-        if (endHeader === '1') break;
-        if (endHeader === '0') {
-          if (nextCursor === undefined) {
-            console.error(
-              '[PENDING] the server said more rows follow (X-Pull-End: 0) but sent no X-Pull-Cursor - pull stopped'
-            );
-            throw new PendingPullIncompleteError(page.status, 'gateway');
-          }
-          advance(nextCursor);
-          continue;
-        }
-        if (nextCursor !== undefined) {
-          // A TOKEN WITH NO END MARKER IS AN ANOMALY, NEVER AN END (a proxy dropped one header, or a
-          // cached answer lost it): accused, and the pull goes on from the token.
+      // The server's own end marker terminates (a read that came up short with no cap cut in), and
+      // the token it hands back is the whole resume point. An EMPTY body with no header is an end
+      // too: the server reads past a page with every row withheld, and only when it gives up after
+      // a count of turns does it answer empty - with the cursor and `X-Pull-End: 0`, which is
+      // followed below. (`X-Pull-End` saves the confirming request an empty page cost.)
+      const advance = (token: string): void => {
+        // A token that does not move would repeat the same page for ever: the server's defect.
+        if (token === cursor) {
           console.error(
-            '[PENDING] a page carried X-Pull-Cursor but no X-Pull-End - headers altered on the way? following the cursor, not ending'
+            '[PENDING] the server answered the same pull cursor again - pull stopped, never looped'
           );
-          advance(nextCursor);
-          continue;
+          throw new PendingPullIncompleteError(page.status, 'gateway');
         }
-        if (batch.length === 0) break;
-        // NO MARKER AND NO TOKEN ON A PAGE WITH ROWS: a server that predates the keyset cursor (the
-        // estates run different versions for a while), or one whose headers were stripped. It pages
-        // by date, as before, and says so once: a fallback is a signal, and one line per session is
-        // what makes its rate readable.
-        if (!this.olderServerReported) {
-          this.olderServerReported = true;
-          console.warn(
-            '[PENDING] the server sent no pull cursor or end marker - it predates the keyset form, or its headers were stripped; paging by createdAt'
+        cursor = token;
+      };
+      if (endHeader === '1') break;
+      if (endHeader === '0') {
+        if (nextCursor === undefined) {
+          console.error(
+            '[PENDING] the server said more rows follow (X-Pull-End: 0) but sent no X-Pull-Cursor - pull stopped'
           );
+          throw new PendingPullIncompleteError(page.status, 'gateway');
         }
-        cursor = undefined;
-        // This page may have been a keyset page cut inside a millisecond whose headers were
-        // stripped, so the next date request relists that millisecond too.
-        transitioned = true;
-        relistNext = true;
+        advance(nextCursor);
+        continue;
+      }
+      if (nextCursor !== undefined) {
+        // A TOKEN WITH NO END MARKER IS AN ANOMALY, NEVER AN END (a proxy dropped one header, or a
+        // cached answer lost it): accused, and the pull goes on from the token.
+        console.error(
+          '[PENDING] a page carried X-Pull-Cursor but no X-Pull-End - headers altered on the way? following the cursor, not ending'
+        );
+        advance(nextCursor);
+        continue;
       }
       if (batch.length === 0) break;
-
-      // NO PROGRESS: a STRICT date request answered with the very instant it was cut at. A relisting
-      // one legitimately ends at the same millisecond (a page of one millisecond) and is followed by
-      // a strict request, which cannot.
-      if (!lastCreatedAt || (!relisting && !transitioned && lastCreatedAt === lastSeen)) break;
-      lastSeen = lastCreatedAt;
+      // NO MARKER AND NO TOKEN ON A PAGE WITH ROWS: the server does not speak the keyset form, or a
+      // proxy stripped its headers. There is no date form to fall back to (removed once
+      // `minClientVersion` passed the release carrying the cursor): the pull is INCOMPLETE, said
+      // loudly, and the pages already handed on stay handed on.
+      console.error(
+        '[PENDING] a page with rows carried neither X-Pull-Cursor nor X-Pull-End - the server does not speak the keyset pull, or its headers were stripped; pull stopped'
+      );
+      throw new PendingPullIncompleteError(page.status, 'gateway');
     }
 
     return all;
@@ -1785,6 +1731,14 @@ export class MlsDeliveryApi {
    * has nothing to do with revocation - a wrong answer no caller could see was wrong.
    */
   async isDeviceRevoked(userId: string, deviceId: string): Promise<boolean> {
+    return (await this.revocationVerdict(userId, deviceId)) === 'revoked';
+  }
+
+  /**
+   * {@link isDeviceRevoked} with its third answer told apart: `not-asked` (the session had ended, no
+   * request left) is not `not-revoked` (the server answered no). Never rejects.
+   */
+  async revocationVerdict(userId: string, deviceId: string): Promise<RevocationVerdict> {
     try {
       const res = await this.f(
         `${this.historyUrl}/api/mls/devices/${encodeURIComponent(userId)}/${encodeURIComponent(deviceId)}/revoked`,
@@ -1792,10 +1746,10 @@ export class MlsDeliveryApi {
       );
       if (!res.ok) {
         console.warn(`[MLS] revocation check answered ${res.status} - treated as NOT revoked`);
-        return false;
+        return 'not-revoked';
       }
       const d = (await res.json()) as { revoked?: boolean };
-      return d.revoked === true;
+      return d.revoked === true ? 'revoked' : 'not-revoked';
     } catch (e) {
       // ...AND ONLY WHEN THE REFUSAL NAMES THE DEVICE ASKED ABOUT: the session may be bound to an
       // id this install has since rotated away from, whose revocation says nothing about this one.
@@ -1806,14 +1760,25 @@ export class MlsDeliveryApi {
             ? '[MLS] revocation check: the server ended this session BECAUSE the device was revoked by its owner - revoked'
             : `[MLS] revocation check: the session ended by the revocation of ANOTHER device (${sanitizeForLog(e.revoked.deviceId)}) - not this one, not revoked`
         );
-        return mine;
+        return mine ? 'revoked' : 'not-revoked';
+      }
+      // A DEAD SESSION IS AN ANSWER OF THE AUTH LAYER, AND NOTHING WAS ASKED: the token was refused
+      // before any request left (web readings of 2026-12-04: the check met the credential a
+      // `device_revoked` frame had just ended). The auth layer signs the user out on it, and a
+      // revocation that names this device was handled above, so this is neither a transport failure
+      // nor an unexplained one. Classified by TYPE, said once at info.
+      if (e instanceof SessionExpiredError) {
+        console.info(
+          '[MLS] revocation check not asked: the session has ended, the auth layer signs out - not a proof of revocation'
+        );
+        return 'not-asked';
       }
       console.warn(
         isTransportFailure(e)
           ? `[MLS] revocation check unreachable - treated as NOT revoked: ${String(e)}`
           : `[MLS] revocation check not answered - treated as NOT revoked: ${String(e)}`
       );
-      return false;
+      return 'not-revoked';
     }
   }
 
@@ -1834,7 +1799,11 @@ export class MlsDeliveryApi {
         { headers: await this.auth() }
       );
     } catch (e) {
-      return { kind: 'unanswered', detail: `unreachable: ${String(e).slice(0, 120)}` };
+      // Redacted BEFORE the cut: a failure may quote the url, which names the signer (requestPath.ts).
+      return {
+        kind: 'unanswered',
+        detail: `unreachable: ${redactRequestText(String(e)).slice(0, 120)}`,
+      };
     }
     if (!res.ok) return { kind: 'unanswered', detail: `HTTP ${res.status}` };
     try {
@@ -1858,9 +1827,8 @@ export class MlsDeliveryApi {
         firstSeen.push({ key: fromBase64(e.signatureKey), firstSeenAt: at });
       }
       if (dropped > 0) {
-        console.error(
-          `[MLS] ${dropped} malformed key age(s) for ${deviceId.slice(0, 12)}... dropped`
-        );
+        // No device: this serves a VSS referent's check of a report's signer too (requestPath.ts).
+        console.error(`[MLS] ${dropped} malformed key age(s) dropped`);
       }
       return { kind: 'keys', keys, firstSeen };
     } catch (e) {
@@ -2395,6 +2363,8 @@ export class MlsDeliveryApi {
     refusedAdmits?: RefusedAdmit[];
     /** A refusal `admit_refused` only: the people the gate may not admit (`refusedAdmits`). */
     userIds?: string[];
+    /** A key group's `admit_refused` only: why each person is refused (`userIds` stays beside it). */
+    refused?: Array<{ userId: string; reason: string }>;
     /** A refusal `admit_redundant` only: the devices whose seat already holds the Add's answer. */
     devices?: Array<{ userId: string; deviceId: string; cause?: string }>;
   }> {
@@ -2450,6 +2420,7 @@ export class MlsDeliveryApi {
       duplicate?: boolean;
       refusedAdmits?: RefusedAdmit[];
       userIds?: string[];
+      refused?: Array<{ userId: string; reason: string }>;
       devices?: Array<{ userId: string; deviceId: string; cause?: string }>;
     };
   }
@@ -2730,11 +2701,11 @@ export class MlsDeliveryApi {
     // facts the caller decides on, and never logged as a failure - it is the expected answer of a
     // second device. A 409 without them is a server this build cannot read, and fails below.
     if (res.status === 409 && kind === 'self') {
-      const body = (await res.json().catch(() => null)) as {
+      const body = await readJsonBody<{
         code?: unknown;
         groupId?: unknown;
         otherHolders?: unknown;
-      } | null;
+      }>(res, '[MLS] createRemoteGroup');
       if (
         body?.code === 'SELF_CONVERSATION_EXISTS' &&
         typeof body.groupId === 'string' &&
@@ -2748,10 +2719,10 @@ export class MlsDeliveryApi {
     // A 1:1 the caller already holds live with this peer: an ANSWER, typed at the throw and never
     // logged as a failure (a racing second creation's expected outcome).
     if (res.status === 409 && kind === 'conversation') {
-      const body = (await res.json().catch(() => null)) as {
-        code?: unknown;
-        groupId?: unknown;
-      } | null;
+      const body = await readJsonBody<{ code?: unknown; groupId?: unknown }>(
+        res,
+        '[MLS] createRemoteGroup'
+      );
       if (body?.code === 'DIRECT_CONVERSATION_EXISTS' && typeof body.groupId === 'string') {
         throw new DirectConversationExistsError(body.groupId);
       }
@@ -2890,17 +2861,33 @@ export class MlsDeliveryApi {
     }
   }
 
-  /** Deletes targeted one-time prekeys by id (orphaned from their local private key). */
-  async pruneOwnPrekeys(ids: string[]): Promise<void> {
-    if (ids.length === 0) return;
-    await this.f(
+  /**
+   * Deletes targeted one-time prekeys by id (orphaned from their local private key). Answers
+   * `false` when the prune did NOT happen (a refusal or a transport failure, both logged here), so
+   * the caller does not report a purge that never reached the server.
+   */
+  async pruneOwnPrekeys(ids: string[]): Promise<boolean> {
+    if (ids.length === 0) return true;
+    const res = await this.f(
       `${this.historyUrl}/api/mls/devices/${encodeURIComponent(this.userId)}/${encodeURIComponent(this.deviceId)}/prekeys/prune`,
       {
         method: 'POST',
         headers: await this.auth({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ ids }),
       }
-    ).catch(() => {});
+    ).catch(
+      swallowed(
+        '[MLS]',
+        `prune of ${ids.length} orphaned prekey(s), the next reconcile retries`,
+        'w',
+        routineFailure
+      )
+    );
+    if (res && !res.ok) {
+      console.warn(`[MLS] prune of ${ids.length} orphaned prekey(s) refused: HTTP ${res.status}`);
+      return false;
+    }
+    return res !== undefined;
   }
 
   /**
@@ -3994,6 +3981,60 @@ export class MlsDeliveryApi {
   }
 
   /**
+   * The endings feed: the conversations that ended for this person since THIS device last
+   * acknowledged it (`GET /api/mls/users/:id/ended-groups`). Classified here, never rejects, never
+   * logs - see {@link EndedGroupsRead}. Reading moves nothing server-side.
+   */
+  async getEndedGroups(): Promise<EndedGroupsRead> {
+    try {
+      const res = await this.f(
+        `${this.historyUrl}/api/mls/users/${encodeURIComponent(this.userId)}/ended-groups`,
+        { headers: await this.auth(), cache: 'no-store' }
+      );
+      if (!res.ok) return { kind: 'refused', status: res.status };
+      const body = (await res.json()) as Partial<{
+        entries: unknown;
+        through: unknown;
+        more: unknown;
+        pending: unknown;
+      }>;
+      const entries = Array.isArray(body.entries)
+        ? body.entries.filter(
+            (e): e is { groupId: string; reason: 'deleted' | 'excluded' } =>
+              typeof e?.groupId === 'string' && (e.reason === 'deleted' || e.reason === 'excluded')
+          )
+        : [];
+      return {
+        kind: 'listed',
+        entries,
+        through: typeof body.through === 'string' ? body.through : '0',
+        more: body.more === true,
+        pending: typeof body.pending === 'number' ? body.pending : 0,
+      };
+    } catch (e) {
+      return { kind: 'failed', transport: isTransportFailure(e), error: e };
+    }
+  }
+
+  /**
+   * Moves this device's endings cursor through `through`, once the entries it names are consumed.
+   * THROWS on a refusal or a transport failure; the one caller catches and logs it (an unmoved
+   * cursor only serves the same entries again).
+   */
+  async acknowledgeEndedGroups(through: string): Promise<void> {
+    const res = await this.f(
+      `${this.historyUrl}/api/mls/users/${encodeURIComponent(this.userId)}/ended-groups/ack`,
+      {
+        method: 'POST',
+        headers: await this.auth({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ through }),
+      }
+    );
+    if (!res.ok) throw await refusalFromResponse(res, 'acknowledgeEndedGroups refused');
+    assertAnsweredByApi(res, 'POST /api/mls/users/ended-groups/ack');
+  }
+
+  /**
    * Marks a group as dismissed by this user - a manual delete or leave, propagated to their other
    * devices.
    *
@@ -4319,7 +4360,7 @@ export class MlsDeliveryApi {
         // The server refuses, as a typed answer, to ban the device the calling session is bound to
         // (`OWN_DEVICE`): classified here, at the throw, so the panel never reads it as a retry.
         if (res.status === 409) {
-          const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+          const body = await readJsonBody<{ code?: unknown }>(res, '[deleteDevice]');
           if (body?.code === 'OWN_DEVICE') {
             console.warn(`[deleteDevice] refused: ${deviceId} is this session's own device`);
             return {

@@ -31,6 +31,7 @@ export function answerFormatRefusal(
   problem: AnswerFormatProblem
 ): BadRequestException {
   return new BadRequestException({
+    statusCode: 400,
     code: FORM_ANSWER_FORMAT_INVALID,
     message: `Answer for field ${item.id} does not fit its format (${problem}).`,
     itemId: item.id,
@@ -65,6 +66,7 @@ export function normaliseAnswerFormats<T extends FormattedItem>(
     }
     if (typeof min === 'number' && typeof max === 'number' && min > max) {
       throw new BadRequestException({
+        statusCode: 400,
         code: FORM_FORMAT_RANGE_INVALID,
         message: `Question ${item.id}: the minimum ${min} is above the maximum ${max}.`,
         itemId: item.id,

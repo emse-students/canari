@@ -9,24 +9,41 @@ import { fileURLToPath } from 'node:url';
  */
 const invoke = vi.fn();
 let android = true;
+let ios = false;
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
-vi.mock('$lib/utils/appVersion', () => ({ isAndroidTauriRuntime: () => android }));
+vi.mock('$lib/utils/appVersion', () => ({
+  isMobileTauriRuntime: () => android || ios,
+  isAndroidTauriRuntime: () => android,
+}));
+const gate = vi.hoisted(() => ({ on: true }));
+vi.mock('$lib/stores/userState.svelte', () => ({ currentUserId: () => 'reader' }));
 
+const {
+  noteMailSenderMembers,
+  clearMailSenderMembers,
+  bumpMailMirrorGeneration,
+  registerMirrorGate,
+} = await import('$lib/mail/mailSenderMembers');
+registerMirrorGate(() => gate.on);
 const { mirrorAvatarToNative, forgetMirroredAvatars } = await import('./avatarMirror');
 
 const here = dirname(fileURLToPath(import.meta.url));
 const TAURI = resolve(here, '../../../src-tauri');
 const rust = readFileSync(join(TAURI, 'src/commands/notifications.rs'), 'utf8');
 const libRs = readFileSync(join(TAURI, 'src/lib.rs'), 'utf8');
-const kotlin = readFileSync(
-  join(TAURI, 'gen/android/app/src/main/java/fr/emse/canari/CanariFirebaseMessagingService.kt'),
-  'utf8'
-);
+const KOTLIN_DIR = join(TAURI, 'gen/android/app/src/main/java/fr/emse/canari');
+const kotlin = readFileSync(join(KOTLIN_DIR, 'CanariFirebaseMessagingService.kt'), 'utf8');
+// The face's file name is spelled in the shared icon helper, which the chat push and the mail notice read.
+const avatarRulesKt = readFileSync(join(KOTLIN_DIR, 'avatar/AvatarIconRules.kt'), 'utf8');
+const avatarIconKt = readFileSync(join(KOTLIN_DIR, 'AvatarIcon.kt'), 'utf8');
 const avatarSvelte = readFileSync(join(here, '../components/shared/Avatar.svelte'), 'utf8');
 
 beforeEach(() => {
   invoke.mockReset();
   android = true;
+  ios = false;
+  gate.on = true;
+  clearMailSenderMembers();
   forgetMirroredAvatars();
 });
 
@@ -43,6 +60,7 @@ describe('mirrorAvatarToNative', () => {
     expect(invoke).toHaveBeenCalledWith('store_avatar_mirror', {
       userId: 'user-1',
       dataB64: '/9j/4AAQ',
+      generation: expect.any(Number),
     });
     expect(rust).toMatch(
       /fn store_avatar_mirror\(\s*app: tauri::AppHandle,\s*user_id: String,\s*data_b64: String,/
@@ -89,6 +107,84 @@ describe('mirrorAvatarToNative', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it('on iOS mirrors a face ONLY for a member the Mail screen matched to a sender', async () => {
+    android = false;
+    ios = true;
+    invoke.mockResolvedValue(undefined);
+    await mirrorAvatarToNative('user-1', JPEG());
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('on iOS keeps no face while new-mail notifications are off (owner decision, 2026-12-20)', async () => {
+    android = false;
+    ios = true;
+    noteMailSenderMembers(['user-1']);
+    gate.on = false;
+    invoke.mockResolvedValue(undefined);
+    await mirrorAvatarToNative('user-1', JPEG());
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('on iOS a store whose bytes were being read when an erase came is dropped, not written', async () => {
+    android = false;
+    ios = true;
+    noteMailSenderMembers(['user-0', 'user-1']);
+    invoke.mockResolvedValue(undefined);
+    // The page load's first store seeds the counter; this one must then capture it synchronously.
+    await mirrorAvatarToNative('user-0', JPEG());
+    invoke.mockClear();
+    let open: () => void = () => {};
+    const gateOpen = new Promise<void>((r) => {
+      open = r;
+    });
+    const slow = JPEG();
+    const read = slow.arrayBuffer.bind(slow);
+    slow.arrayBuffer = async () => {
+      await gateOpen;
+      return read();
+    };
+    const pending = mirrorAvatarToNative('user-1', slow);
+    // The sign-out / block / switch off lands while the blob is still being read.
+    bumpMailMirrorGeneration();
+    open();
+    await pending;
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('a page that reloaded (counter back at 0) seeds from the native minimum and is not refused for ever', async () => {
+    android = false;
+    ios = true;
+    vi.resetModules();
+    const members = await import('$lib/mail/mailSenderMembers');
+    members.registerMirrorGate(() => true);
+    members.noteMailSenderMembers(['user-1']);
+    const fresh = await import('./avatarMirror');
+    // Rust already holds a minimum of 7 (an earlier switch off and on); this page starts at 0.
+    invoke.mockImplementation(async (cmd: string) =>
+      cmd === 'mail_mirror_generation' ? 7 : undefined
+    );
+    await fresh.mirrorAvatarToNative('user-1', JPEG());
+    expect(invoke).toHaveBeenCalledWith('mail_mirror_generation');
+    expect(invoke).toHaveBeenCalledWith('store_avatar_mirror', {
+      userId: 'user-1',
+      dataB64: '/9j/4AAQ',
+      generation: 7,
+    });
+  });
+
+  it('mirrors on iOS too: the new-mail banner attaches the file', async () => {
+    android = false;
+    ios = true;
+    noteMailSenderMembers(['user-1']);
+    invoke.mockResolvedValue(undefined);
+    await mirrorAvatarToNative('user-1', JPEG());
+    expect(invoke).toHaveBeenCalledWith('store_avatar_mirror', {
+      userId: 'user-1',
+      dataB64: '/9j/4AAQ',
+      generation: expect.any(Number),
+    });
+  });
+
   it('says so when the native side refuses, and never throws', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     invoke.mockRejectedValue(new Error('3 bytes that are not an image'));
@@ -107,8 +203,14 @@ describe('the three halves agree', () => {
 
   it('spells the file name the Kotlin reader reads', () => {
     // Kotlin: every char outside [a-zA-Z0-9_-] becomes `_`, the first 40 are kept, `avatar_` + `.jpg`.
-    expect(kotlin).toContain('val safeId = userId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(40)');
-    expect(kotlin).toContain('File(filesDir, "avatar_$safeId.jpg")');
+    expect(avatarRulesKt).toContain(
+      'val safeId = userId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(40)'
+    );
+    expect(avatarRulesKt).toContain('return "avatar_$safeId"');
+    expect(avatarIconKt).toContain('File(filesDir, "${avatarFileStem(userId)}.jpg")');
+    // ...and the chat push reads the file through that one helper, not a second spelling.
+    expect(kotlin).toContain('AvatarIcon.cacheFile(filesDir, userId)');
+    expect(kotlin).not.toContain('"avatar_$safeId');
     expect(rust).toContain("if c.is_ascii_alphanumeric() || c == '_' || c == '-' {");
     expect(rust).toContain('.take(40)');
     expect(rust).toContain('format!("avatar_{safe}")');

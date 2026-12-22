@@ -290,6 +290,9 @@ rotation_write() {
   else
     ROTATION_CHANGED=yes
   fi
+  # World-readable: the nginx behind this list runs as an unprivileged user, and the file keeps the
+  # deploy account's umask otherwise.
+  chmod 644 "$tmp" || return 1
   mv -f "$tmp" "$file" || return 1
   rotation_side_write "$proxy" "$target" "$block"
 }
@@ -318,6 +321,7 @@ rotation_side_write() {
       [ -z "$entry" ] || printf '%s\n' "$entry"
     } >"$tmp" || return 1
     if [ ! -f "$sfile" ] || ! cmp -s "$sfile" "$tmp"; then ROTATION_CHANGED=yes; fi
+    chmod 644 "$tmp" || return 1 # readable by the unprivileged nginx, whatever the deploy umask
     mv -f "$tmp" "$sfile" || return 1
   done <<<"$ROTATION_ROUTES"
 }
@@ -574,7 +578,10 @@ rotation_reload() {
     # process owned by another user needs CAP_SYS_PTRACE, which an exec does not have, so read as
     # root every fd list came back EMPTY, every old worker looked like it held nothing, and the check
     # held vacuously. nginx keeps its workers dumpable, so their own uid reads them with no
-    # capability at all. A worker whose fds still read as nothing makes the read `?` (unknown).
+    # capability at all - PROVIDED the workers hold none: the kernel's ptrace check refuses a reader
+    # whose permitted set is not a superset of the target's, and `exec -u` has an empty one. So the
+    # frontend image carries NO file capability (measured 2026-12-21: setcap made every read `?`).
+    # A worker whose fds still read as nothing makes the read `?` (unknown).
     out="$($DOCKER_CLI exec -u "$uid" "$pid" sh -c "$ROTATION_READ_SCRIPT" sh "$before" "$ROTATION_PAIRS_AWK" "$hex")" || out=""
     read -r fresh alive unpaired clients ups skipped sockets <<<"$out"
     case "$fresh:$unpaired" in

@@ -25,7 +25,7 @@ describe('minesweeper settings', () => {
   it('defaults to the behaviour of before the settings existed', () => {
     expect(loadMinesweeperSettings()).toEqual({
       doubleTapZoom: true,
-      longPressMs: 350,
+      longPressMs: 100,
       haptics: true,
       animations: 'normal',
     });
@@ -55,12 +55,12 @@ describe('minesweeper settings', () => {
     expect(loadMinesweeperSettings()).toEqual(DEFAULT_SETTINGS);
   });
 
-  it('snaps the long-press delay into 150-600 ms in steps of 50', () => {
-    expect(clampLongPressMs(10)).toBe(150);
+  it('snaps the long-press delay into 100-600 ms in steps of 50', () => {
+    expect(clampLongPressMs(10)).toBe(100);
     expect(clampLongPressMs(9999)).toBe(600);
     expect(clampLongPressMs(372)).toBe(350);
-    expect(clampLongPressMs(NaN)).toBe(350);
-    expect(clampLongPressMs(undefined)).toBe(350);
+    expect(clampLongPressMs(NaN)).toBe(100);
+    expect(clampLongPressMs(undefined)).toBe(100);
   });
 
   it('scales a duration by the animation speed, and zeroes it when off', () => {

@@ -87,6 +87,7 @@ export function assertMayCollect(logger: Logger, subject: CollectionSubject, wha
         `delegation (status=${subject.paymentDelegationStatus ?? 'none'})`
     );
     throw new ForbiddenException({
+      statusCode: 403,
       code: LIST_DELEGATE_REQUIRED,
       message: `A ${subject.type} collects only through an approved payment delegation`,
     });
@@ -95,6 +96,7 @@ export function assertMayCollect(logger: Logger, subject: CollectionSubject, wha
     `[COLLECT] ${what} refused: ${subject.type} ${subject.id.slice(0, 8)} collects nothing`
   );
   throw new ForbiddenException({
+    statusCode: 403,
     code: ASSOCIATION_KIND_DOES_NOT_SELL,
     message: `A ${subject.type} does not sell or collect money`,
   });
@@ -108,6 +110,7 @@ export function assertMayRequestDelegation(logger: Logger, id: string, type: str
   if (collectionModeOf(type) !== 'never') return;
   logger.error(`[COLLECT] delegation request refused: ${type} ${id.slice(0, 8)} collects nothing`);
   throw new ForbiddenException({
+    statusCode: 403,
     code: ASSOCIATION_KIND_DOES_NOT_SELL,
     message: `A ${type} does not sell or collect money`,
   });
@@ -132,6 +135,7 @@ export function assertMayHoldOwnAccount(
     `[COLLECT] ${what} refused: ${type} ${id.slice(0, 8)} holds no Lydia account of its own (${code})`
   );
   throw new ForbiddenException({
+    statusCode: 403,
     code,
     message: `A ${type} holds no payment account of its own`,
   });

@@ -5,7 +5,7 @@
  *
  * Three facts of the blueprints and the stack, held here before any container starts; the behaviour
  * they buy is driven on a running MiConnect by infrastructure/authentik/test-consent-flow.py (steps 0,
- * 4, 6 and 9, through test-blueprints.sh). docs/wiki/infrastructure/authentik.md, "No flow page when
+ * 4, 6 and 9, through test-blueprints.sh). docs/wiki/infrastructure/authentik-terms-of-use.md, "No flow page when
  * nothing is owed".
  *
  * 1. EVERY BINDING OF `miconnect-authorization` IS DECIDED AT PLAN TIME (`evaluate_on_plan: true`).

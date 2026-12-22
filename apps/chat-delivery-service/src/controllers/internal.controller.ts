@@ -60,6 +60,7 @@ import { parsePresenceAudienceBody } from '../utils/presence-audience';
 import { describeSeat, readDeviceSeat, type DeviceSeat } from '../utils/device-seat';
 import { RouteParams } from '../common/route-params';
 import { banAndPurgeDevice } from '../utils/device-ban';
+import { isUntracedPush } from '../utils/untraced-push';
 
 /**
  * Whether a flagged 1:1's roster lets an erasure END the conversation: KNOWN (something still names
@@ -181,9 +182,12 @@ export class InternalController {
       data,
       inline
     );
-    this.logger.log(
-      `[INTERNAL_PUSH] type=${data.type ?? 'none'} user=${userId} sent=${result.sent} failed=${result.failed}`
-    );
+    // An untraced push is dated nowhere here (utils/untraced-push.ts): its line is not written.
+    if (!isUntracedPush(data)) {
+      this.logger.log(
+        `[INTERNAL_PUSH] type=${data.type ?? 'none'} user=${userId} sent=${result.sent} failed=${result.failed}`
+      );
+    }
     return result;
   }
 
@@ -1182,6 +1186,9 @@ export class InternalController {
       manager.delete(DeviceSignatureKey, { userId }),
       manager.delete(NotificationPreference, { userId }),
       manager.delete(UserDismissedGroup, { userId }),
+      // The endings feed and its device cursors (migration 066).
+      manager.query(`DELETE FROM dm_group_endings WHERE "userId" = $1`, [userId]),
+      manager.query(`DELETE FROM dm_ended_feed_cursors WHERE "userId" = $1`, [userId]),
       // The account's eviction records: what refuses a claim it took before this erasure is the
       // group's generation the cut above moved, never these rows (`utils/seat-eviction.ts`).
       manager.query(`DELETE FROM dm_seat_evictions WHERE "userId" = $1`, [userId]),

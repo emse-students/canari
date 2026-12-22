@@ -154,7 +154,7 @@ export interface LivePlayerDeps {
  * (owner, 2026-11-04); `query` and `receive` frame each manifest request.
  */
 export interface LivePlayerChatHook {
-  onKey(keyHex: string, opened: { chatWithheld?: boolean }): void;
+  onKey(keyHex: string, opened: { chatWithheld?: boolean; replayChatKept?: boolean }): void;
   query(): LiveChatQuery;
   receive(block: LiveChatBlock | undefined): void;
 }
@@ -594,7 +594,10 @@ export class LivePlayer {
         }
         this.seated = true;
         this.keyHex = live.key;
-        this.opts.chat?.onKey(live.key, { chatWithheld: live.chatWithheld === true });
+        this.opts.chat?.onKey(live.key, {
+          chatWithheld: live.chatWithheld === true,
+          replayChatKept: live.replayChatKept === true,
+        });
         this.startedAtMs = Date.parse(live.startedAt);
         this.retryAttempt = 0;
       }

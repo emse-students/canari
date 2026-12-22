@@ -152,3 +152,25 @@ describe('RedisService.onlineUserIds', () => {
     await expect(service.onlineUserIds(['alice'])).rejects.toThrow('timeout');
   });
 });
+
+describe('RedisService.publish - says whether it went out', () => {
+  const make = (client: { publish: jest.Mock }) => {
+    const service = Object.create(RedisService.prototype) as RedisService;
+    Object.assign(service, { client, logger: new Logger('t') });
+    return service;
+  };
+
+  it('answers true when sent and false when the client refused (it still never throws)', async () => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+    expect(await make({ publish: jest.fn().mockResolvedValue(1) }).publish('c', {})).toBe(true);
+    expect(
+      await make({ publish: jest.fn().mockRejectedValue(new Error('down')) }).publishChannelEvent(
+        'x',
+        {},
+        ['u']
+      )
+    ).toBe(false);
+    jest.restoreAllMocks();
+  });
+});

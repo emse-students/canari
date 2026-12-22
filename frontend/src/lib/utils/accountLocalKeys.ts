@@ -125,6 +125,18 @@ export const ACCOUNT_KEY = {
    */
   mailOutbox: (userId: string, slot: string) => `canari_mail_outbox:v1:${userId}:${slot}`,
   /**
+   * `timetable/personalLayerSync.ts`: the Calendrier's personal layer (hidden sessions, notes, own slots,
+   * subject colours), SEALED under the device key. It is the member's data, told to their other devices
+   * through "Mes notes": a chosen sign-out and the account deletion erase it, an expired session keeps it.
+   */
+  timetablePersonal: (userId: string, slot: string) =>
+    `canari_timetable_personal:v1:${userId}:${slot}`,
+  /**
+   * `timetable/personalLayerLost.ts`: a content-free mark that this device dropped a personal-layer
+   * snapshot it was sent, so it announces its own at the next flush.
+   */
+  timetablePersonalLost: (userId: string) => `canari_timetable_personal_lost:v1:${userId}`,
+  /**
    * `workspaceSnapshot.ts`: the account's last community list, drawn before the network answers.
    * Called with `''` it is the prefix every sign-out erases.
    */
@@ -154,6 +166,13 @@ export const ACCOUNT_KEY = {
    * of the record this device has OPENED - the only state sessions the retention sweep keeps.
    */
   stateSeedNotes: (userId: string) => `canari_graine_state_seed_notes:v1:${userId}`,
+  /**
+   * `graine/stateIntentJournal.ts`: the sealed state writes this device has begun and not ended
+   * (ciphertext and ids only; the seed and the signing secret live in the sealed session store).
+   */
+  stateWriteIntents: (userId: string) => `canari_graine_state_write_intents:v1:${userId}`,
+  /** `graine/stateIntentJournal.ts`: sessions of ended state writes still owed a drop (ids only). */
+  stateSessionDrops: (userId: string) => `canari_graine_state_session_drops:v1:${userId}`,
   /**
    * `chat/joinPush.ts`: the Welcomes this device has already sent its join push for - group, device
    * and a fingerprint of the Welcome's bytes, a bounded FIFO.
@@ -463,6 +482,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.seenCipherIndex(userId),
     ACCOUNT_KEY.agendaSpaceFilter(userId),
     ACCOUNT_KEY.timetableSnapshot(userId),
+    ACCOUNT_KEY.timetablePersonalLost(userId),
     ACCOUNT_KEY.agendaAssociationFilter(userId),
     ACCOUNT_KEY.directoryView(userId),
     ACCOUNT_KEY.recentSearches(userId),
@@ -471,6 +491,8 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.notificationPreferences(userId),
     ACCOUNT_KEY.historyHeldNothing(userId),
     ACCOUNT_KEY.stateSeedNotes(userId),
+    ACCOUNT_KEY.stateWriteIntents(userId),
+    ACCOUNT_KEY.stateSessionDrops(userId),
     ACCOUNT_KEY.joinPushesSent(userId),
     ACCOUNT_KEY.registerOwed(userId),
     ACCOUNT_KEY.historyJoinAsks(userId),
@@ -537,6 +559,7 @@ function keyPrefixes(userId: string): string[] {
     ACCOUNT_KEY.mailLocalDraft(userId, ''),
     ACCOUNT_KEY.mailLocalCopy(userId, ''),
     ACCOUNT_KEY.mailOutbox(userId, ''),
+    ACCOUNT_KEY.timetablePersonal(userId, ''),
     ACCOUNT_KEY.promptDeclines(userId, ''),
   ];
 }

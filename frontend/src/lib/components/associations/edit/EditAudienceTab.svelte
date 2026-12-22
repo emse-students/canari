@@ -212,9 +212,9 @@
     {#if needsCampus && preset !== null}
       {#if isGlobalAdmin}
         <div>
-          <label for="audience-campus" class="text-text-main mb-2 ml-1 block text-sm font-bold"
-            >{m.audience_campus_label()}</label
-          >
+          <label for="audience-campus" class="text-text-main mb-2 ml-1 block text-sm font-bold">
+            {m.audience_campus_label()}
+          </label>
           <Picker
             id="audience-campus"
             value={campus}

@@ -23,7 +23,12 @@ const logger = new Logger('NotificationCategory');
  */
 
 /** chat-delivery's `OPT_IN_CATEGORIES`: never PUSHED until the account turns the push on. */
-export const OPT_IN_CATEGORIES = ['suggestions', 'booking_managers'] as const;
+export const OPT_IN_CATEGORIES = [
+  'suggestions',
+  'booking_managers',
+  'referent_activity',
+  'gallery',
+] as const;
 
 /**
  * A NEW BOOKING TOLD TO THE PEOPLE WHO MANAGE ITS SPACE (owner, 2026-12-13, docs/wiki/decisions/
@@ -32,6 +37,19 @@ export const OPT_IN_CATEGORIES = ['suggestions', 'booking_managers'] as const;
  * whose `"enabledCategories"` lists it (`recipientsOptedIn`), so one gesture silences both.
  */
 export const BOOKING_MANAGERS_CATEGORY = 'booking_managers';
+
+/**
+ * THE NEUTRAL "NEW ACTIVITY" TOLD TO A VSS DOSSIER'S REFERENTS (owner, 2026-12-19, charter principle 3,
+ * docs/wiki/vss-referents-space.md). OFF until the account turns it on, a SINGLE switch and PUSH ONLY:
+ * nothing is written to the bell, and the id appears in no payload (it names the switch, server side).
+ */
+export const REFERENT_ACTIVITY_CATEGORY = 'referent_activity';
+
+/**
+ * THE NEW PHOTOS OF THE READER ON MIGALLERY (N1, docs/wiki/migallery-notices.md). OFF until the account
+ * turns it on, a SINGLE switch and PUSH ONLY: nothing is written to the bell.
+ */
+export const GALLERY_CATEGORY = 'gallery';
 
 /** The category of every suggestion: in the app on by default, its push opt-in. */
 export const SUGGESTIONS_CATEGORY = 'suggestions';

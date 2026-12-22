@@ -127,6 +127,7 @@ export function assertWithinGrantCeiling(
     `[MEMBER-CEILING] ${ctx.what} refused: association=${ctx.associationId} beyond=${flagNames(beyond).join('|')}`
   );
   throw new ForbiddenException({
+    statusCode: 403,
     code: MEMBER_FLAGS_BEYOND_GRANTER,
     message: 'A member right can only be granted or revoked by someone who holds it',
   });
@@ -154,6 +155,7 @@ export function assertInstitutionReachFlagsByPlatformAdmin(
     `[MEMBER-CEILING] ${ctx.what} refused: institution ${ctx.associationId} flags=${flagNames(touched).join('|')} are the platform admin's`
   );
   throw new ForbiddenException({
+    statusCode: 403,
     code: INSTITUTION_FLAG_PLATFORM_ADMIN_ONLY,
     message: "Only the platform administrator changes this right on an institution's member",
   });

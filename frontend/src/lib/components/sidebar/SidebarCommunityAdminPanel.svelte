@@ -19,6 +19,7 @@
   import QrCodeModal from '../shared/QrCodeModal.svelte';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { appendLog, globalChannels } from '$lib/stores/globalChatSingleton.svelte';
+  import { sealRoleLabelsState } from '$lib/utils/graine/stateGestures';
   import { commitCommunityKick, committingDeviceId } from '$lib/utils/graine/commitRemoval';
   import SidePanel from '../shared/SidePanel.svelte';
   import UserAutocomplete from '../shared/UserAutocomplete.svelte';
@@ -51,11 +52,13 @@
   import { membersByFamilyName, removeControlDisabled } from '$lib/utils/users/memberOrder.svelte';
   import { userDisplayNames } from '$lib/utils/users/displayNames.svelte';
   import { Log } from '$lib/utils/Log';
+  import { readCommunityRoles } from '$lib/utils/chat/communityRolesRead';
   import { confirmMemberRemoval } from '$lib/utils/users/memberRemovalConfirm';
   import { copyText } from '$lib/utils/clipboard';
   import Picker from '../ui/Picker.svelte';
   import type { PickerOption } from '../ui/picker';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
+  import { communityInviteFragment } from '$lib/utils/chat/communityInviteName';
 
   interface ChannelItem {
     id: string;
@@ -349,27 +352,13 @@
     rolesLoading = true;
     rolesError = '';
     try {
-      const wsData = (await channelService.getWorkspaceBySlug(selectedWorkspace.id)) as {
-        roles?: Array<{
-          id: string;
-          name: string;
-          displayLabel?: string | null;
-          priority?: number;
-        }>;
-      };
-      applyListedRoles(wsData.roles ?? []);
-      const roles = workspaceRoles;
-
-      // A ROLE WHOSE PERMISSIONS COULD NOT BE READ IS NOT A ROLE THAT GRANTS NOTHING. A failed read
-      // used to be drawn as an empty row, silently - the grid then showed a role stripped of every
-      // permission it held, which is indistinguishable from the real thing (a Moderateur role
-      // emptied by hand, production 2026-11-10). It now fails the whole load, out loud, below.
-      const perms: Record<string, string[]> = {};
-      for (const role of roles) {
-        const data = await channelService.getRolePermissions(role.id);
-        perms[role.id] = data.permissions ?? [];
-      }
-      globalChannels.setRolePermissions(perms);
+      // ONE READ FOR EVERY ROLE (`readCommunityRoles`): the workspace read carries each role's
+      // permissions, where this used to ask once per role (5 to 15 distinct addresses). A role
+      // WITHOUT its list is not a role that grants nothing (a Moderateur role drawn as emptied,
+      // production 2026-11-10): the helper throws, and the whole load fails out loud, below.
+      const { roles: listed, permissions } = await readCommunityRoles(selectedWorkspace.id);
+      applyListedRoles(listed);
+      globalChannels.setRolePermissions(permissions);
     } catch (e) {
       Log.i('communityAdmin.loadRolesAndPermissions failed - the grid is not drawn', e);
       console.warn('[COMMUNITY] roles and permissions not loaded - the grid is not drawn', e);
@@ -443,6 +432,11 @@
     Log.d('communityAdmin.handleRoleLabelSave', { roleId, reset: label === null });
     const saved = await channelService.setRoleLabel(roleId, label);
     globalChannels.setRoleLabel(roleId, saved.label);
+    const workspaceDbId = selectedWorkspace?.workspaceDbId;
+    if (workspaceDbId && typeof saved.plainRevRoles === 'number') {
+      // Sealed as the label write answered: its labels and its revision, never the client's own copy.
+      sealRoleLabelsState(workspaceDbId, saved.labels ?? {}, saved.plainRevRoles);
+    }
   }
 
   /** Persists a member's new role via the workspace-scoped endpoint, then refreshes the list. */
@@ -571,7 +565,9 @@
       const { mintInviteFragment } = await import('$lib/utils/graine/admissionIssue');
       const fragment = await mintInviteFragment(workspaceDbId, invite.expiresAt ?? null);
       shareInvite = invite;
-      shareLink = `${publicAppUrl(`/c/join/${invite.token}`)}#${fragment}`;
+      // The community's name, as THIS device shows it, rides in the fragment too once the writer is on.
+      const named = communityInviteFragment(fragment, selectedWorkspace?.name ?? null);
+      shareLink = `${publicAppUrl(`/c/join/${invite.token}`)}#${named}`;
       return shareLink;
     })();
     try {
@@ -829,9 +825,9 @@
               {#if imageUploadError}
                 <p class="text-red-err text-xs">{imageUploadError}</p>
               {/if}
-              <label class="text-text-muted text-xs font-bold" for="server-name"
-                >{m.chat_community_name_label()}</label
-              >
+              <label class="text-text-muted text-xs font-bold" for="server-name">
+                {m.chat_community_name_label()}
+              </label>
               <Input
                 id="server-name"
                 class="w-full"
@@ -920,9 +916,9 @@
 
           <div class="border-cn-border bg-cn-surface overflow-hidden rounded-xl border text-sm">
             <div class="border-cn-border bg-cn-bg flex items-center justify-between border-b p-4">
-              <span class="text-text-main font-semibold"
-                >{m.chat_community_member_count_label({ count: communityMembers.length })}</span
-              >
+              <span class="text-text-main font-semibold">
+                {m.chat_community_member_count_label({ count: communityMembers.length })}
+              </span>
             </div>
             {#if canManage}
               <div class="border-cn-border bg-cn-bg space-y-2.5 border-b px-4 py-3">
@@ -1060,9 +1056,9 @@
 
               <div class="flex flex-wrap gap-3">
                 <div class="text-text-muted flex flex-col gap-1 text-xs font-semibold">
-                  <label for="community-share-expiry"
-                    >{m.chat_community_invite_expiry_label()}</label
-                  >
+                  <label for="community-share-expiry">
+                    {m.chat_community_invite_expiry_label()}
+                  </label>
                   <Picker
                     id="community-share-expiry"
                     value={String(shareExpiryDays)}
@@ -1073,9 +1069,9 @@
                   />
                 </div>
                 <div class="text-text-muted flex flex-col gap-1 text-xs font-semibold">
-                  <label for="community-share-max-uses"
-                    >{m.chat_community_invite_max_uses_label()}</label
-                  >
+                  <label for="community-share-max-uses">
+                    {m.chat_community_invite_max_uses_label()}
+                  </label>
                   <Picker
                     id="community-share-max-uses"
                     value={String(shareMaxUses)}

@@ -416,7 +416,11 @@ class NotificationService: UNNotificationServiceExtension {
     // shape: fixed sentences, nothing variable (the content-free rule).
     case "social_live_cut", "social_live_suspended", "social_live_withdrawn",
       "social_live_reinstated", "social_admin_profile_correction", "social_admin_report",
-      "social_admin_alumni_duplicate", "social_community_nickname_report":
+      "social_admin_alumni_duplicate", "social_community_nickname_report",
+      // The neutral "new activity" (owner, 2026-12-19): fixed sentences, nothing variable.
+      "social_quiet_activity",
+      // MiGallery has new photos of the reader (N1, opt-in): fixed sentences, nothing variable.
+      "social_gallery_new_photos":
       let stem = String(key.dropFirst("social_".count))
       composed = (
         Self.localized("notif.social.\(stem).title", locale: locale),
@@ -1431,6 +1435,17 @@ class NotificationService: UNNotificationServiceExtension {
   /// `push`), as Android's `WakeAnswer` does; `silent` is asked only of a queued row, because an
   /// envelope's silence is stored with it.
   private func fetchWake(ref: WakeRef, silent: Bool, ctx: PushContext) -> WakeFetch {
+    #if CANARI_BENCH
+      // A BENCH build only (`bench_native_store` op `refuse_wake`): the flag file the app raised in the
+      // App Group makes this fetch fail as a transport failure, so the refused wake is readable while
+      // APNs still arrives. Absent from every store archive (`bench-observables.sh`).
+      if let dir = Self.appGroupDir(),
+        FileManager.default.fileExists(atPath: dir.appendingPathComponent("bench_refuse_wake").path)
+      {
+        NseLog.log.notice("[CanariNSE] [BENCH] wake fetch refused by the bench flag")
+        return .failed("transport")
+      }
+    #endif
     guard let secret = loadPushSecret() else { return .failed("no-push-secret") }
     let id = Self.encode(ref.id)
     let u = Self.encode(ctx.userId)
@@ -3977,7 +3992,8 @@ class NotificationService: UNNotificationServiceExtension {
   private func fetchPublicMedia(ctx: PushContext, mediaId: String) -> URL? {
     let safe = Self.sanitizeFilename(mediaId)
     return cachedRemoteFile(name: "assologo_\(safe).jpg") {
-      ("\(ctx.baseUrl)/api/media/public/\(safe)", nil)
+      // The true name (`.webp`): a bare address is one distinct dynamic address per image for the host.
+      ("\(ctx.baseUrl)/api/media/public/\(safe).webp", nil)
     }
   }
 

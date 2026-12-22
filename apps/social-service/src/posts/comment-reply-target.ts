@@ -1,5 +1,6 @@
 import { BadRequestException, Logger } from '@nestjs/common';
 import type { StoredComment } from './comment-identity';
+import { postAreaRefusal } from '../common/post-refusal-codes';
 
 const logger = new Logger('CommentReplyTarget');
 
@@ -35,7 +36,7 @@ export function resolveReplyToId(
     logger.warn(
       `[COMMENT-CREATE] replyToId ${replyToId.slice(0, 8)} is not in thread ${String(parentId).slice(0, 8)}: refused`
     );
-    throw new BadRequestException('replyToId must be a reply of the same thread');
+    throw new BadRequestException(postAreaRefusal('COMMENT_REPLY_TARGET_INVALID'));
   }
   return replyToId;
 }

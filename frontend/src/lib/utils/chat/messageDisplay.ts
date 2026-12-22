@@ -434,3 +434,17 @@ export function getBubbleShapeClass(
   }
   return 'rounded-bubble rounded-tl-bubble-tail';
 }
+
+/**
+ * The corner of ORIGINAL media in a bubble row and of a quoted thumbnail: one class, so the quote
+ * cannot drift from the picture it quotes (owner, 2026-12-22).
+ */
+export const MEDIA_CORNER_CLASS = 'rounded-3xl';
+
+/**
+ * True when a quote is drawn as a bare picture (GIF, photo or video) rather than a text bubble.
+ * Shared by the quote and by the reply bubble, which flattens its top corner only against a bubble.
+ */
+export function isPictureQuote(content: string, hasQuotedMedia: boolean): boolean {
+  return hasQuotedMedia || gifPreviewUrl(content) !== null;
+}

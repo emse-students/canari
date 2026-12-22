@@ -666,9 +666,14 @@ services:
       # above, because the manifest row is `literal:false` for both estates and nothing in .env counts.
       # Production's compose reads the .env value, false.
       CANAQUIZ_ENABLED: "true"
-      # The VSS reporting scheme's routes: ON in dev, a LITERAL for the same reason, and read here
-      # before production, whose compose reads the .env value, false (docs/wiki/vss-reporting.md).
+      # The VSS reporting scheme's routes: ON in dev, a LITERAL for the same reason. Production's
+      # compose reads the .env value, true since 1.12.1 (docs/wiki/vss-reporting.md).
       VSS_ENABLED: "true"
+      # The sealed community state writer (sealed-names E1b): the PUT and the confirm answer 503
+      # unless exactly `true`. ON on dev since 2026-12-21, after dev's minClientVersion was raised to
+      # 1.12.0 (the readers' floor), step 3 of docs/wiki/decisions/2026-12-20/. Production follows in
+      # 1.12.1 (docker-compose.prod.yml). A LITERAL like the other deploy locks.
+      SEALED_STATE_WRITER_ENABLED: "true"
       # THE LYDIA RECONCILIATION SWITCH (docs/wiki/lydia-api.md section 7): the sweep asks Lydia
       # nothing unless this is exactly `true`. render-env.sh computes it - `true` on both
       # estates (production since the measurement of 2026-12-17).
@@ -717,6 +722,7 @@ services:
       REDIS_URL: redis://redis:6379
       # Absent, not inherited: this key reaches Le Cercle's estate, which has no dev environment.
       CERCLE_API_KEY: ${CERCLE_API_KEY:-}
+      MIGALLERY_NOTICE_KEY: ${MIGALLERY_NOTICE_KEY:-}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3014/api/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"]
       interval: 30s
@@ -816,6 +822,12 @@ services:
     # docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to
     volumes:
       - ./edge/targets:/etc/nginx/targets:ro
+    # The image runs as uid 101 and binds 80 WITHOUT a file capability: this namespaced, per-container
+    # sysctl lowers the unprivileged-port floor. A capability on the binary makes every worker carry
+    # CapPrm, and then the rolling read (docker exec -u 101, empty permitted set) is refused by the
+    # kernel's ptrace check and sees no socket. docs/wiki/cicd.md#a-deploy-replaces-nothing-a-member-is-talking-to
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: 0
     expose:
       - "80"
     # `/nginx-health` answers from this nginx alone (no upstream, no access-log line), so healthy means

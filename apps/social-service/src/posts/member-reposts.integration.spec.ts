@@ -322,7 +322,7 @@ maybe('member reposts against PostgreSQL (migrations 121, 123)', () => {
     it('a post the reposter cannot see is a 404, confirming nothing', async () => {
       const err = await refusedWith(reposts.repost(P(4), 'rp'));
       expect(err.getStatus()).toBe(404);
-      expect(codeOf(err)).toBeUndefined();
+      expect(codeOf(err)).toBe('POST_NOT_FOUND');
     });
 
     it('an ANONYMOUS post is refused (400), and nothing is written', async () => {
@@ -441,7 +441,7 @@ maybe('member reposts against PostgreSQL (migrations 121, 123)', () => {
         expect(await sees(P(4), 'rp')).toBe(true);
         const err = await refusedWith(reposts.repost(P(4), 'rp'));
         expect(err.getStatus()).toBe(404);
-        expect(codeOf(err)).toBeUndefined();
+        expect(codeOf(err)).toBe('POST_NOT_FOUND');
         expect(await repostRows(P(4))).toEqual([]);
         const forRp = await memberRepostContext(ds.manager, [P(4)], 'rp');
         expect(forRp.repostable.has(P(4))).toBe(false);
@@ -1004,10 +1004,10 @@ maybe('member reposts against PostgreSQL (migrations 121, 123)', () => {
       ]) {
         const err = await refusedWith(reposts.reposters(postId, actor, 100, undefined));
         expect(err.getStatus()).toBe(404);
-        expect(codeOf(err)).toBeUndefined(); // the 404 of a post not seen: it confirms nothing
+        expect(codeOf(err)).toBe('POST_NOT_FOUND'); // the 404 of a post not seen: the same answer as a post that is not there, it confirms nothing
         const del = await refusedWith(reposts.removeRepostAsAuthor(postId, actor, 'rp'));
         expect(del.getStatus()).toBe(404);
-        expect(codeOf(del)).toBeUndefined();
+        expect(codeOf(del)).toBe('POST_NOT_FOUND');
       }
       expect(await repostRows(POST)).toEqual(rowsWith('fa', 'rp'));
     });

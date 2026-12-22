@@ -112,7 +112,7 @@ export const GUEST_EMAIL_MAX_LENGTH = 254;
  * message }`). `itemId` names the question when the refusal is about one, so the page can say which.
  */
 export function formRefusal(code: string, message: string, itemId?: string): BadRequestException {
-  return new BadRequestException({ code, message, ...(itemId ? { itemId } : {}) });
+  return new BadRequestException({ statusCode: 400, code, message, ...(itemId ? { itemId } : {}) });
 }
 
 /** The two survey-grid types, whose answer is a map of rows. */

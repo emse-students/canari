@@ -6,7 +6,6 @@ import {
   firstMissingAnswer,
   initialSelections,
   isItemAnswered,
-  isOrderEmpty,
   missingAnswerMessage,
   pricedQuestionsAwaitingAnswer,
   selectionsFromAnswers,
@@ -38,12 +37,12 @@ describe('isItemAnswered and firstMissingAnswer agree', () => {
   it('counts 0 on a linear scale as an answer, on both sides', () => {
     const scale = q({ id: 'n', type: 'linear_scale', required: true });
     expect(isItemAnswered(scale, 0)).toBe(true);
-    expect(firstMissingAnswer([scale], { n: 0 }, true)).toBeNull();
+    expect(firstMissingAnswer([scale], { n: 0 })).toBeNull();
   });
 
   it('names the first required question left empty, and skips optional ones', () => {
     const items = [q({ id: 'a' }), q({ id: 'b', required: true, label: 'Nom' })];
-    expect(firstMissingAnswer(items, { a: '', b: '' }, true)).toEqual({
+    expect(firstMissingAnswer(items, { a: '', b: '' })).toEqual({
       itemId: 'b',
       kind: 'answer',
       label: 'Nom',
@@ -52,15 +51,15 @@ describe('isItemAnswered and firstMissingAnswer agree', () => {
 
   it('asks for a selection on an empty choice list', () => {
     const items = [q({ id: 'm', type: 'multiple_choice', required: true })];
-    expect(firstMissingAnswer(items, { m: [] }, true)?.kind).toBe('select');
+    expect(firstMissingAnswer(items, { m: [] })?.kind).toBe('select');
   });
 
   // D5 (decided 2026-11-06): a required grid wants ONE row, unless it asks for every row.
   it('takes a required grid answered by one row', () => {
     const item = q({ id: 'g', type: 'matrix_single', required: true, rows: ['r1', 'r2'] });
-    expect(firstMissingAnswer([item], { g: { r1: 'x', r2: '' } }, true)).toBeNull();
+    expect(firstMissingAnswer([item], { g: { r1: 'x', r2: '' } })).toBeNull();
     expect(isItemAnswered(item, { r1: 'x', r2: '' })).toBe(true);
-    expect(firstMissingAnswer([item], { g: { r1: '', r2: '' } }, true)).toEqual({
+    expect(firstMissingAnswer([item], { g: { r1: '', r2: '' } })).toEqual({
       itemId: 'g',
       kind: 'matrix',
       label: 'g',
@@ -75,7 +74,7 @@ describe('isItemAnswered and firstMissingAnswer agree', () => {
       rows: ['r1', 'r2'],
       requireEveryRow: true,
     });
-    expect(firstMissingAnswer([item], { g: { r1: 'x', r2: '' } }, true)).toEqual({
+    expect(firstMissingAnswer([item], { g: { r1: 'x', r2: '' } })).toEqual({
       itemId: 'g',
       kind: 'row',
       label: 'g',
@@ -89,11 +88,11 @@ describe('isItemAnswered and firstMissingAnswer agree', () => {
     expect(initialSelections([grid])).toEqual({ pg: {} });
     expect(isItemAnswered(grid, {})).toBe(false);
     expect(isItemAnswered(grid, { 'r:c': 0 })).toBe(false);
-    const missing = firstMissingAnswer([grid], { pg: {} }, true);
+    const missing = firstMissingAnswer([grid], { pg: {} });
     expect(missing).toEqual({ itemId: 'pg', kind: 'grid', label: 'Sweat' });
     expect(missingAnswerMessage(missing!)).toBe(m.form_view_error_grid_empty({ label: 'Sweat' }));
     expect(isItemAnswered(grid, { 'r:c': 2 })).toBe(true);
-    expect(firstMissingAnswer([grid], { pg: { 'r:c': 2 } }, true)).toBeNull();
+    expect(firstMissingAnswer([grid], { pg: { 'r:c': 2 } })).toBeNull();
     expect(visibleAnswers([grid], { pg: {} })).toEqual({});
     expect(visibleAnswers([grid], { pg: { 'r:c': 2 } })).toEqual({ pg: { 'r:c': 2 } });
   });
@@ -104,14 +103,14 @@ describe('isItemAnswered and firstMissingAnswer agree', () => {
     const name = q({ id: 'nom', type: 'short_text', required: true, label: 'Nom' });
     const items = [name, sweat, veste];
     const empty = initialSelections(items);
-    expect(firstMissingAnswer(items, empty, true)).toEqual({
+    expect(firstMissingAnswer(items, empty)).toEqual({
       itemId: 'nom',
       kind: 'answer',
       label: 'Nom',
     });
     const named = { ...empty, nom: 'Ada' };
-    expect(firstMissingAnswer(items, named, true)).toBeNull();
-    expect(allRequiredAnswered(items, named, true)).toBe(true);
+    expect(firstMissingAnswer(items, named)).toBeNull();
+    expect(allRequiredAnswered(items, named)).toBe(true);
     expect(visibleAnswers(items, named)).toEqual({ nom: 'Ada' });
   });
 
@@ -119,15 +118,13 @@ describe('isItemAnswered and firstMissingAnswer agree', () => {
     const sweat = q({ id: 'sweat', type: 'product_grid', label: 'Sweat' });
     const veste = q({ id: 'veste', type: 'product_grid', required: true, label: 'Veste' });
     const sweatOnly = { sweat: { 'r:c': 1 }, veste: {} };
-    expect(firstMissingAnswer([sweat, veste], sweatOnly, true)).toEqual({
+    expect(firstMissingAnswer([sweat, veste], sweatOnly)).toEqual({
       itemId: 'veste',
       kind: 'grid',
       label: 'Veste',
     });
-    expect(allRequiredAnswered([sweat, veste], sweatOnly, true)).toBe(false);
-    expect(allRequiredAnswered([sweat, veste], { sweat: {}, veste: { 'r:c': 1 } }, true)).toBe(
-      true
-    );
+    expect(allRequiredAnswered([sweat, veste], sweatOnly)).toBe(false);
+    expect(allRequiredAnswered([sweat, veste], { sweat: {}, veste: { 'r:c': 1 } })).toBe(true);
   });
 
   it('never demands a required grid hidden by an answer condition', () => {
@@ -146,42 +143,16 @@ describe('isItemAnswered and firstMissingAnswer agree', () => {
     });
     const items = [want, veste];
     const none = { want: '', veste: {} };
-    expect(firstMissingAnswer(visibleItems(items, none), none, true)).toBeNull();
+    expect(firstMissingAnswer(visibleItems(items, none), none)).toBeNull();
     const yes = { want: 'oui', veste: {} };
-    expect(firstMissingAnswer(visibleItems(items, yes), yes, true)).toMatchObject({
+    expect(firstMissingAnswer(visibleItems(items, yes), yes)).toMatchObject({
       itemId: 'veste',
     });
   });
 
-  // [LEGACY] An estate older than each grid's switch (`gridRequiredSwitchOn` false): it stores every
-  // grid required and means nothing by it, and refuses an EMPTY ORDER across the visible grids.
-  it("before the switch, ignores a grid's flag and holds the empty order instead", () => {
-    const sweat = q({ id: 'sweat', type: 'product_grid', label: 'Sweat' });
-    const veste = q({ id: 'veste', type: 'product_grid', required: true, label: 'Veste' });
-    const items = [sweat, veste];
-    const empty = { sweat: {}, veste: {} };
-    const missing = firstMissingAnswer(items, empty, false);
-    expect(missing).toEqual({ itemId: null, kind: 'order' });
-    expect(missingAnswerMessage(missing!)).toBe(m.form_view_error_order_empty());
-    expect(isOrderEmpty(items, empty)).toBe(true);
-    expect(allRequiredAnswered(items, empty, false)).toBe(false);
-    // One unit in EITHER grid sends - the required flag of the other is not read.
-    const sweatOnly = { sweat: { 'r:c': 1 }, veste: {} };
-    expect(firstMissingAnswer(items, sweatOnly, false)).toBeNull();
-    expect(allRequiredAnswered(items, sweatOnly, false)).toBe(true);
-    // A form without a grid has no order to hold; a required question still comes first.
-    const name = q({ id: 'nom', required: true, label: 'Nom' });
-    expect(firstMissingAnswer([name], { nom: 'Ada' }, false)).toBeNull();
-    expect(firstMissingAnswer([name, ...items], { nom: '', ...empty }, false)).toMatchObject({
-      itemId: 'nom',
-    });
-    // A hidden grid is out of the order, as before.
-    expect(isOrderEmpty([], {})).toBe(false);
-  });
-
   it('asks to update the app for a required question of a type it does not know', () => {
     const item = q({ id: 'p', type: 'gift_card', required: true, label: 'Carte' });
-    expect(firstMissingAnswer([item], { p: { a: 1 } }, true)).toEqual({
+    expect(firstMissingAnswer([item], { p: { a: 1 } })).toEqual({
       itemId: 'p',
       kind: 'update',
       label: 'Carte',
@@ -350,12 +321,12 @@ describe('the format of a short answer', () => {
   const tel = q({ id: 'tel', label: 'Tel', format: 'phone' });
 
   it('holds the send on an answer that does not fit, required or not', () => {
-    expect(firstMissingAnswer([age], { age: 'oui' }, true)).toMatchObject({
+    expect(firstMissingAnswer([age], { age: 'oui' })).toMatchObject({
       itemId: 'age',
       kind: 'format',
       problem: 'not_a_number',
     });
-    expect(firstMissingAnswer([age], { age: '12' }, true)).toMatchObject({
+    expect(firstMissingAnswer([age], { age: '12' })).toMatchObject({
       kind: 'format',
       problem: 'below_min',
       min: 16,
@@ -364,19 +335,19 @@ describe('the format of a short answer', () => {
   });
 
   it('lets a fitting answer and a blank one through', () => {
-    expect(firstMissingAnswer([age, tel], { age: '21', tel: '06 12 34 56 78' }, true)).toBeNull();
-    expect(firstMissingAnswer([age, tel], { age: '', tel: '' }, true)).toBeNull();
+    expect(firstMissingAnswer([age, tel], { age: '21', tel: '06 12 34 56 78' })).toBeNull();
+    expect(firstMissingAnswer([age, tel], { age: '', tel: '' })).toBeNull();
   });
 
   it('says what is wrong with the bound it broke', () => {
-    const missing = firstMissingAnswer([age], { age: '120' }, true)!;
+    const missing = firstMissingAnswer([age], { age: '120' })!;
     expect(missingAnswerMessage(missing)).toBe(
       m.form_view_error_format_max({ label: 'Age', max: 99 })
     );
   });
 
   it('judges a required blank as missing, not as a format fault', () => {
-    expect(firstMissingAnswer([{ ...age, required: true }], { age: '' }, true)).toMatchObject({
+    expect(firstMissingAnswer([{ ...age, required: true }], { age: '' })).toMatchObject({
       kind: 'answer',
     });
   });

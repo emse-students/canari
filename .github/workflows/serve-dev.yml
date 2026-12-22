@@ -136,7 +136,7 @@ jobs:
       # up changes the tag and nothing else; a stack whose files differ from what runs is refused here
       # with the exact hand command. `rehearsal`: the test stack must start from the version PRODUCTION
       # runs, or this pre-release would rehearse an upgrade the stable never makes - both tags named.
-      # docs/wiki/infrastructure/authentik.md, "The order: the hand step, then the merge".
+      # docs/wiki/infrastructure/authentik-release-deploy.md, "Rules in force".
       - name: Refuse early what would stop the test MiConnect's upgrade
         working-directory: ${{ env.DEV_DEPLOY_PATH }}
         # The base URL the deploy writes as AUTHENTIK_WEB__BASE_URL, which authentik 2026.11 fills its
@@ -221,6 +221,8 @@ jobs:
           # Signs the sign-in handoff. Dev's OWN key, or none: a dev token is wrong_issuer at every
           # production site, so it stays unset until a site test instance trusts dev's issuer.
           DEV_HANDOFF_SIGNING_KEY: ${{ secrets.DEV_HANDOFF_SIGNING_KEY }}
+          # MiGallery's notice receiver (N1): dev's own key or none (404); no MiGallery dev estate calls it.
+          DEV_MIGALLERY_NOTICE_KEY: ${{ secrets.DEV_MIGALLERY_NOTICE_KEY }}
           DEV_APNS_VOIP_KEY_P8: ${{ secrets.DEV_APNS_VOIP_KEY_P8 }}
           DEV_APNS_VOIP_KEY_ID: ${{ secrets.DEV_APNS_VOIP_KEY_ID }}
           DEV_APNS_VOIP_TEAM_ID: ${{ secrets.DEV_APNS_VOIP_TEAM_ID }}

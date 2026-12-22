@@ -104,6 +104,10 @@
 "notif.social.booking_removed.body" = "Vous n'en faites plus partie";
 "notif.social.booking_new.title" = "%@ a fait une réservation";
 "notif.social.booking_new.body" = "Retrouvez-la dans Réservations";
+"notif.social.quiet_activity.title" = "Nouvelle activité";
+"notif.social.quiet_activity.body" = "Ouvrez l'app pour la voir.";
+"notif.social.gallery_new_photos.title" = "Nouvelles photos de toi";
+"notif.social.gallery_new_photos.body" = "Ouvre Canari pour les retrouver sur MiGallery.";
 "notif.social.booking_reminder.title" = "Rappel de réservation";
 "notif.social.booking_reminder.body" = "Votre réservation commence bientôt";
 "notif.form.opening_soon.title" = "Formulaire bientôt ouvert";

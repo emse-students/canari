@@ -37,6 +37,8 @@ import {
 } from './account-erasure';
 import type { EntityManager } from 'typeorm';
 import { RouteParams } from '../common/route-params';
+import { internalAreaRefusal } from '../common/internal-refusal-codes';
+import { associationNotFoundBody } from '../common/refusal-codes';
 
 /** A membership row of the external profile projection (`GET users/:userId/associations`). */
 export interface ProfileAssociationRow {
@@ -201,7 +203,7 @@ export class InternalController {
     });
     if (!asso) {
       this.logger.warn(`[INTERNAL_PAYMENT_ACCOUNT] unknown association ${associationId}`);
-      throw new NotFoundException('Association not found');
+      throw new NotFoundException(associationNotFoundBody());
     }
     return {
       lydiaAccountId: asso.lydiaAccountId,
@@ -353,7 +355,7 @@ export class InternalController {
     const successor = erasureSuccessor(userId, successorParam);
     if (successor === undefined) {
       this.logger.warn(`[INTERNAL_DELETE] refused for user=${who}: a malformed successor`);
-      throw new BadRequestException('successor must be another live account id');
+      throw new BadRequestException(internalAreaRefusal('SUCCESSOR_INVALID'));
     }
     this.logger.log(
       `[INTERNAL_DELETE] starting social data for user=${who}` +

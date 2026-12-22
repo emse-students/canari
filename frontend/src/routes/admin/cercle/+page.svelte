@@ -24,6 +24,8 @@
   import PayoutFeeHint from '$lib/components/payments/PayoutFeeHint.svelte';
   import { m } from '$lib/paraglide/messages';
   import { membersOnlySaveRefusalMessage } from '$lib/associations/paymentRefusal';
+  import Button from '$lib/components/ui/Button.svelte';
+  import Input from '$lib/components/ui/Input.svelte';
   import Picker from '$lib/components/ui/Picker.svelte';
   import type { PickerOption } from '$lib/components/ui/picker';
   import { associationPickerOptions } from '$lib/associations/selectGroups';
@@ -334,15 +336,16 @@
                   ? m.admin_cercle_product_active()
                   : m.admin_cercle_product_inactive()}
               </span>
-              <button
+              <Button
+                variant="secondary"
+                size="compact"
                 type="button"
                 onclick={() => void handleToggleActive()}
-                class="border-cn-border hover:bg-cn-bg rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors"
               >
                 {product.isActive
                   ? m.admin_cercle_deactivate_button()
                   : m.admin_cercle_activate_button()}
-              </button>
+              </Button>
             </div>
           {/if}
         </div>
@@ -355,32 +358,22 @@
           }}
         >
           <div class="grid gap-4 sm:grid-cols-2">
-            <div class="space-y-1">
-              <label for="cercle-min" class="text-text-muted text-xs font-semibold"
-                >{m.admin_cercle_min_label()}</label
-              >
-              <input
-                id="cercle-min"
-                type="number"
-                min="0.01"
-                step="0.01"
-                bind:value={minEuros}
-                class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
-              />
-            </div>
-            <div class="space-y-1">
-              <label for="cercle-max" class="text-text-muted text-xs font-semibold"
-                >{m.admin_cercle_max_label()}</label
-              >
-              <input
-                id="cercle-max"
-                type="number"
-                min="0.01"
-                step="0.01"
-                bind:value={maxEuros}
-                class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
-              />
-            </div>
+            <Input
+              id="cercle-min"
+              label={m.admin_cercle_min_label()}
+              type="number"
+              min="0.01"
+              step="0.01"
+              bind:value={minEuros}
+            />
+            <Input
+              id="cercle-max"
+              label={m.admin_cercle_max_label()}
+              type="number"
+              min="0.01"
+              step="0.01"
+              bind:value={maxEuros}
+            />
           </div>
           <p class="text-text-muted text-xs">{m.admin_cercle_amount_hint()}</p>
           <!-- A 5 EUR recharge credits the member 5 EUR but pays the association less: the Cercle's
@@ -402,32 +395,24 @@
             <p class="text-text-muted text-xs">{m.admin_cercle_members_only_hint()}</p>
           </div>
 
-          <div class="space-y-1">
-            <label for="cercle-webhook-url" class="text-text-muted text-xs font-semibold"
-              >{m.admin_cercle_webhook_url_label()}</label
-            >
-            <input
-              id="cercle-webhook-url"
-              type="url"
-              bind:value={webhookUrl}
-              placeholder={m.admin_cercle_webhook_url_placeholder()}
-              class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
-            />
-          </div>
+          <Input
+            id="cercle-webhook-url"
+            label={m.admin_cercle_webhook_url_label()}
+            type="url"
+            bind:value={webhookUrl}
+            placeholder={m.admin_cercle_webhook_url_placeholder()}
+          />
 
           <div class="space-y-1">
-            <label for="cercle-webhook-secret" class="text-text-muted text-xs font-semibold"
-              >{m.admin_cercle_webhook_secret_label()}</label
-            >
-            <input
+            <Input
               id="cercle-webhook-secret"
+              label={m.admin_cercle_webhook_secret_label()}
               type="password"
               autocomplete="off"
               bind:value={webhookSecret}
               placeholder={product?.webhookConfigured
                 ? m.admin_cercle_webhook_edit_hint()
                 : m.admin_cercle_webhook_secret_placeholder()}
-              class="border-cn-border w-full rounded-xl border bg-transparent px-3 py-2 text-sm"
             />
             <p class="text-text-muted text-xs">
               {product?.webhookConfigured
@@ -437,17 +422,13 @@
           </div>
 
           <div class="flex items-center gap-3 pt-1">
-            <button
-              type="submit"
-              disabled={saving}
-              class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-5 py-2.5 text-sm font-bold disabled:opacity-50"
-            >
+            <Button type="submit" disabled={saving}>
               {saving
                 ? m.admin_cercle_saving()
                 : product
                   ? m.common_save_button()
                   : m.admin_cercle_create_button()}
-            </button>
+            </Button>
             {#if saved}
               <span class="text-green-ok inline-flex items-center gap-1.5 text-xs font-semibold">
                 <CircleCheck size={14} />
@@ -513,19 +494,21 @@
                   <p class="text-text-muted text-xs break-all">{delivery.paymentIntentId}</p>
                 </div>
                 <div class="flex shrink-0 items-center gap-2">
-                  <button
+                  <Button
+                    variant="secondary"
+                    size="compact"
                     type="button"
                     disabled={retryingDelivery === delivery.id}
                     onclick={() => void handleRetryDelivery(delivery)}
-                    class="border-cn-border inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold hover:bg-(--cn-surface) disabled:opacity-50"
                   >
                     <RefreshCw
                       size={13}
                       class={retryingDelivery === delivery.id ? 'animate-spin' : ''}
                     />
                     {m.common_retry_button()}
-                  </button>
-                  <button
+                  </Button>
+                  <Button
+                    variant="bare"
                     type="button"
                     disabled={deletingDelivery === delivery.id}
                     onclick={() => void handleDeleteDelivery(delivery)}
@@ -533,7 +516,7 @@
                     class="ui-icon-button border-red-err/30 bg-red-err/10 text-red-err hover:bg-red-err/20 rounded-xl border transition-colors disabled:opacity-50"
                   >
                     <Trash2 size={14} />
-                  </button>
+                  </Button>
                 </div>
               </li>
             {/each}

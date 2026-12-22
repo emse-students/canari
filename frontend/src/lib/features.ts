@@ -157,3 +157,22 @@ export const PUSH_WAKE_DECLARED: Readonly<Record<'android' | 'ios', 0 | 1 | 2>> 
  * the lead's to flip under the release authority (`CLAUDE.md`).
  */
 export const SHARED_WORKER_MLS_COMPILED = false;
+
+/**
+ * The "Transcrire" action on voice notes, as the WEB build carries it: a small speech model that
+ * runs on the device after the user's consent (`lib/transcription/`, owner decision of 2026-12-16 -
+ * on the device only, never a server, never the browser's Web Speech API).
+ *
+ * **OFF**, and the model kit is SHIPPED DARK on purpose: the pipeline already stages it into the nginx
+ * image and serves `/transcription/<version>/` (`build.yml`, `Dockerfile.frontend`), so a dev
+ * alpha can be asked for its files BEFORE the action is visible. The switch is a bundler define read
+ * from this line (`transcriptionSwitchDefine`): off, none of the lazy block, its worker or the
+ * erasure is in the build.
+ *
+ * **Turn it on when** (1) the dev alpha carrying the kit answers 200 for every file of
+ * `assets.manifest.json` under `/transcription/<version>/`, and (2) the phone-browser reading has
+ * passed (the 266 MB download, a short and a long note, memory, cancel, offline, remove the model, a
+ * note deleted for everyone loses its text). The lead's to flip
+ * (`docs/wiki/frontend/voice-transcription.md`, "What is left").
+ */
+export const VOICE_TRANSCRIPTION_COMPILED = false;

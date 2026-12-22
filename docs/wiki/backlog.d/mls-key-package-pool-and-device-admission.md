@@ -1,6 +1,6 @@
 ## P2 - MLS key-package pool and device admission
 
-target: 1.11.3
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -8,13 +8,7 @@ _Consolidated by chantier (owner decision, 14 December 2026): each section below
 
 **Wrong:** the web device's state held `KeyPackage 467x1105348B` beside 174 groups (owner log `1.8.3`, 2026-11-28), and every checkpoint rewrites all of it. A bundle is deleted only when claimed or expired; unclaimed bundles already handed out are reclaimed only by the 84-day expiry ([key-package-pool](../protocols/key-package-pool.md)).
 
-**Build:** the device asks the server which of its published KeyPackage refs are still in the pool and drops the private halves of the rest, then re-measure the pile. This is option (a) of [should the KeyPackage pile leave the blob every checkpoint rewrites?](../open-questions.md#decision-owed---should-the-keypackage-pile-leave-the-blob-every-checkpoint-rewrites), safe by its two assertions (`mls-core/tests/key_packages_are_separable.rs`).
-
-### P2 - a device at the account's device limit runs a refused key package round at every external join
-
-**Wrong:** `DeviceLimitReachedError` is TERMINAL (`mlsDeliveryApi.ts`), yet every `[READD]` external join finds no published KeyPackage and starts a new round that mints, persists, is refused and (since the pool forget of 2026-12-01, `publishMintedRound` / `forgetUnsentPool`, `BaseMlsService.ts`) forgets: two checkpoints of the whole state per refused round (bench iPhone 12, `1.8.4-alpha.8`: 232 rounds, about 9 600 `[READD]` lines in one log ring). The memory growth is fixed ([mobile](../frontend/mobile.md#the-extensions-memory-budget-2026-12-01)); the repeated round is not.
-
-**Build:** carry the terminal fact from the refusal to the join gate: a device the server refused for the account's limit does not mint again until a registration succeeds. **Test:** a second join after the refusal mints nothing.
+**Build:** a device-state census on current builds first (the load-time `key package census` line on the bench phones: one-time against last-resort, grouped by mint instant). "Drop what the server no longer lists" and a claim ledger are refuted (the prune's signal is expiry plus the two provable sets, the server's `DELETE ... RETURNING` and a pool never sent; a ledger reclaims nothing past the 84-day expiry): [key-package-pool](../protocols/key-package-pool.md#shrinking-the-pile-by-what-the-server-no-longer-lists-is-refuted-a-claim-ledger-adds-nothing-and-a-device-join-at-the-limit-mints-nothing-2026-12-20). If the pile still grows, the fix is on the mint and publish side; the sealed bundle segment and a shorter Welcome TTL are an [open question](../open-questions.md#decision-owed---should-the-keypackage-pile-leave-the-blob-every-checkpoint-rewrites), not work.
 
 ### P2 - a re-admitted device calls its own exclusion window a loss, and reconciles for it (2026-08-26, widened 2026-08-30)
 

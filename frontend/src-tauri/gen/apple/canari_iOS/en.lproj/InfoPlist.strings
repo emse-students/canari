@@ -5,6 +5,7 @@
    (app Resources phase, `en` in knownRegions). */
 "NSCameraUsageDescription" = "Canari uses the camera for your video calls, to take photos to share in your conversations, photos and videos for your posts, to film your CanaReels and to broadcast your lives.";
 "NSMicrophoneUsageDescription" = "Canari uses the microphone for your audio and video calls, to record voice messages, the sound of the videos you film for your posts and CanaReels, and the sound of your lives.";
+"NSSpeechRecognitionUsageDescription" = "Canari recognises speech on your device to transcribe a voice message when you ask it to. The sound never leaves the device.";
 "NSPhotoLibraryUsageDescription" = "Canari accesses your photos to share in your conversations.";
 "NSPhotoLibraryAddUsageDescription" = "Canari saves your CanaReels to your photos when you ask it to.";
 "NSFaceIDUsageDescription" = "Canari uses Face ID to unlock the app securely.";

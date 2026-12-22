@@ -10,6 +10,7 @@
  * NOTHING HERE WRITES ABOVE DEBUG. The in-app log keeps the rest and its owner may hand it to
  * somebody; a line saying a report was filed would travel with it.
  */
+import type { LifeWeeks } from './lifecycle';
 import type { VssCode } from '$lib/wasm/mls_wasm.js';
 import { socialUrl } from '$lib/utils/apiUrl';
 import { refusalFromResponse } from '$lib/utils/apiRefusalError';
@@ -36,6 +37,8 @@ interface LogPage {
   id: string;
   entries: string[];
   length: number;
+  /** The weeks the server keeps for the dossier: they only draw a date (`lifecycle.ts`). */
+  life?: LifeWeeks;
 }
 
 /** What a follow-up code gives the server: in the body, never in an address. */
@@ -116,7 +119,10 @@ export async function fileEntry(
 }
 
 /** The whole of one's own log from entry `from`, page after page. */
-export async function readLog(access: DepositorAccess, from = 0): Promise<Omit<LogPage, 'length'>> {
+export async function readLog(
+  access: DepositorAccess,
+  from = 0
+): Promise<Omit<LogPage, 'length' | 'life'> & { life?: LifeWeeks | null }> {
   const entries: string[] = [];
   for (;;) {
     const at = from + entries.length;
@@ -124,7 +130,7 @@ export async function readLog(access: DepositorAccess, from = 0): Promise<Omit<L
     entries.push(...page.entries);
     // An empty page ends it too: a server naming a length it never serves would hold us here.
     if (page.entries.length === 0 || from + entries.length >= page.length) {
-      return { dispositif: page.dispositif, id: page.id, entries };
+      return { dispositif: page.dispositif, id: page.id, entries, life: page.life ?? null };
     }
   }
 }
@@ -132,4 +138,31 @@ export async function readLog(access: DepositorAccess, from = 0): Promise<Omit<L
 /** Adds an entry to one's own log. */
 export async function appendEntry(access: DepositorAccess, entry: string): Promise<void> {
   await call('dossier/entries', { ...access, entry });
+}
+
+/** The chunks one's own dossier holds of each file (`attachments.ts`). */
+export async function heldBlobs(
+  access: DepositorAccess
+): Promise<{ blob: string; count: number; held: number[] }[]> {
+  return (await call('dossier/blobs', access)).json();
+}
+
+/** Sends one chunk of a file of one's own report. */
+export async function putBlobChunk(
+  access: DepositorAccess,
+  chunk: { blob: string; count: number; index: number; data: string }
+): Promise<void> {
+  await call('dossier/blobs/put', { ...access, ...chunk });
+}
+
+/** Reads one chunk of a file of one's own report, as base64. */
+export async function readBlobChunk(
+  access: DepositorAccess,
+  blob: string,
+  index: number
+): Promise<string> {
+  const answer: { data: string } = await (
+    await call('dossier/blobs/get', { ...access, blob, index })
+  ).json();
+  return answer.data;
 }

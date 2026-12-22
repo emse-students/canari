@@ -1,7 +1,8 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { onMount, tick, untrack } from 'svelte';
-  import { ArrowLeft, ArrowRight, Check } from '@lucide/svelte';
+  import { ArrowRight, Check } from '@lucide/svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import Select from '$lib/components/ui/Select.svelte';
@@ -286,14 +287,9 @@
     <h3 id="space-wizard-title" class="text-text-main text-base font-bold">
       {m.bookings_wizard_title()}
     </h3>
-    <button
-      type="button"
-      onclick={skip}
-      disabled={creating}
-      class="text-text-muted hover:text-text-main text-sm font-semibold underline underline-offset-2 disabled:opacity-40"
-    >
+    <Button variant="link" onclick={skip} disabled={creating}>
       {m.bookings_wizard_skip()}
-    </button>
+    </Button>
   </div>
 
   <!-- The mockup's stepper: a numbered disc per step, joined by a bar, the done ones ticked. On a
@@ -493,9 +489,9 @@
             <span class="text-text-main block text-sm font-bold">
               {m.bookings_wizard_duration_fixed()}
             </span>
-            <span class="text-text-muted block text-xs"
-              >{m.bookings_wizard_duration_fixed_sub()}</span
-            >
+            <span class="text-text-muted block text-xs">
+              {m.bookings_wizard_duration_fixed_sub()}
+            </span>
             {#if draft.slotMode === 'slots'}
               <Select
                 id="wizard-slot"
@@ -550,9 +546,9 @@
             <span class="text-text-main block text-sm font-bold">
               {m.bookings_wizard_audience_some()}
             </span>
-            <span class="text-text-muted block text-xs"
-              >{m.bookings_wizard_audience_some_sub()}</span
-            >
+            <span class="text-text-muted block text-xs">
+              {m.bookings_wizard_audience_some_sub()}
+            </span>
           </span>
         </label>
         {#if draft.restricted}
@@ -596,35 +592,19 @@
   {/if}
 
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <button
-      type="button"
-      onclick={back}
-      disabled={creating}
-      class="text-text-main hover:bg-control-fill inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold disabled:opacity-40"
-    >
-      <ArrowLeft size={16} />
+    <Button variant="ghost" onclick={back} disabled={creating}>
       {step === 1 ? m.common_cancel_button() : m.common_back()}
-    </button>
+    </Button>
     {#if step < 3}
-      <button
-        type="button"
-        onclick={next}
-        disabled={posterBusy}
-        class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-      >
+      <Button onclick={next} disabled={posterBusy}>
         {m.bookings_wizard_next()}
         <ArrowRight size={16} />
-      </button>
+      </Button>
     {:else}
-      <button
-        type="button"
-        onclick={create}
-        disabled={creating || posterBusy}
-        class="bg-accent text-on-accent hover:bg-accent-hover inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-40"
-      >
+      <Button onclick={create} disabled={creating || posterBusy}>
         <Check size={16} />
         {creating ? m.bookings_wizard_creating() : m.bookings_tab_create_button()}
-      </button>
+      </Button>
     {/if}
   </div>
 </section>

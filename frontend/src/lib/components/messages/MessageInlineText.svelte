@@ -49,8 +49,9 @@
     <span
       data-mention-everyone
       class="{onOwnBubble ? '' : 'text-accent-text'} align-baseline text-[0.9em] font-semibold"
-      >{part.value}</span
     >
+      {part.value}
+    </span>
   {:else if part.type === 'everyone'}
     <!-- UNVOUCHED: nobody was called, so it reads as the plain text it was typed as. -->
     <EmojiText text={part.value} />

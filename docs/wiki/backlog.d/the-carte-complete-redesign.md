@@ -1,6 +1,6 @@
 ## P3 - the carte de la vie asso: a complete redesign of the editor, the canvas and the model (owner, 2026-11-08)
 
-target: 1.12.0
+target: 1.12.2
 
 _Nobody starts it before the owner gives his brief (owner, 2026-12-13)._
 

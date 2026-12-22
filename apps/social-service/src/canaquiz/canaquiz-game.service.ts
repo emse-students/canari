@@ -1,5 +1,11 @@
 import { randomInt } from 'node:crypto';
 import {
+  answerNotFoundBody,
+  gameNotFoundBody,
+  playerNotFoundBody,
+  quizNotFoundBody,
+} from '../common/refusal-codes';
+import {
   ConflictException,
   ForbiddenException,
   HttpException,
@@ -169,7 +175,7 @@ export interface GameOptions {
 
 /** The typed refusal of an out-of-order transition or answer. */
 function refusal(code: string, message: string): ConflictException {
-  return new ConflictException({ code, message });
+  return new ConflictException({ statusCode: 409, code, message });
 }
 
 /**
@@ -256,11 +262,12 @@ export class CanaquizGameService {
       this.logger.log(
         `[CANAQUIZ] createGame refused: user=${userId.slice(0, 8)} does not run quiz ${quizId.slice(0, 8)}, answered 404`
       );
-      throw new NotFoundException('Quiz not found');
+      throw new NotFoundException(quizNotFoundBody());
     }
     if (mode !== undefined && !(CANAQUIZ_GAME_MODES as readonly string[]).includes(mode)) {
       this.logger.log(`[CANAQUIZ] createGame refused: unknown mode`);
       throw new BadRequestException({
+        statusCode: 400,
         code: CANAQUIZ_ANSWER_INVALID,
         message: 'Unknown game mode',
       });
@@ -342,6 +349,7 @@ export class CanaquizGameService {
       this.logger.log(`[CANAQUIZ] join access refused: no live game for that code`);
       this.recordFailedJoin(userId);
       throw new NotFoundException({
+        statusCode: 404,
         code: CANAQUIZ_CODE_UNKNOWN,
         message: 'No game has this code.',
       });
@@ -366,6 +374,7 @@ export class CanaquizGameService {
       this.logger.log(`[CANAQUIZ] join refused: no live game for that code`);
       this.recordFailedJoin(userId);
       throw new NotFoundException({
+        statusCode: 404,
         code: CANAQUIZ_CODE_UNKNOWN,
         message: 'No game has this code.',
       });
@@ -377,6 +386,7 @@ export class CanaquizGameService {
         `[CANAQUIZ] join refused: user=${userId.slice(0, 8)} was removed from game ${game.id.slice(0, 8)}`
       );
       throw new ForbiddenException({
+        statusCode: 403,
         code: CANAQUIZ_REMOVED,
         message: 'The host removed you from this game.',
       });
@@ -429,6 +439,7 @@ export class CanaquizGameService {
       this.logger.log(`[CANAQUIZ] guest join refused: no live game for that code`);
       this.recordFailedJoin(key);
       throw new NotFoundException({
+        statusCode: 404,
         code: CANAQUIZ_CODE_UNKNOWN,
         message: 'No game has this code.',
       });
@@ -436,6 +447,7 @@ export class CanaquizGameService {
     if (!game.guestsAllowed) {
       this.logger.log(`[CANAQUIZ] guest join refused: game ${game.id.slice(0, 8)} is for members`);
       throw new ForbiddenException({
+        statusCode: 403,
         code: CANAQUIZ_MEMBERS_ONLY,
         message: 'This game is for members.',
       });
@@ -444,6 +456,7 @@ export class CanaquizGameService {
     if (!name) {
       this.logger.log(`[CANAQUIZ] guest join refused: no pseudonym`);
       throw new BadRequestException({
+        statusCode: 400,
         code: CANAQUIZ_PSEUDONYM_REQUIRED,
         message: 'A guest chooses a pseudonym.',
       });
@@ -456,6 +469,7 @@ export class CanaquizGameService {
           `[CANAQUIZ] guest join refused: character ${verdict.refusal.reason} on ${String(verdict.refusal.field)}`
         );
         throw new BadRequestException({
+          statusCode: 400,
           code: CANAQUIZ_CHARACTER_INVALID,
           message: 'This character is not valid.',
         });
@@ -528,7 +542,7 @@ export class CanaquizGameService {
         this.logger.log(
           `[CANAQUIZ] remove refused: no such player ${playerId.slice(0, 8)} in game ${game.id.slice(0, 8)}`
         );
-        throw new NotFoundException('Player not found');
+        throw new NotFoundException(playerNotFoundBody());
       }
       this.logger.log(
         `[CANAQUIZ] player ${playerId.slice(0, 8)} removed from game ${game.id.slice(0, 8)}`
@@ -552,7 +566,11 @@ export class CanaquizGameService {
         `[CANAQUIZ] join limited: ${userId.startsWith('visitor:') ? userId : `user=${userId.slice(0, 8)}`} guessed too often`
       );
       throw new HttpException(
-        { code: CANAQUIZ_JOIN_LIMITED, message: 'Too many wrong codes, wait a moment.' },
+        {
+          statusCode: 429,
+          code: CANAQUIZ_JOIN_LIMITED,
+          message: 'Too many wrong codes, wait a moment.',
+        },
         HttpStatus.TOO_MANY_REQUESTS
       );
     }
@@ -647,7 +665,7 @@ export class CanaquizGameService {
         this.logger.log(
           `[CANAQUIZ] hide-name refused: no such player ${playerId.slice(0, 8)} in game ${game.id.slice(0, 8)}`
         );
-        throw new NotFoundException('Player not found');
+        throw new NotFoundException(playerNotFoundBody());
       }
       this.logger.log(
         `[CANAQUIZ] pseudonym of player ${playerId.slice(0, 8)} ${hidden ? 'hidden' : 'shown again'} in game ${game.id.slice(0, 8)}`
@@ -673,6 +691,7 @@ export class CanaquizGameService {
       if (!Number.isInteger(questionIndex) || !spelling) {
         this.logger.log(`[CANAQUIZ] hide-text refused: malformed request`);
         throw new BadRequestException({
+          statusCode: 400,
           code: CANAQUIZ_ANSWER_INVALID,
           message: 'A question and a text are required.',
         });
@@ -682,6 +701,7 @@ export class CanaquizGameService {
           `[CANAQUIZ] hide-text refused: game ${game.id.slice(0, 8)} is ${game.status} on question ${game.currentIndex}, not the reveal of ${String(questionIndex)}`
         );
         throw new ConflictException({
+          statusCode: 409,
           code: CANAQUIZ_BAD_STATE,
           message: 'A typed text is hidden during the reveal of its question.',
         });
@@ -709,7 +729,7 @@ export class CanaquizGameService {
         this.logger.log(
           `[CANAQUIZ] hide-text refused: nobody typed that on question ${String(questionIndex)} of game ${game.id.slice(0, 8)}`
         );
-        throw new NotFoundException('Answer not found');
+        throw new NotFoundException(answerNotFoundBody());
       }
       this.logger.log(
         `[CANAQUIZ] ${n} typed answer(s) hidden on question ${String(questionIndex)} of game ${game.id.slice(0, 8)}`
@@ -742,6 +762,7 @@ export class CanaquizGameService {
           `[CANAQUIZ] answer refused: ${actorLabel(who)} is no player of ${gameId.slice(0, 8)}`
         );
         throw new NotFoundException({
+          statusCode: 404,
           code: CANAQUIZ_NOT_A_PLAYER,
           message: 'Not a player of this game.',
         });
@@ -777,6 +798,7 @@ export class CanaquizGameService {
       if (!judged) {
         this.logger.log(`[CANAQUIZ] answer refused: shape does not fit a ${q.kind}`);
         throw new BadRequestException({
+          statusCode: 400,
           code: CANAQUIZ_ANSWER_INVALID,
           message: 'Invalid answer.',
         });
@@ -842,7 +864,7 @@ export class CanaquizGameService {
       this.logger.log(
         `[CANAQUIZ] results refused: user=${userId.slice(0, 8)} does not host ${gameId.slice(0, 8)}, answered 404`
       );
-      throw new NotFoundException('Game not found');
+      throw new NotFoundException(gameNotFoundBody());
     }
     if (game.status !== 'finished') {
       this.logger.log(`[CANAQUIZ] results refused: game ${gameId.slice(0, 8)} is ${game.status}`);
@@ -922,7 +944,7 @@ export class CanaquizGameService {
         this.logger.log(
           `[CANAQUIZ] ${action} refused: user=${userId.slice(0, 8)} does not host ${gameId.slice(0, 8)}, answered 404`
         );
-        throw new NotFoundException('Game not found');
+        throw new NotFoundException(gameNotFoundBody());
       }
       await run(m, game, events);
       game.updatedAt = this.now();
@@ -1068,7 +1090,7 @@ export class CanaquizGameService {
       this.logger.log(
         `[CANAQUIZ] state refused: ${actorLabel(who)} is neither host nor player, answered 404`
       );
-      throw new NotFoundException('Game not found');
+      throw new NotFoundException(gameNotFoundBody());
     }
     const q = game.currentIndex >= 0 ? game.questions[game.currentIndex] : undefined;
     const showQuestion = q && (game.status === 'question' || game.status === 'reveal');

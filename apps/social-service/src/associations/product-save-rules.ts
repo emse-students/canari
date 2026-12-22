@@ -52,6 +52,7 @@ export function assertProductHasPrice(
   if (productHasPrice(p)) return;
   logger.warn(`[SHOP] product ${what} refused: no amount, no free amount and no price grid`);
   throw new BadRequestException({
+    statusCode: 400,
     code: PRODUCT_HAS_NO_PRICE,
     message: 'A product needs a fixed price, a free amount or a price grid',
   });

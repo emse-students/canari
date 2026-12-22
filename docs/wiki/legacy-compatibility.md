@@ -20,9 +20,25 @@ It replaces every per-entry "the user's gesture, when the time comes": a removal
 the version the floor must pass, and this rule is what moves the floor there. The raise is a production
 setting, so it is done by the owner or with the owner's go, and written into the entry it unblocks.
 
-**The floor is `1.8.6` on both estates.** Raised 2026-12-06 (owner's yes for production), once Play production and the App Store served `1.8.7`; `GET /api/version` read `minClientVersion: "1.8.6"` on production AND on dev. So this line states a read, not an intention. Before it, both estates read `1.8.3` (raised 2026-11-29, once both stores served `1.8.3`), and before that `1.7.0` (raised 2026-11-20 on the owner's decision of
+**The floor is `1.12.0` on both estates.** Read 2026-12-21 from `GET /api/version` on production AND on dev (so this line states a read, not an intention), once both stores served `1.12.0`; the entries it retires are the table [below](#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21). Before it the floor read `1.8.6` (raised 2026-12-06, owner's yes for production, once Play production and the App Store served `1.8.7`), and before that both estates read `1.8.3` (raised 2026-11-29, once both stores served `1.8.3`), and before that `1.7.0` (raised 2026-11-20 on the owner's decision of
 2026-11-18; the entries that raise retired are the `1.7.0` table below). An older figure on this page
 is the floor at the date its entry names.
+
+### Entries `1.12.0` retires (the floor raise of both estates, 2026-12-21)
+
+The test of the `1.8.3` table applies: a removal here is the floor ALONE or a date already past. Each row is
+removed in the pull request of that day, with its test; a removal deploys only to an estate whose floor
+reads `1.12.0` (both do).
+
+| Entry | Condition | Disposition at `1.12.0` |
+| --- | --- | --- |
+| `GET /api/minesweeper/stats` (kept for builds up to `1.11.1`) | floor past the stable carrying the player profile | **REMOVED**: the route is gone (`minesweeper.routes.spec.ts` pins it); `MinesweeperService.stats` stays, the player profile reads it |
+| The client still declaring `admin-queues-1` on the socket (`ADMIN_QUEUES_CAPABILITY`, `SOCKET_CAPABILITIES`) | both estates serve `1.8.4` or later and no rollback goes below it | **REMOVED**: the constant, its list entry and the test's expectation; the gateway still reads the name as declaring nothing |
+| A cross-tab `outbox_entry_*` event with no `conversationId` (`onTabOutboxEvent`, dated 2026-12-15) | a date, past | **REMOVED**: the shim block and its four tests; `conversationId` is required on the three event types and on their three publishers |
+| A visible system notice with no `message_id` (dated 2026-12-15) | the archive past 90 days AND a floor that mints the id | **KEPT, premise refuted 2026-12-21**: a silent `groupNamed` statement draws a notice with no id of its own, so requiring one would drop it ([entry](#2026-12-15---a-visible-system-notice-with-no-message_id)) |
+| A form editor that cannot draw a priced grid's "Obligatoire" switch (`productGridRequiredOnSave`'s `chosen = false` branch, `revisionItems`, the payload's `gridRequiredSwitch`) | floor `1.6.12` AND the `form_drafts` count of old-editor revisions at 0 | **REMOVED**, count read 0 on both estates 2026-12-21: `productGridRequiredOnSave` reads `item.required === true` alone (both copies of the contract), `ProductGridFormContext` lost its two fields, `revisionItems`, `gridRequiredPayload` and the DTO field are gone, specs updated |
+| The client branches for a server older than the client, read from `GET /api/version` or the check: `rankedFeeds` (Pour toi and the ranked CanaReels list, `serverRankedFeeds`, `rankedFeedsKnown`, the `followed` and `feed=all` fallbacks, the `shape: 'followed'` stored marker), `formAnswerEdit`, `eventReach`, `formWaitlist`, `gridRequiredSwitch` (`gridRequiredSwitchOn`, the empty-ORDER rule and its `PRODUCT_GRID_EMPTY` and `PRODUCT_GRID_NOT_REQUIRED` words) and `myAnswers` (the `GET :id/submission` fallback, `getSubmission`) | each flag was introduced by a stable at most `1.8.0` (`git tag --contains`: `1.6.9`, `1.6.12`, `1.7.3`, `1.8.0`), both estates serve `1.12.0` or later and say `true` on `/api/version` (read 2026-12-21), and a rollback never goes below the last stable `1.12.0` | **REMOVED**: the `server*` readers, their fields in `appVersion.ts`, every `false` branch and its tests, the files `gridRequiredGate.ts` and `calendar/eventReach.ts`, five strings (`form_pgrid_refusal_not_required`, `form_view_error_order_empty`, `form_refusal_grid_empty` and the two guest twins); the server's `/api/version` fields stay, always `true`, and `GET :id/submission` stays for older apps. A stored Pour toi copy in the old `followed` shape is still deleted on read (`rowsInListShape`: a device copy, not a capability) |
+| The `DEVICE_REVOKED` accusing wording, the keyset pull's `after` date form, the dated `sender_device_id`, `remove_reaction`, `pin`/`unpin` and `read_receipt` replays | a date still ahead, or a rollback-floor or measured-silence half the floor does not prove, or native code and an MLS path | **KEPT**: each is its own pull request (the keyset form is a hot path of the delivery service and wants a deep review) |
 
 ### Entries `1.8.3` retires (the floor raise of both estates, 2026-11-29)
 
@@ -36,7 +52,7 @@ measured backfill.
 
 | Entry | Carried by | Disposition at `1.8.3` |
 | --- | --- | --- |
-| The `admin-queues-1` capability gate (gateway `requiresCapability` edge filter on `chat:channel_events`, `ADMIN_QUEUES_CAPABILITY` in gateway, social-service and client) | floor `1.7.1` | **REMOVED on the server; the client keeps declaring it one more release** (a server rolled back to 1.8.3, or not yet deployed beside a 1.8.4 store build, still filters on it; see the entry below): the badges' frame goes to every session of the account; `publishChannelEvent` lost its `requiresCapability` argument; the gateway's channel-event fan-out no longer filters; a socket still naming `admin-queues-1` is read as declaring nothing. The `join-ask-1` and `addressed-history-1` gates stay (`chat:messages` path, hashes shared with chat-delivery) ([chat-gateway](services/chat-gateway.md)) |
+| The `admin-queues-1` capability gate (gateway `requiresCapability` edge filter on `chat:channel_events`, `ADMIN_QUEUES_CAPABILITY` in gateway, social-service and client) | floor `1.7.1` | **REMOVED on the server; the client's declaration went 2026-12-21** (it was kept one more release: a server rolled back to 1.8.3, or not yet deployed beside a 1.8.4 store build, still filters on it; see the entry below): the badges' frame goes to every session of the account; `publishChannelEvent` lost its `requiresCapability` argument; the gateway's channel-event fan-out no longer filters; a socket still naming `admin-queues-1` is read as declaring nothing. The `join-ask-1` and `addressed-history-1` gates stay (`chat:messages` path, hashes shared with chat-delivery) ([chat-gateway](services/chat-gateway.md)) |
 | The restore options' `originsDigest` and the client's `dropLegacyOriginRefusal` | floor `1.8.0` | **REMOVED**: `originsDigest()`, `allowedOriginsDigest()`, the response field and their specs; the client record drop and its test. A stale `canari_restore_origin_refused` record on a device is read by nothing ([account-restore](account-restore.md)) |
 | `PRODUCT_GRID_COLUMN_SET_DIVERGED` for a form editor that cannot word it | floor `1.8.0` | **CLOSED**: nothing in the code was a shim (the refusal is the contract's own); the entry and the older-editor wording of the forms page are deleted |
 | An older build heads an anonymous answer's week "Date & heure" | floor `1.8.0` | **CLOSED**: a tolerated degradation with no branch; entry deleted |
@@ -76,6 +92,20 @@ over 30 days (an indexed link is not retired by a floor). Until both hold, keep 
   `JournalRow` and from the client type, and the assertion that carries both
   (`bde-moderation.integration.spec.ts`, "names the actor"). Nothing at rest depends on it.
 - **Measured by.** Nothing needed; the floor is enforced by the update gate.
+
+### Request bursts, second pass: the per-role permissions route and the batch route's absence (2026-12-20)
+
+**Server shim.** `GET /api/channels/roles/:roleId/permissions` is no longer called by the app (the admin
+panel reads each role's `permissions` from the workspace read), but builds up to `1.12.0` still call it
+once per role, so the route stays. **Removal condition:** `minClientVersion` >= `1.12.1` on both estates
+(the release carrying the batch); then delete the route, `getRoleBasePermissions` and its specs. Nothing
+at rest depends on it.
+
+**Client shim.** `getPostsByIds` answers `null` after one 404 (a server older than `POST /api/posts/by-ids`),
+and `readPostCoalesced` then reads each post with `GET /api/posts/:id`. Only a dev/production version gap
+(or a rolled-back server) reaches it. **Removal condition:** both estates serve a server carrying the route
+(production at `1.12.1` or later); then drop the `null` branch, `postsByIdsRouteMissing` and its test.
+`GET /api/posts/:id` itself stays: it is the single read everything else uses.
 
 ### The revoked-leaves read by `POST` (2026-11-30)
 
@@ -157,22 +187,6 @@ over 30 days (an indexed link is not retired by a floor). Until both hold, keep 
   `LEGACY_DIRECTORY_LINE` (and its use in `ERASURE_CARTES_TOUCHED` and `CANDIDATE_CARTES_SQL`), and
   `cartesWithheld` with the WARN `internal.controller.ts` writes from it. The publish refusal stays:
   it is the rule, not a shim.
-
-### A cross-tab `outbox_entry_*` event with no `conversationId` (2026-11-24)
-
-A follower tab patches a row from the leader tab's `outbox_entry_sent`, `outbox_entry_failed` and
-`outbox_entry_retired` events, and since this change those carry `conversationId`, because a message
-id travels to peers and a lookup by id alone can reach a peer's row of the same id
-([chat](frontend/modules/chat.md)). A leader tab of the previous build, alive during a rolling
-deploy, publishes them without it, and deletes the queue entry right after posting `sent` or
-`retired`, so the entry is usually gone when the follower looks. The shim in `onTabOutboxEvent`
-(`outbox.ts`) reads the entry when it is still there, else the rows THIS TAB holds: the one
-conversation holding an OWN row of that id is the message's (a peer's row of the same id is never
-picked), then handles the event as usual. Two own rows of one id warn; none held is logged; either way nothing is patched.
-**Removal: 2026-12-15.** A
-tab lives one page life and the deploy reloads it, so three weeks past this version's first
-pre-release no tab of the old build is left: delete the shim block and make `conversationId`
-required on the three event types.
 
 ### A PIN check with no intent still registers, unconfirmed (2026-11-20)
 
@@ -397,6 +411,7 @@ REST: those rows need a count, then a migration.
 | Form `dependsOn`/`dependsValue` (`forms/visibility.ts`; no entry here) | no stored form uses the pair | not a version question | `forms.items` | reader branch | owed: count |
 | State blob v1 header WRITER (`frame_v1`, CORRUPT-1/2) | floor >= the reader (`v0.18.18`) | YES | it CHANGES device data at rest | 1 line + `serverProse.test.ts` | FLIPPED in its own MLS PR (PK1, 2026-10-17, unshipped until a tag carries it); the LEGACY reader stays for blobs not yet rewritten ([backlog](backlog.md)) |
 | `MLS_STATE_SEAL_V2_WRITER_ENABLED` | `minClientVersion` AND the web rollback floor >= the tag carrying the HARDENED v2 reader (#2074) - a v2 reader alone (`v1.2.7`) is not enough: `v1.2.7` and `v1.4.0` misread a refused v2 blob, the second as `STATE_ALTERED` | NO (floor `1.2.7`; the hardened reader is in no tag yet) | it CHANGES device data at rest | 1 line in its own PR, then the encrypt worker | NOT done: #2074 ships the reader with the writer OFF ([mls-protocol](protocols/mls-protocol.md#v2---the-browser-seals-with-webcrypto-every-platform-reads-it-2026-10-12)) |
+| `SEALED_STATE_WRITER_ENABLED` (social-service env, off by default; `frontend/src/lib/utils/graine/stateWriter.ts` asks the records answer's `writerEnabled`; [sealed-names E1b](protocols/sealed-names-slice-e1-writers.md#e1b-as-built-2026-12-20)) | `minClientVersion` >= `1.12.0` on the estate the writer writes to (the first stable carrying the readers, E1a: a build without them refuses a `state1:` seed, fills the waiting list and can stall a repair) | NO (floor `1.12.0` on dev AND production since 2026-12-21; the switch is ON on dev since 2026-12-21 and set ON in production in the 1.12.1 deploy) | it CHANGES server data (a record per write) | the env line, in its own PR with the privacy policy | the order is decided ([decision](decisions/2026-12-20/the-sealed-state-writer-switches-on-after-the-floor-1-12-0.md)): floor on dev, switch on dev, floor on production, switch on production |
 | `CHAT_REEL_WRITER_ENABLED` (`reels/chatReelWriter.ts`, [reels-in-chat](frontend/modules/reels-in-chat.md#7-the-work-packages-in-order) item 6) | `minClientVersion` on the estate the writer writes to >= `v1.2.2`, the first stable carrying the reader (#1659, RC-1: a reel message is drawn as a tile, never as a downloadable chat video); a push says "CanaReel" from `v1.3.1` (#2112, RC-7), below it "video" - a softer line, not a misread. RC-6's "CanaReel supprime" (#2911) is NOT part of the floor: an older reader draws the player's expired state on the same `410` | YES on both estates, read 2026-11-02 from `GET /api/version`: production `1.5.1`, dev `1.2.7` (the push half too on production; on dev a `1.2.7`-`1.3.0` device would announce a reel as "video") | none | the floor is a precondition, nothing to remove | MET - re-read 2026-11-16 from `GET /api/version`: both estates serve `minClientVersion` `1.6.6`, above the reader, the push line and the `410` tombstone (#2911, `v1.6.3`), so every admitted client draws a chat reel as a tile and a purged one as "CanaReel supprime"; **the switch is a constant `true` since the `1.7.0` production flip** ([21.1](frontend/modules/reels-in-chat.md#211-the-switch-and-the-flip-pr)) |
 | The `1.2.1` key-group epoch floor (backlog owed line) | floor >= `1.2.1` | YES | - | - | closed (floor `1.5.1` on production, read 2026-10-31) |
 | Group removal hold (#1878) | floor >= the release carrying it | YES on production since 2026-10-29 (floor `1.2.9`) | - | - | floor met |
@@ -404,7 +419,7 @@ REST: those rows need a count, then a migration.
 | Send answered without `receivedAt` read as accepted-undated (`postApplicationMessage`, #1878) | no estate runs a chat-delivery older than #1878 | not a client version question | none | the `null` arm | kept: harmless (the copy is undated); only the API's PARSEABLE JSON reaches it since 2026-10-25 - a non-JSON 2xx is no answer ([chat](frontend/modules/chat-outbox-sending.md)) |
 | `canari_post_feed_kind` drop (`posts/retiredFeedKind.ts`, run by the feed's `load`) | every device that ran a `1.2.9-alpha.2`/`.3` has opened the feed once on a later build | not a version question (alphas only) | one device-global `localStorage` key | 1 module + 1 call | remove with the first stable after `1.2.9` ([reels](frontend/modules/reels.md#the-canareels-entry---an-icon-beside-the-tabs-that-opens-the-viewer-user-2026-10-16)) |
 | Plaintext native cache reader (`native_cache::open_file`/`open_line`, the `Plaintext` arm, and the one-pass migration) | floor >= the release carrying the at-rest seal | NO (unreleased) | `graine_seeds.json`, `fcm_message_cache*.ndjson` on devices not yet updated | 2 match arms + 3 migration functions | waits for the floor ([diary](#no-date-yet---a-plaintext-native-cache-written-by-a-build-older-than-the-at-rest-seal)) |
-| OIDC callback with no PKCE `code_verifier` (`auth.controller.ts`, `oidcCallback`) | floor >= the first stable carrying the client half, AND the `without a PKCE verifier` warning silent for a week on production | NO (unreleased) | none | 1 branch: refuse instead of warn | waits for the floor ([diary](#no-date-yet---an-oidc-callback-with-no-pkce-verifier)) |
+| OIDC callback with no PKCE `code_verifier` (`auth.controller.ts`, `oidcCallback`) | floor >= `1.5.0` (the first stable carrying the client half; MET, floor `1.12.0` since 2026-12-21), AND the `without a PKCE verifier` warning silent for a week on production | the floor half YES; the warning is read at removal | none | 1 branch: refuse instead of warn | waits for the floor ([diary](#no-date-yet---an-oidc-callback-with-no-pkce-verifier)) |
 | `klipy_cid` drop (`utils/chat/retiredKlipyCustomerId.ts`, run at the root layout's mount) | every install older than 2026-10-16 has started once on a later build - a CLIENT FLOOR, since an install that never updates keeps the key and also keeps sending it | `minClientVersion` past the release carrying it | one device-global `localStorage` key, the per-install id older builds sent to KLIPY | 1 module + 1 call | remove with the first stable after the floor passes that release ([chat](frontend/modules/chat-gif.md)) |
 | Send-ledger entry with no epoch (`sendRatchetLedger.ts`, `parseKey`) | floor past the first stable carrying #2269 | NO (unreleased) | `mls_send_ledger_<user>` in `localStorage` on devices not yet updated | 1 parse branch + 1 debt arm | waits for the floor ([diary](#no-date-yet---a-send-ledger-entry-with-no-epoch-written-by-a-client-older-than-2026-10-23)) |
 | Plaintext live key: the `"liveKey"` column, `openLiveKey`'s plaintext arm, `LivesService.sealPlaintextKeys` (migration 110) | 0 rows with `"liveKey" IS NOT NULL` on both estates, read AFTER the first deploy carrying 110 has fully replaced the previous replica | not a version question (server only) | `lives."liveKey"` | 1 arm + 1 sweep step + a migration dropping the column, the index and `lives_key_one_form` | owed: the count below, then that migration ([lives](services/lives.md#the-live-key-at-rest)) |
@@ -433,6 +448,13 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### A frame an old app does not know: `calendar_personal` (2026-12-19)
+
+**What:** a snapshot of the Calendrier's personal layer, a silent control event on the account's own "Mes notes" thread
+([decision](decisions/2026-12-19/calendrier-personal-layer-in-mes-notes.md)). **What an old app does:** it ignores the
+unknown event and ACKs it, so nothing blocks the delivery queue; it has no personal layer and shows none. It keeps
+the Calendrier as before. **Removal:** nothing to delete (the frame is the design); no old path is kept alive for it.
+
 ### Frames an old app does not route (2026-12-17)
 
 **What:** `live.list.changed` (social-service, a live went on air) and `calls.sibling.changed` (chat-delivery,
@@ -443,6 +465,11 @@ log and nothing else; it keeps its own poll of `GET /api/lives` and its own sibl
 no behaviour. **A NEW client on an OLD server** (a client built before the server that sends the frames is deployed, or a server rolled back): no frame ever comes, so the live card appears at the next feed load or socket reopen instead of within seconds, and the sibling-call notice at the next session start or socket reopen; nothing breaks, it is only later. That is the assumption, accepted: the estates deploy the server first.
 **Removal:** nothing to delete on the server (the frames are the design); the old polls leave with
 the client that carries them, at the floor raise past the release shipping the signal.
+
+### `workspace.state.written` is gated behind a server switch (2026-12-22)
+
+**What:** social-service publishes `workspace.state.written` (ids only) when a sealed state record is confirmed, so a peer re-reads its opened names ([E2](protocols/sealed-names-slice-e2.md)). **What an old app does:** `workspace.` is routed, but a client older than the first build that handles this type ends at `channelEventHandler`'s last branch and prints `[ERROR] Unhandled channel event type` plus a `console.error` on EVERY member device at every rename, role edit and salon creation, and the unknown type stays accusing on purpose. So the publish is OFF unless `SEALED_STATE_EVENT_ENABLED=true`, which ships unset. An old app loses nothing while it is off (it re-reads at its next listing, as before).
+**Removal:** the lead sets `SEALED_STATE_EVENT_ENABLED=true` once `minClientVersion` is at or above the first build that routes the frame (the one carrying `onStateRecordWritten`, `1.12.2` if it ships there); then the switch itself is deleted (the frame becomes the design) at the next floor raise.
 
 ### Media batch fields 19 and 20 (2026-12-09)
 
@@ -722,45 +749,17 @@ absent from production for a week. Then make `announcedFields` required on the m
 `assertJoinAnnounced`, the branch above, `predatesAnonymousCursusJoin`, the constant, their tests and this
 entry.
 
-### Removal once both estates serve the release carrying migration 192, 2026-12-15 at the latest - the dashboard dot counting a whole queue when the server sends no `unseen` (owner, 2026-12-01)
+### The keyset pull cursor is the only form: the pull's `after` date form, REMOVED (2026-12-21)
 
-`adminQueueCounts.news` (`frontend/src/lib/admin/adminQueueCounts.svelte.ts`) counts the agenda and the
-reported posts by what the reader never had listed (`unseen`, answered by `GET /api/moderation/admin-queues`
-since migration 192). A server that answers a count with NO `unseen` for one of them predates the
-markers; the dot then falls back to the WHOLE queue, which is how it behaved before, and the
-fallback is accused at error level once per account (`[adminQueueCounts] ... older server`), because a
-current server never sends one without the other. The store apps update BEFORE production does (a
-stable reaches Play and the App Store while production still runs the previous server until its
-deploy lands), so a new client meets an older production server for a while, and an estate that lags
-the other (the declared dev/prod version gap, [dev-environment](infrastructure/dev-environment.md))
-does the same.
+`MessagingService.pullMessages` no longer serves the date form (`legacyAfter`, the `date_trunc('milliseconds', ...)` comparison and the `sameInstant` tie rule are gone, and so is the `after` parameter of the service methods): a request with no `cursor` is a 400 typed `pull_cursor_required` (`cursor=start` asks a first page), and an `after` query parameter is ignored. The client's date fallback in `MlsDeliveryApi.pullPendingMessagesJson` (`afterCreatedAt`, the one-millisecond relist, `olderServerReported`) is gone too: a page with rows and no paging header ends the pull as `PendingPullIncompleteError`, never a fallback. Removal condition met: `minClientVersion` is 1.12.0 on both estates (2026-12-21), and the keyset client shipped in 1.11.2 (`e96ed2dbb4`, #4998; every client at or above the floor sends `cursor` on every page). No other caller of the route exists in the repo (the harness's GAP-3 rewrite added an `after` that the keyset server already ignored, which left the row inert since 1.11.2; it now rewrites `cursor=start` to the keyset token of the 2050th row and counts as fired only when the answer began past the oldest queued row, `gaprows.mjs` `pullMoved`). Tests: `messaging.pending-page.spec.ts` and `messaging.pull-keyset.integration.spec.ts` (a pull with no cursor is refused), `mlsDeliveryApi.pending.test.ts` (no fallback). A server rolled back below 1.11.2 would meet a client that cannot page it: no rollback goes there. Page: [chat-pull-keyset-cursor](frontend/modules/chat-pull-keyset-cursor.md).
 
-**Removed when** both estates serve the release carrying the markers, and at the latest on 2026-12-15:
-delete the `?? counts[key]` fallback in `news`, the `accusedOlderServer` branch of `applyAnswer`, and
-their test (`accuses the whole-queue fallback of an older server, once`). Nothing to wait for on the
-users' side: no installed app sends anything to this server that an old server needed.
+### The dashboard dot counting a whole queue when the server sends no `unseen`, REMOVED (2026-12-20)
 
-### Removal once `minClientVersion` passes the release carrying the keyset pull cursor - the pull's `after` date form (2026-12-17)
+`adminQueueCounts.news` (`frontend/src/lib/admin/adminQueueCounts.svelte.ts`) fell back to the WHOLE agenda and reported-post queue when the server answered a count with no `unseen` (a server older than migration 192), and accused it once per account. The removal date (2026-12-15) passed, so the `?? counts[key]` fallback, the `accusedOlderServer` branch of `applyAnswer` and its test are gone: a seen queue with no `unseen` now lights nothing (`adminQueueCounts.svelte.test.ts`, "a seen queue with no unseen lights nothing"). Nothing at rest depended on it.
 
-**Sites:** server, `MessagingService.pullMessages` (`legacyAfter`, the `date_trunc('milliseconds', ...)` comparison and the `sameInstant` tie rule) and the `after` query parameter of `GET /api/mls/messages/:userId/:deviceId`; client, the date fallback at the end of `MlsDeliveryApi.pullPendingMessagesJson` (`afterCreatedAt`, `olderServerReported`), pinned by `messaging.pending-page.spec.ts`, `messaging.pull-keyset.integration.spec.ts` and `mlsDeliveryApi.pending.test.ts`.
-**What it humours:** an installed app older than the release carrying the keyset cursor resumes its pull with `after=<createdAt of the last row as a JSON date>` and knows no `cursor`; and a current client talking to a server older than that release gets no `X-Pull-Cursor` and pages by date. The date form cannot name a row, so its pages keep the rule that never ends inside a group of rows sharing one instant.
-**The cost while it stands:** one query branch and one comparison on the server, one fallback branch and one warning on the client, and the two test groups.
-**Removal condition:** `minClientVersion` is raised past the release carrying the cursor (planned `1.12.0`, [roadmap](roadmap.md)), per the floor rule above, and no rollback can go below it. Then delete the `after` parameter, the legacy comparison and tie rule, the client's date fallback and its warning, and the date-form tests; `cursor` becomes required.
+### A community invite link with no name in its fragment (2026-12-22)
 
-### Removal once both estates serve 1.8.4 - the client still declaring `admin-queues-1` (2026-11-29)
-
-**Site:** `ADMIN_QUEUES_CAPABILITY` and its place in `SOCKET_CAPABILITIES`
-(`frontend/src/lib/mls-client/frameDelivery.ts`), pinned by `frameDelivery.socketUrl.test.ts`.
-**What it humours:** the server stopped gating the badges' frame on `admin-queues-1` (the gate went with
-the `1.8.3` floor), and the gateway reads the name as declaring nothing. A server rolled back to `1.8.3`,
-or a store build live before the production deploy carrying the removal, still filters the frame on it:
-without the declaration an admin would lose the live badge refresh (the next refetch still corrects the
-counts).
-**The cost while it stands:** one constant and 15 bytes of `caps=` on every socket.
-**Removal condition:** both estates serve the release carrying the gate removal (`1.8.4`), and no
-rollback can go below it (so no server older than the removal can meet a client that does not declare
-it). Then delete the constant, its list entry and the
-test's expectation.
+**Shim:** the card of `/c/join/<token>` (`routes/c/join/[token]/+page.svelte`) and the in-chat card (`fetchCommunityInvitePreview`) name the community from the server's `GET invites/:token` while it answers a name (the ordinary path, silent), and from the link's fragment only when the server names none. The named form is `g=<grant>&name=<name>` (`communityInviteName.ts`); the bare grant is what every build up to `1.12.1` writes AND reads, and none of them can read an appended name (it would join with no past), so **the writer ships OFF** (`COMMUNITY_INVITE_NAME_WRITER_ENABLED`). **Removed when:** the floor is past the build that reads the named form, the writer is flipped, and one stable later the server's preview and the SSR head of `/c/join` (`communityInviteSeo`) stop naming the community (E3, [sealed-names](protocols/sealed-names-slice-e2.md)); a bare link then shows "a community" until re-shared, the cost group links paid. **Kept until then:** the plaintext is still the server's.
 
 ### REMOVED with sealed names slice C - a group invite link with no name in its fragment (2026-11-21, removed 2026-12-06)
 
@@ -1218,76 +1217,6 @@ notification extension), the client row, `KNOWN_NOTIFICATION_TYPES`, and the des
 `/account/purchases`, where the payment reads `Remboursé`). The type name is shared through the same
 contract file (`refund.notificationTypes`).
 
-### No date yet - a feed client newer than its server - `rankedFeeds` (2026-11-10)
-
-**Site:** `serverRankedFeeds()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read by
-`listPosts` and applied by `wireFeed` in `buildListPostsSearchParams` (`frontend/src/lib/posts/api.ts`);
-the server half is `rankedFeeds: true` in core-service's `GET /api/version`.
-**Why.** The 1.6.9 client's Pour toi is `feed=foryou` and its CanaReels viewer `feed=reels&ranked=true`,
-paged with `asOf`. A stable ships both stores before production deploys, and an older social-service
-refuses `feed=foryou` `400` (`@IsIn`) - the tab would be empty for those days.
-**What the client does.** On an estate that says `rankedFeeds: true` it asks the ranked lists; otherwise
-- an estate that ANSWERED without it - it asks Pour toi as `feed=followed` (the chronological Suivis,
-entities included) and the CanaReels list in its older shape (`feed=all&kind=reel`, newest first),
-with neither `ranked` nor `asOf`; the rows carry no `feedAsOf`, so `nextListPage` pages by the count
-as before. A `Log.d` names the downgrade. **No answer yet is not "no"** (alpha.6, 2026-11-10): the
-capability is kept in `sessionStorage`, so it is `null` on EVERY cold start until the root layout's
-`/api/version` answers, and the feed's first page is asked before that. Read as "no", Pour toi was
-asked as `followed` on a server that serves it, and that answer - a followed association's post
-included - was drawn and stored on the device as Pour toi, until a manual refresh. Now a RANKED list
-with the capability `null` awaits `refreshAppVersionCheck()` (the layout's own request, deduped)
-and decides on its answer (`rankedFeedsKnown` in `posts/api.ts`); every other list asks at once. The
-wait is one round trip on a cold start (the device's stored copy is drawn meanwhile), and up to the
-probe's retry ladder (~26 s) only when `/api/version` does not answer; it is pinned as a decision in
-`versionProbeOnUnlockPath.test.ts` (an open session, never in front of an unlock).
-And **a list never holds another list's rows**: a Pour toi page whose rows lack `feedAsOf` (the
-`followed` shape) is neither kept in the memory tab cache (`writeFeedCache`) nor stored on the
-device (`writeStoredFeedPage`), and a stored Pour toi copy in that shape - what alpha.6 wrote - is
-not drawn and is deleted on its next read (`rowsInListShape`, `posts/rankedFeeds.ts`). **A list
-keeps the shape its first page was served in** until a refresh: `nextListPage` returns
-`rankedFeeds: false` for rows served without ranking facts, so a ranked page 2 is never asked of an
-unranked page 1 - which the server would refuse `400 RANKING_PAGE_INVALID` (a later ranked page
-without `asOf`).
-**Removal condition:** when no estate older than the release carrying `rankedFeeds` is served (both
-estates deployed past 1.6.9), the client branch for `false` may go; the field stays, always `true`.
-
-### No date yet - own answers read back - `myAnswers` (2026-11-21)
-
-**Site:** the fill page's load (`frontend/src/routes/forms/[id]/+page.svelte`, `ownAnswersOf` in
-`frontend/src/lib/forms/ownAnswers.ts`); the server half is `myAnswers` in `GET /api/forms/:id/check?answers=1`.
-**Why.** A store build reaches phones days before production deploys, and a social-service older than
-the field ignores `answers=1` and answers the check without it.
-**What the client does.** An ABSENT `myAnswers` is "not served": the page reads the single answer
-through `GET :id/submission` as before, and lists only the changeable answers of a form taking several.
-Nothing is learned from a refusal. The branch ACCUSES: it logs at warn `[LEGACY] myAnswers not served`
-(`ownAnswersOf`), the line a reader of a device's in-app log sees. It is a client console line, which
-no estate collects, so it says THAT the branch ran, never how often. Pinned by
-`page.ownAnswer.svelte.test.ts` ("an estate older than myAnswers", the tag included).
-**Removal condition:** the branch serves only a new client talking to a social-service that predates
-`myAnswers`. It may go once every estate - dev AND production - runs a server that serves the field,
-that is once the **1.8.0 stable** is deployed on both (`gh release list` says when). The `getSubmission`
-route itself stays for older apps until their own floor.
-
-### No date yet - an answer editor newer than its server - `formAnswerEdit` (2026-11-13)
-
-**Site:** `serverFormAnswerEdit()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read through
-`offersAnswerEdit` and `answerEditPayload` (`frontend/src/lib/forms/answerEditGate.ts`) by the fill page
-and both form editors; the server half is `formAnswerEdit: true` in core-service's `GET /api/version`.
-**Why.** A store build reaches phones days before production deploys. A social-service older than
-migration 166 answers `GET /forms/:id/my-answers` and `PUT /forms/:id/submissions/:id/answers` `404`,
-and its validation strips `allowAnswerEdit` from a form's save.
-**What the client does.** Only on an estate that says `formAnswerEdit: true` does the editor draw the
-switch and send it, and the fill page ask for the caller's changeable answers; on any other answer -
-`false`, or no answer yet (`null`) - neither the switch nor "Modifier ma réponse" is offered and
-nothing is asked: the client never learns the feature by a refusal. Pinned by
-`answerEditGate.test.ts` and `appVersion.test.ts`; the server half by `version.service.spec.ts`.
-**The reverse skew** (an editor of 1.6.6 to 1.6.11 saving a form whose switch is on): its save carries
-no `allowAnswerEdit`, and `FormsService.update` keeps a stored value for an absent field, so the
-switch survives - pinned by `forms.service.public.spec.ts` ("the answer-edit switch across an older
-editor"). Nothing to remove there.
-**Removal condition:** when no estate older than the release carrying `formAnswerEdit` is served (both
-estates deployed past 1.6.12), the client branch for `false` may go; the field stays, always `true`.
-
 ### No date yet - Suivis (`feed=followed`) and the client-placed suggested posts, for installed clients older than 1.6.9 (2026-11-10)
 
 **Site:** the `followed` arm of `PostsService.listPostRows` (`followedFeedSql` in
@@ -1304,105 +1233,26 @@ of `LIST_POST_FEEDS`, its arm and `followedFeedSql`, the `me/suggested-posts` ro
 (a preference stored before 1.6.9 then falls back to the default tab).
 **Cost while it stands:** none - one arm nobody new asks, one route.
 
-### No date yet - an event form newer than its server - `eventReach` (2026-11-13)
-
-**Site:** `serverEventReach()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read by
-`eventReachOffered` (`frontend/src/lib/calendar/eventReach.ts`) on the global agenda and an
-institution's page; the server half is `eventReach: true` in core-service's `GET /api/version`.
-**Why.** A stable ships both stores before production deploys, so for days a phone build that
-requires an institution event's reach talks to a social-service that answers the options route `404`
-and cannot store a reach: the picker would fail to load and "Déposer" would stay disabled - nobody
-could file an institution's event until production deployed.
-**What the client does.** It draws the reach picker, and requires a choice, only on an estate whose
-`/api/version` says `eventReach: true`; otherwise - an older server, or no answer yet - it files the
-event as before, with no picker and no reach. The `404` is never read as the signal.
-**Removal condition:** when no estate older than the release carrying `eventReach` is served (both
-estates deployed past it), the client branch for `false` may go; the field stays, always `true`.
-
-### No date yet - a form editor newer than its server's waiting list - `formWaitlist` (2026-11-23)
-
-**Site:** `serverFormWaitlist()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read by both form
-editors (`waitlistPayload`, `frontend/src/lib/forms/waitlist.ts`); the server half is `formWaitlist: true`
-in core-service's `GET /api/version`.
-**Why.** A stable ships both stores before production deploys, so for days a phone build talks to a
-social-service that strips `waitlistEnabled` from a save (its validation whitelists the body): the switch
-would be drawn, set, and silently not kept.
-**What the client does.** It draws the switch and sends the field only on an estate whose `/api/version`
-says `formWaitlist: true`. The fill page needs no gate of its own: it offers to join only when the
-check carries `waitlist.open`, which an older server never sends, and an older server answers a
-`joinWaitlist` it does not know with the `FORM_FULL` it always gave.
-**Removal condition:** when no estate older than the release carrying `formWaitlist` is served (both
-estates deployed past it), the client branch for `false` may go; the field stays, always `true`
-([forms](frontend/modules/forms.md#a-waiting-list-on-a-limited-form-owner-decision-of-2026-11-23-180)).
-
-### Removal once `minClientVersion` passes `1.6.12` - a form editor that cannot draw a priced grid's "Obligatoire" switch (owner, 2026-11-13)
-
-**Site:** `productGridRequiredOnSave` (`product-grid-contract.ts`, both copies), its `chosen = false`
-branch, read by `normaliseProductGridItems` (`forms/product-grid.ts`) and the editor's
-`revisionItems` (`frontend/src/lib/forms/itemsPayload.ts`); the payload field `gridRequiredSwitch`
-(`CreateFormDto`, `GRID_REQUIRED_SWITCH`).
-**What it humours:** an editor from `1.6.6` to `1.6.11` sends `required: true` on EVERY priced grid -
-the flag meant nothing then ([forms](frontend/modules/forms.md#the-priced-grid-product_grid-wp-g1-2026-11-06)).
-Honoured as sent, an old app's edit would make every grid of the form required. So a save without
-`gridRequiredSwitch: true` keeps each grid's STORED flag and stores a new grid optional, and a
-revision such an editor saved opens in a current editor with the same rule. **The cost while it
-stands:** an old app cannot change a grid's switch (the web and an updated app can).
-**A tolerated degradation beside it, no shim:** an old FILL page still holds a send on "Commandez au
-moins un article" when no visible grid holds a unit (the rule this release removed - stricter than
-the server), and does not mark a required grid on its card; the server's `FORM_ANSWER_MISSING`, which
-it words generically, holds the send instead.
-**Removal condition:** `minClientVersion` at or above `1.6.12` on both estates, AND no open revision
-saved by an old editor still holding a grid -
-`SELECT count(*) FROM form_drafts WHERE document IS NOT NULL AND NOT coalesce((document ->> 'gridRequiredSwitch')::boolean, false) AND document -> 'items' @> '[{"type":"product_grid"}]'`
-reads 0 on both. Then, in one pull request: `productGridRequiredOnSave` reads `item.required === true`
-alone (its `chosen` and `stored` parameters go, and `ProductGridFormContext`'s two fields), delete
-`revisionItems` and its call, stop sending `gridRequiredSwitch` and delete its DTO field (the
-`whitelist` pipe strips it from any client still sending it), and delete this entry.
-
 ### No date yet - a form editor newer than its server (2026-11-08)
 
-**Site:** `serverFormDrafts()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read by the
-form builder and editor; the server half is `formDrafts: true` in core-service's `GET /api/version`.
+**Site (REMOVED 2026-12-22):** `serverFormDrafts()` (`appVersionCheck.svelte.ts`) is gone with its
+readers in the form builder and editor; what stays is the server half, `formDrafts: true` in
+core-service's `GET /api/version`, for older apps.
 **Why.** A stable ships both stores before production deploys, so for days a phone build that
 creates drafts talks to a social-service that does not know them: its validation strips `draft`,
 creating a PUBLISHED form at once (an empty one, for a builder that creates its draft early), and it
 answers the revision routes `404` - every editor would fail to open.
-**What the client does.** It builds forms as drafts, reads and saves revisions, mints create keys and
+**What the client did (until 2026-12-22).** It built forms as drafts, reads and saves revisions, mints create keys and
 resends device copies only on an estate whose `/api/version` says `formDrafts: true`; otherwise - an
 older server, or no answer yet - it saves as it always did: one "Enregistrer" that creates the form
 published, and an edit saved straight to the form (`PATCH /forms/:id`).
 **Removal condition:** when no estate older than the release carrying `formDrafts` is served (both
 estates deployed past it), the client branch for `false` may go; the field stays, always `true`.
-
-### No date yet - a form editor or fill page newer than its server's priced grids (2026-11-13)
-
-**Site:** `gridRequiredSwitchOn()` (`frontend/src/lib/forms/gridRequiredGate.ts`, over
-`serverGridRequiredSwitch()` in `stores/appVersionCheck.svelte.ts`), read by `FormBuilder`,
-`ProductGridQuestion`, both editor pages (`gridRequiredPayload`, `toFormItemsPayload`) and both fill
-pages and `BookingSheet` (`firstMissingAnswer`'s `gridSwitch`); the server half is
-`gridRequiredSwitch: true` in core-service's `GET /api/version`. Beside it, the words of the two
-codes an older server still says (`PRODUCT_GRID_NOT_REQUIRED` in `productGridDefinitionMessage`,
-`PRODUCT_GRID_EMPTY` in `productGridRefusalMessage`, compared as strings - neither is a contract code
-any more) and the restored `isOrderEmpty`, `ORDER_MISSING_ID`, `revealOrderMissing`.
-**Why.** A stable ships both stores before production deploys, so for days a `1.6.12` phone build
-talks to a social-service before each grid's switch: that server refuses a grid sent
-`required: false` (`PRODUCT_GRID_NOT_REQUIRED`) and its `whitelist` pipe drops `gridRequiredSwitch`,
-so every save of a form with a new (optional by default) grid would fail; and it refuses an answer
-whose visible grids hold no unit between them (`PRODUCT_GRID_EMPTY`), which the new fill page would
-send.
-**What the client does.** Only on an estate whose `/api/version` says `gridRequiredSwitch: true` does
-it draw the switch and the asterisk on a grid, send each grid's flag with the marker, and hold a
-required grid on its own card. Otherwise - an older server, or no answer yet - it behaves as `1.6.11`:
-no switch and no asterisk on a grid, every grid sent `required: true` without the marker, a grid's flag
-ignored by the fill pages, and an empty ORDER across the visible grids held beside the send button
-("Commandez au moins un article"). A newer server reached with the gate still off (no answer yet)
-reads a payload without the marker as an old editor's: it keeps each grid's stored flag ("a form editor
-that cannot draw a priced grid's switch" above), so nothing is lost.
-**Removal condition:** when no estate older than the release carrying `gridRequiredSwitch` is served
-(both estates deployed past it), delete the client branch for `false` (the gate, the `gridSwitch`
-parameters, the `order` kind of `MissingAnswer` and its helpers, the three restored French and English
-strings `form_view_error_order_empty`, `form_refusal_grid_empty`, `form_pgrid_refusal_not_required`, and
-the two string-compared codes) and this entry; the `/api/version` field stays, always `true`.
+**REMOVED (2026-12-22):** both estates say `true` and the floor is `1.12.0`. `serverFormDrafts()`, the
+`formDrafts` field of `appVersion.ts`, the `formDrafts` dependency of the resend and every `false`
+branch of the create and edit pages are gone, with their tests (the "estate older than drafts" and
+"older than revisions" cases, the resend waiting case); the pages always build drafts. The server's
+`/api/version` keeps `formDrafts: true` for older apps.
 
 ### No date yet - a form created by a build that does not know drafts (2026-11-08)
 
@@ -1655,10 +1505,11 @@ group exists, and stays.
 **Site:** `oidcCallback` in `apps/core-service/src/auth/auth.controller.ts`, the branch that logs
 `OIDC callback without a PKCE verifier` and redeems the code anyway.
 **Shim (2026-10-23):** core-service forwards a `code_verifier` to MiConnect when the client sends one,
-and says so in `GET /api/version` (`oidcPkce: true`). A client sends a `code_challenge` only after
-reading that capability ([auth](frontend/modules/auth.md#login-flow)), so a callback with no verifier
-is one of: a build older than the client half, a new build that read no capability, or a caller that
-is not the app.
+and says so in `GET /api/version` (`oidcPkce: true`, kept for old apps only). Every client from
+`1.4.1-alpha.2` (first stable `1.5.0`) sends a `code_challenge` and the verifier
+([auth](frontend/modules/auth.md#login-flow)), so a callback with no verifier is one of: a build
+older than `1.5.0`, or a foreign authorize request that carried no challenge (a caller that is not
+the app).
 **The order the two halves ship in, and the constraint it adds:** core-service first, the client
 later. A core-service older than the capability DROPS the verifier, and MiConnect refuses a
 challenged code redeemed without one, so a client that challenged it could not sign in. The
@@ -1667,8 +1518,11 @@ not a fallback: it states what the server CAN do, read before the request, and t
 path behind it. **core-service is never rolled back below the first release whose `/api/version`
 publishes `oidcPkce: true`**: a client that read the capability before the rollback still
 challenges, and its sign-in fails against the older server until it reads `/api/version` again.
-**Removal condition:** `minClientVersion` at or above the first stable carrying the client half, on
-both estates with both stores serving it, AND the warning silent on production for a week. Then the
+**Client half REMOVED (2026-12-22):** `startOidcLogin` always sends the S256 challenge; `oidcPkce` is no
+longer read by the client (field, parser and tests gone). The server keeps publishing `oidcPkce: true`
+for apps older than `1.12.2`, and the callback branch below still stands.
+**Removal condition:** `minClientVersion` at or above `1.5.0` (the first stable carrying the client
+half; both estates are at `1.12.0`, so this half is MET), on both stores, AND the warning silent on production for a week. Then the
 branch becomes a 400, which is what makes PKCE REQUIRED rather than offered. It also needs the
 redirect hardening in [backlog](backlog.d/auth-refresh-sign-out-and-sessions.md#p2---the-mobile-sign-in-returns-through-a-custom-scheme-pkce-binds-the-code-not-the-app-2026-10-23)
 to close what PKCE alone does not.
@@ -1720,24 +1574,12 @@ estates, with both stores serving it. No floor client writes plaintext then, and
 that ran the new build once has had its files sealed. After that the `Plaintext` arms become a
 refusal (`SealError`), and the three migration functions go. A client floor, not a server version.
 
-### No date yet - a push registration saying `wake: true` instead of `wakeVersion` (2026-11-07)
+### 2026-12-22 - a push registration saying `wake: true` instead of `wakeVersion`, and the `wakeCapable` read (WP-W3c step 1)
 
-**Site:** `parseWakeVersion` in `apps/chat-delivery-service/src/utils/push-mode.ts`, and the
-`wakeCapable` write beside `wakeVersion` in `PushController.registerPushToken`, and
-`effectiveWakeVersion` in the same `push-mode.ts`, which reads a row's version as 0 while its
-`wakeCapable` is false (a row re-registered by a server that knows only `wakeCapable`).
-**Known gap, closed only by WP-W3c:** `wakeCapable` cannot tell version 1 from version 2. A server
-rolled back before 046 that re-registers a downgraded binary still saying `wake: true` (version 1)
-writes `wakeCapable = true` and leaves the stale `wakeVersion = 2`, so that device is read as
-version 2 and sent envelope wakes its binary drops, until its next registration on a new server.
-**Shim:** a registration body without `wakeVersion` that says `wake: true` - every build of step 1
-(#2918) - is read as wake version 1 (the MLS frame wake), and `push_token.wakeCapable` is still written
-(`wakeVersion >= 1`) so a rollback to a server that reads it sends the same pushes
-([content-free-push](protocols/content-free-push.md#8-rollout-and-old-clients)).
-**Removal condition:** `minClientVersion` at or above the first release whose client sends
-`wakeVersion` (WP-W4), on both estates with both stores serving it, for the `wake: true` read; and
-the held migration that drops `wakeCapable` (WP-W3c) merged and deployed, for the second write and
-for `effectiveWakeVersion` (which then becomes a read of `wakeVersion` alone).
+**Site:** `parseWakeVersion` and `isEnvelopeCapable` in `apps/chat-delivery-service/src/utils/push-mode.ts`, and the `wakeCapable` write beside `wakeVersion` in `PushController.registerPushToken`.
+**Removed 2026-12-22 (floor `1.12.0` on both estates, read 2026-12-21; the first stable sending `wakeVersion` is `1.11.2`: `1.11.1` sends only the boolean):** the `wake: true` read (a body with no `wakeVersion` is version 0 and the device gets the full push, which every build understands) and `effectiveWakeVersion` (every sender now reads `wakeVersion` alone). The known gap that justified it (a pre-046 server re-registering a downgraded binary) needs a rollback below `1.12.1`, which the rollback floor excludes.
+**Still there, on purpose:** `wakeCapable` is WRITTEN (`wakeVersion >= 1`) for one release, so a rollback to `1.12.1`, which reads it, sends what it always did. **Removal condition of the rest:** the release carrying this change is shipped; then ONE held migration drops `push_token."wakeCapable"` (and the write goes in the same pull request, the migration last), through the held-migration lane ([cicd](cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)), after the lead's approval line. **Reading, 2026-12-22 ~17:45 Paris (lead, read-only, production, counts only):** `push_token` by platform, `wakeVersion`, `wakeCapable`: android 0/false 4 rows (last seen 2026-12-21), android 1/true 86 (last 2026-12-22), android 2/true 77, ios 0/false 165, ios 2/true 65. No row has `wakeVersion >= 1` with `wakeCapable` false, so no device moves from a wake to a content push. The 86 android version-1 rows are installs below the floor (`1.11.0`/`1.11.1`, `wake: true` only) still registering: they are the W7 population, and from this change they are stored at 0. **The table can no longer separate them from a genuine iOS version-0 row: the count is read from the accusing line `[PUSH_REGISTER] [LEGACY] ... sent only wake=true`, one per registration, with its platform.**
+The client still sends `wake: true` beside `wakeVersion` (`frontend/src/lib/features.ts`); the server ignores it, and the field goes with the next client change to that call.
 
 ### No date yet - a device-notice marker named by the key in hex, written by a build before 1.6.1
 
@@ -2175,26 +2017,10 @@ where the sender did read something. It corrects itself on the next watermark th
 
 ---
 
-### 2026-12-15 - a visible system notice with no `message_id`
-
-**Site:** `systemMessageHandler.ts` (the `messageId?` field of `SystemEventContext`, undefined for an
-old frame) and `historySystemEvents.ts` (`parsed.messageId || undefined`). Both then let
-`addMessageToChat` mint a `crypto.randomUUID()`, which is the pre-2026-09-16 behaviour.
-**Shim:** none is written as a branch - the shim IS the undefined, and what it buys is that an old
-frame still draws its notice instead of being dropped.
-**Replacement:** `mkVisibleSystem` (`proto/codec.ts`) mints the id at the SENDER, once, so the live
-path, the archive replay and a peer's `history_bundle` all write one row for one event. See
-[chat](frontend/modules/chat-envelope-and-events.md).
-**Two conditions, not one, and the date covers only the second.** A LIVE PEER below the version that
-ships this keeps sending id-less frames, and that half is retired by `minClientVersion`, not by a
-date. The ARCHIVE holds id-less rows written before it, and those are trimmed by `XTRIM ... MINID` at
-`RETENTION_WINDOW_MS` (90 days) - hence 2026-12-15.
-**On removal:** make `messageId` required on `SystemEventContext`, drop the `|| undefined` in the
-replay, and delete this entry.
-**Cost of keeping it:** exactly the defect this replaced, confined to old frames - a notice from
-before the change still duplicates once per replay and once per bundle. **Nothing repairs the rows
-already on disk**; see [backlog](backlog.md).
-
+Removed 2026-12-21: the id-less visible notice. A notice with no `message_id` is refused rather than
+given a random id (`writeNotice`, `applyReplaySystemEvent`); the one sender that never carried an id, a
+silent `groupNamed` statement that changes the name shown, derives it (`groupNameNoticeId`: group,
+sender, name, instant - held identically by every device and the replay).
 
 ---
 
@@ -2337,10 +2163,3 @@ The unpaged admin list was replaced by the keyset page `GET /api/users/admin/peo
 `packWhenOverBudget` (`frontend/src/lib/utils/jsonLeafBudget.ts`) sends a JSON body as the one-leaf envelope `{ "packedJson": "<body text>" }` only when the body exceeds the edge WAF's leaf budget; `unpackJsonBody` in social-service and chat-delivery unwraps it ([json-body-leaf-budget](frontend/json-body-leaf-budget.md#the-packed-envelope)). The plain body is kept whenever it fits, because a stable reaches the stores before production deploys and a server without the middleware answers 400 to the envelope (such a body was refused by the edge with a 403 before, so no body that worked stops working). - **What.** The dual shape of `packWhenOverBudget`: a build before the one carrying it sends an over-budget body plain, which the edge refuses with a 403 as before; a build carrying it packs above the budget. The envelope itself, its allowlist (`packed-routes.ts`) and its caps stay: they are the mechanism, not a shim.
 - **Removal condition.** `minClientVersion` on both estates passes the stable carrying `packWhenOverBudget`, and no sooner than 2027-02-01. Then delete the "a server without the middleware answers 400" caveat from this section and the wiki page, and fold the four `over` reasons of the `request-body-leaves.baseline.json` files that name the envelope into plain "carried by the envelope" wording.
 - **Measured by.** The `[PACKED] ... refused` warn lines (a refusal means a client packed a body the server does not accept) stay at zero in the social-service and chat-delivery logs for 30 days.
-
-## `GET minesweeper/stats` (kept for installed builds up to 1.11.1)
-
-The Stats tab used to read the caller's own record from `GET /api/minesweeper/stats`; since the player profile it reads
-`GET minesweeper/users/:userId/profile` ([decision](decisions/2026-12-17/minesweeper-player-profile.md)). The old route stays, answering the same shape (plus the totals' siblings in `recent`, now up to 20 wins), because an installed build still calls it.
-
-- **Removal condition.** `minClientVersion` on both estates passes the stable carrying the player profile. Then delete the route, `MinesweeperService.stats` and its spec.

@@ -1,0 +1,64 @@
+/**
+ * Source guards for the shell's half of sealed names, slice E2b - the same pattern as
+ * `removalWiring.test.ts`, for components no unit test mounts:
+ * - a join re-reads the opened records ONLY when the event drew the salon on this device (the server
+ *   sends a join to every member: a re-read per join would be a read storm for nothing);
+ * - a `channel.updated` never triggers a re-read (its record is not written yet when it arrives);
+ * - the "removed from" toast names the row the device shows;
+ * - the /c/join page redeems the GRANT of the fragment, never the whole named form.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const read = (rel: string) => readFileSync(join(process.cwd(), rel), 'utf8');
+const shell = read('src/lib/components/layout/ChatBackgroundService.svelte');
+const joinPage = read('src/routes/c/join/[token]/+page.svelte');
+
+function handlerOf(name: string, length = 4500): string {
+  const start = shell.indexOf(`${name}: (`);
+  expect(start).toBeGreaterThan(-1);
+  return shell.slice(start, start + length);
+}
+
+describe('ChatBackgroundService - the sealed names wiring', () => {
+  it('a join re-reads only for a salon the event drew, in a community already held', () => {
+    const joined = handlerOf('onChannelMemberJoined');
+    expect(joined).toContain(
+      'const salonIsNew = globalChannels.salonNameOf(channelConversationId) === null;'
+    );
+    expect(joined).toMatch(
+      /if \(!communityIsNew && salonIsNew\) \{\s*void globalChannels\.refreshOpenedNames\(/
+    );
+    expect(joined.match(/refreshOpenedNames/g)).toHaveLength(1);
+  });
+
+  it('a channel.updated never triggers a re-read', () => {
+    const updated = handlerOf('onChannelUpdated', 2500);
+    expect(updated).not.toContain('refreshOpenedNames');
+  });
+
+  it('a written state record re-reads the community by its id, through the coalesced call', () => {
+    const written = handlerOf('onStateRecordWritten', 900);
+    expect(written).toMatch(
+      /void globalChannels\.refreshOpenedNames\(\s*channelsCtx\(\),\s*\{ workspaceDbId: event\.workspaceId \}/
+    );
+    expect(written.match(/refreshOpenedNames/g)).toHaveLength(1);
+  });
+
+  it('the removed-from toast names the row the device shows, read before the row goes', () => {
+    const kicked = handlerOf('onChannelMemberKicked', 6000);
+    expect(kicked).toContain('globalChannels.salonNameOf(channelConversationId)');
+    expect(kicked).toContain('m.channel_removed_from_channel({ channel: removedSalonName })');
+    expect(kicked.indexOf('salonNameOf(channelConversationId)')).toBeLessThan(
+      kicked.indexOf('globalChannels.removeChannelFromWorkspaces(channelConversationId)')
+    );
+  });
+});
+
+describe('/c/join/[token] - the named form of a link', () => {
+  it('redeems the grant of the fragment, never the whole named form', () => {
+    expect(joinPage).toContain('const { grant } = readCommunityInviteFragment(inviteFragment);');
+    expect(joinPage).toContain('voucherFromInviteFragment(grant, currentUserId()');
+    expect(joinPage).not.toContain('voucherFromInviteFragment(inviteFragment');
+  });
+});

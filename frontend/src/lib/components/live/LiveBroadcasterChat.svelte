@@ -34,6 +34,8 @@
      * component goes (off air, or a new live): none to show, never a stale or another live's number.
      */
     onViewers?: (count: number | null) => void;
+    /** The chat is kept with the replay: the composer carries the fixed notice (the server's word). */
+    replayChatKept?: boolean;
     /** Whether the lines and composer are drawn; the poll (and the viewer count) goes on when not. */
     visible?: boolean;
     /** Replace the outside world - for tests. */
@@ -48,6 +50,7 @@
     onEnded,
     onViewers,
     visible = true,
+    replayChatKept = false,
     chatDeps,
     pollerDeps,
     fetchLimits = fetchLiveLimits,
@@ -74,6 +77,7 @@
       deps: chatDeps,
     });
     s.setKey(keyHex);
+    s.setReplayNotice(replayChatKept);
     session = s;
     fetchLimits().then(
       (limits) => {
@@ -105,6 +109,11 @@
     };
   });
 
+  // The notice drawn is the consent sent: a change of the prop reaches the session the same tick.
+  $effect(() => {
+    session?.setReplayNotice(replayChatKept);
+  });
+
   function send(text: string): Promise<LiveChatSendFailure | null> {
     if (!session) return Promise.resolve('refused');
     return session.send(text);
@@ -119,6 +128,7 @@
       {canWrite}
       {maxChars}
       canModerate
+      {replayChatKept}
       {send}
       retry={(id) => void session?.retry(id)}
       discard={(id) => session?.discard(id)}

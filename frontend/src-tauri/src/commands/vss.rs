@@ -1,7 +1,9 @@
 //! The referents' VSS space, native side: the device's keys and the logs it remembers.
 //!
 //! **THE KEYS NEVER REACH THE WEBVIEW.** A referent device is ONE random 32-byte secret in the phone's
-//! keystore (`vss_referent_<account>`), read behind the biometric sheet at EVERY entry into the space
+//! keystore (`vss_referent_<account>`), on the PRESENCE-BOUND path (`bound_key.rs`): the platform
+//! releases it only behind the user, and no unattended copy exists. It is read behind the sheet at
+//! EVERY entry into the space
 //! ([`vss_referent_unlock`]) and held in this process until the space is left ([`vss_referent_lock`]).
 //! The WebView sends the entries the server served and receives views (`mls_core::vss::referent`); it
 //! asks for an act and receives the signed entry to send. The rules are `mls_core::vss`; the design is
@@ -21,22 +23,22 @@
 //! **EVERY COMMAND BUT `lock` RUNS OFF THE MAIN THREAD** ([`blocking`]): replaying and opening a long
 //! dossier on a slow phone must never freeze the interface.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use mls_core::keystore::{DeviceKeyRead, DeviceKeyStore};
 use mls_core::vss::chain::{Chain, DispositifId};
 use mls_core::vss::codec::{is_canonical_account, Bytes32};
 use mls_core::vss::dossier::Dossier;
 use mls_core::vss::keys::{random, Secret32, VssKeys};
+use mls_core::vss::notes::Notes;
 use mls_core::vss::referent::{self, Reconciled};
 use mls_core::vss::VssError;
 use serde_json::{json, Value};
 
-use crate::commands::at_rest_key::EntryReadError;
-use crate::keystore_bridge::PluginDeviceKeyStore;
+use crate::bound_key::{BoundKeyStore, BoundProbe, BoundRead, BoundWriteError};
 
 /// The unlocked device, while the space is open. `None` once it is left.
 struct Session {
@@ -136,33 +138,6 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())?
 }
 
-/// What the keystore says of this phone's referent key, read behind the biometric sheet.
-enum KeyRead {
-    Found(Secret32),
-    Dismissed,
-    /// PROVEN gone: the keystore answered that it holds no such key. Only this offers a wipe.
-    Gone,
-    /// The keystore could not be read (a lockout, a locked keychain, a revoked enrolment): the key
-    /// may well be there, and nothing may be destroyed on this answer.
-    Unreadable,
-}
-
-/// Reads the key with the sheet; a refusal is then told apart by an unattended probe, the only read
-/// that answers "absent" for absent alone (`keystore_bridge::unattended_read_outcome`).
-fn read_key(store: &PluginDeviceKeyStore<tauri::Wry>, alias: &str) -> KeyRead {
-    match store.read_device_key(alias) {
-        DeviceKeyRead::Found(secret) => KeyRead::Found(Secret32::new(secret)),
-        DeviceKeyRead::PromptDismissed => KeyRead::Dismissed,
-        DeviceKeyRead::Absent => match store.read_unattended(alias) {
-            Ok(None) | Err(EntryReadError::NotWrapped) => KeyRead::Gone,
-            Ok(Some(_)) | Err(EntryReadError::Failed(_)) => {
-                log::warn!("[VSS] the referent key is held and could not be read with the sheet");
-                KeyRead::Unreadable
-            }
-        },
-    }
-}
-
 fn read_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
@@ -216,6 +191,49 @@ impl Memory {
     fn dossier(&self, id: &Bytes32) -> PathBuf {
         self.dir.join(format!("dossier-{}.bin", hex(id)))
     }
+    fn notes(&self, id: &Bytes32) -> PathBuf {
+        self.dir.join(format!("notes-{}.bin", hex(id)))
+    }
+    /// The ids of a scheme this phone has asked the server to let it forget and not yet dropped.
+    fn forgetting(&self, dispositif: &DispositifId) -> PathBuf {
+        self.dir.join(format!("forgetting-{}.txt", hex(dispositif)))
+    }
+}
+
+/// The forget ledger of a scheme: one hex id per line. A line that is no id is ignored (logged), never
+/// a reason to refuse the whole ledger: it only ever names files to look at.
+fn read_ledger(memory: &Memory, dispositif: &DispositifId) -> Result<BTreeSet<Bytes32>, String> {
+    let text = read_file(&memory.forgetting(dispositif))?
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
+    let mut ids = BTreeSet::new();
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        match referent::unhex::<32>(line) {
+            Ok(id) => {
+                ids.insert(id);
+            }
+            Err(_) => log::warn!("[VSS] a forget ledger line is no dossier id and was ignored"),
+        }
+    }
+    Ok(ids)
+}
+
+/// Writes the ledger durably, or removes its file when it is empty.
+fn write_ledger(
+    memory: &Memory,
+    dispositif: &DispositifId,
+    ids: &BTreeSet<Bytes32>,
+) -> Result<(), String> {
+    let path = memory.forgetting(dispositif);
+    if ids.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("vss ledger: {e}")),
+        };
+    }
+    let text: String = ids.iter().map(|id| format!("{}\n", hex(id))).collect();
+    write_file(&path, text.as_bytes())
 }
 
 /// The chain held for `dispositif`, replayed.
@@ -262,55 +280,40 @@ pub(crate) async fn vss_referent_unlock(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let memory = memory_of(&app, &account)?;
-        let store = PluginDeviceKeyStore::new(app.clone()).with_prompt(prompt.unwrap_or_default());
+        let store = BoundKeyStore::new(app.clone(), prompt.unwrap_or_default());
         let name = alias(&account);
         let recorded = read_file(&memory.device())?.and_then(|b| String::from_utf8(b).ok());
-        let (keys, created) = match recorded {
-            // No device recorded here. The keystore may still hold one (an iOS keychain outlives a
-            // reinstall): it is ADOPTED, never overwritten - a colleague's handover may be sealed to it.
-            None => match store.read_unattended(&name) {
-                Ok(Some(_)) => match read_key(&store, &name) {
-                    KeyRead::Found(secret) => {
-                        let keys = referent::device_keys(&secret).map_err(code)?;
+        let (mut probe, mut read) = (None, None);
+        // Each turn asks the keystore ONE thing `decide` lacks, so it ends within three turns.
+        let (keys, created) = loop {
+            match decide(recorded.is_some(), probe, read) {
+                Next::Probe => probe = Some(store.probe(&name)),
+                Next::Read => read = Some(store.read(&name)),
+                Next::Refuse(why) => return Err(why.to_string()),
+                Next::Open { secret, adopted } => {
+                    let keys = referent::device_keys(&Secret32::new(secret)).map_err(code)?;
+                    if adopted {
                         write_file(&memory.device(), hex(&keys.id()).as_bytes())?;
                         log::info!("[VSS] the referent device left in the keystore was adopted");
-                        (keys, false)
-                    }
-                    KeyRead::Dismissed => return Err("dismissed".to_string()),
-                    KeyRead::Gone | KeyRead::Unreadable => {
-                        return Err("keystore-unreadable".to_string())
-                    }
-                },
-                Ok(None) | Err(EntryReadError::NotWrapped) => {
-                    let secret = Secret32::new(random::<32>().map_err(code)?);
-                    store
-                        .store_guarded(&secret, &name)
-                        .map_err(|e| format!("keystore: {e}"))?;
-                    let keys = referent::device_keys(&secret).map_err(code)?;
-                    write_file(&memory.device(), hex(&keys.id()).as_bytes())?;
-                    log::info!("[VSS] a referent device was minted on this phone");
-                    (keys, true)
-                }
-                Err(EntryReadError::Failed(_)) => return Err("keystore-unreadable".to_string()),
-            },
-            Some(device) => match read_key(&store, &name) {
-                KeyRead::Found(secret) => {
-                    let keys = referent::device_keys(&secret).map_err(code)?;
-                    if hex(&keys.id()) != device {
+                        forget_shared_path_entry(&app, &name);
+                    } else if recorded.as_deref() != Some(hex(&keys.id()).as_str()) {
                         log::error!(
                             "[VSS] the keystore holds another device than the one recorded"
                         );
                         return Err("device-mismatch".to_string());
                     }
-                    (keys, false)
+                    break (keys, false);
                 }
-                KeyRead::Dismissed => return Err("dismissed".to_string()),
-                KeyRead::Gone => {
-                    log::error!("[VSS] the recorded referent device has no key in the keystore");
-                    return Err("key-absent".to_string());
+                Next::Mint => {
+                    let secret = Secret32::new(random::<32>().map_err(code)?);
+                    store.store(&secret, &name).map_err(write_refusal)?;
+                    let keys = referent::device_keys(&secret).map_err(code)?;
+                    write_file(&memory.device(), hex(&keys.id()).as_bytes())?;
+                    log::info!("[VSS] a referent device was minted on this phone");
+                    forget_shared_path_entry(&app, &name);
+                    break (keys, true);
                 }
-                KeyRead::Unreadable => return Err("keystore-unreadable".to_string()),
-            },
+            }
         };
         let device = hex(&keys.id());
         *SESSION
@@ -319,6 +322,81 @@ pub(crate) async fn vss_referent_unlock(
         Ok(json!({ "device": device, "created": created }))
     })
     .await
+}
+
+/// What [`vss_referent_unlock`] does next, from what the keystore has answered so far.
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// Ask whether the keystore holds a key, with no sheet.
+    Probe,
+    /// Read the key behind the sheet.
+    Read,
+    /// Make a new device: the keystore PROVED it holds none, and nothing is recorded here.
+    Mint,
+    /// The key read. `adopted`: nothing was recorded here, it is recorded now; otherwise it must be
+    /// the device recorded.
+    Open { secret: [u8; 32], adopted: bool },
+    /// Stop, with the code the space shows.
+    Refuse(&'static str),
+}
+
+/// THE UNLOCK TABLE, pure. With a device recorded, the key is read: proven gone is `key-absent` (the
+/// lost-key door). With none, the keystore is probed first: a key there is ADOPTED, never overwritten
+/// (an iOS keychain outlives a reinstall, and a colleague's handover may be sealed to it); only a
+/// keystore's own proof that nothing is there mints. A key the probe saw and the read then proved
+/// gone (Android: the lock screen removed in between) mints too, since nothing here names it. No
+/// answer short of a proof destroys or replaces anything: `keystore-unreadable` is "try again".
+fn decide(recorded: bool, probe: Option<BoundProbe>, read: Option<BoundRead>) -> Next {
+    let refuse = |r: BoundRead| match r {
+        BoundRead::Dismissed => Next::Refuse("dismissed"),
+        BoundRead::Unavailable => Next::Refuse("device-unsecured"),
+        _ => Next::Refuse("keystore-unreadable"),
+    };
+    match (recorded, probe, read) {
+        (true, _, None) => Next::Read,
+        (true, _, Some(BoundRead::Found(secret))) => Next::Open {
+            secret,
+            adopted: false,
+        },
+        (true, _, Some(BoundRead::Gone)) => {
+            log::error!("[VSS] the recorded referent device has no key in the keystore");
+            Next::Refuse("key-absent")
+        }
+        (true, _, Some(r)) => refuse(r),
+        (false, None, _) => Next::Probe,
+        (false, Some(BoundProbe::Absent), _) => Next::Mint,
+        (false, Some(BoundProbe::Unreadable), _) => Next::Refuse("keystore-unreadable"),
+        (false, Some(BoundProbe::Present), None) => Next::Read,
+        (false, Some(BoundProbe::Present), Some(BoundRead::Found(secret))) => Next::Open {
+            secret,
+            adopted: true,
+        },
+        (false, Some(BoundProbe::Present), Some(BoundRead::Gone)) => {
+            log::warn!("[VSS] the key the probe saw was proven gone by the read - a new device");
+            Next::Mint
+        }
+        (false, Some(BoundProbe::Present), Some(r)) => refuse(r),
+    }
+}
+
+/// The code a refused write shows.
+fn write_refusal(e: BoundWriteError) -> String {
+    match e {
+        BoundWriteError::Unavailable => "device-unsecured".to_string(),
+        BoundWriteError::Dismissed => "dismissed".to_string(),
+        BoundWriteError::Failed(e) => format!("keystore: {e}"),
+    }
+}
+
+/// Deletes what builds before the presence-bound path left under the same alias on the SHARED path
+/// (its unattended copies included). DELETE ONLY: nothing here ever reads that path. Best effort:
+/// a failure is logged and leaves the bound key untouched.
+fn forget_shared_path_entry(app: &tauri::AppHandle, name: &str) {
+    if let Err(e) =
+        crate::keystore_bridge::PluginDeviceKeyStore::new(app.clone()).delete_guarded(name)
+    {
+        log::warn!("[VSS] the shared-path entry of an earlier build could not be deleted: {e}");
+    }
 }
 
 /// Leaves the space: the keys are dropped (and zeroed) from this process.
@@ -525,6 +603,77 @@ pub(crate) async fn vss_referent_chain_write(
     .await
 }
 
+/// The chain and the main log held for a dossier, replayed: what its notes are judged against. A
+/// main log never read here is `chain-behind`: the dossier is read before its notes.
+fn held_main(
+    memory: &Memory,
+    dispositif: DispositifId,
+    id: &Bytes32,
+) -> Result<(Chain, Dossier), String> {
+    let chain = held_chain(memory, dispositif)?;
+    let entries = held(&memory.dossier(id))?;
+    if entries.is_empty() {
+        return Err(code(VssError::ChainBehind));
+    }
+    let main = Dossier::replay(&chain, *id, &entries).map_err(code)?;
+    Ok((chain, main))
+}
+
+/// A dossier's notes as served, set against the ones held, read with this device's keys:
+/// `{ view, giveBack }`. The dossier's log is read first: notes quoting a longer one are
+/// `chain-behind`.
+#[tauri::command]
+pub(crate) async fn vss_referent_notes(
+    app: tauri::AppHandle,
+    dispositif: String,
+    dossier: String,
+    entries: Vec<String>,
+) -> Result<Value, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_notes");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let id = referent::unhex::<32>(&dossier).map_err(code)?;
+        let served = decode_entries(&entries)?;
+        with_session(|s| {
+            let memory = memory_of(&app, &s.account)?;
+            let (chain, main) = held_main(&memory, dispositif, &id)?;
+            let path = memory.notes(&id);
+            let candidate = referent::reconcile(&held(&path)?, &served).map_err(code)?;
+            let replayed = Notes::replay(&chain, &main, &candidate.entries).map_err(code)?;
+            let merged = remember(&path, &served)?;
+            Ok(json!({
+                "view": referent::notes_view(&chain, &main, &replayed, &s.keys),
+                "giveBack": merged.give_back.iter().map(|e| STANDARD.encode(e)).collect::<Vec<_>>(),
+            }))
+        })
+    })
+    .await
+}
+
+/// Writes in a dossier's notes, judged on the logs held: the entry to send, or why it would be void.
+#[tauri::command]
+pub(crate) async fn vss_referent_notes_write(
+    app: tauri::AppHandle,
+    dispositif: String,
+    dossier: String,
+    action: Value,
+) -> Result<String, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_notes_write");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let id = referent::unhex::<32>(&dossier).map_err(code)?;
+        with_session(|s| {
+            let memory = memory_of(&app, &s.account)?;
+            let (chain, main) = held_main(&memory, dispositif, &id)?;
+            let notes = Notes::replay(&chain, &main, &held(&memory.notes(&id))?).map_err(code)?;
+            referent::notes_write(&chain, &main, &notes, &s.keys, &action)
+                .map(|e| STANDARD.encode(e))
+                .map_err(code)
+        })
+    })
+    .await
+}
+
 /// One dossier's log as served, set against the one held, read with this device's keys:
 /// `{ view, giveBack }`. The chain is synced first: a log quoting a longer one is `chain-behind`.
 #[tauri::command]
@@ -555,6 +704,39 @@ pub(crate) async fn vss_referent_dossier(
     .await
 }
 
+/// Which of `keys` (base64, the keys the server lists for `device` of `account`) signed the report's
+/// claim to be theirs, as base64; null when none did. Judged on the log held.
+#[tauri::command]
+pub(crate) async fn vss_referent_identity(
+    app: tauri::AppHandle,
+    dispositif: String,
+    dossier: String,
+    account: String,
+    device: String,
+    signature: String,
+    keys: Vec<String>,
+) -> Result<Option<String>, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_identity");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let id = referent::unhex::<32>(&dossier).map_err(code)?;
+        let signature = STANDARD
+            .decode(&signature)
+            .map_err(|_| code(VssError::Malformed))?;
+        let keys = decode_entries(&keys)?;
+        with_session(|s| {
+            let memory = memory_of(&app, &s.account)?;
+            let chain = held_chain(&memory, dispositif)?;
+            let replayed =
+                Dossier::replay(&chain, id, &held(&memory.dossier(&id))?).map_err(code)?;
+            referent::identity_key(&replayed, &account, &device, &signature, &keys)
+                .map(|found| found.map(|key| STANDARD.encode(key)))
+                .map_err(code)
+        })
+    })
+    .await
+}
+
 /// Writes in a dossier, judged on the logs held: the entry to send, or why it would be void.
 #[tauri::command]
 pub(crate) async fn vss_referent_dossier_write(
@@ -580,6 +762,98 @@ pub(crate) async fn vss_referent_dossier_write(
     .await
 }
 
+/// Deletes what this phone holds of ONE dossier: its log and its notes, named by id (never a glob).
+/// A missing file is no error. The server erased the dossier or no longer lists it to this account;
+/// what stays here would keep a report its depositor withdrew or had erased.
+fn drop_files(memory: &Memory, id: &Bytes32) -> Result<(), String> {
+    for path in [memory.dossier(id), memory.notes(id)] {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("vss drop: {e}")),
+        }
+    }
+    Ok(())
+}
+
+/// Writes `note` into the scheme's forget ledger (durably) and answers the whole ledger. The phone notes
+/// the ids it is about to confirm BEFORE confirming them: whatever happens after (a lost answer, a crash),
+/// the ledger says which dossiers a confirmation may have settled, so none is left kept for good.
+#[tauri::command]
+pub(crate) async fn vss_referent_forget_ledger(
+    app: tauri::AppHandle,
+    dispositif: String,
+    note: Vec<String>,
+) -> Result<Vec<String>, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_forget_ledger");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let noted: Vec<Bytes32> = note
+            .iter()
+            .map(|d| referent::unhex::<32>(d).map_err(code))
+            .collect::<Result<_, _>>()?;
+        with_session(|s| {
+            let memory = memory_of(&app, &s.account)?;
+            let mut ledger = read_ledger(&memory, &dispositif)?;
+            if !noted.is_empty() {
+                ledger.extend(noted);
+                write_ledger(&memory, &dispositif, &ledger)?;
+            }
+            log::debug!("[VSS] the forget ledger holds {} dossiers", ledger.len());
+            Ok(ledger.iter().map(|id| hex(id)).collect())
+        })
+    })
+    .await
+}
+
+/// Forgets the dossiers the server CONFIRMED it let go of: each id's log and notes, by id and nothing
+/// else - never a scan, never an absence. `dropping` are deleted; `releasing` are only taken off the
+/// ledger (kept: the server did not settle them, so the phone still reads them). Both leave the ledger,
+/// and only after the files are gone: a failed drop leaves the ledger as it was, to be retried first.
+/// Returns how many were dropped.
+#[tauri::command]
+pub(crate) async fn vss_referent_drop_dossiers(
+    app: tauri::AppHandle,
+    dispositif: String,
+    dropping: Vec<String>,
+    releasing: Vec<String>,
+) -> Result<usize, String> {
+    blocking(move || {
+        log::debug!("[VSS] vss_referent_drop_dossiers");
+        let dispositif = referent::unhex::<16>(&dispositif).map_err(code)?;
+        let unhex = |list: &[String]| -> Result<Vec<Bytes32>, String> {
+            list.iter()
+                .map(|d| referent::unhex::<32>(d).map_err(code))
+                .collect()
+        };
+        let (dropping, releasing) = (unhex(&dropping)?, unhex(&releasing)?);
+        with_session(|s| {
+            let memory = memory_of(&app, &s.account)?;
+            settle_ledger(&memory, &dispositif, &dropping, &releasing)?;
+            log::debug!("[VSS] forgot {} dossiers", dropping.len());
+            Ok(dropping.len())
+        })
+    })
+    .await
+}
+
+/// Drops the files of `dropping`, then takes both lists off the scheme's ledger.
+fn settle_ledger(
+    memory: &Memory,
+    dispositif: &DispositifId,
+    dropping: &[Bytes32],
+    releasing: &[Bytes32],
+) -> Result<(), String> {
+    for id in dropping {
+        drop_files(memory, id)?;
+    }
+    let mut ledger = read_ledger(memory, dispositif)?;
+    for id in dropping.iter().chain(releasing) {
+        ledger.remove(id);
+    }
+    write_ledger(memory, dispositif, &ledger)
+}
+
 /// Wipes this phone's VSS data for `account`: the key, then the memory. Run when the role ends, and
 /// by the referent who asks. What was read cannot be taken back; what remains here can.
 #[tauri::command]
@@ -588,7 +862,14 @@ pub(crate) async fn vss_referent_forget(
     account: String,
 ) -> Result<(), String> {
     log::debug!("[VSS] vss_referent_forget");
+    if !may_hold_keys() {
+        return Err("phone-only".to_string());
+    }
     blocking(move || {
+        // Never beside an unlock: its write, landing after this delete, would outlive the wipe.
+        let _one = UNLOCKING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let memory = memory_of(&app, &account)?;
         {
             let mut guard = SESSION
@@ -598,11 +879,12 @@ pub(crate) async fn vss_referent_forget(
                 guard.take();
             }
         }
-        if read_file(&memory.device())?.is_some() {
-            PluginDeviceKeyStore::new(app.clone())
-                .delete_guarded(&alias(&account))
-                .map_err(|e| format!("keystore: {e}"))?;
-        }
+        // Whether or not a device is recorded: a key minted by a write cut before its record is
+        // this account's too. Deleting nothing is no error.
+        BoundKeyStore::new(app.clone(), Default::default())
+            .delete(&alias(&account))
+            .map_err(|e| format!("keystore: {e}"))?;
+        forget_shared_path_entry(&app, &alias(&account));
         match std::fs::remove_dir_all(&memory.dir) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -631,6 +913,53 @@ mod tests {
         assert!(account_dir(&dir, "../etc").is_err());
         assert!(account_dir(&dir, "a/b").is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Two files of a dossier under `memory`, named by its id.
+    fn held_dossier(memory: &Memory, n: u8) -> Bytes32 {
+        let id = [n; 32];
+        std::fs::create_dir_all(&memory.dir).unwrap();
+        write_file(&memory.dossier(&id), &referent::pack(&[vec![n]])).unwrap();
+        write_file(&memory.notes(&id), &referent::pack(&[vec![n]])).unwrap();
+        id
+    }
+
+    #[test]
+    fn dropping_a_dossier_deletes_its_two_files_and_no_other() {
+        let memory = Memory { dir: temp() };
+        let gone = held_dossier(&memory, 1);
+        let kept = held_dossier(&memory, 2);
+        std::fs::write(memory.dir.join("chain-x.bin"), b"keep").unwrap();
+        drop_files(&memory, &gone).unwrap();
+        assert!(!memory.dossier(&gone).exists());
+        assert!(!memory.notes(&gone).exists());
+        assert!(memory.dossier(&kept).exists());
+        assert!(memory.notes(&kept).exists());
+        assert!(memory.dir.join("chain-x.bin").exists());
+        // Dropping what is already gone is no error.
+        drop_files(&memory, &gone).unwrap();
+        std::fs::remove_dir_all(&memory.dir).unwrap();
+    }
+
+    #[test]
+    fn the_ledger_outlives_a_failed_drop_and_lets_go_of_a_kept_dossier() {
+        let memory = Memory { dir: temp() };
+        let scheme = [3u8; 16];
+        let (a, b) = (held_dossier(&memory, 1), held_dossier(&memory, 2));
+        write_ledger(&memory, &scheme, &BTreeSet::from([a, b])).unwrap();
+        // A drop that fails (a directory where a file belongs) leaves the ledger as it was.
+        std::fs::remove_file(memory.dossier(&a)).unwrap();
+        std::fs::create_dir(memory.dossier(&a)).unwrap();
+        assert!(settle_ledger(&memory, &scheme, &[a], &[b]).is_err());
+        assert_eq!(read_ledger(&memory, &scheme).unwrap().len(), 2);
+        std::fs::remove_dir(memory.dossier(&a)).unwrap();
+        // Retried: a is dropped; b (released, not confirmed) keeps its files and leaves the ledger.
+        settle_ledger(&memory, &scheme, &[a], &[b]).unwrap();
+        assert!(!memory.notes(&a).exists());
+        assert!(memory.dossier(&b).exists());
+        assert!(read_ledger(&memory, &scheme).unwrap().is_empty());
+        assert!(!memory.forgetting(&scheme).exists());
+        std::fs::remove_dir_all(&memory.dir).unwrap();
     }
 
     #[test]
@@ -673,5 +1002,108 @@ mod tests {
         assert_eq!(held(&path).unwrap(), vec![a.clone(), b]);
         assert_eq!(remember(&path, &[vec![9u8]]).unwrap_err(), "diverged");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    const K: [u8; 32] = [3u8; 32];
+
+    /// Every row of the unlock table. Swapping "gone" and "cannot read now" anywhere fails here: only
+    /// a proof mints or shows the lost-key door, and nothing short of one replaces a key.
+    #[test]
+    fn the_unlock_table() {
+        use BoundProbe as P;
+        use BoundRead as R;
+        let open = |adopted| Next::Open { secret: K, adopted };
+        // A device recorded: read, never probe.
+        assert_eq!(decide(true, None, None), Next::Read);
+        assert_eq!(decide(true, None, Some(R::Found(K))), open(false));
+        assert_eq!(
+            decide(true, None, Some(R::Gone)),
+            Next::Refuse("key-absent")
+        );
+        assert_eq!(
+            decide(true, None, Some(R::Unreadable)),
+            Next::Refuse("keystore-unreadable")
+        );
+        assert_eq!(
+            decide(true, None, Some(R::Dismissed)),
+            Next::Refuse("dismissed")
+        );
+        assert_eq!(
+            decide(true, None, Some(R::Unavailable)),
+            Next::Refuse("device-unsecured")
+        );
+        // None recorded: probe first.
+        assert_eq!(decide(false, None, None), Next::Probe);
+        assert_eq!(decide(false, Some(P::Absent), None), Next::Mint);
+        assert_eq!(
+            decide(false, Some(P::Unreadable), None),
+            Next::Refuse("keystore-unreadable")
+        );
+        assert_eq!(decide(false, Some(P::Present), None), Next::Read);
+        assert_eq!(
+            decide(false, Some(P::Present), Some(R::Found(K))),
+            open(true)
+        );
+        assert_eq!(decide(false, Some(P::Present), Some(R::Gone)), Next::Mint);
+        assert_eq!(
+            decide(false, Some(P::Present), Some(R::Unreadable)),
+            Next::Refuse("keystore-unreadable")
+        );
+        assert_eq!(
+            decide(false, Some(P::Present), Some(R::Dismissed)),
+            Next::Refuse("dismissed")
+        );
+        assert_eq!(
+            decide(false, Some(P::Present), Some(R::Unavailable)),
+            Next::Refuse("device-unsecured")
+        );
+    }
+
+    /// The table never asks again what it was told, so the unlock loop ends.
+    #[test]
+    fn the_unlock_table_never_asks_twice() {
+        let probes = [
+            BoundProbe::Present,
+            BoundProbe::Absent,
+            BoundProbe::Unreadable,
+        ];
+        let reads = [
+            BoundRead::Found(K),
+            BoundRead::Gone,
+            BoundRead::Unreadable,
+            BoundRead::Dismissed,
+            BoundRead::Unavailable,
+        ];
+        for recorded in [true, false] {
+            for probe in probes.iter().copied().map(Some).chain([None]) {
+                for read in reads.iter().copied().map(Some).chain([None]) {
+                    let next = decide(recorded, probe, read);
+                    assert!(!(next == Next::Probe && (recorded || probe.is_some())));
+                    assert!(!(next == Next::Read && read.is_some()));
+                }
+            }
+        }
+    }
+
+    /// The referent key never goes through the shared keystore path: this file names it only to
+    /// DELETE what earlier builds left there.
+    #[test]
+    fn the_shared_path_is_only_ever_deleted_from() {
+        let source = include_str!("vss.rs");
+        let code = &source[..source.find("#[cfg(test)]").unwrap()];
+        let named = code.matches("PluginDeviceKeyStore").count();
+        let deletes = code
+            .matches("PluginDeviceKeyStore::new(app.clone()).delete_guarded(")
+            .count();
+        assert_eq!(named, 1, "one place names the shared path");
+        assert_eq!(deletes, named, "and it only deletes");
+        for read in [
+            "read_unattended",
+            "retrieve_device_key",
+            "store_guarded",
+            "get_key_bytes",
+        ] {
+            assert!(!code.contains(read), "commands/vss.rs must not call {read}");
+        }
     }
 }

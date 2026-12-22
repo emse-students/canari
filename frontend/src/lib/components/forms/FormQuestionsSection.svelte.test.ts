@@ -3,18 +3,11 @@
  * THE COMPACT QUESTION EDITOR: one line per question, one card open at a time, the settings in one
  * icon row. Mounted through a parent that owns the bound list, as the admin pages do.
  */
-import { describe, it, expect, afterEach, afterAll, beforeEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, afterAll } from 'vitest';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { flushSync, mount, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
 import Harness from './FormQuestionsSectionHarness.test.svelte';
-
-/** Whether the estate stores each priced grid's own switch (`/api/version`), per test. */
-const gate = vi.hoisted(() => ({ on: true }));
-vi.mock('$lib/forms/gridRequiredGate', () => ({ gridRequiredSwitchOn: () => gate.on }));
-beforeEach(() => {
-  gate.on = true;
-});
 
 const mounted: (() => void)[] = [];
 afterEach(() => {
@@ -304,14 +297,15 @@ describe('touch and drag targets', () => {
     expect(card.getAttribute('draggable')).toBe('true');
   });
 
-  it('the collapsed row and its duplicate icon are at least 44 px', () => {
+  it('the collapsed row is at least 44 px and its duplicate icon is the shared icon button', () => {
     const { target } = render();
     expect(rowButton(target, 1).className).toContain('min-h-11');
     const dup = target.querySelector<HTMLElement>(
       `button[aria-label="${m.form_builder_duplicate_aria()}"]`
     )!;
-    expect(dup.className).toContain('min-h-11');
-    expect(dup.className).toContain('min-w-11');
+    // happy-dom lays nothing out: the 44px of a coarse pointer is the app.css floor on this class,
+    // asserted where it is written (ui/Button.svelte.test.ts).
+    expect(dup.className).toContain('ui-control--icon');
   });
 });
 
@@ -435,30 +429,6 @@ describe('the type menus', () => {
     const marks = target.querySelectorAll('[data-testid="required-mark"]');
     expect(marks.length).toBe(1);
     expect(marks[0].closest('[data-row-button]')!.textContent).toContain('on');
-  });
-
-  // [LEGACY] An estate older than the switch stores every grid required and means nothing by it:
-  // the editor draws no switch on a grid, and no asterisk on its folded row.
-  it('before the switch, draw no "Obligatoire" on a grid, and keep it on any other question', () => {
-    gate.on = false;
-    const grid = {
-      id: 'g',
-      type: 'product_grid',
-      label: 'Sweat',
-      required: true,
-      productGrid: {
-        rows: [{ id: 'r1', label: 'Vert' }],
-        columns: [{ id: 'c1', label: 'M' }],
-        maxPerCell: 5,
-        closedCells: [],
-        pricing: { mode: 'single', tiers: null, prices: { _all: { '*': 2800 } } },
-      },
-    };
-    const { target } = render([grid, three()[0]], { reveal: { id: 'g' } });
-    const marks = target.querySelectorAll('[data-testid="required-mark"]');
-    expect(marks.length).toBe(1);
-    expect(marks[0].closest('[data-row-button]')!.textContent).toContain('First');
-    expect(byLabel(target, m.form_builder_required_label())).toBeFalsy();
   });
 
   it('draw a refused save under the grid it is about', () => {

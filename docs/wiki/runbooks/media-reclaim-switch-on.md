@@ -1,7 +1,6 @@
 # Switching on the reconciler and the classification pass
 
-Owner request, 2026-12-15: the orphan objects and the unclassified entries of production are to be dealt with in the next
-days. Two switches do it: `MEDIA_ORPHAN_RECLAIM_APPLY` (media-service, the orphan reconciler) and `MEDIA_CLASSIFY_APPLY`
+Two switches deal with the orphan objects and unclassified entries of production: `MEDIA_ORPHAN_RECLAIM_APPLY` (media-service, the orphan reconciler) and `MEDIA_CLASSIFY_APPLY`
 (social-service, the classification pass). Both default OFF; neither is flipped until every step below has passed.
 The mechanisms and their reasons are in [media-service](../services/media-reclaim-and-erasure.md#reclaiming-public-images-and-vault-documents-deletes-are-reliable);
 the checklist that made them safe is the [backlog entry](../backlog.d/media-retention-reclaim-and-legacy.md).
@@ -83,9 +82,9 @@ Then, in this order, with the switches set on dev:
   is on is registered by the next hourly sweep and reaches `ephemeral` only through a pass run: the dry run of THAT pass
   lists it in `ephemeralIds`, so copy from that list (the object is due a whole window after its registration, which
   leaves the time).
-- The dry runs on production (both), read by a human: the counts must look like garbage (19 orphans, a few hundred
+- The dry runs on production (both), read by a human: the counts must look like garbage (a handful of orphans, a few hundred
   unclassified entries), never like the whole index. The pass logs one line per table with its duration: record them,
-  they are the per-table scan cost that backlog item (e) asks for.
+  they are the per-table scan cost.
 - Pick the hour: AVOID 03:27 (the daily public-image reclaim), 03:30 (the backup) and :41 of every hour (the outbox drain).
   The reconciler runs at the end of each hourly sweep, so an apply restart is best made just after a sweep line.
 

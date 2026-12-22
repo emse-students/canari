@@ -14,6 +14,7 @@ import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
 import { decodeAppMessage, type IAppMessage } from '$lib/proto/codec';
 import { recordAuthorship } from '$lib/crypto/messageAuthorship';
 import { canonicalUserId } from '$lib/mls-client/leafIdentity';
+import { selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
 import { drainForkFindings } from '$lib/mls-client/integrityFindings';
 import {
   appMessageSentAtMs,
@@ -102,6 +103,7 @@ import { workspaceForChannel } from '$lib/utils/graine/runtime';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
 import { recordRekey } from '$lib/utils/chat/endedConversations';
 import { recordConversationMove } from '$lib/utils/chat/conversationMoves';
+import { swallowed } from '$lib/utils/swallowed';
 export type { MessageHandlerDeps } from './deps';
 
 /**
@@ -331,6 +333,7 @@ export function setupMessageHandler(handlerDeps: MessageHandlerDeps): void {
       onRolePermissionsChanged: deps.onRolePermissionsChanged,
       onChannelDeleted: deps.onChannelDeleted,
       onWorkspaceUpdated: deps.onWorkspaceUpdated,
+      onStateRecordWritten: deps.onStateRecordWritten,
       onSalonUnreadCleared: deps.onSalonUnreadCleared,
       onSalonArrivalUncounted: deps.onSalonArrivalUncounted,
       onWorkspaceRoleChanged: deps.onWorkspaceRoleChanged,
@@ -820,7 +823,9 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
     const convo = deps.conversations.get(terminalId);
     if (convo && convo.lifecycle !== 'active') {
       deps.conversations.set(terminalId, { ...convo, lifecycle: 'active' });
-      await saveConversation(terminalId).catch(() => {});
+      await saveConversation(terminalId).catch(
+        swallowed('[SYNC]', 'save of the re-activated conversation, the next write persists it')
+      );
     }
     if (!findConversationKeyByGroupId(deps.conversations, terminalId)) {
       await writeRowForHeldGroup(
@@ -951,7 +956,9 @@ async function handleWelcome(args: WelcomeArgs): Promise<boolean> {
             admittedAt: seed,
           })
         );
-        saveConversation(joinedGroupId).catch(() => {});
+        saveConversation(joinedGroupId).catch(
+          swallowed('[SYNC]', 'save of the seeded joined conversation, the next write persists it')
+        );
       }
 
       // FIX 4 - Drain the orphan messages that arrived before the conversation was in the map
@@ -2159,7 +2166,8 @@ async function upsertConversation(
   // "MES NOTES": another device of this account added this one. No peer to find - the server's
   // `kind` says so, and the name/roster resolution below would read it as a 1:1 with an unresolved
   // peer. The row is revived in place (a re-Welcome) or written fresh.
-  if (gData?.kind === 'self') {
+  // The label is the server's; the group's own members decide (`selfTreeIsMine`).
+  if (gData?.kind === 'self' && (await selfTreeIsMine(deps.mlsService, joinedGroupId, userId))) {
     const existing = conversations.get(joinedGroupId);
     const lastMessageAt = existing?.lastMessageAt || seed;
     conversations.set(

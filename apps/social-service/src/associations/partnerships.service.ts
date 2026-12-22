@@ -25,6 +25,7 @@ import {
   CreatePartnershipCardDto,
   UpdatePartnershipCardDto,
 } from './dto/partnership.dto';
+import { associationRefusal } from '../common/association-refusal-codes';
 
 /** Same limits as the association logo upload (`AssociationsService.setLogoFromUpload`). */
 const ICON_MAX_BYTES = 2 * 1024 * 1024;
@@ -86,6 +87,7 @@ export const PARTNERSHIP_ERROR_CODES = {
  */
 function partnershipNotFound(): NotFoundException {
   return new NotFoundException({
+    statusCode: 404,
     code: PARTNERSHIP_ERROR_CODES.NOT_FOUND,
     message: 'Partnership not found',
   });
@@ -262,6 +264,7 @@ export class PartnershipsService {
       );
       if (!asso) {
         throw new NotFoundException({
+          statusCode: 404,
           code: PARTNERSHIP_ERROR_CODES.ASSOCIATION_NOT_FOUND,
           message: 'Association not found',
         });
@@ -293,6 +296,7 @@ export class PartnershipsService {
     const asso = await this.assoRepo.findOne({ where: { id: associationId } });
     if (!asso) {
       throw new NotFoundException({
+        statusCode: 404,
         code: PARTNERSHIP_ERROR_CODES.ASSOCIATION_NOT_FOUND,
         message: 'Association not found',
       });
@@ -321,13 +325,15 @@ export class PartnershipsService {
     const card = await this.cardRepo.findOne({ where: { id: cardId, associationId } });
     if (!card) throw partnershipNotFound();
     if (!authorization?.startsWith('Bearer ')) {
-      throw new BadRequestException('Missing authorization header');
+      throw new BadRequestException(associationRefusal('AUTHORIZATION_HEADER_MISSING'));
     }
     if (file.size > ICON_MAX_BYTES) {
-      throw new BadRequestException(`Icon must be at most ${ICON_MAX_BYTES} bytes`);
+      throw new BadRequestException(
+        associationRefusal('ICON_TOO_LARGE', `Icon must be at most ${ICON_MAX_BYTES} bytes`)
+      );
     }
     if (!ALLOWED_ICON_MIMES.has(file.mimetype?.toLowerCase() ?? '')) {
-      throw new BadRequestException('Icon must be JPEG, PNG, or WebP');
+      throw new BadRequestException(associationRefusal('ICON_TYPE_UNSUPPORTED'));
     }
 
     const oldMediaId = card.iconMediaId;
@@ -367,16 +373,16 @@ export class PartnershipsService {
     fields: { sharedCode?: string; staticText?: string }
   ): void {
     if (claimMode !== 'shared_code' && fields.sharedCode) {
-      throw new BadRequestException('sharedCode may only be set on a shared_code partnership');
+      throw new BadRequestException(associationRefusal('PARTNERSHIP_SHARED_CODE_MISPLACED'));
     }
     if (claimMode !== 'text' && fields.staticText) {
-      throw new BadRequestException('staticText may only be set on a text partnership');
+      throw new BadRequestException(associationRefusal('PARTNERSHIP_STATIC_TEXT_MISPLACED'));
     }
     if (claimMode === 'shared_code' && !fields.sharedCode) {
-      throw new BadRequestException('sharedCode is required for shared_code mode');
+      throw new BadRequestException(associationRefusal('PARTNERSHIP_SHARED_CODE_REQUIRED'));
     }
     if (claimMode === 'text' && !fields.staticText) {
-      throw new BadRequestException('staticText is required for text mode');
+      throw new BadRequestException(associationRefusal('PARTNERSHIP_STATIC_TEXT_REQUIRED'));
     }
   }
 
@@ -386,10 +392,10 @@ export class PartnershipsService {
     dto: UpdatePartnershipCardDto
   ): void {
     if (dto.sharedCode !== undefined && claimMode !== 'shared_code') {
-      throw new BadRequestException('sharedCode may only be set on a shared_code partnership');
+      throw new BadRequestException(associationRefusal('PARTNERSHIP_SHARED_CODE_MISPLACED'));
     }
     if (dto.staticText !== undefined && claimMode !== 'text') {
-      throw new BadRequestException('staticText may only be set on a text partnership');
+      throw new BadRequestException(associationRefusal('PARTNERSHIP_STATIC_TEXT_MISPLACED'));
     }
   }
 
@@ -404,7 +410,7 @@ export class PartnershipsService {
     const card = await this.cardRepo.findOne({ where: { id: cardId, associationId } });
     if (!card) throw partnershipNotFound();
     if (card.claimMode !== 'code_pool') {
-      throw new BadRequestException('Codes can only be added to a code_pool partnership');
+      throw new BadRequestException(associationRefusal('PARTNERSHIP_NOT_CODE_POOL'));
     }
 
     const existing = await this.codeRepo.find({ where: { cardId }, select: { code: true } });
@@ -486,6 +492,7 @@ export class PartnershipsService {
       const asso = await this.assoRepo.findOne({ where: { id: card.associationId } });
       if (!asso) {
         throw new NotFoundException({
+          statusCode: 404,
           code: PARTNERSHIP_ERROR_CODES.ASSOCIATION_NOT_FOUND,
           message: 'Association not found',
         });
@@ -496,6 +503,7 @@ export class PartnershipsService {
       );
       if (!isCotisant) {
         throw new ForbiddenException({
+          statusCode: 403,
           code: PARTNERSHIP_ERROR_CODES.MEMBERS_ONLY,
           message: "This partnership is reserved to the association's cotisants",
         });
@@ -543,6 +551,7 @@ export class PartnershipsService {
         const row = locked[0];
         if (!row) {
           throw new BadRequestException({
+            statusCode: 400,
             code: PARTNERSHIP_ERROR_CODES.NO_CODES_LEFT,
             message: 'No codes left for this partnership',
           });

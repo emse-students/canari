@@ -179,8 +179,7 @@ person at a device, not the lead driving the bench. Cost is the plan's, five run
   fact (the iPhone was unlocked by hand) in its detail.
 - **CC-5 and OFF-4 are BLOCKED-ON-ACCOUNT**: they need a fifth campaign account, which the lead asks
   the owner for. `pending` on the board, with that reason.
-- **The board**: Q6 settled - the old board is archived at
-  [cross-client-testing-archive-1-4-0](cross-client-testing-archive-1-4-0.md) and
+- **The board**: Q6 settled - the old board is in git history and
   [cross-client-testing](cross-client-testing.md) holds exactly these rows.
 - **A gesture only a person can make** (none in section 4.2 today; the `O` rows of 4.3) is recorded
   by `archive/handrow.mjs --row <id> --verdict <V> --what "<observed>" --since <ISO>` (LIFE-5,

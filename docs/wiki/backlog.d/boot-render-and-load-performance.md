@@ -1,6 +1,6 @@
 ## P2 - Boot, render and load performance
 
-target: 1.11.3
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 
@@ -27,6 +27,12 @@ The local message index ([design](../frontend/universal-search.md#the-local-mess
 SQLite FTS5 is refused: it would hold every word in clear (charter principle 1; [why](../frontend/universal-search.md#why-in-memory-and-not-on-disk-the-evidence)). **Proposed:** persist one AES-GCM blob per conversation (ids, times, senders, folded text) under the device key in a new `SealedStore` (re-sealed by `swapSealedPayloads`), patched and re-sealed through the `db/messageWrites.ts` seam, dropped on `'all'`. Decide its own version (a snapshot older than another web tab's write must not be trusted: `messageStoreIncarnation` or a row count, never a clock) and erase it at a wipe.
 
 **Passes when** the Mi 9T reopens the search with the first pass costing one decrypt per conversation, the snapshot is unreadable without the device key, and a message deleted while the search was closed is never found.
+
+### P2 - the ~2.5 s main-thread stall after the restore seeds its rows (owner web log `1.12.0`, 2026-12-20)
+
+After `[RESTORE] 207 conversation row(s) seeded` the page was busy for ~2.5 s (three responses logged in the SAME millisecond, 1-1.5 s silent gaps). The request fan-out of that boot is fixed ([cold-start](../frontend/cold-start.md#a-boot-asks-for-ids-in-many-turns-one-round-in-flight-per-kind-2026-12-20)); the stall is NOT, because it needs a profile of a real large account. `[LONGTASK]` lines now carry it. **Exit:** once the stall is found and fixed, remove `utils/longTaskWatch.ts` (and its `+layout.svelte` line) or raise its threshold; it is a probe, not a permanent log source.
+
+**Next:** read `[LONGTASK]` against `[RESTORE]` on the next large-account web log (Chromium), then chunk the culprit (candidates: 207 row sets and tile mounts, the boot drain through the in-page MLS WASM, the 11.4 MB state load). Also: 49 expired key packages sit in that state (MLS area).
 
 ### P3 - every load of a web tab repeats the full boot: each community's distribution group and member list
 

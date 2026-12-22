@@ -65,9 +65,6 @@
 
   const priced = $derived(showPriceModifier && !pricedByGrid);
 
-  const fieldClass =
-    'w-full min-w-0 px-3 py-2.5 sm:px-4 sm:py-3 border-2 border-cn-border sm:border-black/10 dark:sm:border-white/10 rounded-xl sm:rounded-2xl text-sm sm:text-base text-text-main bg-(--cn-surface) outline-none transition-all placeholder:text-text-muted/50';
-
   function addOption() {
     item.options = [
       ...(item.options ?? []),
@@ -94,9 +91,9 @@
     {/if}
     {#if offerQuota}
       <div class="text-text-muted text-2xs flex gap-2 font-semibold sm:text-xs">
-        <span class="w-20 text-right" title={m.form_option_quota_hint()}
-          >{m.form_option_quota_label()}</span
-        >
+        <span class="w-20 text-right" title={m.form_option_quota_hint()}>
+          {m.form_option_quota_label()}
+        </span>
       </div>
     {/if}
   </div>
@@ -126,15 +123,15 @@
             {m.form_builder_option_mobile_label()}
             {idx + 1}
           </span>
-          <button
-            class="ui-icon-button text-text-muted rounded-lg transition-colors hover:bg-red-500/10 hover:text-red-500"
+          <Button
+            variant="ghost"
+            icon
             onclick={() => removeOption(idx)}
-            type="button"
             title={m.common_delete_button()}
             aria-label={m.form_builder_option_remove_aria()}
           >
             <X size={16} />
-          </button>
+          </Button>
         </div>
 
         <!-- Desktop: horizontal row -->
@@ -169,24 +166,20 @@
               />
             </div>
           {/if}
-          <button
-            class="ui-icon-button text-text-muted rounded-xl transition-colors hover:bg-red-500/10 hover:text-red-500"
+          <Button
+            variant="ghost"
+            icon
             onclick={() => removeOption(idx)}
-            type="button"
             title={m.form_builder_option_remove_aria()}
+            aria-label={m.form_builder_option_remove_aria()}
           >
             <X size={18} />
-          </button>
+          </Button>
         </div>
 
         <!-- Mobile: full-width field -->
         <div class="space-y-2 sm:hidden">
-          <input
-            type="text"
-            bind:value={opt.label}
-            placeholder={m.form_builder_option_placeholder()}
-            class={fieldClass}
-          />
+          <Input bind:value={opt.label} placeholder={m.form_builder_option_placeholder()} />
           {#if offerQuota && !opt.other}
             <Input
               type="number"
@@ -200,17 +193,16 @@
           {/if}
           {#if priced}
             <div>
-              <label for="opt-price-{opt.id}" class="text-text-muted text-2xs mb-1 block font-bold"
-                >{m.form_builder_price_public_mobile()}</label
-              >
-              <input
+              <label for="opt-price-{opt.id}" class="text-text-muted text-2xs mb-1 block font-bold">
+                {m.form_builder_price_public_mobile()}
+              </label>
+              <Input
                 id="opt-price-{opt.id}"
                 type="number"
                 bind:value={opt.priceModifier}
                 step="0.01"
                 min="0"
                 placeholder="0.00"
-                class={fieldClass}
               />
             </div>
           {/if}
@@ -219,12 +211,8 @@
     {/each}
   </div>
 
-  <button
-    class="border-accent/30 text-accent-text hover:bg-accent/10 hover:text-accent-text inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed px-3 py-2.5 text-sm font-bold transition-colors sm:w-auto sm:justify-start sm:border-0 sm:py-2"
-    onclick={addOption}
-    type="button"
-  >
+  <Button variant="secondary" class="w-full sm:w-auto" onclick={addOption}>
     <Plus size={18} strokeWidth={2.5} />
     {m.form_builder_add_option()}
-  </button>
+  </Button>
 </div>

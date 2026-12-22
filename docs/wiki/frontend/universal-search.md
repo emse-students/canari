@@ -242,7 +242,7 @@ pays on every read of a conversation), **17 ms** of folding, **13 ms of scanning
 about **16 MB** of text held. The first pass is linear in the messages held and is paid once per
 opening of the search, in the background: the names and every other section answer during it, and
 the messages arrive as it fills. After it, a query is a scan, and a write costs its own rows. **A
-phone is slower, and that number is owed** by the reading of [the entry](../device-readings-1-10-1-emulator-final.md);
+phone is slower, and that number is owed** by the reading of the entry;
 if it is too slow on the Mi 9T, [the sealed snapshot](../backlog.d/boot-render-and-load-performance.md#p2---the-universal-searchs-message-index-kept-sealed-between-openings-if-the-phone-measures-its-rebuild-too-slow)
 is the measured next step.
 
@@ -411,7 +411,7 @@ change settled, and what it did not:
 
 ## What is left
 
-- **The phone reading**: on [the entry](../device-readings-1-10-1-emulator-final.md) (a reading may only target the earliest tier, so it lives in the `1.9.0` entry itself).
+- **The phone reading**: on the entry (a reading may only target the earliest tier, so it lives in the `1.9.0` entry itself).
 
 ## The chat list's own filter field is back (owner, 2026-12-08)
 

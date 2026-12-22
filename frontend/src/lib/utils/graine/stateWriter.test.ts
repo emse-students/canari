@@ -1,0 +1,469 @@
+// @vitest-environment happy-dom
+import { webCryptoEngine } from '$lib/crypto/graineV2.testEngine';
+import type { StoredGraineSession } from '$lib/db/types';
+import { StateRecordRefusal, type StateRecordsAnswer } from '$lib/services/ChannelService';
+import { fromBase64 } from '$lib/utils/hex';
+import { openStateRecord } from './stateRecord';
+import { stateChannelIdOf } from './stateScope';
+import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
+import { pendingStateIntents } from './stateIntentJournal';
+import { resumeStateWrites, writeStateRecord, type StateWriterDeps } from './stateWriter';
+
+/**
+ * The writer of a sealed state record: the order of its steps, what survives a crash, and the proof
+ * that what it PUTs opens (sealed-names, slice E1b, design section 5 and 10).
+ */
+
+const calls: string[] = [];
+vi.mock('./seedDistribution', () => ({
+  readDistributionEpoch: () => ({ epoch: 3 }),
+  readKeyGroupRun: async () => ({ runId: 'run1', epochFingerprint: 'fp', epoch: 3 }),
+  distributeGraineSeed: vi.fn(async () => {
+    calls.push('distribute');
+    return { groupId: 'g1', protoB64: 'AAAA' };
+  }),
+}));
+vi.mock('./endorseSession', () => ({
+  endorseNewSession: async () => {
+    const { secret, publicKey } = await webCryptoEngine.newSessionKeyPair();
+    const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
+    return {
+      minterDeviceId: 'dev1',
+      signingPublicKeyB64: b64(publicKey),
+      endorsementB64: 'AA==',
+      signingSecretKeyB64: b64(secret),
+    };
+  },
+}));
+vi.mock('./graineMirror', () => ({
+  mirrorGraineSeed: vi.fn(),
+  forgetGraineMirroredSessions: vi.fn(),
+  forgetGraineChannelMirror: vi.fn(),
+}));
+
+const WS = '0b9f6a53-1c2d-4e7f-8a90-123456789abc';
+const REC = stateChannelIdOf({ kind: 'community', workspaceId: WS });
+const scope = { kind: 'community', workspaceId: WS } as const;
+const request = {
+  workspaceId: WS,
+  scope,
+  content: { kind: 'community', name: 'BDE', slug: 'bde' } as const,
+  basedOnPlainRev: 4,
+};
+
+let sessions: Map<string, StoredGraineSession>;
+let answer: StateRecordsAnswer;
+let putBodies: Parameters<StateWriterDeps['api']['putStateRecord']>[1][];
+let leader: boolean;
+let confirmFails: (() => unknown) | null;
+let distributeFails: boolean;
+let deleteFails: boolean;
+let onDistribute: (() => void) | null;
+
+function deps(): StateWriterDeps {
+  return {
+    userId: 'carol',
+    mls: { graineSignatureEngine: () => webCryptoEngine } as never,
+    storage: {
+      saveGraineSession: async (s: StoredGraineSession) => {
+        calls.push('save');
+        sessions.set(s.sessionId, s);
+      },
+      getGraineSession: async (id: string) => sessions.get(id) ?? null,
+      getGraineSessions: async (channelId: string) =>
+        [...sessions.values()].filter((s) => s.channelId === channelId),
+      deleteGraineSessions: async (ids: readonly string[]) => {
+        if (deleteFails) throw new Error('disk');
+        calls.push(`delete:${ids.join(',')}`);
+        ids.forEach((id) => sessions.delete(id));
+        return ids.length;
+      },
+    } as never,
+    deviceKey: () => 'key',
+    api: {
+      getStateRecords: async () => answer,
+      putStateRecord: async (_ws, body) => {
+        calls.push('put');
+        putBodies.push(body);
+        answer.myPending?.push({
+          kind: body.kind,
+          channelId: body.channelId ?? null,
+          counter: body.counter,
+          sessionId: body.sessionId,
+        });
+      },
+      confirmStateRecord: async () => {
+        calls.push('confirm');
+        if (confirmFails) throw confirmFails();
+      },
+    },
+    isLeader: () => leader,
+    now: () => 1_800_000_000_000,
+  };
+}
+
+beforeEach(async () => {
+  localStorage.clear();
+  calls.length = 0;
+  sessions = new Map();
+  putBodies = [];
+  leader = true;
+  confirmFails = null;
+  distributeFails = false;
+  deleteFails = false;
+  onDistribute = null;
+  answer = {
+    writerEnabled: true,
+    records: [],
+    plainRevs: { community: 4, roles: 0, salons: {} },
+  };
+  const mod = await import('./seedDistribution');
+  vi.mocked(mod.distributeGraineSeed).mockImplementation(async () => {
+    calls.push('distribute');
+    onDistribute?.();
+    if (distributeFails) throw new Error('network down');
+    return { groupId: 'g1', protoB64: 'AAAA' };
+  });
+});
+
+describe('writing a state record', () => {
+  it('puts, distributes, confirms in that order, and what it puts opens', async () => {
+    expect(await writeStateRecord(request, deps())).toBe('confirmed');
+    expect(calls.filter((c) => ['put', 'distribute', 'confirm'].includes(c))).toEqual([
+      'put',
+      'distribute',
+      'confirm',
+    ]);
+    const put = putBodies[0];
+    expect(put).toMatchObject({ kind: 'community', counter: 1, basedOnPlainRev: 4 });
+    const session = sessions.get(put.sessionId)!;
+    const opened = await openStateRecord({
+      scope,
+      counter: put.counter,
+      sessionId: put.sessionId,
+      minterUserId: 'carol',
+      seed: fromBase64(session.seedB64),
+      signingPublicKey: fromBase64(session.v2!.signingPublicKeyB64),
+      sealed: { nonce: put.nonce, ciphertext: put.ciphertext, signature: put.signature },
+      engine: webCryptoEngine,
+    });
+    expect(opened).toEqual({
+      content: { kind: 'community', name: 'BDE', slug: 'bde' },
+      origin: 'authored',
+      basedOnPlainRev: 4,
+    });
+  });
+
+  it('drops the signing secret at confirmation and notes the session it now reads from', async () => {
+    await writeStateRecord(request, deps());
+    const [session] = [...sessions.values()];
+    expect(session.v2?.signingSecretKeyB64).toBeUndefined();
+    expect(notedStateCounter('carol', WS, REC)).toBe(1);
+    expect(pendingStateIntents('carol')).toEqual([]);
+  });
+
+  it('keeps the signing secret while the write is unconfirmed', async () => {
+    distributeFails = true;
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    const [session] = [...sessions.values()];
+    expect(session.v2?.signingSecretKeyB64).toBeTruthy();
+  });
+
+  it('takes max(server counter, its own memory) + 1', async () => {
+    noteOpenedStateSession('carol', WS, REC, { counter: 40, sessionId: 'mine' });
+    answer.records = [{ kind: 'community', counter: 7, sessionId: 'x' } as never];
+    await writeStateRecord(request, deps());
+    expect(putBodies[0].counter).toBe(41);
+  });
+
+  it('deletes the older state seed only AFTER the confirm', async () => {
+    sessions.set('old', {
+      workspaceId: WS,
+      channelId: REC,
+      sessionId: 'old',
+      senderId: 'carol',
+      seedB64: 'AA==',
+      firstIndex: 1,
+      createdAt: 1,
+    });
+    noteOpenedStateSession('carol', WS, REC, { counter: 1, sessionId: 'old' });
+    await writeStateRecord(request, deps());
+    expect(calls.indexOf('confirm')).toBeGreaterThan(-1);
+    expect(calls.indexOf('delete:old')).toBeGreaterThan(calls.indexOf('confirm'));
+    expect(sessions.has('old')).toBe(false);
+  });
+
+  it('writes nothing when the server switch is off, and nothing when not the leader', async () => {
+    answer.writerEnabled = false;
+    expect(await writeStateRecord(request, deps())).toBe('writer-off');
+    leader = false;
+    expect(await writeStateRecord(request, deps())).toBe('not-leader');
+    expect(calls).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+
+  it('lets nothing leave when the journal cannot be written', async () => {
+    const spy = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    spy.mockRestore();
+    expect(calls).not.toContain('put');
+    expect(sessions.size).toBe(0);
+  });
+});
+
+describe('a crash and a lost response', () => {
+  it('resumes after the PUT without putting again, and ends confirmed', async () => {
+    distributeFails = true;
+    await writeStateRecord(request, deps());
+    expect(pendingStateIntents('carol')[0].intent.phase).toBe('put');
+    distributeFails = false;
+    calls.length = 0;
+    expect(await resumeStateWrites(deps())).toBe(1);
+    expect(calls.filter((c) => c === 'put')).toEqual([]);
+    expect(calls).toContain('confirm');
+    expect(pendingStateIntents('carol')).toEqual([]);
+  });
+
+  it('counts a lost confirm response as a win when the row is its own session', async () => {
+    confirmFails = () => {
+      const sid = putBodies[0].sessionId;
+      return new StateRecordRefusal(409, 'sealed_state_not_pending', '{}', sid);
+    };
+    expect(await writeStateRecord(request, deps())).toBe('won-by-a-lost-response');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(notedStateCounter('carol', WS, REC)).toBe(1);
+  });
+
+  it('ends without confirming when another writer replaced its pending row', async () => {
+    confirmFails = () =>
+      new StateRecordRefusal(409, 'sealed_state_not_pending', '{}', 'someone-else');
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(sessions.size).toBe(0);
+    expect(notedStateCounter('carol', WS, REC)).toBe(0);
+  });
+
+  it('keeps the intent on a transport failure of the confirm', async () => {
+    confirmFails = () => new Error('offline');
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    expect(pendingStateIntents('carol')[0].intent.phase).toBe('distributed');
+  });
+});
+
+describe('what the sealed record is sealed against', () => {
+  it('seals the content and the revision the gesture carries, not a revision read afterwards', async () => {
+    // The server's revision has moved on to 9 since this gesture's write produced revision 1.
+    answer.plainRevs = { community: 9, roles: 9, salons: {} };
+    await writeStateRecord({ ...request, basedOnPlainRev: 1 }, deps());
+    expect(putBodies[0].basedOnPlainRev).toBe(1);
+  });
+
+  it('two racing gestures: the older one is refused at the confirm, the newer one is the record', async () => {
+    const serverRev = 2;
+    const confirmed: string[] = [];
+    const d = deps();
+    d.api.confirmStateRecord = async () => {
+      calls.push('confirm');
+      const last = putBodies[putBodies.length - 1];
+      // The server refuses a pending row whose revision is below the plaintext's.
+      if (last.basedOnPlainRev < serverRev) {
+        throw new StateRecordRefusal(409, 'sealed_state_plain_moved', '{}', null);
+      }
+      confirmed.push(last.sessionId);
+    };
+    const a = writeStateRecord(
+      { ...request, content: { kind: 'community', name: 'a', slug: 'a' }, basedOnPlainRev: 1 },
+      d
+    );
+    const b = writeStateRecord(
+      { ...request, content: { kind: 'community', name: 'b', slug: 'b' }, basedOnPlainRev: 2 },
+      d
+    );
+    expect(await a).toBe('lost');
+    expect(await b).toBe('confirmed');
+    expect(confirmed).toEqual([putBodies[1].sessionId]);
+    expect(pendingStateIntents('carol')).toEqual([]);
+  });
+});
+
+describe('an unended write is never overwritten', () => {
+  it('a retry-later intent is resumed first, and a new gesture does not mint a second session', async () => {
+    confirmFails = () => new Error('offline');
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    const first = pendingStateIntents('carol')[0].intent.sessionId;
+    const sessionsBefore = sessions.size;
+    // Still offline: the resume cannot end the intent, so the new write must not start.
+    const outcome = await writeStateRecord(
+      { ...request, content: { kind: 'community', name: 'B', slug: 'b' }, basedOnPlainRev: 5 },
+      deps()
+    );
+    expect(outcome).toBe('retry-later');
+    expect(pendingStateIntents('carol')).toHaveLength(1);
+    expect(pendingStateIntents('carol')[0].intent.sessionId).toBe(first);
+    expect(sessions.size).toBe(sessionsBefore);
+    // Back online: the old write finishes, and nothing is left with a signing secret.
+    confirmFails = null;
+    await resumeStateWrites(deps());
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect([...sessions.values()].some((s) => s.v2?.signingSecretKeyB64)).toBe(false);
+  });
+});
+
+describe('concurrent resumes and the switch going off', () => {
+  it('two resumes fired together are one run (single-flight): the intent is confirmed once', async () => {
+    confirmFails = () => new Error('offline');
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    confirmFails = null;
+    calls.length = 0;
+    const [a, b] = await Promise.all([resumeStateWrites(deps()), resumeStateWrites(deps())]);
+    expect(a).toBe(1);
+    expect(b).toBe(1);
+    expect(calls.filter((c) => c === 'confirm')).toHaveLength(1);
+    expect(pendingStateIntents('carol')).toEqual([]);
+  });
+
+  it('a resume racing a new gesture never orphans a session or its signing secret', async () => {
+    confirmFails = () => new Error('offline');
+    await writeStateRecord(request, deps());
+    confirmFails = null;
+    const d = deps();
+    await Promise.all([
+      resumeStateWrites(d),
+      writeStateRecord(
+        { ...request, content: { kind: 'community', name: 'B', slug: 'b' }, basedOnPlainRev: 5 },
+        d
+      ),
+    ]);
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect([...sessions.values()].some((s) => s.v2?.signingSecretKeyB64)).toBe(false);
+    expect(sessions.size).toBe(1);
+  });
+
+  it('ends the intent and drops the secret when the server says its switch is off', async () => {
+    confirmFails = () => {
+      answer.writerEnabled = false;
+      return new Error('503');
+    };
+    expect(await writeStateRecord(request, deps())).toBe('writer-off');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+});
+
+describe('termination, orphans and the single flight', () => {
+  const stuck = () => {
+    answer.myPending = [];
+    distributeFails = true;
+  };
+
+  it('keeps an intent the server still shows a pending row for', async () => {
+    stuck();
+    expect(await writeStateRecord(request, deps())).toBe('retry-later');
+    expect(pendingStateIntents('carol')).toHaveLength(1);
+  });
+
+  it('ends the intent and drops the secret when a distribution failure meets a row that is gone', async () => {
+    stuck();
+    onDistribute = () => {
+      answer.myPending = [];
+    };
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+
+  it('distributes nothing for a pending row the server no longer holds', async () => {
+    stuck();
+    await writeStateRecord(request, deps());
+    answer.myPending = [];
+    distributeFails = false;
+    calls.length = 0;
+    await resumeStateWrites(deps());
+    expect(calls).not.toContain('distribute');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+
+  it('drops a session whose drop failed after the intent ended, at the next resume', async () => {
+    confirmFails = () => new StateRecordRefusal(409, 'sealed_state_plain_moved', '{}', null);
+    deleteFails = true;
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect([...sessions.values()].some((x) => x.v2?.signingSecretKeyB64)).toBe(true);
+    deleteFails = false;
+    await resumeStateWrites(deps());
+    expect(sessions.size).toBe(0);
+  });
+
+  it('single flight: two resumes fired together run the resume once', async () => {
+    let runs = 0;
+    const d = { ...deps(), isLeader: () => (runs++, true) };
+    await Promise.all([resumeStateWrites(d), resumeStateWrites(d)]);
+    expect(runs).toBe(1);
+  });
+
+  it('the single flight is per account: another account is not joined to the first one', async () => {
+    let runs = 0;
+    const d = { ...deps(), isLeader: () => (runs++, true) };
+    await Promise.all([resumeStateWrites(d), resumeStateWrites({ ...d, userId: 'dave' })]);
+    expect(runs).toBe(2);
+  });
+  it('never ends a write whose confirm committed between the two reads of the answer', async () => {
+    answer.myPending = [];
+    let reads = 0;
+    let staleLeft = 0;
+    const d = deps();
+    d.api = {
+      ...d.api,
+      getStateRecords: async () => {
+        reads++;
+        if (staleLeft > 0) {
+          staleLeft--;
+          // The torn answer: the OLD current row, and no pending row (the confirm just promoted it).
+          return {
+            ...answer,
+            myPending: [],
+            records: [{ kind: 'community', counter: 0, sessionId: 'old' } as never],
+          };
+        }
+        if (calls.includes('confirm')) {
+          return {
+            ...answer,
+            myPending: [],
+            records: [
+              { kind: 'community', counter: 1, sessionId: putBodies[0].sessionId } as never,
+            ],
+          };
+        }
+        return answer;
+      },
+    };
+    confirmFails = () => {
+      staleLeft = 1;
+      return new Error('response lost');
+    };
+    expect(await writeStateRecord(request, d)).toBe('won-by-a-lost-response');
+    expect(pendingStateIntents('carol')).toEqual([]);
+    expect(notedStateCounter('carol', WS, REC)).toBe(1);
+    expect(sessions.size).toBe(1);
+    expect(reads).toBeGreaterThan(2);
+  });
+
+  it('gives up on a session whose drop keeps failing: one ERROR, then no more retries', async () => {
+    confirmFails = () => new StateRecordRefusal(409, 'sealed_state_plain_moved', '{}', null);
+    deleteFails = true;
+    await writeStateRecord(request, deps());
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (let i = 0; i < 8; i++) await resumeStateWrites(deps());
+    const stuck = err.mock.calls.filter((c) => String(c[0]).includes('STUCK DROP'));
+    err.mockRestore();
+    expect(stuck).toHaveLength(1);
+    const del = calls.filter((c) => c.startsWith('delete:')).length;
+    deleteFails = false;
+    await resumeStateWrites(deps());
+    expect(calls.filter((c) => c.startsWith('delete:')).length).toBe(del);
+    expect(sessions.size).toBe(1);
+  });
+});

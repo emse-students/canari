@@ -10,11 +10,9 @@ import type { Campus, Formation } from '$lib/profile/miconnectProfile';
 import { nextPostSequence, stampServed } from '$lib/posts/postCardSync';
 import { actReasonBody, type ModerationActReason } from '$lib/moderation/reasons';
 import {
-  refreshAppVersionCheck,
   awaitVersionFirstAttempt,
   isVersionVerdictSettled,
   serverLiveReplaysMode,
-  serverRankedFeeds,
 } from '$lib/stores/appVersionCheck.svelte';
 import { Log } from '$lib/utils/Log';
 import { noteServedFollows } from '$lib/follows/servedFollows';
@@ -520,13 +518,6 @@ export interface ListPostsOptions {
   asOf?: string;
   /** A ranked list's later tail page: the `feedCursor` of the last tail row served. */
   cursor?: string;
-  /**
-   * Whether the estate serves the ranked lists (`serverRankedFeeds`); left undefined, `listPosts`
-   * reads it. Without them Pour toi is asked as the chronological `followed` and the CanaReels list
-   * in its older shape, with neither `ranked` nor `asOf` - an older server refuses `foryou` `400`
-   * (docs/wiki/legacy-compatibility.md, "a feed client newer than its server").
-   */
-  rankedFeeds?: boolean;
   promo?: number;
   formation?: string;
   /** Only reels, or only posts; absent means both, which is what the feed asks (C7). */
@@ -643,11 +634,11 @@ export function buildListPostsSearchParams(options: ListPostsOptions): string {
   const p = new URLSearchParams();
   if (options.limit != null) p.set('limit', String(options.limit));
   if (options.offset != null) p.set('offset', String(options.offset));
-  const feed = wireFeed(options);
+  const feed = options.feed;
   if (feed && feed !== 'all') p.set('feed', feed);
-  if (options.rankedFeeds && feed === 'reels' && options.ranked) p.set('ranked', 'true');
-  if (options.rankedFeeds && options.asOf) p.set('asOf', options.asOf);
-  if (options.rankedFeeds && options.asOf && options.cursor) p.set('cursor', options.cursor);
+  if (feed === 'reels' && options.ranked) p.set('ranked', 'true');
+  if (options.asOf) p.set('asOf', options.asOf);
+  if (options.asOf && options.cursor) p.set('cursor', options.cursor);
   if (options.promo != null && !Number.isNaN(options.promo)) p.set('promo', String(options.promo));
   if (options.formation?.trim()) p.set('formation', options.formation.trim());
   if (options.kind) p.set('kind', options.kind);
@@ -655,18 +646,6 @@ export function buildListPostsSearchParams(options: ListPostsOptions): string {
   if (options.multiMedia) p.set('multiMedia', 'true');
   const s = p.toString();
   return s ? `?${s}` : '';
-}
-
-/**
- * The feed a list read names on the wire. Without the ranked lists (`rankedFeeds`), Pour toi is the
- * chronological `followed` it replaced, and the CanaReels list the `all` + `kind=reel` shape every
- * server reads as `reels` (`resolveListFeed`).
- */
-function wireFeed(options: ListPostsOptions): string | undefined {
-  if (options.rankedFeeds) return options.feed;
-  if (options.feed === 'foryou') return RETIRED_FOLLOWED_FEED;
-  if (options.feed === 'reels') return 'all';
-  return options.feed;
 }
 
 /**
@@ -766,6 +745,68 @@ export async function getPost(postId: string): Promise<PostEntity> {
   return readPosts<PostEntity>(`/api/posts/${postId}${q}`);
 }
 
+/**
+ * MIRRORS `POSTS_BY_IDS_MAX` in social-service's `dto/post.dto.ts`: the most posts one
+ * `POST /api/posts/by-ids` may ask for. A request over it is refused whole.
+ */
+export const POSTS_BY_IDS_MAX = 50;
+
+/** One id's answer in a batch read: the post, or the status the single read would have refused with. */
+export type PostByIdResult = { post: PostEntity } | { status: number };
+
+/** A server older than `POST /api/posts/by-ids` answered 404 once: remembered for the session. */
+let postsByIdsRouteMissing = false;
+
+/** Forgets that the batch route was missing (tests). */
+export function resetPostsByIdsRouteMemory(): void {
+  postsByIdsRouteMissing = false;
+}
+
+/**
+ * Reads MANY posts in ONE `POST /api/posts/by-ids` (previews of shared posts and campus trends: one
+ * `GET /api/posts/:id` each is one distinct address each, which the host's crawl protection counts).
+ * Each id is answered as the single read would: `{ post }`, or `{ status }` for a post this reader
+ * may not see (a verdict, not a failure of the batch).
+ *
+ * Returns `null` when the server predates the route (404, warned once, remembered for the session):
+ * the caller reads each post on its own, as every older client always did. Any other failure
+ * (transport, 5xx) THROWS, and the caller treats it as a failed read - never one read per post into
+ * a server that is failing.
+ */
+export async function getPostsByIds(ids: string[]): Promise<Record<string, PostByIdResult> | null> {
+  if (postsByIdsRouteMissing) return null;
+  const unique = [...new Set(ids)];
+  Log.d('POSTS', `reading ${unique.length} posts in one request`);
+  const withReplays = await liveReplaysWanted();
+  const out: Record<string, PostByIdResult> = {};
+  for (let i = 0; i < unique.length; i += POSTS_BY_IDS_MAX) {
+    const chunk = unique.slice(i, i + POSTS_BY_IDS_MAX);
+    const issuedAt = nextPostSequence();
+    let page: { results?: Record<string, PostByIdResult> };
+    try {
+      page = await request<{ results?: Record<string, PostByIdResult> }>('/api/posts/by-ids', {
+        method: 'POST',
+        body: JSON.stringify(withReplays ? { ids: chunk, withReplays } : { ids: chunk }),
+      });
+    } catch (error) {
+      if (error instanceof ApiRefusalError && error.status === 404) {
+        postsByIdsRouteMissing = true;
+        console.error(
+          '[POSTS] posts by ids answered 404 - this server predates the route; each post is read on its own for this session'
+        );
+        return null;
+      }
+      throw error;
+    }
+    for (const [id, answer] of Object.entries(page.results ?? {})) {
+      if (!chunk.includes(id)) continue;
+      if ('post' in answer) stampServed(answer.post, issuedAt);
+      out[id] = answer;
+    }
+  }
+  return out;
+}
+
 export async function updatePost(postId: string, payload: UpdatePostPayload): Promise<PostEntity> {
   return request<PostEntity>(`/api/posts/${postId}`, {
     method: 'PATCH',
@@ -825,39 +866,6 @@ export async function withdrawEdit(
 }
 
 /** @param limitOrOptions Pass a number for backward compatibility (`limit` only) or query options. */
-/**
- * Whether to ask a list in its ranked shape, from the estate's ANSWER, never from its absence.
- *
- * The capability lives in `sessionStorage`, so on every cold start it is UNKNOWN (`null`) until the
- * root layout's `GET /api/version` answers - and the feed's first page is asked before that. Read
- * as "no", it sent Pour toi as the old `followed` list (associations included) to a server that
- * serves `foryou`, and that answer was drawn and stored as Pour toi (alpha.6 on both phones,
- * 2026-11-10). So a RANKED list with the capability unknown waits for the version check (the
- * same request the layout issued: `refreshAppVersionCheck` dedupes it) and decides on its answer.
- * THE CHECK MAY END WITH NO ANSWER (its whole retry ladder failed, nothing cached): the capability
- * is then still unknown, and unknown is NOT "no" - Pour toi is asked as `foryou` anyway. An older
- * estate refuses it (400), which the feed shows as an error, never as another list's rows; only an
- * explicit `rankedFeeds: false` falls back to `followed`. The wait is the check's own ladder: the
- * API holds no shorter bound that shares the layout's request, and a timer here would be a
- * clock-based fallback.
- * Every other list, and a known capability, decides at once.
- */
-async function rankedFeedsKnown(opts: ListPostsOptions): Promise<boolean> {
-  if (opts.feed !== 'foryou' && !opts.ranked) return serverRankedFeeds() === true;
-  if (serverRankedFeeds() === null) {
-    Log.d('POSTS', `${opts.feed}: the estate's ranked lists are not known yet - asked first`);
-    await refreshAppVersionCheck();
-    if (serverRankedFeeds() === null) {
-      Log.w(
-        'POSTS',
-        `${opts.feed}: the check left the estate unknown - asked ranked, not as followed`
-      );
-      return true;
-    }
-  }
-  return serverRankedFeeds() === true;
-}
-
 export async function listPosts(
   limitOrOptions: number | ListPostsOptions = 30
 ): Promise<PostEntity[]> {
@@ -867,11 +875,7 @@ export async function listPosts(
   const opts: ListPostsOptions =
     typeof limitOrOptions === 'number' ? { limit: limitOrOptions } : limitOrOptions;
   const withReplays = opts.withReplays ?? (await liveReplaysWanted());
-  const rankedFeeds = opts.rankedFeeds ?? (await rankedFeedsKnown(opts));
-  if (!rankedFeeds && (opts.feed === 'foryou' || opts.ranked)) {
-    Log.d('POSTS', `this estate serves no ranked list - ${opts.feed} asked in its older shape`);
-  }
-  const q = buildListPostsSearchParams({ ...opts, withReplays, rankedFeeds });
+  const q = buildListPostsSearchParams({ ...opts, withReplays });
   const rows = await readPosts<PostEntity[]>(`/api/posts${q}`);
   noteServedFollows(rows, reader);
   return rows;

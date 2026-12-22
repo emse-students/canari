@@ -118,6 +118,7 @@ const MESSAGES: Record<ProductGridDefinitionCode | ProductGridAnswerCode, string
  * association does not sell) included.
  */
 export interface ProductGridRefusalBody {
+  statusCode: number;
   code: ProductGridDefinitionCode | ProductGridAnswerCode;
   message: string;
   itemId: string | null;
@@ -129,12 +130,12 @@ export function productGridRefused(
   refusal: ProductGridRefusal<ProductGridDefinitionCode | ProductGridAnswerCode>
 ): BadRequestException {
   const where = refusal.detail ? ` (${refusal.detail})` : '';
-  const body: ProductGridRefusalBody = {
+  return new BadRequestException({
+    statusCode: 400,
     code: refusal.code,
     message: `${MESSAGES[refusal.code]}${where}`,
     itemId: item.id ?? null,
-  };
-  return new BadRequestException(body);
+  });
 }
 
 /** The form-level facts a grid definition is judged with. */
@@ -143,13 +144,6 @@ export interface ProductGridFormContext {
   requiresPayment: boolean;
   /** Null for a personal form: a cotisation criterion has nothing to be a member of. */
   associationId: string | null;
-  /**
-   * Whether the save comes from an editor that draws each grid's "Obligatoire" switch (the
-   * payload's `gridRequiredSwitch`), and the questions stored before it - what
-   * `productGridRequiredOnSave` decides each grid's stored `required` from.
-   */
-  requiredSwitch: boolean;
-  storedItems: readonly { id?: unknown; type?: unknown; required?: unknown }[] | null;
 }
 
 /**
@@ -217,7 +211,7 @@ export function normaliseProductGridItems<T extends { type?: string }>(
         ),
       },
     };
-    const required = productGridRequiredOnSave(item, form.requiredSwitch, form.storedItems);
+    const required = productGridRequiredOnSave(item);
     return { ...item, required, productGrid: stored };
   });
   // Across grids, once each is valid: a set shared by several must be identical in all of them.

@@ -13,6 +13,7 @@ import {
   buildAppVersionCheckResult,
   buildUpdateTarget,
   compareSemver,
+  fetchServerAppVersion,
   fetchServerAppVersionReliable,
   getClientAppVersion,
   getReleaseApkDownloadUrl,
@@ -89,24 +90,11 @@ describe('parseServerVersionInfo', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: false,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
-      gridRequiredSwitch: false,
-      rankedFeeds: false,
-      formAnswerEdit: false,
-      eventReach: false,
-      formWaitlist: false,
       retention: null,
     });
-  });
-
-  it('reads the PKCE capability, and an absent or non-true field as none', () => {
-    expect(parseServerVersionInfo({ version: '1.2.3', oidcPkce: true })?.oidcPkce).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.2.3' })?.oidcPkce).toBe(false);
-    expect(parseServerVersionInfo({ version: '1.2.3', oidcPkce: 'true' })?.oidcPkce).toBe(false);
   });
 
   it('reads the presence POST capability, and an absent or non-true field as none', () => {
@@ -123,57 +111,6 @@ describe('parseServerVersionInfo', () => {
     expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.publishQueue).toBe(true);
     expect(parseServerVersionInfo({ version: '1.2.3' })?.publishQueue).toBe(false);
     expect(parseServerVersionInfo({ version: '1.2.3', publishQueue: 'yes' })?.publishQueue).toBe(
-      false
-    );
-  });
-
-  it('reads the form drafts capability, absent or non-true as none, and stores it round-trip', () => {
-    const info = parseServerVersionInfo({ version: '1.2.3', formDrafts: true });
-    expect(info?.formDrafts).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.formDrafts).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.2.3' })?.formDrafts).toBe(false);
-    expect(parseServerVersionInfo({ version: '1.2.3', formDrafts: 1 })?.formDrafts).toBe(false);
-    // Each priced grid's own switch: the same rule, `true` only, kept through the cache.
-    const grid = parseServerVersionInfo({ version: '1.2.3', gridRequiredSwitch: true });
-    expect(grid?.gridRequiredSwitch).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(grid!))?.gridRequiredSwitch).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.2.3' })?.gridRequiredSwitch).toBe(false);
-    expect(
-      parseServerVersionInfo({ version: '1.2.3', gridRequiredSwitch: 'yes' })?.gridRequiredSwitch
-    ).toBe(false);
-    const ranked = parseServerVersionInfo({ version: '1.6.9', rankedFeeds: true });
-    expect(ranked?.rankedFeeds).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(ranked!))?.rankedFeeds).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.6.8' })?.rankedFeeds).toBe(false);
-  });
-
-  it('reads the answer-edit capability, absent or non-true as none, and stores it round-trip', () => {
-    const info = parseServerVersionInfo({ version: '1.6.12', formAnswerEdit: true });
-    expect(info?.formAnswerEdit).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.formAnswerEdit).toBe(true);
-    // 1.6.6 to 1.6.11 never sent it: the switch and "Modifier ma reponse" stay hidden there.
-    expect(parseServerVersionInfo({ version: '1.6.11' })?.formAnswerEdit).toBe(false);
-    expect(
-      parseServerVersionInfo({ version: '1.6.12', formAnswerEdit: 'yes' })?.formAnswerEdit
-    ).toBe(false);
-  });
-
-  it('reads the waiting list capability, absent or non-true as none, and stores it round-trip', () => {
-    const info = parseServerVersionInfo({ version: '1.8.0', formWaitlist: true });
-    expect(info?.formWaitlist).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.formWaitlist).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.7.3' })?.formWaitlist).toBe(false);
-    expect(parseServerVersionInfo({ version: '1.8.0', formWaitlist: 'yes' })?.formWaitlist).toBe(
-      false
-    );
-  });
-
-  it('reads the event reach capability, absent or non-true as none, and stores it round-trip', () => {
-    const info = parseServerVersionInfo({ version: '1.6.12', eventReach: true });
-    expect(info?.eventReach).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.eventReach).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.6.11' })?.eventReach).toBe(false);
-    expect(parseServerVersionInfo({ version: '1.6.12', eventReach: 'yes' })?.eventReach).toBe(
       false
     );
   });
@@ -315,16 +252,9 @@ describe('buildAppVersionCheckResult', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: true,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
-      gridRequiredSwitch: false,
-      rankedFeeds: false,
-      formAnswerEdit: false,
-      eventReach: false,
-      formWaitlist: false,
       retention: null,
     });
     expect(result.callsMode).toBe('audio');
@@ -349,16 +279,9 @@ describe('buildAppVersionCheckResult', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: false,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
-      gridRequiredSwitch: false,
-      rankedFeeds: false,
-      formAnswerEdit: false,
-      eventReach: false,
-      formWaitlist: false,
       retention: null,
     });
     expect(result.belowMinVersion).toBe(true);
@@ -376,10 +299,6 @@ describe('buildAppVersionCheckResult', () => {
     expect(buildAppVersionCheckResult(null).checkpointSkipMode).toBe('off');
   });
 
-  it('offers no PKCE before any server has answered', () => {
-    expect(buildAppVersionCheckResult(null).oidcPkce).toBe(false);
-  });
-
   it('claims no presence POST before any server has answered', () => {
     expect(buildAppVersionCheckResult(null).presencePost).toBe(false);
   });
@@ -389,6 +308,17 @@ describe('isMaintenanceBlockingUser', () => {
   it('blocks non-admins when maintenance is enabled', () => {
     expect(isMaintenanceBlockingUser({ enabled: true, message: null }, false)).toBe(true);
     expect(isMaintenanceBlockingUser({ enabled: true, message: null }, true)).toBe(false);
+  });
+});
+
+describe('fetchServerAppVersion', () => {
+  it('revalidates with the server (no-cache) so an unchanged answer is a 304, never no-store', async () => {
+    const fetchFn = vi.fn().mockResolvedValue(new Response('', { status: 503 }));
+
+    await fetchServerAppVersion(fetchFn);
+
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(fetchFn.mock.calls[0][1]).toMatchObject({ method: 'GET', cache: 'no-cache' });
   });
 });
 
@@ -431,16 +361,9 @@ describe('fetchServerAppVersionReliable', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: false,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
-      gridRequiredSwitch: false,
-      rankedFeeds: false,
-      formAnswerEdit: false,
-      eventReach: false,
-      formWaitlist: false,
       retention: null,
     });
     expect(fetchFn).toHaveBeenCalledTimes(2);

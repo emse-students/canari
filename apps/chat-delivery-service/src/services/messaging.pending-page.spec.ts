@@ -4,6 +4,7 @@ import { BadRequestException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { MessagingService } from './messaging.service';
+import { PULL_CURSOR_START } from '../utils/pull-cursor';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { GroupMember } from '../entities/group-member.entity';
 import { Group } from '../entities/group.entity';
@@ -165,7 +166,8 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
   });
 
   /** Rows carry no `groupId`, so the orphan purge lets every one of them through untouched. */
-  const fetch = (limit: number) => service.fetchMessages('u1', 'd1', 'u1', limit, undefined);
+  const fetch = (limit: number) =>
+    service.fetchMessages('u1', 'd1', 'u1', limit, undefined, PULL_CURSOR_START);
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -227,14 +229,14 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
   it('withholds an addressed row from a fetch that did not declare the capability', async () => {
     table = [row('a', 10, 0), { ...row('b', 10, 1), addressed: true }, row('c', 10, 2)];
 
-    const older = await service.fetchMessages('u1', 'd1', 'u1', 500, undefined);
+    const older = await service.fetchMessages('u1', 'd1', 'u1', 500, undefined, PULL_CURSOR_START);
     const current = await service.fetchMessages(
       'u1',
       'd1',
       'u1',
       500,
-      undefined,
-      'addressed-history-1'
+      'addressed-history-1',
+      PULL_CURSOR_START
     );
 
     expect(names(older)).toEqual(['a', 'c']);
@@ -249,14 +251,14 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
     const withheldLines = () =>
       logSpy.mock.calls.filter(([m]) => String(m).includes('WITHHELD')).length;
 
-    await service.fetchMessages('u1', 'd1', 'u1', 500, undefined);
-    await service.fetchMessages('u1', 'd1', 'u1', 500, undefined);
+    await service.fetchMessages('u1', 'd1', 'u1', 500, undefined, PULL_CURSOR_START);
+    await service.fetchMessages('u1', 'd1', 'u1', 500, undefined, PULL_CURSOR_START);
     expect(withheldLines()).toBe(1);
 
     // A second row waiting is a change: told again, once.
     table.push({ ...row('c', 10, 2), addressed: true });
-    await service.fetchMessages('u1', 'd1', 'u1', 500, undefined);
-    await service.fetchMessages('u1', 'd1', 'u1', 500, undefined);
+    await service.fetchMessages('u1', 'd1', 'u1', 500, undefined, PULL_CURSOR_START);
+    await service.fetchMessages('u1', 'd1', 'u1', 500, undefined, PULL_CURSOR_START);
     expect(withheldLines()).toBe(2);
 
     expect(warnSpy.mock.calls.filter(([m]) => String(m).includes('WITHHELD'))).toHaveLength(0);
@@ -304,70 +306,31 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
     ]);
   });
 
-  it('compares the after cursor at the millisecond resolution it was handed out in', async () => {
-    // The cursor is a JSON date (milliseconds) but `queued_message.createdAt` defaults to `now()`
-    // (microseconds) for welcome, commit and fan-out rows. `createdAt > :after` is then TRUE for the
-    // very row the cursor was cut from, so the last row of every capped page came back at the head
-    // of the next: a device that had acknowledged it meanwhile saw a delivered row listed again
-    // (the "arrived twice" accusation). The real-database proof is in
-    // queued-payload.integration.spec.ts; this pins the SQL the service issues.
+  it('refuses a pull that names no cursor, typed and before any read: the date form is gone', async () => {
     table = [row('a', 10, 0), row('b', 10, 1)];
+    const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation(() => undefined);
 
-    await service.fetchMessages('u1', 'd1', 'u1', 500, '2026-01-01T00:00:00.000Z');
+    // Neither no cursor at all, nor a blank one, is a first page: `start` says so.
+    for (const cursor of [undefined, '', '   ']) {
+      const refused = await service
+        .fetchMessages('u1', 'd1', 'u1', 500, undefined, cursor)
+        .catch((e: unknown) => e);
+      expect(refused).toBeInstanceOf(BadRequestException);
+      expect((refused as BadRequestException).getResponse()).toMatchObject({
+        error: 'pull_cursor_required',
+      });
+    }
 
-    const cursor = conditions.filter((c) => c.includes(':after'));
-    expect(cursor).toEqual(["date_trunc('milliseconds', q.createdAt) > :after"]);
-  });
-
-  it('never ends a page inside a group of rows sharing one createdAt', async () => {
-    // The client resumes with `createdAt > <last row seen>`, which is STRICT - so a page split
-    // inside such a group drops the rest of it from every later page and the frame is never
-    // delivered at all. `@CreateDateColumn` writes millisecond precision from the application, so
-    // this is measured rather than theoretical: one colliding pair sat in the live queue the day
-    // the byte cap shipped, and byte-capping is what makes truncation the normal case.
-    const big = 100 * 1024;
-    // Ten rows fill the megabyte; rows 9, 10 and 11 share an instant, so the cut cannot fall
-    // between them and all three must travel together.
-    table = Array.from({ length: 20 }, (_, i) => row(`m${i}`, big, i < 9 ? i : 9));
-
-    const page = await fetch(500);
-
-    expect(names(page)).toEqual([
-      'm0',
-      'm1',
-      'm2',
-      'm3',
-      'm4',
-      'm5',
-      'm6',
-      'm7',
-      'm8',
-      'm9',
-      'm10',
-      'm11',
-      'm12',
-      'm13',
-      'm14',
-      'm15',
-      'm16',
-      'm17',
-      'm18',
-      'm19',
-    ]);
-  });
-
-  it('lets the row limit be exceeded too, rather than splitting such a group', async () => {
-    // Same rule, the other cap: a page of exactly `limit` rows is not worth losing a frame for.
-    table = [
-      ...Array.from({ length: 4 }, (_, i) => row(`m${i}`, 10, i)),
-      row('tie1', 10, 99),
-      row('tie2', 10, 99),
-      row('after', 10, 100),
-    ];
-
-    const page = await fetch(5);
-
-    expect(names(page)).toEqual(['m0', 'm1', 'm2', 'm3', 'tie1', 'tie2']);
+    expect(asked).toEqual([]);
+    // WRITTEN ONCE per device per process: a device behind the overlay pulls on every live frame,
+    // and the refusal is answered every time but accused once.
+    const accusations = () =>
+      warnSpy.mock.calls.filter(([m]) => String(m).includes('no cursor')).length;
+    expect(accusations()).toBe(1);
+    // ... and another device is its own accusation.
+    await service.fetchMessages('u1', 'd2', 'u1', 500).catch(() => undefined);
+    expect(accusations()).toBe(2);
+    warnSpy.mockRestore();
   });
 
   it('hands every row exactly once when a createdAt tie spans a chunk boundary - the id breaks it', async () => {
@@ -420,8 +383,8 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
   });
 
   describe('the keyset cursor', () => {
-    const pull = (limit: number, cursor?: string, after?: string) =>
-      service.pullMessages('u1', 'd1', 'u1', limit, after, undefined, cursor);
+    const pull = (limit: number, cursor?: string) =>
+      service.pullMessages('u1', 'd1', 'u1', limit, undefined, cursor);
     /** The first page of the keyset form, as a current client asks it. */
     const start = (limit: number) => pull(limit, 'start');
 
@@ -611,31 +574,12 @@ describe('MessagingService.fetchMessages - the page is bounded in bytes', () => 
       expect(asked.map((a) => a.after)).toEqual([null, 'm49', 'm99']);
     });
 
-    it('wins over the date form when both are sent', async () => {
-      table = [row('a', 10, 0), row('b', 10, 1), row('c', 10, 2)];
-      const first = await start(1);
-
-      const page = await pull(500, first.next as string, '2026-01-01T00:00:00.001Z');
-
-      expect(names(page.rows)).toEqual(['b', 'c']);
-      expect(conditions.some((c) => c.includes(':after'))).toBe(false);
-    });
-
     it('refuses a token it did not mint, as a client error and before any read', async () => {
       table = [row('a', 10, 0)];
 
       await expect(pull(500, 'k1.garbage')).rejects.toThrow(BadRequestException);
 
       expect(asked).toEqual([]);
-    });
-
-    it('leaves the date form as it was for an installed app: a page never ends inside a tie', async () => {
-      table = [row('a', 10, 0), row('t1', 10, 5), row('t2', 10, 5), row('z', 10, 9)];
-
-      const page = await pull(2, undefined, '2025-12-31T23:59:59.000Z');
-
-      // Cut at 'a' + 't1' by the row limit, but t2 shares t1's instant: it travels too.
-      expect(names(page.rows)).toEqual(['a', 't1', 't2']);
     });
   });
 

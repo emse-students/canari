@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.11.3</string>
+	<string>1.12.2</string>
 	<key>CFBundleVersion</key>
-	<string>101100301</string>
+	<string>101200204</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIBackgroundModes</key>
@@ -137,6 +137,8 @@
 	<string>Canari utilise l'appareil photo pour vos appels vidéo, pour prendre des photos à partager dans vos conversations, des photos et vidéos pour vos publications, pour filmer vos CanaReels et pour diffuser vos directs.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Canari utilise le microphone pour vos appels audio et vidéo, pour enregistrer des messages vocaux, le son des vidéos que vous filmez pour vos publications et vos CanaReels, et le son de vos directs.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Canari reconnaît la parole sur votre appareil pour transcrire un message vocal quand vous le demandez. Le son ne quitte jamais l'appareil.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Canari accède à vos photos pour les partager dans vos conversations.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

@@ -112,9 +112,9 @@
         {/each}
       </div>
       <label class="block">
-        <span class="text-text-muted mb-1.5 block text-xs font-semibold"
-          >{m.moderation_live_cut_details_label()}</span
-        >
+        <span class="text-text-muted mb-1.5 block text-xs font-semibold">
+          {m.moderation_live_cut_details_label()}
+        </span>
         <textarea
           bind:value={details}
           rows="3"
@@ -155,7 +155,7 @@
         </Button>
       {:else}
         <Button variant="ghost" onclick={() => (step = 'pick')} disabled={submitting}>
-          {m.moderation_live_cut_back_button()}
+          {m.moderation_live_cut_previous_step_button()}
         </Button>
         <Button
           variant="danger"

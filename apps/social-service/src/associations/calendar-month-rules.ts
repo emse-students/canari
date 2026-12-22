@@ -114,7 +114,7 @@ const HEX_KEY = /^[0-9a-f]{64}$/;
 const HEX_IV = /^[0-9a-f]{24}$/;
 
 function refuse(code: string, message: string): never {
-  throw new BadRequestException({ code, message });
+  throw new BadRequestException({ statusCode: 400, code, message });
 }
 
 /**

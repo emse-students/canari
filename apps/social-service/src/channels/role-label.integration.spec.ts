@@ -151,6 +151,8 @@ maybe('role display names against PostgreSQL', () => {
       roleId: ids.admin,
       roleName: 'Administrateur',
       label: 'Présidence',
+      plainRevRoles: 1,
+      labels: { [ids.admin]: 'Présidence' },
     });
     expect((await rowOf(ids.admin)).displayLabel).toBe('Présidence');
 
@@ -160,6 +162,76 @@ maybe('role display names against PostgreSQL', () => {
     await service.setRoleDisplayLabel(ids.member, 'a1', 'Musicien');
     await service.setRoleDisplayLabel(ids.member, 'a1', null);
     expect((await rowOf(ids.member)).displayLabel).toBeNull();
+  });
+
+  it('bumps the roles plaintext revision once per label write, and not on a refusal (sealed-names E1b)', async () => {
+    const { ws, ids } = await community();
+    const rev = () =>
+      q(`SELECT "plainRevRoles" FROM channel_workspaces WHERE id = $1`, [ws]).then(
+        (r: { plainRevRoles: string }[]) => Number(r[0].plainRevRoles)
+      );
+    expect(await rev()).toBe(0);
+    await service.setRoleDisplayLabel(ids.member, 'a1', 'Musicien');
+    expect(await rev()).toBe(1);
+    await settle(service.setRoleDisplayLabel(ids.member, 'm1', 'Pirate'));
+    takeLogged(
+      'warn',
+      /^\[ROLE\] REFUSED rename role=[0-9a-f-]{36} - not an administrator workspace=[0-9a-f-]{36} by=m1$/
+    );
+    expect(await rev()).toBe(1);
+    await service.setRoleDisplayLabel(ids.member, 'a1', null);
+    expect(await rev()).toBe(2);
+  });
+
+  it('answers the revision and the label map THIS write produced, so a twin seals exactly it (sealed-names E1b)', async () => {
+    // MUTATION: reading the revision or the labels after the transaction (or from the client's own
+    // copy) lets a second admin's write slip in: two writers would then seal against one number.
+    const { ws, ids } = await community();
+    const first = await service.setRoleDisplayLabel(ids.admin, 'a1', 'Présidence');
+    const second = await service.setRoleDisplayLabel(ids.member, 'a1', 'Musicien');
+    expect(first).toMatchObject({ plainRevRoles: 1, labels: { [ids.admin]: 'Présidence' } });
+    expect(second).toMatchObject({
+      plainRevRoles: 2,
+      labels: { [ids.admin]: 'Présidence', [ids.member]: 'Musicien' },
+    });
+    // A reset leaves the role out of the map: a role with no custom label is not sealed.
+    const reset = await service.setRoleDisplayLabel(ids.admin, 'a1', null);
+    expect(reset.labels).toEqual({ [ids.member]: 'Musicien' });
+    // Two interleaved writes get distinct, strictly increasing revisions, each with its own map.
+    const both = await Promise.all([
+      service.setRoleDisplayLabel(ids.admin, 'a1', 'Bureau'),
+      service.setRoleDisplayLabel(ids.moderator, 'a1', 'Aide'),
+    ]);
+    const revs = both.map((r) => r.plainRevRoles).sort((a, b) => a - b);
+    expect(revs).toEqual([4, 5]);
+    const last = both.find((r) => r.plainRevRoles === 5)!;
+    expect(last.labels).toEqual({
+      [ids.admin]: 'Bureau',
+      [ids.moderator]: 'Aide',
+      [ids.member]: 'Musicien',
+    });
+    expect(ws).toBeTruthy();
+  });
+
+  it('a salon rename answers the revision it produced, and two interleaved renames get distinct ones', async () => {
+    const { ws } = await community();
+    await q(
+      `UPDATE channel_roles SET permissions = permissions || ',channel.manage' WHERE "workspaceId" = $1 AND name = 'Administrateur'`,
+      [ws]
+    );
+    const channel = crypto.randomUUID();
+    await q(
+      `INSERT INTO channels (id, "workspaceId", name, "isPrivate", "allowedUsers", "sortOrder")
+       VALUES ($1, $2, 'orig', false, '', 0)`,
+      [channel, ws]
+    );
+    const first = await service.renameChannel(channel, 'a1', 'un');
+    expect(first.plainRev).toBe(1);
+    const both = await Promise.all([
+      service.renameChannel(channel, 'a1', 'deux'),
+      service.renameChannel(channel, 'a1', 'trois'),
+    ]);
+    expect(both.map((r) => r.plainRev).sort((a, b) => a - b)).toEqual([2, 3]);
   });
 
   it('refuses a moderator and a plain member with the typed 403, and writes nothing', async () => {

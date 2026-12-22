@@ -37,7 +37,6 @@ const api = vi.hoisted(() => ({
     saveId: null as string | null,
   },
   getFormDraft: vi.fn(),
-  updateForm: vi.fn(async (_id: string, _payload: unknown) => ({ id: 'f1' })),
   saveFormDraft: vi.fn(async (_id: string, base: number, _doc: unknown) => ({
     revision: base + 1,
     savedAt: 'now',
@@ -63,17 +62,10 @@ vi.mock('$lib/forms/api', async (orig) => ({
     closedAt: api.closedAt,
   }),
   getFormDraft: api.getFormDraft.mockImplementation(async () => api.revision),
-  updateForm: api.updateForm,
   getSubmissions: async () => [],
   saveFormDraft: api.saveFormDraft,
   publishFormDraft: api.publishFormDraft,
   discardFormDraft: api.discardFormDraft,
-}));
-const caps = vi.hoisted(() => ({ formDrafts: true as boolean | null }));
-vi.mock('$lib/stores/appVersionCheck.svelte', async (orig) => ({
-  ...(await orig<typeof import('$lib/stores/appVersionCheck.svelte')>()),
-  serverFormDrafts: () => caps.formDrafts,
-  serverFormWaitlist: () => true,
 }));
 vi.mock('$lib/stores/user', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/user')>()),
@@ -164,7 +156,6 @@ afterEach(() => {
   api.revision = { revision: 0, document: null, savedAt: null, saveId: null };
   api.associationId = null;
   api.closedAt = null;
-  caps.formDrafts = true;
   device.copies.clear();
   toastStore.toasts.forEach((t) => dismissToast(t.id));
 });
@@ -678,30 +669,6 @@ describe('the editor', () => {
       expect(api.saveFormDraft).toHaveBeenCalledTimes(1);
       expect(openTab).toHaveBeenCalledWith('', '_blank');
       expect([tab.opener, tab.location.href]).toEqual([null, '/forms/f1?preview=1']);
-    },
-    MOUNT_BUDGET_MS
-  );
-
-  it(
-    'an estate older than revisions: no revision is asked, and "Enregistrer" writes the form',
-    async () => {
-      caps.formDrafts = false;
-      api.status = 'published';
-      await open();
-      expect(api.getFormDraft).not.toHaveBeenCalled();
-      expect(byTestId('autosave-status')).toBeNull();
-      type(titleInput(), 'Gala old server');
-      const save = [...document.querySelectorAll('button')].find((b) =>
-        b.textContent?.includes(m.form_save_changes_button())
-      )!;
-      save.click();
-      await vi.waitFor(() =>
-        expect(api.updateForm).toHaveBeenCalledWith(
-          'f1',
-          expect.objectContaining({ title: 'Gala old server' })
-        )
-      );
-      expect(api.saveFormDraft).not.toHaveBeenCalled();
     },
     MOUNT_BUDGET_MS
   );

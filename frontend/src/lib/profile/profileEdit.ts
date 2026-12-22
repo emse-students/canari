@@ -1,3 +1,4 @@
+import { readJsonBody } from '$lib/utils/readJsonBody';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
@@ -70,10 +71,10 @@ export class ProfileApiError extends Error {
 
 /** Reads a failed response into a {@link ProfileApiError}; an unknown or absent code is `null`. */
 export async function readProfileError(res: Response): Promise<ProfileApiError> {
-  const body = (await res.json().catch(() => null)) as {
-    code?: unknown;
-    problems?: { field: string }[];
-  } | null;
+  const body = await readJsonBody<{ code?: unknown; problems?: { field: string }[] }>(
+    res,
+    'profileEdit'
+  );
   const code = PROFILE_ERROR_CODES.find((c) => c === body?.code) ?? null;
   return new ProfileApiError(res.status, code, Array.isArray(body?.problems) ? body.problems : []);
 }

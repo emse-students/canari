@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from '$lib/components/ui/Button.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   import { X, ImagePlus, Link2 } from '@lucide/svelte';
@@ -238,9 +239,9 @@
 
         {#if capabilities.canTargetAnotherAssociation && !editing}
           <div>
-            <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-asso"
-              >{m.calendar_deposit_on_behalf()}</label
-            >
+            <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-asso">
+              {m.calendar_deposit_on_behalf()}
+            </label>
             <Picker
               id="event-form-asso"
               label={m.calendar_deposit_on_behalf()}
@@ -279,11 +280,12 @@
         -->
         {#if capabilities.canSetKind}
           <div>
-            <span class="text-text-main mb-1 ml-1 block text-sm font-bold"
-              >{m.asso_calendar_event_kind_label()}</span
-            >
+            <span class="text-text-main mb-1 ml-1 block text-sm font-bold">
+              {m.asso_calendar_event_kind_label()}
+            </span>
             <div class="grid grid-cols-2 gap-2">
-              <button
+              <Button
+                variant="bare"
                 type="button"
                 onclick={() => (values.kind = 'event')}
                 class="rounded-xl border px-3 py-2 text-sm font-semibold transition-colors {values.kind ===
@@ -292,8 +294,9 @@
                   : 'border-cn-border text-text-muted hover:bg-cn-bg'}"
               >
                 {m.asso_calendar_event_kind_event()}
-              </button>
-              <button
+              </Button>
+              <Button
+                variant="bare"
                 type="button"
                 onclick={() => (values.kind = 'break')}
                 class="rounded-xl border px-3 py-2 text-sm font-semibold transition-colors {values.kind ===
@@ -302,7 +305,7 @@
                   : 'border-cn-border text-text-muted hover:bg-cn-bg'}"
               >
                 {m.asso_calendar_event_kind_break()}
-              </button>
+              </Button>
             </div>
             {#if values.kind === 'break'}
               <p class="text-text-muted mt-1 ml-1 text-xs">
@@ -320,9 +323,12 @@
         {#if values.writeSide === 'organiser'}
           <div class="grid gap-4 sm:grid-cols-2">
             <div>
-              <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-start"
-                >{m.asso_calendar_event_start_label()}</label
+              <label
+                class="text-text-main mb-1 ml-1 block text-sm font-bold"
+                for="event-form-start"
               >
+                {m.asso_calendar_event_start_label()}
+              </label>
               <DateTimeField
                 id="event-form-start"
                 value={values.start}
@@ -331,9 +337,9 @@
               />
             </div>
             <div>
-              <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-end"
-                >{m.asso_calendar_event_end_label()}</label
-              >
+              <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-end">
+                {m.asso_calendar_event_end_label()}
+              </label>
               <DateTimeField
                 id="event-form-end"
                 value={values.end}
@@ -374,7 +380,8 @@
                     class="max-h-48 w-full object-cover"
                     loading="lazy"
                   />
-                  <button
+                  <Button
+                    variant="bare"
                     type="button"
                     onclick={onPosterRemoved}
                     disabled={poster.uploading}
@@ -382,7 +389,7 @@
                     title={m.asso_calendar_poster_remove_title()}
                   >
                     <X size={14} />
-                  </button>
+                  </Button>
                 </div>
               {:else}
                 <label
@@ -424,14 +431,15 @@
               {m.asso_calendar_partner_note()}
             </p>
             {#if onWithdraw}
-              <button
+              <Button
+                variant="bare"
                 type="button"
                 onclick={withdraw}
                 disabled={saving}
                 class="border-red-err/30 text-red-err hover:bg-red-err/10 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50"
               >
                 {m.asso_calendar_partner_withdraw_button()}
-              </button>
+              </Button>
             {/if}
           </div>
         {:else if neutral}
@@ -457,9 +465,9 @@
               {m.asso_calendar_link_form_label()}
             </p>
             <div>
-              <label class="text-text-main mb-1 block text-xs font-semibold" for="event-form-link"
-                >{m.asso_calendar_form_label()}</label
-              >
+              <label class="text-text-main mb-1 block text-xs font-semibold" for="event-form-link">
+                {m.asso_calendar_form_label()}
+              </label>
               <Picker
                 id="event-form-link"
                 label={m.asso_calendar_form_label()}
@@ -490,22 +498,17 @@
         {/if}
 
         <div class="flex flex-wrap justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onclick={onClose}
-            class="border-cn-border hover:bg-cn-bg rounded-xl border px-4 py-2 text-sm font-semibold"
-          >
+          <Button variant="secondary" onclick={onClose}>
             {m.common_cancel_button()}
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            variant="primary"
             onclick={submit}
             disabled={saving || reachBlocks}
             data-event-form-submit
-            class="bg-accent text-on-accent hover:bg-accent-hover rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50"
           >
             {saving ? savingLabel : submitLabel}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

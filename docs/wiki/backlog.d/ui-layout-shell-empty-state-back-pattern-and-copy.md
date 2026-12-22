@@ -1,42 +1,25 @@
 ## P2 - UI homogeneity: desktop shell, back pattern, dark mode and the tu voice (what is left)
 
-target: 1.11.3
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026). 2026-12-17: a batch built the settings master-detail, the
-muted-text and contrast guards, the tu guard and the first back migrations; the one empty state is built too (guard
-`emptyStateGuard.test.ts`). What follows is only what is left; the decisions are in
+muted-text and contrast guards, the tu guard and the first back migrations; 2026-12-22: the one back arrow (`BackArrow`, link or step button) and the one empty state are
+migrated everywhere and their guards are absolute, no ratchet (`backPatternGuard.test.ts`, `emptyStateGuard.test.ts`). What follows is only what is left; the decisions are in
 [the batch page](../decisions/2026-12-17/ui-layout-batch.md)._
 
 ### P2 - A dedicated dark-mode pass: contrast, shadows, glass
 
 The tokens are held in both themes (`darkContrast.test.ts`) and a faded muted text element is refused
-(`mutedTextOpacity.test.ts`). Left: the 15 allowlisted faded elements in the forms, admin and mail files of the pull requests in
+(`mutedTextOpacity.test.ts`). Left: the 14 allowlisted faded elements in the forms, admin and mail files of the pull requests in
 flight (delete each line of the allowlist as its file is migrated); every placeholder in LIGHT is 2.4:1 (all fade to 50-60%:
 the owner picks a strength, then `darkContrast.test.ts` stops skipping light); the owner's before and after screenshots of the
 dashboard hubs and the Mail compose and search fields (the Mail fields are in the mail pull request).
-
-### P2 - One back pattern: migrate the remaining hand-made backs
-
-Run `bun x vitest run src/lib/styles/backPatternGuard.test.ts`; `backPatternRatchet.json` lists the rest. Each is waiting on an
-owner reading or on a pull request in flight: the breadcrumb hubs (association and list edit pages, `AssociationDetailView`,
-`Breadcrumb.svelte` itself: "every crumb a link" against "a single arrow"); the call-to-action texts of terminal states
-(`c/join`, `g/join`, `lives/[liveId]`, `RefundDialog`, `LiveViewer`, the forms success and cancel pages, `+error`, the space
-page's "unavailable" button): the arrow, or the one button of an `EmptyState`; the chat header and the reel sheets (a full screen
-with its own chrome: probably a header variant); the wizard step buttons (`SpaceWizard`, `AddQuestionWizard`) that the guard
-takes for page backs (a step back is not one: either teach the scanner or move them to `Button`); the Minesweeper mode modal and
-lesson runner; `FullScreenViewer`; the admin pages (#5001), the mail action bar (#5006), the chat area (#5007) and the form page
-(#5002). Done when the ratchet is empty: delete `backPatternRatchet.json` and make the guard absolute.
 
 ### P2 - One desktop grid: navigation on the left, a centred column of limited width
 
 `layout/MasterDetail.svelte` exists and the settings use it. Left: the directory, forms and shop onto it (each needs a decision
 on a route-driven detail, the directory opening a contact card today), read at 1280 and 1920 px before and after. The guard
 refusing a hand-drawn page column is `layout/pageColumn.test.ts` (absolute).
-
-### P2 - One empty state, with its own icons for payment success and cancel
-
-Whatever `emptyStateRatchet.json` still lists (`bun x vitest run src/lib/styles/emptyStateGuard.test.ts`): migrate each file with
-`CANARI_RATCHET_WRITE=1` lowering the list. Done when the list is empty: delete the ratchet file and make the guard absolute.
 
 ### P3 - the app says "tu" everywhere
 

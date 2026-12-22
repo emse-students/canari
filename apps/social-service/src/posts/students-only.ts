@@ -40,6 +40,7 @@ export function assertStudentsOnlyOffered(
     `[STUDENTS_ONLY] refused on a ${associationType === null ? 'personal post' : `post of an entity of type ${associationType}`}`
   );
   throw new BadRequestException({
+    statusCode: 400,
     code: STUDENTS_ONLY_NOT_OFFERED,
     message: 'Only an association or a list may publish a post for students only.',
   });

@@ -5,6 +5,7 @@
   import { fade, scale as scaleTransition } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import {
     createBoard,
     revealCell,
@@ -79,10 +80,11 @@
     haptic,
   } from '$lib/minesweeper/haptics';
   import { LongPress } from '$lib/minesweeper/longPress';
+  import { isDoubleFlag, type LastFlag } from '$lib/minesweeper/doubleFlag';
+  import { chordsOnPress } from '$lib/minesweeper/chordOnPress';
   import type { Insets } from '$lib/minesweeper/view';
   import { VIEW_TRANSITION_BASE_MS, MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
   import {
-    ArrowLeft,
     Bomb,
     ChevronUp,
     Flag,
@@ -834,6 +836,17 @@
     handlePostMove();
   }
 
+  /** The last flag toggle by pointer, so a double click does not put the flag on and straight off. */
+  let lastFlag: LastFlag | null = null;
+
+  /** `flag` for a click, a tap or a hold: a second toggle of the same cell too soon is a double click and is dropped. The keys call `flag` itself. */
+  function flagByPointer(x: number, y: number) {
+    const now = performance.now();
+    if (isDoubleFlag(lastFlag, y * board.width + x, now)) return;
+    lastFlag = { cell: y * board.width + x, at: now };
+    flag(x, y);
+  }
+
   function flag(x: number, y: number) {
     if (board.status !== 'playing') return;
     const cell = board.cells[y * board.width + x];
@@ -859,7 +872,7 @@
   function primaryAction(x: number, y: number) {
     if (shortPressFlags(y * board.width + x)) {
       buzz(HAPTIC_FLAG);
-      flag(x, y);
+      flagByPointer(x, y);
     } else {
       void digWithSeedIfNeeded(x, y);
     }
@@ -871,7 +884,7 @@
    */
   function secondaryAction(x: number, y: number) {
     if (!board.minesPlaced || flagPrimary) void digWithSeedIfNeeded(x, y);
-    else flag(x, y);
+    else flagByPointer(x, y);
   }
 
   /** The cell a pointer event landed on, by delegation from the grid; null off any cell. */
@@ -974,6 +987,14 @@
     const i = cellIndexOf(e);
     if (i === null) return;
     clearLongPressTimer();
+    if (chordsOnPress(board, i, vp.scale, vp.fitScale)) {
+      // The chord runs on the touch itself (owner, 2026-12-19): no waiting for the release or the long press.
+      console.debug('[minesweeper] chord on press', { cell: i });
+      longPress.fired = true; // the click that ends this press is the chord's, not a second action
+      countCellTap(i);
+      void digWithSeedIfNeeded(i % board.width, Math.floor(i / board.width));
+      return;
+    }
     const rect = vp.viewportEl?.getBoundingClientRect();
     if (rect) pressRing = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     longPress.arm(i);
@@ -1152,14 +1173,10 @@
                 unlocked={[...winAchievements, ...declaredAchievements]}
               />
             {/if}
-            <button
-              type="button"
-              onclick={newGame}
-              class="bg-accent text-on-accent hover:bg-accent-hover mt-1 flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-bold transition-colors"
-            >
+            <Button type="button" onclick={newGame} class="mt-1">
               <RotateCcw size={15} strokeWidth={2.5} />
               {m.minesweeper_new_game()}
-            </button>
+            </Button>
           </div>
         </div>
       {/if}
@@ -1171,14 +1188,14 @@
     >
       <div class="flex min-w-0 items-center gap-2">
         <!-- A link, not a button: Back goes to the page the player came from (`data-back-link`). -->
-        <a
+        <BackArrow
           href={resolve('/games')}
-          data-back-link
-          aria-label={m.minesweeper_close()}
+          glyph={X}
+          iconSize={18}
+          variant="bare"
+          label={m.minesweeper_close()}
           class="ui-icon-button ms-chip text-text-main pointer-events-auto rounded-full shadow-sm backdrop-blur-sm"
-        >
-          <X size={18} />
-        </a>
+        />
         <div
           class="ms-chip text-text-main pointer-events-auto flex h-11 items-center gap-3 rounded-full pl-3.5 text-sm font-bold shadow-sm backdrop-blur-sm md:h-[2.375rem]"
         >
@@ -1191,25 +1208,26 @@
           >
             <Bomb size={16} class="text-cn-dark" />
             <!-- Reserved for three digits: the pill must not widen or narrow while the count falls (D7). -->
-            <span class="inline-block min-w-[3ch] text-right tabular-nums"
-              >{remainingMines(board)}</span
-            >
+            <span class="inline-block min-w-[3ch] text-right tabular-nums">
+              {remainingMines(board)}
+            </span>
             {#if hint?.kind === 'counter'}
               <span class="sr-only">{m.minesweeper_hint_counter_cue()}</span>
             {/if}
           </span>
           <span class="text-text-muted flex items-center gap-1 font-mono leading-none tabular-nums">
             <Timer size={15} />
-            <span class="inline-block min-w-[7ch]"
-              >{m.minesweeper_time({ time: formatDurationMs(elapsedMs) })}</span
-            >
+            <span class="inline-block min-w-[7ch]">
+              {m.minesweeper_time({ time: formatDurationMs(elapsedMs) })}
+            </span>
           </span>
           {#if rankedMode}
             <span title={m.minesweeper_ranked()} role="img" aria-label={m.minesweeper_ranked()}>
               <Trophy size={14} class="text-accent-icon" />
             </span>
           {/if}
-          <button
+          <Button
+            variant="bare"
             type="button"
             onclick={newGame}
             aria-label={m.minesweeper_new_game()}
@@ -1217,11 +1235,12 @@
             class="ui-icon-button text-cn-dark hover:bg-accent/20 rounded-full transition-colors"
           >
             <RotateCcw size={16} strokeWidth={2.5} />
-          </button>
+          </Button>
         </div>
       </div>
       <div class="flex items-center gap-2">
-        <button
+        <Button
+          variant="bare"
           type="button"
           onclick={() => (showSettings = true)}
           aria-label={m.minesweeper_settings()}
@@ -1229,17 +1248,18 @@
           class="ui-icon-button ms-chip text-text-main pointer-events-auto rounded-full shadow-sm backdrop-blur-sm"
         >
           <Settings size={18} />
-        </button>
+        </Button>
         <!-- The ranking is the Games page, the one leaderboard (owner, 2026-11-13). -->
-        <a
+        <BackArrow
           href={resolve('/games')}
-          data-back-link
-          aria-label={m.minesweeper_leaderboard()}
+          glyph={Trophy}
+          variant="bare"
+          label={m.minesweeper_leaderboard()}
           title={m.minesweeper_leaderboard()}
+          strokeWidth={2.5}
+          iconSize={20}
           class="ui-icon-button bg-accent text-on-accent hover:bg-accent-hover pointer-events-auto rounded-full shadow-sm transition-colors"
-        >
-          <Trophy size={20} strokeWidth={2.5} />
-        </a>
+        />
       </div>
     </div>
 
@@ -1266,7 +1286,8 @@
 
     <!-- Mode button, within thumb reach: what a short press does (a long press does the other). -->
     <div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center gap-2 p-3">
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={toggleFlagPrimary}
         aria-pressed={flagPrimary}
@@ -1282,10 +1303,11 @@
           <Pickaxe size={18} strokeWidth={2.5} />
           {m.minesweeper_mode_dig()}
         {/if}
-      </button>
+      </Button>
       <!-- ONE pastille for the mode (owner, 2026-11-26): the current mode, a tap opens the mode modal.
            After the first dig it only reminds (the board was generated for it), so it loses its chevron. -->
-      <button
+      <Button
+        variant="bare"
         type="button"
         onclick={() => (showModeModal = true)}
         disabled={modeLocked}
@@ -1300,26 +1322,20 @@
         {playModeShortLabel(mode)}
         <!-- The chevron keeps its room once the mode is locked, so the pill and the bar do not re-centre at the first dig (D7). -->
         <ChevronUp size={16} strokeWidth={2.5} class={modeLocked ? 'invisible' : ''} />
-      </button>
+      </Button>
       {#if hintOffered}
         <!-- The miner's lamp (unranked only; owner, 2026-11-27, was a bulb): lights what justifies the next certain move, never the move.
-             The chip is the wrapper because `.ms-chip` is scoped here and cannot reach into `Button`. -->
-        <div
-          class="ms-chip pointer-events-auto rounded-full shadow-md backdrop-blur-sm {hintReady
-            ? ''
-            : 'opacity-50'}"
+             Disabled while no move is certain: the bare Button dims itself. -->
+        <Button
+          variant="bare"
+          onclick={showHint}
+          disabled={!hintReady}
+          aria-label={m.minesweeper_hint()}
+          title={m.minesweeper_hint()}
+          class="ms-chip text-text-main pointer-events-auto flex h-12 w-12 items-center justify-center rounded-full shadow-md backdrop-blur-sm"
         >
-          <Button
-            variant="bare"
-            onclick={showHint}
-            disabled={!hintReady}
-            aria-label={m.minesweeper_hint()}
-            title={m.minesweeper_hint()}
-            class="text-text-main flex h-12 w-12 items-center justify-center rounded-full"
-          >
-            <MinerLamp lit={hint !== null} size={26} />
-          </Button>
-        </div>
+          <MinerLamp lit={hint !== null} size={26} />
+        </Button>
       {/if}
     </div>
 
@@ -1330,14 +1346,12 @@
         transition:fade={{ duration: animationMs(150, settings.animations) }}
       >
         <div class="flex shrink-0 items-center gap-2 p-2">
-          <button
-            type="button"
+          <BackArrow
+            variant="bare"
             onclick={() => (showSettings = false)}
-            aria-label={m.minesweeper_leaderboard_back()}
+            label={m.minesweeper_leaderboard_back()}
             class="ui-icon-button text-text-main hover:bg-cn-bg rounded-full transition-colors"
-          >
-            <ArrowLeft size={20} />
-          </button>
+          />
           <h2 class="text-cn-dark text-base font-semibold">{m.minesweeper_settings()}</h2>
         </div>
         <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4">
@@ -1354,7 +1368,8 @@
               {m.minesweeper_controls_keys()}
             </p>
           {/if}
-          <button
+          <Button
+            variant="bare"
             type="button"
             role="switch"
             aria-checked={settings.doubleTapZoom}
@@ -1376,9 +1391,10 @@
             >
               {settings.doubleTapZoom ? m.minesweeper_setting_on() : m.minesweeper_setting_off()}
             </span>
-          </button>
+          </Button>
 
-          <button
+          <Button
+            variant="bare"
             type="button"
             role="switch"
             aria-checked={settings.haptics}
@@ -1395,7 +1411,7 @@
             >
               {settings.haptics ? m.minesweeper_setting_on() : m.minesweeper_setting_off()}
             </span>
-          </button>
+          </Button>
 
           <div class="ms-tile rounded-lg px-3 py-3">
             <label class="flex items-center justify-between gap-3" for="ms-long-press">
@@ -1425,7 +1441,8 @@
             </p>
             <div role="radiogroup" class="bg-cn-surface flex gap-1 rounded-full p-1">
               {#each ANIMATION_SPEEDS as speed (speed)}
-                <button
+                <Button
+                  variant="bare"
                   type="button"
                   role="radio"
                   aria-checked={settings.animations === speed}
@@ -1436,7 +1453,7 @@
                     : 'text-text-muted hover:text-text-main'}"
                 >
                   {animationLabel(speed)}
-                </button>
+                </Button>
               {/each}
             </div>
           </div>
@@ -1459,12 +1476,12 @@
 <style>
   /* FLAT TONAL, like the cells (user's pick, 2026-11-04): no borders anywhere in the section. A tile is
      the surface pulled 7% toward the text colour, so one rule follows both themes. */
-  .ms-tile {
+  :global(.ms-tile) {
     background: color-mix(in srgb, var(--text-main) 7%, var(--cn-surface));
   }
 
   /* The same tone for what floats over the board, a little translucent so the board shows through. */
-  .ms-chip {
+  :global(.ms-chip) {
     background: color-mix(
       in srgb,
       color-mix(in srgb, var(--text-main) 9%, var(--cn-surface)) 92%,

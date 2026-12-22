@@ -1,22 +1,8 @@
 ## P2 - Auth: credential-less refresh, sign-out, rotation and the sign-in return path
 
-target: 1.11.3
+target: 1.12.2
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
-
-### P2 - An iPhone on 1.10.0 still sends a refresh with no credential to production
-
-Found 2026-12-11 ([readings](../device-readings-1-10-1-prod.md)): over ~34 h of production core-service log,
-3 of the 92 `Refresh refused for the NATIVE app ... x-canari-refresh=absent` lines came from
-`client=1.10.0 origin=tauri://localhost`, a build that carries the signed-out fix
-(`recoverSessionWithoutSavedUser`, [sessions](../sessions.md#the-credential-a-client-carries-itself)), at about
-03:00 to 03:35 on two nights: probably a background or resume refresh by a session whose carried credential is
-gone, NOT the cold start the fix covers (a guess to confirm).
-
-**To do.** Name the client path that refreshes at resume or in the background without checking that a
-credential is held (compare `recoverSessionWithoutSavedUser` with the resume and push-wake paths), prove it with
-a unit test that fails without the guard, and re-count the line on the first production window after the fix
-(baseline 92 lines in 34 h, the rest web tabs and Android builds where a cookie can exist).
 
 ### P2 - An unclean kill of a browser inside ~30 s of a rotation signs the user out (KILL-2, 2026-10-25; design after the stable)
 
@@ -34,9 +20,12 @@ presents a token two generations old (`presented=older`) and signs out, at will.
 multi-tab desktop browser presented the token from BEFORE a rotation 85 minutes later (`presented=previous
 rotatedAgo=5095s`), so the hole bites without a kill too (which tab held the stale copy is unread).
 
-**Candidate fix (the item to build, needs an Opus security review, ships with a stable):** do not rotate when the
-last rotation is younger than the grace window, so a client cannot fall two generations behind; weigh it against
-how strict replay detection is, since the window then also widens what a stolen cookie gets. The 2026-12-02
+**Decided (owner, 2026-12-21) and BUILT (this chantier, ships with a stable after an Opus security review):** the
+server does not rotate when the last rotation is under 60 s old (`MIN_ROTATION_INTERVAL_SECONDS`, the condition
+in the rotating `UPDATE`; [sessions](../sessions.md#rotation-replay-and-the-race)). Only the CURRENT token skips
+the rotation; reuse of any rotated-out token is classified as before. What is left: the rig's KILL-2 row on dev
+against the build, and the two cases below. For the record, the weighing: the window also widens what a stolen
+CURRENT cookie gets, by at most 60 s. The 2026-12-02
 receipt rule ([proof of receipt](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02))
 does not close it (a browser that used the new token and then lost the cookie commit still presents a previous
 one). Check: a core-service test where a refresh inside the window returns the current token unchanged, and the
@@ -67,8 +56,22 @@ A restore key dies with the session that registered it (`ON DELETE CASCADE`), an
 session under a deadline (`clearAuthUnderway`). Past the deadline the row lives on for its 7-day idle life, and so
 does the key's copy in a Google backup taken before the sign-out: a new phone restored from it would restore a
 session its owner signed out of (the phone that signed out cannot: `canari_restore_attempted` is written at every
-sign-out). **Remedy, not built:** a durable sign-out - the revocation kept and retried until a status answers it -
-a sessions change ([account-restore](../account-restore.md#threat-model)).
+sign-out). **Built (owner decision 2026-12-21):** where the app carries its own credential (iOS, a desktop
+`tauri://` build, a plain-HTTP estate) the sign-out parks the token in the protected store file until
+a status FROM THE SERVER answers its revocation (an edge status or a 5xx keeps it), retried once at start and on `online`
+([account-restore](../account-restore.md#threat-model)).
+
+**Still open - Android, the platform that holds restore keys (design chosen by the lead, 2026-12-22, reversible, NOT built):**
+its session is an HttpOnly cookie the page cannot read, so there is no token to park. Chosen route (a):
+a native read of the cookie at sign-out (`CookieManager.getCookie`), the value parked in a protected
+file EXCLUDED from Android Auto Backup, the jar cookie expired in the same step, and the retry
+presenting that exact value, never through the WebView jar - either through the native HTTP client with
+an explicit `Cookie` header, or by letting `/logout` accept `X-Canari-Refresh` from the Android origin.
+Why: the retry must present the credential of the session that signed out, and no credential must
+outlive the sign-out in a place a backup carries. Route (b), a revocation by session id, is REJECTED:
+a session id is not a secret, so a route taking it would let anyone who learns one end that session,
+and nothing proves the caller is the device that signed out. The answer rule is the one of the
+[decision](../decisions/2026-12-22/durable-sign-out-server-answer.md).
 
 ### P3 - a success-page poll during a retry is a second trigger of the self-caused cancel (review of #2210, 2026-10-21)
 
@@ -88,7 +91,7 @@ seat-hold test interleaving the poll with `duringCancel`. Payments mechanism:
 (`socket_token` in `apps/chat-gateway/src/handlers.rs`), because a client that cannot keep the `canari_ws_token`
 cookie has no other place on an upgrade request. Every log that prints a request line must be redacted on its own
 (the access log map `$logged_request_uri`; the error log of those two locations set to `crit`,
-[logging](../infrastructure/logging.md#the-error-log-of-a-websocket-location-2026-11-13)): a guard to keep, not a
+[logging](../infrastructure/logging.md#the-error-log-of-a-websocket-location)): a guard to keep, not a
 property of the design.
 
 **Build: no credential in a URL at all**, in one of two shapes, chosen by a measurement on both phones: a

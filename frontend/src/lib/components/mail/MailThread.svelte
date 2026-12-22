@@ -531,9 +531,9 @@
                   <span class="text-text-muted text-fade text-sm">{message.fragment}</span>
                 </span>
                 <MailReactionChips chips={folded.chips.get(message.id) ?? []} {self} compact />
-                <span class="text-text-muted shrink-0 text-xs"
-                  >{mailListDate(message.date, Date.now())}</span
-                >
+                <span class="text-text-muted shrink-0 text-xs">
+                  {mailListDate(message.date, Date.now())}
+                </span>
               </Button>
             {:else}
               <article
@@ -558,11 +558,12 @@
                       <span class="flex items-baseline gap-2">
                         <span
                           class="text-text-main text-fade min-w-0 flex-1 text-base font-extrabold"
-                          >{senderName}</span
                         >
-                        <span class="text-text-muted shrink-0 text-xs"
-                          >{mailFullDate(message.date)}</span
-                        >
+                          {senderName}
+                        </span>
+                        <span class="text-text-muted shrink-0 text-xs">
+                          {mailFullDate(message.date)}
+                        </span>
                       </span>
                       {#if sender}
                         <span class="text-text-muted text-fade text-xs">{sender.address}</span>
@@ -577,9 +578,9 @@
                         aria-expanded={open}
                         data-mail-recipients-toggle
                       >
-                        <span class={open ? 'break-words whitespace-pre-line' : 'text-fade'}
-                          >{recipientsLine(message, open)}</span
-                        >
+                        <span class={open ? 'break-words whitespace-pre-line' : 'text-fade'}>
+                          {recipientsLine(message, open)}
+                        </span>
                         <ChevronDown
                           size={14}
                           class="mt-px shrink-0 {open ? 'rotate-180' : ''}"
@@ -698,12 +699,12 @@
                               {/if}
                             </span>
                             <span class="flex min-w-0 flex-col">
-                              <span class="text-text-main text-fade max-w-48 text-sm font-bold"
-                                >{attachment.filename}</span
-                              >
-                              <span class="text-text-muted text-xs"
-                                >{formatFileSize(attachment.size)}</span
-                              >
+                              <span class="text-text-main text-fade max-w-48 text-sm font-bold">
+                                {attachment.filename}
+                              </span>
+                              <span class="text-text-muted text-xs">
+                                {formatFileSize(attachment.size)}
+                              </span>
                             </span>
                           </Button>
                           {#if openable}

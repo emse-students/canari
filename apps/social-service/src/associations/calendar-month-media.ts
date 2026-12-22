@@ -133,6 +133,7 @@ export class CalendarMonthMedia {
         `[AGENDA_MONTH] claim unanswered, the write is refused: ${describeHttpError(err)}`
       );
       throw new ServiceUnavailableException({
+        statusCode: 503,
         code: CALENDAR_MONTH_ERROR.TRY_AGAIN,
         message: 'The media service did not answer; try again',
       });
@@ -143,6 +144,7 @@ export class CalendarMonthMedia {
         `[AGENDA_MONTH] claim refused: ${refused.map((id) => id.slice(0, 8)).join(', ')} not user=${actorId.slice(0, 8)}'s fresh calendar upload for space=${spaceId.slice(0, 8)}`
       );
       throw new BadRequestException({
+        statusCode: 400,
         code: CALENDAR_MONTH_ERROR.MEDIA_NOT_YOURS,
         message: 'A month may cite only an upload made for it',
       });

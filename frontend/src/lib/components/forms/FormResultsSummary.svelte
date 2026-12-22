@@ -152,8 +152,10 @@
                         class="px-2 py-1.5 text-center tabular-nums {count > 0
                           ? 'text-text-main font-bold'
                           : 'text-text-muted'}"
-                        data-testid="matrix-cell-{index}-{c}">{count}</td
+                        data-testid="matrix-cell-{index}-{c}"
                       >
+                        {count}
+                      </td>
                     {/each}
                   </tr>
                 {/each}
@@ -191,8 +193,10 @@
                             class={row.units[c] > 0
                               ? 'text-text-main font-bold'
                               : 'text-text-muted'}
-                            data-testid="grid-cell-{key}">{row.units[c]}</span
+                            data-testid="grid-cell-{key}"
                           >
+                            {row.units[c]}
+                          </span>
                         {/if}
                       </td>
                     {/each}
