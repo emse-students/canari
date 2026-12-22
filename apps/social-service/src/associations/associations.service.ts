@@ -6265,7 +6265,7 @@ ${rejectionReason}`
    *   "active" notice and the replay rule are the ones above, and the held-by-lydia rule (which now
    *   applies ONLY to the standby, below) is skipped for it: a later VALIDATED switches again (the owner's decision). The delegates are told only
    *   when their collecting changed (the historical account was not ready);
-   * - `request-refused` (error 5) on the Business a switch made active SWITCHES BACK to the
+   * - `request-refused` (error 5 or 104) on the Business a switch made active SWITCHES BACK to the
    *   historical account (`switched-back`), with a bell row to every global admin; the caller
    *   re-issues the same payment on it once. A 2701 is the ordinary revert (a pause): routing around
    *   Lydia's block onto another account is not the bridge's to decide.
@@ -6554,7 +6554,7 @@ ${rejectionReason}`
     } else {
       this.logger.error(
         `${LYDIA_READINESS_LOG_TAG} holder ${sanitizeLog(holder.id)} reverted: request/do answered ` +
-          `error ${cause === 'request-blocked' ? '2701' : '5'} (${where}); before: ${before}; ` +
+          `error ${cause === 'request-blocked' ? '2701' : '5 or 104'} (${where}); before: ${before}; ` +
           `${withheld} on-sale product(s) withheld; ${admins} global admin(s) told; ${notices}`
       );
     }
@@ -6665,7 +6665,7 @@ ${rejectionReason}`
       }
       await this.countBridgeReissue(manager, associationId);
       this.logger.warn(
-        `${LYDIA_BRIDGE_LOG_TAG} association ${sanitizeLog(associationId)}: error 5 on its enrolled ` +
+        `${LYDIA_BRIDGE_LOG_TAG} association ${sanitizeLog(associationId)}: error 5 or 104 on its enrolled ` +
           `Business, already switched back by a concurrent refusal (${where}) - the payment is ` +
           `re-issued on the historical account`
       );
@@ -6825,7 +6825,7 @@ ${rejectionReason}`
   ): Promise<void> {
     this.logger.error(
       `${LYDIA_BRIDGE_LOG_TAG} association ${sanitizeLog(holder.id)} switched BACK to its ` +
-        `historical account: request/do answered error 5 on the enrolled Business a switch had made ` +
+        `historical account: request/do answered error 5 or 104 on the enrolled Business a switch had made ` +
         `active (${where}); switch back #${back.switchBackCount}; the SAME payment is re-issued on ` +
         `the historical account (the owner's decision for this bridge, 2026-11-13 - not a fallback); ` +
         `the historical account is ${back.historicalReady ? 'ready' : `NOT ready, ${back.withheld} on-sale product(s) withheld`}; ` +
@@ -6899,7 +6899,7 @@ ${rejectionReason}`
    * ERROR line, not a second answer.
    *
    * Answers whether the caller RE-ISSUES the same payment, once, on the account that collects now:
-   * true only when the refusal was error 5 on a bridge's enrolled Business and the historical
+   * true only when the refusal was error 5 or 104 on a bridge's enrolled Business and the historical
    * account collects again (`switched-back`) - the owner's decision for the bridge (2026-11-13).
    * Error 5 is answered before any request exists, so the re-issue charges nobody twice.
    */

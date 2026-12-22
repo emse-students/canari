@@ -5529,9 +5529,10 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
 
     it.each([
       ['LYDIA_BUSINESS_NOT_VALIDATED', 'request-refused', 'PAYMENTS_BLOCKED'],
+      ['LYDIA_BUSINESS_UNKNOWN', 'request-refused', 'PAYMENTS_BLOCKED'],
       ['LYDIA_BUSINESS_BLOCKED', 'request-blocked', 'PAYMENTS_BLOCKED'],
     ])(
-      'core`s %s (error 5 / 2701): the attempt released, the HOLDER reverted (%s), the payer`s typed 409 %s',
+      'core`s %s (error 5 / 104 / 2701): the attempt released, the HOLDER reverted (%s), the payer`s typed 409 %s',
       async (coreCode, cause, payerCode) => {
         const t = setup();
         (t.httpService.post as jest.Mock).mockImplementationOnce(() =>
@@ -5576,7 +5577,7 @@ describe('ProductsService cotisation gating/pricing and Cercle re-gating', () =>
             },
           })
         );
-      // The revert answers true: error 5 on a bridge's just-switched Business, switched back.
+      // The revert answers true: error 5 or 104 on a bridge's just-switched Business, switched back.
       (t.associationsService.revertLydiaReadinessAfterRefusal as jest.Mock).mockResolvedValue(true);
       (t.httpService.post as jest.Mock).mockImplementationOnce(error5);
       const opened = await t.checkout();

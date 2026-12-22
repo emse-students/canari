@@ -3576,6 +3576,7 @@ describe('FormsService - the seat a pending payment holds', () => {
     it.each([
       'PAYMENT_PROVIDER_REFUSED',
       'LYDIA_BUSINESS_NOT_VALIDATED',
+      'LYDIA_BUSINESS_UNKNOWN',
       'LYDIA_BUSINESS_BLOCKED',
       'AMOUNT_OUT_OF_RANGE',
       'CHECKOUT_REQUEST_INVALID',
@@ -4588,6 +4589,7 @@ describe('FormsService - the seat a pending payment holds', () => {
 
     it.each([
       ['member', 'LYDIA_BUSINESS_NOT_VALIDATED', 'request-refused', 'PAYMENTS_BLOCKED', 'form'],
+      ['member', 'LYDIA_BUSINESS_UNKNOWN', 'request-refused', 'PAYMENTS_BLOCKED', 'form'],
       ['guest', 'LYDIA_BUSINESS_BLOCKED', 'request-blocked', 'PAYMENTS_BLOCKED', 'form-guest'],
     ])(
       'a %s submit: the row released, the holder reverted on %s (%s), the typed 409 %s',

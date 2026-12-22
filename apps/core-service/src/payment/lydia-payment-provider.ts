@@ -207,9 +207,20 @@ export const LYDIA_BUSINESS_NOT_VALIDATED = 'LYDIA_BUSINESS_NOT_VALIDATED';
 /** The `code` (400) of a `request/do` Lydia answered with error 2701, a blocked Business. */
 export const LYDIA_BUSINESS_BLOCKED = 'LYDIA_BUSINESS_BLOCKED';
 
+/**
+ * The `code` (400) of a `request/do` Lydia answered with error 104, "Provider inconnu": the
+ * `vendor_token` sent names no Business this Provider owns (a Business created outside it, or on the
+ * other environment). Like error 5 it answers before any request exists. The buyer is not the
+ * cause: `request/do` sends the payer only as an EMAIL recipient (never a phone or a Lydia id), and
+ * the message names the provider. social-service reverts the holder's readiness on it. Mirrored in
+ * `libs/contracts/lydia-refusal-codes.json`.
+ */
+export const LYDIA_BUSINESS_UNKNOWN = 'LYDIA_BUSINESS_UNKNOWN';
+
 /** Lydia's `request/do` error codes that name the BUSINESS, not the request, and their typed code. */
 const LYDIA_BUSINESS_STATE_ERRORS: Readonly<Record<string, string>> = {
   '5': LYDIA_BUSINESS_NOT_VALIDATED,
+  '104': LYDIA_BUSINESS_UNKNOWN,
   '2701': LYDIA_BUSINESS_BLOCKED,
 };
 
@@ -513,7 +524,7 @@ export function redactForLog(data: Record<string, unknown>): Record<string, unkn
  *   webhook event once, it does not expose a "retrieve current status" call. The webhook is
  *   received (`lydia-business-webhook`): an UNSIGNED `BUSINESS_VALIDATED` marks the holder ready
  *   (risk accepted by the owner, 2026-10-30), `BUSINESS_UNVALIDATED` changes nothing; Lydia's
- *   error 5 / 2701 on a real `request/do` reverts it (`typedBusinessStateRefusal`).
+ *   error 5 / 104 / 2701 on a real `request/do` reverts it (`typedBusinessStateRefusal`).
  * - There are no saved payment methods: every purchase is its own `request/do` with payer
  *   interaction, there is no server-side vaulted instrument.
  * - `createCheckoutSession` requires `payerRecipient`: the payment controller builds it from the
@@ -789,8 +800,8 @@ export class LydiaPaymentProvider implements PaymentProvider {
   }
 
   /**
-   * A `request/do` refusal that names the BUSINESS (error 5, not validated; 2701, blocked) becomes
-   * its own typed 400 - `LYDIA_BUSINESS_NOT_VALIDATED` / `LYDIA_BUSINESS_BLOCKED`, `providerCode`
+   * A `request/do` refusal that names the BUSINESS (error 5, not validated; 104, unknown; 2701, blocked) becomes
+   * its own typed 400 - `LYDIA_BUSINESS_NOT_VALIDATED` / `LYDIA_BUSINESS_UNKNOWN` / `LYDIA_BUSINESS_BLOCKED`, `providerCode`
    * kept - so social-service reverts the holder's readiness on a CODE, never Lydia's sentence. Every
    * other failure is returned unchanged.
    */

@@ -46,7 +46,7 @@ export class Association {
 
   /**
    * Why `lydiaOnboardingComplete` last changed (migration 118): `webhook-validated`, `admin`,
-   * `request-refused` (Lydia's error 5 on a real `request/do`) or `request-blocked` (error 2701).
+   * `request-refused` (Lydia's error 5 or 104 on a real `request/do`) or `request-blocked` (error 2701).
    * Written ONLY by `AssociationsService.setLydiaReadiness`, in the statement that flips the flag.
    */
   @Column({ type: 'varchar', length: 32, nullable: true, insert: false, update: false })

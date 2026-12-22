@@ -2567,10 +2567,10 @@ export class ProductsService {
             lydiaRefusalDetail(err)
           );
           if (reissue && !bridgeReissue) {
-            // NOT a fallback: the owner's decision for the bridge, scoped to error 5 on the
+            // NOT a fallback: the owner's decision for the bridge, scoped to error 5 or 104 on the
             // Business a switch just made active, logged and counted (`reissueCount`).
             this.logger.warn(
-              `${LYDIA_BRIDGE_LOG_TAG} checkout ${checkout.id.slice(0, 8)}: error 5 on the ` +
+              `${LYDIA_BRIDGE_LOG_TAG} checkout ${checkout.id.slice(0, 8)}: error 5 or 104 on the ` +
                 `Business a bridge switch made active, switched back - the SAME purchase is ` +
                 `re-issued once on the historical account (nothing was issued on the first)`
             );
