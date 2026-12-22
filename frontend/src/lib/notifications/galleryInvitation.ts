@@ -26,7 +26,7 @@ export async function fetchGalleryInvitation(): Promise<boolean> {
 }
 
 /** Records the answer on the server: the card is never shown again. Throws on a failure. */
-export async function answerGalleryInvitation(): Promise<void> {
+async function answerGalleryInvitation(): Promise<void> {
   Log.d('galleryInvitation', 'answer recorded');
   await socialRequest<{ ok: boolean }>(`${PATH}/answer`, { method: 'POST' });
 }
