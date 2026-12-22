@@ -49,7 +49,7 @@
     "@fontsource/leckerli-one": "^5.3.1",
     "@huggingface/transformers": "4.3.2",
     "@humanspeak/svelte-markdown": "^2.5.0",
-    "@lucide/svelte": "^1.91.0",
+    "@lucide/svelte": "^1.94.0",
     "@sosweetham/tauri-plugin-system-components-api": "0.1.8",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-biometric": "^2.5.0",
