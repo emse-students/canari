@@ -74,6 +74,14 @@ export const LYDIA_BUSINESS_NOT_VALIDATED = 'LYDIA_BUSINESS_NOT_VALIDATED';
 export const LYDIA_BUSINESS_BLOCKED = 'LYDIA_BUSINESS_BLOCKED';
 
 /**
+ * Mirrors core-service's `LYDIA_PROVIDER_UNKNOWN`: `request/do` answered error 104, OUR Provider
+ * token is refused. A platform failure: it changes no association's readiness (never a
+ * `lydiaReadinessRefusal`), the checkout is released as unissued and the buyer reads the generic
+ * "payments unavailable" answer.
+ */
+export const LYDIA_PROVIDER_UNKNOWN = 'LYDIA_PROVIDER_UNKNOWN';
+
+/**
  * Mirrors core-service's `CHECKOUT_REQUEST_INVALID` (`lydia-payment-provider.ts`): core refused the
  * checkout on its own reading - a payload, an e-mail, a lifetime, its configuration - BEFORE calling
  * Lydia, so nothing was created there.
@@ -119,6 +127,7 @@ export function lydiaRefusalDetail(err: unknown): string | null {
  *   outside core's `LYDIA_HTTP_NOT_A_REFUSAL` (`postForm`);
  * - `LYDIA_BUSINESS_NOT_VALIDATED` / `LYDIA_BUSINESS_BLOCKED`: Lydia's error 5 / 2701, answered before
  *   any request exists;
+ * - `LYDIA_PROVIDER_UNKNOWN`: error 104, our Provider token refused, before any request exists;
  * - `AMOUNT_OUT_OF_RANGE`: core refused the amount before calling Lydia;
  * - `CHECKOUT_REQUEST_INVALID`: core refused the request on its own reading (a payload, an e-mail,
  *   a lifetime, its configuration) before calling Lydia.
@@ -130,6 +139,7 @@ export const CHECKOUT_REFUSAL_CODES: ReadonlySet<string> = new Set([
   PAYMENT_PROVIDER_REFUSED,
   LYDIA_BUSINESS_NOT_VALIDATED,
   LYDIA_BUSINESS_BLOCKED,
+  LYDIA_PROVIDER_UNKNOWN,
   AMOUNT_OUT_OF_RANGE,
   CHECKOUT_REQUEST_INVALID,
 ]);
@@ -241,6 +251,16 @@ export function mapCorePaymentError(err: unknown, logger: WarnLogger, what: stri
       `[${what}] payment provider refused the amount (allowed ${body.minCents}-${body.maxCents} cents): ${describeHttpError(err)}`
     );
     return amountOutOfRange(body.minCents, body.maxCents, message);
+  }
+  if (status === 400 && body.code === LYDIA_PROVIDER_UNKNOWN) {
+    // A platform failure, not the payer's request and not the association's state: generic answer.
+    logger.error(
+      `[${what}] our Lydia Provider token is refused (104) - every payment is down: ${describeHttpError(err)}`
+    );
+    return new BadGatewayException({
+      code: 'PAYMENT_SERVICE_UNAVAILABLE',
+      message: 'The payment service could not create the checkout session',
+    });
   }
   const readinessCause = status === 400 ? lydiaReadinessRefusal(err) : null;
   if (readinessCause) {
