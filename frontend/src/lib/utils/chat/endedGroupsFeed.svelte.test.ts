@@ -5,7 +5,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import type { EndedGroupsRead } from '../../mls-client/IMlsService';
 import { consumeEndedGroupsFeed } from './endedGroupsFeed';
 import { watchConversationEndings } from './conversationEndingsWatch.svelte';
-import { recordRekey, settleEndingFacts } from './endedConversations';
+import { recordRekey, serverEndingCount, settleEndingFacts } from './endedConversations';
 
 type Row = { id: string; lifecycle?: string };
 
@@ -188,7 +188,8 @@ describe('consumeEndedGroupsFeed', () => {
       acknowledgeEndedGroups: vi.fn().mockResolvedValue(undefined),
     };
     void consumeEndedGroupsFeed(mls, () => undefined);
-    await new Promise((r) => setTimeout(r, 20));
+    // Recorded, and the consumer is then parked on the takedown: with no watcher, nothing releases it.
+    await vi.waitFor(() => expect(serverEndingCount()).toBe(1));
     expect(mls.acknowledgeEndedGroups).not.toHaveBeenCalled();
     settleEndingFacts(false, new Map());
   });
@@ -213,11 +214,10 @@ describe('consumeEndedGroupsFeed', () => {
       acknowledgeEndedGroups: vi.fn().mockResolvedValue(undefined),
     };
     void consumeEndedGroupsFeed(mls, () => undefined);
-    await vi.waitFor(() => {
-      flushSync();
-      expect(mls.getEndedGroups).toHaveBeenCalled();
-    });
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(mls.getEndedGroups).toHaveBeenCalled());
+    // Awaiting the read's own promise resumes AFTER the consumer's continuation (queued first), so
+    // the entry is recorded and the consumer parked on the takedown before the watcher runs.
+    await mls.getEndedGroups.mock.results[0].value;
     flushSync();
     expect(ended).toEqual([]);
     // Nothing was taken down, so the cursor stays.
