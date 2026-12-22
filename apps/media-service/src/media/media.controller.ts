@@ -105,6 +105,25 @@ import { datingAccessToken, readAccessToken, type AccessCredential } from './acc
 import { assertMintableUserId } from './user-id';
 import { fetchLivesMode } from './lives-mode';
 import { fetchMediaMaxBytes } from './media-limit';
+import {
+  CalendarSheetClaimBodyDto,
+  DeleteLiveSegmentsBodyDto,
+  InitChunkedUploadBodyDto,
+  LiveIdBodyDto,
+  MediaIdsBodyDto,
+  OwnedMediaIdsBodyDto,
+  OwnerIdBodyDto,
+  PosterClaimBodyDto,
+  PublicImageSizeBodyDto,
+  PurgeItemsBodyDto,
+  PurgeReelsBodyDto,
+  ReclaimOrphansBodyDto,
+  RemovePublicAssetsBodyDto,
+  ReserveAssetDeletesBodyDto,
+  RetentionChangedBodyDto,
+  RetentionClassBodyDto,
+  SetRetentionClassBodyDto,
+} from './internal-bodies.dto';
 import { SINGLE_REQUEST_MAX_BYTES, SingleRequestBodyGuard } from './single-request-limit';
 import { handedRetention, mediaRetention, type MediaRetentionDays } from './retention-settings';
 import { requireUploadedFile, uploadedFileBuffer, uploadedFileMime } from './uploaded-file';
@@ -344,7 +363,7 @@ export class MediaController {
   )
   async upload(
     @UploadedFile() file: unknown,
-    @Body() body: { retentionClass?: unknown },
+    @Body() body: RetentionClassBodyDto,
     @Req() req: Request
   ): Promise<{ mediaId: string }> {
     const { sub: ownerId, issuedAt } = this.verifyCredential(req);
@@ -397,7 +416,7 @@ export class MediaController {
   async uploadPublic(
     @UploadedFile() file: unknown,
     @Req() req: Request,
-    @Body() body?: { size?: unknown }
+    @Body() body?: PublicImageSizeBodyDto
   ): Promise<{ mediaId: string }> {
     const { sub: uploaderId, issuedAt } = this.verifyCredential(req);
     const size = publicImageSize(body?.size);
@@ -450,7 +469,7 @@ export class MediaController {
   // ---------------------------------------------------------------------------
   @Post('upload/chunk/init')
   async initChunkedUpload(
-    @Body() body: { retentionClass?: unknown; totalBytes?: unknown } | undefined,
+    @Body() body: InitChunkedUploadBodyDto | undefined,
     @Req() req: Request
   ): Promise<{ uploadId: string }> {
     const { sub: ownerId, issuedAt } = this.verifyCredential(req);
@@ -508,7 +527,7 @@ export class MediaController {
   @Post('upload/chunk/:id/complete')
   async completeChunkedUpload(
     @Param('id') id: string,
-    @Body() body: { retentionClass?: unknown },
+    @Body() body: RetentionClassBodyDto,
     @Req() req: Request
   ): Promise<{ mediaId: string }> {
     const { sub: ownerId, issuedAt } = this.verifyCredential(req);
@@ -691,7 +710,7 @@ export class MediaController {
   @Post('internal/retention-changed')
   async retentionChanged(
     @Headers('x-internal-secret') internalSecret: string | undefined,
-    @Body() body?: unknown
+    @Body() body?: RetentionChangedBodyDto
   ): Promise<{ refreshed: boolean; readAt: string | null }> {
     assertInternalSecret(internalSecret);
     const refreshed = await mediaRetention.notice(handedRetention(body));
@@ -716,7 +735,7 @@ export class MediaController {
    */
   @Post('internal/retention-class')
   async setRetentionClass(
-    @Body() body: { mediaIds?: unknown; retentionClass?: unknown; onlyIfUnclassified?: unknown },
+    @Body() body: SetRetentionClassBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ changed: number }> {
     assertInternalSecret(internalSecret);
@@ -832,7 +851,7 @@ export class MediaController {
    */
   @Post('internal/promote-public')
   async promotePublic(
-    @Body() body: { mediaIds?: unknown },
+    @Body() body: MediaIdsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ promoted: number; refused: string[] }> {
     assertInternalSecret(internalSecret);
@@ -868,7 +887,7 @@ export class MediaController {
    */
   @Post('internal/public-asset-delete')
   async removePublicAssets(
-    @Body() body: { mediaIds?: unknown; includeVault?: unknown; token?: unknown },
+    @Body() body: RemovePublicAssetsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ deleted: string[]; refused: string[]; reservationLost: string[] }> {
     assertInternalSecret(internalSecret);
@@ -895,8 +914,7 @@ export class MediaController {
    */
   @Post('internal/public-asset-reservation')
   async reserveAssetDeletes(
-    @Body()
-    body: { mediaIds?: unknown; includeVault?: unknown; token?: unknown; action?: unknown },
+    @Body() body: ReserveAssetDeletesBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ reserved: string[]; gone: string[]; refused: string[]; released: number }> {
     assertInternalSecret(internalSecret);
@@ -937,7 +955,7 @@ export class MediaController {
    */
   @Post('internal/reclaim-orphans')
   async reclaimOrphans(
-    @Body() body: { apply?: unknown },
+    @Body() body: ReclaimOrphansBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ) {
     assertInternalSecret(internalSecret);
@@ -962,7 +980,7 @@ export class MediaController {
    */
   @Post('internal/owned-public')
   ownedPublic(
-    @Body() body: { mediaIds?: unknown; ownerId?: unknown },
+    @Body() body: OwnedMediaIdsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ owned: string[]; refused: string[] }> {
     assertInternalSecret(internalSecret);
@@ -982,7 +1000,7 @@ export class MediaController {
    */
   @Post('internal/owned')
   owned(
-    @Body() body: { mediaIds?: unknown; ownerId?: unknown },
+    @Body() body: OwnedMediaIdsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ owned: string[]; refused: string[] }> {
     assertInternalSecret(internalSecret);
@@ -1007,7 +1025,7 @@ export class MediaController {
    */
   @Post('internal/reel-claim')
   async claimReels(
-    @Body() body: { mediaIds?: unknown; ownerId?: unknown },
+    @Body() body: OwnedMediaIdsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ claimed: string[]; refused: string[]; expired: string[] }> {
     assertInternalSecret(internalSecret);
@@ -1027,8 +1045,7 @@ export class MediaController {
    */
   @Post('internal/poster-claim')
   async claimPosters(
-    @Body()
-    body: { mediaIds?: unknown; ownerId?: unknown; spaceId?: unknown; retentionClass?: unknown },
+    @Body() body: PosterClaimBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ claimed: string[]; refused: string[] }> {
     assertInternalSecret(internalSecret);
@@ -1051,7 +1068,7 @@ export class MediaController {
    */
   @Post('internal/poster-release')
   async releasePosters(
-    @Body() body: { mediaIds?: unknown },
+    @Body() body: MediaIdsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ released: string[]; refused: string[] }> {
     assertInternalSecret(internalSecret);
@@ -1081,7 +1098,7 @@ export class MediaController {
    */
   @Post('internal/calendar-sheet-claim')
   async claimCalendarSheets(
-    @Body() body: { mediaIds?: unknown; ownerId?: unknown; spaceId?: unknown },
+    @Body() body: CalendarSheetClaimBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ claimed: string[]; refused: string[] }> {
     assertInternalSecret(internalSecret);
@@ -1102,7 +1119,7 @@ export class MediaController {
    */
   @Post('internal/calendar-sheet-release')
   async releaseCalendarSheets(
-    @Body() body: { mediaIds?: unknown },
+    @Body() body: MediaIdsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ released: string[]; refused: string[] }> {
     assertInternalSecret(internalSecret);
@@ -1137,7 +1154,7 @@ export class MediaController {
    */
   @Post('internal/reel-purge')
   async purgeReels(
-    @Body() body: { items?: unknown; reason?: unknown },
+    @Body() body: PurgeReelsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ results: Record<string, ReelPurgeOutcome> }> {
     assertInternalSecret(internalSecret);
@@ -1166,7 +1183,7 @@ export class MediaController {
    */
   @Post('internal/chat-reel-purge')
   async purgeChatReels(
-    @Body() body: { items?: unknown },
+    @Body() body: PurgeItemsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ results: Record<string, ReelPurgeOutcome> }> {
     assertInternalSecret(internalSecret);
@@ -1187,7 +1204,7 @@ export class MediaController {
    */
   @Post('internal/own-archive-delete')
   async removeOwnArchives(
-    @Body() body: { items?: unknown },
+    @Body() body: PurgeItemsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ results: Record<string, 'deleted' | 'absent' | 'refused'> }> {
     assertInternalSecret(internalSecret);
@@ -1251,7 +1268,7 @@ export class MediaController {
   )
   async uploadFormFile(
     @UploadedFile() file: unknown,
-    @Body() body: { ownerId?: unknown },
+    @Body() body: OwnerIdBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined,
     @Headers('authorization') authorization: string | undefined
   ): Promise<{ mediaId: string; sizeBytes: number }> {
@@ -1280,7 +1297,7 @@ export class MediaController {
    */
   @Post('internal/form-file-purge')
   async purgeFormFiles(
-    @Body() body: { items?: unknown },
+    @Body() body: PurgeItemsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<{ results: Record<string, FormFilePurgeOutcome> }> {
     assertInternalSecret(internalSecret);
@@ -1345,7 +1362,7 @@ export class MediaController {
    */
   @Post('internal/live-purge')
   async purgeLive(
-    @Body() body: { liveId?: unknown },
+    @Body() body: LiveIdBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<LivePurgeResult> {
     assertInternalSecret(internalSecret);
@@ -1364,7 +1381,7 @@ export class MediaController {
    */
   @Post('internal/live-segments-delete')
   async deleteLiveSegments(
-    @Body() body: { liveId?: unknown; names?: unknown },
+    @Body() body: DeleteLiveSegmentsBodyDto,
     @Headers('x-internal-secret') internalSecret: string | undefined
   ): Promise<LiveTrimResult> {
     assertInternalSecret(internalSecret);
@@ -1483,7 +1500,7 @@ export class MediaController {
    */
   @Post('touch')
   async touch(
-    @Body() body: { mediaIds?: unknown },
+    @Body() body: MediaIdsBodyDto,
     @Req() req: Request
   ): Promise<{ refreshed: number; windows: Record<string, number | null> }> {
     this.verifyToken(req);

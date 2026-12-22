@@ -7,6 +7,7 @@ import {
   Logger,
   Post,
 } from '@nestjs/common';
+import { LydiaRefundBodyDto } from './lydia-bodies.dto';
 import { assertInternalSecret } from '../internal/internal-secret.util';
 import { parseLydiaOrderRef } from './lydia-order-ref';
 import { LYDIA_MAX_AMOUNT_CENTS } from './lydia-payment-provider';
@@ -32,10 +33,7 @@ export class RefundController {
   /** Body: `{ vendorToken, orderRef, amountCents }` - the order_ref in Canari's own grammar only. */
   @Post('refund')
   @HttpCode(200)
-  async refund(
-    @Body() body: { vendorToken?: unknown; orderRef?: unknown; amountCents?: unknown },
-    @Headers('x-internal-secret') secret?: string
-  ) {
+  async refund(@Body() body: LydiaRefundBodyDto, @Headers('x-internal-secret') secret?: string) {
     assertInternalSecret(secret);
     const vendorToken = typeof body?.vendorToken === 'string' ? body.vendorToken.trim() : '';
     const orderRef = typeof body?.orderRef === 'string' ? body.orderRef : '';

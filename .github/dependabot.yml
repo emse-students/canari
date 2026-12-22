@@ -96,12 +96,21 @@ updates:
       - "dependencies"
       - "frontend"
     open-pull-requests-limit: 5
+    # 2026-12-22: `dependency-type` is NOT supported for the bun ecosystem (Dependabot warns "The
+    # dependency-type option is not supported for the bun package manager ... This option will be
+    # ignored"). The two groups that used to sit here, `development-dependencies` and
+    # `production-dependencies`, therefore both matched EVERY dependency and their names lied: a
+    # production package could land in the "development" group. Groups here say only what bun can
+    # evaluate, the update type: one pull request for the minors, one for the patches, a major
+    # stays a single pull request. Do not bring `dependency-type` back for this ecosystem.
     groups:
-      development-dependencies:
-        dependency-type: "development"
-        update-types: ["minor", "patch"]
-      production-dependencies:
-        dependency-type: "production"
+      minor-updates:
+        patterns:
+          - "*"
+        update-types: ["minor"]
+      patch-updates:
+        patterns:
+          - "*"
         update-types: ["patch"]
 
   # --- Backend services (bun) -------------------------------------------------------------------
@@ -138,7 +147,7 @@ updates:
       - "backend"
     open-pull-requests-limit: 10
     # ORDER MATTERS: a dependency joins the FIRST group whose patterns match it, and the two
-    # catch-alls below match on `dependency-type` alone, so anything specific has to come first.
+    # catch-alls below match every package, so anything specific has to come first.
     groups:
       # A FRAMEWORK MOVES AS ONE PIECE OR IT DOES NOT MOVE.
       #
@@ -180,15 +189,22 @@ updates:
       # refused a minor, so on 2026-12-21 twelve single `@nestjs/*` pull requests opened (#5149 to
       # #5163), one per package per service, conflicting on the same package.json and bun.lock.
       # `exclude-patterns` takes @nestjs out of both, so the group above is the only one left for it.
-      development-dependencies:
+      #
+      # 2026-12-22: and since `dependency-type` is ignored, the two catch-alls are now what they
+      # always were, by update type, and named so: `minor-updates` and `patch-updates`, every
+      # dependency but @nestjs (the old `development-dependencies` and `production-dependencies`
+      # names claimed a split bun cannot make). Same shape on /frontend above.
+      minor-updates:
+        patterns:
+          - "*"
         exclude-patterns:
           - "@nestjs/*"
-        dependency-type: "development"
-        update-types: ["minor", "patch"]
-      production-dependencies:
+        update-types: ["minor"]
+      patch-updates:
+        patterns:
+          - "*"
         exclude-patterns:
           - "@nestjs/*"
-        dependency-type: "production"
         update-types: ["patch"]
 
   # The sign-in handoff's verifier, VENDORED byte-identically into each ecosystem site
