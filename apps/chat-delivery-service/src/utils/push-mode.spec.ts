@@ -2,12 +2,7 @@
 
 import type { Logger } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
-import {
-  ENVELOPE_WAKE_VERSION,
-  effectiveWakeVersion,
-  parseWakeVersion,
-  readPushMode,
-} from './push-mode';
+import { ENVELOPE_WAKE_VERSION, parseWakeVersion, readPushMode } from './push-mode';
 
 /**
  * The switch of the content-free wake-up push, read straight from `platform_config`
@@ -63,31 +58,20 @@ describe('parseWakeVersion', () => {
     });
   });
 
-  it('reads the step-1 declaration `wake: true` as version 1, and silence as 0', () => {
-    expect(parseWakeVersion({ wake: true })).toEqual({ version: 1, malformed: false });
-    expect(parseWakeVersion({ wake: 'yes' })).toEqual({ version: 0, malformed: false });
+  it('reads silence as 0, and no longer reads the step-1 `wake: true` (below the 1.12.0 floor)', () => {
     expect(parseWakeVersion({})).toEqual({ version: 0, malformed: false });
+    expect(parseWakeVersion({ wake: true } as object)).toEqual({
+      version: 0,
+      malformed: false,
+    });
   });
 
-  it('reads an unreadable version as 0 and says so, whatever `wake` says', () => {
+  it('reads an unreadable version as 0 and says so', () => {
     for (const wakeVersion of ['2', 1.5, -1, null]) {
-      expect(parseWakeVersion({ wake: true, wakeVersion })).toEqual({
+      expect(parseWakeVersion({ wakeVersion })).toEqual({
         version: 0,
         malformed: true,
       });
     }
-  });
-});
-
-/** Until `wakeCapable` is dropped, a row a pre-046 server re-registered must not be woken. */
-describe('effectiveWakeVersion', () => {
-  it('reads the version while wakeCapable agrees', () => {
-    expect(effectiveWakeVersion({ wakeVersion: 2, wakeCapable: true })).toBe(2);
-    expect(effectiveWakeVersion({ wakeVersion: 1, wakeCapable: true })).toBe(1);
-  });
-
-  it('reads 0 when a server that knows only wakeCapable wrote it false', () => {
-    expect(effectiveWakeVersion({ wakeVersion: 2, wakeCapable: false })).toBe(0);
-    expect(effectiveWakeVersion({ wakeVersion: 1, wakeCapable: false })).toBe(0);
   });
 });

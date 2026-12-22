@@ -97,12 +97,12 @@ export class PushToken {
   /**
    * Whether this device's binary understands a content-free wake-up push (migration 045).
    *
-   * Written on EVERY `POST /mls/push/register`, false unless the body says `wake: true`: an old build
+   * Written on EVERY `POST /mls/push/register`, false unless `wakeVersion >= 1` (a `wake: true`-only body writes false since WP-W3c step 1): an old build
    * and a downgrade are never sent a frame they would drop.
    *
-   * NO LONGER READ by this server: `wakeVersion` replaced it (migration 046). Still written
-   * (`wakeVersion >= 1`) so a rollback to a release that reads it sends the same pushes; dropped by
-   * its own held migration once no shipped server reads it (content-free push WP-W3c).
+   * READ BY NOTHING since WP-W3c step 1 (2026-12-22): `wakeVersion` replaced it (migration 046).
+   * Still written (`wakeVersion >= 1`) for one release, so a rollback to `1.12.1` (which reads it)
+   * sends the same pushes; dropped by its own held migration, once that release has shipped.
    */
   @Column({ type: 'boolean', default: false })
   wakeCapable: boolean;
