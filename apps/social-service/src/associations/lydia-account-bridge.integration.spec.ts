@@ -66,12 +66,6 @@ const error5 = () =>
     response: { status: 400, data: { code: 'LYDIA_BUSINESS_NOT_VALIDATED', providerCode: '5' } },
   });
 
-/** Core's answer to a `request/do` Lydia refused with error 104, "Provider inconnu": nothing issued either. */
-const error104 = () =>
-  Object.assign(new Error('refused'), {
-    response: { status: 400, data: { code: 'LYDIA_BUSINESS_UNKNOWN', providerCode: '104' } },
-  });
-
 maybe(
   'Lydia account bridge: a historical account until the enrolled Business is validated (PostgreSQL)',
   () => {
@@ -96,8 +90,6 @@ maybe(
       calls: [] as string[],
       issued: [] as string[],
       refusing: new Set<string>(),
-      /** What a token in `refusing` answers: error 5 unless a test says error 104. */
-      refusal: error5,
       holdRefusals: null as null | { expected: number; answer: Array<() => void> },
     };
     const post = (_url: string, body: { connectAccountId: string }): Observable<unknown> => {
@@ -105,14 +97,14 @@ maybe(
       const held = core.holdRefusals;
       if (core.refusing.has(body.connectAccountId) && held) {
         return new Observable((subscriber) => {
-          held.answer.push(() => subscriber.error(core.refusal()));
+          held.answer.push(() => subscriber.error(error5()));
           if (held.answer.length === held.expected) {
             core.holdRefusals = null;
             for (const answer of held.answer) answer();
           }
         });
       }
-      if (core.refusing.has(body.connectAccountId)) return throwError(core.refusal);
+      if (core.refusing.has(body.connectAccountId)) return throwError(error5);
       core.issued.push(body.connectAccountId);
       const n = core.issued.length;
       return of({
@@ -246,7 +238,6 @@ maybe(
       core.calls = [];
       core.issued = [];
       core.refusing.clear();
-      core.refusal = error5;
       core.holdRefusals = null;
       tell.mockClear();
       tellDelegation.mockClear();
@@ -485,11 +476,11 @@ maybe(
       );
       takeLogged(
         'error',
-        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 or 104 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #1; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
+        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #1; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
       );
       takeLogged(
         'warn',
-        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 or 104 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
+        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
       );
       takeLogged(
         'warn',
@@ -544,11 +535,11 @@ maybe(
       );
       takeLogged(
         'error',
-        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 or 104 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #2; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
+        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #2; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
       );
       takeLogged(
         'warn',
-        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 or 104 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
+        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
       );
       takeLogged(
         'warn',
@@ -650,11 +641,11 @@ maybe(
       );
       takeLogged(
         'error',
-        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 or 104 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #3; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
+        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #3; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
       );
       takeLogged(
         'warn',
-        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 or 104 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
+        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
       );
       takeLogged(
         'warn',
@@ -716,11 +707,11 @@ maybe(
       );
       takeEvery(
         'error',
-        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 or 104 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #\d+; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
+        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #\d+; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
       );
       takeEvery(
         'warn',
-        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 or 104 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
+        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
       );
     });
 
@@ -777,16 +768,16 @@ maybe(
       );
       takeLogged(
         'error',
-        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 or 104 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #9; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
+        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #9; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
       );
       takeLogged(
         'warn',
-        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 or 104 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/,
+        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/,
         3
       );
       takeLogged(
         'warn',
-        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36}: error 5 or 104 on its enrolled Business, already switched back by a concurrent refusal \(shop [0-9a-f-]{36}\) - the payment is re-issued on the historical account$/,
+        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36}: error 5 on its enrolled Business, already switched back by a concurrent refusal \(shop [0-9a-f-]{36}\) - the payment is re-issued on the historical account$/,
         2
       );
     });
@@ -844,11 +835,11 @@ maybe(
       );
       takeLogged(
         'error',
-        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 or 104 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #10; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
+        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #10; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
       );
       takeLogged(
         'warn',
-        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 or 104 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/,
+        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/,
         2
       );
       takeLogged(
@@ -867,7 +858,7 @@ maybe(
       );
       takeLogged(
         'error',
-        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 or 104 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #11; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
+        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #11; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
       );
     });
 
@@ -948,11 +939,11 @@ maybe(
       );
       takeLogged(
         'error',
-        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 or 104 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #12; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
+        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #12; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
       );
       takeLogged(
         'warn',
-        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 or 104 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
+        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
       );
       takeLogged(
         'warn',
@@ -1028,11 +1019,11 @@ maybe(
       );
       takeLogged(
         'error',
-        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 or 104 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #13; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is NOT ready, 51 on-sale product\(s\) withheld; 1 global admin\(s\) told$/
+        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #13; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is NOT ready, 51 on-sale product\(s\) withheld; 1 global admin\(s\) told$/
       );
       takeLogged(
         'warn',
-        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 or 104 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
+        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
       );
       takeLogged(
         'warn',
@@ -1084,48 +1075,6 @@ maybe(
       takeLogged(
         'error',
         /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 2701 \(shop blocked\); before: was marked by admin at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; 51 on-sale product\(s\) withheld; 1 global admin\(s\) told; managers told next$/
-      );
-    });
-
-    // Owner, 2026-12-22: Lydia's error 104 ("Provider inconnu": the Business is unknown to our
-    // Provider) is the same fact for the bridge as error 5 - an unknown Business cannot collect, the
-    // historical account can - so it switches back and re-issues the SAME purchase once.
-    it('error 104 on the switched-to Business switches back exactly as error 5 does: the SAME purchase is issued on the historical account', async () => {
-      await products.markLydiaReady(ENROLLED, 'admin', { path: 'admin' });
-      expect((await bridge()).state).toBe('switched');
-      // The historical account waits ready, as it does when the bridge is switched in practice.
-      await ds.query(
-        `UPDATE lydia_account_bridges SET "standbyReady" = true WHERE "associationId" = $1`,
-        [BDE]
-      );
-      const before = await bridge();
-      core.refusing.add(ENROLLED);
-      core.refusal = error104;
-      const item = await product(BDE, 'unknown-business');
-      const opened = await buy(BDE, item.id);
-      expect(core.calls).toEqual([ENROLLED, HISTORICAL]);
-      expect(core.issued).toEqual([HISTORICAL]);
-      expect(opened.checkoutId).toBeTruthy();
-      expect(await active()).toEqual({ token: HISTORICAL, ready: true });
-      expect(await bridge()).toMatchObject({
-        state: 'historical',
-        standbyReady: false,
-        standbyReadinessCause: 'request-refused',
-        switchBackCount: before.switchBackCount + 1,
-        reissueCount: before.reissueCount + 1,
-      });
-
-      takeLogged(
-        'warn',
-        /^\[SHOP\] checkout [0-9a-f]{6,8} released: the request was refused, none was issued$/
-      );
-      takeLogged(
-        'error',
-        /^\[LYDIA-BRIDGE\] association [0-9a-f-]{36} switched BACK to its historical account: request\/do answered error 5 or 104 on the enrolled Business a switch had made active \(shop [0-9a-f-]{36}\); switch back #14; the SAME payment is re-issued on the historical account \(the owner's decision for this bridge, 2026-11-13 - not a fallback\); the historical account is ready; 1 global admin\(s\) told$/
-      );
-      takeLogged(
-        'warn',
-        /^\[LYDIA-BRIDGE\] checkout [0-9a-f]{6,8}: error 5 or 104 on the Business a bridge switch made active, switched back - the SAME purchase is re-issued once on the historical account \(nothing was issued on the first\)$/
       );
     });
   }

@@ -2,8 +2,8 @@ import { ConflictException } from '@nestjs/common';
 
 /**
  * Why an association's `lydiaOnboardingComplete` last changed (migration 118). The two `request-*`
- * causes are Lydia's own answer to a real `request/do` (error 5, the Business is not
- * validated, or error 104, it is unknown to our Provider - both `request-refused`; error 2701, the Business is blocked), the only fact Lydia gives about a Business's state
+ * causes are Lydia's own answer to a real `request/do` (error 5, the Business is not validated;
+ * error 2701, the Business is blocked), the only fact Lydia gives about a Business's state
  * (lydia-api.md); `webhook-validated` is the UNSIGNED `BUSINESS_VALIDATED` webhook (risk accepted by
  * the owner, 2026-10-30), `admin` the global admin's "Valider l'onboarding".
  */
@@ -21,7 +21,7 @@ export const LYDIA_READINESS_CAUSES: readonly LydiaReadinessCause[] = [
   'request-blocked',
 ];
 
-/** Whether `cause` is Lydia's own refusal of a Business (error 5, 104 or 2701 on a real request). */
+/** Whether `cause` is Lydia's own refusal of a Business (error 5 or 2701 on a real request). */
 export function isLydiaRefusalCause(cause: LydiaReadinessCause | null | undefined): boolean {
   return cause === 'request-refused' || cause === 'request-blocked';
 }
@@ -36,7 +36,7 @@ export const LYDIA_READINESS_LOG_TAG = '[LYDIA-READINESS]';
  */
 export const PAYMENTS_NOT_ACTIVATED = 'PAYMENTS_NOT_ACTIVATED';
 
-/** The `code` of the same 409 when Lydia itself refused the Business (error 5, 104 or 2701 on a real request). */
+/** The `code` of the same 409 when Lydia itself refused the Business (error 5 or 2701 on a real request). */
 export const PAYMENTS_BLOCKED = 'PAYMENTS_BLOCKED';
 
 /**

@@ -5299,7 +5299,7 @@ export class FormsService {
           lydiaRefusalDetail(err)
         );
         if (!reissue) throw err;
-        // A bridge's switch back (owner, 2026-11-13): error 5 or 104 on the Business a switch made
+        // A bridge's switch back (owner, 2026-11-13): error 5 on the Business a switch made
         // active, answered before any request existed. The SAME answer is issued ONCE on the
         // account that collects now - re-resolved and re-checked, with a new order_ref - and a
         // refusal of that one is the ordinary revert below. NOT a fallback: logged and counted.
@@ -5307,7 +5307,7 @@ export class FormsService {
         const historical = await this.associationsService.getPaymentAccountId(form.associationId);
         if (!historical || historical === connectAccountId) throw err;
         this.logger.warn(
-          `${LYDIA_BRIDGE_LOG_TAG} submission ${submissionId}: error 5 or 104 on the Business a ` +
+          `${LYDIA_BRIDGE_LOG_TAG} submission ${submissionId}: error 5 on the Business a ` +
             `bridge switch made active, switched back - the SAME payment is re-issued once on ` +
             `the historical account (nothing was issued on the first)`
         );

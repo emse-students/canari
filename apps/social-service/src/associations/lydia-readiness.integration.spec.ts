@@ -340,7 +340,7 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
 
     takeLogged(
       'error',
-      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 or 104 \(shop checkout-it\); before: was marked by webhook-validated at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; 3 on-sale product\(s\) withheld; 1 global admin\(s\) told; managers told next$/
+      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 \(shop checkout-it\); before: was marked by webhook-validated at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; 3 on-sale product\(s\) withheld; 1 global admin\(s\) told; managers told next$/
     );
     takeLogged(
       'warn',
@@ -648,7 +648,7 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
       // VALIDATED then clear that refusal, is the race's to decide: 0 to 10 of each over the rounds.
       takeEvery(
         'error',
-        /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 or 104 \(shop race-\d+\); before: was marked by webhook-validated at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; 2 on-sale product\(s\) withheld; \d+ global admin\(s\) told; managers told next$/
+        /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 \(shop race-\d+\); before: was marked by webhook-validated at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; 2 on-sale product\(s\) withheld; \d+ global admin\(s\) told; managers told next$/
       );
       takeEvery(
         'warn',
@@ -675,7 +675,7 @@ maybe('Lydia readiness: one writer, the UPDATE decides (PostgreSQL)', () => {
 
       takeLogged(
         'error',
-        /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 or 104 \(shop\); before: was marked by webhook-validated at an unrecorded date; 0 on-sale product\(s\) withheld; 1 global admin\(s\) told; managers told next$/
+        /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 \(shop\); before: was marked by webhook-validated at an unrecorded date; 0 on-sale product\(s\) withheld; 1 global admin\(s\) told; managers told next$/
       );
     });
 

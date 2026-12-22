@@ -904,9 +904,7 @@ after error 5) updates the cause and its date, with no transition and no second 
   switch, LYDIA_PAYMENTS_NOTIFICATIONS_ENABLED)` when the kill switch is off. The anomalies
   of this path keep their level: the clear of a Lydia refusal and the bridge switch at WARN, the revert at ERROR.
 - **Reverted** when `request/do` answers **error 5** (not validated; core's typed
-  `LYDIA_BUSINESS_NOT_VALIDATED`), **error 104** (`Provider inconnu`, the vendor token names no Business
-  of our Provider; core's typed `LYDIA_BUSINESS_UNKNOWN`, 2026-12-22, [decision](../../decisions/2026-12-22/lydia-104-reverts-readiness.md);
-  the cause stored is `request-refused`, as for error 5) or **2701** (blocked; `LYDIA_BUSINESS_BLOCKED`), from the shop and
+  `LYDIA_BUSINESS_NOT_VALIDATED`) or **2701** (blocked; `LYDIA_BUSINESS_BLOCKED`), from the shop and
   from a form (member or guest): the unissued attempt is released, then the HOLDER of the vendor token
   the request went to (an approved parent's, when delegating) is set not ready, its on-sale products
   and its approved delegates' withheld in the same transaction - through `approvedDelegateIds`, the
@@ -924,7 +922,7 @@ after error 5) updates the cause and its date, with no transition and no second 
   an older native build draws it as the neutral unknown-type row, which still names the association.
   The managers' payments screen shows the pause with its cause and date, and says payments stay
   paused until a platform administrator re-checks the account with Lydia.
-- **The payer** reads the typed 409 `PAYMENTS_NOT_ACTIVATED` while the Business is not yet validated, and `PAYMENTS_BLOCKED` after Lydia refused it (error 5, 104 or 2701) with a neutral sentence (owner, 2026-12-10),
+- **The payer** reads the typed 409 `PAYMENTS_NOT_ACTIVATED` while the Business is not yet validated, and `PAYMENTS_BLOCKED` after Lydia refused it (error 5 or 2701) with a neutral sentence (owner, 2026-12-10),
   from `assertPaymentsReady`, `preparePurchase`, and `decidePurchase`, which re-reads the routing
   under the buyer's lock BEFORE the product's own flag: a revert committed while the purchase was
   being prepared answers the code, never "product not found", and issues no request (an integration
@@ -1808,8 +1806,8 @@ every readiness write, cashier claim and purchase decision already takes - the a
   "Valider l'onboarding" (who re-checked with Lydia) switches it: the same rule `held-by-lydia`
   applies to an active Business. A Business enrolled anew starts with no cause, so its first real
   VALIDATED switches.
-- **The re-issue is the OWNER'S EXPLICIT DECISION (2026-11-13), scoped to error 5 (and, since 2026-12-22,
-  error 104, which is `request-refused` too) on a just-switched Business. It is NOT a general fallback.** The SAME payment is re-issued at once, ONCE, on the
+- **The re-issue is the OWNER'S EXPLICIT DECISION (2026-11-13), scoped to error 5 on a just-switched
+  Business. It is NOT a general fallback.** The SAME payment is re-issued at once, ONCE, on the
   historical account: the shop re-opens the purchase from the start (`openCheckoutAttempt(...,
   bridgeReissue = true)`: re-resolved and re-decided, a new attempt row and `order_ref`), a form
   re-issues its answer with a new `order_ref` on the re-resolved account. Each is logged

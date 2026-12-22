@@ -423,7 +423,7 @@ maybe('a list collects through an accepted payment delegation (PostgreSQL)', () 
 
     takeLogged(
       'error',
-      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 or 104 \(shop\); before: no earlier marking on record; 2 on-sale product\(s\) withheld; 1 global admin\(s\) told; managers told next$/
+      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 \(shop\); before: no earlier marking on record; 2 on-sale product\(s\) withheld; 1 global admin\(s\) told; managers told next$/
     );
   });
 
@@ -490,7 +490,7 @@ maybe('a list collects through an accepted payment delegation (PostgreSQL)', () 
 
     takeLogged(
       'error',
-      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 or 104 \(shop\); before: was marked by admin at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; 3 on-sale product\(s\) withheld; 1 global admin\(s\) told; managers told next$/
+      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 \(shop\); before: was marked by admin at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; 3 on-sale product\(s\) withheld; 1 global admin\(s\) told; managers told next$/
     );
   });
 
@@ -538,7 +538,7 @@ maybe('a list collects through an accepted payment delegation (PostgreSQL)', () 
 
     takeLogged(
       'error',
-      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 or 104 \(form\); before: was marked by admin at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; 0 on-sale product\(s\) withheld; 1 global admin\(s\) told; managers told next$/
+      /^\[LYDIA-READINESS\] holder [0-9a-f-]{36} reverted: request\/do answered error 5 \(form\); before: was marked by admin at \d{4}-\d{2}-\d{2}T[0-9:.]+Z; 0 on-sale product\(s\) withheld; 1 global admin\(s\) told; managers told next$/
     );
     takeLogged(
       'warn',

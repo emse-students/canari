@@ -14,7 +14,7 @@ import {
   coreRefusedRequest,
   LYDIA_BUSINESS_BLOCKED,
   LYDIA_BUSINESS_NOT_VALIDATED,
-  LYDIA_BUSINESS_UNKNOWN,
+  LYDIA_PROVIDER_UNKNOWN,
   lydiaReadinessRefusal,
   lydiaRefusalDetail,
   mapCorePaymentError,
@@ -145,7 +145,6 @@ describe('the provider range mirrored from core-service', () => {
 describe('error 5 / 2701 - a request/do refused on the Business itself (lot 2)', () => {
   it.each([
     [LYDIA_BUSINESS_NOT_VALIDATED, 'request-refused', PAYMENTS_BLOCKED],
-    [LYDIA_BUSINESS_UNKNOWN, 'request-refused', PAYMENTS_BLOCKED],
     [LYDIA_BUSINESS_BLOCKED, 'request-blocked', PAYMENTS_BLOCKED],
   ])('core`s %s is the cause %s and the payer`s typed 409 %s', (coreCode, cause, socialCode) => {
     const err = coreAnswer(400, { code: coreCode, providerCode: '5', message: 'refused' });
@@ -155,6 +154,23 @@ describe('error 5 / 2701 - a request/do refused on the Business itself (lot 2)',
     expect(out).toBeInstanceOf(ConflictException);
     expect((out as ConflictException).getResponse()).toMatchObject({ code: socialCode });
     expect(log.warn).toHaveBeenCalled();
+  });
+
+  it('error 104 (our Provider token) is NEVER a readiness cause: generic 502, logged at ERROR', () => {
+    const err = coreAnswer(400, {
+      code: LYDIA_PROVIDER_UNKNOWN,
+      providerCode: '104',
+      message: 'Provider inconnu',
+    });
+    expect(lydiaReadinessRefusal(err)).toBeNull();
+    const log = logger();
+    const out = mapCorePaymentError(err, log as never, 'shop');
+    expect(out).toBeInstanceOf(BadGatewayException);
+    expect((out as BadGatewayException).getResponse()).toMatchObject({
+      code: 'PAYMENT_SERVICE_UNAVAILABLE',
+    });
+    expect(log.error).toHaveBeenCalled();
+    expect(coreRefusedRequest(err)).toBe(true);
   });
 
   it('classifies on the CODE, never on the sentence', () => {
@@ -176,7 +192,7 @@ describe('error 5 / 2701 - a request/do refused on the Business itself (lot 2)',
     ) as { core: Record<string, string>; social: Record<string, string> };
     expect(LYDIA_BUSINESS_NOT_VALIDATED).toBe(contract.core.businessNotValidated);
     expect(LYDIA_BUSINESS_BLOCKED).toBe(contract.core.businessBlocked);
-    expect(LYDIA_BUSINESS_UNKNOWN).toBe(contract.core.businessUnknown);
+    expect(LYDIA_PROVIDER_UNKNOWN).toBe(contract.core.providerUnknown);
     expect(Object.values(contract.social)).toEqual(
       expect.arrayContaining([PAYMENTS_NOT_ACTIVATED, PAYMENTS_BLOCKED, LYDIA_ENROLMENT_IN_FLIGHT])
     );
@@ -189,8 +205,8 @@ describe('coreRefusedRequest', () => {
   it.each([
     PAYMENT_PROVIDER_REFUSED,
     LYDIA_BUSINESS_NOT_VALIDATED,
-    LYDIA_BUSINESS_UNKNOWN,
     LYDIA_BUSINESS_BLOCKED,
+    LYDIA_PROVIDER_UNKNOWN,
     AMOUNT_OUT_OF_RANGE,
     CHECKOUT_REQUEST_INVALID,
   ])('reads a 400 typed %s as refused', (code) => {

@@ -266,7 +266,7 @@ describe('AssociationsService.setLydiaReadiness - one writer, the UPDATE decides
     expect(update).toHaveBeenCalledWith('withhold', [HOLDER, CLUB]);
     const error = logs.error.join('|');
     expect(error).toContain(
-      `holder ${HOLDER} reverted: request/do answered error 5 or 104 (shop checkout-1)`
+      `holder ${HOLDER} reverted: request/do answered error 5 (shop checkout-1)`
     );
     expect(error).toContain('before: was marked by webhook-validated at');
     expect(error).toContain('3 on-sale product(s) withheld');
