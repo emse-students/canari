@@ -221,7 +221,7 @@
           Log.d('ConversationMediaViewer', 'reaction bar reopened');
           barOpen = true;
         }}
-        class="absolute bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-full bg-black/60 p-2 text-white"
+        class="ui-icon-button bg-cn-scrim/60 absolute bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-full text-white"
       >
         <FaceSlightlySmilingPlus size={22} />
       </Button>
