@@ -3,8 +3,8 @@
 Closes the backlog entry split from [video-encode-quality](../2026-12-16/video-encode-quality.md). Media
 stay encoded ON THE DEVICE (charter principle 1, [principes](../../../principes.md)); storage is binding,
 so the question is the best quality per byte, never more bytes (principles 2 and 7: the essential is
-never lost, simple and light). Tools: [image-encode-quality](../../../tools/image-encode-quality/README.md),
-[voice-encode-quality](../../../tools/voice-encode-quality/README.md). Mechanism pages:
+never lost, simple and light). Tools: [image-encode-quality](../../../../tools/image-encode-quality/README.md),
+[voice-encode-quality](../../../../tools/voice-encode-quality/README.md). Mechanism pages:
 [video-preparation](../../frontend/video-preparation.md#images-and-voice-notes-measured-2026-12-22).
 
 ## Decided
