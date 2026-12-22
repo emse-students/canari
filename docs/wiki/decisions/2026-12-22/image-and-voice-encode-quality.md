@@ -84,9 +84,9 @@ cross-correlating the recording with the source.
 | Opus 24 | 23 | 0.9793 | 0.9599 | 7.8 |
 | Opus 16 | 16 | 0.9596 | 0.9261 | 8.6 |
 | AAC (Chrome's), default / 128 | 131 | 0.9999 | 0.9998 | 1.2 |
-| AAC (Chrome's), 16 to 96 asked | 99 | 0.9998 | 0.9996 | 1.7 |
+| AAC (Chrome's), 16 to 96 asked (answers 96) | 99 | 0.9998 | 0.9996 | 1.7 |
 
-Desktop Chrome's AAC encoder snaps every request between 16 and 96 kb/s to 96, so AAC at speech
+Desktop Chrome's AAC encoder answers 96 or 128 kb/s whatever is asked (every request from 16 to 96 kb/s gives 96), so AAC at speech
 rates is scored with ffmpeg's encoder as a PROXY (a phone's MediaCodec and Apple's encoder are
 better than it; theirs owes a reading):
 
@@ -107,6 +107,8 @@ an `<audio>` element and decodes it with `decodeAudioData` for the waveform and 
 flag decide the rest. A lower bitrate is the same container and the same codec to every one of them.
 The engines that ignore `audioBitsPerSecond` (desktop Chrome's AAC, as measured) keep their rate and the
 capture line says which was GRANTED (`bps=`), so a phone that ignores it is visible, not guessed.
+
+**The AAC figures are a proxy (ffmpeg's encoder), not a phone's.** A phone encoder that ignores 48 kb/s, or sounds worse at it, reopens this choice: the bench-phone reading decides.
 
 **Reading owed, taken by the lead on the bench phones with the next alpha:** record a note on the Mi 9T
 and the iPhone 12, read `bps=` in the capture line and the byte size of the file, and play it on both.

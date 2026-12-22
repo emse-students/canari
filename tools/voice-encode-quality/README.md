@@ -8,9 +8,12 @@ Results and the decision:
 
 ```sh
 bun tools/voice-encode-quality/bench.mjs --audio F:/scratch/aud --work F:/scratch/work
-python tools/voice-encode-quality/score.py F:/scratch/aud/speech.wav F:/scratch/work   # pip --user: numpy scipy soundfile pystoi
+python -I tools/voice-encode-quality/score.py F:/scratch/aud/speech.wav F:/scratch/work
 ```
 
+Prerequisites: ffmpeg on the PATH, a Chrome, and `pip install --user numpy scipy soundfile pystoi`
+(`-I` also ignores the user site: use a venv or system packages with it.)
+
 `--audio` holds `speech.wav` (mono, 48 kHz, freely licensed speech, never a user's recording).
-Desktop Chrome's AAC encoder snaps the asked rate to 96 or 128 kb/s, so AAC at speech rates is
+Desktop Chrome's AAC encoder answers 96 or 128 kb/s whatever is asked, so AAC at speech rates is
 scored with ffmpeg's encoder as a proxy: a phone's encoder owes its own reading.
