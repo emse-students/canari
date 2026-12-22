@@ -16,7 +16,7 @@
 <!-- THE STRIP OF FIVE (owner, 2026-12-19): the medals a player put forward, or their five rarest. Nothing when empty. -->
 {#if cards.length > 0}
   <ul
-    class="flex items-center gap-1.5"
+    class="flex flex-wrap items-center justify-center gap-1.5"
     aria-label={m.minesweeper_medal_strip_label()}
     data-testid="medal-strip"
   >
