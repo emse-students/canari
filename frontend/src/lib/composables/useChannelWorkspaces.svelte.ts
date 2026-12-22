@@ -841,6 +841,51 @@ export function useChannelWorkspaces() {
   }
 
   /**
+   * Re-reads the opened state records of ONE community after a live event touched its names
+   * (sealed-names, slice E2b): the device names the row from its own opened record, so an event only
+   * has to say THAT something changed. While the server still carries the plaintext in the payload
+   * the event's name is applied first (it is the authority where `listedName` says so); this is the
+   * correction on top, through the same generation-guarded {@link applyOpenedNames} a listing uses.
+   *
+   * The baseline is the rows as they show NOW and the epoch is now, so a name heard after this call
+   * is newer than the read and stays, and a listing that starts later supersedes it by generation.
+   * Off the caller's path (never awaited by an event handler) and never throws.
+   *
+   * @param target the community by its server id, or a salon whose community is looked up.
+   */
+  function refreshOpenedNames(
+    ctx: ChannelWorkspaceContext,
+    target: { workspaceDbId?: string; channelConversationId?: string },
+    why: string
+  ): void {
+    const current = channelWorkspaces.find((item) =>
+      target.workspaceDbId
+        ? item.workspaceDbId === target.workspaceDbId
+        : item.channels.some((ch) => ch.id === target.channelConversationId)
+    );
+    if (!current?.workspaceDbId) {
+      ctx.log(`[STATE] ${why}: no community of this device to re-read the names of`);
+      return;
+    }
+    ctx.log(`[STATE] ${why}: re-reading the opened names of ${current.workspaceDbId.slice(0, 8)}`);
+    void applyOpenedNames(ctx, current, current.workspaceDbId, currentSalonSession(), ledger.tick, {
+      workspaceName: current.name,
+      salons: new SvelteMap(
+        current.channels.map((ch) => [ch.id.replace(/^channel_/, ''), ch.name] as const)
+      ),
+    });
+  }
+
+  /** The name this device shows for a salon, or `null` when it holds no such row. */
+  function salonNameOf(channelConversationId: string): string | null {
+    for (const ws of channelWorkspaces) {
+      const row = ws.channels.find((ch) => ch.id === channelConversationId);
+      if (row) return row.name;
+    }
+    return null;
+  }
+
+  /**
    * Joins the community's Graine key-distribution group once MLS is READY. A context with no MLS
    * at all (a background caller) joins nothing.
    *
@@ -3491,6 +3536,10 @@ export function useChannelWorkspaces() {
 
     handleWorkspaceUpdated,
     handleChannelUpdated,
+    /** Re-reads one community's opened state records after a live event touched its names. */
+    refreshOpenedNames,
+    /** The name this device shows for a salon (a toast names what the row says, not the event). */
+    salonNameOf,
     /** Applies an incoming real-time workspace-deleted event (an admin deleted the community). */
     handleWorkspaceDeleted,
     /** Applies an incoming real-time removal of THIS user from a community (admin kick). */

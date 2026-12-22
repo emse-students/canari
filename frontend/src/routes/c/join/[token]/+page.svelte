@@ -17,6 +17,7 @@
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import { takeInviteFragment, keepInviteFragment } from '$lib/utils/chat/inviteFragment';
   import { voucherFromInviteFragment } from '$lib/utils/graine/admissionIssue';
+  import { readCommunityInviteFragment } from '$lib/utils/chat/communityInviteName';
 
   const token = $derived((page.params as Record<string, string>).token);
 
@@ -37,8 +38,19 @@
    */
   let inviteFragment = '';
 
+  /**
+   * The community's name as the SHARER'S device wrote it in the link (sealed names, slice E2b), or
+   * null for a link that names nothing: the card then shows the server's preview, the legacy branch.
+   */
+  let fragmentName = $state<string | null>(null);
+  const shownName = $derived(fragmentName ?? preview?.workspaceName ?? '');
+
   onMount(async () => {
     inviteFragment = takeInviteFragment(token, window.location.hash);
+    fragmentName = readCommunityInviteFragment(inviteFragment).name;
+    if (fragmentName === null) {
+      console.info('[LEGACY] this community invite link carries no name, the server names it');
+    }
     // The fragment is a secret: cleared from the address at once, so a copied or bookmarked
     // address does not carry it along.
     dropAddressFragment();
@@ -90,12 +102,13 @@
    * gives no past, and the user can follow a newer link to get one.
    */
   async function admissionVoucher(): Promise<string | undefined> {
-    if (!inviteFragment) {
+    const { grant } = readCommunityInviteFragment(inviteFragment);
+    if (!grant) {
       console.info('[INVITE] this link carries no admission proof - joining with no past');
       return undefined;
     }
     try {
-      return await voucherFromInviteFragment(inviteFragment, currentUserId() ?? '');
+      return await voucherFromInviteFragment(grant, currentUserId() ?? '');
     } catch (e) {
       console.error(
         `[INVITE] the link's admission proof could not be redeemed - joining with no past: ${String(e)}`
@@ -179,7 +192,7 @@
       </div>
       <div>
         <p class="text-text-muted text-sm">{m.community_join_invited_text()}</p>
-        <h1 class="text-text-main mt-1 text-xl font-bold">{preview.workspaceName}</h1>
+        <h1 class="text-text-main mt-1 text-xl font-bold">{shownName}</h1>
       </div>
       <Button onclick={join} disabled={joining} class="w-full">
         {joining ? m.common_connecting_label() : m.community_join_btn()}

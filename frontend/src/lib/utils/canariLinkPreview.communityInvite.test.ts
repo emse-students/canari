@@ -56,4 +56,27 @@ describe('community invitation preview image', () => {
     expect(preview?.title).toBe('Communauté');
     expect(preview?.placeholder?.name).toBe('Communauté');
   });
+
+  it("names the card from the link's fragment, not the server (sealed names E2b)", async () => {
+    invite.getInvitePreview.mockResolvedValue({
+      valid: true,
+      workspaceName: 'Server plaintext',
+      imageMediaId: null,
+    });
+    const preview = await fetchCanariLinkPreview(
+      'https://canari.emse.fr/c/join/tok4#g=Zm9v&name=Fragment+Name'
+    );
+    expect(preview?.title).toBe('Fragment Name');
+    expect(preview?.placeholder?.name).toBe('Fragment Name');
+  });
+
+  it('a link with the bare grant still reads the server name (the legacy branch)', async () => {
+    invite.getInvitePreview.mockResolvedValue({
+      valid: true,
+      workspaceName: 'Server plaintext',
+      imageMediaId: null,
+    });
+    const preview = await fetchCanariLinkPreview('https://canari.emse.fr/c/join/tok5#Zm9vYmFy');
+    expect(preview?.title).toBe('Server plaintext');
+  });
 });

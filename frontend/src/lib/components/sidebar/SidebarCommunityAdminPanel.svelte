@@ -58,6 +58,7 @@
   import Picker from '../ui/Picker.svelte';
   import type { PickerOption } from '../ui/picker';
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
+  import { communityInviteFragment } from '$lib/utils/chat/communityInviteName';
 
   interface ChannelItem {
     id: string;
@@ -564,7 +565,9 @@
       const { mintInviteFragment } = await import('$lib/utils/graine/admissionIssue');
       const fragment = await mintInviteFragment(workspaceDbId, invite.expiresAt ?? null);
       shareInvite = invite;
-      shareLink = `${publicAppUrl(`/c/join/${invite.token}`)}#${fragment}`;
+      // The community's name, as THIS device shows it, rides in the fragment too once the writer is on.
+      const named = communityInviteFragment(fragment, selectedWorkspace?.name ?? null);
+      shareLink = `${publicAppUrl(`/c/join/${invite.token}`)}#${named}`;
       return shareLink;
     })();
     try {
