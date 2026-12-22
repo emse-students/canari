@@ -73,7 +73,7 @@ ok(`the store is ${NOTICE_STORE_PREFIX}<userId>`, keys.includes(`deviceNotices: 
 const row = readFileSync(join(ROOT, 'frontend/src/lib/components/notifications/DeviceNoticeRow.svelte'), 'utf8');
 const page = readFileSync(join(ROOT, 'frontend/src/routes/notifications/+page.svelte'), 'utf8');
 ok('the row carries its notice key as the hook', row.includes(`${ROW_KEY_ATTR}={notice.key}`));
-ok('the row has a "Compris" button with the hook, dismissing through dismissDeviceNotice', new RegExp(`${ROW_DISMISS_ATTR}\\s+onclick=\\{\\(\\) => dismissDeviceNotice\\(notice\\.key\\)\\}[^>]*>\\{m\\.device_notice_dismiss\\(\\)\\}`).test(row));
+ok('the row has a "Compris" button with the hook, dismissing through dismissDeviceNotice', new RegExp(`${ROW_DISMISS_ATTR}\\s+onclick=\\{\\(\\) => dismissDeviceNotice\\(notice\\.key\\)\\}[^>]*>\\s*\\{m\\.device_notice_dismiss\\(\\)\\}`).test(row));
 ok('the page lists the pending notices in order, one row each', page.includes('const deviceNotices = $derived(pendingDeviceNotices());') && page.includes('<DeviceNoticeRow {notice}'));
 ok(`the route the rig opens is ${NOTICES_ROUTE}, the directory the page was read from`, NOTICES_ROUTE === '/notifications');
 
