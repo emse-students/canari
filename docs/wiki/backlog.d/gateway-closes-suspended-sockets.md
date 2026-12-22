@@ -10,3 +10,5 @@ credential it already authenticated on a periodic frame (its ping tick) against 
 the socket on `ACCOUNT_SUSPENDED`, or on a Redis event the suspension publishes; weigh the verify call
 per socket per interval against a second source of truth in Redis. Bounds and reasoning:
 [account-suspension](../services/account-suspension.md#what-the-person-sees).
+
+_2026-12-22, read on dev with `1.12.2-alpha.4`: a seat already open when its account was suspended drew nothing for more than ten seconds and kept its page until a request met the 403 (a reload, then the screen). That is the case this entry is for._

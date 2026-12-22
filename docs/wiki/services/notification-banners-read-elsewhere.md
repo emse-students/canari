@@ -132,6 +132,8 @@ positively (principle 2: a stale notice stays the safer error, so nothing is end
   066 (they cannot be reconstructed). A kill between recording and the takedown leaves a banner,
   which is the safe error.
 
+**Read on the Mi 9T (2026-12-22, `1.12.2-alpha.4`, dev):** a test account posted in a new group, the banner stood on the phone, the process was ended with `am kill`, and the group was then deleted by its creator; the banner was still posted after the delete and was taken down by the next open of the app (`endConversationNotifications: group=... ended ... (conversation_ended)`), the conversation then reading "Cette conversation a ete supprimee". The log does not say whether the endings feed or the list watcher ended it; the server side of the feed is read by the lead.
+
 ## See also
 
 [social-service-channels](social-service-channels.md), [chat-delivery](chat-delivery.md),

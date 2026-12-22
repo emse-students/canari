@@ -4,6 +4,10 @@ target: 1.12.2
 
 Open findings about the instrument ([cross-client-harness-findings](../cross-client-harness-findings.md)); the whole test tooling is being reformed (owner, 2026-10-18, [WP-TEST-TOOLING-REFORM](../decisions/decided-by-the-user-on-2026-10-18-every-design-question-answered.md)).
 
+### P3 - ADM-11 and ADM-12 still end PASS-DIRTY on a web seat's startup lines (read 2026-12-22, `1.12.2-alpha.4`)
+
+Run again against dev after the classifier change of #5185: both rows' assertions PASS (the card for the seat that is not an ask, the new device reading a message after the Accept), but the verdict is PASS-DIRTY for W6 (176 unexplained debug and log lines of a seat starting up: `[BatchGate]`, `[GROUP_LABEL] first sight`, `[STATE] reading the opened state`, `[MLS-HOST] capability=...`) and for W9's discovery lines (`[DISCOVERY] Placeholder ... created`, `[MLS] externalJoin ... not built: a new person enters a group conversation by a member's Add`). The classifier has to name these startup decisions, or the row has to read a clean window; until then the verdict is a hand read.
+
 ### The iOS rig adapter (#1284-#1286, #1290, #1291, #1303): no board row has a verdict on the iPhone yet
 
 Each board row needs its mechanical port to the iPhone. O3 and O6-O11 change phone state (airplane mode, force quit, reboot, reinstall) and wait for a dedicated session; the Return key was never pressed; `pymobiledevice3` is on no PATH (the env var `PYMOBILEDEVICE3` points to it). Order: [cross-client-ios](../cross-client-ios.md#what-is-owed).

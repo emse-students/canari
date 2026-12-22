@@ -155,6 +155,10 @@ be reached, whatever its guard. An exemption in code would be dead. The rights a
 the owner's decision of 2026-10-16, and the admin performs the same erasure fan-out as `DELETE /api/users/me`), which a
 suspension never touches. Decision and reasoning: [design page](../decisions/2026-12-17/account-suspension-design.md#gdpr-rights-during-a-suspension).
 
+## Read on dev (2026-12-22, `1.12.2-alpha.4`)
+
+Two web seats on dev, a platform admin and a test account. The admin suspends the account from the person page (Moderation tab, a reason, one confirmation); the other seat, already open, kept its page and drew nothing until its next request - a reload then showed the one non-dismissible screen (the date, the reason, "Me deconnecter"), with the stored identity kept. The admin page then read "Ce compte est suspendu", and "Lever la suspension" (one confirmation) cleared it; the suspended seat's next load met the login page (a lift does not restore the sessions the suspension ended), and the ordinary password sign-in worked again, the PIN gate passing without a reset. The seat that is already open is the case the [open-socket entry](../backlog.d/gateway-closes-suspended-sockets.md) covers. Screenshots stay on the lead's machine.
+
 ## Data and erasure
 
 Register row C44 ([register](../compliance/register-of-processing.md)); the privacy policy's moderation section names it. The
