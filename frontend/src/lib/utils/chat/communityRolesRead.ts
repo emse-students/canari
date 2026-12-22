@@ -33,6 +33,13 @@ export async function readCommunityRoles(
   // THE LABELS COME FROM THE DEVICE'S OPENED ROLES RECORD where the rules allow it (sealed-names,
   // slice E2); the permissions and identities stay the server's. Never throws: no record, the plaintext.
   const workspaceId = wsData.workspace?.id ?? wsData.workspace?._id;
+  if (!workspaceId) {
+    console.warn(
+      '[STATE] the workspace read carries no community id: the role labels stay the plaintext'
+    );
+  }
+  // ONE FRESH READ, not the listing's: the listing's answer predates a role written since, and a
+  // stale roles record at the old revision would show the old label over the new plaintext.
   const opened = workspaceId ? await readOpenedState(workspaceId) : null;
   const roles = listedRoleLabels(plain, opened);
   return { roles, permissions: rolePermissionsOf(roles) };

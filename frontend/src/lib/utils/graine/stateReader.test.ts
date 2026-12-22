@@ -15,6 +15,7 @@ import {
 } from './stateReader';
 import { stateChannelIdOf, type StateScope } from './stateScope';
 import { notedStateCounter } from './stateSeedNotes';
+import { setGraineRuntime } from './runtime';
 
 /**
  * The device's reader of the sealed state (sealed-names, slice E2): a list shows the opened
@@ -24,17 +25,27 @@ import { notedStateCounter } from './stateSeedNotes';
 const WS = '0b9f6a53-1c2d-4e7f-8a90-123456789abc';
 const CH = '5d2c8e10-7a3b-4c6d-9e1f-abcdef012345';
 const CH2 = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+const OTHER_WS = '7e1d3f20-2b4c-4a6d-8e9f-00aa11bb22cc';
 
 let sessions: Map<string, StoredGraineSession>;
 let answer: StateRecordsAnswer;
 let asks: string[];
 let fetches: number;
+let engineUses: number;
 
 /** Seals a record the way the writer does and stores its session as a reader would hold it. */
 async function serve(
   scope: StateScope,
   body: StateRecordBody,
-  opts: { counter?: number; minter?: string; store?: boolean; endorsedAs?: string } = {}
+  opts: {
+    counter?: number;
+    minter?: string;
+    store?: boolean;
+    endorsedAs?: string;
+    rowWorkspace?: string;
+    sessionWorkspace?: string;
+    sessionChannel?: string;
+  } = {}
 ): Promise<StateRecordRowDto> {
   const counter = opts.counter ?? 1;
   const minter = opts.minter ?? 'carol';
@@ -54,8 +65,8 @@ async function serve(
   const channelId = stateChannelIdOf(scope);
   if (opts.store !== false) {
     sessions.set(sessionId, {
-      workspaceId: WS,
-      channelId,
+      workspaceId: opts.sessionWorkspace ?? WS,
+      channelId: opts.sessionChannel ?? channelId,
       sessionId,
       senderId: opts.endorsedAs ?? minter,
       seedB64: toBase64(seed),
@@ -71,7 +82,7 @@ async function serve(
   return {
     id: sessionId,
     kind: scope.kind,
-    workspaceId: WS,
+    workspaceId: opts.rowWorkspace ?? WS,
     channelId: scope.kind === 'salon' ? scope.channelId : null,
     counter,
     sessionId,
@@ -96,7 +107,10 @@ function deps(): StateReaderDeps {
     userId: 'dave',
     storage: { getGraineSession: async (id: string) => sessions.get(id) ?? null },
     deviceKey: () => 'key',
-    engine: () => webCryptoEngine,
+    engine: () => {
+      engineUses++;
+      return webCryptoEngine;
+    },
     api: {
       getStateRecords: async () => {
         fetches++;
@@ -113,6 +127,7 @@ beforeEach(() => {
   sessions = new Map();
   asks = [];
   fetches = 0;
+  engineUses = 0;
   answer = { writerEnabled: true, records: [], plainRevs: { community: 0, roles: 0, salons: {} } };
 });
 
@@ -201,6 +216,64 @@ describe('readOpenedState', () => {
     const state = await readOpenedState(WS, deps());
     expect(state?.salons.size).toBe(0);
     expect(asks).toEqual([]);
+    // THE CHECK ITSELF: refused before any open is attempted (it is not the signature failing).
+    expect(engineUses).toBe(0);
+  });
+
+  it('refuses a session stored for another text, before any open', async () => {
+    answer.records = [
+      await serve({ kind: 'salon', channelId: CH }, salonBody('x'), {
+        sessionChannel: stateChannelIdOf({ kind: 'salon', channelId: CH2 }),
+      }),
+    ];
+    expect((await readOpenedState(WS, deps()))?.salons.size).toBe(0);
+    expect(engineUses).toBe(0);
+  });
+
+  it("refuses ANOTHER community's records served in this community's answer, and notes nothing", async () => {
+    const foreign = { kind: 'community', workspaceId: OTHER_WS } as const;
+    answer.records = [
+      await serve(
+        foreign,
+        {
+          content: { kind: 'community', name: 'Foreign', slug: 'f' },
+          origin: 'authored',
+          basedOnPlainRev: 0,
+        },
+        { rowWorkspace: OTHER_WS, sessionWorkspace: OTHER_WS }
+      ),
+      await serve(
+        { kind: 'roles', workspaceId: OTHER_WS },
+        {
+          content: { kind: 'roles', labels: { r1: 'Foreign' } },
+          origin: 'authored',
+          basedOnPlainRev: 0,
+        },
+        { rowWorkspace: OTHER_WS, sessionWorkspace: OTHER_WS }
+      ),
+      // a salon row of another community, stamped with this one's id by the server
+      await serve({ kind: 'salon', channelId: CH2 }, salonBody('foreign salon'), {
+        sessionWorkspace: OTHER_WS,
+      }),
+    ];
+    const state = await readOpenedState(WS, deps());
+    expect(state?.community).toBeNull();
+    expect(state?.roles).toBeNull();
+    expect(state?.salons.size).toBe(0);
+    expect(engineUses).toBe(0);
+    expect(notedStateCounter('dave', WS, stateChannelIdOf(foreign))).toBe(0);
+    expect(notedStateCounter('dave', OTHER_WS, stateChannelIdOf(foreign))).toBe(0);
+  });
+
+  it('refuses a fork: the noted counter served under another session', async () => {
+    answer.records = [
+      await serve({ kind: 'salon', channelId: CH }, salonBody('mine'), { counter: 3 }),
+    ];
+    await readOpenedState(WS, deps());
+    answer.records = [
+      await serve({ kind: 'salon', channelId: CH }, salonBody('fork'), { counter: 3 }),
+    ];
+    expect((await readOpenedState(WS, deps()))?.salons.size).toBe(0);
   });
 
   it('ignores a record below the counter this device already opened', async () => {
@@ -251,6 +324,17 @@ describe('listedName, who is the authority', () => {
 });
 
 describe('resolveListedNames and listedRoleLabels', () => {
+  it('a salon the answer reports no revision for keeps its plaintext (one rule)', async () => {
+    answer.plainRevs = { community: 0, roles: 0, salons: {} };
+    answer.records = [await serve({ kind: 'salon', channelId: CH }, salonBody('sealed', 0))];
+    const state = (await readOpenedState(WS, deps()))!;
+    const change = resolveListedNames(state, {
+      workspaceName: 'p',
+      salons: [{ id: CH, name: 'plain' }],
+    });
+    expect(change.salons.size).toBe(0);
+  });
+
   it('a list shows the opened names, and names only what changes', async () => {
     answer.plainRevs = { community: 2, roles: 3, salons: { [CH]: 1, [CH2]: 5 } };
     answer.records = [
@@ -302,5 +386,19 @@ describe('resolveListedNames and listedRoleLabels', () => {
     expect(listedRoleLabels(roles, null)).toEqual(roles);
     state!.plainRevs.roles = 4;
     expect(listedRoleLabels(roles, state)[0].displayLabel).toBe('plain');
+  });
+});
+
+describe('the ask ledger belongs to the account', () => {
+  it('a sign-out forgets what was asked, so the next account asks for its own', async () => {
+    answer.records = [
+      await serve({ kind: 'salon', channelId: CH }, salonBody('x'), { store: false }),
+    ];
+    await readOpenedState(WS, deps());
+    await readOpenedState(WS, deps());
+    expect(asks).toHaveLength(1);
+    setGraineRuntime(null);
+    await readOpenedState(WS, deps());
+    expect(asks).toHaveLength(2);
   });
 });

@@ -31,7 +31,7 @@ import { requireGraineRuntime, isGraineReady } from './runtime';
 import { claimStateAsk, pruneStateAsks } from './stateReadLedger';
 import { openStateRecord, stateRecordAuthorMatches, type StateRecordBody } from './stateRecord';
 import { stateChannelIdOf, type StateScope } from './stateScope';
-import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
+import { noteOpenedStateSession, notedStateNote } from './stateSeedNotes';
 
 /** A name this device opened, with the plaintext revision the record mirrors. */
 export interface OpenedName {
@@ -93,11 +93,30 @@ async function openRow(
     return null;
   }
   const stateChannelId = stateChannelIdOf(scope);
-  const noted = notedStateCounter(deps.userId, workspaceId, stateChannelId);
+  // THE ROW MUST BE THIS COMMUNITY'S: the answer is the server's word, and a genuine record of
+  // another community served here would name this one's rail and be filed under its notes.
+  if (
+    row.workspaceId.toLowerCase() !== workspaceId.toLowerCase() ||
+    (scope.kind !== 'salon' && scope.workspaceId !== workspaceId.toLowerCase())
+  ) {
+    console.error(
+      `[STATE] ACCUSATION: a ${row.kind} record naming community ${row.workspaceId.slice(0, 8)} was served for ${workspaceId.slice(0, 8)}, ignored`
+    );
+    return null;
+  }
+  const note = notedStateNote(deps.userId, workspaceId, stateChannelId);
+  const noted = note?.counter ?? 0;
   if (row.counter < noted) {
     // A device never goes backwards (the server's restored database, a stale replica).
     console.warn(
       `[STATE] ${stateChannelId.slice(0, 20)}: the served counter ${row.counter} is below the noted ${noted}, the record is ignored`
+    );
+    return null;
+  }
+  if (note && row.counter === noted && row.sessionId !== note.sessionId) {
+    // One counter, two sessions: a fork. No honest writer produces it (the counter is strictly raised).
+    console.error(
+      `[STATE] ACCUSATION: ${stateChannelId.slice(0, 20)} counter ${row.counter} is served under session ${row.sessionId.slice(0, 8)}, this device opened ${note.sessionId.slice(0, 8)}: ignored`
     );
     return null;
   }
@@ -115,9 +134,12 @@ async function openRow(
     }
     return null;
   }
-  if (session.channelId !== stateChannelId) {
-    console.warn(
-      `[STATE] ${stateChannelId.slice(0, 20)}: session ${row.sessionId.slice(0, 8)} is stored for another text, the record is ignored`
+  if (
+    session.channelId !== stateChannelId ||
+    session.workspaceId.toLowerCase() !== workspaceId.toLowerCase()
+  ) {
+    console.error(
+      `[STATE] ACCUSATION: ${stateChannelId.slice(0, 20)}: session ${row.sessionId.slice(0, 8)} is stored for another text or community, the record is ignored`
     );
     return null;
   }
@@ -172,6 +194,9 @@ export async function readOpenedState(
     }
     d = deps ?? defaultStateReaderDeps();
     answer = await d.api.getStateRecords(workspaceId);
+    if (!Array.isArray(answer?.records) || !answer.plainRevs) {
+      throw new Error('the answer carries no records list or no plaintext revisions');
+    }
   } catch (e) {
     console.warn(
       `[STATE] the state records could not be read, the names stay the plaintext: ${String(e)}`
@@ -215,6 +240,9 @@ export async function readOpenedState(
   return state;
 }
 
+/** The behind-plaintext verdicts already said, by revision pair: a line per fact, not per listing. */
+const saidBehind = new Set<string>();
+
 /**
  * The name a list shows: the opened record's, unless the plaintext is NEWER (the record mirrors a
  * plaintext revision behind the server's: an old client renamed after the record was written) or
@@ -234,9 +262,13 @@ export function listedName(
     return plaintext;
   }
   if (opened.basedOnPlainRev < plainRev) {
-    console.info(
-      `[STATE] the record mirrors plaintext revision ${opened.basedOnPlainRev}, the server is at ${plainRev}: the plaintext name wins`
-    );
+    const said = `${opened.basedOnPlainRev}<${plainRev}`;
+    if (!saidBehind.has(said)) {
+      saidBehind.add(said);
+      console.info(
+        `[STATE] a record mirrors plaintext revision ${opened.basedOnPlainRev}, the server is at ${plainRev}: the plaintext name wins`
+      );
+    }
     return plaintext;
   }
   return opened.name;
@@ -288,7 +320,7 @@ export function resolveListedNames(
   const salons = new Map<string, string>();
   for (const salon of input.salons) {
     const id = salon.id.toLowerCase();
-    const chosen = listedName(salon.name, state.salons.get(id), state.plainRevs.salons[id] ?? 0);
+    const chosen = listedName(salon.name, state.salons.get(id), state.plainRevs.salons[id]);
     if (chosen !== salon.name) salons.set(salon.id, chosen);
   }
   return { workspaceName: workspaceName === input.workspaceName ? null : workspaceName, salons };
