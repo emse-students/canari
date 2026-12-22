@@ -949,7 +949,7 @@ an empty sheet.
 
 ### Where the button sits
 
-`PublishedMonthDownloads.svelte`, first in the agenda page's `exportActions` snippet - so in the
+`publishedMonthSheets.svelte.ts` (the controller) feeding `calendarMenuSections.ts`: on a wide window a "Telecharger" button of the toolbar, on a phone the "..." menu - both one `MenuList`. It was a boxed PDF/PNG pair in the "..." panel; the officers' generator ("Generer un PDF de l'agenda", a different thing: the live agenda, not the frozen sheet) now sits in the same menu under its own title. Older text follows - so in the
 desktop rail under the filters, and on a phone in the card above the list, where `focusDate` follows
 the month scrolled to. It renders NOTHING until `GET published` answers a sheet for that month (no
 disabled button, no placeholder); one label per sheet, which ALWAYS names the spaces it covers: a
