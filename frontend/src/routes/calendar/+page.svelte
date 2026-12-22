@@ -83,9 +83,8 @@
   import MenuList from '$lib/components/ui/MenuList.svelte';
   import { PublishedMonthSheets } from '$lib/calendar/publishedMonthSheets.svelte';
   import {
-    EXPORT_KEY,
-    SUBSCRIBE_KEY,
     downloadSections,
+    parseActionKey,
     subscribeSection,
   } from '$lib/calendar/calendarMenuSections';
   import Picker from '$lib/components/ui/Picker.svelte';
@@ -348,8 +347,16 @@
     shape = agendaShape();
     const stops = AGENDA_SHAPE_QUERIES.map((query) =>
       onViewportChange(query, () => {
+        const before = shape;
         shape = agendaShape();
         Log.d(`calendar.shape: ${shape}`);
+        // A menu hangs from a toolbar anchor that exists in one shape only: crossing phone/wide
+        // would leave its surface floating on a detached element.
+        if ((before === 'phone') !== (shape === 'phone')) {
+          Log.d('calendar.shape: crossed phone/wide, the action menus close');
+          moreMenu.close();
+          downloadMenu.close();
+        }
       })
     );
     onDestroy(() => stops.forEach((stop) => stop()));
@@ -787,18 +794,18 @@
     Log.d('calendar.menu: select', { key });
     moreMenu.close();
     downloadMenu.close();
-    if (key === SUBSCRIBE_KEY) {
+    const action = parseActionKey(key);
+    if (action.kind === 'subscribe') {
       showSubscribeModal = true;
-      return;
-    }
-    if (key === EXPORT_KEY) {
+    } else if (action.kind === 'export') {
       void goto(resolve(internalPath(exportHref)));
-      return;
+    } else if (action.kind === 'download') {
+      const sheet = published.sheets.find((x) => x.id === action.sheetId);
+      if (sheet) void published.download(sheet, action.format);
+      else Log.w('calendar.menu: the sheet is gone', { key });
+    } else {
+      Log.w('calendar.menu: unknown entry', { key });
     }
-    const [kind, id] = key.split(':');
-    const sheet = published.sheets.find((x) => x.id === id);
-    if (sheet && (kind === 'pdf' || kind === 'png')) void published.download(sheet, kind);
-    else Log.w('calendar.menu: unknown entry', { key });
   }
 
   const exportHref = $derived.by(() => {
@@ -936,6 +943,7 @@
           icon
           onclick={() => moreMenu.toggle()}
           aria-expanded={moreMenu.open}
+          loading={published.downloading !== null}
           aria-label={m.calendar_more_options()}
         >
           <Ellipsis size={20} />
@@ -980,6 +988,7 @@
               size="compact"
               onclick={() => downloadMenu.toggle()}
               aria-expanded={downloadMenu.open}
+              loading={published.downloading !== null}
               data-calendar-download
             >
               <Download size={16} />

@@ -4705,8 +4705,6 @@
   "calendar_month_saved_list": "Saved months",
   "calendar_month_saved_chip_published": "{month}, published",
   "calendar_month_download_label": "{month} calendar · {space}",
-  "calendar_month_download_pdf": "{label}, download as PDF",
-  "calendar_month_download_png": "{label}, download as PNG",
   "calendar_export_month_label": "Month",
   "calendar_export_vignette": "Vignette ({value}%)",
   "calendar_export_blur": "Blur ({value} px)",

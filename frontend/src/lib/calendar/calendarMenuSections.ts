@@ -43,3 +43,23 @@ export function downloadSections(
   }
   return sections;
 }
+
+/** What a menu key asks for; `unknown` is logged by the caller, never guessed at. */
+export type CalendarAction =
+  | { kind: 'subscribe' }
+  | { kind: 'export' }
+  | { kind: 'download'; format: 'pdf' | 'png'; sheetId: string }
+  | { kind: 'unknown' };
+
+/** The inverse of {@link sheetKey} and the two fixed keys. */
+export function parseActionKey(key: string): CalendarAction {
+  if (key === SUBSCRIBE_KEY) return { kind: 'subscribe' };
+  if (key === EXPORT_KEY) return { kind: 'export' };
+  const at = key.indexOf(':');
+  const format = key.slice(0, at);
+  const sheetId = key.slice(at + 1);
+  if (at > 0 && sheetId && (format === 'pdf' || format === 'png')) {
+    return { kind: 'download', format, sheetId };
+  }
+  return { kind: 'unknown' };
+}
