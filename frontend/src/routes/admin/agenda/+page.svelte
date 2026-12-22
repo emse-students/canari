@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
   import { markQueueSeen } from '$lib/admin/adminQueueCounts.svelte';
@@ -162,11 +163,7 @@
       ></div>
     </div>
   {:else if events.length === 0}
-    <div
-      class="border-cn-border text-text-muted rounded-2xl border border-dashed px-6 py-12 text-center text-sm"
-    >
-      {m.admin_agenda_empty()}
-    </div>
+    <EmptyState layout="inline" titleLevel="p" title={m.admin_agenda_empty()} />
   {:else}
     <ul class="space-y-3">
       {#each events as ev (ev.id)}

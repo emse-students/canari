@@ -1,5 +1,6 @@
 <script lang="ts">
   import { CalendarClock, ChevronRight, Search } from '@lucide/svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import SpacePoster from '$lib/components/bookings/SpacePoster.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import type { ListedSpace } from '$lib/bookings/api';
@@ -66,7 +67,7 @@
     </Input>
   {/if}
   {#if groups.length === 0}
-    <p class="text-text-muted py-4 text-center text-sm">{m.bookings_spaces_no_match()}</p>
+    <EmptyState layout="inline" titleLevel="p" title={m.bookings_spaces_no_match()} />
   {:else}
     <div role="group" aria-label={label} class="space-y-4">
       {#each groups as group (group.key)}

@@ -94,9 +94,9 @@
       {#if view !== 'loading'}
         <Button href={formId ? `/forms/${formId}` : '/forms'}>
           {#if view === 'paid' || view === 'overCapacity'}
-            {m.form_success_back_to_form()}
+            {m.form_success_open_form()}
           {:else}
-            {formId ? m.common_retry_button() : m.form_cancel_back_button()}
+            {formId ? m.common_retry_button() : m.form_cancel_open_forms()}
           {/if}
         </Button>
       {/if}

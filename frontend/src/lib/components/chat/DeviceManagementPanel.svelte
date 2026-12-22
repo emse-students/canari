@@ -1,5 +1,6 @@
 <script lang="ts">
   import Input from '$lib/components/ui/Input.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import {
     Monitor,
@@ -561,11 +562,7 @@
         </div>
 
         {#if rows.length === 0}
-          <div
-            class="text-text-muted rounded-3xl border border-dashed border-black/10 bg-black/5 py-10 text-center text-sm font-medium dark:border-white/10 dark:bg-white/5"
-          >
-            {m.chat_no_devices_registered()}
-          </div>
+          <EmptyState layout="inline" titleLevel="p" title={m.chat_no_devices_registered()} />
         {/if}
 
         <!-- Stated because it is surprising: an access token already handed out is verified

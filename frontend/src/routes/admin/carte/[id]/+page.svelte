@@ -1,6 +1,7 @@
 <script lang="ts">
   import { readPosterEntries } from '$lib/associations/partialWriteRecovery';
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
@@ -113,7 +114,6 @@
     TextAlignStart,
     TextAlignCenter,
     TextAlignEnd,
-    ArrowLeft,
     Ellipsis,
     PanelRightClose,
     PanelRightOpen,
@@ -1195,10 +1195,7 @@
     {:else if error && !project}
       <div class="flex flex-1 flex-col items-center justify-center gap-3">
         <p class="text-sm text-red-500" role="alert">{error}</p>
-        <Button variant="secondary" size="compact" href={resolve('/admin/carte')}>
-          <ArrowLeft size={16} />
-          {m.carte_back_to_list()}
-        </Button>
+        <BackArrow class="" href={resolve('/admin/carte')} label={m.carte_back_to_list()} />
       </div>
     {:else if project && model}
       <!-- ONE top bar: where I am, the state of my work, the one action that matters, and "..." for
@@ -1206,16 +1203,7 @@
       <header
         class="border-cn-border bg-cn-surface flex shrink-0 items-center gap-2 overflow-x-auto border-b px-3 py-2 whitespace-nowrap"
       >
-        <Button
-          variant="ghost"
-          size="compact"
-          icon
-          href={resolve('/admin/carte')}
-          aria-label={m.carte_back_to_list()}
-          title={m.carte_back_to_list()}
-        >
-          <ArrowLeft size={18} />
-        </Button>
+        <BackArrow class="" href={resolve('/admin/carte')} label={m.carte_back_to_list()} />
         {#if !canEdit}
           <h2 class="font-display text-text-main text-lg font-bold">{project.name}</h2>
         {:else if editingName}

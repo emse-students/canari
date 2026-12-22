@@ -1,5 +1,6 @@
 <script lang="ts">
   import Input from '$lib/components/ui/Input.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
@@ -154,11 +155,7 @@
       {:else if error}
         <p class="text-sm text-red-500" role="alert">{error}</p>
       {:else if groups.length === 0}
-        <p
-          class="border-cn-border text-text-muted rounded-2xl border bg-(--cn-surface) px-4 py-10 text-center text-sm"
-        >
-          {m.reviewer_docs_empty()}
-        </p>
+        <EmptyState layout="inline" titleLevel="p" title={m.reviewer_docs_empty()} />
       {:else}
         <div class="flex flex-wrap items-center justify-between gap-3">
           <Input

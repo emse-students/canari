@@ -2,7 +2,7 @@
   import { fromAction } from 'svelte/attachments';
   import EmojiText from '$lib/components/shared/EmojiText.svelte';
   import {
-    ChevronLeft,
+    ArrowLeft,
     LockKeyhole,
     Settings,
     Search,
@@ -30,6 +30,7 @@
   import { m } from '$lib/paraglide/messages';
   import { askProbeWhileBlocked, needsConnectionNow } from '$lib/utils/needsConnection';
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import { Log } from '$lib/utils/Log';
 
   interface Props {
@@ -312,22 +313,21 @@
 {#if glass}
   <div class="chat-header-phone flex items-center gap-2 px-(--chat-side-inset) py-2 md:hidden">
     {#if onBack}
-      <Button
+      <BackArrow
         variant="bare"
-        type="button"
+        iconSize={22}
+        strokeWidth={2.25}
         onclick={onBack}
-        aria-label={m.chat_back_label()}
+        label={m.chat_back_label()}
         title={m.chat_back_label()}
         {@attach fromAction(nativeGlassPiece, () => ({
           id: 'chat-back',
           label: m.chat_back_label(),
-          icon: ChevronLeft,
+          icon: ArrowLeft,
           onClick: onBack,
         }))}
         class="glass-chrome ui-icon-button text-text-main focus-visible:ring-accent-icon rounded-full transition-transform outline-none focus-visible:ring-2 active:scale-95"
-      >
-        <ChevronLeft size={22} strokeWidth={2.25} />
-      </Button>
+      />
     {/if}
 
     <div class="flex min-w-0 flex-1 justify-center">
@@ -415,14 +415,13 @@
   <!-- Back button (mobile) - fixed width so the avatar stays centered -->
   <div class="flex w-8 shrink-0 items-center justify-start md:hidden">
     {#if onBack}
-      <Button
+      <BackArrow
         variant="bare"
+        iconSize={24}
         onclick={onBack}
-        aria-label={m.chat_back_label()}
+        label={m.chat_back_label()}
         class="ui-icon-button text-text-muted hover:text-text-main focus-visible:ring-accent-icon rounded-xl transition-all outline-none hover:bg-black/5 focus-visible:ring-2 active:scale-95 dark:hover:bg-white/10"
-      >
-        <ChevronLeft size={24} />
-      </Button>
+      />
     {/if}
   </div>
 

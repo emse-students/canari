@@ -1,5 +1,6 @@
 <script lang="ts">
   import Input from '$lib/components/ui/Input.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import NeedsConnectionNote from '$lib/components/ui/NeedsConnectionNote.svelte';
   import { uploadFailureText } from '$lib/utils/mediaRequestLimits';
@@ -671,11 +672,7 @@
           </ul>
         </div>
       {:else}
-        <div
-          class="text-text-muted rounded-2xl border border-dashed border-black/10 bg-white/30 px-4 py-6 text-center text-sm font-medium dark:border-white/20 dark:bg-black/10"
-        >
-          {m.chat_group_no_members_label()}
-        </div>
+        <EmptyState layout="inline" titleLevel="p" title={m.chat_group_no_members_label()} />
       {/if}
     </div>
   {/if}

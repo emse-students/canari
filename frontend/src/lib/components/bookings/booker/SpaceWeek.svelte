@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack, type Snippet } from 'svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { guideAnchorWhen } from '$lib/guidance/guideAnchors.svelte';
   import MineHereCard from '$lib/components/bookings/booker/MineHereCard.svelte';
   import { mineHere } from '$lib/bookings/mineHere';
@@ -426,9 +427,7 @@
           : undefined}
       >
         {#if !weekDrawn}
-          <p class="text-text-muted py-8 text-center text-sm">
-            {m.bookings_week_empty()}
-          </p>
+          <EmptyState layout="inline" titleLevel="p" title={m.bookings_week_empty()} />
         {:else if narrow}
           <PlanningList
             days={planning}

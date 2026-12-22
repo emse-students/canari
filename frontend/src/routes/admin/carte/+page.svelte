@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resolve } from '$app/paths';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { Log } from '$lib/utils/Log';
   import { onMount } from 'svelte';
   import { isCoarsePointerDevice, onCoarsePointerChange } from '$lib/utils/pointerDevice';
@@ -198,7 +199,7 @@
           class="border-cn-border divide-cn-border/70 divide-y overflow-hidden rounded-2xl border bg-(--cn-surface)"
         >
           {#if projects.length === 0}
-            <p class="text-text-muted px-4 py-8 text-center text-sm">{m.carte_projects_empty()}</p>
+            <EmptyState layout="inline" titleLevel="p" title={m.carte_projects_empty()} />
           {:else}
             {#each projects as project (project.id)}
               <div class="flex items-center justify-between gap-3 px-4 py-3">

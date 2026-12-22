@@ -160,7 +160,7 @@
           href={resolve('/communities')}
           class="text-cn-dark text-sm font-semibold hover:underline"
         >
-          {m.community_join_back()}
+          {m.community_join_open_communities()}
         </a>
       </div>
     {:else}

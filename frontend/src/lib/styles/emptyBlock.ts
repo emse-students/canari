@@ -18,8 +18,13 @@ const EMPTY_KEY = /^(?:[a-z0-9_]*_)?(?:empty|none|nothing)(?:_[a-z0-9_]*)?$|(?:^
 const CENTRED_MESSAGE =
   /<(?:p|div|span)\b[^>]*\bclass="[^"]*\btext-center\b[^"]*"[^>]*>\s*\{m\.([a-z0-9_]+)\(\)\}/g;
 
-/** A centred block drawn with a dashed border: the card form of an empty list. */
-const DASHED_BLOCK = /<div\b[^>]*\bclass="[^"]*\bborder-dashed\b[^"]*\btext-center\b[^"]*"/g;
+/**
+ * A centred block drawn with a dashed border: the card form of an empty list. A block that is an
+ * `alert` is a FAILURE placeholder (a media that did not load, drawn inside its fixed bubble), not
+ * an empty list, and is not counted.
+ */
+const DASHED_BLOCK =
+  /<div\b(?![^>]*\brole="alert")[^>]*\bclass="[^"]*\bborder-dashed\b[^"]*\btext-center\b[^"]*"/g;
 
 /** The count of hand-drawn empty blocks in one file's text. */
 export function emptyBlocksIn(text: string): number {

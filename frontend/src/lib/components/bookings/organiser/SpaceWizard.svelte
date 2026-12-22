@@ -2,7 +2,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import { intlLocale } from '$lib/utils/intlLocale';
   import { onMount, tick, untrack } from 'svelte';
-  import { ArrowLeft, ArrowRight, Check } from '@lucide/svelte';
+  import { ArrowRight, Check } from '@lucide/svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import Textarea from '$lib/components/ui/Textarea.svelte';
   import Select from '$lib/components/ui/Select.svelte';
@@ -593,7 +593,6 @@
 
   <div class="flex flex-wrap items-center justify-between gap-3">
     <Button variant="ghost" onclick={back} disabled={creating}>
-      <ArrowLeft size={16} />
       {step === 1 ? m.common_cancel_button() : m.common_back()}
     </Button>
     {#if step < 3}

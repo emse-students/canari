@@ -147,7 +147,7 @@ describe('a page that crashes under SvelteKit 3', () => {
     const buttons = [...target.querySelectorAll('button')];
     expect(buttons.map((b) => b.textContent?.trim())).toEqual([
       m.common_retry_button(),
-      m.error_back_home(),
+      m.error_go_home(),
     ]);
   });
 
@@ -168,7 +168,7 @@ describe('a page that crashes under SvelteKit 3', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const target = await crashAPage();
     const home = [...target.querySelectorAll('button')].find(
-      (b) => b.textContent?.trim() === m.error_back_home()
+      (b) => b.textContent?.trim() === m.error_go_home()
     )!;
     home.click();
     expect(nav.goto).toHaveBeenCalledWith('/posts', { replace: true });
@@ -190,7 +190,7 @@ describe('the error page for an answer that is not a crash', () => {
     // Kit's English status text is never printed raw under a localized button.
     expect(target.textContent).not.toContain('Not Found');
     const buttons = [...target.querySelectorAll('button')];
-    expect(buttons.map((b) => b.textContent?.trim())).toEqual([m.error_back_home()]);
+    expect(buttons.map((b) => b.textContent?.trim())).toEqual([m.error_go_home()]);
   });
 
   it('any other 4xx gets the generic localized line, never the raw message', () => {

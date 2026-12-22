@@ -5,6 +5,7 @@
   import { fade, scale as scaleTransition } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import {
     createBoard,
     revealCell,
@@ -84,7 +85,6 @@
   import type { Insets } from '$lib/minesweeper/view';
   import { VIEW_TRANSITION_BASE_MS, MinesweeperViewport } from '$lib/minesweeper/viewport.svelte';
   import {
-    ArrowLeft,
     Bomb,
     ChevronUp,
     Flag,
@@ -1188,14 +1188,14 @@
     >
       <div class="flex min-w-0 items-center gap-2">
         <!-- A link, not a button: Back goes to the page the player came from (`data-back-link`). -->
-        <a
+        <BackArrow
           href={resolve('/games')}
-          data-back-link
-          aria-label={m.minesweeper_close()}
+          glyph={X}
+          iconSize={18}
+          variant="bare"
+          label={m.minesweeper_close()}
           class="ui-icon-button ms-chip text-text-main pointer-events-auto rounded-full shadow-sm backdrop-blur-sm"
-        >
-          <X size={18} />
-        </a>
+        />
         <div
           class="ms-chip text-text-main pointer-events-auto flex h-11 items-center gap-3 rounded-full pl-3.5 text-sm font-bold shadow-sm backdrop-blur-sm md:h-[2.375rem]"
         >
@@ -1250,15 +1250,16 @@
           <Settings size={18} />
         </Button>
         <!-- The ranking is the Games page, the one leaderboard (owner, 2026-11-13). -->
-        <a
+        <BackArrow
           href={resolve('/games')}
-          data-back-link
-          aria-label={m.minesweeper_leaderboard()}
+          glyph={Trophy}
+          variant="bare"
+          label={m.minesweeper_leaderboard()}
           title={m.minesweeper_leaderboard()}
+          strokeWidth={2.5}
+          iconSize={20}
           class="ui-icon-button bg-accent text-on-accent hover:bg-accent-hover pointer-events-auto rounded-full shadow-sm transition-colors"
-        >
-          <Trophy size={20} strokeWidth={2.5} />
-        </a>
+        />
       </div>
     </div>
 
@@ -1345,15 +1346,12 @@
         transition:fade={{ duration: animationMs(150, settings.animations) }}
       >
         <div class="flex shrink-0 items-center gap-2 p-2">
-          <Button
+          <BackArrow
             variant="bare"
-            type="button"
             onclick={() => (showSettings = false)}
-            aria-label={m.minesweeper_leaderboard_back()}
+            label={m.minesweeper_leaderboard_back()}
             class="ui-icon-button text-text-main hover:bg-cn-bg rounded-full transition-colors"
-          >
-            <ArrowLeft size={20} />
-          </Button>
+          />
           <h2 class="text-cn-dark text-base font-semibold">{m.minesweeper_settings()}</h2>
         </div>
         <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4">

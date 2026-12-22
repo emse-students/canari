@@ -117,7 +117,7 @@
         onclick={leave}
         data-live-route-back
       >
-        {m.live_viewer_back()}
+        {m.live_viewer_leave()}
       </Button>
     {/if}
   </main>

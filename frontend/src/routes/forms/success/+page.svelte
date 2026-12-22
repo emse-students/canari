@@ -138,21 +138,21 @@
     >
       {#if status === 'pending' || status === 'confirmed' || status === 'cash'}
         <Button href={formId ? `/forms/${formId}` : '/forms'}>
-          {m.form_success_back_to_form()}
+          {m.form_success_open_form()}
         </Button>
       {:else if status === 'declined' || status === 'ended'}
         <!-- The answer is released: the form's own pay button is the retry, one tap away. -->
         <Button href={formId ? `/forms/${formId}` : '/forms'}>{m.form_success_retry()}</Button>
       {:else if status === 'overCapacity'}
         <Button variant="secondary" href={formId ? `/forms/${formId}` : '/forms'}>
-          {m.form_success_back_to_form()}
+          {m.form_success_open_form()}
         </Button>
       {:else if status === 'handed' && submissionId}
         <Button href={formPaymentReturnDeepLink(submissionId)}>
           {m.form_payment_open_canari()}
         </Button>
       {:else if status === 'error'}
-        <Button variant="secondary" href="/forms">{m.form_success_back_to_forms()}</Button>
+        <Button variant="secondary" href="/forms">{m.form_success_open_forms()}</Button>
       {/if}
     </EmptyState>
   </div>

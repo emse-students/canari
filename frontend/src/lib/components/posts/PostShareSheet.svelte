@@ -1,5 +1,6 @@
 <script lang="ts">
   import Input from '$lib/components/ui/Input.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   /**
    * A POST'S OR A REEL'S SHARE SHEET, AS INSTAGRAM DRAWS IT (user, 2026-10-23, read on the user's
@@ -136,7 +137,7 @@
 
     <div class="-mx-1 max-h-[45dvh] overflow-y-auto px-1" data-share-grid>
       {#if candidates.length === 0}
-        <p class="text-text-muted py-8 text-center text-sm">{m.chat_no_discussion_found()}</p>
+        <EmptyState layout="inline" titleLevel="p" title={m.chat_no_discussion_found()} />
       {:else}
         <ul class="grid grid-cols-3 gap-x-2 gap-y-4">
           {#each candidates as cand (cand.key)}

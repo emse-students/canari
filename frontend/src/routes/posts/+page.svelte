@@ -1,5 +1,6 @@
 <script lang="ts">
   import { internalPath } from '$lib/utils/internalPath';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { resolve } from '$app/paths';
   import { Log } from '$lib/utils/Log';
   import { feedToShowAfterPublish } from '$lib/posts/landingFeed';
@@ -1093,31 +1094,26 @@
           {#if loading || storedReadPending}
             {@render skeletonCards()}
           {:else if noAudience || isFeedAudienceRefusal(err)}
-            <div
-              class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
-            >
-              <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
-              <h3 class="text-text-main mb-1 text-lg font-bold">
-                {m.posts_no_audience_title()}
-              </h3>
-              <p class="text-text-muted text-sm">{m.posts_no_audience_hint()}</p>
-            </div>
+            <EmptyState
+              layout="inline"
+              titleLevel="h3"
+              icon={Inbox}
+              iconSize={48}
+              title={m.posts_no_audience_title()}
+              description={m.posts_no_audience_hint()}
+            />
           {:else}
-            <div
-              class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
+            <EmptyState
+              layout="inline"
+              titleLevel="h3"
+              icon={Inbox}
+              iconSize={48}
+              title={m.posts_load_error_title()}
             >
-              <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
-              <h3 class="text-text-main mb-1 text-lg font-bold">
-                {m.posts_load_error_title()}
-              </h3>
-              <Button
-                variant="bare"
-                class="text-text-muted mt-1 text-sm underline"
-                onclick={refreshPosts}
-              >
+              <Button variant="secondary" onclick={refreshPosts}>
                 {m.common_retry_button()}
               </Button>
-            </div>
+            </EmptyState>
           {/if}
         {/await}
       {/if}
@@ -1135,32 +1131,24 @@
         {#if placement === 'banner'}
           <FeedSuggestions placement="banner" />
         {/if}
-        <div
-          class="border-cn-border bg-cn-surface rounded-3xl border border-dashed px-6 py-16 text-center"
+        <EmptyState
+          layout="inline"
+          titleLevel="h3"
+          icon={Inbox}
+          iconSize={48}
+          title={m.posts_empty_title()}
+          description={activeFeed === 'associations'
+            ? m.posts_no_results_asso()
+            : activeFeed === 'foryou'
+              ? m.posts_empty_foryou()
+              : m.posts_empty_cta()}
         >
-          <Inbox size={48} class="text-text-muted mx-auto mb-3 opacity-40" />
-          <h3 class="text-text-main mb-1 text-lg font-bold">{m.posts_empty_title()}</h3>
-          {#if activeFeed === 'associations'}
-            <p class="text-text-muted text-sm">
-              {m.posts_no_results_asso()}
-            </p>
-          {:else if activeFeed === 'foryou'}
-            <p class="text-text-muted text-sm">
-              {m.posts_empty_foryou()}
-              <Button
-                variant="bare"
-                class="tap-target font-medium underline"
-                onclick={() => navigateFeed('all')}
-              >
-                {m.posts_tab_campus()}
-              </Button>.
-            </p>
-          {:else}
-            <p class="text-text-muted text-sm">
-              {m.posts_empty_cta()}
-            </p>
+          {#if activeFeed === 'foryou'}
+            <Button variant="secondary" onclick={() => navigateFeed('all')}>
+              {m.posts_tab_campus()}
+            </Button>
           {/if}
-        </div>
+        </EmptyState>
         {#if placement === 'page'}
           <FeedSuggestions placement="page" />
         {/if}

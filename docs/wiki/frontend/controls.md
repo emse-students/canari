@@ -123,8 +123,9 @@ blank pane), `success` (a check on the green token), `cancelled` (a neutral ban)
 so a cancelled payment never wears the 404's cross. `layout="fill"` centres in the room given, `inline` is the block
 inside a card or a list; `titleLevel="p"` is the one-line block, `announce` makes the text a polite status region
 for an answer that replaces a spinner (the payment return pages). `emptyBlock.ts` counts a hand-drawn block (a
-centred padded tag showing an empty-ish message, or a centred dashed card) and `emptyStateRatchet.json` lists what
-is left; lower it with `CANARI_RATCHET_WRITE=1 bun x vitest run src/lib/styles/emptyStateGuard.test.ts`.
+centred padded tag showing an empty-ish message, or a centred dashed card) and the guard is ABSOLUTE
+(no list: `EmptyState.svelte` is the only file that may draw one; a dashed `role="alert"` block is a failure
+placeholder, not an empty list). Each payment answer has its own glyph, asserted by the guard.
 
 ## The inventory the day it began (2026-11-07, `main` at `1.6.7-alpha.1`)
 

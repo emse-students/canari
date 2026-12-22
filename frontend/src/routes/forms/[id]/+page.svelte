@@ -84,6 +84,7 @@
   import type { PaymentReturnOutcome } from '$lib/forms/paymentReturnPoll';
   import { useFormReminder } from '$lib/posts/useFormReminder.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import FormHeader from '$lib/components/forms/FormHeader.svelte';
   import FormQuestion from '$lib/components/forms/FormQuestion.svelte';
   import FormBlock from '$lib/components/forms/FormBlock.svelte';
@@ -122,7 +123,6 @@
   import { errorShownWhileUploading, setUploadBusy } from '$lib/forms/uploadWait';
   import { useFormWindow } from '$lib/forms/useFormWindow.svelte';
   import {
-    ArrowLeft,
     Check,
     CalendarDays,
     Bell,
@@ -1870,10 +1870,7 @@
 <PageContainer width="reading">
   <!-- Back + Share -->
   <div class="mb-6 flex items-center justify-between">
-    <Button variant="ghost" size="compact" onclick={leaveForm}>
-      <ArrowLeft size={15} />
-      {m.common_back()}
-    </Button>
+    <BackArrow onclick={leaveForm} label={m.common_back()} />
     {#if form}
       <div class="flex items-center gap-1">
         <Button variant="ghost" size="compact" onclick={copyFormLink}>
@@ -1895,7 +1892,6 @@
   {:else if error && !form}
     <div class="border-cn-border space-y-3 rounded-3xl border bg-(--cn-surface) p-10 text-center">
       <p class="text-red-err font-semibold">{error}</p>
-      <Button variant="ghost" size="compact" onclick={leaveForm}>{m.common_back()}</Button>
     </div>
   {:else if form}
     {#if fromCopy}

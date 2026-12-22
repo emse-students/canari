@@ -24,6 +24,7 @@
 -->
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import PostCard from '$lib/components/posts/PostCard.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { listPublishedBy, type PostEntity } from '$lib/posts/api';
@@ -249,12 +250,7 @@
         </Button>
       </div>
     {:else if posts.length === 0}
-      <div
-        class="border-cn-border bg-cn-surface rounded-2xl border border-dashed px-6 py-10 text-center"
-      >
-        <Newspaper size={32} class="text-text-muted mx-auto mb-2 opacity-40" />
-        <p class="text-text-muted text-sm">{m.profile_posts_empty()}</p>
-      </div>
+      <EmptyState layout="inline" titleLevel="p" icon={Newspaper} title={m.profile_posts_empty()} />
     {:else if previewLimit && hasMore && allHref}
       <div class="flex justify-center">
         <Button variant="secondary" href={allHref} data-profile-posts-all>

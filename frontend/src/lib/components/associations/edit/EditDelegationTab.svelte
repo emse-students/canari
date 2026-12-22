@@ -425,9 +425,11 @@
                       ></div>
                     </div>
                   {:else if (childPurchases[child.associationId]?.length ?? 0) === 0}
-                    <p class="text-text-muted py-4 text-center text-sm">
-                      {m.asso_achats_no_purchases()}
-                    </p>
+                    <EmptyState
+                      layout="inline"
+                      titleLevel="p"
+                      title={m.asso_achats_no_purchases()}
+                    />
                   {:else}
                     <div class="border-cn-border/70 overflow-x-auto rounded-lg border">
                       <table class="w-full text-sm">
