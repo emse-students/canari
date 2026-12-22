@@ -57,10 +57,10 @@ describe('community invitation preview image', () => {
     expect(preview?.placeholder?.name).toBe('Communauté');
   });
 
-  it("names the card from the link's fragment, not the server (sealed names E2b)", async () => {
+  it("names the card from the link's fragment when the server names none (sealed names E2b)", async () => {
     invite.getInvitePreview.mockResolvedValue({
       valid: true,
-      workspaceName: 'Server plaintext',
+      workspaceName: null,
       imageMediaId: null,
     });
     const preview = await fetchCanariLinkPreview(
@@ -70,13 +70,19 @@ describe('community invitation preview image', () => {
     expect(preview?.placeholder?.name).toBe('Fragment Name');
   });
 
-  it('a link with the bare grant still reads the server name (the legacy branch)', async () => {
+  it('the server name wins while it gives one, so a forged fragment name shows nothing', async () => {
     invite.getInvitePreview.mockResolvedValue({
       valid: true,
       workspaceName: 'Server plaintext',
       imageMediaId: null,
     });
-    const preview = await fetchCanariLinkPreview('https://canari.emse.fr/c/join/tok5#Zm9vYmFy');
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    const preview = await fetchCanariLinkPreview(
+      'https://canari.emse.fr/c/join/tok5#g=Zm9v&name=Forged'
+    );
     expect(preview?.title).toBe('Server plaintext');
+    // The ordinary, server-named path says nothing.
+    expect(info).not.toHaveBeenCalled();
+    info.mockRestore();
   });
 });

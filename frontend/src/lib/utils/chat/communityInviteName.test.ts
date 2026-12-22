@@ -1,13 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { decodeInviteLinkGrant } from '$lib/crypto/graineAdmission';
+import { decodeInviteLinkGrant, encodeInviteLinkGrant } from '$lib/crypto/graineAdmission';
 import {
   COMMUNITY_INVITE_NAME_WRITER_ENABLED,
   communityInviteFragment,
   readCommunityInviteFragment,
 } from './communityInviteName';
 
-// A base64url string, the shape of a grant (the codec itself is pinned by graineAdmission tests).
-const GRANT = 'Zm9vYmFyX2Jhei1RWA';
+// A REAL grant, as a link carries it (the codec is the one every build reads the fragment with).
+const GRANT = encodeInviteLinkGrant({
+  workspaceId: 'ws-1',
+  signer: { userId: 'user-1', deviceId: 'device-1' },
+  place: { keyGroupId: 'kg-1', epoch: 3 },
+  issuedAt: 1_000,
+  expiresAt: 2_000,
+  linkPublicKey: new Uint8Array(32).fill(1),
+  linkSignature: new Uint8Array(64).fill(2),
+  linkSecret: new Uint8Array(32).fill(3),
+});
 
 describe('communityInviteFragment', () => {
   it('ships OFF: no build ignorant of the named form is handed a link it would join without a past', () => {
@@ -52,6 +61,10 @@ describe('readCommunityInviteFragment', () => {
 
   it('documents why the named form is a query: a legacy reader rejects an appended name', () => {
     // Every build up to 1.12.1 reads the whole fragment as the grant: appending would lose the past.
+    expect(decodeInviteLinkGrant(GRANT).workspaceId).toBe('ws-1');
     expect(() => decodeInviteLinkGrant(`${GRANT}&name=x`)).toThrow();
+    // The named form's grant, once split out, is the same grant a legacy build would have read.
+    const named = readCommunityInviteFragment(communityInviteFragment(GRANT, 'X', true));
+    expect(decodeInviteLinkGrant(named.grant)).toEqual(decodeInviteLinkGrant(GRANT));
   });
 });

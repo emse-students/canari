@@ -418,6 +418,56 @@ describe('useChannelWorkspaces - loadChannelWorkspacesFromBackend', () => {
       expect(store.channelWorkspaces[0].channels[0].name).toBe('plain general');
     });
 
+    it('a burst of re-reads costs one read in flight and ONE queued, never one each', async () => {
+      const { store, ctx } = await listed();
+      openedStateFor = salonRecord('sealed general', 1);
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      openedStateGate = (call) => (call === before + 1 ? held : Promise.resolve());
+      const before = openedStateCalls;
+      const target = { channelConversationId: 'channel_ch1' };
+      const first = store.refreshOpenedNames(ctx, target, 'test');
+      for (let i = 0; i < 50; i++) void store.refreshOpenedNames(ctx, target, 'test');
+      release();
+      await first;
+      await tick();
+      expect(openedStateCalls - before).toBe(2);
+      expect(store.channelWorkspaces[0].channels[0].name).toBe('sealed general');
+      // Settled: the next re-read starts afresh.
+      await store.refreshOpenedNames(ctx, target, 'test');
+      expect(openedStateCalls - before).toBe(3);
+    });
+
+    it('the record is written AFTER the event: the next read applies it, an event alone reads nothing', async () => {
+      const { store, ctx } = await listed();
+      const before = openedStateCalls;
+      // The real order: the rename event first (it publishes inside the rename request) ...
+      store.handleChannelUpdated({ channelId: 'ch1', name: 'renamed' });
+      expect(openedStateCalls).toBe(before);
+      expect(store.channelWorkspaces[0].channels[0].name).toBe('renamed');
+      // ... the record lands later; the next read (a listing, or a record event) names the row.
+      openedStateFor = salonRecord('sealed renamed', 2);
+      await store.refreshOpenedNames(ctx, { workspaceDbId: 'ws1' }, 'test');
+      expect(store.channelWorkspaces[0].channels[0].name).toBe('sealed renamed');
+    });
+
+    it("a join event into a salon this device already holds renames nothing (the event's plaintext is no newer)", async () => {
+      const { store } = await listed();
+      store.addChannelToWorkspace('community', {
+        id: 'channel_ch1',
+        name: 'event plaintext',
+      } as never);
+      expect(store.channelWorkspaces[0].channels[0].name).toBe('plain general');
+      expect(store.salonNameOf('channel_ch1')).toBe('plain general');
+      expect(store.salonNameOf('channel_none')).toBeNull();
+    });
+
+    it('an event naming a community this device holds never renames it', async () => {
+      const { store } = await listed();
+      store.ensureWorkspaceForChannelEvent({ workspaceId: 'ws1', workspaceName: 'Event name' });
+      expect(store.channelWorkspaces[0].name).toBe('Plain');
+    });
+
     it('an event for a community this device does not hold reads nothing', async () => {
       const { store, ctx } = await listed();
       const before = openedStateCalls;

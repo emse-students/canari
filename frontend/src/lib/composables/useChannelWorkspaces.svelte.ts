@@ -777,7 +777,7 @@ export function useChannelWorkspaces() {
       if (!state) return;
       if (openedNamesGeneration.get(workspaceId) !== generation) {
         ctx.log(
-          `[STATE] the opened names of ${workspaceId.slice(0, 8)} are dropped: a newer listing superseded them`
+          `[STATE] the opened names of ${workspaceId.slice(0, 8)} are dropped: a newer apply superseded them`
         );
         return;
       }
@@ -841,15 +841,24 @@ export function useChannelWorkspaces() {
   }
 
   /**
-   * Re-reads the opened state records of ONE community after a live event touched its names
-   * (sealed-names, slice E2b): the device names the row from its own opened record, so an event only
-   * has to say THAT something changed. While the server still carries the plaintext in the payload
-   * the event's name is applied first (it is the authority where `listedName` says so); this is the
-   * correction on top, through the same generation-guarded {@link applyOpenedNames} a listing uses.
+   * Per community, the re-read of {@link refreshOpenedNames} in flight and whether one more is owed:
+   * one read at a time and at most one queued, so a burst of events costs two reads, not one each.
+   */
+  const refreshRuns = new SvelteMap<string, { queued: boolean }>();
+
+  /**
+   * Re-reads the opened state records of ONE community after a live event DREW a row on this device
+   * (a salon heard of live, sealed-names slice E2b): the row came from the event's plaintext and the
+   * device's own record says what it is called, through the same generation-guarded
+   * {@link applyOpenedNames} a listing uses.
    *
-   * The baseline is the rows as they show NOW and the epoch is now, so a name heard after this call
-   * is newer than the read and stays, and a listing that starts later supersedes it by generation.
-   * Off the caller's path (never awaited by an event handler) and never throws.
+   * NOT a rename trigger: a rename's `channel.updated` is published inside the rename request,
+   * BEFORE the renamer's device seals and writes the record (which publishes nothing), so a read
+   * on it would meet the previous record. The next listing applies a rename.
+   *
+   * COALESCED, never debounced: one read in flight per community and at most one queued (joined on
+   * the same promise, like a listing), each judging the rows as they show when it STARTS. Never
+   * throws; the caller does not await it.
    *
    * @param target the community by its server id, or a salon whose community is looked up.
    */
@@ -857,23 +866,45 @@ export function useChannelWorkspaces() {
     ctx: ChannelWorkspaceContext,
     target: { workspaceDbId?: string; channelConversationId?: string },
     why: string
-  ): void {
+  ): Promise<void> {
     const current = channelWorkspaces.find((item) =>
       target.workspaceDbId
         ? item.workspaceDbId === target.workspaceDbId
         : item.channels.some((ch) => ch.id === target.channelConversationId)
     );
-    if (!current?.workspaceDbId) {
+    const workspaceDbId = current?.workspaceDbId;
+    if (!workspaceDbId) {
       ctx.log(`[STATE] ${why}: no community of this device to re-read the names of`);
-      return;
+      return Promise.resolve();
     }
-    ctx.log(`[STATE] ${why}: re-reading the opened names of ${current.workspaceDbId.slice(0, 8)}`);
-    void applyOpenedNames(ctx, current, current.workspaceDbId, currentSalonSession(), ledger.tick, {
-      workspaceName: current.name,
-      salons: new SvelteMap(
-        current.channels.map((ch) => [ch.id.replace(/^channel_/, ''), ch.name] as const)
-      ),
-    });
+    const running = refreshRuns.get(workspaceDbId);
+    if (running) {
+      running.queued = true;
+      ctx.log(
+        `[STATE] ${why}: a re-read of ${workspaceDbId.slice(0, 8)} is running, one more is queued`
+      );
+      return Promise.resolve();
+    }
+    const run = { queued: false };
+    refreshRuns.set(workspaceDbId, run);
+    return (async () => {
+      try {
+        do {
+          run.queued = false;
+          const now = channelWorkspaces.find((item) => item.workspaceDbId === workspaceDbId);
+          if (!now) return;
+          ctx.log(`[STATE] ${why}: re-reading the opened names of ${workspaceDbId.slice(0, 8)}`);
+          await applyOpenedNames(ctx, now, workspaceDbId, currentSalonSession(), ledger.tick, {
+            workspaceName: now.name,
+            salons: new SvelteMap(
+              now.channels.map((ch) => [ch.id.replace(/^channel_/, ''), ch.name] as const)
+            ),
+          });
+        } while (run.queued);
+      } finally {
+        refreshRuns.delete(workspaceDbId);
+      }
+    })();
   }
 
   /** The name this device shows for a salon, or `null` when it holds no such row. */
@@ -1399,6 +1430,13 @@ export function useChannelWorkspaces() {
    */
   function addChannelToWorkspace(workspaceSlug: string, channel: ChannelSidebarItem) {
     ledger.present(channel.id);
+    // A SALON ALREADY DRAWN KEEPS ITS NAME: the event's plaintext is no newer than the listing's
+    // name or the opened record's, so a join into a row this device holds renames nothing.
+    if (salonNameOf(channel.id) !== null) {
+      const { name: _event, ...kept } = channel;
+      upsertChannelRow(workspaceSlug, kept as ChannelSidebarItem);
+      return;
+    }
     upsertChannelRow(workspaceSlug, channel);
   }
 
@@ -1440,10 +1478,9 @@ export function useChannelWorkspaces() {
 
     if (existing) {
       if (!existing.workspaceDbId && workspaceId) existing.workspaceDbId = workspaceId;
-      if (workspaceName) {
-        existing.name = workspaceName;
-        if (!existing.avatarUserId) existing.avatarUserId = workspaceName;
-      }
+      // THE EVENT NEVER RENAMES A COMMUNITY THIS DEVICE HOLDS: its name is the listing's or the
+      // opened record's, and the event's plaintext is no newer than either.
+      if (!existing.avatarUserId) existing.avatarUserId = existing.name || workspaceName;
       if (event.imageMediaId !== undefined) existing.imageMediaId = event.imageMediaId;
       channelWorkspaces = [...channelWorkspaces];
       // HEARD OF LIVE: the event is newer than any listing in flight, as for its salon.

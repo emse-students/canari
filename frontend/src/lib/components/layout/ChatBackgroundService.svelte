@@ -264,7 +264,6 @@
   import { selfTreeIsMine } from '$lib/utils/chat/selfThreadTree';
   import { resealOwedElsewhere } from '$lib/utils/resealOwedLock';
   import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
-  import { shouldRereadNames } from '$lib/utils/chat/salonEventNames';
 
   /** Who is on the other end of the call - from the CALL's conversation, never the one on screen. */
   let callRemoteParticipants = $derived.by(() => {
@@ -1708,6 +1707,9 @@
         // READ BEFORE THE PLACEHOLDER IS MADE: a community this device has never seen is a join
         // in-session, and the event names ONE salon of it.
         const communityIsNew = globalChannels.isCommunityUnknownToEvent(event);
+        // READ BEFORE THE ROW IS DRAWN too: the server sends a join to EVERY member, and only a salon
+        // this event drew here has a name worth re-reading (sealed names, slice E2b).
+        const salonIsNew = globalChannels.salonNameOf(channelConversationId) === null;
         const workspace = globalChannels.ensureWorkspaceForChannelEvent(event);
         const isPrivate = event.visibility === 'private';
         // The server's casing (`validateChannelName` keeps it), so a salon shows the same on a
@@ -1765,11 +1767,11 @@
         // says a salon was joined, its payload name (still there while the server holds the
         // plaintext) only drew the row. A community new to this device is named by the listing
         // `hydrateJoinedCommunity` runs, which reads the records itself.
-        if (!communityIsNew) {
-          globalChannels.refreshOpenedNames(
+        if (!communityIsNew && salonIsNew) {
+          void globalChannels.refreshOpenedNames(
             channelsCtx(),
             { channelConversationId },
-            'a salon was joined'
+            'a salon was drawn from an event'
           );
         }
 
@@ -1930,16 +1932,6 @@
             ...convo,
             name: event.name,
           });
-        }
-        // A RENAME, OR AN EVENT THAT SAYS ONLY THAT SOMETHING CHANGED (sealed names, slice E2b):
-        // the name the row shows is the one this device's opened record says. An event that carried a
-        // write verdict or a policy and no name is not a rename and costs no read.
-        if (shouldRereadNames(event)) {
-          globalChannels.refreshOpenedNames(
-            channelsCtx(),
-            { channelConversationId },
-            'a salon was updated'
-          );
         }
       },
       onChannelDeleted: (event: { channelId: string }) => {

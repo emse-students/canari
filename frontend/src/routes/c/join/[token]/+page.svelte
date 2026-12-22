@@ -40,17 +40,15 @@
 
   /**
    * The community's name as the SHARER'S device wrote it in the link (sealed names, slice E2b), or
-   * null for a link that names nothing: the card then shows the server's preview, the legacy branch.
+   * null for a link that names nothing. The server's preview wins while it names the community; the
+   * fragment names the card only when it does not.
    */
   let fragmentName = $state<string | null>(null);
-  const shownName = $derived(fragmentName ?? preview?.workspaceName ?? '');
+  const shownName = $derived(preview?.workspaceName?.trim() || fragmentName || '');
 
   onMount(async () => {
     inviteFragment = takeInviteFragment(token, window.location.hash);
     fragmentName = readCommunityInviteFragment(inviteFragment).name;
-    if (fragmentName === null) {
-      console.info('[LEGACY] this community invite link carries no name, the server names it');
-    }
     // The fragment is a secret: cleared from the address at once, so a copied or bookmarked
     // address does not carry it along.
     dropAddressFragment();

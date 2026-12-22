@@ -193,23 +193,20 @@ async function fetchProfilePreview(userId: string): Promise<CanariLinkPreview> {
 }
 
 /**
- * The card of a community invite link. Its name is the link's fragment when the sharer's device wrote
- * one (sealed names, slice E2b); a link with none reads the server's preview - the LEGACY branch,
- * logged with its shape, never the name, which goes with the floor that carries the named form
- * (docs/wiki/legacy-compatibility.md).
+ * The card of a community invite link. While the server still answers the community's name it is
+ * the card's name; a link's fragment names the card only when the server gives none (sealed names,
+ * slice E2b: the server's preview stops naming at E3, behind the floor). The ordinary path, server
+ * named, logs nothing.
  */
 async function fetchCommunityInvitePreview(
   token: string,
   href: string
 ): Promise<CanariLinkPreview> {
   const preview = await channelService.getInvitePreview(token);
-  const fragmentName = readCommunityInviteFragment(fragmentOf(href)).name;
-  if (fragmentName === null) {
-    console.info(
-      `[LEGACY] a community invite card has no name in its link, the server named it: ${preview.workspaceName?.trim() ? 'yes' : 'no'}`
-    );
-  }
-  const communityName = fragmentName || preview.workspaceName?.trim() || m.link_label_community();
+  const serverName = preview.workspaceName?.trim() || '';
+  const fragmentName = serverName ? null : readCommunityInviteFragment(fragmentOf(href)).name;
+  if (fragmentName) console.info('[INVITE] the server named no community, the link does');
+  const communityName = serverName || fragmentName || m.link_label_community();
   return {
     kind: 'route',
     categoryLabel: m.link_label_community_invite(),
