@@ -57,14 +57,20 @@ does the key's copy in a Google backup taken before the sign-out: a new phone re
 session its owner signed out of (the phone that signed out cannot: `canari_restore_attempted` is written at every
 sign-out). **Built (owner decision 2026-12-21):** where the app carries its own credential (iOS, a desktop
 `tauri://` build, a plain-HTTP estate) the sign-out parks the token in the protected store file until
-a status answers its revocation, retried at start and on `online`
+a status FROM THE SERVER answers its revocation (an edge status or a 5xx keeps it), retried once at start and on `online`
 ([account-restore](../account-restore.md#threat-model)).
 
-**Still open - Android, the platform that holds restore keys:** its session is an HttpOnly cookie the
-page cannot read, so there is no token to park, and re-sending logout later would present whatever
-cookie the jar then holds (possibly a new sign-in's). Needs a native read of the cookie at sign-out
-(parked the same way), or a server route revoking by session id for the signed-out device. Decide
-which before building.
+**Still open - Android, the platform that holds restore keys (design chosen by the lead, 2026-12-22, reversible, NOT built):**
+its session is an HttpOnly cookie the page cannot read, so there is no token to park. Chosen route (a):
+a native read of the cookie at sign-out (`CookieManager.getCookie`), the value parked in a protected
+file EXCLUDED from Android Auto Backup, the jar cookie expired in the same step, and the retry
+presenting that exact value, never through the WebView jar - either through the native HTTP client with
+an explicit `Cookie` header, or by letting `/logout` accept `X-Canari-Refresh` from the Android origin.
+Why: the retry must present the credential of the session that signed out, and no credential must
+outlive the sign-out in a place a backup carries. Route (b), a revocation by session id, is REJECTED:
+a session id is not a secret, so a route taking it would let anyone who learns one end that session,
+and nothing proves the caller is the device that signed out. The answer rule is the one of the
+[decision](../decisions/2026-12-22/durable-sign-out-server-answer.md).
 
 ### P3 - a success-page poll during a retry is a second trigger of the self-caused cancel (review of #2210, 2026-10-21)
 

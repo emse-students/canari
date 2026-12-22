@@ -292,20 +292,6 @@ export function writeNativeRefreshToken(token: string): Promise<void> {
   });
 }
 
-/**
- * Erases the credential. Used on logout, where the server has revoked the row anyway. REFUSES (throws
- * {@link NativeCredentialUnreadableError}) when the store is not proven loaded: a `save()` of an
- * unloaded map would replace a valid file with an empty one.
- */
-export function clearNativeRefreshToken(): Promise<void> {
-  return exclusively(async () => {
-    const store = await openProvenStore('clear');
-    await store.delete(REFRESH_KEY);
-    await store.set(LAST_EVENT_KEY, 'cleared');
-    await store.save();
-  });
-}
-
 /** Reads the parked list from a proven-loaded store; a malformed value reads as empty (logged). */
 async function pendingOf(store: Awaited<ReturnType<typeof openProvenStore>>): Promise<string[]> {
   const raw = await store.get<unknown>(PENDING_REVOCATIONS_KEY);

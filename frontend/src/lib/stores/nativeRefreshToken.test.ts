@@ -80,7 +80,6 @@ vi.mock('@tauri-apps/plugin-store', () => ({
 
 const {
   NativeCredentialUnreadableError,
-  clearNativeRefreshToken,
   parkNativeRefreshTokenForRevocation,
   readPendingRevocations,
   settlePendingRevocation,
@@ -208,7 +207,7 @@ describe('whyNoNativeRefreshToken - the cause of an empty credential store', () 
 
   it('says signed-out after this device erased it', async () => {
     await writeNativeRefreshToken('t');
-    await clearNativeRefreshToken();
+    await parkNativeRefreshTokenForRevocation();
     expect(await whyNoNativeRefreshToken()).toBe('signed-out');
   });
 
@@ -254,13 +253,15 @@ describe('an unreadable credential file is not an empty one', () => {
     expect(err).toBeInstanceOf(NativeCredentialUnreadableError);
   });
 
-  it('refuses to clear (no save of an unloaded map) and logs an error', async () => {
+  it('refuses to park (no save of an unloaded map) and logs an error', async () => {
     storeData.set('refresh_token', 'tok');
     fileUnreadable = true;
     storeLoadsEmpty = true; // what the plugin would hold after its swallowed failed load
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    await expect(clearNativeRefreshToken()).rejects.toBeInstanceOf(NativeCredentialUnreadableError);
+    await expect(parkNativeRefreshTokenForRevocation()).rejects.toBeInstanceOf(
+      NativeCredentialUnreadableError
+    );
 
     expect(saves).toBe(0);
     expect(storeData.get('refresh_token')).toBe('tok');
@@ -314,7 +315,7 @@ describe('an unreadable credential file is not an empty one', () => {
     storeLoadsEmpty = true;
     reloadHeals = true;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await expect(clearNativeRefreshToken()).resolves.toBeUndefined();
+    await expect(parkNativeRefreshTokenForRevocation()).resolves.toBe('tok');
     expect(saves).toBe(1);
     vi.restoreAllMocks();
   });
@@ -324,7 +325,9 @@ describe('an unreadable credential file is not an empty one', () => {
     storeLoadsEmpty = true; // the file reads, the plugin's own load did not, and a reload does not help
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    await expect(clearNativeRefreshToken()).rejects.toBeInstanceOf(NativeCredentialUnreadableError);
+    await expect(parkNativeRefreshTokenForRevocation()).rejects.toBeInstanceOf(
+      NativeCredentialUnreadableError
+    );
     expect(saves).toBe(0);
     vi.restoreAllMocks();
   });

@@ -39,6 +39,16 @@ vi.mock('$lib/stores/nativeRefreshToken', async (orig) => ({
   },
 }));
 
+/** The gateway's own answer: JSON, in Nest's envelope. */
+const gatewayAnswer = (status: number) =>
+  new Response(JSON.stringify({ statusCode: status, message: 'x' }), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+/** The edge's page (nginx, CDN, WAF): HTML. */
+const edgeAnswer = (status: number) =>
+  new Response('<html>blocked</html>', { status, headers: { 'Content-Type': 'text/html' } });
+
 const fetchMock = vi.fn<(...args: unknown[]) => Promise<Response>>();
 
 const freshAuth = async () => {
@@ -68,11 +78,24 @@ describe('a sign-out whose revocation is answered', () => {
     expect(disk).toEqual({ live: null, pending: [] });
   });
 
-  it.each([401, 403, 500])('erases it on a %i too: a status is an answer', async (status) => {
+  it.each([401, 403])('erases it on a gateway-origin %i: the server answered', async (status) => {
     const { clearAuth } = await freshAuth();
-    fetchMock.mockResolvedValue(new Response('', { status }));
+    fetchMock.mockResolvedValue(gatewayAnswer(status));
     await clearAuth('chosen');
     expect(disk.pending).toEqual([]);
+  });
+
+  it.each([
+    ['an edge-origin 403 (a ban page)', () => edgeAnswer(403)],
+    ['an edge-origin 401', () => edgeAnswer(401)],
+    ['a 502 from the proxy', () => edgeAnswer(502)],
+    ['a gateway-origin 500', () => gatewayAnswer(500)],
+    ['a gateway-origin 503', () => gatewayAnswer(503)],
+  ])('KEEPS it on %s: no verdict of the server', async (_n, make) => {
+    const { clearAuth } = await freshAuth();
+    fetchMock.mockResolvedValue(make());
+    await clearAuth('chosen');
+    expect(disk.pending).toEqual(['rt-1']);
   });
 });
 
@@ -116,8 +139,27 @@ describe('a sign-out the server never answered', () => {
     disk.pending = ['rt-1'];
     disk.live = null;
     const { retryPendingRevocations } = await freshAuth();
-    fetchMock.mockResolvedValue(new Response('', { status: 401 }));
+    fetchMock.mockResolvedValue(gatewayAnswer(401));
     await retryPendingRevocations('start');
     expect(disk.pending).toEqual([]);
+  });
+
+  it('keeps it on a retry answered by the edge or a 502', async () => {
+    disk.pending = ['rt-1'];
+    disk.live = null;
+    const { retryPendingRevocations } = await freshAuth();
+    fetchMock.mockResolvedValueOnce(edgeAnswer(403));
+    await retryPendingRevocations('start');
+    fetchMock.mockResolvedValueOnce(edgeAnswer(502));
+    await retryPendingRevocations('online');
+    expect(disk.pending).toEqual(['rt-1']);
+  });
+
+  it('says nothing and sends nothing when no revocation is owed', async () => {
+    disk.pending = [];
+    disk.live = null;
+    const { retryPendingRevocations } = await freshAuth();
+    await retryPendingRevocations('start');
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

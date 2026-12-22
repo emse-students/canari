@@ -139,13 +139,15 @@ life, and the key's copy in the Google backup with it - clearing the key on the 
 reach a backup already taken. This is the SAME residual the refresh row already has (the session
 is alive, only this phone forgot it); the restore makes it reachable from a restored phone.
 
-**A durable sign-out closes it where the app carries its own credential (owner, 2026-12-21).** On a
+**A durable sign-out closes the general "session row alive after sign-out" residual where the app carries its own credential (owner, 2026-12-21); the restore-key residual itself stays open, Android-only.** On a
 runtime that carries the refresh credential itself (`usesBodyRefreshTransport`: iOS, a desktop
 `tauri://` build, a plain-HTTP estate), the sign-out MOVES the credential, in one save, from the
 live key into its own record in the same protected store file (`pending_revocations`, a list), and
-sends the logout with that token. A status of any kind (200, 401, 403, 500) answers it and erases
-the record; a transport failure (the request rejected: network, abort, the deadline) keeps it, and
-it is retried at the next start and at each `online` event - never from a timer
+sends the logout with that token. An answer FROM THE SERVER erases the record: a 2xx, or a 4xx whose origin is our gateway
+(`refusalOrigin`). An edge-origin status (nginx, CDN, WAF) or any 5xx keeps it, as does a transport
+failure (the request rejected: network, abort, the deadline); the endpoint only ever answers 200 or
+a 5xx, so any other status is the edge's ([decision](decisions/2026-12-22/durable-sign-out-server-answer.md)). A kept record
+is retried at the next start and at each `online` event - never from a timer
 (`retryPendingRevocations`, armed from the root `load`). A new sign-in writes the live key afresh,
 so the pending token is never confused with it, and a retry presents ONLY the parked token (the
 server reads the header before any cookie). The read, the park and the erase all go through the

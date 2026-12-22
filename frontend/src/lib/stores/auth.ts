@@ -2205,49 +2205,64 @@ async function clearAuthUnderway(
   // that never arrived leaves the session row alive for its idle life, and with it any restore key
   // a Google backup holds. The token moves into its own pending record in the same protected file;
   // only a status erases it, a transport failure keeps it for a retry (`retryPendingRevocations`).
-  let carried: string | null = null;
-  const bodyTransport = usesBodyRefreshTransport();
-  if (bodyTransport) {
+  let parked: string | null = null;
+  let presented: string | null = null;
+  if (usesBodyRefreshTransport()) {
     try {
-      carried = await parkNativeRefreshTokenForRevocation();
+      parked = await parkNativeRefreshTokenForRevocation();
+      presented = parked;
     } catch (e) {
+      // A REFUSED PARK MUST NOT DROP THE HEADER: without it the server revokes nothing on a device
+      // with no cookie, while the live credential stays on disk and signs the user back in at the
+      // next start. The probe-read token is presented as before; it stays where it is.
       console.error(
-        `[A] logout: the carried credential could not be parked (${String(e)}) - the revocation is sent without it`
+        `[A] logout: the carried credential could not be parked (${String(e)}) - presenting the token as read`
       );
+      try {
+        presented = await readNativeRefreshToken();
+      } catch (e2) {
+        console.error(
+          `[A] logout: the carried credential could not be read either (${String(e2)}) - the revocation is sent without it`
+        );
+      }
     }
   }
   const t0 = Date.now();
-  const outcome = await sendLogout(carried);
+  const outcome = await sendLogout(presented);
   if (outcome.kind === 'answered') {
-    // A status is an answer, but only a 2xx says the row was revoked: a 5xx is the server saying it
-    // could not, and the session then lives on exactly as after a deadline.
     if (outcome.ok) alog(`logout✓${outcome.status} ${Date.now() - t0}ms`);
     else
       awarn(
-        `logout✗${outcome.status} ${Date.now() - t0}ms - signed out locally, the server did NOT revoke the session`
+        `logout✗${outcome.status} ${Date.now() - t0}ms - signed out locally, the server answered but did NOT revoke the session`
       );
   } else {
     awarn(
-      `logout✗ ${Date.now() - t0}ms: ${outcome.detail} - signed out locally, the server did NOT revoke the session${carried ? '; the credential is kept and the revocation retried' : ''}`
+      `logout✗${outcome.status ?? ''} ${Date.now() - t0}ms: ${outcome.detail} - signed out locally, the server did NOT revoke the session${parked ? '; the credential is kept and the revocation retried' : ''}`
     );
   }
   // Same reasoning as the rotation: the cookie DELETION must reach disk too, or a process death
   // resurrects a revoked cookie at the next launch.
   await flushAndroidCookies('logout');
-  // And the copy we carry ourselves, which no `Set-Cookie` can clear: erased ONLY once answered.
-  if (carried && outcome.kind === 'answered') await settleParked(carried);
+  // And the copy we carry ourselves, which no `Set-Cookie` can clear: erased ONLY once the SERVER answered.
+  if (parked && outcome.kind === 'answered') await settleParked(parked);
 }
 
-/** What one `POST /api/auth/logout` came to: the server ANSWERED with a status, or nothing came back. */
+/**
+ * What one `POST /api/auth/logout` came to. `answered`: the SERVER (our gateway) answered - a 2xx, or
+ * a refusal whose origin is the gateway - and the parked credential may be erased. `unanswered`:
+ * nothing came back, or what came back is not the server's verdict (an edge page, any 5xx): the
+ * credential is KEPT. The endpoint itself only ever answers 200 or a 5xx, so a 401/403/429/502/503/52x
+ * seen here is the edge's (nginx, CDN, WAF) and says nothing about the session.
+ */
 export type LogoutOutcome =
   | { kind: 'answered'; status: number; ok: boolean }
-  | { kind: 'transport'; detail: string };
+  | { kind: 'unanswered'; detail: string; status?: number };
 
 /**
- * Sends one logout, presenting `carried` as the credential when there is one. The classification is
- * made HERE, at the throw, by what the call IS and never by a message: a resolved fetch carries a
- * status (an ANSWER, whatever the status), a rejected one (network, abort, the deadline) never
- * reached an answer. Never throws.
+ * Sends one logout, presenting `carried` as the credential when there is one. Classified at the
+ * throw, by TYPE: a resolved fetch is judged by its status and ORIGIN ({@link refusalOrigin}), a
+ * {@link TransportFailureError} or {@link RequestDeadlineError} never reached an answer, anything
+ * else is accused at error level and also keeps the record (fail safe). Never throws.
  */
 export async function sendLogout(carried: string | null): Promise<LogoutOutcome> {
   try {
@@ -2261,9 +2276,27 @@ export async function sendLogout(carried: string | null): Promise<LogoutOutcome>
       },
       { requestClass: 'write', deadlineMs: LOGOUT_DEADLINE_MS }
     );
-    return { kind: 'answered', status: res.status, ok: res.ok };
+    if (res.ok) return { kind: 'answered', status: res.status, ok: true };
+    if (res.status >= 500) {
+      return {
+        kind: 'unanswered',
+        status: res.status,
+        detail: `the server could not revoke`,
+      };
+    }
+    if ((await refusalOrigin(res)) === 'gateway') {
+      return { kind: 'answered', status: res.status, ok: false };
+    }
+    return {
+      kind: 'unanswered',
+      status: res.status,
+      detail: "the answer is the edge's, not the server's",
+    };
   } catch (e) {
-    return { kind: 'transport', detail: String(e) };
+    if (!(e instanceof TransportFailureError) && !(e instanceof RequestDeadlineError)) {
+      console.error(`[A] logout: an unexpected failure, the credential is kept: ${String(e)}`);
+    }
+    return { kind: 'unanswered', detail: String(e) };
   }
 }
 
@@ -2282,9 +2315,9 @@ async function settleParked(token: string): Promise<void> {
 let _revocationRetry: Promise<void> | null = null;
 
 /**
- * Retries every owed revocation once: a status (any) erases the entry, a transport failure keeps it
- * and ends the pass (the link is down, the rest would fail the same). Called at the start and at each
- * `online` event - never from a timer. Never throws.
+ * Retries every owed revocation once: an answer from the server erases the entry, anything else
+ * keeps it and ends the pass (the link is down or the edge refuses; the rest would fail the same).
+ * Called once at the start and at each `online` event - never from a timer. Never throws.
  */
 export function retryPendingRevocations(reason: string): Promise<void> {
   if (_revocationRetry) return _revocationRetry;
@@ -2292,10 +2325,11 @@ export function retryPendingRevocations(reason: string): Promise<void> {
     try {
       if (!usesBodyRefreshTransport()) return;
       const pending = await readPendingRevocations();
+      if (pending.length === 0) return;
       alog(`revocation retry (${reason}): ${pending.length} owed`);
       for (const token of pending) {
         const outcome = await sendLogout(token);
-        if (outcome.kind === 'transport') {
+        if (outcome.kind === 'unanswered') {
           awarn(`revocation retry (${reason}): no answer (${outcome.detail}) - kept for the next`);
           return;
         }
@@ -2313,13 +2347,15 @@ export function retryPendingRevocations(reason: string): Promise<void> {
 
 let _revocationRetryArmed = false;
 
-/** Arms the owed-revocation retry: one pass now, one at each `online`. Idempotent. */
+/**
+ * Arms the owed-revocation retry: ONE pass now and one at each `online`, once per process (the root
+ * `load` re-runs at every navigation and calls this each time).
+ */
 export function startPendingRevocationRetry(): void {
   if (typeof window === 'undefined' || !isTauri()) return;
-  if (!_revocationRetryArmed) {
-    _revocationRetryArmed = true;
-    window.addEventListener('online', () => void retryPendingRevocations('online'));
-  }
+  if (_revocationRetryArmed) return;
+  _revocationRetryArmed = true;
+  window.addEventListener('online', () => void retryPendingRevocations('online'));
   void retryPendingRevocations('start');
 }
 
