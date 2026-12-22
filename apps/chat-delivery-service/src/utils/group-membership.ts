@@ -7,6 +7,7 @@ import { GroupMembershipInterval } from '../entities/group-membership-interval.e
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { Group } from '../entities/group.entity';
 import { canonicalUserId } from './sanitize';
+import { recordSeatRemoval } from './group-endings';
 import { selfConversationUnawareDevices } from './self-conversation';
 import { RepeatCounter, cutUserId } from './log-repeat';
 import {
@@ -374,6 +375,8 @@ export async function endGroupMembership(
   groupId: string,
   userId: string
 ): Promise<{ deleted: number; closed: number }> {
+  // The ending is recorded while the roster row still says who was admitted (the endings feed).
+  await recordSeatRemoval(manager, groupId, userId);
   const del = await manager.getRepository(GroupMember).delete({ groupId, userId });
   // THE GENERATION THIS REMOVAL MOVED THE GROUP TO (its caller bumped it first, under the seat lock):
   // the counter an Add built before this departure is ordered by (`Group.epochSeatGeneration`).

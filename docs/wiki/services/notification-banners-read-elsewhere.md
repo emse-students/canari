@@ -15,7 +15,7 @@ and not the call ring.
 | Android record and rules | `frontend/src-tauri/gen/android/app/src/main/java/fr/emse/canari/push/ReadElsewhereMarks.kt` (its class comment is the full design), `ForegroundGuard.kt`, `AwaitedReplies.kt` |
 | Android poster and cancels | `CanariFirebaseMessagingService.kt` (`showMessageNotification`, `rebuildBanner`, `retireTakenOverNotifications`, `endConversationNotifications`, `clearAccountNotifications`), `CanariNotificationActionReceiver.kt` (`replyAnswered`) |
 | WebView hand-over | `frontend/src/lib/mls-client/messagePipeline/systemMessageHandler.ts`, `channelEventHandler.ts`, `frontend/src/lib/utils/nativeNotification.ts` |
-| Conversation endings | `frontend/src/lib/utils/chat/endedConversations.ts`, `conversationEndingsWatch.svelte.ts` |
+| Conversation endings | `frontend/src/lib/utils/chat/endedConversations.ts`, `conversationEndingsWatch.svelte.ts`, `endedGroupsFeed.ts`; server `apps/chat-delivery-service/src/utils/group-endings.ts` |
 | iOS | `frontend/src-tauri/gen/apple/Sources/canari/canari_push.mm`, [ios-notification-ownership](../frontend/ios-notification-ownership.md) |
 
 ## How it works today
@@ -82,8 +82,37 @@ and not the call ring.
 `ReadElsewhereMarksTest` and `ForegroundGuardTest` (JVM, `frontend/src-tauri/android-tests`);
 `systemMessageHandler.readState.test.ts`, `channelEventHandler.read.test.ts`,
 `nativeNotification.test.ts`, `dismissedNotificationReplay.test.ts`,
-`iosBannersGoWithTheirConversation.test.ts`, `endedConversations.test.ts`. What only a device proves is
+`iosBannersGoWithTheirConversation.test.ts`, `endedConversations.test.ts`, `endedGroupsFeed.svelte.test.ts`, and the real-PostgreSQL `066_group_endings_feed.integration.spec.ts`. What only a device proves is
 owed in [device-verification](../device-verification.md).
+
+## A conversation that ended while the app was closed: the endings feed
+
+The list watcher only sees a conversation that was in the list and then ended while the app ran. A
+conversation deleted, or that excluded this person, while the app was closed is already absent (or
+`removed`) at boot, and `GET mls/users/:userId/groups` lists live groups only: absence from a list
+incomplete at boot proves nothing, so the banner stood until swiped. The server now says it
+positively (principle 2: a stale notice stays the safer error, so nothing is ended on a doubt):
+
+- **Written** where the ending happens, in its transaction, BEFORE the roster row goes: a group's
+  tombstone (`tombstoneInTransaction`, one row per admitted member, `reason = deleted`) and a seat
+  removal (`endGroupMembership`, `excluded`; a self-leave lands here too and is dropped at read time
+  through the dismissal marker). Table `dm_group_endings` (migration 066): a bigserial `id` is the
+  cursor, never a clock. A seat still awaiting admission holds no banner and writes nothing.
+- **Read** with `GET mls/users/:userId/ended-groups` (header `X-Canari-Device`): the rows above THIS
+  device's cursor (`dm_ended_feed_cursors`), one entry per conversation, minus the groups the person
+  is a member of again (a Welcome re-admission) or dismissed themselves. A device's first read creates
+  its cursor at the head and serves nothing (a new device holds no banner). `through` is the highest
+  row covered, `pending` how many rows the answer covered, `more` that a page of 500 was full.
+- **Consumed once per catch-up**, in discovery (`actions.ts`, beside the dismissed-groups read):
+  `consumeEndedGroupsFeed` records each entry as a fact the watcher ends banners on
+  (`recordServerEnding`, skipped for a re-keyed id and dropped signed out), THEN calls
+  `POST mls/users/:userId/ended-groups/ack` with `through`. Only the acknowledgement moves the cursor
+  (never past the person's newest row), so a read or an acknowledgement that fails serves the same
+  entries again. Rows every device of the person has acknowledged are pruned; the account erasure
+  deletes both tables.
+- **Not covered**: a group hard-purged (no tombstone, no roster to read), and endings before migration
+  066 (they cannot be reconstructed). A kill between recording and the takedown leaves a banner,
+  which is the safe error.
 
 ## See also
 

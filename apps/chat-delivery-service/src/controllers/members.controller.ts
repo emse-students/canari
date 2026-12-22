@@ -75,6 +75,8 @@ import { GroupMembershipInterval } from '../entities/group-membership-interval.e
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
 import { RouteParams } from '../common/route-params';
 import { servedConversationName } from '../utils/sealed-group-name';
+import { IsString, Matches } from 'class-validator';
+import { acknowledgeEndedFeed, readEndedFeed, type EndedFeed } from '../utils/group-endings';
 
 /**
  * The most groups `POST /api/mls/group-rosters` answers in one request.
@@ -166,6 +168,13 @@ export function seatDeviceStates(
     else if (r.kickedAt === null && states.get(key) !== 'active') states.set(key, 'joining');
   }
   return states;
+}
+
+/** The body of `POST mls/users/:userId/ended-groups/ack`: one bounded sequence number. */
+export class AckEndedGroupsDto {
+  @IsString()
+  @Matches(/^\d{1,18}$/)
+  through: string;
 }
 
 /** Group membership management: add/remove members, list members, list user groups. */
@@ -596,6 +605,61 @@ export class MembersController {
       );
     }
     return out;
+  }
+
+  @UseGuards(HeaderAuthGuard)
+  @Get('mls/users/:userId/ended-groups')
+  /**
+   * THE ENDINGS FEED: the conversations that ENDED for this person (deleted while they were a
+   * member, or their seat removed) since this DEVICE last acknowledged the feed - a POSITIVE fact,
+   * read once per catch-up so the client can take down the native banners of conversations that
+   * ended while the app was closed. `GET mls/users/:userId/groups` cannot say it (it lists live
+   * groups only, and absence from a list incomplete at boot proves nothing).
+   *
+   * The cursor is a per-device sequence number moved only by {@link acknowledgeEndedGroups}, so an
+   * answer lost on the way is served again. A device's first read serves nothing (it holds no
+   * banner). A group the person is a member of again (a Welcome re-admission) or dismissed
+   * themselves is never named. Without `X-Canari-Device` the answer is empty: no cursor can exist.
+   */
+  async getEndedGroups(
+    @Param('userId') userId: string,
+    @Headers('x-user-id') headerUserId?: string,
+    @Headers('x-canari-device') headerDeviceId?: string
+  ): Promise<EndedFeed> {
+    const safeUserId = sanitizeQueryValue(userId, 'userId');
+    assertCallerOwnsUserId(headerUserId, safeUserId, "Cannot read another user's endings feed");
+    const deviceId = sanitizeOptionalQueryValue(headerDeviceId, 'x-canari-device');
+    if (!deviceId) {
+      this.logger.log(`[ENDINGS] user=${safeUserId} read without a device id - nothing served`);
+      return { entries: [], through: '0', more: false, pending: 0 };
+    }
+    return readEndedFeed(this.dataSource.manager, safeUserId, deviceId);
+  }
+
+  @UseGuards(HeaderAuthGuard)
+  @Post('mls/users/:userId/ended-groups/ack')
+  /**
+   * Acknowledges the endings feed through `through` (the value {@link getEndedGroups} answered):
+   * the ONLY thing that moves the device's cursor, called once the client has taken the banners down.
+   */
+  async acknowledgeEndedGroups(
+    @Param('userId') userId: string,
+    @Body() body: AckEndedGroupsDto,
+    @Headers('x-user-id') headerUserId?: string,
+    @Headers('x-canari-device') headerDeviceId?: string
+  ): Promise<{ ackedThrough: string }> {
+    const safeUserId = sanitizeQueryValue(userId, 'userId');
+    assertCallerOwnsUserId(headerUserId, safeUserId, "Cannot acknowledge another user's feed");
+    const deviceId = sanitizeOptionalQueryValue(headerDeviceId, 'x-canari-device');
+    if (!deviceId) throw new BadRequestException('Missing X-Canari-Device header');
+    return {
+      ackedThrough: await acknowledgeEndedFeed(
+        this.dataSource.manager,
+        safeUserId,
+        deviceId,
+        body.through
+      ),
+    };
   }
 
   @UseGuards(HeaderAuthGuard)

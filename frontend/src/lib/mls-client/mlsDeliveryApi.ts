@@ -10,6 +10,7 @@ import { ADDRESSED_HISTORY_CAPABILITY, DELIVERY, type FrameDelivery } from './fr
 import type {
   DeviceMembershipRow,
   DismissedGroupsRead,
+  EndedGroupsRead,
   DistributionSeat,
   GroupMeta,
   InvitationReportOutcome,
@@ -3963,6 +3964,60 @@ export class MlsDeliveryApi {
     } catch (e) {
       return { kind: 'failed', transport: isTransportFailure(e), error: e };
     }
+  }
+
+  /**
+   * The endings feed: the conversations that ended for this person since THIS device last
+   * acknowledged it (`GET /api/mls/users/:id/ended-groups`). Classified here, never rejects, never
+   * logs - see {@link EndedGroupsRead}. Reading moves nothing server-side.
+   */
+  async getEndedGroups(): Promise<EndedGroupsRead> {
+    try {
+      const res = await this.f(
+        `${this.historyUrl}/api/mls/users/${encodeURIComponent(this.userId)}/ended-groups`,
+        { headers: await this.auth(), cache: 'no-store' }
+      );
+      if (!res.ok) return { kind: 'refused', status: res.status };
+      const body = (await res.json()) as Partial<{
+        entries: unknown;
+        through: unknown;
+        more: unknown;
+        pending: unknown;
+      }>;
+      const entries = Array.isArray(body.entries)
+        ? body.entries.filter(
+            (e): e is { groupId: string; reason: 'deleted' | 'excluded' } =>
+              typeof e?.groupId === 'string' && (e.reason === 'deleted' || e.reason === 'excluded')
+          )
+        : [];
+      return {
+        kind: 'listed',
+        entries,
+        through: typeof body.through === 'string' ? body.through : '0',
+        more: body.more === true,
+        pending: typeof body.pending === 'number' ? body.pending : 0,
+      };
+    } catch (e) {
+      return { kind: 'failed', transport: isTransportFailure(e), error: e };
+    }
+  }
+
+  /**
+   * Moves this device's endings cursor through `through`, once the entries it names are consumed.
+   * THROWS on a refusal or a transport failure; the one caller catches and logs it (an unmoved
+   * cursor only serves the same entries again).
+   */
+  async acknowledgeEndedGroups(through: string): Promise<void> {
+    const res = await this.f(
+      `${this.historyUrl}/api/mls/users/${encodeURIComponent(this.userId)}/ended-groups/ack`,
+      {
+        method: 'POST',
+        headers: await this.auth({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ through }),
+      }
+    );
+    if (!res.ok) throw await refusalFromResponse(res, 'acknowledgeEndedGroups refused');
+    assertAnsweredByApi(res, 'POST /api/mls/users/ended-groups/ack');
   }
 
   /**

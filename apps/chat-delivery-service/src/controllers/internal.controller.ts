@@ -1186,6 +1186,9 @@ export class InternalController {
       manager.delete(DeviceSignatureKey, { userId }),
       manager.delete(NotificationPreference, { userId }),
       manager.delete(UserDismissedGroup, { userId }),
+      // The endings feed and its device cursors (migration 066).
+      manager.query(`DELETE FROM dm_group_endings WHERE "userId" = $1`, [userId]),
+      manager.query(`DELETE FROM dm_ended_feed_cursors WHERE "userId" = $1`, [userId]),
       // The account's eviction records: what refuses a claim it took before this erasure is the
       // group's generation the cut above moved, never these rows (`utils/seat-eviction.ts`).
       manager.query(`DELETE FROM dm_seat_evictions WHERE "userId" = $1`, [userId]),

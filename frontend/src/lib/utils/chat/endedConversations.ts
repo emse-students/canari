@@ -37,6 +37,13 @@ const rekeyedAway = new SvelteSet<string>();
 /** Ids whose `removed` transition carried positive evidence, noted since the watcher last looked. */
 const confirmedEndings = new SvelteSet<string>();
 
+/**
+ * Ids the SERVER said ended (the endings feed, `consumeEndedGroupsFeed`), noted since the watcher
+ * last looked. A positive signal that needs no list change: it covers a conversation already gone
+ * or `removed` at boot, which the list watcher never saw end.
+ */
+const serverEndings = new SvelteSet<string>();
+
 /** The facts the watcher is given besides the two lists. */
 export interface EndingFacts {
   /** Old ids of re-keyed rows: the conversation continues under another id. */
@@ -53,6 +60,32 @@ export function recordRekey(oldId: string): void {
 /** Notes that the row `id` was retired on positive evidence: its banners may be ended. */
 export function confirmEnding(id: string): void {
   if (id) confirmedEndings.add(id);
+}
+
+/** Notes that the SERVER reported the conversation `id` ended: its banners may be ended. */
+export function recordServerEnding(id: string): void {
+  if (id) serverEndings.add(id);
+}
+
+/** How many server-reported endings wait: read TRACKED by the watcher's effect so a new one wakes it. */
+export function serverEndingCount(): number {
+  return serverEndings.size;
+}
+
+/**
+ * The ids the server reported ended that the watcher must now take down, drained once: the facts
+ * are cleared whether or not they apply. A re-keyed id is skipped (the conversation continues
+ * under another id, which the banner-less old one never ends - the same guard as the list). Signed
+ * out, nothing ends and the facts are dropped, like every other fact.
+ *
+ * Read INSIDE the watcher's effect so a feed consumed after the last list change still wakes it.
+ */
+export function takeServerEndings(signedIn: boolean, rekeyed: ReadonlySet<string>): string[] {
+  const ids = [...serverEndings];
+  if (ids.length === 0) return [];
+  serverEndings.clear();
+  if (!signedIn) return [];
+  return ids.filter((id) => !rekeyed.has(id));
 }
 
 /** The facts noted so far, as a copy: they are dropped by {@link settleEndingFacts} once used. */
@@ -143,6 +176,7 @@ export function settleEndingFacts(signedIn: boolean, next: KnownConversations): 
   if (!signedIn) {
     rekeyedAway.clear();
     confirmedEndings.clear();
+    serverEndings.clear();
     return;
   }
   for (const id of new Set(rekeyedAway)) {

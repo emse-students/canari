@@ -41,6 +41,7 @@ import { MlsCommitLog } from '../entities/mls-commit-log.entity';
 import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { GroupInvite } from '../entities/group-invite.entity';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
+import { GroupEnding } from '../entities/group-ending.entity';
 import { MembersController } from '../controllers/members.controller';
 import {
   ensureGroupMember,
@@ -241,6 +242,7 @@ maybe('an Add enrols its invitee with the accepted commit (PostgreSQL)', () => {
         MlsGroupInfo,
         GroupInvite,
         GroupMembershipInterval,
+        GroupEnding,
       ],
       synchronize: false,
       uuidExtension: 'pgcrypto',

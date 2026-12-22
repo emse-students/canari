@@ -27,6 +27,8 @@ const QUIET = [
   'waitForMessageQueueIdle',
   'getPendingInvitations',
   'getDismissedGroups',
+  'getEndedGroups',
+  'acknowledgeEndedGroups',
   'sendHistoryRequest',
   'getGroupWithheld',
   'persistCheckpoint',

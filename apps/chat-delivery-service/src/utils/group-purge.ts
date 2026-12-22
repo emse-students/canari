@@ -17,6 +17,7 @@ import { SentFrameReceipt } from '../entities/sent-frame-receipt.entity';
 import { UninvitedEntry } from '../entities/uninvited-entry.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
 import { takeSeatLock } from './seat-eviction';
+import { recordGroupDeletions } from './group-endings';
 
 /** How many Redis keys one `DEL` carries, so a large reap never spreads one huge argument list. */
 const REDIS_DEL_CHUNK = 500;
@@ -314,6 +315,8 @@ async function tombstoneInTransaction(
         : {}),
     }
   );
+  // The endings feed is written BEFORE the roster goes: it is where "who was a member" is read from.
+  await recordGroupDeletions(tx, groupIds);
   // SOFT, always: the tombstone stays, so the per-user dismissal markers stay with it.
   return deleteGroupOwnedRows(tx, groupIds, { groupRowSurvives: true });
 }
