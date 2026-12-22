@@ -21,7 +21,7 @@ import {
   historyStateKeyFor,
   persistMlsStateAfterMutation,
   purgeLocalConversationRecord,
-  isGroupActiveOnServer,
+  makeGroupActivityReader,
   resendPendingRename,
   nameAnswerSender,
   sendNameStatement,
@@ -754,6 +754,8 @@ export async function processPendingInvitations(params: {
   // `registerDevice` re-creates them) - until then it is not added to those groups, a delay of that
   // device's next connection, which the sweep's own `expired` answer already implied.
   const expiredThisSweep = new Set<string>();
+  // The server group list, read once for the whole pass and only if a group is absent locally.
+  const isActiveOnServer = makeGroupActivityReader(mlsService, userId, log);
 
   for (const [groupId, invitations] of byGroup) {
     // "Ready to invite" = conversation active AND group present in local WASM.
@@ -768,7 +770,7 @@ export async function processPendingInvitations(params: {
       // from the queue - do not resend.
       const isAbsent = !conversations.has(groupId);
       if (isAbsent) {
-        const active = await isGroupActiveOnServer(mlsService, userId, groupId);
+        const active = await isActiveOnServer(groupId);
         if (active === false) {
           log(`[PENDING] Group ${groupId} deleted or absent from server - cleaning up invitations`);
           for (const inv of invitations) {

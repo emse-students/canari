@@ -506,6 +506,44 @@ describe('processPendingInvitations - the group is absent from THIS device', () 
     expect(mlsService.sendWelcomeRequest).not.toHaveBeenCalled();
   });
 
+  // ONE LIST FOR THE WHOLE PASS: the loop asked the server's whole group list once per absent group
+  // (serial, so nothing merged them); production read it 6 times per distinct client a day.
+  it('reads the server group list once however many groups are absent here', async () => {
+    const mlsService = makeMls({
+      getLocalGroups: vi.fn().mockReturnValue([]),
+      getPendingInvitations: vi.fn().mockResolvedValue(
+        ['g1', 'g2', 'g3'].map((groupId) => ({
+          id: `i-${groupId}`,
+          userId: 'peer',
+          deviceId: 'peer-dev',
+          groupId,
+          status: 'pending',
+        }))
+      ),
+      getUserGroups: vi.fn().mockResolvedValue(
+        ['g1', 'g2', 'g3'].map((groupId) => ({
+          groupId,
+          deletedAt: groupId === 'g3' ? 'x' : null,
+        }))
+      ),
+      deleteDeviceMembership: vi.fn().mockResolvedValue(undefined),
+    });
+    const requestReAdd = vi.fn().mockResolvedValue(undefined);
+
+    await processPendingInvitations({
+      mlsService,
+      userId: 'self',
+      deviceKeyB64: 'pin',
+      conversations: new Map<string, Conversation>(),
+      requestReAdd,
+      log: vi.fn(),
+    });
+
+    expect(mlsService.getUserGroups).toHaveBeenCalledTimes(1);
+    expect(requestReAdd).toHaveBeenCalledTimes(2);
+    expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g3');
+  });
+
   // A rejected recovery must not take the invitation pass down with it: the remaining groups still
   // have to be processed, and the watchdog re-drives this one on its own cadence.
   it('logs and continues when the seam rejects', async () => {
