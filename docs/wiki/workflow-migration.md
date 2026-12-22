@@ -532,7 +532,7 @@ survive a replug.
       plausible. The Chrome profiles follow the accounts, being enrolments of them
 - [x] the board reset, old verdicts archived in a dated "previous machine's rig, ledger lost" section -
       **DONE 2026-09-03, as a separate PAGE rather than a section.**
-      [cross-client-testing-archive](cross-client-testing-archive.md) holds the old board verbatim;
+      the old board is in git history;
       the live board keeps the ladder and the rows and returns 142 cells to `pending`. A section
       inside the board would have doubled a page whose first line is "STATE ONLY, AND IN AS FEW
       WORDS AS THE STATE ALLOWS", which is why a long-form changelog archive was never kept.

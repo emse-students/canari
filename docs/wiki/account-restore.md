@@ -319,7 +319,7 @@ exactly the origin the verifier accepts. The FORM is pinned on both sides by one
 Which certificate `PackageManager` hands over is proven on a phone only: on the
 sideloaded bench Mi the `register not attempted` line must name the origin dev's log named for the
 same APK, and a Play-installed build must keep registering keys on production (`key registered` in
-core-service's log). Read on production 2026-12-11, PASS ([readings](device-readings-1-10-1-prod.md)).
+core-service's log). Read on production 2026-12-11, PASS.
 
 ### Schema - migration `013_restore_credentials.sql`
 

@@ -122,8 +122,7 @@ Three shapes, compared honestly.
   no DSI answer, nothing in the repo uses it)_.
 - **Playback in the WebViews** goes through Media Source Extensions in the segmented reader today.
   **Read 2026-10-18 in Chrome and Safari**: a MediaRecorder fMP4 chunk appends to a growing
-  `MediaSource` / `ManagedMediaSource` for 36-42 min with no error
-  ([bench readings](../../device-readings-calls-live-2026-10-18.md#2-live-wp-l1---capture-into-short-fmp4-segments-and-a-growing-mse-source-30-42-min)).
+  `MediaSource` / `ManagedMediaSource` for 36-42 min with no error.
   **Read 2026-10-19 through the dev ingest**, in the Android app's WebView and in iOS Safari, as
   broadcaster and viewer: 0 append errors, 0 refusals ([WP-L1](#wp-l1---measured-2026-10-19)).
 
@@ -147,8 +146,7 @@ Three shapes, compared honestly.
 WP-L2/L3, with both phone engines as broadcaster and as viewer.** Nothing in it refutes C. The
 latency is **about 6-7 s glass-to-glass**, the upload costs a fraction of a segment's duration on
 Wi-Fi, and the two real costs are the Android broadcaster's battery and what the app does when it
-leaves the foreground. The 2026-10-18 capture-only readings (no upload, in Chrome and Safari) are on
-[device-readings-calls-live-2026-10-18](../../device-readings-calls-live-2026-10-18.md#2-live-wp-l1---capture-into-short-fmp4-segments-and-a-growing-mse-source-30-42-min);
+leaves the foreground. The 2026-10-18 capture-only readings (no upload, in Chrome and Safari) are in git history;
 this section adds the network half and the in-app engine.
 
 **The rig** ([`tools/live-bench/`](../../../../tools/live-bench/README.md), throwaway, not shipped): a

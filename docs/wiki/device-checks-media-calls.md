@@ -2,7 +2,7 @@
 
 Purpose: checks of photos, video, PDF, CanaReels, lives and calls, one device each unless a pair is named. Reference timings are in [reference values](device-reference-values.md).
 
-Each check lists its devices, preconditions, steps, the expected result and what a failure looks like. "Owed" names where the check was last recorded as unread ([readings owed](device-readings-owed.md)).
+Each check lists its devices, preconditions, steps, the expected result and what a failure looks like. "Owed" names where the check was last unread ([readings owed](device-readings-owed.md)).
 
 ## Video metadata strip check
 
@@ -123,7 +123,7 @@ Each check lists its devices, preconditions, steps, the expected result and what
 3. Drop: throttle the phone's link: `video quality down` within ~4 s naming its evidence; "Votre video est envoyee en qualite reduite" at 360p15 or below; call never freezes longer than the drop; lifting climbs one rung per ~8 s.
 4. IPhone CPU: VP8 is software only; read `limit=` on the `video ... send=` line through 5 minutes at 720p; `video quality down ... limit=cpu ... enc=NN%` means 720p is too much for it (drops on cpu only with the encoder busy half the time); after it the ladder must hold the lower rung rather than walk further down while `limit=cpu` lingers. `starts on 480p30` verified in callVideoQuality tests.
 
-**Status:** OWED on both phones; record numbers in device-readings-2026-10.md.
+**Status:** OWED on both phones; record numbers in the plan entry.
 
 ## LIVE-B1. The broadcaster on both bench phones
 

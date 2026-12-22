@@ -3462,8 +3462,7 @@ checkpoint body: Tauri's `live-ahead` resume persist, and the device-key re-seal
 (`checkpointWithChange`), so every writer of the state carries its marks in the write that holds their
 advance ([chat](../frontend/modules/chat-rows-before-ratchet.md)).
 `mint_and_checkpoint` and `forget_and_checkpoint` (`src-tauri/src/commands/mls.rs`) are pinned by a cold
-start: the written state, reopened, carries the marks it was handed. The reading was taken 2026-12-11, five cold starts, no re-accusation
-([verdicts](../device-readings-1-10-1-web-b3.md)).
+start: the written state, reopened, carries the marks it was handed. The reading was taken 2026-12-11, five cold starts, no re-accusation.
 
 **Still unmeasured**: which path spends the generations - live delivery, the queue drain, or the archive
 replay's own successful pages. A console tailer cannot answer it (the row destroys the CDP target it would

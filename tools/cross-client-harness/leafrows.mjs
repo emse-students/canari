@@ -1,7 +1,7 @@
 /**
  * THE LEAF-REFRESH ROWS - LEAF-REFRESH-1, -2 and -4 - their table and their judges, pure.
  *
- * The rows are the plan's own ([cross-client-testing-archive-1-4-0](../../docs/wiki/cross-client-testing-archive-1-4-0.md)):
+ * The rows are the plan's own (the 1.4.0 board, in git history):
  * the periodic leaf refresh (`leafRefresh.ts`) stages a self-update commit when a durable send finds
  * the device's own leaf older than seven days, and `runCommitTransaction` checkpoints that stage to
  * disk BEFORE its first request leaves (`checkpointStageBeforeSend`, #2269). The three rows put a

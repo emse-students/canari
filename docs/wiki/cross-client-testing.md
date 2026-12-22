@@ -4,10 +4,8 @@
 [cross-client-campaign-1-4-1](cross-client-campaign-1-4-1.md) - the MLS core that BLOCKS the
 `1.4.1` stable - and nothing else; how each is run and recorded is
 [cross-client-campaign-1-4-1-runners](cross-client-campaign-1-4-1-runners.md). The board before it
-(the local-estate ladder, `0.16.3` to `1.4.0`) is kept verbatim at
-[cross-client-testing-archive-1-4-0](cross-client-testing-archive-1-4-0.md), and the one before that at
-[cross-client-testing-archive](cross-client-testing-archive.md). Neither is a gate; section 4.3 of
-the plan (the old ladder re-run on dev, after the stable) reopens their rows here when it runs.
+(the local-estate ladder, `0.16.3` to `1.4.0`) is in git history only. It is not a gate; section 4.3 of
+the plan (the old ladder re-run on dev, after the stable) reopens its rows here when it runs.
 
 **STATE ONLY.** A cell is a verdict, a date and the build it ran on. The measurement is in
 `results.ndjson`; `bun rows.mjs` reconciles the two and is run before anything below is believed.

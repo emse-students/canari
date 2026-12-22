@@ -303,7 +303,7 @@ On a public form the "un fichier est encore en cours d'envoi" line now disappear
 ### Fixed - an Android push whose fetch failed while the app was in front is no longer lost
 
 With the network cut and the app open, a content-free wake for a comment or a salon text was refused by the hold and never replayed. It is now held and replayed when the app leaves the front
-(at most one banner, dropped if the app already shows it) ([reading](docs/wiki/device-readings-wp-w4-2026-12-19.md)).
+(at most one banner, dropped if the app already shows it) ([reading](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the decorated backdrops now reach every signed-in page, and stay clear of the title on a phone
 
@@ -740,7 +740,7 @@ The core and the server of a reporting scheme whose dossiers only its named refe
 
 ### Changed - the 1.11.2 what's-new names the new Agenda and the decorated backgrounds
 
-The store notes add the association Agenda and the per-section backgrounds; the in-app guide swaps "mark all as read" for the Agenda ([readings](docs/wiki/device-readings-1-11-2-alpha-1.md)).
+The store notes add the association Agenda and the per-section backgrounds; the in-app guide swaps "mark all as read" for the Agenda ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Added - the in-app news of 1.11.2
 
@@ -1535,7 +1535,7 @@ glyph vanished and the old one sat pale on yellow. The colour now fades with the
 
 ### Changed - the bucket I readings of 1.10.1 are closed
 
-The last emulator pass read the jump outline and the Minesweeper path at text 130 % and closed the rest of bucket I under the owner's rules ([page](docs/wiki/device-readings-1-10-1-emulator-final.md)).
+The last emulator pass read the jump outline and the Minesweeper path at text 130 % and closed the rest of bucket I under the owner's rules ([page](docs/wiki/device-readings-owed.md)).
 
 ### Added - CanaQuiz characters: pick a character in the style of Le Pic, kept on your account
 
@@ -1603,23 +1603,23 @@ The forms and calendar-month publish buttons that "did nothing" over CDP work; t
 
 ### Changed - the follow-request notice kind is read on the iPhone (alpha.6)
 
-The follow-request banner leaves the shade when the notifications list is opened; only the booking notice stays owed ([verdicts](docs/wiki/device-readings-1-10-1-iphone-alpha6.md)).
+The follow-request banner leaves the shade when the notifications list is opened; only the booking notice stays owed ([verdicts](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the iPhone halves of 17 readings of 1.10.1 are closed
 
-The offline sign-out reading of the notification extension passed (plain banner, NOTICE lines, no ERROR); the others were counted done by the owner's rules of 2026-12-12 ([sitting](docs/wiki/device-readings-1-10-1-iphone-final-b2.md)).
+The offline sign-out reading of the notification extension passed (plain banner, NOTICE lines, no ERROR); the others were counted done by the owner's rules of 2026-12-12 ([sitting](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the iPhone bucket of the 1.10.1 readings is closed except one row
 
-Five bucket-E entries are counted done under the owner's rule (a), the call-ring answer is read PASS on the iPhone; one sign-out row stays owed ([sitting](docs/wiki/device-readings-1-10-1-iphone-final.md)).
+Five bucket-E entries are counted done under the owner's rule (a), the call-ring answer is read PASS on the iPhone; one sign-out row stays owed ([sitting](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the iPhone readings of 1.10.1, batch 2
 
-The sign-out row of the communication notifications failed on noise (an ERROR line per push after a sign-out) and is now a P2 defect; the share-sheet and shared-iPhone readings are narrowed to what is left ([readings](docs/wiki/device-readings-1-10-1-iphone-b2.md)).
+The sign-out row of the communication notifications failed on noise (an ERROR line per push after a sign-out) and is now a P2 defect; the share-sheet and shared-iPhone readings are narrowed to what is left ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Changed - six iPhone 12 readings of 1.10.1-alpha.3 closed, one found a defect
 
-Four readings pass and are closed, the iOS reaction banner is confirmed, and the form view's Back arrow lands on the feed (moved to `1.10.2`), see [the verdicts](docs/wiki/device-readings-1-10-1-iphone.md).
+Four readings pass and are closed, the iOS reaction banner is confirmed, and the form view's Back arrow lands on the feed (moved to `1.10.2`), see [the verdicts](docs/wiki/device-readings-owed.md).
 
 ### Fixed - big lists no longer hit the edge's 1000-value wall on the way to the server
 
@@ -1667,27 +1667,27 @@ The full-width row under the search field is now a compact check icon beside the
 
 ### Docs - the group panel's two badges are read on the Mi 9T
 
-The "Aucun appareil actif" and "En cours d'ajout" rows pass on the phone and that entry closes; the audience block of the association profile renders too ([readings](docs/wiki/device-readings-1-10-1-mi9t-alpha6.md)).
+The "Aucun appareil actif" and "En cours d'ajout" rows pass on the phone and that entry closes; the audience block of the association profile renders too ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Changed - fourteen Mi 9T readings of 1.10.1 closed by the owner's rule (a)
 
-Fourteen Mi 9T-only reading entries are deleted: each needs a rare timing race, a fixture over fifteen minutes, a next-alpha build or a log the release build does not write ([verdicts](docs/wiki/device-readings-1-10-1-mi9t-final.md)).
+Fourteen Mi 9T-only reading entries are deleted: each needs a rare timing race, a fixture over fifteen minutes, a next-alpha build or a log the release build does not write ([verdicts](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the Mi 9T readings left for 1.10.1: seven entries closed, the rest narrowed to the iPhone
 
-The mention-everyone ring, the calendar month reader and its republish, the reported-nickname section, the follow-request notice, the cash-hold bell row and the profile-photo sheet were read on the Mi 9T; seven entries are deleted and the Mi 9T halves of fifteen more are counted done ([verdicts](docs/wiki/device-readings-1-10-1-mi9t-last.md)).
+The mention-everyone ring, the calendar month reader and its republish, the reported-nickname section, the follow-request notice, the cash-hold bell row and the profile-photo sheet were read on the Mi 9T; seven entries are deleted and the Mi 9T halves of fifteen more are counted done ([verdicts](docs/wiki/device-readings-owed.md)).
 
 ### Changed - Mi 9T readings of 1.10.1: a recreated activity still logs destroyed-WebView calls
 
-The session survives a recreation but the log criteria fail, so the reading became a defect ([readings](docs/wiki/device-readings-1-10-1-mi9t.md)).
+The session survives a recreation but the log criteria fail, so the reading became a defect ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Changed - Mi 9T readings taken on 1.10.1-alpha.5
 
-Four readings narrowed, none closed: [page](docs/wiki/device-readings-1-10-1-mi9t-alpha5.md).
+Four readings narrowed, none closed: [page](docs/wiki/device-readings-owed.md).
 
 ### Changed - the first Mi 9T reading batch of 1.10.1
 
-The solved Minesweeper summary row passed at text 130 % and is closed; universal search holds a partial Mi 9T note ([readings](docs/wiki/device-readings-1-10-1-mi9t.md)).
+The solved Minesweeper summary row passed at text 130 % and is closed; universal search holds a partial Mi 9T note ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Fixed - the baseline is frozen at its stable tag, builds on a real Postgres, and is not replayed on the next deploy
 
@@ -1739,7 +1739,7 @@ An off-screen cold start no longer sends a refresh per caller, the stray-group c
 
 ### Fixed - a message push after a sign-out no longer logs an ERROR in the iPhone notification extension
 
-With no account signed in the banner is plain and offers no quick reply, so nothing is refused later; the ERROR stays for a signed-in context that names no user ([backlog](docs/wiki/device-readings-1-10-1-iphone-final-b2.md)).
+With no account signed in the banner is plain and offers no quick reply, so nothing is refused later; the ERROR stays for a signed-in context that names no user ([backlog](docs/wiki/device-readings-owed.md)).
 
 ### Fixed - the 1.10.0 phone log: the stack of a media send has a box, an offline push avatar is info, two stray lines name their reader
 
@@ -1757,7 +1757,7 @@ The pile of 1.10.0 becomes a fan of up to four cards turned about their bottom c
 
 ### Documented - the production and school-mail readings of 1.10.1 are taken
 
-Three production readings passed and closed, one failed into a `1.10.2` defect (an iPhone on `1.10.0` still sends a refresh with no credential), five stay open with what each is waiting on ([readings](docs/wiki/device-readings-1-10-1-prod.md)).
+Three production readings passed and closed, one failed into a `1.10.2` defect (an iPhone on `1.10.0` still sends a refresh with no credential), five stay open with what each is waiting on ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Changed - a profile shows its three latest publications, and a page lists them all
 
@@ -1773,15 +1773,15 @@ The Mi 9T, iPhone, emulator, web and production sittings of 2026-12-12 closed or
 
 ### Changed - First emulator pass of the 1.10.1 readings: eight entries narrowed to what is left
 
-Eight bucket I readings were taken on the Android emulators, none closed whole: [verdicts](docs/wiki/device-readings-1-10-1-emulator.md). The owner seat could not enroll (its account is at the 15-device limit), which limits the chat readings.
+Eight bucket I readings were taken on the Android emulators, none closed whole: [verdicts](docs/wiki/device-readings-owed.md). The owner seat could not enroll (its account is at the 15-device limit), which limits the chat readings.
 
 ### Changed - second emulator reading pass of 1.10.1
 
-The owner seat on the emulator is enrolled again; both Minesweeper entries and universal search are narrowed to what is left ([page](docs/wiki/device-readings-1-10-1-emulator-b2.md)).
+The owner seat on the emulator is enrolled again; both Minesweeper entries and universal search are narrowed to what is left ([page](docs/wiki/device-readings-owed.md)).
 
 ### Fixed - four more readings of 1.10.1 taken on the Mi 9T, two closed
 
-The bio-erased notice and the association repost push read right on the phone (entries closed); the hidden comment's hide and restore, the feed's media redraw and a video over 200 MB picked from Downloads read right too, their entries narrowed ([page](docs/wiki/device-readings-1-10-1-mi9t-alpha6-b2.md)).
+The bio-erased notice and the association repost push read right on the phone (entries closed); the hidden comment's hide and restore, the feed's media redraw and a video over 200 MB picked from Downloads read right too, their entries narrowed ([page](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the 1.10.1 readings: what is not easy on the bench counts as done, Android validates a web screen
 
@@ -1789,7 +1789,7 @@ Seven owed readings are closed and 18 narrowed under the owner's rules of 2026-1
 
 ### Docs - production evidence closes three 1.10.1 readings and narrows one (owner rule (c), 2026-12-12)
 
-Read-only production counts closed the institution-rights count, the form left open's day-one claim count and the cash-hold notice, and the production half of the authentik 2026.11 sign-ins; nine entries stay (no use in the window, or a phone-side proof). A new entry files the media download ERROR met on the way ([evidence](docs/wiki/device-readings-1-10-1-prod-evidence.md)).
+Read-only production counts closed the institution-rights count, the form left open's day-one claim count and the cash-hold notice, and the production half of the authentik 2026.11 sign-ins; nine entries stay (no use in the window, or a phone-side proof). A new entry files the media download ERROR met on the way ([evidence](docs/wiki/device-readings-owed.md)).
 
 ### Changed - eleven UI-only readings move from the Mi 9T to the emulator seats
 
@@ -1797,19 +1797,19 @@ Sign-in passed on E1 and E2 with the alpha.6 debug build, so the readings that o
 
 ### Changed - four web readings of 1.10.1 taken on dev alpha.6, one closed
 
-The product-grid shared columns passed and its entry is gone; the nickname report, the calendar month and the empty-conversation sort passed on the web and keep only their phone and fixture halves ([verdicts](docs/wiki/device-readings-1-10-1-web-alpha6.md)).
+The product-grid shared columns passed and its entry is gone; the nickname report, the calendar month and the empty-conversation sort passed on the web and keep only their phone and fixture halves ([verdicts](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the 1.10.1 bucket C web and dev readings taken on dev: three entries closed, six narrowed
 
-The web and dev halves of the bucket C readings were taken on dev with web seats only; three entries are deleted (payment-queue notices, the media-service gap, the ringing-call hand-off under owner rule (a)) and the rest keep only what needs a phone or an account the bench lacks ([verdicts](docs/wiki/device-readings-1-10-1-web-final.md), [campaign](docs/wiki/readings-campaign-1-10-1.md)).
+The web and dev halves of the bucket C readings were taken on dev with web seats only; three entries are deleted (payment-queue notices, the media-service gap, the ringing-call hand-off under owner rule (a)) and the rest keep only what needs a phone or an account the bench lacks ([verdicts](docs/wiki/device-readings-owed.md), [campaign](docs/wiki/readings-campaign-1-10-1.md)).
 
 ### Changed - ten more 1.10.1 web readings taken on dev
 
-Two reading entries closed (the form answer edit passes, the Alumni CAS steps count passed under the owner's-hand rule) and eight narrowed to what only a phone or production can read ([verdicts](docs/wiki/device-readings-1-10-1-web-fixtures-2.md)).
+Two reading entries closed (the form answer edit passes, the Alumni CAS steps count passed under the owner's-hand rule) and eight narrowed to what only a phone or production can read ([verdicts](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the last two web readings of 1.10.1 are read on dev and closed
 
-The passing sign-in ended from Canari and an upload over 8 MiB passed on dev, the CAS half and the upload across a release closed by rule (a); see [the verdicts](docs/wiki/device-readings-1-10-1-web-last.md).
+The passing sign-in ended from Canari and an upload over 8 MiB passed on dev, the CAS half and the upload across a release closed by rule (a); see [the verdicts](docs/wiki/device-readings-owed.md).
 
 The generated plan page now always carries its `Readings owed` heading ("None owed" when empty), so the links to it survive the day the last reading closes.
 
@@ -1823,7 +1823,7 @@ Two new reading buckets (I, the emulator; T, a test that provokes the rare event
 
 ### Changed - five web readings of 1.10.1 taken on dev, the rest of bucket C listed with its blocker
 
-The post bell answers in about 150 ms, a group joined by Welcome renders its transcript while another conversation is showing, a salon message whose seed is still queued is drawn on arrival, a 300-message catch-up loses nothing, and a finished live's replay expires exactly three days after its end. The verdict of every bucket C entry is in [device-readings-1-10-1-web](docs/wiki/device-readings-1-10-1-web.md).
+The post bell answers in about 150 ms, a group joined by Welcome renders its transcript while another conversation is showing, a salon message whose seed is still queued is drawn on arrival, a 300-message catch-up loses nothing, and a finished live's replay expires exactly three days after its end. The verdict of every bucket C entry is in [device-readings-owed](docs/wiki/device-readings-owed.md).
 
 ### Fixed - a sign-out erases every account's recent searches, and the mail quote pill has a title and a wider touch target
 
@@ -1867,23 +1867,23 @@ Every cached copy is evicted oldest-first until the cache fits, including copies
 
 ### Docs - the Mi 9T readings of 1.10.1 are taken
 
-The shade reply to a deleted conversation, the system actor's bell picture and the notepad move pass on the Mi 9T; what is still owed is narrowed in each entry ([readings](docs/wiki/device-readings-1-10-1-mi9t-b2.md)).
+The shade reply to a deleted conversation, the system actor's bell picture and the notepad move pass on the Mi 9T; what is still owed is narrowed in each entry ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Docs - the third web pass of the 1.10.1 readings
 
-The cold-start re-accusation (five TAB-3b runs, none re-accuses) and the unvouched salon `@tous` are read on dev and their entries deleted; the institution rights and the history grant are narrowed to what is left, and one P3 defect is filed: a moderator's own live `@tous` bubble draws plain until reload ([readings](docs/wiki/device-readings-1-10-1-web-b3.md)).
+The cold-start re-accusation (five TAB-3b runs, none re-accuses) and the unvouched salon `@tous` are read on dev and their entries deleted; the institution rights and the history grant are narrowed to what is left, and one P3 defect is filed: a moderator's own live `@tous` bubble draws plain until reload ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Changed - one web reading of 1.10.1 taken on dev alpha.5
 
-The profile Publications reading passed; one P3 defect found on cold loads (live replay posts missing until an in-app navigation) ([verdicts](docs/wiki/device-readings-1-10-1-web-alpha5.md)).
+The profile Publications reading passed; one P3 defect found on cold loads (live replay posts missing until an in-app navigation) ([verdicts](docs/wiki/device-readings-owed.md)).
 
 ### Docs - four web readings of 1.10.1 are taken
 
-The MLS snapshot guard, the reload hand-over of the tab lead and the two passing-computer sign-in readings pass on dev; one small leftover (an empty store after a deadline in an open tab) is filed ([readings](docs/wiki/device-readings-1-10-1-web-b2.md)).
+The MLS snapshot guard, the reload hand-over of the tab lead and the two passing-computer sign-in readings pass on dev; one small leftover (an empty store after a deadline in an open tab) is filed ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Docs - the web seats are claimed, the admission gate reads zero on dev, and a hidden comment's items 1 to 4 pass
 
-Seats W4 to W9 now resolve to five fictional dev accounts, the harness README says how a seat is claimed and how a dev read and a reversible write are done, and two readings are taken ([readings](docs/wiki/device-readings-1-10-1-web-fixtures.md)).
+Seats W4 to W9 now resolve to five fictional dev accounts, the harness README says how a seat is claimed and how a dev read and a reversible write are done, and two readings are taken ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the store notes of 1.10.1
 
@@ -3025,7 +3025,7 @@ The last participant to leave an answered group call now sends the `room-empty` 
 
 ### Changed - the group panel mutes a member who has no device in the conversation, and labels one still being added
 
-`GET mls/groups/:id/user-members` now answers `deviceState` (`active`, `joining`, `none`) per seat; the panel greys a seat with none ("Aucun appareil actif"), labels one whose Welcome is not opened yet ("En cours d'ajout"), and re-reads when a panel opens. Nothing reaps a seat ([backlog entry](docs/wiki/device-readings-1-10-1-mi9t-alpha6.md)).
+`GET mls/groups/:id/user-members` now answers `deviceState` (`active`, `joining`, `none`) per seat; the panel greys a seat with none ("Aucun appareil actif"), labels one whose Welcome is not opened yet ("En cours d'ajout"), and re-reads when a panel opens. Nothing reaps a seat ([backlog entry](docs/wiki/device-readings-owed.md)).
 
 ### Fixed - the Minesweeper lesson keeps its board on a short window, and its solved summary wraps at large text
 
@@ -3247,7 +3247,7 @@ Answering on the ring now shows the call screen straight away, connecting, and t
 
 ### Changed - the two open call entries of 1.8.4 are readings, and the second now has its script
 
-The answer-on-the-ring fix is already built and waits only for its phone reading. The pairing-stall and late-ring entry had no cause to fix, so it now carries a precise two-phone reading ([entry](docs/wiki/device-readings-1-10-1-mi9t-final.md)).
+The answer-on-the-ring fix is already built and waits only for its phone reading. The pairing-stall and late-ring entry had no cause to fix, so it now carries a precise two-phone reading ([entry](docs/wiki/device-readings-owed.md)).
 
 ### Fixed - a call's voice start aborted by our own code is no longer logged as a failure
 
@@ -3346,7 +3346,7 @@ over, and counted delivered on its own id ([mobile](docs/wiki/frontend/mobile.md
 
 ### Fixed - a joined history load no longer lowers another conversation's loading skeleton
 
-The loading flag now has holders, so a discussion load that settles after the reader tapped a community salon leaves the salon's skeleton up; a Welcome's history refresh is never merged into an earlier load of the same group ([S17 entry](docs/wiki/device-readings-1-10-1-iphone.md)).
+The loading flag now has holders, so a discussion load that settles after the reader tapped a community salon leaves the salon's skeleton up; a Welcome's history refresh is never merged into an earlier load of the same group ([S17 entry](docs/wiki/device-readings-owed.md)).
 
 ### Fixed - the lives spec that once saw an association's live pushed to nobody is explained, and the race is pinned by construction
 
@@ -3481,7 +3481,7 @@ They are kept on the device under their client id and sent when the network is b
 
 ### Fixed - opening a discussion asks the server for its history once
 
-The press, a notification landing and the reconnect catch-up used to each replay the same discussion's stream; they now share the load in flight, while a stream change or a forced reload still loads ([S17 entry](docs/wiki/device-readings-1-10-1-iphone.md)).
+The press, a notification landing and the reconnect catch-up used to each replay the same discussion's stream; they now share the load in flight, while a stream change or a forced reload still loads ([S17 entry](docs/wiki/device-readings-owed.md)).
 
 ### Fixed - the owner's web log of 1.8.3: eight noisy or misclassified lines put right
 
@@ -3711,7 +3711,7 @@ A file sent as a reply lost its quote when its upload ended in the same page lif
 
 ### Changed - a salon history load says why it started, and every stale declaration is logged
 
-The iPhone's four requests for one open could not be named from the log; each declaration and each load that does not join the one in flight now leaves a line ([backlog](docs/wiki/device-readings-1-10-1-iphone.md)).
+The iPhone's four requests for one open could not be named from the log; each declaration and each load that does not join the one in flight now leaves a line ([backlog](docs/wiki/device-readings-owed.md)).
 
 ### Added - a member can send their history to someone newly added to a private group
 
@@ -3737,7 +3737,7 @@ one Rust rule shared with the app by a contract file; nothing about it rides the
 
 ### Fixed - a salon `@tous` the server did not vouch for is drawn as plain text, not as a call
 
-The accent chip promised a notification that never left when the sender held no moderation grant; the history row now carries the server's verdict and the bubble draws the chip only where it is honoured ([backlog](docs/wiki/device-readings-1-10-1-emulator-final.md)).
+The accent chip promised a notification that never left when the sender held no moderation grant; the history row now carries the server's verdict and the bubble draws the chip only where it is honoured ([backlog](docs/wiki/device-readings-owed.md)).
 
 ### Changed - /admin/usage gets the line charts back, and day, week and month figures with their last complete period
 
@@ -5632,7 +5632,7 @@ About 90 exports and exported types that nothing imports lose their `export`, ei
 By the owner's decision, the seats of people with no device left were deleted (2026-11-15) and their
 remaining 1:1 and empty group conversations tombstoned through the product's own path (2026-11-17):
 no departed seat is left. The panel's handling of the seats that remain is still open
-([entry](docs/wiki/device-readings-1-10-1-mi9t-alpha6.md)).
+([entry](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the docs no longer say dev cannot send push
 
@@ -6106,7 +6106,7 @@ The "4 pings without a response" reading closed with its mechanism: on the Mi 9T
 
 The left-edge reading itself is closed with this batch: every cell is read, the one defect it found is the fix in #3532, and no reading is owed for unshipped code.
 
-The "message resent under one id is stored once" reading is deleted with its reason: it needs the answer to a native notification quick reply held past the 10 s read timeout while the request still reaches the server; the page-level fault tool acts only on a WebView's fetches, and the bench's throttling proxy sees an opaque CONNECT tunnel (delaying it delays the request too, so the server never stores the message that the retry would duplicate). The server rule keeps its unit and PostgreSQL specs (migration 048). The "new-device alert dropped once its device is revoked" reading was taken and found a defect: the server answers `revoked` for the device and the Mi 9T never drops the alert ([entry](docs/wiki/device-readings-1-10-1-mi9t-final.md)).
+The "message resent under one id is stored once" reading is deleted with its reason: it needs the answer to a native notification quick reply held past the 10 s read timeout while the request still reaches the server; the page-level fault tool acts only on a WebView's fetches, and the bench's throttling proxy sees an opaque CONNECT tunnel (delaying it delays the request too, so the server never stores the message that the retry would duplicate). The server rule keeps its unit and PostgreSQL specs (migration 048). The "new-device alert dropped once its device is revoked" reading was taken and found a defect: the server answers `revoked` for the device and the Mi 9T never drops the alert ([entry](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the iPhone 12 readings of batch 6 taken on TestFlight 1.6.12-alpha.2
 
@@ -9814,7 +9814,7 @@ A device whose user is not yet in the group is no longer added automatically: a 
 
 ### Documented - `v1.4.0-alpha.4` read on the Mi 9T (sideloaded)
 
-Version, feed, comments sheet and a CanaReel shot, published and played on dev, with no native crash; DM and group were read, salon and push were notable. See [the reading](docs/wiki/device-readings-v1.4.0-alpha.4.md).
+Version, feed, comments sheet and a CanaReel shot, published and played on dev, with no native crash; DM and group were read, salon and push were notable. See [the reading](docs/wiki/device-readings-owed.md).
 
 ### Security - the Alumni SAML source stays disabled until its verification certificate exists
 
@@ -9980,7 +9980,7 @@ A device can no longer answer in a sibling's name on a community key group. Prod
 
 ### Changed - the campaign board is the 1.4.1 matrix, and the board up to 1.4.0 is archived
 
-The board now holds the 61 rows of the 1.4.1 plan's section 4.2; the previous one is kept verbatim as a non-gating archive ([board](docs/wiki/cross-client-testing.md), [archive](docs/wiki/cross-client-testing-archive-1-4-0.md)).
+The board now holds the 61 rows of the 1.4.1 plan's section 4.2; the previous one is kept verbatim as a non-gating archive ([board](docs/wiki/cross-client-testing.md), [archive](docs/wiki/device-readings-owed.md)).
 
 ### Added - the 1.4.1 campaign's blocking rows, inventoried row by row
 
@@ -10296,7 +10296,7 @@ The native push path read the mirror as plain text to decide whether a relayed s
 
 On both bench phones, the notification raised inside the app, its tap and the message seen on return all pass. Dev
 has no Firebase secret, so the background banner, the reaction and the reel text changed by #2112 cannot be read
-there. That code is unit-tested and no shipped client sends a reel message yet ([readings](docs/wiki/device-readings-2026-10.md)).
+there. That code is unit-tested and no shipped client sends a reel message yet ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Added - a CanaReel filmed in a chat survives a kill and a weak link (RC-5, behind the writer switch, off)
 
@@ -10960,15 +10960,15 @@ The per-visitor throttle and ceiling count an IPv6 address as its /64, and a pub
 Double tap to like, the camera theme and form and association delete pass. DT-IOS is not reproduced with a real
 double tap. The smoke is partial: the Mi 9T was driven by another session at the same time, and the iPhone push
 banner was not observed. A stable shows neither calls nor lives
-([readings](docs/wiki/device-readings-2026-10.md#2026-10-21---v131-alpha5---the-stable-gate)).
+([readings](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the call reading across networks: relayed calls are clean, CALL-GATHER-0 is a false alarm, a P1 found
 
-Forced relay (UDP, TCP, TLS 443) carries clean E2E audio on desktops and both phones; the callee's "no TURN relay candidate" warning fires whenever the direct pair wins first; and on a Wi-Fi with broken IPv6 the Android chat socket never connects, so no call rings (CALL-WS-V6) ([readings](docs/wiki/device-readings-2026-10.md#2026-10-20-afternoon---v131-alpha4-across-networks-forced-relay-tcp-and-tls-turn-a-nated-hotspot)).
+Forced relay (UDP, TCP, TLS 443) carries clean E2E audio on desktops and both phones; the callee's "no TURN relay candidate" warning fires whenever the direct pair wins first; and on a Wi-Fi with broken IPv6 the Android chat socket never connects, so no call rings (CALL-WS-V6) ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Changed - one reading runbook for the next calls alpha, grouped by phone
 
-Every calls reading owed on the Mi 9T and the iPhone 12, in the order one driver per phone can run it, with the gaps the repo could not fill ([runbook](docs/wiki/device-readings-2026-10.md#reading-runbook-for-the-next-calls-alpha---one-driver-per-phone-in-this-order-written-2026-10-21-not-a-reading)).
+Every calls reading owed on the Mi 9T and the iPhone 12, in the order one driver per phone can run it, with the gaps the repo could not fill ([runbook](docs/wiki/device-readings-owed.md)).
 
 ### Fixed - a history replay's progress markers no longer land before the checkpoint they claim to follow
 
@@ -11084,7 +11084,7 @@ A Mi 9T logged no worker line in five calls; the worker is now asked 5 s after `
 
 ### Changed - the call noise is isolated to the iPhone's sender
 
-A desktop Chrome called each bench phone: the Mi 9T is clean both ways, the iPhone's audio is 58-68 % concealed at a Chromium receiver ([readings](docs/wiki/device-readings-2026-10.md)).
+A desktop Chrome called each bench phone: the Mi 9T is clean both ways, the iPhone's audio is 58-68 % concealed at a Chromium receiver ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Fixed - a call test left on the real clock could fail an unrelated neighbour
 
@@ -11232,19 +11232,19 @@ Data, readers, retention and account deletion of reservations, matching register
 
 ### Changed - readings of v1.3.1-alpha.1 on both bench phones
 
-Both phones read, the first 1:1 call read with its audio numbers: six defects, the worst a decoder rejecting 30 % of the packets ([readings](docs/wiki/device-readings-2026-10.md)).
+Both phones read, the first 1:1 call read with its audio numbers: six defects, the worst a decoder rejecting 30 % of the packets ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Changed - readings of v1.3.1-alpha.2 on both bench phones
 
-The call UI read on both phones (the iPhone hang-up is reachable), CALL-WIFI recovers a 6 s outage but not 14 s or 90 s, the noise is unchanged and the new diagnostics could not be read on the iPhone ([readings](docs/wiki/device-readings-2026-10.md)).
+The call UI read on both phones (the iPhone hang-up is reachable), CALL-WIFI recovers a 6 s outage but not 14 s or 90 s, the noise is unchanged and the new diagnostics could not be read on the iPhone ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the alpha.3 bench reading: the Mi 9T's call audio never crosses its E2E worker
 
-Both phones' worker reports read: the iPhone encrypts clean Opus, the Mi 9T's transforms receive no frame and the iPhone fails to decrypt everything from it; CALL-WIFI passes on both phones ([readings](docs/wiki/device-readings-2026-10.md)).
+Both phones' worker reports read: the iPhone encrypts clean Opus, the Mi 9T's transforms receive no frame and the iPhone fails to decrypt everything from it; CALL-WIFI passes on both phones ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Changed - the alpha.4 bench reading: the call audio is clean on both phones
 
-Both phones' E2E transforms carry every frame (~245 per side at 5 s, 0 decrypt failures), the Mi 9T conceals 0.2-0.6 % of the iPhone's audio with 0 decode errors, and the desktop pairings are clean; CALL-AUDIO-1 and CALL-E2E-BYPASS-MI9T close ([readings](docs/wiki/device-readings-2026-10.md)).
+Both phones' E2E transforms carry every frame (~245 per side at 5 s, 0 decrypt failures), the Mi 9T conceals 0.2-0.6 % of the iPhone's audio with 0 decode errors, and the desktop pairings are clean; CALL-AUDIO-1 and CALL-E2E-BYPASS-MI9T close ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Added - a CanaReel sent in a conversation is announced as one in its push
 
@@ -11302,12 +11302,12 @@ The redelivered Welcome and the push-cache merge now write and announce the miss
 
 Calls are blocked on the phones until a pre-release carries lot 1. The WP-L1 live bench was run on
 both phones: 720p fMP4 segments for 36-42 min played through a growing MSE source with no error
-([readings](docs/wiki/device-readings-calls-live-2026-10-18.md)).
+([readings](docs/wiki/device-readings-owed.md)).
 
 ### Documentation - the unplugged live bench (2026-10-18)
 
 Unplugged, the Mi 9T streamed 720p for 30 min with no stream error but drained ~59 % of its
-battery per hour ([readings](docs/wiki/device-readings-calls-live-2026-10-18.md#2b-the-same-live-unplugged-2026-10-18-1050-1125z)).
+battery per hour ([readings](docs/wiki/device-readings-owed.md)).
 
 ### Added - the bookings API (WP-B3)
 
@@ -12127,11 +12127,11 @@ The key that proved a v2 seed is named in the line that already reports the stor
 
 ### Fixed - the Graine rig reads the server's refusal of an unsigned row
 
-The server's refusal of an unsigned salon row (#1802) broke the rig's v1 arm, which posted one. GRAINE-AUTH-7 now reads the 400, GRAINE-AUTH-6 writes its row in the database, and GRAINE-AUTH-5 has no arm ([cross-client-testing](docs/wiki/cross-client-testing-archive-1-4-0.md#20---graine---an-author-that-is-proven)).
+The server's refusal of an unsigned salon row (#1802) broke the rig's v1 arm, which posted one. GRAINE-AUTH-7 now reads the 400, GRAINE-AUTH-6 writes its row in the database, and GRAINE-AUTH-5 has no arm ([cross-client-testing](docs/wiki/device-readings-owed.md)).
 
 ### Added - two rig rows prove the refusal of an arriving v1 seed on a real estate
 
-GRAINE-AUTH-5 and -6 inject an unsigned salon row and read it live and from history: refused, nothing asked, the older-messages notice once ([cross-client-testing](docs/wiki/cross-client-testing-archive-1-4-0.md#20---graine---an-author-that-is-proven)).
+GRAINE-AUTH-5 and -6 inject an unsigned salon row and read it live and from history: refused, nothing asked, the older-messages notice once ([cross-client-testing](docs/wiki/device-readings-owed.md)).
 
 ### Changed - one roster read per connection, not one per conversation
 
@@ -12768,7 +12768,7 @@ The pinned-to-bottom judgement watched `scrollHeight`, which does not move when 
 
 ### Fixed - a calendar, agenda-validation or proposal notification tap did nothing on Android
 
-The deep-link plugin drops any `fr.emse.canari://<host>` the config does not list, running or killed, and only `callback`, `stripe`, `chat`, `post` and `form` were listed: the tap opened the app and left it where it was. `posts`, `calendar`, `admin-agenda` and `proposals` are declared now, read on a Mi 9T ([device readings](docs/wiki/device-readings-2026-10.md)).
+The deep-link plugin drops any `fr.emse.canari://<host>` the config does not list, running or killed, and only `callback`, `stripe`, `chat`, `post` and `form` were listed: the tap opened the app and left it where it was. `posts`, `calendar`, `admin-agenda` and `proposals` are declared now, read on a Mi 9T ([device readings](docs/wiki/device-readings-owed.md)).
 
 ### Added - mute one association's push notifications
 
@@ -12888,7 +12888,7 @@ A named account reads, reacts to and comments on the posts of the associations, 
 
 ### Fixed - CanaReels recorded 19 frames a second and a hot, clipped sound; the review had black bars
 
-Android recorded VP9 in software and lost a third of the frames; it records hardware H.264 now (30 fps, no gaps), the microphone is asked with no echo cancellation, noise suppression or gain control, and the post-capture screen is a full-bleed loop with no seek bar ([device readings](docs/wiki/device-readings-2026-10.md), [reels](docs/wiki/frontend/modules/reels.md)).
+Android recorded VP9 in software and lost a third of the frames; it records hardware H.264 now (30 fps, no gaps), the microphone is asked with no echo cancellation, noise suppression or gain control, and the post-capture screen is a full-bleed loop with no seek bar ([device readings](docs/wiki/device-readings-owed.md), [reels](docs/wiki/frontend/modules/reels.md)).
 
 ### CanaReels discoverability noted in the backlog
 
@@ -13923,7 +13923,7 @@ A sideways swipe from the top of the feed is left to the tab swipe, and a move t
 
 ### Added - Test rig: a REEL phase on the phone
 
-REEL-1 opens the camera tab with a real swipe and checks for a live portrait preview; REEL-2 films, captions and publishes a reel ([board](docs/wiki/cross-client-testing-archive-1-4-0.md#18---reel---the-camera-tab-and-publishing-a-reel)).
+REEL-1 opens the camera tab with a real swipe and checks for a live portrait preview; REEL-2 films, captions and publishes a reel ([board](docs/wiki/device-readings-owed.md)).
 
 ### Removed - the "deleted in N days" chip on a member's own reels
 
