@@ -28,13 +28,14 @@ vi.mock('$lib/stores/user', () => ({
 const onlyCarried = vi.fn(() => false);
 const bodyTransport = vi.fn(() => false);
 const carried = vi.fn<() => Promise<string | null>>(async () => null);
-const clearCarried = vi.fn<() => Promise<void>>(async () => {});
+const parkCarried = vi.fn<() => Promise<string | null>>(async () => null);
 vi.mock('$lib/stores/nativeRefreshToken', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/nativeRefreshToken')>()),
   onlyCarriedCredentialCanExist: () => onlyCarried(),
   usesBodyRefreshTransport: () => bodyTransport(),
   readNativeRefreshToken: () => carried(),
-  clearNativeRefreshToken: () => clearCarried(),
+  parkNativeRefreshTokenForRevocation: () => parkCarried(),
+  settlePendingRevocation: vi.fn(async () => {}),
 }));
 
 const fetchMock = vi.fn<(...args: unknown[]) => Promise<Response>>();
@@ -117,12 +118,12 @@ describe('recoverSessionWithoutSavedUser - the root load asks the same question'
   });
 });
 
-describe('a sign-out whose credential store cannot be cleared', () => {
-  it('still completes: the revocation is sent and the refusal is accused, not thrown', async () => {
+describe('a sign-out whose credential store cannot be parked', () => {
+  it('still completes: the revocation still presents the token as read and the refusal is accused, not thrown', async () => {
     const { clearAuth } = await freshAuth();
     const { NativeCredentialUnreadableError } = await import('$lib/stores/nativeRefreshToken');
     onIos('rt-1');
-    clearCarried.mockRejectedValueOnce(new NativeCredentialUnreadableError('clear', 'locked'));
+    parkCarried.mockRejectedValueOnce(new NativeCredentialUnreadableError('park', 'locked'));
     fetchMock.mockResolvedValue(new Response('', { status: 200 }));
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -130,8 +131,8 @@ describe('a sign-out whose credential store cannot be cleared', () => {
 
     expect(String(fetchMock.mock.calls[0][0])).toContain('/api/auth/logout');
     expect(refreshHeaderOf(fetchMock.mock.calls[0])).toBe('rt-1');
-    expect(clearCarried).toHaveBeenCalledTimes(1);
-    expect(error.mock.calls.some((c) => String(c[0]).includes('was NOT cleared'))).toBe(true);
+    expect(parkCarried).toHaveBeenCalledTimes(1);
+    expect(error.mock.calls.some((c) => String(c[0]).includes('could not be parked'))).toBe(true);
   });
 });
 

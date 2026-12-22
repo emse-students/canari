@@ -80,7 +80,9 @@ vi.mock('@tauri-apps/plugin-store', () => ({
 
 const {
   NativeCredentialUnreadableError,
-  clearNativeRefreshToken,
+  parkNativeRefreshTokenForRevocation,
+  readPendingRevocations,
+  settlePendingRevocation,
   onlyCarriedCredentialCanExist,
   readNativeRefreshToken,
   usesBodyRefreshTransport,
@@ -205,7 +207,7 @@ describe('whyNoNativeRefreshToken - the cause of an empty credential store', () 
 
   it('says signed-out after this device erased it', async () => {
     await writeNativeRefreshToken('t');
-    await clearNativeRefreshToken();
+    await parkNativeRefreshTokenForRevocation();
     expect(await whyNoNativeRefreshToken()).toBe('signed-out');
   });
 
@@ -251,13 +253,15 @@ describe('an unreadable credential file is not an empty one', () => {
     expect(err).toBeInstanceOf(NativeCredentialUnreadableError);
   });
 
-  it('refuses to clear (no save of an unloaded map) and logs an error', async () => {
+  it('refuses to park (no save of an unloaded map) and logs an error', async () => {
     storeData.set('refresh_token', 'tok');
     fileUnreadable = true;
     storeLoadsEmpty = true; // what the plugin would hold after its swallowed failed load
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    await expect(clearNativeRefreshToken()).rejects.toBeInstanceOf(NativeCredentialUnreadableError);
+    await expect(parkNativeRefreshTokenForRevocation()).rejects.toBeInstanceOf(
+      NativeCredentialUnreadableError
+    );
 
     expect(saves).toBe(0);
     expect(storeData.get('refresh_token')).toBe('tok');
@@ -311,7 +315,7 @@ describe('an unreadable credential file is not an empty one', () => {
     storeLoadsEmpty = true;
     reloadHeals = true;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await expect(clearNativeRefreshToken()).resolves.toBeUndefined();
+    await expect(parkNativeRefreshTokenForRevocation()).resolves.toBe('tok');
     expect(saves).toBe(1);
     vi.restoreAllMocks();
   });
@@ -321,8 +325,61 @@ describe('an unreadable credential file is not an empty one', () => {
     storeLoadsEmpty = true; // the file reads, the plugin's own load did not, and a reload does not help
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    await expect(clearNativeRefreshToken()).rejects.toBeInstanceOf(NativeCredentialUnreadableError);
+    await expect(parkNativeRefreshTokenForRevocation()).rejects.toBeInstanceOf(
+      NativeCredentialUnreadableError
+    );
     expect(saves).toBe(0);
+    vi.restoreAllMocks();
+  });
+});
+
+describe('a sign-out parks the credential until the server answers', () => {
+  afterEach(() => {
+    storeData.clear();
+    storeLoadsEmpty = false;
+    saves = 0;
+  });
+
+  it('moves the live credential into its own pending record, in one save', async () => {
+    storeData.set('refresh_token', 'tok');
+    saves = 0;
+    expect(await parkNativeRefreshTokenForRevocation()).toBe('tok');
+    expect(saves).toBe(1);
+    expect(storeData.has('refresh_token')).toBe(false);
+    expect(storeData.get('pending_revocations')).toEqual(['tok']);
+    expect(await whyNoNativeRefreshToken()).toBe('signed-out');
+    expect(await readPendingRevocations()).toEqual(['tok']);
+  });
+
+  it('keeps a new sign-in apart from the pending one: only the pending token is retried', async () => {
+    storeData.set('refresh_token', 'old');
+    await parkNativeRefreshTokenForRevocation();
+    await writeNativeRefreshToken('new-session');
+    expect(await readNativeRefreshToken()).toBe('new-session');
+    expect(await readPendingRevocations()).toEqual(['old']);
+    await settlePendingRevocation('old');
+    expect(await readPendingRevocations()).toEqual([]);
+    expect(storeData.has('pending_revocations')).toBe(false);
+    expect(await readNativeRefreshToken()).toBe('new-session');
+  });
+
+  it('parks nothing when no credential is held', async () => {
+    expect(await parkNativeRefreshTokenForRevocation()).toBeNull();
+    expect(storeData.has('pending_revocations')).toBe(false);
+  });
+
+  it('refuses over an unreadable file, and never saves an empty map over a pending-only file', async () => {
+    storeData.set('pending_revocations', ['p']);
+    storeData.set('refresh_token_last_event', 'cleared');
+    storeLoadsEmpty = true; // the plugin's swallowed failed load: {} although the file reads fine
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    saves = 0;
+    await expect(settlePendingRevocation('p')).rejects.toBeInstanceOf(
+      NativeCredentialUnreadableError
+    );
+    expect(saves).toBe(0);
+    expect(storeData.get('pending_revocations')).toEqual(['p']);
     vi.restoreAllMocks();
   });
 });

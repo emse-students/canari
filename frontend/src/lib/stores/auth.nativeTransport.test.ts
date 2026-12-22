@@ -31,7 +31,7 @@ vi.mock('$lib/stores/nativeRefreshToken', async (orig) => ({
   onlyCarriedCredentialCanExist: () => onlyCarriedCredentialCanExist(),
   readNativeRefreshToken: () => readNativeRefreshToken(),
   writeNativeRefreshToken: (t: string) => writeNativeRefreshToken(t),
-  clearNativeRefreshToken: vi.fn(),
+  parkNativeRefreshTokenForRevocation: vi.fn(async () => null),
   whyNoNativeRefreshToken: () => whyNoNativeRefreshToken(),
 }));
 

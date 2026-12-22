@@ -56,10 +56,22 @@ A restore key dies with the session that registered it (`ON DELETE CASCADE`), an
 session under a deadline (`clearAuthUnderway`). Past the deadline the row lives on for its 7-day idle life, and so
 does the key's copy in a Google backup taken before the sign-out: a new phone restored from it would restore a
 session its owner signed out of (the phone that signed out cannot: `canari_restore_attempted` is written at every
-sign-out). **Decided (owner, 2026-12-21):** keep the refresh token on disk after sign-out, in the same protected store file, ONLY until the server answers the revocation, then erase it. A transport failure keeps it and retries; a status answers it. Planned for 1.12.2, not built in #5095 (it must use the typed probe and the proven-loaded store of #5095, never an unloaded map).
+sign-out). **Built (owner decision 2026-12-21):** where the app carries its own credential (iOS, a desktop
+`tauri://` build, a plain-HTTP estate) the sign-out parks the token in the protected store file until
+a status FROM THE SERVER answers its revocation (an edge status or a 5xx keeps it), retried once at start and on `online`
+([account-restore](../account-restore.md#threat-model)).
 
-**Remedy, not built:** a durable sign-out - the revocation kept and retried until a status answers it -
-a sessions change ([account-restore](../account-restore.md#threat-model)).
+**Still open - Android, the platform that holds restore keys (design chosen by the lead, 2026-12-22, reversible, NOT built):**
+its session is an HttpOnly cookie the page cannot read, so there is no token to park. Chosen route (a):
+a native read of the cookie at sign-out (`CookieManager.getCookie`), the value parked in a protected
+file EXCLUDED from Android Auto Backup, the jar cookie expired in the same step, and the retry
+presenting that exact value, never through the WebView jar - either through the native HTTP client with
+an explicit `Cookie` header, or by letting `/logout` accept `X-Canari-Refresh` from the Android origin.
+Why: the retry must present the credential of the session that signed out, and no credential must
+outlive the sign-out in a place a backup carries. Route (b), a revocation by session id, is REJECTED:
+a session id is not a secret, so a route taking it would let anyone who learns one end that session,
+and nothing proves the caller is the device that signed out. The answer rule is the one of the
+[decision](../decisions/2026-12-22/durable-sign-out-server-answer.md).
 
 ### P3 - a success-page poll during a retry is a second trigger of the self-caused cancel (review of #2210, 2026-10-21)
 
