@@ -20,7 +20,7 @@ import { Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { AuthSession } from './entities/auth-session.entity';
 import { DeviceRevokedSession } from './entities/device-revoked-session.entity';
-import { AuthSessionsService } from './auth-sessions.service';
+import { AuthSessionsService, MIN_ROTATION_INTERVAL_SECONDS } from './auth-sessions.service';
 import { SessionPushEndService } from './session-push-end.service';
 import { applyMigrationsShaping } from '../testing/migrations.it-fixture';
 
@@ -95,6 +95,12 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     await ds.query(`DELETE FROM session_push_endings`);
     await ds.query(`DELETE FROM auth_sessions WHERE "userId" NOT LIKE 'pre-deploy-%'`);
   });
+
+  /** Moves the last rotation past the minimum interval, with the app's clock (never the database's). */
+  async function ageRotation(id: string): Promise<void> {
+    const past = new Date(Date.now() - (MIN_ROTATION_INTERVAL_SECONDS + 1) * 1000);
+    await ds.query(`UPDATE auth_sessions SET "rotatedAt" = $2 WHERE id = $1`, [id, past]);
+  }
 
   async function row(id: string): Promise<AuthSession | null> {
     return ds.getRepository(AuthSession).findOne({ where: { id } });
@@ -254,11 +260,46 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     expect(await row(opened.sessionId)).toBeNull();
   });
 
+  // The SQL half of KILL-2: the unit fake cannot see the WHERE, so only a real database proves that a
+  // current token presented inside the window matches no row to rotate.
+  it('does not rotate on the current token inside the minimum interval, and leaves the row untouched', async () => {
+    const opened = await sessions.create('user-1');
+    const first = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
+    if (first.status !== 'rotated') throw new Error('setup');
+    const before = await row(opened.sessionId);
+
+    const again = await sessions.rotate(opened.sessionId, first.tokenId, 'receipt');
+
+    expect(again.status).toBe('reissued');
+    expect(again.status === 'reissued' && again.tokenId).toBe(first.tokenId);
+    const after = await row(opened.sessionId);
+    expect(after?.tokenId).toBe(first.tokenId);
+    expect(after?.previousTokenId).toBe(before?.previousTokenId);
+    expect(after?.rotatedAt?.getTime()).toBe(before?.rotatedAt?.getTime());
+    expect(after?.expiresAt.getTime()).toBe(before?.expiresAt.getTime());
+  });
+
+  it('two concurrent refreshes of the current token inside the interval rotate nothing', async () => {
+    const opened = await sessions.create('user-1');
+    const first = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
+    if (first.status !== 'rotated') throw new Error('setup');
+
+    const both = await Promise.all([
+      sessions.rotate(opened.sessionId, first.tokenId, 'receipt'),
+      sessions.rotate(opened.sessionId, first.tokenId, 'receipt'),
+    ]);
+
+    expect(both.map((r) => r.status)).toEqual(['reissued', 'reissued']);
+    expect((await row(opened.sessionId))?.tokenId).toBe(first.tokenId);
+  });
+
   it('clears the receipt in the rotating statement, and a receipt for the replaced token writes nothing', async () => {
     const opened = await sessions.create('user-1');
     const first = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
     if (first.status !== 'rotated') throw new Error('setup');
     await sessions.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
+    // Past the minimum interval, or the refresh would not rotate.
+    await ageRotation(opened.sessionId);
     const second = await sessions.rotate(opened.sessionId, first.tokenId, 'receipt');
     if (second.status !== 'rotated') throw new Error('setup');
 
@@ -277,6 +318,7 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
       const first = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('setup');
 
+      await ageRotation(opened.sessionId);
       const [, second] = await Promise.all([
         sessions.isLive(opened.sessionId, `racer-${i}`, new Date(), first.tokenId),
         sessions.rotate(opened.sessionId, first.tokenId, 'receipt'),

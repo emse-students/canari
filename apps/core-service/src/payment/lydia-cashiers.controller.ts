@@ -11,6 +11,12 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import {
+  AddLydiaCashierBodyDto,
+  ChangeLydiaCashierRoleBodyDto,
+  HandOverResponsableBodyDto,
+  RevokeLydiaCashierBodyDto,
+} from './lydia-bodies.dto';
 import type { Request } from 'express';
 import { PaymentService } from './payment.service';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
@@ -144,7 +150,7 @@ export class LydiaCashiersController {
   @HttpCode(200)
   async addCashier(
     @Param('associationId') associationId: string,
-    @Body() body: { userId?: unknown; phone?: unknown; role?: unknown },
+    @Body() body: AddLydiaCashierBodyDto,
     @Req() req: Request
   ) {
     await assertCanManageAssociation(req, associationId, this.logger);
@@ -196,7 +202,7 @@ export class LydiaCashiersController {
   async changeRole(
     @Param('associationId') associationId: string,
     @Param('cashierId') cashierId: string,
-    @Body() body: { role?: unknown },
+    @Body() body: ChangeLydiaCashierRoleBodyDto,
     @Req() req: Request
   ) {
     await assertCanManageAssociation(req, associationId, this.logger);
@@ -304,7 +310,7 @@ export class LydiaCashiersController {
   @HttpCode(200)
   async handOverResponsable(
     @Param('associationId') associationId: string,
-    @Body() body: { userId?: unknown; phone?: unknown },
+    @Body() body: HandOverResponsableBodyDto,
     @Req() req: Request
   ) {
     await assertCanManageAssociation(req, associationId, this.logger);
@@ -492,7 +498,7 @@ export class LydiaCashiersController {
   async revokeCashier(
     @Param('associationId') associationId: string,
     @Param('cashierId') cashierId: string,
-    @Body() body: { number?: unknown },
+    @Body() body: RevokeLydiaCashierBodyDto,
     @Req() req: Request
   ) {
     await assertCanManageAssociation(req, associationId, this.logger);

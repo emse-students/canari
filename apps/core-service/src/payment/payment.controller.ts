@@ -17,6 +17,7 @@ import {
   ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
+import { SetLydiaResponsableBodyDto } from './lydia-bodies.dto';
 import type { Request } from 'express';
 import { PaymentService } from './payment.service';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
@@ -480,7 +481,7 @@ export class PaymentController {
   @HttpCode(200)
   async setLydiaResponsable(
     @Param('associationId') associationId: string,
-    @Body() body: { userId?: unknown; phone?: unknown; mode?: unknown },
+    @Body() body: SetLydiaResponsableBodyDto,
     @Req() req: Request
   ) {
     await this.assertCanManageAssociation(req, associationId);

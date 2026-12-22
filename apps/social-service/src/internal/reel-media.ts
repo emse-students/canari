@@ -2,8 +2,13 @@ import type { HttpService } from '@nestjs/axios';
 import { firstValueFrom } from 'rxjs';
 import { mediaUrl } from './service-urls';
 
-/** Matches the media service's own bound on one internal batch. */
-const BATCH_SIZE = 500;
+/**
+ * One internal batch: ONE UNDER the media service's 500, because an item is two JSON leaves and the
+ * reel purge adds a `reason` leaf, so 500 items is 1001, which the host WAF refuses with a 403
+ * (`REEL_PURGE_ITEMS_MAX` in media-service, docs/wiki/infrastructure/request-body-ceiling.md).
+ */
+export const PURGE_BATCH_SIZE = 499;
+const BATCH_SIZE = PURGE_BATCH_SIZE;
 
 const internalHeaders = () => ({ 'x-internal-secret': process.env.INTERNAL_SECRET ?? '' });
 
