@@ -156,6 +156,21 @@ vi.mock('$lib/utils/graine/repair', async (importOriginal) => ({
   requestCommunityHistory: (...args: unknown[]) => requestCommunityHistory(...args),
 }));
 
+/** What the device's opened records say for a community, or null (the plaintext stays). */
+let openedStateFor: unknown = null;
+/** When set, each read waits for it (a slow apply), and gets its own number. */
+let openedStateGate: ((call: number) => Promise<void>) | null = null;
+let openedStateCalls = 0;
+vi.mock('$lib/utils/graine/stateReader', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('$lib/utils/graine/stateReader')>()),
+  readOpenedState: async () => {
+    const call = ++openedStateCalls;
+    const answer = openedStateFor;
+    if (openedStateGate) await openedStateGate(call);
+    return answer;
+  },
+}));
+
 import {
   useChannelWorkspaces,
   writeFieldsOf,
@@ -225,12 +240,17 @@ describe('useChannelWorkspaces - loadChannelWorkspacesFromBackend', () => {
   beforeEach(() => {
     listUnreadCounts.mockReset().mockResolvedValue([]);
     getSalonUnreadCount.mockReset().mockResolvedValue({ asOf: 1, counts: {} });
+    openedStateFor = null;
+    openedStateGate = null;
+    openedStateCalls = 0;
     vi.useFakeTimers({ shouldAdvanceTime: true });
     listUserWorkspaces.mockReset();
     listChannels.mockReset();
   });
 
   afterEach(() => {
+    openedStateFor = null;
+    openedStateGate = null;
     vi.useRealTimers();
     vi.clearAllMocks();
   });
@@ -248,6 +268,104 @@ describe('useChannelWorkspaces - loadChannelWorkspacesFromBackend', () => {
     expect(store.workspacesLoadError).toBeNull();
     expect(store.channelWorkspaces).toHaveLength(1);
     expect(store.channelWorkspaces[0].channels[0].id).toBe('channel_ch1');
+  });
+
+  it("names the community and its salons from the device's opened records (sealed-names E2)", async () => {
+    listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws1', 'Plain', 'community')]);
+    listChannels.mockResolvedValue([
+      makeChannelDto('ch1', 'plain general'),
+      makeChannelDto('ch2', 'plain two'),
+    ]);
+    openedStateFor = {
+      community: { name: 'Sealed', slug: 'community', basedOnPlainRev: 1 },
+      roles: null,
+      salons: new Map([
+        ['ch1', { name: 'sealed general', basedOnPlainRev: 1 }],
+        // behind the plaintext (an old client renamed it later): the plaintext wins
+        ['ch2', { name: 'sealed two', basedOnPlainRev: 0 }],
+      ]),
+      plainRevs: { community: 1, roles: 0, salons: { ch1: 1, ch2: 2 } },
+    };
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    const promise = store.loadChannelWorkspacesFromBackend(ctx);
+    await tick();
+    await promise;
+    await tick();
+
+    const ws = store.channelWorkspaces[0];
+    expect(ws.name).toBe('Sealed');
+    expect(ws.channels.find((c) => c.id === 'channel_ch1')?.name).toBe('sealed general');
+    expect(ws.channels.find((c) => c.id === 'channel_ch2')?.name).toBe('plain two');
+    expect(ctx.conversations.get('channel_ch1')?.name).toBe('sealed general');
+  });
+
+  it('an apply from a SUPERSEDED listing is dropped: it never writes an older record name over a newer plaintext', async () => {
+    const opened = (name: string, rev: number) => ({
+      community: { name, slug: 'community', basedOnPlainRev: rev },
+      roles: null,
+      salons: new Map(),
+      plainRevs: { community: rev, roles: 0, salons: {} },
+    });
+    // Listing 1: plaintext "Plain1", its apply is HELD (a slow read) and would name it "Old sealed".
+    listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws1', 'Plain1', 'community')]);
+    listChannels.mockResolvedValue([makeChannelDto('ch1', 'general')]);
+    openedStateFor = opened('Old sealed', 1);
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    openedStateGate = (call) => (call === 1 ? held : Promise.resolve());
+    const store = useChannelWorkspaces();
+    const first = store.loadChannelWorkspacesFromBackend(makeContext());
+    await tick();
+    await first;
+    // Listing 2 lands first: the community was renamed (plaintext "Plain2"), its record is gone.
+    listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws1', 'Plain2', 'community')]);
+    openedStateFor = null;
+    const second = store.loadChannelWorkspacesFromBackend(makeContext());
+    await tick();
+    await second;
+    await tick();
+    expect(store.channelWorkspaces[0].name).toBe('Plain2');
+    // The first apply finally answers: it must not land.
+    release();
+    await tick();
+    expect(store.channelWorkspaces[0].name).toBe('Plain2');
+  });
+
+  it('a rename heard live while the apply was reading is kept', async () => {
+    listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws1', 'Plain', 'community')]);
+    listChannels.mockResolvedValue([makeChannelDto('ch1', 'plain general')]);
+    openedStateFor = {
+      community: null,
+      roles: null,
+      salons: new Map([['ch1', { name: 'sealed general', basedOnPlainRev: 1 }]]),
+      plainRevs: { community: 0, roles: 0, salons: { ch1: 1 } },
+    };
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    openedStateGate = () => held;
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    const loaded = store.loadChannelWorkspacesFromBackend(ctx);
+    await tick();
+    await loaded;
+    store.handleChannelUpdated({ channelId: 'ch1', name: 'renamed live' });
+    release();
+    await tick();
+    expect(store.channelWorkspaces[0].channels[0].name).toBe('renamed live');
+  });
+
+  it('keeps the plaintext names when no record opened', async () => {
+    listUserWorkspaces.mockResolvedValue([makeWorkspaceDto('ws1', 'Plain', 'community')]);
+    listChannels.mockResolvedValue([makeChannelDto('ch1', 'plain general')]);
+    openedStateFor = null;
+    const store = useChannelWorkspaces();
+    const promise = store.loadChannelWorkspacesFromBackend(makeContext());
+    await tick();
+    await promise;
+    await tick();
+    expect(store.channelWorkspaces[0].name).toBe('Plain');
+    expect(store.channelWorkspaces[0].channels[0].name).toBe('plain general');
   });
 
   // User report 2026-10-13: a message sent right after opening the app was refused as "not loaded

@@ -102,6 +102,10 @@ deleting an export that smells like a bridge, grep its name under `frontend/src-
   server's): its types are `ignoreIssues` in `knip.json`.
 - A constant mirrored on the Rust side (`GRAINE_MIRROR_SESSIONS_PER_CHANNEL`) was documented as
   "mirrors the TypeScript one": when the TS copy was deleted the explanation moved to the Rust doc.
+- `src/lib/guidance/newsDeclaration.ts` (2026-12-22): one reading of the what's-new declaration shared
+  by `guideNews.test.ts` and the release's news gate `.github/scripts/news-gate.mjs`, a repo script
+  outside `frontend/` that knip does not scan; `baseVersion` and `newsGateProblems` are read only
+  there, so the file's exports are `ignoreIssues` in `knip.json`.
 
 ## How to allow-list
 

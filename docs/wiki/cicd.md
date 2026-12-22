@@ -2513,6 +2513,32 @@ the secret is unset - `Info.plist` stays as committed, and the TestFlight upload
 `CURRENT_PROJECT_VERSION` alongside the app's - an NSE left behind on an older version is rejected
 at upload.
 
+### The news is checked before the version moves (2026-12-22)
+
+The first pre-release of a new `X.Y.Z` wrote it into `frontend/package.json`, and `guideNews.test.ts`
+then failed on `main` and on every open pull request until a what's-new named it (#5044, #5066, 1.12.2;
+about thirty Dependabot pull requests stopped at once on 2026-12-21). The test was right and the
+moment was wrong. The gate is ONE step of the release run: `release.yml`, preflight job, "A what's-new
+names this version", right after `release-preflight.sh` (owner-only, untouched) and before any build or
+bump. It is deliberately NOT in `bump-app-version.sh`: the landing (`land-release.sh`) runs that script on
+`main` for a version the release already judged, in a job with no bun, and a second copy there would
+fail the landing (127) or hide behind a silent skip.
+
+`.github/scripts/news-gate.mjs` judges only a NEW base: a version strictly above the base of the tree's
+`frontend/package.json` (numeric compare). A later alpha, the stable of the tree's own base and a hotfix
+on an older base are not new and pass untouched. A new base needs a `whats-new-X-Y-Z` guide id (or its
+`-mail` twin) or `NO_NEWS_FOR = 'X.Y.Z'`, AND `store/whats-new.txt` starting `version: X.Y.Z`; the
+refusal names each line to write.
+
+The reading lives once, in `frontend/src/lib/guidance/newsDeclaration.ts`, imported by the gate and by
+`guideNews.test.ts`. The gate cannot import the guides (they pull svelte and the message catalogue), so it
+scans their source: every `id: 'whats-new-...'` in `guides/*.ts` (tests excluded) and the
+`export const NO_NEWS_FOR` line of `guides/index.ts`. A vitest case in `guideNews.test.ts` asserts that
+scan equals the runtime `GUIDES` news ids and `NO_NEWS_FOR`, so the two cannot drift.
+`.github/scripts/tests/news-gate.test.mjs` (in `make test-ci-scripts`) covers the refusals, the
+not-a-new-base cases, the wiring in `release.yml` and a mutation (the check removed lets an undeclared
+version through).
+
 **`bump-version.yml` used to stage an explicit `git add` list, and that was a standing hazard this
 page carried as a warning: any new file the script learned to patch had to be added there too, or
 the bump silently left it uncommitted.** A warning is not a mechanism. Since 2026-09-03 the step

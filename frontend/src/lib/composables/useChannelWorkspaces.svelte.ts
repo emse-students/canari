@@ -92,6 +92,7 @@ import {
   type DelegatedCommitExecutors,
 } from '$lib/utils/chat/tabCommitDelegation';
 import { requestCommunityHistory } from '$lib/utils/graine/repair';
+import { readOpenedState, resolveListedNames } from '$lib/utils/graine/stateReader';
 import { orderByIds } from '$lib/utils/chat/channelOrder';
 import { GraineSealUnavailableError } from '$lib/utils/graine/sealUnavailable';
 import {
@@ -707,6 +708,13 @@ export function useChannelWorkspaces() {
     }
     if (join.failed) throw join.error;
     assertListingSession(session, `the salon entries of ${workspaceId}`);
+    // THE LISTS READ THEIR NAMES FROM THE DEVICE'S OPENED RECORDS (sealed-names, slice E2). Started
+    // here, beside the salon entries, and never awaited: the rows are already drawn from the
+    // plaintext, the records only correct a name, and a read that fails leaves the plaintext.
+    void applyOpenedNames(ctx, sidebarWorkspace, workspaceId, session, epochAtRequest, {
+      workspaceName: sidebarWorkspace.name,
+      salons: new SvelteMap(channels.map((ch) => [ch.id || ch._id || '', ch.name])),
+    });
     for (const { actualId, isPrivate, viewerHasAccess } of salons) {
       if (goneSinceRequest()) {
         removedSinceRequest(ctx, 'community', sidebarWorkspace.id, epochAtRequest);
@@ -732,6 +740,103 @@ export function useChannelWorkspaces() {
       assertListingSession(session, `the salon ${actualId}`);
       // ENTERED: a send typed into this salon before the walk reached it goes now (`salonSendGate`).
       openSalonSendGate(actualId);
+    }
+  }
+
+  /**
+   * The newest listing of each community that started an {@link applyOpenedNames}: an apply whose
+   * number is no longer the newest belongs to a listing that a newer one superseded and is dropped.
+   */
+  const openedNamesGeneration = new SvelteMap<string, number>();
+
+  /**
+   * Replaces the community and salon names a listing just drew with the ones this device's OPENED
+   * state records say (sealed-names, slice E2), where the rules of `listedName` allow it. Never
+   * throws: a record that cannot be read leaves the plaintext, logged.
+   *
+   * It is off the listing's critical path, so it can finish after a LATER listing; two rules keep it
+   * from writing an older fact over a newer one, deterministically and with no clock:
+   * - a per-community generation: an apply from a listing that a newer listing superseded is dropped;
+   * - it judges against the plaintext ITS OWN listing drew (`listed`), and overwrites a name only if
+   *   the row still shows exactly that plaintext. Anything else wrote it since (a live rename, a
+   *   newer listing) and is newer than the revision this snapshot describes.
+   * A community gone meanwhile is left alone.
+   */
+  async function applyOpenedNames(
+    ctx: ChannelWorkspaceContext,
+    sidebarWorkspace: ChannelSidebarWorkspace,
+    workspaceId: string,
+    session: number,
+    epochAtRequest: number,
+    listed: { workspaceName: string; salons: ReadonlyMap<string, string> }
+  ): Promise<void> {
+    const generation = (openedNamesGeneration.get(workspaceId) ?? 0) + 1;
+    openedNamesGeneration.set(workspaceId, generation);
+    try {
+      const state = await readOpenedState(workspaceId);
+      if (!state) return;
+      if (openedNamesGeneration.get(workspaceId) !== generation) {
+        ctx.log(
+          `[STATE] the opened names of ${workspaceId.slice(0, 8)} are dropped: a newer listing superseded them`
+        );
+        return;
+      }
+      assertListingSession(session, `the opened names of ${workspaceId}`);
+      if (ledger.learnedSince(communityLedgerKey(sidebarWorkspace.id), epochAtRequest) === 'gone') {
+        return;
+      }
+      const current = channelWorkspaces.find((item) => item.id === sidebarWorkspace.id);
+      if (!current) return;
+      const change = resolveListedNames(state, {
+        workspaceName: listed.workspaceName,
+        salons: [...listed.salons].map(([id, name]) => ({ id, name })).filter((s) => s.id !== ''),
+      });
+      if (change.workspaceName !== null) {
+        if (current.name !== listed.workspaceName) {
+          ctx.log(
+            `[STATE] community ${workspaceId.slice(0, 8)} was renamed since its listing: the record is not applied`
+          );
+        } else {
+          ctx.log(`[STATE] community ${workspaceId.slice(0, 8)} is named from its opened record`);
+          const name = change.workspaceName;
+          channelWorkspaces = channelWorkspaces.map((item) =>
+            item.id === current.id ? { ...item, name } : item
+          );
+        }
+      }
+      for (const [id, name] of change.salons) {
+        const rowId = `channel_${id}`;
+        const row = current.channels.find((ch) => ch.id === rowId);
+        if (!row || row.name !== listed.salons.get(id)) {
+          ctx.log(
+            `[STATE] salon ${id.slice(0, 8)} changed since its listing: the record is not applied`
+          );
+          continue;
+        }
+        ctx.log(`[STATE] salon ${id.slice(0, 8)} is named from its opened record`);
+        // The ledger-guarded merge as well: a rename heard live after the listing was asked is kept.
+        upsertChannelRow(
+          sidebarWorkspace.id,
+          { id: rowId, name } as ChannelSidebarItem,
+          epochAtRequest
+        );
+        const conversation = ctx.conversations.get(rowId);
+        if (conversation && !ledger.fieldHeardSince(rowId, 'name', epochAtRequest)) {
+          ctx.conversations.set(
+            rowId,
+            buildConversationRow({
+              id: rowId,
+              lifecycle: 'active',
+              identity: { contactName: rowId, displayName: name },
+              existing: conversation,
+            })
+          );
+        }
+      }
+    } catch (error) {
+      ctx.log(
+        `[STATE] the opened names of ${workspaceId.slice(0, 8)} were not applied: ${String(error)}`
+      );
     }
   }
 
