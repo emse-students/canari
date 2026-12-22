@@ -79,7 +79,7 @@ export const READING_WHEN = ['now', 'next-alpha'];
  * pull requests raising it in parallel each see their own count only: the second to merge leaves main
  * red, and the fix is one more raise (2026-12-19, #5057 and #5061).
  */
-export const READING_CEILING = 4;
+export const READING_CEILING = 5;
 
 const VERSION = /^\d+\.\d+\.\d+$/;
 const GROUPS = [

@@ -2874,8 +2874,7 @@ who is `not_entitled` or whose departure is in progress refuses the commit with 
 every such person named, as in a conversation; before, the gate accepted the commit and dropped the
 admit, which left a leaf no seat holds in every member's tree. The key-group Add
 (`utils/graine/admitNewcomer.ts`) offers ONE person, so "rebuild without them" leaves nothing: it
-reads the refusal by type (`refusedAdmits`), returns `not-admitted` and logs it (no retry, no warn:
-the person is simply not entitled). An eviction that overtakes an ENTITLED person's claim stays
+reads the refusal by type (`refusedAdmits`, with the per-person `refused: [{userId, reason}]` the answer carries beside `userIds`), decides it BEFORE any drain wait (the add-lock is not held for a refusal that moved nothing), returns `not-admitted` and logs it truthfully per reason (no retry, no warn): `not_entitled`, or `departure_in_progress`, which may yet be cancelled - and nothing re-offers the Add then (the person's own load, or a new invitation, does). An eviction that overtakes an ENTITLED person's claim stays
 `SEAT_CLAIM_OVERTAKEN`. The `no_key_package` drop (a revoked or erased device) keeps its own
 reasoning (below) in both kinds of group. **Every candidate is decided before anything
 is written**: a single refusal enrols nobody and logs no `ENROLLED` / `ADMITTED_UNDATED` line for the

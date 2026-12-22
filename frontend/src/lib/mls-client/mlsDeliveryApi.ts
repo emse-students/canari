@@ -1063,7 +1063,11 @@ export type AdmitRefusalReason =
   | 'not_enrolled'
   | (string & {});
 
-/** One declared admit an ACCEPTED commit did not record (`refusedAdmits` of `POST /api/mls/commit`). */
+/**
+ * One declared admit an ACCEPTED commit did not record (`refusedAdmits` of `POST /api/mls/commit`).
+ * `not_entitled`, `departure_in_progress`, `already_active` and `not_enrolled` are NO LONGER answered
+ * by a current server (each now refuses the whole commit); they stay typed for one in a rollback window.
+ */
 export interface RefusedAdmit {
   userId: string;
   deviceId: string;
@@ -1080,10 +1084,11 @@ export interface RefusedAdmit {
  *   `WELCOME_TARGET_UNKNOWN`, and a revoked id never registers again.
  * - `unresolved_identity`: a placeholder id, which no KeyPackage row can carry (registration refuses
  *   one), so the same `WELCOME_TARGET_UNKNOWN`.
- * - `not_entitled`: a key group's member gate answered that this person is not a member of its
+ * - `not_entitled` (an OLD server's answer: since 2026-12-22 a current one refuses the whole commit,
+ *   `admit_refused`, so this holds only for a server in a rollback window): a key group's member gate answered that this person is not a member of its
  *   community or salon, and the Welcome's target is asked the same question - `403
  *   WELCOME_TARGET_NOT_MEMBER`.
- * - `departure_in_progress`: the person's departure from the key group is being written; the
+ * - `departure_in_progress` (an old server's answer, as above): the person's departure from the key group is being written; the
  *   Welcome's seat claim is re-read under the seat lock and refused for it.
  *
  * WHAT BRINGS THE DEVICE BACK, for the two key-group reasons: never this Welcome, and never a
@@ -2353,6 +2358,8 @@ export class MlsDeliveryApi {
     refusedAdmits?: RefusedAdmit[];
     /** A refusal `admit_refused` only: the people the gate may not admit (`refusedAdmits`). */
     userIds?: string[];
+    /** A key group's `admit_refused` only: why each person is refused (`userIds` stays beside it). */
+    refused?: Array<{ userId: string; reason: string }>;
     /** A refusal `admit_redundant` only: the devices whose seat already holds the Add's answer. */
     devices?: Array<{ userId: string; deviceId: string; cause?: string }>;
   }> {
@@ -2408,6 +2415,7 @@ export class MlsDeliveryApi {
       duplicate?: boolean;
       refusedAdmits?: RefusedAdmit[];
       userIds?: string[];
+      refused?: Array<{ userId: string; reason: string }>;
       devices?: Array<{ userId: string; deviceId: string; cause?: string }>;
     };
   }

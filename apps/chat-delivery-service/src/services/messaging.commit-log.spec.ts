@@ -2486,6 +2486,7 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
               accepted: false,
               reason: 'admit_refused',
               userIds: ['user-2'],
+              refused: [{ userId: 'user-2', reason: 'not_entitled' }],
             });
             expect(groupUpdate).not.toHaveBeenCalled();
             expect(membershipInsertBuilder.values).not.toHaveBeenCalled();
@@ -2499,7 +2500,46 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
               accepted: false,
               reason: 'admit_refused',
               userIds: ['user-2'],
+              refused: [{ userId: 'user-2', reason: 'departure_in_progress' }],
             });
+            expect(groupUpdate).not.toHaveBeenCalled();
+            expect(membershipInsertBuilder.values).not.toHaveBeenCalled();
+          });
+
+          it('names every refused person and only them when an entitled one is admitted beside them', async () => {
+            tables({
+              keyPackages: [
+                ownKey,
+                { userId: 'user-2', deviceId: 'device-2' },
+                { userId: 'user-3', deviceId: 'device-3' },
+                { userId: 'user-4', deviceId: 'device-4' },
+              ],
+              devices: [ownDevice],
+              group: { distributionWorkspaceId: 'ws-1' },
+            });
+            // user-2 entitled, user-3 and user-4 not (one claim per distinct person, in order).
+            fetchSpy
+              .mockResolvedValueOnce(entitled(true))
+              .mockResolvedValueOnce(entitled(false))
+              .mockResolvedValueOnce(entitled(false));
+
+            const answer = await commit(
+              {
+                admits: [
+                  { userId: 'user-2', deviceId: 'device-2' },
+                  { userId: 'user-3', deviceId: 'device-3' },
+                  { userId: 'user-4', deviceId: 'device-4' },
+                ],
+              },
+              'user-1'
+            );
+
+            expect(answer).toMatchObject({ accepted: false, reason: 'admit_refused' });
+            expect((answer as { userIds: string[] }).userIds.sort()).toEqual(['user-3', 'user-4']);
+            expect(
+              (answer as { refused: Array<{ userId: string }> }).refused.map((r) => r.userId).sort()
+            ).toEqual(['user-3', 'user-4']);
+            // The entitled person is not written either: the commit is refused whole.
             expect(groupUpdate).not.toHaveBeenCalled();
             expect(membershipInsertBuilder.values).not.toHaveBeenCalled();
           });

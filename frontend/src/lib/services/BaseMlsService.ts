@@ -616,7 +616,8 @@ const STATE_LOAD_FAILURE_OF_VERDICT: Record<MlsStateVerdictCode, StateLoadFailur
  * NEVER LEARNED BY FAILING (DEV-3, 2026-10-25): a device its owner revoked while a member's Add was
  * in flight is dropped by the gate (`no_key_package`), and the member still sent it a Welcome,
  * which came back a 500 and stayed owed for every later connection. The answer had said it first.
- * The same held for a person a key group's gate refused (`not_entitled`, RM-5 2026-10-26): the
+ * The same held for a person a key group's gate refused (`not_entitled`, RM-5 2026-10-26; a
+ * current server now refuses that whole commit, so this is the answer of one in a rollback window): the
  * Welcome went out and came back `403 WELCOME_TARGET_NOT_MEMBER`, logged as an error.
  * The leaf stays in the tree with no seat, and the stray sweep removes it.
  */
@@ -8302,6 +8303,11 @@ export abstract class BaseMlsService implements IMlsService {
         Array.isArray(validation.devices)
           ? validation.devices.filter(
               (d) => typeof d?.userId === 'string' && typeof d?.deviceId === 'string'
+            )
+          : null,
+        Array.isArray(validation.refused)
+          ? validation.refused.filter(
+              (r) => typeof r?.userId === 'string' && typeof r?.reason === 'string'
             )
           : null
       );

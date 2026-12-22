@@ -47,6 +47,8 @@ export class CommitRefusedError extends Error {
    *   rebuilt without ({@link refusedAdmits}); null for every other reason.
    * @param devices - `admit_redundant` only: the devices whose seat already holds the Add's answer,
    *   whom a bulk Add is rebuilt without ({@link redundantAdmits}); null for every other reason.
+   * @param refused - `admit_refused` from a key group only: why each person is refused
+   *   ({@link refusedAdmitReasons}); null from a conversation's gate and from an older server.
    */
   constructor(
     readonly reason: string,
@@ -54,7 +56,8 @@ export class CommitRefusedError extends Error {
     readonly currentEpoch: number | undefined,
     readonly retryAfterMs: number | null = null,
     readonly userIds: string[] | null = null,
-    readonly devices: ReadonlyArray<{ userId: string; deviceId: string }> | null = null
+    readonly devices: ReadonlyArray<{ userId: string; deviceId: string }> | null = null,
+    readonly refused: ReadonlyArray<{ userId: string; reason: string }> | null = null
   ) {
     super(`Staged commit rejected: ${reason}`);
     this.name = 'CommitRefusedError';
@@ -162,6 +165,20 @@ export function redundantAdmits(
  * about this member, never about the people it adds, so nothing is rebuilt.
  */
 export const COMMITTER_NOT_ON_ROSTER_REASON = 'committer_not_on_roster';
+
+/**
+ * Why each person a KEY GROUP's gate refused to admit was refused (`not_entitled`, or
+ * `departure_in_progress` - a departure that may yet be cancelled), or `null` when `error` is not
+ * that refusal or the answer carried no reasons (a conversation's gate, an older server). Read off
+ * the typed {@link CommitRefusedError}, never the message.
+ */
+export function refusedAdmitReasons(
+  error: unknown
+): ReadonlyArray<{ userId: string; reason: string }> | null {
+  return error instanceof CommitRefusedError && error.reason === ADMIT_REFUSED_REASON
+    ? error.refused
+    : null;
+}
 
 /**
  * The people a commit was refused WHOLE for, or `null` when `error` is not that refusal: the gate's

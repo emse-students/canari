@@ -12,6 +12,7 @@ import { untilListedWhole } from '$lib/mls-client/IMlsService';
 import {
   CommitRefusedError,
   rebuildableRefusal,
+  refusedAdmitReasons,
   refusedAdmits,
 } from '$lib/mls-client/CommitRefusedError';
 import { groupSkippedByReason } from '$lib/mls-client/skippedKeyPackage';
@@ -222,6 +223,32 @@ export async function admitNewcomerToDistributionGroup(
         );
         break;
       } catch (e) {
+        // THE GATE REFUSED TO ADMIT THE NEWCOMER (`admit_refused`), asked BEFORE any drain wait: the
+        // refusal moved nothing, so waiting on the mailbox would hold the add-lock for nothing. The
+        // WHOLE commit was refused - nothing advanced, no leaf was merged (before 2026-12-22 the
+        // gate dropped the admit and accepted the commit, leaving a leaf no seat holds). The
+        // newcomer is the one person this Add offers, so "rebuild without them" leaves nothing to
+        // add: abandoned, and said so. A refusal naming nobody this Add offered proves nothing a
+        // rebuild could change and falls through.
+        const refusedPeople = refusedAdmits(e);
+        if (refusedPeople?.some((u) => canonicalUserId(u) === canonicalUserId(newcomer))) {
+          const why = refusedAdmitReasons(e)?.find(
+            (r) => canonicalUserId(r.userId) === canonicalUserId(newcomer)
+          )?.reason;
+          // TRUTHFUL PER CASE: a departure in progress may yet be cancelled, so the person may
+          // still be entitled; nothing re-offers this Add when it settles (the newcomer's own load
+          // joins the group instead, and an admin repeating the invitation asks again).
+          const said =
+            why === 'departure_in_progress'
+              ? 'their departure from the group is in progress and may still be cancelled - the admit can be offered again once it settles, but nothing here re-offers it (their own load, or a new invitation, does)'
+              : why === 'not_entitled'
+                ? 'they are not entitled to the group'
+                : 'the gate gave no reason';
+          log(
+            `[GRAINE] ADMIT ${newcomer.slice(0, 8)} into ${label}: the gate refused to admit them (admit_refused, epoch ${builtOn}): ${said}; nothing committed, nobody admitted`
+          );
+          return { kind: 'not-admitted' };
+        }
         // A KEY GROUP'S REFUSAL EARLY IN A RESUME MOVES NOTHING AT ONCE - ON PURPOSE. Before the
         // mailbox is listed on this link, the refusal's catch-up replays no log over the seeds
         // still queued (`catchUpOnRefusedCommit`, channel-encryption 22.2): the QUEUE moves the
@@ -243,19 +270,6 @@ export async function admitNewcomerToDistributionGroup(
               `[GRAINE] ADMIT ${newcomer.slice(0, 8)} into ${label}: the drain the refusal waited for was abandoned (${String(drainError)})`
             );
           }
-        }
-        // THE GATE REFUSED TO ADMIT THE NEWCOMER (`admit_refused`): they are no longer entitled to
-        // this key group (departing, or off its roster), and the WHOLE commit was refused - nothing
-        // advanced, no leaf was merged (before 2026-12-22 the gate dropped the admit and accepted
-        // the commit, leaving a leaf no seat holds). The newcomer is the one person this Add
-        // offers, so "rebuild without them" leaves nothing to add: abandoned, and said so. A refusal
-        // naming nobody this Add offered proves nothing a rebuild could change and falls through.
-        const refusedPeople = refusedAdmits(e);
-        if (refusedPeople?.some((u) => canonicalUserId(u) === canonicalUserId(newcomer))) {
-          log(
-            `[GRAINE] ADMIT ${newcomer.slice(0, 8)} into ${label}: the gate refused to admit them (admit_refused, epoch ${builtOn}) - not entitled any more, nothing committed, nobody admitted`
-          );
-          return { kind: 'not-admitted' };
         }
         const caughtUpTo = mlsService.getEpoch(groupId);
         const rebuild = rebuildableRefusal(e, caughtUpTo);
