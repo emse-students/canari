@@ -371,7 +371,7 @@ export function useChatSession() {
   // A SUSPENSION CLOSES THE SOCKET AND ENDS THE LADDER (docs/wiki/services/account-suspension.md): an
   // upgraded socket is not asked again by the edge, so the session stops it itself the moment any
   // answer says the account is suspended. One registration for the life of the session object.
-  onAccountSuspended(() => stopConnectionForSuspensionImpl(ctx));
+  const unregisterSuspensionStop = onAccountSuspended(() => stopConnectionForSuspensionImpl(ctx));
 
   // ── Handler promotion tab leader ──────────────────────────────────────────
 
@@ -488,6 +488,13 @@ export function useChatSession() {
   // ── Exposed API ───────────────────────────────────────────────────────────
 
   return {
+    /**
+     * Releases what this session object registered outside itself (the suspension stopper). The app's
+     * one session lives for the page, so only a test or a replaced instance calls it. Idempotent.
+     */
+    dispose(): void {
+      unregisterSuspensionStop();
+    },
     // identity (read/write so parent can bind)
     /** Authenticated user ID (lowercase). */
     get userId() {

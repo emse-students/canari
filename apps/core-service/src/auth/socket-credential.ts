@@ -12,12 +12,13 @@
  * NO PATH GATE, DELIBERATELY. nginx matches its `location`s on the NORMALISED URI while
  * `X-Original-URI` carries the RAW one: `/api//call`, `/api/%63all` and `/api/./call` all reach
  * `location /api/call` and none of them starts with `/api/call`, so a gate on the raw path is a door
- * with a trivial bypass. The credential is therefore read on EVERY request that has no
- * `Authorization` header, and the path is never parsed to decide.
+ * with a trivial bypass. The credential is therefore read on EVERY request, whatever
+ * `Authorization` header it carries (the socket services take the identity only from the cookie or
+ * the query, so a junk header must not hide it), and the path is never parsed to decide.
  */
 
 /**
- * The credential candidates of a request carrying no `Authorization` header, in the order they are
+ * The credential candidates of any request, in the order they are
  * tried: the `canari_ws_token` cookie, then the `token` query parameter of the ORIGINAL request URI
  * (nginx hands it on as `X-Original-URI`; the query is the substring after the first `?`, whatever
  * the path before it looks like). Empty when the request carries neither.

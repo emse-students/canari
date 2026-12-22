@@ -25,7 +25,7 @@ changed and two admins acting at once write one row. A retry on the state alread
 | Door | Where | Answer | Before |
 | --- | --- | --- | --- |
 | every authenticated route | `GET /api/auth/verify` (nginx `auth_request`) | 403; nginx writes the body `{ code: 'ACCOUNT_SUSPENDED' }` (`error_page 403 @api_error_403`) | the session's liveness |
-| the WebSocket upgrades (`/api/ws`, `/api/call`, `/api/mail/relay`) | the same verify, reading the socket credential on EVERY request that has no `Authorization` header (`auth/socket-credential.ts`: the `canari_ws_token` cookie, then the `token` query after the first `?` of `X-Original-URI`) | 403 at the upgrade | nothing is upgraded |
+| the WebSocket upgrades (`/api/ws`, `/api/call`, `/api/mail/relay`) | the same verify, reading the socket credential on EVERY request, whatever `Authorization` it carries (`auth/socket-credential.ts`: the `canari_ws_token` cookie, then the `token` query after the first `?` of `X-Original-URI`) | 403 at the upgrade | nothing is upgraded |
 | the refresh | `POST /api/auth/refresh` | 403 `{ code, suspendedAt, reason }` | the rotation: the session is not touched, no cookie is cleared |
 | the sign-in and the restore | `issueSession` (shared); the restore asks first, before it consumes the key | 403 `{ code, suspendedAt, reason }` | any session row exists |
 | the session routes | `requireAccessToken` | 403 | the session's liveness |
@@ -59,9 +59,12 @@ finishes it. **Nothing of the devices is touched**: no MLS state, no key, no loc
 **The socket credential is read whatever the path looks like.** nginx matches its `location`s on the NORMALISED URI,
 while `X-Original-URI` carries the RAW one: `/api//call`, `/api/%63all` and `/api/./call` all reach `location
 /api/call`, and none of them starts with `/api/call`. A credential read only on a socket-looking path was a door with a
-trivial bypass (found in review of the first version), so verify reads it on every request without an `Authorization`
-header and never parses the path to decide; the gate refuses a path test in `socket-credential.ts`. The price: a
-header-less request carrying a verifying access token (the `canari_ws_token` cookie is `Path=/`) costs one primary-key
+trivial bypass (found in review of the first version), so verify reads it on every request and never parses the path to decide; the gate refuses a path test in `socket-credential.ts`. **Whatever header the request carries:** the chat gateway and the call service take the identity ONLY from the cookie or
+the query, so a junk `Authorization`, or a live bearer of another account, must not hide a suspended account's socket
+credential. **Expiry is not checked there**: the socket services accept a token for 60 s past its expiry (their JWT
+leeway) while core verifies with none, so the subject is named from a signature-valid token even when expired - refusing an
+expired token of a suspended account harms nothing. The price: a
+request carrying a verifying access token (the `canari_ws_token` cookie is `Path=/`) costs one primary-key
 read. **A database error there fails closed**, logged at `error`: only a credential that VERIFIED reaches the read, so
 the refused request is one a signature alone would have admitted, and answering anonymous while the fact that refuses
 it is unreadable would let a suspended person through exactly during an outage; the header path fails the same way,
@@ -77,6 +80,15 @@ The exit classifier keeps an owed exit (`unreachable`: replayed after the lift),
 ladder stops by type. The refresh alone reads the answer itself, for the date and the reason
 (`readsSuspension`). Tests feed the exact nginx body to `getGroupMembers`, `fetchGroupInfo`, `fetchCommitsSince`, the
 exit call and the PIN status and assert nothing is retired, dropped or signed out.
+
+**A native socket's refused upgrade** reads as a bare 1006, so the chat ladder cannot tell it from an outage. After a
+gateway failure that is neither a transport failure nor a known-offline link, the client makes ONE authenticated read
+per outage (`utils/suspensionProbe.ts`, re-armed when a socket opens); the request seam notes the suspension and the
+ladder stops. The push registration ladder stops by type too (nothing sent, reported or accused).
+
+**The shared worker** (`SHARED_WORKER_MLS_COMPILED`, false today) would hold the chat socket for every tab, out of reach
+of a page's store. Its flag stays off until the suspension crosses the port as a type and notes the page's store:
+`mlsHost/sharedWorkerSuspension.test.ts` fails if the flag is flipped before the host names `AccountSuspendedError`.
 
 **What an already-open socket does** (the gateway holds no database and no suspension fact of its own, and a mirror in
 Redis would be a second truth to reconcile, so there is NO server-side close today):

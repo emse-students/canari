@@ -212,6 +212,7 @@ export async function openGatewayConnection(
     }
     setIsWsConnected(true);
     setReconnectAttempts(0);
+    void import('$lib/utils/suspensionProbe').then((p) => p.rearmSuspensionProbe());
     log('Connected to network!');
     console.log('[WS] Connected to Chat Gateway');
     // Register the disconnect handler BEFORE fetching pending messages
@@ -310,6 +311,8 @@ export async function openGatewayConnection(
       log(`[WS] Gateway connection failed - the link is down, the next reconnect opens it: ${msg}`);
     } else {
       console.error('[WS] Gateway connection failed:', msg);
+      // A refused upgrade (a suspended account's) is a bare failure on a native socket: ask once.
+      void import('$lib/utils/suspensionProbe').then((p) => p.probeSuspensionOnce(log));
     }
     // THE REOPEN AFTER A ROTATION FAILED ON A HANDED-IN HANDSHAKE - the login's. No disconnect
     // handler was registered to hear it (that happens above, after the settle), and the login has

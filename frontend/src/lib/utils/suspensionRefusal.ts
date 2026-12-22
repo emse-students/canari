@@ -14,7 +14,7 @@
  */
 
 import { AccountSuspendedError } from '$lib/stores/authErrors';
-import { noteSuspensionFromBody } from '$lib/stores/accountSuspension.svelte';
+import { isAccountSuspended, noteSuspensionFromBody } from '$lib/stores/accountSuspension.svelte';
 
 /** The `code` of the suspension refusal (server: `AuthController.suspensionRefusal`, nginx `@api_error_403`). */
 export const ACCOUNT_SUSPENDED_CODE = 'ACCOUNT_SUSPENDED';
@@ -57,7 +57,13 @@ export async function suspensionBodyOf(res: Response): Promise<unknown> {
 export async function raiseIfSuspended(res: Response): Promise<Response> {
   const body = await suspensionBodyOf(res);
   if (body === null) return res;
-  console.warn('[SUSPENSION] the server refused a request: the account is suspended');
+  // SAID ONCE PER SUSPENSION (the store's own state is the memory: cleared at a sign-out or a lift),
+  // since a screen sends several requests before it settles.
+  if (isAccountSuspended()) {
+    console.debug('[SUSPENSION] another request refused: the account is suspended');
+  } else {
+    console.warn('[SUSPENSION] the server refused a request: the account is suspended');
+  }
   noteSuspensionFromBody(body);
   throw new AccountSuspendedError();
 }

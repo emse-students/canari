@@ -1630,16 +1630,19 @@ export class AuthController {
     res.set('X-Global-Admin', 'false');
     res.set('X-Session-Id', '');
 
+    // A SOCKET CREDENTIAL (cookie or `?token=`) IS READ ON EVERY REQUEST, WHATEVER HEADERS IT CARRIES:
+    // the chat gateway and the call service take the identity ONLY from the cookie or the query, so a
+    // junk `Authorization`, or a live bearer of ANOTHER account, must not hide a suspended account's
+    // socket credential. Read ONLY to refuse a suspended account (nginx matches its locations on the
+    // normalised URI, so the raw path proves nothing); it never identifies the caller.
+    for (const socketToken of socketCredentialsOf(
+      req.cookies as Record<string, string> | undefined,
+      req.get('x-original-uri')
+    )) {
+      if (await this.answerSuspendedSocket(socketToken, res)) return;
+    }
+
     if (!rawHeaders) {
-      // A socket upgrade carries its credential in a cookie or the query, not in a header: read ONLY
-      // to refuse a suspended account, on EVERY header-less request (nginx matches its locations on the
-      // normalised URI, so the raw path proves nothing), and the caller stays anonymous either way.
-      for (const socketToken of socketCredentialsOf(
-        req.cookies as Record<string, string> | undefined,
-        req.get('x-original-uri')
-      )) {
-        if (await this.answerSuspendedSocket(socketToken, res)) return;
-      }
       return res.status(200).send();
     }
 
@@ -1728,7 +1731,13 @@ export class AuthController {
   private async answerSuspendedSocket(token: string, res: Response): Promise<boolean> {
     let payload: { sub?: string; type?: string };
     try {
-      payload = jwt.verify(token, this.jwtSecret, { algorithms: ['HS256'] }) as typeof payload;
+      // EXPIRY IS NOT CHECKED: this only names the subject to REFUSE, and the socket services accept a
+      // token for 60 s past its expiry (their JWT leeway), so refusing an expired token of a suspended
+      // account closes that window and harms nothing.
+      payload = jwt.verify(token, this.jwtSecret, {
+        algorithms: ['HS256'],
+        ignoreExpiration: true,
+      }) as typeof payload;
     } catch {
       this.logger.debug(
         '[SUSPENSION] socket credential does not verify - left to the socket service'

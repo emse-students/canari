@@ -9,6 +9,11 @@ const authErrors = vi.hoisted(() => ({
   SessionExpiredError: class SessionExpiredError extends Error {},
   SignOutInProgressError: class SignOutInProgressError extends Error {},
 }));
+// The suspension probe makes a real authenticated read after a refused gateway open: not under test here.
+vi.mock('$lib/utils/suspensionProbe', () => ({
+  probeSuspensionOnce: vi.fn(async () => undefined),
+  rearmSuspensionProbe: vi.fn(),
+}));
 vi.mock('$lib/stores/auth', () => ({
   getToken: () => getTokenMock(),
   signOutGeneration: () => signOuts.n,

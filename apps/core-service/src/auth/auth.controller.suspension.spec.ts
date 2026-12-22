@@ -241,6 +241,34 @@ describe('AuthController: a suspended account is refused at every door', () => {
       expect(out.status()).toBe(403);
     });
 
+    it('refuses whatever Authorization header the request carries: the sockets read only the cookie and the query', async () => {
+      for (const bearer of ['junk', access('user-2')]) {
+        suspensionOf.mockImplementation(async (id: string) =>
+          id === 'user-1' ? { suspendedAt: new Date('2026-12-20T10:00:00Z'), reason: 'r' } : null
+        );
+        const out = makeRes();
+
+        await controller.verify(
+          makeReq({ bearer, originalUri: `/api/ws?token=${access('user-1')}` }),
+          out.res
+        );
+
+        expect(out.status()).toBe(403);
+      }
+    });
+
+    it('refuses an expired token of a suspended account (the socket services allow 60 s of leeway)', async () => {
+      const expired = jwt.sign(
+        { sub: 'user-1', type: 'access', sid: SID, exp: Math.floor(Date.now() / 1000) - 30 },
+        JWT_SECRET
+      );
+      const out = makeRes();
+
+      await controller.verify(makeReq({ originalUri: `/api/ws?token=${expired}` }), out.res);
+
+      expect(out.status()).toBe(403);
+    });
+
     it('fails closed, and says so at error, when the suspension cannot be read', async () => {
       const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
       suspensionOf.mockRejectedValue(new Error('connection reset'));
