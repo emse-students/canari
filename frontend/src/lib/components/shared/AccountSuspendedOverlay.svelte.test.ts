@@ -10,7 +10,7 @@ vi.mock('$lib/stores/auth', () => ({
 }));
 
 import Overlay from './AccountSuspendedOverlay.svelte';
-import { clearAccountSuspension, noteAccountSuspended } from '$lib/stores/accountSuspension.svelte';
+import { clearAccountSuspension, noteAccountSuspended } from '$lib/stores/accountSuspension';
 import { endSessionByChoice, leaveSignedOut, learnSuspensionDetails } from '$lib/stores/auth';
 import { m } from '$lib/paraglide/messages';
 
