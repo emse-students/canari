@@ -20,6 +20,7 @@
   import { nearViewport } from '$lib/actions/nearViewport';
   import { createImageProbe, loadsAsImage } from '$lib/utils/imageProbe.svelte';
   import { Log } from '$lib/utils/Log';
+  import { titleFromUrlPath } from '$lib/utils/linkTitleFromPath';
   import { ensurePreviewTicket } from '$lib/utils/previewTicket.svelte';
   import { inAppPathFromHref, isInAppHref, publicAppLinkLabel } from '$lib/utils/publicAppUrl';
   import { routeNameFor } from '$lib/utils/canariLinkRoutes';
@@ -166,10 +167,14 @@
     };
   });
 
+  /** A page that gave no title is named after its URL path (the host is already the chip). */
+  const pathTitle = $derived(titleFromUrlPath(parsed.path));
+
   const cardTitle = $derived(
     isInApp
       ? (canariPreview?.title ?? fallbackInAppLabel ?? 'Canari')
-      : externalPreview?.title || (coverCard ? coverCard.fallbackTitle() : parsed.host)
+      : externalPreview?.title ||
+          (coverCard ? coverCard.fallbackTitle() : (pathTitle ?? parsed.host))
   );
 
   /**
@@ -190,7 +195,7 @@
       : (ecosystemSite?.label ?? parsed.host)
   );
 
-  // A page that answers no metadata (a private one) is drawn as its host, with the path as the
+  // A page that answers no metadata (a private one) is titled from its path, else its host, with the path as the
   // muted second line - never the query string, which may carry a credential (`parsed.path` is
   // the pathname only).
   const cardSubtitle = $derived(

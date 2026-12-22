@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
- * A PAGE THAT ANSWERS NO METADATA (a private one) IS DRAWN READABLY: its host as the title and the
- * path as the muted second line. The query string may carry a credential (`view_key`), so it is
+ * A PAGE THAT ANSWERS NO METADATA (a private one) IS DRAWN READABLY: its title read from the
+ * path (host as the title when the path says nothing) and the path as the muted second line. The query string may carry a credential (`view_key`), so it is
  * never displayed - while the click target keeps it, since the page needs it to open.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -77,16 +77,17 @@ async function mountNear(url: string) {
 }
 
 describe('LinkPreviewCard without metadata', () => {
-  it('shows the host as the title and the path as a second line, never the query', async () => {
+  it('titles from the path, shows the path as a second line, never the query', async () => {
     const target = await mountNear(KEYED);
     const text = target.textContent ?? '';
+    // The host is the chip; the title is read from the path ("view" and the id are skipped).
     expect(text).toContain('adventofcode.com');
+    expect(text).toContain('Private');
     expect(text).toContain('/2026/leaderboard/private/view/4561917');
     expect(target.querySelector('.text-text-muted')?.textContent?.trim()).toBe(
       '/2026/leaderboard/private/view/4561917'
     );
-    // The path is said ONCE (as the muted line) and the host is the title: a card that printed the
-    // path as its title as well would carry it twice.
+    // The path is said ONCE (as the muted line): the title is a word read from it, not the path.
     expect(text.split('/2026/leaderboard').length - 1).toBe(1);
     expect(text).not.toContain('view_key');
     expect(text).not.toContain('4126f580');
@@ -96,6 +97,11 @@ describe('LinkPreviewCard without metadata', () => {
     const target = await mountNear(KEYED);
     expect(target.querySelector('a')?.getAttribute('href')).toBe(KEYED);
     expect(apiFetch.mock.calls[0][0]).toContain(encodeURIComponent(KEYED));
+  });
+
+  it('titles an internal wiki page from its last segment', async () => {
+    const target = await mountNear('https://mino.emse.fr/interne/patrimoine/associations/miprod');
+    expect(target.textContent).toContain('Miprod');
   });
 
   it('shows no path line for a bare site', async () => {
