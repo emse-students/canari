@@ -125,7 +125,7 @@ No timeout was lengthened and nothing is retried more: the three-launch retry of
 
 The 2026-12-20 change (unlock finished by two drawn frames, `bringToFront`, vitals) did not remove the stall: it recurred on main's own build (job 158087922767: `feed light phone`, three launches in a row; job 158065262600: `feed dark phone`, one launch, the retry passed). What the vitals now rule out, in both logs: not hidden (`visibility: visible`), not unfocused, `readyState: complete`, the main thread answers, **two animation frames still draw**, one extra target only (`browser_ui`, the new headless's own). Always the FIRST picture of a fresh phone-viewport profile, after the unlock settled, never a later screen: the page is alive and the compositor asks it for frames, but the readback of the picture never comes.
 
-That leaves the capture path itself. Candidates, none proven (no local reproduction: the stall is Linux-runner only, about one launch in a dozen, and a Windows Chrome did not show it):
+That leaves the capture path itself. Candidates, none proven (no local reproduction: the stall is Linux-runner only, about one launch in a dozen (about one CI run in six, which shoots four launches), and a Windows Chrome did not show it):
 
 | Candidate | Which probe separates it |
 | --- | --- |

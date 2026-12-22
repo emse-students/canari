@@ -4,7 +4,7 @@
  * differ is pinned HERE, at the source, rather than tolerated afterwards: the time zone, the
  * viewport and scale, the colour scheme, motion, and the fonts (the app bundles its own).
  */
-import { readFileSync } from 'node:fs';
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { closeChrome, launchChrome, until } from '../headless-chrome/chrome.mjs';
 
@@ -229,10 +229,19 @@ export async function pageDrawsFrames(cdp, log = console.log, { frameMs = 10_000
   }
 }
 
-/** The last `bytes` of a text file, or the reason it cannot be read (a probe never throws, it reports). */
+/** The last `bytes` BYTES of a text file (a cut multi-byte character shows as a replacement mark), or the reason it cannot be read (a probe never throws, it reports). */
 export function tailOf(file, bytes = 3000) {
   try {
-    return readFileSync(file, 'utf8').slice(-bytes);
+    const fd = openSync(file, 'r');
+    try {
+      const size = fstatSync(fd).size;
+      const length = Math.min(size, bytes);
+      const buf = Buffer.alloc(length);
+      readSync(fd, buf, 0, length, size - length);
+      return buf.toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
   } catch (e) {
     return `unreadable (${e.message})`;
   }

@@ -1,4 +1,8 @@
 import { expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { closeChrome, launchChrome } from '../headless-chrome/chrome.mjs';
 import { VIEWPORTS, captureScreenshot, configurePage, emulateFocusedWindow, stallProbes, tailOf, unlockIfGated } from './session.mjs';
 
 test('the shooter forces the page to answer as a focused window', async () => {
@@ -124,3 +128,58 @@ test('a stalled capture quotes the chrome log the caller kept', async () => {
 test('an unreadable chrome log is reported as that, never thrown', () => {
   expect(tailOf('/nonexistent/chrome.log')).toContain('unreadable');
 });
+
+test('tailOf returns the last bytes of a file, and the whole of a short one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tail-'));
+  try {
+    const f = join(dir, 'chrome.log');
+    writeFileSync(f, '0123456789');
+    expect(tailOf(f, 4)).toBe('6789');
+    expect(tailOf(f)).toBe('0123456789');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Bun stands in for Chrome: it exits at once, complaining on stderr about the flags it was given, so the
+ * launch fails and `launchChrome` closes the side. What the test pins is where that stderr goes.
+ */
+test('launchChrome gives the child stderr to stderrFile, and closeChrome removes the file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'launch-'));
+  const stderrFile = join(dir, 'p.chrome.log');
+  try {
+    const err = await launchChrome({
+      chrome: process.execPath,
+      name: 't',
+      profile: join(dir, 'p'),
+      url: 'x',
+      readyTitle: '',
+      live: new Set(),
+      readyMs: 1500,
+      log: () => {},
+      stderrFile,
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    // Gone: the launch failed, so closeChrome ran and swept the log beside the profile.
+    expect(existsSync(stderrFile)).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
+
+test('a Chrome launched with stderrFile writes its stderr there; without it nothing is kept', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'launch-'));
+  try {
+    const run = async (stderrFile) => {
+      await launchChrome({ chrome: process.execPath, name: 't', profile: join(dir, 'p'), url: 'x', readyTitle: '', live: new Set(), readyMs: 1500, log: () => {}, stderrFile, keep: true }).catch(() => {});
+    };
+    const file = join(dir, 'kept.log');
+    await run(file);
+    expect(readFileSync(file, 'utf8').length).toBeGreaterThan(0);
+    await run(null);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.log'))).toEqual(['kept.log']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
