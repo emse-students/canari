@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { VIEWPORTS, captureScreenshot, configurePage, emulateFocusedWindow, unlockIfGated } from './session.mjs';
+import { VIEWPORTS, captureScreenshot, configurePage, emulateFocusedWindow, stallProbes, tailOf, unlockIfGated } from './session.mjs';
 
 test('the shooter forces the page to answer as a focused window', async () => {
   const sent = [];
@@ -40,6 +40,7 @@ test('a screenshot that never answers fails carrying the page vitals', async () 
   expect(err.message).toContain('Page.captureScreenshot did not answer in 0.05 s');
   expect(err.message).toContain('"visibility":"hidden"');
   expect(err.message).toContain('"targets":"page,shared_worker"');
+  expect(err.message).toContain('"probes":');
   expect(lines.some((l) => l.includes('page vitals'))).toBe(true);
 });
 
@@ -89,3 +90,37 @@ test('an unlock over a page that draws no frame fails as that, with vitals', asy
   const err = await unlockIfGated(side, () => {}, 1000).catch((e) => e);
   expect(err.message).toContain('page drew no frame within 10 s');
 }, 20_000);
+
+/** A stalled page where only some methods answer: `dead` lists the ones that never do (a capture is told apart by its params). */
+function stalledCdp({ dead }) {
+  return {
+    send: (method, params = {}) => {
+      const key = method === 'Page.captureScreenshot' && params.fromSurface === false ? 'noSurface' : method;
+      if (dead.includes(key)) return new Promise(() => {});
+      return Promise.resolve({ result: { value: 1 }, targetInfos: [] });
+    },
+  };
+}
+
+test('the probes after a stall separate a lost surface readback from a dead browser', async () => {
+  const surface = await stallProbes(stalledCdp({ dead: ['Page.captureScreenshot'] }), 30);
+  expect(surface.layoutMetrics).toBe('answered');
+  expect(surface.browserVersion).toBe('answered');
+  expect(surface.captureAgain).toContain('no answer');
+  expect(surface.captureNoSurface).toBe('answered');
+  const browser = await stallProbes(stalledCdp({ dead: ['Page.getLayoutMetrics', 'Browser.getVersion', 'Page.captureScreenshot', 'noSurface'] }), 30);
+  expect(browser.browserVersion).toContain('no answer');
+  expect(browser.captureNoSurface).toContain('no answer');
+});
+
+test('a stalled capture quotes the chrome log the caller kept', async () => {
+  const cdp = fakeCdp({ hang: ['Page.captureScreenshot'] });
+  cdp.chromeLog = () => 'GPU process exited unexpectedly';
+  const lines = [];
+  await captureScreenshot(cdp, (l) => lines.push(l), FAST).catch(() => {});
+  expect(lines.some((l) => l.includes('chrome log tail') && l.includes('GPU process exited unexpectedly'))).toBe(true);
+});
+
+test('an unreadable chrome log is reported as that, never thrown', () => {
+  expect(tailOf('/nonexistent/chrome.log')).toContain('unreadable');
+});

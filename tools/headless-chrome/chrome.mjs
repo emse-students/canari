@@ -9,7 +9,7 @@
  * behaviour, when the second one was written.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -168,10 +168,13 @@ export async function launchChrome({
   readyMs = 20_000,
   failOnPageError = false,
   extraArgs = [],
+  stderrFile = null,
   abortOn = new Promise(() => {}),
 }) {
   rmSync(profile, { recursive: true, force: true });
   mkdirSync(profile, { recursive: true });
+  // `stderrFile`: Chrome's own log, kept for a caller that reports it when the browser stalls.
+  const errFd = stderrFile ? openSync(stderrFile, 'w') : null;
   const proc = spawn(
     chrome,
     [
@@ -195,8 +198,9 @@ export async function launchChrome({
       ...extraArgs,
       'about:blank',
     ],
-    { stdio: 'ignore' }
+    { stdio: ['ignore', 'ignore', errFd ?? 'ignore'] }
   );
+  if (errFd !== null) closeSync(errFd);
   const exited = new Promise((res) => proc.once('exit', res));
   let pageFailed = () => {};
   const fault = Promise.race([
