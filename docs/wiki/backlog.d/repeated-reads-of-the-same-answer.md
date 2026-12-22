@@ -7,7 +7,7 @@ request that opened this entry: the `key-package` loop (an `expired` device is a
 not once per group; [key-package-pool](../protocols/key-package-pool.md#how-a-client-reads-a-key-package-404-and-which-answers-retire-an-invitation-floor-127)). Left, each with the reason it was not
 touched blind (the avatars item and `/api/version` are built, the latter in [auth](../frontend/modules/auth.md#how-many-get-apiversion-a-boot-and-a-return-cost-2026-12-20): one read per return, readers reuse the held answer, an unchanged body is a 304; the avatars item: the photo version rides on the presence answer, [core-service](../services/core-service-avatars.md#the-version-in-the-address-2026-12-17)):
 
-1. **`/api/mls/groups/:id` 2 056 for 730 distinct, `/api/mls/users/:id/groups` 1 722 for 271 (9 MB),
+1. **`/api/mls/users/:id/groups` built in part (2026-12-22): `processPendingInvitations` read the whole list once per ABSENT GROUP, serially, so `joinInFlight` never merged them; one reader per pass now ([group lifecycle](../frontend/modules/chat-group-lifecycle.md)). Reading owed: the same count after the next alpha.** `/api/mls/groups/:id` 2 056 for 730 distinct, `/api/mls/users/:id/groups` 1 722 for 271 (9 MB),
    `.../user-members` 929 for 220, `.../revoked-leaves` 629 for 344 (2.8 MB).** All are per-group reads
    of a discovery or membership sweep; each already joins a request in flight (`joinInFlight`). The
    remaining repeats are sweeps of the same groups at different times, whose callers decide security

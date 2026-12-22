@@ -22,6 +22,7 @@ import {
   persistMlsStateAfterMutation,
   purgeLocalConversationRecord,
   isGroupActiveOnServer,
+  makeGroupActivityReader,
   resendPendingRename,
   nameAnswerSender,
   sendNameStatement,
@@ -754,6 +755,8 @@ export async function processPendingInvitations(params: {
   // `registerDevice` re-creates them) - until then it is not added to those groups, a delay of that
   // device's next connection, which the sweep's own `expired` answer already implied.
   const expiredThisSweep = new Set<string>();
+  // The server group list, read once for the whole pass and only if a group is absent locally.
+  const isActiveOnServer = makeGroupActivityReader(mlsService, userId, log);
 
   for (const [groupId, invitations] of byGroup) {
     // "Ready to invite" = conversation active AND group present in local WASM.
@@ -768,7 +771,21 @@ export async function processPendingInvitations(params: {
       // from the queue - do not resend.
       const isAbsent = !conversations.has(groupId);
       if (isAbsent) {
-        const active = await isGroupActiveOnServer(mlsService, userId, groupId);
+        let active = await isActiveOnServer(groupId);
+        if (active === false) {
+          // THE PASS'S LIST IS AS OLD AS ITS FIRST ABSENT GROUP, and "absent" leads to a DELETE:
+          // the destructive branch rests on a fresh answer, never on the snapshot.
+          log(
+            `[PENDING] Group ${groupId} absent from the pass's list - confirming with a fresh read before deleting`
+          );
+          const fresh = await isGroupActiveOnServer(mlsService, userId, groupId);
+          if (fresh !== false) {
+            log(
+              `[PENDING] STALE SNAPSHOT: group ${groupId} was absent from the pass's list but a fresh read says ${fresh === null ? 'unknown' : 'active'} - nothing deleted`
+            );
+            active = fresh;
+          }
+        }
         if (active === false) {
           log(`[PENDING] Group ${groupId} deleted or absent from server - cleaning up invitations`);
           for (const inv of invitations) {

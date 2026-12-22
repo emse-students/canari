@@ -1077,6 +1077,38 @@ export async function purgeOrphanGroup(params: {
   await purgeLocalConversationRecord({ ...uiParams, groupId, userId, log });
 }
 
+/**
+ * A reader of "is this group still active on the server" that asks for the user's group list ONCE
+ * per reader, however many groups it is asked about. A pass that loops over groups (the pending
+ * invitation sweep) used to call {@link isGroupActiveOnServer} per group: serial, so no in-flight
+ * join merged them, and the same whole list (the heaviest answer of the delivery service) crossed the
+ * wire once per absent group. The reader is built per pass and dropped with it, so it is the pass's
+ * own answer and never a cache across time; a failed read is not kept (the next question asks again).
+ * THE ANSWER IS AS OLD AS THE PASS'S FIRST ABSENT GROUP: fine for every non-destructive branch, which
+ * is why a `false` that leads to a delete must be confirmed by a fresh {@link isGroupActiveOnServer}.
+ */
+export function makeGroupActivityReader(
+  mlsService: Pick<IMlsService, 'getUserGroups'>,
+  userId: string,
+  log?: (msg: string) => void
+): (groupId: string) => Promise<boolean | null> {
+  let index: ReturnType<typeof buildUserGroupSyncIndex> | null = null;
+  return async (groupId) => {
+    if (!index) {
+      try {
+        index = buildUserGroupSyncIndex(await mlsService.getUserGroups(userId));
+        log?.('[GROUPS] activity reader: the server list read once for this pass');
+      } catch (e) {
+        log?.(
+          `[GROUPS] activity reader: the server list is unreadable (${String(e).slice(0, 120)})`
+        );
+        return null;
+      }
+    }
+    return isGroupEligibleForMlsRecovery(groupId, index);
+  };
+}
+
 /** Returns whether the group is still active for this user on the server (null = unknown). */
 export async function isGroupActiveOnServer(
   mlsService: IMlsService,
