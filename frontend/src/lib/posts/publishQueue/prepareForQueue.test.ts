@@ -53,6 +53,30 @@ describe('prepareForQueue', () => {
     expect(out).toMatchObject({ file: video, placeholder: 'HASH' });
   });
 
+  it('hands the member trim to the ONE preparation of a video, and to no photo', async () => {
+    const range = { startSeconds: 3, endSeconds: 9 };
+    await prepareForQueue(
+      media,
+      video,
+      () => undefined,
+      new AbortController().signal,
+      undefined,
+      range
+    );
+    expect(preparePostMedia.mock.calls[0][1]).toMatchObject({ range });
+    expect(preparePostMedia).toHaveBeenCalledTimes(1);
+    preparePostMedia.mockClear();
+    await prepareForQueue(
+      media,
+      photo,
+      () => undefined,
+      new AbortController().signal,
+      undefined,
+      range
+    );
+    expect(preparePostMedia.mock.calls[0][1]).not.toHaveProperty('range');
+  });
+
   it('a take that kept its sound says so (removeAudio false), never undefined', async () => {
     await prepareForQueue(media, video, () => undefined, new AbortController().signal, {
       maxDurationMs: 30_000,

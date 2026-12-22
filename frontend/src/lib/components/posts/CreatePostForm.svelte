@@ -1,4 +1,7 @@
 <script lang="ts">
+  import MediaTrimChip from '$lib/components/posts/MediaTrimChip.svelte';
+  import VideoTrimSheet from '$lib/components/posts/VideoTrimSheet.svelte';
+  import { getVideoTrim } from '$lib/video/videoTrim';
   import { needsThumbIcon } from '$lib/utils/mediaLayout';
   import { Log } from '$lib/utils/Log';
   import { keyboardMediaTarget } from '$lib/utils/keyboardMedia';
@@ -398,6 +401,15 @@
   /** The progress and the cancel of an oversized video prepared BEFORE it is queued. */
   const videoPreparation = new VideoPreparationState();
   const mediaService = new MediaService();
+  /** The video whose trim sheet is open, if any (opened from the thumbnail chip or the lower-quality toast). */
+  let trimTarget = $state<File | null>(null);
+  /** Bumped when a trim is kept or cleared: the registry is a WeakMap, so the chip re-reads on this. */
+  let trimTick = $state(0);
+  function isTrimmed(f: File): boolean {
+    void trimTick;
+    return getVideoTrim(f) !== undefined;
+  }
+
   // --- Draft auto-save (full composer state; media are held in memory only) ---
   let draftRestored = $state(restoredMedia.length > 0);
   /** The restored draft brought media back (`holdPostComposerMedia`): the banner says so. */
@@ -600,7 +612,7 @@
     // A video too long for the ceiling is refused here, from its metadata (videoDurationLimit.ts).
     const incoming = !picked.some(mayBeVideo)
       ? picked
-      : await withoutOverLongVideos(picked, mediaService);
+      : await withoutOverLongVideos(picked, mediaService, (f) => (trimTarget = f));
     if (incoming.length === 0) return;
     if (publishing) {
       // The media are SNAPSHOT before a long preparation: a pick now would not be in the post.
@@ -1000,6 +1012,9 @@
                   onclick={() => removeFile(i)}
                 />
               {/if}
+              {#if !publishing && !fileThumbIcons[i] && mayBeVideo(file)}
+                <MediaTrimChip trimmed={isTrimmed(file)} onclick={() => (trimTarget = file)} />
+              {/if}
               <MediaCaptionChip
                 hasCaption={!!mediaCaptions[i]?.trim()}
                 active={captionIndex === i}
@@ -1140,3 +1155,12 @@
     </PostComposerBar>
   </div>
 </div>
+
+{#if trimTarget}
+  <VideoTrimSheet
+    file={trimTarget}
+    media={mediaService}
+    onClose={() => (trimTarget = null)}
+    onApplied={() => trimTick++}
+  />
+{/if}
