@@ -143,7 +143,6 @@ import { isBlockedBetween } from '../utils/user-blocks';
 import { findRoutesOfTargets } from '../utils/erasure-redis';
 import {
   MLS_WAKE_VERSION,
-  effectiveWakeVersion,
   isEnvelopeCapable,
   readPushMode,
   type PushMode,
@@ -2048,14 +2047,14 @@ export class MessagingService {
     // token's own `wakeVersion` (its binary declared it understands the MLS wake). The switch is read
     // only when some destination could take a wake, and never cached; an unreadable switch throws,
     // and this device's push is not sent (the fan-out logs it; the frame stays queued).
-    const pushMode = pushTokens.some((pt) => effectiveWakeVersion(pt) >= MLS_WAKE_VERSION)
+    const pushMode = pushTokens.some((pt) => pt.wakeVersion >= MLS_WAKE_VERSION)
       ? await readPushMode(this.groupRepo.manager, this.logger)
       : 'full';
     // A fan-out's devices share its batch's record; a lone send (the deferred push) records its own.
     const delivery = batch?.delivery ?? new PushDeliveryTally('message');
     try {
       for (const pt of pushTokens) {
-        const wake = pushMode === 'wake' && effectiveWakeVersion(pt) >= MLS_WAKE_VERSION;
+        const wake = pushMode === 'wake' && pt.wakeVersion >= MLS_WAKE_VERSION;
         try {
           delivery.attempted(pt);
           await getMessaging().send(
@@ -10016,7 +10015,7 @@ export class MessagingService {
    * envelope.
    *
    * Two locks, ANDed, as for an MLS frame: the estate's `push_mode` (read once per send by
-   * {@link readEnvelopeWakeMode} and passed in) and the token's `effectiveWakeVersion >=
+   * {@link readEnvelopeWakeMode} and passed in) and the token's `wakeVersion >=
    * ENVELOPE_WAKE_VERSION`. When the switch reads `wake`, the push is stored once per capable device
    * (`storeEnvelopes`, ONE transaction for this account) BEFORE any wake leaves, so a device that
    * fetches at once finds it.

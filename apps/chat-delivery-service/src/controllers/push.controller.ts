@@ -591,7 +591,7 @@ export class PushController {
     // WHICH WAKE THIS BINARY UNDERSTANDS, written on every registration and 0 unless said: unlike
     // the locale, an absent field is a statement - the build predates the wake handler (or is a
     // downgrade), and a wake sent to it would be dropped. See `PushToken.wakeVersion`. `wakeCapable`
-    // is still written beside it, for a rollback to a server that reads it.
+    // is still written beside it for one release, read by nothing (WP-W3c step 1).
     const declared = parseWakeVersion(body);
     if (declared.malformed) {
       this.logger.warn(

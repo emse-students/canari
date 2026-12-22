@@ -249,12 +249,11 @@ describe('MessagingService - the envelope wake', () => {
     expect(sent().data).toEqual({ type: 'wake', envelopeId: E2, silent: 'false' });
   });
 
-  it('sends the full push to a version-2 row a pre-046 server re-registered (wakeCapable false)', async () => {
+  it('decides on wakeVersion alone: a version-2 row whose legacy wakeCapable is false is woken (WP-W3c)', async () => {
     pushTokenRepo.find.mockResolvedValue([token('t1', 'pixel', 'android', 2, false)]);
     await pushSalon();
-    expect(sent().data).toMatchObject({ type: 'channel', channelName: 'secret-salon' });
-    expect(manager.query).not.toHaveBeenCalledWith(expect.stringMatching(/push_mode/));
-    expect(store).not.toHaveBeenCalled();
+    expect(sent().data).toMatchObject({ type: 'wake' });
+    expect(store).toHaveBeenCalled();
   });
 
   it('stores nothing for a push its category refuses', async () => {

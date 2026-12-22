@@ -34,27 +34,13 @@ export const MLS_WAKE_VERSION = 1;
 export const ENVELOPE_WAKE_VERSION = 2;
 
 /**
- * The wake version this server may act on for one registration: `wakeVersion`, but only while
- * `wakeCapable` agrees - and 0 otherwise.
- *
- * Until `wakeCapable` is dropped (WP-W3c) the row can be written by a server that does not know
- * `wakeVersion`: an old replica still serving during a rotation, or a rollback to a release before
- * 046, writes `wakeCapable` from the body (false for a binary that does not say `wake: true`, a
- * downgraded one included) and leaves `wakeVersion` as the last new server set it. The two then
- * disagree, and only `wakeCapable` was written by the latest registration. Reading 0 there sends the
- * full push - the contract every binary understands - until the next registration on a new server
- * writes both again. Remove with `wakeCapable` (docs/wiki/legacy-compatibility.md).
+ * Whether a token's binary understands the ENVELOPE wake (`envelopeId`), by its declared
+ * `wakeVersion` - the one test every envelope sender applies. `wakeCapable` is read by nothing
+ * (WP-W3c step 1, 2026-12-22): it is still written, for one release, so a rollback to `1.12.1`
+ * sends what it always did, and its column is dropped by the held migration that follows.
  */
-export function effectiveWakeVersion(token: { wakeVersion: number; wakeCapable: boolean }): number {
-  return token.wakeCapable ? token.wakeVersion : 0;
-}
-
-/**
- * Whether a token's binary understands the ENVELOPE wake (`envelopeId`), by its effective version -
- * the one test every envelope sender applies.
- */
-export function isEnvelopeCapable(token: { wakeVersion: number; wakeCapable: boolean }): boolean {
-  return effectiveWakeVersion(token) >= ENVELOPE_WAKE_VERSION;
+export function isEnvelopeCapable(token: { wakeVersion: number }): boolean {
+  return token.wakeVersion >= ENVELOPE_WAKE_VERSION;
 }
 
 /**
@@ -64,13 +50,12 @@ export function isEnvelopeCapable(token: { wakeVersion: number; wakeCapable: boo
  *   above the highest this server serves is stored as that highest, because versions are cumulative
  *   (a future binary understands everything below it) - a newer app against an older server is
  *   woken for what the server can send, never for what it cannot.
- * - otherwise `wake: true` is version 1: the declaration every binary of step 1 sends (#2918) - a
- *   shim with its removal condition in docs/wiki/legacy-compatibility.md.
- * - anything else, an absent field included, is 0 - a build that predates the wake, or a downgrade,
+ * - anything else, an absent field included, is 0 (the step-1 `wake: true` declaration of a build
+ *   below the `1.12.0` floor is no longer read: that device gets the full push) - a build that predates the wake, or a downgrade,
  *   is never sent a frame it would drop. `malformed` says the body tried and failed, so the
  *   registration can accuse it.
  */
-export function parseWakeVersion(body: { wake?: unknown; wakeVersion?: unknown }): {
+export function parseWakeVersion(body: { wakeVersion?: unknown }): {
   version: number;
   malformed: boolean;
 } {
@@ -81,7 +66,7 @@ export function parseWakeVersion(body: { wake?: unknown; wakeVersion?: unknown }
     }
     return { version: 0, malformed: true };
   }
-  return { version: body.wake === true ? MLS_WAKE_VERSION : 0, malformed: false };
+  return { version: 0, malformed: false };
 }
 
 /** Whether this process has already accused a missing `platform_config` row (see `readPushMode`). */

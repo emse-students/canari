@@ -130,7 +130,7 @@ describe('PushController - the wake-up push', () => {
     const body = { token: 'fcm-token', deviceId: 'phone-1', platform: 'android' };
 
     it('records a binary that declares it understands a wake', async () => {
-      await controller.registerPushToken({ ...body, wake: true }, 'user-1', SID);
+      await controller.registerPushToken({ ...body, wakeVersion: 1 }, 'user-1', SID);
       expect(pushTokenRepo.upsert.mock.calls[0][0]).toHaveProperty('wakeCapable', true);
     });
 
@@ -147,11 +147,11 @@ describe('PushController - the wake-up push', () => {
       }
     });
 
-    it('reads a step-1 binary (`wake: true`) as version 1', async () => {
+    it('reads a step-1 binary (`wake: true`, no version) as 0: the full push, below the floor (WP-W3c)', async () => {
       await controller.registerPushToken({ ...body, wake: true }, 'user-1', SID);
       expect(pushTokenRepo.upsert.mock.calls[0][0]).toMatchObject({
-        wakeVersion: 1,
-        wakeCapable: true,
+        wakeVersion: 0,
+        wakeCapable: false,
       });
     });
 
