@@ -46,7 +46,7 @@
 {#if cards.length > 0}
   <a
     href={resolve('/games/player/[id]', { id: userId })}
-    class="focus-visible:ring-accent-icon mt-2 inline-flex rounded-full outline-none focus-visible:ring-2"
+    class="focus-visible:ring-accent-icon inline-flex rounded-full outline-none focus-visible:ring-2"
     title={m.minesweeper_ach_count_badge_title()}
     data-testid="profile-medal-strip"
   >

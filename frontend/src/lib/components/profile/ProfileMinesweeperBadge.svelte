@@ -42,7 +42,7 @@
 {#if rank != null && personalBestMs != null}
   <a
     href={resolve('/games')}
-    class="border-accent/25 bg-accent/10 text-cn-dark text-2xs focus-visible:ring-accent-icon mt-2 inline-flex items-center rounded-full border px-2.5 py-0.5 font-bold outline-none focus-visible:ring-2"
+    class="border-accent/25 bg-accent/10 text-cn-dark text-2xs focus-visible:ring-accent-icon inline-flex items-center rounded-full border px-2.5 py-0.5 font-bold outline-none focus-visible:ring-2"
     title={m.minesweeper_profile_badge_title({ time: formatDurationMs(personalBestMs) })}
     data-testid="minesweeper-badge"
   >
