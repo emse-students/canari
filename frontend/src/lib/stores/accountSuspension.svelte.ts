@@ -12,6 +12,30 @@ export interface AccountSuspensionDetails {
 /** The current suspension of the signed-in account, or null. Never persisted: the server is the truth. */
 let current = $state<AccountSuspensionDetails | null>(null);
 
+/**
+ * Who must stop when the account turns out suspended: every socket (chat, calls, mail relay) and
+ * every reconnect loop registers here, so the store knows no service and imports none (no cycle).
+ */
+const stoppers: (() => void)[] = [];
+
+/**
+ * Registers what to stop when this run first learns the account is suspended. Called again after a
+ * lift is noticed and a new suspension is learned, so a stopper must be idempotent. Returns the
+ * unregister function.
+ */
+export function onAccountSuspended(stop: () => void): () => void {
+  stoppers.push(stop);
+  return () => {
+    const at = stoppers.indexOf(stop);
+    if (at !== -1) stoppers.splice(at, 1);
+  };
+}
+
+/** Whether this run knows the account to be suspended: the question a reconnect asks before it dials. */
+export function isAccountSuspended(): boolean {
+  return current !== null;
+}
+
 /** The suspension to draw, or null when the account is not suspended as far as this run knows. */
 export function getAccountSuspension(): AccountSuspensionDetails | null {
   return current;
@@ -27,8 +51,20 @@ export function noteAccountSuspended(details?: Partial<AccountSuspensionDetails>
     suspendedAt: details?.suspendedAt ?? current?.suspendedAt ?? null,
     reason: details?.reason ?? current?.reason ?? null,
   };
-  Log.d('accountSuspension.note', { dated: next.suspendedAt !== null });
+  const first = current === null;
+  Log.d('accountSuspension.note', { dated: next.suspendedAt !== null, first });
   current = next;
+  if (!first) return;
+  // THE FIRST NOTE STOPS EVERYTHING THAT HOLDS A CONNECTION OPEN: a socket already upgraded is not
+  // asked again by the edge, so it is closed from here (docs/wiki/services/account-suspension.md).
+  // One failing stopper never keeps the others from running.
+  for (const stop of stoppers.slice()) {
+    try {
+      stop();
+    } catch (e) {
+      Log.w('accountSuspension.stopper failed', { error: String(e) });
+    }
+  }
 }
 
 /** Forgets the suspension (a lift reached the client as an ordinary ended session, or a sign-out). */

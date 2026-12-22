@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, Logger } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import * as jwt from 'jsonwebtoken';
 import { AuthController } from './auth.controller';
@@ -196,7 +196,24 @@ describe('AuthController: a suspended account is refused at every door', () => {
       expect(suspensionOf).not.toHaveBeenCalled();
     });
 
-    it('reads no cookie off an ordinary API path', async () => {
+    // nginx matches its locations on the NORMALISED URI while X-Original-URI is the raw one, so the
+    // path proves nothing: every one of these reaches `location /api/call` or `/api/ws`.
+    it.each([
+      '/api//call?token=',
+      '/api/%63all?token=',
+      '/api/./call?token=',
+      '/api/x/../ws?token=',
+      '/api/mail//relay?token=',
+    ])('refuses a suspended token on a non-canonical path: %s', async (prefix) => {
+      const out = makeRes();
+
+      await controller.verify(makeReq({ originalUri: `${prefix}${access()}` }), out.res);
+
+      expect(out.status()).toBe(403);
+      expect(out.body()).toEqual({ statusCode: 403, code: 'ACCOUNT_SUSPENDED' });
+    });
+
+    it('refuses on an ordinary API path too: the path is never what decides', async () => {
       const out = makeRes();
 
       await controller.verify(
@@ -204,8 +221,56 @@ describe('AuthController: a suspended account is refused at every door', () => {
         out.res
       );
 
-      expect(out.status()).toBe(200);
-      expect(suspensionOf).not.toHaveBeenCalled();
+      expect(out.status()).toBe(403);
+    });
+
+    it('tries the query when the cookie is a live account of another, so neither hides the other', async () => {
+      suspensionOf.mockImplementation(async (id: string) =>
+        id === 'user-2' ? { suspendedAt: new Date('2026-12-20T10:00:00Z'), reason: 'r' } : null
+      );
+      const out = makeRes();
+
+      await controller.verify(
+        makeReq({
+          cookies: { canari_ws_token: access('user-1') },
+          originalUri: `/api/ws?token=${access('user-2')}`,
+        }),
+        out.res
+      );
+
+      expect(out.status()).toBe(403);
+    });
+
+    it('fails closed, and says so at error, when the suspension cannot be read', async () => {
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      suspensionOf.mockRejectedValue(new Error('connection reset'));
+
+      await expect(
+        controller.verify(
+          makeReq({ cookies: { canari_ws_token: access() }, originalUri: '/api/ws' }),
+          makeRes().res
+        )
+      ).rejects.toThrow('connection reset');
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('fails closed'));
+      error.mockRestore();
+    });
+  });
+
+  describe('the refusal is said once per SUSPENSION, not once per account', () => {
+    it('says a second suspension of the same account again', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const first = new Date('2026-12-20T10:00:00Z');
+      const second = new Date('2026-12-21T10:00:00Z');
+
+      suspensionOf.mockResolvedValue({ suspendedAt: first, reason: 'r' });
+      await controller.verify(makeReq({ bearer: access() }), makeRes().res);
+      await controller.verify(makeReq({ bearer: access() }), makeRes().res);
+      suspensionOf.mockResolvedValue({ suspendedAt: second, reason: 'r' });
+      await controller.verify(makeReq({ bearer: access() }), makeRes().res);
+
+      const said = warn.mock.calls.filter(([m]) => String(m).includes('[SUSPENSION]'));
+      expect(said).toHaveLength(2);
+      warn.mockRestore();
     });
   });
 

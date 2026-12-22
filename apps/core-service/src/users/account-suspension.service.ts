@@ -15,11 +15,16 @@ export interface Suspension {
   reason: string | null;
 }
 
-/** The outcome of a suspend or a lift: whether THIS call changed the account, and its state after. */
-export interface SuspensionChange {
-  /** False when the account already was in the asked state (an idempotent retry: no second journal row). */
+/** The outcome of a suspend: whether THIS call changed the account, and since when it is suspended. */
+export interface SuspendChange {
+  /** False when the account already was suspended (an idempotent retry: no second journal row). */
   changed: boolean;
-  suspendedAt: Date | null;
+  suspendedAt: Date;
+}
+
+/** The outcome of a lift: whether THIS call changed the account (false when it was not suspended). */
+export interface LiftChange {
+  changed: boolean;
 }
 
 /**
@@ -63,7 +68,7 @@ export class AccountSuspensionService {
    * (403 `SUSPENSION_OF_ADMIN`: the flag is removed first, which is itself journaled), a missing row is
    * a 404, and an account already suspended answers `changed: false` and writes nothing.
    */
-  async suspend(targetId: string, actorId: string, reason: string): Promise<SuspensionChange> {
+  async suspend(targetId: string, actorId: string, reason: string): Promise<SuspendChange> {
     this.logger.log(
       `[SUSPENSION] suspend target=${targetId.slice(0, 8)} by=${actorId.slice(0, 8)}`
     );
@@ -112,7 +117,7 @@ export class AccountSuspensionService {
    * transaction. An account that is not suspended answers `changed: false` and writes nothing. A lift
    * does not restore the sessions the suspension ended: the person signs in again.
    */
-  async lift(targetId: string, actorId: string): Promise<SuspensionChange> {
+  async lift(targetId: string, actorId: string): Promise<LiftChange> {
     this.logger.log(`[SUSPENSION] lift target=${targetId.slice(0, 8)} by=${actorId.slice(0, 8)}`);
     return this.dataSource.transaction(async (manager) => {
       const rows: { suspendedAt: Date | null }[] = await manager.query(
@@ -128,7 +133,7 @@ export class AccountSuspensionService {
         this.logger.log(
           `[SUSPENSION] target=${targetId.slice(0, 8)} not suspended - nothing written`
         );
-        return { changed: false, suspendedAt: null };
+        return { changed: false };
       }
       await manager.update(User, { id: targetId }, { suspendedAt: null, suspensionReason: null });
       await manager.insert(AccountSuspension, {
@@ -137,7 +142,37 @@ export class AccountSuspensionService {
         action: 'lifted',
         reason: null,
       });
-      return { changed: true, suspendedAt: null };
+      return { changed: true };
     });
+  }
+
+  /**
+   * Refuses (403 `SESSIONS_END_OF_ADMIN`) ending the sessions of another platform administrator from
+   * the people panel, like a suspension is refused for one: the flag goes first, and that is journaled.
+   * A missing row is a 404. Reads the flag only; the caller ends the sessions.
+   */
+  async refuseSessionsEndOfAdmin(targetId: string): Promise<void> {
+    const rows: { admin: boolean }[] = await this.dataSource.query(
+      'SELECT admin FROM users WHERE id = $1',
+      [targetId]
+    );
+    const row = rows[0];
+    if (!row) {
+      this.logger.warn(
+        `[SUSPENSION] sessions end refused: no row for target=${targetId.slice(0, 8)}`
+      );
+      throw new UserRowGoneError(targetId);
+    }
+    if (row.admin) {
+      this.logger.warn(
+        `[SUSPENSION] sessions end refused: target=${targetId.slice(0, 8)} is a platform admin`
+      );
+      throw new ForbiddenException(
+        refusalBody(
+          RefusalCode.SESSIONS_END_OF_ADMIN,
+          'The sessions of a platform administrator are not ended from here: remove the flag first.'
+        )
+      );
+    }
   }
 }

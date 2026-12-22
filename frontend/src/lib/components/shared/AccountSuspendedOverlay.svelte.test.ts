@@ -6,11 +6,12 @@ vi.mock('$lib/stores/auth', () => ({
   confirmChosenSignOut: vi.fn(async () => true),
   endSessionByChoice: vi.fn(async () => undefined),
   leaveSignedOut: vi.fn(async () => undefined),
+  learnSuspensionDetails: vi.fn(async () => undefined),
 }));
 
 import Overlay from './AccountSuspendedOverlay.svelte';
 import { clearAccountSuspension, noteAccountSuspended } from '$lib/stores/accountSuspension.svelte';
-import { endSessionByChoice, leaveSignedOut } from '$lib/stores/auth';
+import { endSessionByChoice, leaveSignedOut, learnSuspensionDetails } from '$lib/stores/auth';
 import { m } from '$lib/paraglide/messages';
 
 const mounted: (() => void)[] = [];
@@ -61,7 +62,7 @@ describe('AccountSuspendedOverlay', () => {
     expect(document.querySelector('[data-testid="account-suspended"]')).not.toBeNull();
   });
 
-  it('signs out through the same path as the maintenance screen', async () => {
+  it('signs out through the same path as the maintenance screen, under its own cause', async () => {
     noteAccountSuspended();
     render();
     flushSync();
@@ -70,6 +71,20 @@ describe('AccountSuspendedOverlay', () => {
     )!;
     button.click();
     await vi.waitFor(() => expect(leaveSignedOut).toHaveBeenCalledTimes(1));
-    expect(endSessionByChoice).toHaveBeenCalledWith('platform-gate');
+    expect(endSessionByChoice).toHaveBeenCalledWith('account-suspended');
+  });
+
+  it('asks the server for the date and the reason once when only the bare refusal is known', () => {
+    noteAccountSuspended();
+    render();
+    flushSync();
+    expect(learnSuspensionDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks nothing when the details are already known', () => {
+    noteAccountSuspended({ suspendedAt: '2026-12-20T10:00:00.000Z', reason: 'r' });
+    render();
+    flushSync();
+    expect(learnSuspensionDetails).not.toHaveBeenCalled();
   });
 });

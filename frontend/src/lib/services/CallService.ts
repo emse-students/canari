@@ -54,6 +54,8 @@ import {
   type CallGroupWaitingFor,
 } from './callGroupCurrent';
 import { getToken } from '$lib/stores/auth';
+import { AccountSuspendedError } from '$lib/stores/authErrors';
+import { isAccountSuspended, onAccountSuspended } from '$lib/stores/accountSuspension.svelte';
 import {
   buildCallAudioConstraints,
   configureCallAudioSenders,
@@ -929,6 +931,11 @@ export class CallService {
    */
   constructor(mls: IMlsService | (() => IMlsService), account?: () => string | null) {
     this.mlsSource = typeof mls === 'function' ? mls : () => mls;
+    // A SUSPENSION ENDS THE CALL AT ONCE: the signalling socket was upgraded before the account was
+    // suspended and the edge does not ask again, so this service closes it itself, with no hangup
+    // notice and no record (nothing is sent in the name of an account that is refused everywhere).
+    // The peer learns it from the relay's `PeerLeft`. Unregistered by `retire`.
+    this.suspensionUnsubscribe = onAccountSuspended(() => this.endForSuspension());
     this.sessionAccount = account ?? null;
     this.boundAccount = account?.() ?? null;
     // NO LEAF REFRESH IN A GROUP WHILE ONE OF ITS CALLS RINGS, IS SET UP OR RUNS. Each end derives
@@ -999,6 +1006,8 @@ export class CallService {
   public retire(why: string): void {
     if (this.retired) return;
     this.retired = true;
+    this.suspensionUnsubscribe?.();
+    this.suspensionUnsubscribe = null;
     const state = get(this.callState);
     if (state !== 'idle') {
       appendLog(
@@ -1012,6 +1021,17 @@ export class CallService {
     this.heldHangups.clear();
     if (state !== 'idle') this.cleanup();
     this.retireFromPageRing();
+  }
+
+  /** The registration of {@link endForSuspension}, dropped when this instance retires. */
+  private suspensionUnsubscribe: (() => void) | null = null;
+
+  /** Ends any call locally the moment the account is known suspended (see the constructor). */
+  private endForSuspension(): void {
+    const state = get(this.callState);
+    appendLog(`[Call] the account is suspended - call ended locally (state=${state})`);
+    if (state === 'idle') return;
+    this.endCall(false, undefined, false, false, false);
   }
 
   /** Takes, moves or releases the leaf-refresh hold to follow the call's state and group. */
@@ -3222,6 +3242,11 @@ export class CallService {
     joinToken = this.currentRoomToken,
     attemptTimeoutMs?: number
   ) {
+    // No socket for a suspended account: the edge refuses the upgrade, and a ladder must not knock.
+    if (isAccountSuspended()) {
+      appendLog('[Call] signalling WS not opened - the account is suspended');
+      throw new AccountSuspendedError();
+    }
     // `apiUrl.ts` owns this decision - see `resolveServiceUrl`.
     const callBaseUrl = resolveServiceUrl(
       (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_CALL_URL,

@@ -25,7 +25,7 @@ changed and two admins acting at once write one row. A retry on the state alread
 | Door | Where | Answer | Before |
 | --- | --- | --- | --- |
 | every authenticated route | `GET /api/auth/verify` (nginx `auth_request`) | 403; nginx writes the body `{ code: 'ACCOUNT_SUSPENDED' }` (`error_page 403 @api_error_403`) | the session's liveness |
-| the WebSocket upgrades (`/api/ws`, `/api/call`, `/api/mail/relay`) | the same verify, reading the socket credential (`auth/socket-credential.ts`: the `canari_ws_token` cookie or `?token=` of `X-Original-URI`) | 403 at the upgrade | nothing is upgraded |
+| the WebSocket upgrades (`/api/ws`, `/api/call`, `/api/mail/relay`) | the same verify, reading the socket credential on EVERY request that has no `Authorization` header (`auth/socket-credential.ts`: the `canari_ws_token` cookie, then the `token` query after the first `?` of `X-Original-URI`) | 403 at the upgrade | nothing is upgraded |
 | the refresh | `POST /api/auth/refresh` | 403 `{ code, suspendedAt, reason }` | the rotation: the session is not touched, no cookie is cleared |
 | the sign-in and the restore | `issueSession` (shared); the restore asks first, before it consumes the key | 403 `{ code, suspendedAt, reason }` | any session row exists |
 | the session routes | `requireAccessToken` | 403 | the session's liveness |
@@ -33,7 +33,8 @@ changed and two admins acting at once write one row. A retry on the state alread
 **Verify asks the suspension before the session**, because a suspension ends the sessions: the other order would
 answer the ended session's anonymous 401, which logs the client out, instead of the 403 that keeps its identity.
 The refusal costs one primary-key read of two columns per request; it is said at `warn` once per account and
-process (a client sends several requests before it settles on its screen), then at `debug`.
+process (a client sends several requests before it settles on its screen), then at `debug`; the memory is keyed by the
+suspension's own date, so a lift followed by a new suspension is said again.
 
 **A 403 made by nginx is the suspension and nothing else** on the API server (`auth_request` is the only thing there
 that makes one; the two GET-only public live locations carry their own `error_page 403`). A 403 a service answers
@@ -55,19 +56,54 @@ A suspension ENDS EVERY SESSION of the person after the column and the journal r
 column, not the sessions, so a failure between the two steps still leaves the account refused, and asking again
 finishes it. **Nothing of the devices is touched**: no MLS state, no key, no local history is deleted.
 
-**What an already-open WebSocket does** (the design said it would be closed by the push that ends sessions; no such
-close exists in the gateway, so this page states what is true): the client closes its own socket on its first
-refusal; a modified client that kept one would still receive ciphertexts addressed to it - which the server keeps
-for the account anyway and hands over at a lift - and could send nothing (every request is a 403) and reconnect
-nowhere (the upgrade is refused). The gateway holds no database and no suspension fact of its own, and a mirror in
-Redis would be a second truth to reconcile.
+**The socket credential is read whatever the path looks like.** nginx matches its `location`s on the NORMALISED URI,
+while `X-Original-URI` carries the RAW one: `/api//call`, `/api/%63all` and `/api/./call` all reach `location
+/api/call`, and none of them starts with `/api/call`. A credential read only on a socket-looking path was a door with a
+trivial bypass (found in review of the first version), so verify reads it on every request without an `Authorization`
+header and never parses the path to decide; the gate refuses a path test in `socket-credential.ts`. The price: a
+header-less request carrying a verifying access token (the `canari_ws_token` cookie is `Path=/`) costs one primary-key
+read. **A database error there fails closed**, logged at `error`: only a credential that VERIFIED reaches the read, so
+the refused request is one a signature alone would have admitted, and answering anonymous while the fact that refuses
+it is unreadable would let a suspended person through exactly during an outage; the header path fails the same way,
+and a client keeps its session on a 5xx (nothing of the person's is lost, principle 2) and reconnects.
+
+**A suspension touches nothing on the client but the screen.** nginx writes the 403 in Nest's envelope (`statusCode`
+repeats the status), which the destructive readers of a 403 used to take for the delivery service's own membership
+verdict (`NotAGroupMemberError`: a retired conversation, an owed leave dropped, a pin status read as "session over",
+a sign-out). It is therefore recognised ONCE, at the lowest seam every request passes (`utils/suspensionRefusal.ts`,
+called by `trackedFetch`, the MLS delivery API's own fetch and `pinServerRequest`) and leaves as a typed
+`AccountSuspendedError` before any reader sees a 403; `refusalOrigin` reads the body as no verdict as a second line.
+The exit classifier keeps an owed exit (`unreachable`: replayed after the lift), the PIN status waits, the reconnect
+ladder stops by type. The refresh alone reads the answer itself, for the date and the reason
+(`readsSuspension`). Tests feed the exact nginx body to `getGroupMembers`, `fetchGroupInfo`, `fetchCommitsSince`, the
+exit call and the PIN status and assert nothing is retired, dropped or signed out.
+
+**What an already-open socket does** (the gateway holds no database and no suspension fact of its own, and a mirror in
+Redis would be a second truth to reconcile, so there is NO server-side close today):
+
+- The compliant client closes every socket the moment it learns of the suspension (`noteAccountSuspended` runs the
+  stoppers registered with `onAccountSuspended`): the chat socket (`pauseSocket`, its timers and watchdogs stopped),
+  the call (ended locally, signalling socket closed, no notice sent), and the mail relay socket. Every reconnect
+  loop refuses while the suspension stands (`scheduleReconnectImpl`, `attemptReconnectImpl`,
+  `resumeConnectionImpl`, the call's `connectSignalling`, the mail transport) and the chat loop stops BY TYPE on
+  `AccountSuspendedError` (no log-out, no redirect, no wipe). The client learns of it from its first refused request
+  or refresh, and the revocation of its sessions makes that quick: its next token renewal is refused.
+- **A modified client that keeps its socket open** keeps what the upgrade it already holds gives: it still receives
+  ciphertexts addressed to it (the server keeps them for the account anyway and hands them over at a lift), and the
+  gateway still routes its typing and presence signals and the call relay keeps its seat. It can send no message,
+  join nothing and reconnect nowhere: every HTTP request is a 403, its access token dies with its session, and a
+  dropped socket cannot be re-upgraded. So the residue is bounded to ONE already-open connection of a hostile client,
+  which can hear but not write. **Follow-up (not built here): the gateway re-verifying the credential on a frame it
+  already authenticates** would close it, at the price of a verify call per socket per interval; recorded in the backlog.
 
 ## Who may, and what is refused
 
 Global admins only: `POST /api/users/:id/suspension` `{ reason }` (a REQUIRED reason, at most 500 characters, shown to
 the person), `DELETE /api/users/:id/suspension`, `GET /api/users/admin/people/:id/suspension`. Never one's own account
 (403 `SUSPENSION_SELF`), never a platform admin's (403 `SUSPENSION_OF_ADMIN`, decided under the row lock: the flag is
-removed first, which is itself journaled). `POST /api/users/:id/sessions/end` is the S8 end-sessions action (the person
+removed first, which is itself journaled); the sessions of another platform admin are not ended from the panel either
+(403 `SESSIONS_END_OF_ADMIN`), and a suspended account is not made an admin (403 `ADMIN_OF_SUSPENDED`, read under the same
+row lock) - the two states never meet. `POST /api/users/:id/sessions/end` is the S8 end-sessions action (the person
 signs in again; an admin's own call keeps the calling session). The person page's Moderation tab carries the three
 buttons, each asking first with a confirmation that names the consequence and buttons labelled by outcome.
 
@@ -93,6 +129,14 @@ buttons, each asking first with a confirmation that names the consequence and bu
 Unit specs: `auth.controller.suspension.spec.ts` (every door, and the order), `socket-credential.spec.ts`,
 `account-suspension.service.spec.ts`, `account-suspension.controller.spec.ts`; the client half in
 `frontend/src/lib/stores/auth.suspension.test.ts` and the admin specs beside the Moderation tab.
+
+## GDPR rights during a suspension
+
+A suspended person has no session: the suspension ends them and the sign-in is refused, so no self-service route can
+be reached, whatever its guard. An exemption in code would be dead. The rights are served by the by-hand procedure of
+[data-subject-requests](../compliance/data-subject-requests.md) (access, portability and erasure by e-mail, 30 days:
+the owner's decision of 2026-10-16, and the admin performs the same erasure fan-out as `DELETE /api/users/me`), which a
+suspension never touches. Decision and reasoning: [design page](../decisions/2026-12-17/account-suspension-design.md#gdpr-rights-during-a-suspension).
 
 ## Data and erasure
 

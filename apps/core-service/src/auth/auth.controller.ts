@@ -63,7 +63,7 @@ import {
 } from '../account-erasure/account-erasure.service';
 import type { User } from '../users/entities/user.entity';
 import { AccountSuspensionService, type Suspension } from '../users/account-suspension.service';
-import { socketCredentialOf } from './socket-credential';
+import { socketCredentialsOf } from './socket-credential';
 import { RestoreCredentialsService } from './restore/restore-credentials.service';
 import { HandoffService, type HandoffMint } from './handoff/handoff.service';
 import type { HandoffPublicJwk } from './handoff/handoff-token';
@@ -946,14 +946,19 @@ export class AuthController {
   private async refuseIfSuspended(userId: string, door: string): Promise<void> {
     const suspension = await this.suspensions.suspensionOf(userId);
     if (suspension === null) return;
-    this.saySuspended(userId, door);
+    this.saySuspended(userId, door, suspension.suspendedAt);
     throw this.suspensionRefusal(suspension);
   }
 
-  /** Says a suspended account's refusal at `warn` ONCE per account and process, then at `debug`. */
-  private saySuspended(userId: string, door: string): void {
+  /**
+   * Says a suspended account's refusal at `warn` ONCE per suspension and process, then at `debug`. The
+   * memory is keyed by the suspension's own `suspendedAt`, so a LIFT followed by a new suspension is a
+   * new key and is said again, with no coupling to the lift route (a different controller).
+   */
+  private saySuspended(userId: string, door: string, since: Date): void {
     const line = `[SUSPENSION] ${door} refused: user=${userId.slice(0, 8)} is suspended`;
-    if (this.suspendedSaid.has(userId)) {
+    const key = `${userId}@${since.getTime()}`;
+    if (this.suspendedSaid.has(key)) {
       this.logger.debug(`${line} (said once)`);
       return;
     }
@@ -961,8 +966,8 @@ export class AuthController {
       const oldest = this.suspendedSaid.values().next().value;
       if (oldest !== undefined) this.suspendedSaid.delete(oldest);
     }
-    this.suspendedSaid.add(userId);
-    this.logger.warn(`${line} - said once per account`);
+    this.suspendedSaid.add(key);
+    this.logger.warn(`${line} - said once per suspension`);
   }
 
   /**
@@ -1627,12 +1632,14 @@ export class AuthController {
 
     if (!rawHeaders) {
       // A socket upgrade carries its credential in a cookie or the query, not in a header: read ONLY
-      // to refuse a suspended account at the upgrade, and the caller stays anonymous either way.
-      const socketToken = socketCredentialOf(
+      // to refuse a suspended account, on EVERY header-less request (nginx matches its locations on the
+      // normalised URI, so the raw path proves nothing), and the caller stays anonymous either way.
+      for (const socketToken of socketCredentialsOf(
         req.cookies as Record<string, string> | undefined,
         req.get('x-original-uri')
-      );
-      if (socketToken && (await this.answerSuspendedSocket(socketToken, res))) return;
+      )) {
+        if (await this.answerSuspendedSocket(socketToken, res)) return;
+      }
       return res.status(200).send();
     }
 
@@ -1665,7 +1672,7 @@ export class AuthController {
     // sessions and the person must read the 403, not the anonymous answer of an ended session.
     const suspension = await this.suspensions.suspensionOf(payload.sub);
     if (suspension !== null) {
-      this.saySuspended(payload.sub, 'verify');
+      this.saySuspended(payload.sub, 'verify', suspension.suspendedAt);
       res.set('X-Account-Suspended', 'true');
       return res.status(403).json({ statusCode: 403, code: 'ACCOUNT_SUSPENDED' });
     }
@@ -1705,11 +1712,18 @@ export class AuthController {
   }
 
   /**
-   * The suspension refusal of a socket upgrade: the credential is verified as an access token and, when
-   * its subject is suspended, the upgrade is answered 403 (`ACCOUNT_SUSPENDED`, and `true` is returned). Anything else about
-   * the credential (a bad signature, another kind of token, a database error) leaves the upgrade
-   * anonymous - the gateway and the call service decide on the token themselves, as they always did.
-   * A database error is logged and not swallowed silently: it propagates, like the header path's.
+   * The suspension refusal of a request that carries a socket-style credential (cookie or query) and
+   * no `Authorization` header: the credential is verified as an access token and, when its subject is
+   * suspended, the request is answered 403 (`ACCOUNT_SUSPENDED`, and `true` is returned). Anything else
+   * about the credential (a bad signature, another kind of token) leaves the request anonymous - the
+   * gateway and the call service decide on the token themselves, as they always did.
+   *
+   * A DATABASE ERROR FAILS CLOSED, LOGGED AT ERROR: it propagates, nginx's `auth_request` answers a
+   * 5xx and the upgrade does not happen. Only a credential that VERIFIED reaches the read, so the
+   * refused request is one that would have been admitted by a signature alone; answering anonymous
+   * instead would let a suspended person's socket through exactly while the fact that refuses it is
+   * unreadable. The header path fails the same way, and a client keeps its session on a 5xx (a 5xx is
+   * not an answer, so nothing of the person's is lost, principle 2) and reconnects.
    */
   private async answerSuspendedSocket(token: string, res: Response): Promise<boolean> {
     let payload: { sub?: string; type?: string };
@@ -1722,9 +1736,17 @@ export class AuthController {
       return false;
     }
     if (!isAccessTokenType(payload.type) || !payload.sub) return false;
-    const suspension = await this.suspensions.suspensionOf(payload.sub);
+    let suspension: Awaited<ReturnType<AccountSuspensionService['suspensionOf']>>;
+    try {
+      suspension = await this.suspensions.suspensionOf(payload.sub);
+    } catch (e) {
+      this.logger.error(
+        `[SUSPENSION] socket credential check FAILED, upgrade refused with a 5xx (fails closed): ${e instanceof Error ? e.message : String(e)}`
+      );
+      throw e;
+    }
     if (suspension === null) return false;
-    this.saySuspended(payload.sub, 'socket upgrade');
+    this.saySuspended(payload.sub, 'socket upgrade', suspension.suspendedAt);
     res.set('X-Account-Suspended', 'true');
     res.status(403).json({ statusCode: 403, code: 'ACCOUNT_SUSPENDED' });
     return true;

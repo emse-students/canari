@@ -27,6 +27,7 @@
 import { isContractRefusalCode } from './refusalContract';
 import { TransportFailureError } from './transportFailure';
 import { redactRequestText } from './requestPath';
+import { isAccountSuspendedBody } from './suspensionRefusal';
 
 /**
  * WHO ANSWERED: our gateway (`gateway`, a JSON body) or something in front of it (`edge`: the host's
@@ -95,6 +96,15 @@ export async function refusalOrigin(res: Response): Promise<ResponseOrigin> {
     return 'edge';
   }
   const { statusCode, code } = body as { statusCode?: unknown; code?: unknown };
+  // A SUSPENSION IS NEITHER A MEMBERSHIP NOR A SESSION VERDICT: nginx writes it in Nest's envelope
+  // (`statusCode` repeats the 403), which would otherwise read as the delivery service's own refusal.
+  // Read as the edge's, so no destructive reader acts on it; `raiseIfSuspended` is the typed path.
+  if (isAccountSuspendedBody(body)) {
+    console.debug(
+      `[HTTP] a ${res.status} carrying ACCOUNT_SUSPENDED - read as no verdict on anything`
+    );
+    return 'edge';
+  }
   if (statusCode === res.status || isContractRefusalCode(code)) return 'gateway';
   if (isAwaitingAdmissionBody(res.status, body)) return 'gateway';
   console.debug(

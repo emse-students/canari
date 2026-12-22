@@ -14,7 +14,8 @@ function build(suspendedAt: Date | null = null) {
     suspend: jest
       .fn()
       .mockResolvedValue({ changed: true, suspendedAt: new Date('2026-12-20T10:00:00Z') }),
-    lift: jest.fn().mockResolvedValue({ changed: true, suspendedAt: null }),
+    lift: jest.fn().mockResolvedValue({ changed: true }),
+    refuseSessionsEndOfAdmin: jest.fn().mockResolvedValue(undefined),
   };
   const sessions = { revokeOthers: jest.fn().mockResolvedValue(3) };
   const controller = new AccountSuspensionController(suspensions as never, sessions as never);
@@ -106,6 +107,26 @@ describe('AccountSuspensionController', () => {
 
     await controller.endSessions('actor', 'actor', 'caller-sid');
     expect(sessions.revokeOthers).toHaveBeenLastCalledWith('actor', 'caller-sid');
+  });
+
+  it('refuses to end the sessions of another platform administrator, ending nothing', async () => {
+    const { controller, suspensions, sessions } = build();
+    suspensions.refuseSessionsEndOfAdmin.mockRejectedValue(
+      new ForbiddenException({ code: 'SESSIONS_END_OF_ADMIN' })
+    );
+
+    await expect(controller.endSessions('other-admin', 'actor', 'sid')).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+    expect(sessions.revokeOthers).not.toHaveBeenCalled();
+  });
+
+  it('does not ask the admin flag of the caller own account', async () => {
+    const { controller, suspensions } = build();
+
+    await controller.endSessions('actor', 'actor', 'sid');
+
+    expect(suspensions.refuseSessionsEndOfAdmin).not.toHaveBeenCalled();
   });
 
   it.each(['state', 'suspend', 'lift', 'endSessions'] as const)(

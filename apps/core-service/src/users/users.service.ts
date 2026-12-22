@@ -580,6 +580,26 @@ export class UsersService implements OnModuleInit {
       `[ADMIN] user=${targetId.slice(0, 8)} admin=${admin} by=${actorId.slice(0, 8)}`
     );
     await this.dataSource.transaction(async (manager) => {
+      if (admin) {
+        // A SUSPENDED ACCOUNT IS NOT MADE AN ADMINISTRATOR (a suspension is refused for an admin, so the
+        // two states never meet): read under the row lock a suspension also takes. A missing row falls
+        // through to the update below, which answers its own 404.
+        const rows: { suspendedAt: Date | null }[] = await manager.query(
+          'SELECT "suspendedAt" FROM users WHERE id = $1 FOR UPDATE',
+          [targetId]
+        );
+        if (rows[0]?.suspendedAt) {
+          this.logger.warn(
+            `[ADMIN] refused: user=${targetId.slice(0, 8)} is suspended - the grant waits for the lift`
+          );
+          throw new ForbiddenException(
+            refusalBody(
+              RefusalCode.ADMIN_OF_SUSPENDED,
+              'A suspended account is not made an administrator: lift the suspension first.'
+            )
+          );
+        }
+      }
       await updateUserColumns(
         manager.getRepository(User),
         targetId,

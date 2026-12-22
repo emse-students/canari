@@ -1,36 +1,38 @@
-/// <reference types="jest" />
+import { socketCredentialsOf } from './socket-credential';
 
-import { isSocketPath, socketCredentialOf } from './socket-credential';
-
-describe('socketCredentialOf', () => {
-  it('reads the ws cookie on a socket path', () => {
-    expect(socketCredentialOf({ canari_ws_token: 'c' }, '/api/ws?device_id=d')).toBe('c');
+describe('socketCredentialsOf', () => {
+  it('reads the cookie', () => {
+    expect(socketCredentialsOf({ canari_ws_token: 'c' }, '/api/ws')).toEqual(['c']);
   });
 
-  it('falls back to the query token of the original URI', () => {
-    expect(socketCredentialOf({}, '/api/ws?device_id=d&token=abc.def')).toBe('abc.def');
-    expect(socketCredentialOf(undefined, '/api/mail/relay?token=t')).toBe('t');
+  it('reads the token query of a native socket', () => {
+    expect(socketCredentialsOf(undefined, '/api/ws?token=q')).toEqual(['q']);
   });
 
-  it('prefers the cookie to the query, as the gateway does', () => {
-    expect(socketCredentialOf({ canari_ws_token: 'c' }, '/api/ws?token=q')).toBe('c');
+  it('returns both when a request carries both, so neither can hide the other', () => {
+    expect(socketCredentialsOf({ canari_ws_token: 'c' }, '/api/ws?token=q')).toEqual(['c', 'q']);
   });
 
-  it('reads nothing off any other path', () => {
-    expect(socketCredentialOf({ canari_ws_token: 'c' }, '/api/users/me?token=q')).toBeNull();
-    expect(socketCredentialOf({ canari_ws_token: 'c' }, '/api/wsx')).toBeNull();
-    expect(socketCredentialOf({ canari_ws_token: 'c' }, undefined)).toBeNull();
+  it('carries nothing for a request with neither', () => {
+    expect(socketCredentialsOf({}, '/api/ws')).toEqual([]);
+    expect(socketCredentialsOf(undefined, undefined)).toEqual([]);
   });
 
-  it('says null for an upgrade carrying nothing', () => {
-    expect(socketCredentialOf({}, '/api/ws')).toBeNull();
-    expect(socketCredentialOf({}, '/api/ws?token=')).toBeNull();
+  // nginx matches locations on the NORMALISED URI, the raw one is what X-Original-URI carries: none of
+  // these may be told apart from the canonical path, or a suspended token walks through them.
+  it.each([
+    '/api//call?token=t',
+    '/api/%63all?token=t',
+    '/api/./call?token=t',
+    '/api/x/../call?token=t',
+    '/API/call?token=t',
+    '/api/mail//relay?token=t',
+    '/api/anything-at-all?token=t',
+  ])('reads the query whatever the path looks like: %s', (uri) => {
+    expect(socketCredentialsOf(undefined, uri)).toEqual(['t']);
   });
 
-  it('names the three upgrade paths', () => {
-    for (const path of ['/api/ws', '/api/call', '/api/call/ws', '/api/mail/relay']) {
-      expect(isSocketPath(path)).toBe(true);
-    }
-    expect(isSocketPath('/api/calls/initiate')).toBe(false);
+  it('takes the query from the first question mark, never from the path', () => {
+    expect(socketCredentialsOf(undefined, '/api/a%3Ftoken=bad/call?token=t')).toEqual(['t']);
   });
 });

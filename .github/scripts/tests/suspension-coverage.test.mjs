@@ -203,8 +203,29 @@ orderOf('issueSession (sign-in and restore)', methodBody('private async issueSes
 orderOf('restoreAssertion', methodBody('async restoreAssertion('), 'refuseIfSuspended(', 'restoreCredentials.consume(');
 {
   const check = methodBody('private async check(') ?? '';
-  if (!check.includes('socketCredentialOf(')) {
+  if (!check.includes('socketCredentialsOf(')) {
     fail('verify (check) never reads the socket credential: a suspended account would open a WebSocket');
+  }
+  // NO PATH GATE: nginx matches its locations on the NORMALISED URI while X-Original-URI is the raw
+  // one (`/api//call`, `/api/%63all`, `/api/./call`), so a credential read only on a socket-looking
+  // path is a door with a trivial bypass. The credential is read on EVERY header-less request.
+  const credential = readFileSync(join(REPO, 'apps/core-service/src/auth/socket-credential.ts'), 'utf8')
+    .split('\n')
+    .filter((l) => !/^\s*(\/?\*|\/\/)/.test(l))
+    .join('\n');
+  if (/isSocketPath|SOCKET_PATH_PREFIXES|startsWith\(/.test(credential)) {
+    fail('socket-credential.ts gates on the request path: a non-canonical path (`/api//call`) would walk through');
+  }
+}
+
+// ── 4b. GDPR rights during a suspension: the decision is written, where the gate can see it ──────
+// A suspended person has no session (a suspension ends them and the sign-in is refused), so no route
+// is "exempted" in code - an exemption nobody could reach would be dead code. The rights are served by
+// the by-hand procedure of docs/wiki/compliance/data-subject-requests.md, and the design page says so.
+{
+  const design = readFileSync(join(REPO, 'docs/wiki/decisions/2026-12-17/account-suspension-design.md'), 'utf8');
+  if (!design.includes('GDPR rights during a suspension')) {
+    fail('the design page has no "GDPR rights during a suspension" decision (principle 1: the rights outlive a suspension)');
   }
 }
 

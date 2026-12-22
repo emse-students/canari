@@ -10,7 +10,12 @@
   import Modal from '$lib/components/shared/Modal.svelte';
   import { Ban } from '@lucide/svelte';
   import { getAccountSuspension } from '$lib/stores/accountSuspension.svelte';
-  import { confirmChosenSignOut, endSessionByChoice, leaveSignedOut } from '$lib/stores/auth';
+  import {
+    confirmChosenSignOut,
+    endSessionByChoice,
+    leaveSignedOut,
+    learnSuspensionDetails,
+  } from '$lib/stores/auth';
   import { exactDate } from '$lib/utils/time';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
@@ -18,13 +23,18 @@
   const suspension = $derived(getAccountSuspension());
   let loggingOut = $state(false);
 
+  // The refusal that raised this screen carries neither the date nor the reason: asked once.
+  $effect(() => {
+    if (suspension && suspension.suspendedAt === null) void learnSuspensionDetails();
+  });
+
   async function signOut() {
     Log.d('accountSuspension.overlay signOut');
     // Mails owed on the device are said first, as the maintenance screen does.
     if (!(await confirmChosenSignOut())) return;
     loggingOut = true;
     try {
-      await endSessionByChoice('platform-gate');
+      await endSessionByChoice('account-suspended');
       await leaveSignedOut();
     } finally {
       loggingOut = false;

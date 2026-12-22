@@ -137,16 +137,33 @@ describe('AccountSuspensionService', () => {
     it('writes nothing for an account that is not suspended', async () => {
       const { service, manager } = build([{ suspendedAt: null }]);
 
-      await expect(service.lift('target', 'actor')).resolves.toEqual({
-        changed: false,
-        suspendedAt: null,
-      });
+      await expect(service.lift('target', 'actor')).resolves.toEqual({ changed: false });
       expect(manager.insert).not.toHaveBeenCalled();
     });
 
     it('answers 404 for an account that is gone', async () => {
       const { service } = build([]);
       await expect(service.lift('ghost', 'actor')).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('refuseSessionsEndOfAdmin', () => {
+    it('refuses a platform administrator with the typed code', async () => {
+      const { service } = build([{ admin: true }]);
+      const error = await service.refuseSessionsEndOfAdmin('a').catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        code: 'SESSIONS_END_OF_ADMIN',
+      });
+    });
+
+    it('lets an ordinary account through, and answers 404 for a row that is gone', async () => {
+      await expect(
+        build([{ admin: false }]).service.refuseSessionsEndOfAdmin('a')
+      ).resolves.toBeUndefined();
+      await expect(build([]).service.refuseSessionsEndOfAdmin('a')).rejects.toBeInstanceOf(
+        NotFoundException
+      );
     });
   });
 });

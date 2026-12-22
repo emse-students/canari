@@ -47,8 +47,15 @@ vi.mock('$lib/utils/sessionLog', async (importOriginal) => ({
   appendLog: sessionLogLines,
 }));
 
-const { attemptReconnectImpl, pauseConnectionImpl, resumeConnectionImpl, scheduleReconnectImpl } =
-  await import('./sessionConnection');
+const {
+  attemptReconnectImpl,
+  pauseConnectionImpl,
+  resumeConnectionImpl,
+  scheduleReconnectImpl,
+  stopConnectionForSuspensionImpl,
+} = await import('./sessionConnection');
+const { AccountSuspendedError } = await import('$lib/stores/authErrors');
+const suspensionStore = await import('$lib/stores/accountSuspension.svelte');
 const { SessionExpiredError } = await import('$lib/stores/auth');
 import type { SessionContext, ChatSessionCallbacks } from './sessionTypes';
 
@@ -323,5 +330,60 @@ describe('an expired session (review of #4053)', () => {
       'salon send gate reset',
       'logged in: false',
     ]);
+  });
+});
+
+describe('a suspended account (docs/wiki/services/account-suspension.md)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    suspensionStore.clearAccountSuspension();
+    openGatewayConnection.mockResolvedValue(true);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    suspensionStore.clearAccountSuspension();
+  });
+
+  it('closes the socket and every timer the moment the suspension is noted', () => {
+    const { ctx, mls, timers } = makeCtx({ connected: true });
+    timers.reconnect = setTimeout(() => {}, 1000);
+    timers.connectionWatchdog = setInterval(() => {}, 1000);
+    const off = suspensionStore.onAccountSuspended(() => stopConnectionForSuspensionImpl(ctx));
+
+    suspensionStore.noteAccountSuspended();
+
+    expect(mls.pauseSocket).toHaveBeenCalledTimes(1);
+    expect(timers.reconnect).toBeNull();
+    expect(timers.connectionWatchdog).toBeNull();
+    off();
+  });
+
+  it('refuses every reconnect request, from the ladder, the watchdog and the foreground alike', async () => {
+    const { ctx } = makeCtx();
+    const cb = makeCb();
+    suspensionStore.noteAccountSuspended();
+
+    scheduleReconnectImpl(ctx, cb);
+    await resumeConnectionImpl(ctx, cb);
+    await attemptReconnectImpl(ctx, cb);
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(openGatewayConnection).not.toHaveBeenCalled();
+  });
+
+  it('stops the ladder by TYPE when a connect is answered as suspended: no rung, no log-out, no redirect', async () => {
+    const { ctx, state } = makeCtx();
+    const cb = makeCb();
+    openGatewayConnection.mockRejectedValueOnce(new AccountSuspendedError());
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await attemptReconnectImpl(ctx, cb);
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(openGatewayConnection).toHaveBeenCalledTimes(1);
+    expect(state.loggedIn).toBe(true);
+    expect(state.reconnecting).toBe(false);
+    expect(cb.log).toHaveBeenCalledWith(expect.stringContaining('suspended'));
   });
 });

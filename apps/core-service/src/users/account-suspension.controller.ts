@@ -101,7 +101,7 @@ export class AccountSuspensionController {
     return {
       ok: true,
       userId: targetId,
-      suspendedAt: (change.suspendedAt ?? new Date()).toISOString(),
+      suspendedAt: change.suspendedAt.toISOString(),
       sessionsEnded,
     };
   }
@@ -130,7 +130,10 @@ export class AccountSuspensionController {
     @Headers('x-user-id') actorId: string,
     @Headers('x-session-id') callerSessionId: string | undefined
   ) {
-    const keep = sameAccount(targetId, actorId) && callerSessionId ? callerSessionId : null;
+    const own = sameAccount(targetId, actorId);
+    // Another administrator's sessions are not ended from here (their own are, the caller's kept).
+    if (!own) await this.suspensions.refuseSessionsEndOfAdmin(targetId);
+    const keep = own && callerSessionId ? callerSessionId : null;
     const ended = await this.sessions.revokeOthers(targetId, keep);
     this.logger.log(
       `[SUSPENSION] sessions of target=${targetId.slice(0, 8)} ended by=${(actorId ?? '').slice(0, 8)}: ${ended}`

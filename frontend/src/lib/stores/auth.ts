@@ -1767,7 +1767,7 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
         // Alive past the head: `readRefreshBody` aborts it when the body overruns its deadline.
         signal: exchange.signal,
       },
-      { requestClass: 'read', deadlineMs: REFRESH_DEADLINE_MS }
+      { requestClass: 'read', deadlineMs: REFRESH_DEADLINE_MS, readsSuspension: true }
     );
   let res: Response;
   try {
@@ -1830,7 +1830,8 @@ async function _doRefresh(fetchImpl: typeof fetch, why?: string): Promise<string
     // 2026-12-17): read from the body's `code` BEFORE the 403 below is taken for a dead cookie. Nothing
     // is latched, no session-expired is announced, the stored identity stays, so a lift needs no
     // re-enrolment (the next refresh then answers the ordinary 401 of the ended session).
-    if (res.status === 403 && origin === 'gateway') {
+    // (`refusalOrigin` reads that body as no verdict on purpose, so the JSON type is the test here.)
+    if (res.status === 403 && responseOrigin(res) === 'gateway') {
       const suspension = await readRefreshBody(exchange, () => readRefusalBody(res));
       if (noteSuspensionFromBody(suspension)) {
         awarn(

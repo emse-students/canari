@@ -1,4 +1,5 @@
 import { getToken } from '$lib/stores/auth';
+import { isAccountSuspended, onAccountSuspended } from '$lib/stores/accountSuspension.svelte';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { Log } from '$lib/utils/Log';
 import { mailRelayUrl, newSocketTag, relayTransport, type RelayPurpose } from './relayTransport';
@@ -32,6 +33,13 @@ export function platformTransport(
   }
   const readToken = opts.token ?? getToken;
   return async (handlers) => {
+    // NO RELAY SOCKET FOR A SUSPENDED ACCOUNT: the edge refuses the upgrade (403), which a browser
+    // reads as a bare 1006. A typed `unreachable` keeps the mail ladder at its own cap instead of
+    // dialing a refused door every few seconds.
+    if (isAccountSuspended()) {
+      Log.w('MAIL-RELAY', 'not opened - the account is suspended');
+      throw new MailTransportError('unreachable', 'the account is suspended');
+    }
     let token: string;
     try {
       token = await readToken();
@@ -43,7 +51,27 @@ export function platformTransport(
     const cid = newSocketTag();
     const { url, redacted } = mailRelayUrl(apiBase, token, purpose, cid);
     Log.d('MAIL', `transport: the relay at ${redacted} (${purpose})`);
-    return relayTransport(url, redacted, undefined, cid)(handlers);
+    // Unregistered by whatever ends the socket first, so the store's set never outgrows the sockets.
+    let stop: (() => void) | null = null;
+    const transport = await relayTransport(
+      url,
+      redacted,
+      undefined,
+      cid
+    )({
+      onBytes: (bytes) => handlers.onBytes(bytes),
+      onEnd: (end) => {
+        stop?.();
+        handlers.onEnd(end);
+      },
+    });
+    // A socket ALREADY UPGRADED is not asked again by the edge: closed from here when the account is
+    // learned suspended (the mail screen then reads an ordinary end of connection).
+    stop = onAccountSuspended(() => {
+      Log.w('MAIL-RELAY', 'closing - the account is suspended', { cid });
+      transport.close();
+    });
+    return transport;
   };
 }
 

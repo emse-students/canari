@@ -98,17 +98,19 @@ describe('apiFetch answered 403 ACCOUNT_SUSPENDED by the edge', () => {
   const TARGET = 'https://example.test/api/social/feed';
   const EDGE = { statusCode: 403, code: 'ACCOUNT_SUSPENDED', message: 'account suspended' };
 
-  it('raises the screen, asks the details ONCE however many requests were refused, and returns the 403', async () => {
+  it('raises the screen from the shared seam, throws the typed error, and signs nobody out', async () => {
     fetchMock.mockImplementation(async (url) =>
       String(url).includes('/api/auth/refresh') ? json(403, SUSPENDED) : json(403, EDGE)
     );
 
-    const answers = await Promise.all([apiFetch(TARGET), apiFetch(TARGET), apiFetch(TARGET)]);
-    await vi.waitFor(() => expect(store.getAccountSuspension()?.reason).toBe(SUSPENDED.reason));
+    const failures = await Promise.all(
+      [1, 2, 3].map(() => apiFetch(TARGET).catch((e: unknown) => e))
+    );
 
-    for (const a of answers) expect(a.status).toBe(403);
-    expect(refreshCalls()).toHaveLength(1);
+    for (const f of failures) expect(f).toBeInstanceOf(AccountSuspendedError);
+    expect(store.getAccountSuspension()).not.toBeNull();
     expect(auth.isRefreshCredentialProvenDead()).toBe(false);
+    expect(clearUserLocally).not.toHaveBeenCalled();
   });
 
   it('leaves any other 403 alone: no screen, no refresh', async () => {

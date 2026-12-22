@@ -8,35 +8,33 @@
  * credential the upgrade carries. It reads it here, for ONE purpose: finding whose token this is, to
  * answer the suspension refusal. It never identifies the caller from it (the gateway and the call
  * service decode the token themselves), so no new door opens.
+ *
+ * NO PATH GATE, DELIBERATELY. nginx matches its `location`s on the NORMALISED URI while
+ * `X-Original-URI` carries the RAW one: `/api//call`, `/api/%63all` and `/api/./call` all reach
+ * `location /api/call` and none of them starts with `/api/call`, so a gate on the raw path is a door
+ * with a trivial bypass. The credential is therefore read on EVERY request that has no
+ * `Authorization` header, and the path is never parsed to decide.
  */
-
-/** The upgrade paths that carry the access token as a socket credential (nginx `location`s). */
-export const SOCKET_PATH_PREFIXES = ['/api/ws', '/api/call', '/api/mail/relay'] as const;
-
-/** Whether `path` (no query) is one of the socket upgrade paths. */
-export function isSocketPath(path: string): boolean {
-  return SOCKET_PATH_PREFIXES.some(
-    (prefix) => path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}?`)
-  );
-}
 
 /**
- * The credential of a socket upgrade: the `canari_ws_token` cookie, else the `token` query parameter
- * of the ORIGINAL request URI (nginx hands it on as `X-Original-URI`). `null` for any other path -
- * an ordinary API request is read from its `Authorization` header only - and for an upgrade
- * carrying neither.
+ * The credential candidates of a request carrying no `Authorization` header, in the order they are
+ * tried: the `canari_ws_token` cookie, then the `token` query parameter of the ORIGINAL request URI
+ * (nginx hands it on as `X-Original-URI`; the query is the substring after the first `?`, whatever
+ * the path before it looks like). Empty when the request carries neither.
  */
-export function socketCredentialOf(
+export function socketCredentialsOf(
   cookies: Record<string, string> | undefined,
   originalUri: string | undefined
-): string | null {
-  if (!originalUri) return null;
-  const queryAt = originalUri.indexOf('?');
-  const path = queryAt === -1 ? originalUri : originalUri.slice(0, queryAt);
-  if (!isSocketPath(path)) return null;
+): string[] {
+  const found: string[] = [];
   const cookie = cookies?.['canari_ws_token'];
-  if (cookie) return cookie;
-  if (queryAt === -1) return null;
-  const token = new URLSearchParams(originalUri.slice(queryAt + 1)).get('token');
-  return token || null;
+  if (cookie) found.push(cookie);
+  if (originalUri) {
+    const queryAt = originalUri.indexOf('?');
+    if (queryAt !== -1) {
+      const token = new URLSearchParams(originalUri.slice(queryAt + 1)).get('token');
+      if (token) found.push(token);
+    }
+  }
+  return found;
 }

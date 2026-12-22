@@ -6,6 +6,7 @@ import { isStrandedSeat } from '$lib/utils/chat/welcomeOwed';
 import { DeviceLimitReachedError } from './mlsDeliveryApi';
 import { KeyPackageRoundNotWrittenError } from './keyPackages';
 import { SessionExpiredError, SignOutInProgressError, signOutGeneration } from '$lib/stores/auth';
+import { AccountSuspendedError } from '$lib/stores/authErrors';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import {
   isAppInForeground,
@@ -289,6 +290,12 @@ export async function openGatewayConnection(
     // By TYPE, never by name: the revocation's subclass carries a name of its own (DEV-3, 2026-10-25).
     if (wsErr instanceof SessionExpiredError) {
       log(`Gateway connection stopped - the session has ended: ${msg}`);
+      throw wsErr;
+    }
+    // A SUSPENDED ACCOUNT IS AN ANSWER TOO, AND NO RETRY CHANGES IT: re-thrown by type so the callers
+    // stop their ladder (the person's screen is up, a lift ends it - `sessionConnection.ts`).
+    if (wsErr instanceof AccountSuspendedError) {
+      log('Gateway connection stopped - the account is suspended.');
       throw wsErr;
     }
     // ONE LINE, BY WHAT IS KNOWN. It was two - `log` and `console.error` - on every attempt, an
