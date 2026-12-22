@@ -106,7 +106,6 @@
         onValueChange={(v) => (end = v)}
       />
     {/if}
-    <p class="text-text-muted text-xs">{m.timetable_slot_private()}</p>
     {#if error}<p class="text-red-err text-sm" role="alert" data-slot-error>{error}</p>{/if}
     <div class="flex gap-2">
       <Button type="submit" disabled={saving || !title.trim()}>{m.timetable_slot_save()}</Button>

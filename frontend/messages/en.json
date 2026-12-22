@@ -9527,7 +9527,6 @@
   "timetable_slot_end": "End",
   "timetable_slot_date": "Date",
   "timetable_slot_save": "Add",
-  "timetable_slot_private": "This slot is just for you: it is sent to no link.",
   "timetable_slot_error_end": "The end must be after the start.",
   "timetable_hidden_heading": "Hidden lessons",
   "timetable_hidden_empty": "You have not hidden any lesson.",
