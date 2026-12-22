@@ -1,4 +1,4 @@
-import { Entity, Column, PrimaryGeneratedColumn, Index } from 'typeorm';
+import { Entity, Column, PrimaryGeneratedColumn, Index, Check } from 'typeorm';
 
 /** What happened to the account: a platform admin suspended it, or lifted the suspension. */
 export type AccountSuspensionAction = 'suspended' | 'lifted';
@@ -14,7 +14,9 @@ export type AccountSuspensionAction = 'suspended' | 'lifted';
  * (`CORE_ERASURE_STATEMENTS`).
  */
 @Entity('account_suspensions')
-// Paged newest first on `(at, id)`; the migration builds it `DESC`, which a decorator cannot say.
+// The same CHECK as migration 051, so a schema built from the entities equals the migrated one.
+@Check('CHK_account_suspensions_action', `"action" IN ('suspended', 'lifted')`)
+// Paged newest first on `(at, id)`, read by a backward scan (migration 051 builds it the same way).
 @Index('IDX_account_suspensions_at', ['at', 'id'])
 export class AccountSuspension {
   @PrimaryGeneratedColumn('uuid')
