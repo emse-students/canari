@@ -134,7 +134,7 @@ authentik has no field-level permission, so the editor token's write right is na
 
 `55-handoff-reader.yaml` builds the READ-ONLY account `miconnect-canari-handoff-reader` (token
 `!Env MICONNECT_READER_TOKEN`, production only) that Canari's handoff mint asks whether a person may enter a
-site ([sessions](../sessions.md#the-sign-in-handoff-to-the-miconnect-sites)). Role: global `view_user`,
+site ([sessions](../sessions.md#the-sign-in-handoff-to-the-miconnect-sites-2026-11-08)). Role: global `view_user`,
 `view_policybinding`, `view_flow`, `view_flowstagebinding`, `view_system_settings` and
 `view_usersourceconnection` (to read the Alumni link; without it authentik silently lists the caller's own
 connections), plus `view_application` on `migallery`, `sky`, `cercle` only. Global on purpose for bindings
