@@ -393,6 +393,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/gradle-cache-key.test.mjs
 	@bun .github/scripts/tests/smoke-login.test.mjs
 	@bun .github/scripts/tests/ssr-routes.test.mjs
+	@bun .github/scripts/tests/news-gate.test.mjs
 	@bash .github/scripts/tests/dependabot-cargo-reach.test.sh
 	@bash .github/scripts/tests/cargo-blocked-update-report.test.sh
 	@bash .github/scripts/tests/cargo-lock-refresh.test.sh
