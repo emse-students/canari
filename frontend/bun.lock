@@ -75,6 +75,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "svelte-dnd-action@0.9.82": "patches/svelte-dnd-action@0.9.82.patch",
+  },
   "overrides": {
     "brace-expansion": "^5.0.12",
     "dompurify": "^3.5.1",
