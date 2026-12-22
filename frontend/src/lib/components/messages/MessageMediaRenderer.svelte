@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { MEDIA_CORNER_CLASS } from '$lib/utils/chat/messageDisplay';
   import VideoPlayer from '$lib/components/shared/VideoPlayer.svelte';
   import Button from '../ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -455,7 +456,7 @@
   <div
     class="{bleed ? (mediaStack ? '' : 'overflow-hidden') : fanned ? '' : 'overflow-hidden'} {bleed
       ? '-mx-3 -mt-2'
-      : 'rounded-3xl'}"
+      : MEDIA_CORNER_CLASS}"
     use:nearViewport={{ onnear: () => onNear?.(), onleave: onLeave }}
   >
     <!-- ================= IMAGE / VIDEO ================= -->
@@ -495,8 +496,8 @@
           class="group/media max-w-full {bleed
             ? 'w-68'
             : fanned
-              ? 'max-h-56! w-48 rounded-3xl'
-              : 'w-56 rounded-3xl'} {frameSurfaceClass}"
+              ? `max-h-56! w-48 ${MEDIA_CORNER_CLASS}`
+              : `w-56 ${MEDIA_CORNER_CLASS}`} {frameSurfaceClass}"
         >
           {#snippet children(frame)}
             {#if blobUrl && mediaRef.type === 'image'}

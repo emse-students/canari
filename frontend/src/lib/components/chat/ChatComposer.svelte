@@ -960,7 +960,11 @@
             </span>
           </div>
           {#if replyGifUrl}
-            <ReplyGifThumb url={replyGifUrl} class="text-text-muted text-xs" />
+            <ReplyGifThumb
+              url={replyGifUrl}
+              class="text-text-muted text-xs"
+              cornerClass="rounded-lg"
+            />
           {:else}
             <div class="text-text-muted truncate text-xs leading-snug font-medium">
               <EmojiText text={replyPreviewText} />
