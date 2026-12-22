@@ -1757,7 +1757,7 @@ const FORGIVE_CASES = [
   ],
   [
     'a login that skipped PKCE is not forgiven by the fresh-client needle',
-    [['log', '[10:01:02] [A] login returnTo=/ uri=https://dev.example/callback flow=code pkce=none (server has no oidcPkce)']],
+    [['log', '[10:01:02] [A] login returnTo=/ uri=https://dev.example/callback flow=code pkce=none']],
     FRESH_CLIENT_NARRATION,
     { clean: false, unmatched: 6 },
   ],

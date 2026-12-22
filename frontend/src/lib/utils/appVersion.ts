@@ -150,8 +150,6 @@ export type ServerVersionInfo = {
   pushMode: PushMode;
   checkpointSkipMode: CheckpointSkipMode;
   callAnswerUnlockMode: CallAnswerUnlockMode;
-  /** Whether this core-service redeems a code with a PKCE verifier - see {@link AppVersionCheckResult}. */
-  oidcPkce: boolean;
   /** Whether this estate's gateway takes presence ids in a POST body - see {@link AppVersionCheckResult}. */
   presencePost: boolean;
   /** Whether this estate serves the background publish queue - see {@link AppVersionCheckResult}. */
@@ -194,13 +192,6 @@ export type AppVersionCheckResult = {
   checkpointSkipMode: CheckpointSkipMode;
   /** Whether a call answered on the native ring joins before the app lock; `off` until a server said otherwise. */
   callAnswerUnlockMode: CallAnswerUnlockMode;
-  /**
-   * A CAPABILITY of the server, not a switch: core-service forwards a PKCE `code_verifier` to
-   * MiConnect. `startOidcLogin` sends a `code_challenge` only when this is true, because an older
-   * core-service drops the verifier and MiConnect refuses a challenged code redeemed without it.
-   * `false` until a server has said so, and for every server older than the field.
-   */
-  oidcPkce: boolean;
   /**
    * A CAPABILITY of the estate, not a switch: its chat-gateway answers `POST /api/presence` with
    * the ids in the body. `presenceStore.ts` sends the POST only when this is true, because an older
@@ -353,7 +344,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     lives?: unknown;
     checkpointSkip?: unknown;
     callAnswerUnlock?: unknown;
-    oidcPkce?: unknown;
     presencePost?: unknown;
     publishQueue?: unknown;
     queuedWrites?: unknown;
@@ -376,7 +366,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     pushMode: normalizePushMode(obj.push),
     checkpointSkipMode: normalizeCheckpointSkipMode(obj.checkpointSkip),
     callAnswerUnlockMode: normalizeCallAnswerUnlockMode(obj.callAnswerUnlock),
-    oidcPkce: obj.oidcPkce === true,
     presencePost: obj.presencePost === true,
     publishQueue: obj.publishQueue === true,
     queuedWrites: obj.queuedWrites === true,
@@ -402,7 +391,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   push: { mode: PushMode };
   checkpointSkip: { mode: CheckpointSkipMode };
   callAnswerUnlock: { mode: CallAnswerUnlockMode };
-  oidcPkce: boolean;
   presencePost: boolean;
   publishQueue: boolean;
   queuedWrites: boolean;
@@ -420,7 +408,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     push: { mode: info.pushMode },
     checkpointSkip: { mode: info.checkpointSkipMode },
     callAnswerUnlock: { mode: info.callAnswerUnlockMode },
-    oidcPkce: info.oidcPkce,
     presencePost: info.presencePost,
     publishQueue: info.publishQueue,
     queuedWrites: info.queuedWrites,
@@ -556,7 +543,6 @@ export function buildAppVersionCheckResult(
     pushMode: serverInfo?.pushMode ?? 'full',
     checkpointSkipMode: serverInfo?.checkpointSkipMode ?? 'off',
     callAnswerUnlockMode: serverInfo?.callAnswerUnlockMode ?? 'off',
-    oidcPkce: serverInfo?.oidcPkce ?? false,
     presencePost: serverInfo?.presencePost ?? false,
     publishQueue: serverInfo?.publishQueue ?? false,
     queuedWrites: serverInfo?.queuedWrites ?? false,

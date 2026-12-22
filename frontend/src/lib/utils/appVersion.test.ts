@@ -90,19 +90,12 @@ describe('parseServerVersionInfo', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: false,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
       formDrafts: false,
       retention: null,
     });
-  });
-
-  it('reads the PKCE capability, and an absent or non-true field as none', () => {
-    expect(parseServerVersionInfo({ version: '1.2.3', oidcPkce: true })?.oidcPkce).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.2.3' })?.oidcPkce).toBe(false);
-    expect(parseServerVersionInfo({ version: '1.2.3', oidcPkce: 'true' })?.oidcPkce).toBe(false);
   });
 
   it('reads the presence POST capability, and an absent or non-true field as none', () => {
@@ -268,7 +261,6 @@ describe('buildAppVersionCheckResult', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: true,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
@@ -297,7 +289,6 @@ describe('buildAppVersionCheckResult', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: false,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
@@ -317,10 +308,6 @@ describe('buildAppVersionCheckResult', () => {
 
   it('knows the checkpoint skip as off before any server has answered', () => {
     expect(buildAppVersionCheckResult(null).checkpointSkipMode).toBe('off');
-  });
-
-  it('offers no PKCE before any server has answered', () => {
-    expect(buildAppVersionCheckResult(null).oidcPkce).toBe(false);
   });
 
   it('claims no presence POST before any server has answered', () => {
@@ -385,7 +372,6 @@ describe('fetchServerAppVersionReliable', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: false,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,

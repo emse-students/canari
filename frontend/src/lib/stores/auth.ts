@@ -25,7 +25,6 @@ import {
 import { decodeTokenClaims } from '$lib/utils/jwtClaims';
 import { createPkcePair } from '$lib/utils/pkce';
 import { authentikUrl } from '$lib/utils/authentikUrl';
-import { getAppVersionCheck } from '$lib/stores/appVersionCheck.svelte';
 import { isTauri } from '@tauri-apps/api/core';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { showToast } from '$lib/stores/toast.svelte';
@@ -652,20 +651,13 @@ export async function startOidcLogin(
   await setOidcEntry(OIDC_RETURN_KEY, returnTo);
 
   // PKCE binds the code MiConnect hands back to the verifier kept here until the redemption, so a
-  // code captured on its way back is refused without it. Sent only to a core-service that says it
-  // forwards the verifier (`oidcPkce`, read by the login preamble's `refreshAppVersionCheck()`): an
-  // older one drops it, and MiConnect refuses a challenged code redeemed without it. A CAPABILITY
-  // read before the request, not a fallback - no failed attempt sits behind it.
-  const pkce = getAppVersionCheck()?.oidcPkce === true ? await createPkcePair() : null;
-  if (pkce) {
-    await setOidcEntry(OIDC_VERIFIER_KEY, pkce.verifier, sessionStorage);
-    await setOidcEntry(OIDC_CHALLENGED_KEY, 'S256');
-  } else {
-    // A verifier left by a sign-in that never came back must not ride this unchallenged code:
-    // MiConnect refuses a verifier sent for a code issued without a challenge. Its marker goes too.
-    await removeOidcEntry(OIDC_VERIFIER_KEY, sessionStorage);
-    await removeOidcEntry(OIDC_CHALLENGED_KEY);
-  }
+  // code captured on its way back is refused without it. Every sign-in carries it: both estates
+  // forward the verifier and the client floor is past the first release that did not (the former
+  // `oidcPkce` capability, retired 2026-12-22). A verifier left by a sign-in that never came back is
+  // simply overwritten here.
+  const pkce = await createPkcePair();
+  await setOidcEntry(OIDC_VERIFIER_KEY, pkce.verifier, sessionStorage);
+  await setOidcEntry(OIDC_CHALLENGED_KEY, 'S256');
 
   const redirectUri = oidcRedirectUri();
   const params = new URLSearchParams({
@@ -677,17 +669,15 @@ export async function startOidcLogin(
     scope: 'openid profile promo name formation school_mail',
     state,
   });
-  if (pkce) {
-    params.set('code_challenge', pkce.challenge);
-    params.set('code_challenge_method', 'S256');
-  }
+  params.set('code_challenge', pkce.challenge);
+  params.set('code_challenge_method', 'S256');
 
   const authorizePath = `/application/o/authorize/?${params}`;
   const authUrl = options?.flowSlug
     ? `${baseUrl}/if/flow/${options.flowSlug}/?next=${encodeURIComponent(authorizePath)}`
     : `${baseUrl}${authorizePath}`;
   alog(
-    `login returnTo=${pathWithoutFragment(returnTo)} uri=${redirectUri} flow=${options?.flowSlug ?? 'default'} pkce=${pkce ? 'S256' : 'none (server has no oidcPkce)'}`
+    `login returnTo=${pathWithoutFragment(returnTo)} uri=${redirectUri} flow=${options?.flowSlug ?? 'default'} pkce=S256`
   );
 
   // On Tauri mobile (Android + iOS), open in a dedicated in-app browser session so the main
@@ -881,8 +871,8 @@ async function handleOidcCallbackUnderway(
   }
   await removeOidcEntry(OIDC_STATE_KEY);
   // Read once and spent: a code can be redeemed once, and so can the proof that goes with it. None is
-  // held when the sign-in sent no challenge (a server without `oidcPkce`, or a build before PKCE), and
-  // then its code carries no challenge either.
+  // held when the sign-in was started by a build before PKCE, and then its code carries no
+  // challenge either.
   const challenged = (await getOidcEntry(OIDC_CHALLENGED_KEY)) !== null;
   const codeVerifier = await getOidcEntry(OIDC_VERIFIER_KEY, sessionStorage);
   await removeOidcEntry(OIDC_CHALLENGED_KEY);

@@ -2425,8 +2425,8 @@ export const MLS_CLIENT_INITIALISING = /^Initialising MLS\.\.\.$/;
 
 export const FRESH_CLIENT_NARRATION = [
   // ` pkce=<method>` is `auth.ts`'s own spelling since the login took PKCE (`startOidcLogin`);
-  // without it the needle matched nothing on DEV-1, 2026-10-25. Only S256: `pkce=none (server has no
-  // oidcPkce)` is a login that skipped PKCE, and it stays dirt.
+  // without it the needle matched nothing on DEV-1, 2026-10-25. Only S256: any other method is a
+  // login that skipped PKCE, and it stays dirt.
   /^\[A\] login returnTo=\S+ uri=\S+ flow=\S+(?: pkce=S256)?$/,
   BROWSER_PASSWORD_FORM_HINT,
   MLS_CLIENT_INITIALISING,
