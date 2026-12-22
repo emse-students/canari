@@ -394,9 +394,10 @@
     const uploadedRefs: PostMediaRef[] = [];
     const limits = await mediaService.uploadLimits();
     for (let i = 0; i < newFiles.length; i++) {
+      const range = getVideoTrim(newFiles[i]);
       const { file, dims, loudness } = await preparePostMedia(newFiles[i], {
         ...videoPreparation.optionsFor(limits?.maxPlaintextBytes),
-        ...(getVideoTrim(newFiles[i]) ? { range: getVideoTrim(newFiles[i]) } : {}),
+        ...(range ? { range } : {}),
       });
       videoPreparation.finish();
       // Read at upload time: the token is the one the refresh keeps live, never a copy held by the form.
@@ -714,7 +715,7 @@
                     onclick={() => removeNewFile(i)}
                   />
                 {/if}
-                {#if !saving && file.type.startsWith('video/')}
+                {#if !saving && !newFileThumbIcons[i] && mayBeVideo(file)}
                   <MediaTrimChip trimmed={isTrimmed(file)} onclick={() => (trimTarget = file)} />
                 {/if}
                 <MediaCaptionChip

@@ -68,6 +68,16 @@ describe('prepareOversizedVideos', () => {
     expect(out.map((o) => o?.file.name ?? null)).toEqual(['p.mp4', null]);
   });
 
+  it('a video the native picker encoded and the member then trimmed is prepared with its range, never queued whole', async () => {
+    const picked = file(5);
+    rememberPreparedAtPick({ file: picked, durationMs: 9 }, 10);
+    setVideoTrim(picked, { startSeconds: 1, endSeconds: 4 });
+    const prepare = vi.fn(() => Promise.resolve({ file: new File(['p'], 'p.mp4') }));
+    const out = await prepareOversizedVideos([picked], { ceiling: 10, isVideo, prepare });
+    expect(prepare).toHaveBeenCalledWith(picked, 0);
+    expect(out[0]?.file.name).toBe('p.mp4');
+  });
+
   it('sniffs by the bytes: a video typed empty is still prepared', async () => {
     const prepare = vi.fn(() => Promise.resolve({ file: new File(['p'], 'p.mp4') }));
     const out = await prepareOversizedVideos([file(11, '')], {

@@ -10,6 +10,7 @@
     getVideoTrim,
     isWholeVideo,
     keyTarget,
+    MIN_TRIM_SECONDS,
     moveHandle,
     rangeSeconds,
     setVideoTrim,
@@ -81,12 +82,21 @@
     width = video.videoWidth > 0 ? video.videoWidth : null;
     height = video.videoHeight > 0 ? video.videoHeight : null;
     const earlier = getVideoTrim(file);
-    range = earlier
+    const restored = earlier
       ? {
           startSeconds: Math.min(earlier.startSeconds, total),
           endSeconds: Math.min(earlier.endSeconds, total),
         }
-      : { startSeconds: 0, endSeconds: total };
+      : null;
+    const fits =
+      restored !== null &&
+      restored.startSeconds + Math.min(MIN_TRIM_SECONDS, total) <= restored.endSeconds;
+    if (restored && !fits) {
+      console.warn(
+        `[VIDEO-TRIM] ${file.name}: the remembered range no longer fits, full range used`
+      );
+    }
+    range = restored && fits ? restored : { startSeconds: 0, endSeconds: total };
     console.debug(`[VIDEO-TRIM] ${file.name}: sheet open, ${total.toFixed(2)} s`);
   }
 

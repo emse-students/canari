@@ -94,7 +94,15 @@ export async function prepareOversizedVideos(
     const file = files[i];
     // ALREADY ENCODED AT PICK TIME (native pick of a video over the ceiling, `preparedAtPick.ts`):
     // the file is the encoder's output, so it is handed to the queue as prepared, never encoded twice.
-    const atPick = preparedAtPick(file, deps.ceiling);
+    // A member's TRIM wins over it: the range is cut from the encoded file's own timeline (the one
+    // the sheet previewed), so that file is prepared once more with the range, never queued whole.
+    const trimmed = getVideoTrim(file) !== undefined;
+    const atPick = trimmed ? undefined : preparedAtPick(file, deps.ceiling);
+    if (trimmed && preparedAtPick(file, deps.ceiling)) {
+      console.info(
+        `[PUBLISH-QUEUE] media ${i + 1} was prepared at pick but trimmed since: prepared again with its range`
+      );
+    }
     if (atPick) {
       console.info(`[PUBLISH-QUEUE] media ${i + 1} was prepared when it was picked: kept as is`);
       out.push({ file: atPick.file, prepared: preparedShapeOf(atPick) });
@@ -102,7 +110,6 @@ export async function prepareOversizedVideos(
     }
     // A TRIMMED video is prepared here whatever its size: the queue keeps the RAW file, and the
     // range lives on the composer's File object only, so a raw queue would publish the whole clip.
-    const trimmed = getVideoTrim(file) !== undefined;
     if ((file.size <= deps.ceiling && !trimmed) || !(await deps.isVideo(file))) {
       out.push(null);
       continue;

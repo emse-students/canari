@@ -1012,7 +1012,7 @@
                   onclick={() => removeFile(i)}
                 />
               {/if}
-              {#if !publishing && file.type.startsWith('video/')}
+              {#if !publishing && !fileThumbIcons[i] && mayBeVideo(file)}
                 <MediaTrimChip trimmed={isTrimmed(file)} onclick={() => (trimTarget = file)} />
               {/if}
               <MediaCaptionChip
