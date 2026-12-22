@@ -70,7 +70,14 @@ describe('the profile Minesweeper block', () => {
     expect(
       medalsRow().compareDocumentPosition(pillsRow()) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
-    for (const row of [medalsRow(), pillsRow()]) expect(row.className).toContain('justify-center');
+    for (const row of [medalsRow(), pillsRow()]) {
+      const classes = row.className.split(/\s+/);
+      for (const c of ['hidden', 'has-[a]:flex', 'justify-center', 'sm:justify-start'])
+        expect(classes).toContain(c);
+    }
+    expect(q('[data-testid="profile-minesweeper-highlights"]')!.className.split(/\s+/)).toContain(
+      'has-[a]:mt-2'
+    );
     expect(medalsRow().querySelectorAll('[data-testid="medal-strip"] li')).toHaveLength(5);
     for (const a of document.querySelectorAll('a')) expect(a.className).not.toContain('mt-2');
   });

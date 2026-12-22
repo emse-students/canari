@@ -14,10 +14,9 @@
 </script>
 
 <!--
-  THE PROFILE'S MINESWEEPER BLOCK (owner, 2026-12-22: the one lopsided row was "bancal"): the medals on their OWN row,
-  the two pills ("Demineur #N", "N succes") on a second row, both centred under the name (left-aligned with it from
-  `sm`, where the header is). Each part loads and hides itself, so a row with nothing in it is `hidden` until it holds a link (no gap,
-  no height) and the whole block takes no margin until something is drawn.
+  THE PROFILE MINESWEEPER BLOCK (owner, 2026-12-22): the medals on their own row, the two pills on a second row, both
+  centred under the name (left-aligned from `sm`, like the header). Each part loads and hides itself, so a row is
+  `hidden` until it holds a link, and the block takes no margin until something is drawn.
 -->
 <div class="flex flex-col gap-2 has-[a]:mt-2" data-testid="profile-minesweeper-highlights">
   <div

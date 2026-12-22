@@ -1780,6 +1780,8 @@ one is a fourth action or a name shown nowhere else, and both are now measurable
 was `truncate`d by choice - the label fit until the active state made it bold, so it is a width
 defect rather than a clipping decision.
 
+**The profile header's details are centred under the name below `sm` (left-aligned from `sm`), and the Minesweeper block is two rows (2026-12-22):** the medal strip on its own row, then the "Démineur #N" and "N succès" pills, each row `hidden` until it holds a link (`ProfileMinesweeperHighlights`).
+
 ## 21. The comment box cut the one sentence with nothing behind it
 
 **A placeholder is the only text in the app with nothing to tap through to.** A list row that
