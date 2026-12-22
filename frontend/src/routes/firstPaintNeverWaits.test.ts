@@ -33,6 +33,7 @@ vi.mock('$lib/posts/api', async (importOriginal) => ({
 vi.mock('$lib/stores/auth', () => ({
   recoverSessionWithoutSavedUser: () => hoisted.refresh!(),
   leaveAfterPassingEnding: () => false,
+  startPendingRevocationRetry: () => {},
 }));
 vi.mock('$lib/utils/sessionProfileCheck', () => ({ checkSessionUserInBackground: vi.fn() }));
 vi.mock('$app/navigation', () => ({ goto: (...a: unknown[]) => hoisted.goto(...a) }));
