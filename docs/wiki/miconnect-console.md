@@ -59,7 +59,7 @@ row-keyed one resolving the uuid and calling it.
   `GET /core/groups/{uuid}/` for the member list.
 - **The risk this scope adds**: authentik's `add_user_to_group` is global, so a token holding it can
   put anyone into the superuser group and take the whole estate. The 1.8.1 lesson
-  ([authentik](infrastructure/authentik.md#the-profile-editors-one-write-path-181)) applies
+  ([authentik](infrastructure/authentik-blueprints.md#the-profile-editors-one-write-path)) applies
   unchanged: **do not grant the permission, route the write through a flow whose policy decides.**
   **Owner, 2026-12-08: ALL groups are manageable EXCEPT those granting superuser** (chosen over the
   allowlist this page first recommended). So the policy is a DENYLIST of two things, and it is the

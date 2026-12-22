@@ -1,5 +1,4 @@
 [
-  ".github/scripts/tests/miconnect-flow-shell.test.mjs -> docs/wiki/infrastructure/authentik.md \"No flow page when nothing is owed\" (no such heading)",
   ".github/scripts/tests/rolling-fixture/rolling-upstream-lists.sh -> docs/wiki/backlog.d/p2-service-to-service-calls-bypass-the-rotation.md (no such page)",
   ".github/workflows/scheduled.yml -> docs/wiki/cicd.md \"The host runs what was released\" (no such heading)",
   "apps/call-service/src/p2p.rs -> docs/wiki/frontend/modules/calls.md \"One device per user: the relay's ! wire\" (no such heading)",
@@ -8,7 +7,6 @@
   "apps/chat-delivery-service/src/utils/self-conversation.ts -> docs/wiki/legacy-compatibility.md \"Mes notes\" (no such heading)",
   "apps/chat-gateway/src/main.rs -> docs/wiki/legacy-compatibility.md \"the presence ids in a URL\" (no such heading)",
   "apps/core-service/src/account-erasure/account-erasure.service.ts -> docs/wiki/account-erasure.md#operating-it (no such anchor)",
-  "apps/core-service/src/auth/auth.controller.ts -> docs/wiki/infrastructure/authentik.md \"Signing out of Canari ends MiConnect\" (no such heading)",
   "apps/core-service/src/auth/auth.controller.ts -> docs/wiki/legacy-compatibility.md \"an OIDC callback with no PKCE verifier\" (no such heading)",
   "apps/core-service/src/auth/handoff/handoff-redeem.contract.spec.ts -> docs/wiki/backlog.d/ecosystem-sign-in-handoff-sky-cercle-migallery.md \"The contract MiGallery implements\" (no such heading)",
   "apps/core-service/src/auth/restore/restore-challenge.ts -> docs/wiki/sessions.md \"an empty key can fail OPEN or CLOSED\" (no such heading)",

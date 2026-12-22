@@ -376,7 +376,7 @@ confonde pas les deux a l'ecran. La remise a zero se fait **uniquement a la dema
 `scheduled.yml` -> `job=dev-reset` (d'abord avec `dry_run=true`). C'est destructif pour dev et pour
 rien d'autre : tout ce qui a ete tape dans dev disparait, y compris votre droit d'administrateur,
 que vous vous redonnez ensuite par une requete SQL
-([dev-environment](../wiki/infrastructure/dev-environment.md#3-the-data-a-fictional-seed-and-nothing-from-production-owner-2026-10-16)).
+([dev-environment](../wiki/infrastructure/dev-environment.md#the-data-a-fictional-seed-and-nothing-from-production)).
 
 **Dev partage les images backend de la production**, deliberement : une difference de comportement
 entre les deux estates ne peut donc jamais s'expliquer par un build different. Le frontend est

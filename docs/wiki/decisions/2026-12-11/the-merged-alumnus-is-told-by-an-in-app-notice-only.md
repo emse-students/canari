@@ -19,7 +19,7 @@ runs at the duplicate's next Alumni sign-in, inside the flow.
 
 **What it does not do.** It is not sent when the target has no Canari account or was erased (nobody to tell, logged),
 nor twice (only the call that closes the row sends it), nor does its failure undo the merge (logged at
-error). Mechanism: [miconnect-sign-in-paths](../../infrastructure/miconnect-sign-in-paths.md#telling-the-merged-alumnus-2026-12-11).
+error). Mechanism: [miconnect-sign-in-paths](../../infrastructure/miconnect-sign-in-paths.md#telling-the-merged-alumnus).
 
 **Not sent when the target was erased meanwhile** (read from the closing UPDATE, as the site jobs are):
 nobody is left to tell, and it is logged with the reason.

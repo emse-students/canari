@@ -40,7 +40,7 @@ export const OIDC_MOBILE_POST_LOGOUT_URI = appDeepLink(OIDC_SIGNED_OUT_HOST);
  * Google Play rejects App Link domains that are not reachable without redirect.
  *
  * `canari.emse.fr` is claimed ADDITIVELY (phase 2 of the estate migration, see
- * docs/wiki/infrastructure/estate-migration.md#the-deep-links-are-the-one-thing-a-redirect-cannot-fix):
+ * docs/wiki/infrastructure/estate-migration.md#public-names-and-the-legacy-name):
  * both hosts stay claimed for several releases, an installation never updated keeps opening
  * `canari-emse.fr` for ever, and no date is set here for dropping it.
  */

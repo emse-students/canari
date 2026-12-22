@@ -65,7 +65,7 @@ The edge is everything between a browser and the application containers: Cloudfl
 
 ## See also
 
-- [cloudflare-edge](infrastructure/cloudflare-edge.md), including [no script runs unless the policy names it](infrastructure/cloudflare-edge.md#no-script-runs-unless-the-policy-names-it-2026-10-22) and [the 22h tunnel band](infrastructure/cloudflare-edge.md#the-tunnel-drops-in-the-22h-band-and-nothing-on-this-page-can-fix-it)
+- [cloudflare-edge](infrastructure/cloudflare-edge.md), including [no script runs unless the policy names it](infrastructure/cloudflare-edge.md#no-script-runs-unless-the-policy-names-it) and [the 22h tunnel band](infrastructure/cloudflare-edge.md#the-tunnel-drops-in-the-22h-band)
 - [nginx](infrastructure/nginx.md), [chat-gateway](services/chat-gateway.md#cors), [mobile](frontend/mobile.md#fcm-message-cache)
 - [estate-migration](infrastructure/estate-migration.md), [auth](frontend/modules/auth.md#wp-reconnect-1---the-ladder-that-stopped-and-the-two-silences-under-it), [cicd](cicd.md)
 - [weak-network audit](frontend/weak-network-audit-2026-11-10.md#36-fixed-server---post-mlspushregister-shared-one-rate-limit-bucket-with-the-whole-estate)

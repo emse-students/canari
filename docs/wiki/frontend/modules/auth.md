@@ -552,7 +552,7 @@ this release) has none, so its first sign-out is `local-only` and says so.
 
 The "Rester connecte" vault, `mls.bin` and the message database are untouched, as before. The
 provider half (flow, `logout` redirect URIs) and why authentik needs the hint are on
-[authentik](../../infrastructure/authentik.md#signing-out-of-canari-ends-the-miconnect-session-2026-10-14).
+[authentik](../../infrastructure/authentik.md#rules-in-force).
 Tests: `stores/auth.miconnectSignOut.test.ts`, `mobile/oidcSignOutRegistration.test.ts`,
 `mobile/deepLinkHostsDeclared.test.ts`.
 

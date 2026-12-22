@@ -5,7 +5,7 @@ blueprints applied. Every check goes through authentik's REAL flow executor over
 browser does, so the stage bindings, their policies and the reputation scores are the ones
 production runs. It prints `PASSWORD-GUARD-OK` when every assertion held and raises otherwise.
 
-What it proves (docs/wiki/infrastructure/authentik.md, "Signing in without the CAS"):
+What it proves (docs/wiki/infrastructure/authentik.md, "Rules in force"):
   * `password-login` and `default-authentication-flow` refuse a SUPERUSER before the password page,
     even one whose password is right;
   * `password-login` asks an account that has a second factor for it, and lets one without through

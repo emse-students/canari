@@ -632,7 +632,7 @@ from the server (`/api/lives/limits`, `/rules`), so no build carries it.
 **What the legal edit does not do.** Canari has no terms version a member accepts: the CGU and the
 policy carry their `updated` date and nothing else, so this edit asks no member to re-accept anything.
 The one terms version that IS accepted, MiConnect's `cgu_version`, belongs to `/legal/miconnect`
-([authentik](infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16)),
+([authentik](infrastructure/authentik-terms-of-use.md)),
 which this edit does not touch.
 CGU section 14 and privacy section 12 both promise a notice 15 days before a substantial change
 takes effect; no code sends such a notice, and none was sent for the replays (the switch went on

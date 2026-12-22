@@ -188,7 +188,7 @@ the intermittent Messenger preview failure, whose cause the access log could not
   would have cached the degraded page at the edge. `$ssr_cache_control` (a map on
   `$upstream_http_x_canari_degraded`) makes it `no-store` for a degraded page (and lets the sitemap keep its own `public, max-age=3600` through `$ssr_cache_control_declared`); `static-headers.test.mjs`
   reads the map and refuses any other arm. The access log gained five fields to say which case a hit
-  was: [logging](../infrastructure/logging.md#the-access-log-diagnostic-fields-2026-10-18).
+  was: [logging](../infrastructure/logging.md#the-access-log-diagnostic-fields).
 
 **DECIDED BY THE USER (2026-10-23, with the share sheet of [sharing S6](sharing.md#a-post-or-a-reel-shared-from-its-sheet---lot-s6)):
 the preview stays as it is.** Every published association post unfurls its text and picture to
@@ -408,7 +408,7 @@ services this page itself lists as being on that path - had never been passed it
 route answered `403` and no photo could have rendered whatever else was true. **A hazard written
 down against one service on a path does not cover the path.** Every deployed estate is now held to
 production's key set by `compose-wiring.test.sh`
-([dev-environment](../infrastructure/dev-environment.md#the-consequence-nobody-had-written-down-a-media-path-cannot-be-rehearsed-here-2026-09-22)).
+([dev-environment](../infrastructure/dev-environment.md#the-data-a-fictional-seed-and-nothing-from-production)).
 
 ## Related
 

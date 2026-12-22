@@ -322,7 +322,7 @@ which is how three chains came to each re-derive the same fact:
 5. MiConnect's blueprints: a pre-release DRY-RUNS them against the production MiConnect, and a
    stable APPLIES them before `prod-released` moves. The same runner lives on MiConnect's host, so
    `apply-blueprints.sh` reaches the worker container directly. The fresh-instance gate before both
-   is the CI job `test-miconnect-blueprints` ([authentik](infrastructure/authentik.md#the-configuration-is-code-infrastructureauthentikblueprints-2026-09-30)),
+   is the CI job `test-miconnect-blueprints` ([authentik](infrastructure/authentik-blueprints.md)),
    a two-leg matrix since 2026-11-25 - `fresh` (an empty authentik, budget 40 min since 2026-11-29:
    its last ten runs took 12.8-18.1 min and two were cancelled at the old 20) and `upgraded` (main's
    blueprints first, budget 35 min, max 21.3 over the same runs) - in parallel,
@@ -361,7 +361,7 @@ exit 0) and the estate's rollback goes on - authentik's migrations do not run ba
 release's blueprints are then NOT applied** onto the newer authentik: the step's output is
 `outcome=kept-newer`, and "Apply MiConnect's blueprints" is skipped on it (the health check after
 still runs). A pre-release passes `--newer refuse`, so the test stack never skips rehearsing the
-upgrade the stable will make ([authentik](infrastructure/authentik.md#the-release-deploys-miconnects-version-2026-11-13)).
+upgrade the stable will make ([authentik](infrastructure/authentik-release-deploy.md)).
 **The guard exists only in releases that carry it**: a rollback to a release OLDER than the one that
 introduced MiConnect's deploy (#3486) runs that release's own `serve-prod.yml`, which has no MiConnect
 step and no `kept-newer` output, so its "Apply MiConnect's blueprints" writes its OLD blueprints onto
@@ -1259,7 +1259,7 @@ mentioned. Everything about the estate itself is on
 
 `scheduled.yml`'s `dev-reset` job empties dev and loads the fictional seed, on demand only (no cron,
 not part of `all`), behind the same gate. Nothing copies production's data into dev since 2026-10-16
-([dev-environment](infrastructure/dev-environment.md#3-the-data-a-fictional-seed-and-nothing-from-production-owner-2026-10-16)).
+([dev-environment](infrastructure/dev-environment.md#the-data-a-fictional-seed-and-nothing-from-production)).
 
 ### Housekeeping: only what Canari owns (2026-12-03)
 
@@ -1360,7 +1360,7 @@ answer; the message names it, and says "second factor" only for an `ak-stage-aut
 
 **The smoke account accepts MiConnect's terms, as a person does (2026-11-18).** Since #3839 the dev
 provider names the terms flow (`miconnect-authorization`,
-[authentik](infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16))
+[authentik](infrastructure/authentik-terms-of-use.md))
 as its authorization flow, so an account whose `cgu_version` is not the current text gets one
 `ak-stage-prompt` after the sign-in flow. The `v1.7.1-alpha.1` deploy died on it ("a stage this account
 cannot answer: ak-stage-prompt"). The script now recognises THAT prompt and no other - an
@@ -2171,7 +2171,7 @@ runs `docker compose up`, all of which a GitHub-hosted runner could do over SSH.
 The migration target does not accept SSH from GitHub-hosted runners (a per-port filter upstream of the
 host, not a ban on one address), so a GitHub-hosted runner has no route in at all. The measurement
 is on
-[estate-migration](infrastructure/estate-migration.md#canari---moved-2026-09-24-it-was-two-estates-and-a-ci-runner-not-one-estate).
+[estate-migration](infrastructure/estate-migration.md#shape).
 
 **So the model is the same in all five repositories, and it is one sentence: `release.yml` is the
 only thing that deploys, and its deploy job runs on the machine it deploys to. Nothing deploys
@@ -2669,7 +2669,7 @@ rehearse the upgrade in place and record it in `infrastructure/dev/version-gap.y
 `evidence: in_place_upgrade`. That lifts production's arm only. The identity provider's database
 has no rehearsal mechanism, so its major moves by a person's pull request, which carries the data
 migration. #2742 itself went that way on 2026-10-31: closed, and its 16 -> 18 shipped by hand with its
-operation ([authentik](infrastructure/authentik.md#postgresql-16---18-2026-10-31)).
+operation ([authentik](infrastructure/authentik.md#database-and-backup)).
 
 ### A Dependabot cargo bump that is incomplete by construction is completed and merged (WP-RUST-LOCK-AUTOMERGE, 2026-10-18)
 
@@ -2828,7 +2828,7 @@ fails on any failed check, rolled back or not, so no Canari stable ships while p
 cannot take the pin and pass its checks - and a pre-release whose test stack fails keeps `dev-deployed`
 where it was, which gate 4 then reads as "no stable". The test stack had to be recreated by hand on
 the version it runs before the first pre-release after the merge, and was, on 2026-11-20
-([the order](infrastructure/authentik.md#the-order-the-hand-step-then-the-merge)).
+([the order](infrastructure/authentik-release-deploy.md#rules-in-force)).
 
 ONE script, `infrastructure/authentik/deploy-stack.sh`, restarts only when the image a container
 RUNS differs from the pin (durable state, never a clock), dumps the database first, checks Docker's
@@ -2838,7 +2838,7 @@ own system migrations) - and FAILS the job (exit 2, with the
 hand procedure, when the rollback itself fails or cannot decide). No new secret and no new route: the
 runner already lives on the host, as for `Apply MiConnect's blueprints`; what it needs is read and
 write access to each stack's `.env` (granted 2026-11-13), and it refuses by name without it. The mechanism,
-each decision and its test: [authentik](infrastructure/authentik.md#the-release-deploys-miconnects-version-2026-11-13).
+each decision and its test: [authentik](infrastructure/authentik-release-deploy.md).
 
 **And a daily job asks the host what it runs**: `scheduled.yml`, job `drift`, four read-only reports.
 The third-party images every RELEASED compose file pins (production and MiConnect from
@@ -2852,7 +2852,7 @@ runs in the `production` environment, as the deploy it mirrors, with `deployment
 in `infrastructure/deploy/image-drift-known.txt`, and red after. No fifth visible workflow: it is
 one more job on the 07:30 slot, and it cannot overlap a deploy because the one runner runs one job at
 a time (it does NOT join `cd-deploy`, where a queued report could cancel a waiting deploy)
-([authentik](infrastructure/authentik.md#the-daily-report-does-the-host-run-what-was-released-and-was-miconnect-edited-by-hand)).
+([authentik](infrastructure/authentik-release-deploy.md#the-daily-drift-report)).
 
 ### Native and identity-provider manifests (2026-10-23)
 
@@ -3744,7 +3744,7 @@ asserted per target, never assumed from the file name.
 - **2026-11-23, the image scan red on every pull request from ~02:00Z: 14 HIGH krb5 advisories on Debian `1.21.3-5+deb13u1`**, each reported on the six binary packages of source krb5 in `goauthentik/server:2026.8.6` (84 findings), fixed by Debian `1.21.3-5+deb13u2`. Read from ghcr.io that day, no authentik tag is newer than 2026.8.6 and its digest is still the 2026-11-20 build, so there was no pin to move to. The libraries are there for authentik's optional Kerberos source (`gssapi`, `python-kadmin-rs`), and no Kerberos source, LDAP source or LDAP provider is configured (counted read-only in both estates' authentik databases that day: 0 each); nine advisories are in kadmind and two in the KDC, neither shipped in the image, one in ticket authdata a Kerberos service verifies, and two in the ASN.1 decoder a client shares, reachable only if authentik speaks Kerberos. **Allowlisted by purl** (14 entries, the six Debian purls each, separate from the Alpine `krb5-libs` entries with the same ids), retiring with the next authentik release that ships deb13u2, or an in-place rebuild of the 2026.8.6 tag (the pin is a tag, not a digest). The pin did not move, so gate 8 and the dev pass are not newly owed.
 - **2026-11-25, the image scan red on main and every pull request from ~08:15Z: `CVE-2026-124851`**, Debian `libzstd1 1.5.7+dfsg-1` (HIGH, fixed by `1.5.7+dfsg-1+deb13u1`, DSA-6657-1) in `goauthentik/server:2026.8.6`; no authentik release is newer (2026.11.0 is an rc) and the tag is still the 2026-11-20 digest. The flaw leaks the decoder's internal buffer into the DECOMPRESSED output, so it needs an attacker who supplies zstd data and reads the result. Measured in the image (ELF `DT_NEEDED`, `ldd`): only `libcrypto.so.3` links libzstd, for TLS certificate decompression (RFC 8879), which authentik's TLS client offers (`compress_certificate: zlib, zstd` in a handshake run in the image) - but a decompressed certificate is parsed locally and never returned to the peer. Python 3.14 is built without `_zstd`, urllib3 and aiohttp advertise `gzip,deflate` only, no `zstandard` package is installed, and the Go binary links no libzstd. **Allowlisted by purl** (`pkg:deb/debian/libzstd1@1.5.7+dfsg-1`), retiring with the next authentik release or an in-place rebuild of the tag that ships deb13u1 (the allowlist entry retires itself with the bump: [scan](#container-images-are-scanned-2026-10-23)). A patched authentik image (the adminer route) was not taken: the advisory does not reach us, and it would put a third-party identity provider's rebuild, push and gate-8 preflight on every release. **Owed later, not today:** postgres, nginx and redis (Alpine `zstd-libs 1.5.7-r2`) and `debian:bookworm-slim` (`1.5.4+dfsg2-5`) carry affected versions too; no fix is published for their distribution yet, so `--ignore-unfixed` hides them, and they will go red on their own the day one is.
 - **2026-12-04, the dependency audit red on every pull request: DOMPurify `GHSA-hrxw-jjj6-2g2j` and `GHSA-qm7q-q8h9-jg8q` (frontend, via jsPDF) and OpenSSL `CVE-2026-107494`, `CVE-2026-124709` on Debian `3.5.7-1~deb13u3` (HIGH, fixed in `3.5.10-1~deb13u1`) in `goauthentik/server:2026.8.6`.** DOMPurify moved to `^3.5.1`. The OpenSSL half has no digest to move to: authentik `2026.8.7` and `2026.11.0` carry the same OpenSSL (read with `dpkg -l` in each image), so both ids are **allowlisted by purl** on the four packages (`openssl`, `openssl-provider-legacy`, `libssl3t64`, `libssl-dev`), both being OpenSSL QUIC code paths the image never uses; they retire with the first authentik release carrying 3.5.10-1~deb13u1.
-- **2026-12-05, authentik 2026.11.0 (#4228) retired the 15 Debian krb5 and zstd entries** (deb13u2 and deb13u1 in the image), named dead by the scan of the bump's own pull request and deleted in it; setuptools 70.3.0 and the OpenSSL pair stay. The gate's `nginx:1.31.10-alpine` (#4229, same pull request) carries `libxml2 2.13.9-r3`, so the six libxml2 entries cover r3 too ([authentik](infrastructure/authentik.md#authentik-202611-2026-12-05-what-changed-the-rollout-the-way-back)). Four purls were ADDED in the same pull request, each a QUIC-only OpenSSL advisory on a package version the scan found: `pkg:apk/alpine/libcrypto3@3.5.9-r1` and `pkg:apk/alpine/libssl3@3.5.9-r1` (the gate's `nginx:1.31.10-alpine`) under CVE-2026-124709 (fixed in Alpine's 3.5.9-r2) and CVE-2026-107494 (fixed in 3.5.10-r0) - nginx is not built for and not asked to `listen ... quic`; and `pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1` (authentik 2026.11.0, which moved that one package from 3.5.7-1~deb13u3) under the same two CVEs, fixed in Debian 3.5.10-1~deb13u1 - authentik opens no QUIC listener and dials no QUIC peer (Python ssl, Go crypto/tls and libpq over TCP). The rescan retires each when a rebuilt image drops the version.
+- **2026-12-05, authentik 2026.11.0 (#4228) retired the 15 Debian krb5 and zstd entries** (deb13u2 and deb13u1 in the image), named dead by the scan of the bump's own pull request and deleted in it; setuptools 70.3.0 and the OpenSSL pair stay. The gate's `nginx:1.31.10-alpine` (#4229, same pull request) carries `libxml2 2.13.9-r3`, so the six libxml2 entries cover r3 too ([authentik](infrastructure/authentik-release-deploy.md#rules-in-force)). Four purls were ADDED in the same pull request, each a QUIC-only OpenSSL advisory on a package version the scan found: `pkg:apk/alpine/libcrypto3@3.5.9-r1` and `pkg:apk/alpine/libssl3@3.5.9-r1` (the gate's `nginx:1.31.10-alpine`) under CVE-2026-124709 (fixed in Alpine's 3.5.9-r2) and CVE-2026-107494 (fixed in 3.5.10-r0) - nginx is not built for and not asked to `listen ... quic`; and `pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1` (authentik 2026.11.0, which moved that one package from 3.5.7-1~deb13u3) under the same two CVEs, fixed in Debian 3.5.10-1~deb13u1 - authentik opens no QUIC listener and dials no QUIC peer (Python ssl, Go crypto/tls and libpq over TCP). The rescan retires each when a rebuilt image drops the version.
 
 **2026-12-16, the image scan red on every pull request: Go stdlib CVE-2026-97044, -97047, -97048, -97049, -97053** (HIGH, fixed in Go 1.26.12 and 1.27.5) in `gosu`, in both postgres pins (`postgres:18-alpine`), and shadow `CVE-2026-150246` (`login.defs`, `passwd`, fixed in Debian 1:4.17.5-0+deb13u1) in `ghcr.io/goauthentik/server:2026.11.0`. No digest to bump to: the newest `18-alpine` still ships gosu 1.20 (the latest gosu release) on Go 1.24.6, and 2026.11.0 is the latest authentik (2026.5.10 and 2026.8.7 are older branches). **Allowlisted by purl, with their reasons** (gosu runs once and `exec`s postgres; the shadow tools need AccountsService or a shell nobody has in the container); each retires with its pin. **The patched adminer image is gone** (the same day): the scan's no-op warning named every upgrade of `Dockerfile.adminer` (libxml2, OpenSSL, busybox, ssl_client, sqlite-libs), so the file was deleted and production's `adminer` service is `adminer:6.3.2@sha256:e015fdd6...` again, `pinned`, moved by Dependabot's docker-compose ecosystem. The next release replaces the `canari/adminer` container with upstream's (a short gap on a console only a global admin opens, once).
 

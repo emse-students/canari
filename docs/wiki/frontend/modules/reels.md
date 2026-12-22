@@ -1435,7 +1435,7 @@ video` at error level (`ReelSlide.svelte`), which reaches the in-app log - the r
 this in the database. **What is owed to the user:** the copy should DELETE reels (with their
 `post_notifications`, as the expiry worker does) instead of emptying them; a deletion in the copy
 script waits for the user's yes. Since 2026-10-16 that copy reaches only a developer's LOCAL stack -
-dev holds a fictional seed with no reel ([dev-environment](../../infrastructure/dev-environment.md#what-the-copy-was-kept-so-nobody-rebuilds-it)).
+dev holds a fictional seed with no reel ([dev-environment](../../infrastructure/dev-environment.md#the-reset-and-what-it-keeps)).
 
 ## Saving before the deletion (C6)
 

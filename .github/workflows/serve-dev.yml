@@ -136,7 +136,7 @@ jobs:
       # up changes the tag and nothing else; a stack whose files differ from what runs is refused here
       # with the exact hand command. `rehearsal`: the test stack must start from the version PRODUCTION
       # runs, or this pre-release would rehearse an upgrade the stable never makes - both tags named.
-      # docs/wiki/infrastructure/authentik.md, "The order: the hand step, then the merge".
+      # docs/wiki/infrastructure/authentik-release-deploy.md, "Rules in force".
       - name: Refuse early what would stop the test MiConnect's upgrade
         working-directory: ${{ env.DEV_DEPLOY_PATH }}
         # The base URL the deploy writes as AUTHENTIK_WEB__BASE_URL, which authentik 2026.11 fills its

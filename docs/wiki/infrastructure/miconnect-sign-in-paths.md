@@ -1,13 +1,10 @@
-# MiConnect sign-in paths: every way in, and what each one asks (2026-11-25)
+# MiConnect sign-in paths: every way in, and what each one asks
 
-The owner's request of 2026-11-25: someone who signs in with Alumni, then says they have a School
-account, had to sign in with Alumni AGAIN. *"Le but est de ne pas avoir à se connecter plusieurs
-fois, et avoir l'expérience la plus fluide possible. Trace tous les cas possibles sur un diagramme,
-et corrige toutes ces redondances."* This page is that diagram, the count of what each path asks
-before and after the fix, what was fixed and why it is safe, and what is still left.
+**Purpose.** The diagram of every way a person signs in through MiConnect (authentik), what each path
+asks, and the security boundary of the Alumni link. Goal: nobody signs in twice for one application.
 
 The blueprints are in `infrastructure/authentik/blueprints/` and the mechanisms are on
-[authentik](authentik.md#the-alumni-sso-as-built-for-180-d42-d49-owner-2026-11-23). The decisions
+[authentik](authentik-alumni-and-gates.md#the-alumni-sso-as-built). The decisions
 they implement (D42-D51) are on [profiles-and-access](../profiles-and-access.md).
 
 ## The diagram
@@ -15,8 +12,7 @@ they implement (D42-D51) are on [profiles-and-access](../profiles-and-access.md)
 Every application (Canari web and native, MiGallery, Le Cercle, Sky, the wiki) starts
 the same way: an OIDC authorization at `/application/o/authorize/`. The Canari sign-in handoff to
 Sky, MiGallery and Le Cercle, when core-service refuses it (`alumni_link_required`,
-`alumni_cotisant_required`), opens the site through that same authorization. The diagram shows the
-paths AFTER the fix; the dashed edges are what was removed.
+`alumni_cotisant_required`), opens the site through that same authorization.
 
 ```mermaid
 flowchart TD
@@ -47,63 +43,48 @@ flowchart TD
   GATE -- yes --> END["The application"]
   GATE -- no --> DENYG["Deny: reserved to cotisants"]
   SETTINGS["Settings > Sources: Connect<br/>(or a direct visit, signed in)"] --> D49["D49 confirmation page<br/>(names the account)"] --> AF4(("Alumnforce sign-in")) --> SET["Successfully linked: Settings"]
-  ROUTE -. "before: login page again, click CAS" .-> CAS2
-  LINKFLOW -. "before: D49 page, then Alumnforce AGAIN" .-> SET
-  STEP -. "before: D49 page, Alumnforce, Settings,<br/>then sign in to the application again" .-> SET
 ```
 
 ## Every path, counted
 
-A = an Alumnforce sign-in (with Alumnforce's own second factor), C = a CAS sign-in (silent when the
-CAS session is still alive), "pages" = MiConnect pages that ask a click, "ends" = where the person
-lands. Pages that ask something new (the terms of a new version, the enrolment pages, the routing
-choice, a deny) are counted only where they changed.
+A = an Alumnforce sign-in (with its own second factor), C = a CAS sign-in (silent while the CAS
+session lives), "pages" = MiConnect pages that ask a click.
 
-| # | Entry, state, button | Before: prompts / extra pages / ends | After: prompts / extra pages / ends |
-| --- | --- | --- | --- |
-| P1 | App, signed out, CAS, linked or CAS-only account, no D44 due | C / - / app | unchanged |
-| P2 | App, already signed in to MiConnect | - / - / app | unchanged |
-| P3 | App, signed out, Alumni, account already linked (CAS+Alumni or `alumni-`) | A / - / app (or the cotisant deny) | unchanged |
-| P4 | App, signed out, Alumni, duplicate marked for merge (D48) | A / - / the target in the app, or the deny page | unchanged |
-| P5 | App, signed out, Alumni, no link, "I have none" | A / routing, 2 enrolment pages / app | unchanged (each page asks something new) |
-| **P6** | **App, signed out, Alumni, no link, "I have a School account"** (the owner's case) | **A, C, A / routing, the login page AGAIN (click CAS), D49 tick, Settings, back to the app, sign in again / Settings** | **A, C / routing / app** when the names agree; **A, C / routing, one page naming both / app** when they differ |
-| P7 | P6, the CAS identity has no MiConnect account yet | P6 + 2 enrolment pages | P6 after + 2 enrolment pages, ends in the app |
-| **P8** | **App, CAS, D44 reminder due** (once per session) | **C, A / reminder, D49 tick, Settings, back to the app, sign in again / Settings** | **C, A / reminder / app** |
-| **P9** | **App, CAS, D44 block due** | **C, A / block, D49 tick, Settings, back to the app, sign in again / Settings** | **C, A / block / app** |
-| P10 | Canari handoff refused `alumni_link_required` | becomes P9 through the site's own sign-in | P9 after |
-| P11 | Settings > Sources "Connect" (signed in) | A / D49 tick / Settings | unchanged: Settings is where the person started, and D49 asks this page |
-| P12 | Direct visit to `/source/saml/alumni/`, signed in | A / D49 tick / Settings | unchanged |
-| P13 | Direct visit to MiConnect, signed out | C or A / - / Canari (the brand's rule) | unchanged |
-| P14 | MiGallery or Le Cercle after the window, not cotisant this year | A or C / - / deny | unchanged (an answer, not a redundancy) |
+| # | Entry, state, button | Prompts / extra pages / ends |
+| --- | --- | --- |
+| P1 | App, signed out, CAS, linked or CAS-only account, no D44 due | C / - / app |
+| P2 | App, already signed in to MiConnect | - / - / app |
+| P3 | App, signed out, Alumni, account already linked (CAS+Alumni or `alumni-`) | A / - / app (or the cotisant deny) |
+| P4 | Alumni, duplicate marked for merge (D48) | A / - / the target in the app, or the deny page |
+| P5 | Alumni, no link, "I have none" | A / routing, 2 enrolment pages / app |
+| P6 | Alumni, no link, "I have a School account" | A, C / routing / app when the names agree; A, C / routing, one page naming both / app when they differ |
+| P7 | P6, the CAS identity has no MiConnect account yet | P6 + 2 enrolment pages, ends in the app |
+| P8 | App, CAS, D44 reminder due (once per session) | C, A / reminder / app |
+| P9 | App, CAS, D44 block due | C, A / block / app |
+| P10 | Canari handoff refused `alumni_link_required` | becomes P9 through the site's own sign-in |
+| P11 | Settings > Sources "Connect" (signed in) | A / D49 tick / Settings |
+| P12 | Direct visit to `/source/saml/alumni/`, signed in | A / D49 tick / Settings |
+| P13 | Direct visit to MiConnect, signed out | C or A / - / Canari (the brand's rule) |
+| P14 | MiGallery or Le Cercle after the window, not cotisant this year | A or C / - / deny (an answer, not a redundancy) |
 
-The native app gains the most from P8-P9: the authorization runs in the system's authentication
-browser, which before stayed on MiConnect's settings page; it now ends on the app's redirect URI.
+P11-P12 end on Settings because that is where the person started, and D49 asks that page. The native
+app's authorization runs in the system's authentication browser and ends on the app's redirect URI.
 
-## The texts of the first connection (2026-12-11)
+## The texts of the first connection
 
-Owner, 2026-12-11: *"Tout, parcours compris"* - an alumnus's first connection must be short and clear.
-The audit counted every screen's words and listed 22 frictions; this PR fixes those that live in this
-repository (the other repositories' screens and the Alumnforce SAML promo are in the
-[backlog entry](../backlog.d/alumni-merge-sso-window-and-notices.md#p3---the-first-connection-of-an-alumnus-what-the-2026-12-11-pass-left)). One register ("tu"), no jargon
-(the CAS is "ton compte de l'École", to link is "relier"), and a public contact on every dead end:
-`bureau@rootz-emse.fr`. The rule behind the cotisant refusal is stated the way the owner asked: these
-services are reserved to students and to Mines Saint-Étienne Alumni members for the current calendar
-year; the length of a free window is never given as an argument.
+- **One register ("tu"), no jargon**: the CAS is "ton compte de l'École", to link is "relier", and
+  every dead end names the public contact `bureau@rootz-emse.fr`, because a refusal with no next
+  step is a dead end.
+- **The login buttons say who they are for**: "Élève ou personnel (compte de l'École)" and "Ancien
+  élève (compte Alumni)".
+- **The routing page lists "no School account any more" first**, because the person who lost it must
+  not read the CAS option first.
+- **The cotisant refusal states the rule**: these services are reserved to students and to Mines
+  Saint-Étienne Alumni members for the current calendar year; it says where to pay and that signing
+  in again re-reads it. The length of a free window is never given as an argument.
+- **The terms notice stays short**; the detail stays on the terms page it links.
 
-| Screen | Before (words) | After (words) | What changed |
-| --- | --- | --- | --- |
-| Login buttons | "CAS EMSE", "Mines Saint-Etienne Alumni" | "Élève ou personnel (compte de l'École)", "Ancien élève (compte Alumni)" | the buttons say who they are for |
-| Terms notice | about 100 | 34 | the detail stays on the terms page it links; the version is unchanged |
-| Terms checkbox | 19 | 6 | |
-| Enrolment, year label | 14 | 12 | the AST exception moved to a sub-text |
-| Enrolment, no box ticked | 27 | 13 | |
-| Alumni routing page | 12 + 2 options of 21 and 17 | 14 + the same two options, "no School account" FIRST | the person who lost their School account no longer reads the CAS option first; a help line names the contact for an old account |
-| Failed CAS return | 36, said "not your account" | 34 | offers the way back (the Alumni button) and the contact |
-| D44 reminder | 53 | 35 | no "when your School account disappears" to someone who left |
-| Cotisant refusal | 34 | 53 | names the membership of the current year, where to pay, and that signing in again re-reads it |
-| Link and merge refusals | no contact | the contact | "lier" became "relier" on every link page |
-
-## Telling the merged alumnus (2026-12-11)
+## Telling the merged alumnus
 
 When the admin's "Rattacher" (D48) completes - MiConnect merged the duplicate at its next Alumni
 sign-in, and the push or the reconciler closes the row - core-service
@@ -112,7 +93,7 @@ sign-in, and the push or the reconciler closes the row - core-service
 ([decision](../decisions/2026-12-11/the-merged-alumnus-is-told-by-an-in-app-notice-only.md)). The notice is sent only by the call that
 actually closes the row, and a delivery failure is logged at error and never undoes the merge.
 
-## What was fixed, and why each is safe
+## How the link paths work
 
 **1. The routing page links the identity Alumnforce already asserted (P6-P7; owner's decision of
 2026-11-25, option 1, [decisions](../decisions/owner-decisions-of-2026-11-25.md)).** When the person
@@ -232,14 +213,6 @@ backslash variant included), an impersonated session, a foreign token, the done 
 account already linked, a redirect leaving MiConnect) and a stale token meeting a CAS link. `test-enrollment-flow.py` step G checks the routing target
 and the parked identity, step M the merge through the shared comparison.
 
-**An abandoned first attempt (read on production 2026-11-25).** The enrolment page was served after
-the ACS, its executor was never called, and the browser went back to the pre-authentication page,
-which dropped the plan and cost a whole Alumnforce sign-in. Nothing in the enrolment page runs before
-its first executor call: it is authentik's static flow interface, which calls the executor as soon as
-its script loads, and the routing page is the plan's first stage, decided at that call. The back
-button discarding a plan is authentik's executor (a plan for another flow is cancelled), not
-something a blueprint can keep.
-
 ## What remains impossible, and its cost
 
 - **A link from the settings page or from the link step writes no membership read**: authentik
@@ -249,10 +222,12 @@ something a blueprint can keep.
 - **The homonym on a shared computer** (above): the owner's accepted residual risk of option 1.
 - **An authorization carrying `prompt=login` or an exceeded `max_age`** would ask for a sign-in again
   when resumed: authentik's authorize view decides that (`providers/oauth2/views/authorize.py`). No
-  MiConnect client sends either (read 2026-11-25).
+  MiConnect client sends either.
 - **The resume relies on authentik internals** (`SESSION_KEY_OVERRIDE_FLOW_TOKEN`, `FlowToken`,
   `PostSourceStage`, `_prepare_flow(None)`), core code, not Enterprise. An authentik upgrade that
   changes them turns `test-consent-flow.py` steps 10-12 red before any release applies it; the
-  other way would be the Enterprise Source stage ([authentik](authentik.md#the-alumni-sso-as-built-for-180-d42-d49-owner-2026-11-23)).
+  other way would be the Enterprise Source stage ([authentik](authentik-alumni-and-gates.md#the-alumni-sso-as-built)).
 
-Readings on production with a real Alumni account: considered passed (owner, 2026-12-07).
+## See also
+
+[authentik](authentik-alumni-and-gates.md#the-alumni-sso-as-built), [profiles-and-access](../profiles-and-access.md).

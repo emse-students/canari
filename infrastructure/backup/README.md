@@ -195,7 +195,7 @@ juste apres. La configuration commune aux quatre scripts est `backup-config.sh`.
 **Ce qui le signale : `backup-report.sh`**, chaque matin via le job `backups` de
 `scheduled.yml` - l archive et l instantane de la nuit, entiers et hors site, lus sur les
 artefacts et jamais sur un code de sortie. Le detail est dans le
-[wiki](../../docs/wiki/infrastructure/backup.md#five-nights-with-no-backup-at-all-2026-09-26-to-2026-09-30).
+[wiki](../../docs/wiki/infrastructure/backup.md#what-reports-it-backup-reportsh).
 
 **Le backend objet a migre de MinIO vers Garage le 2026-08-14** (MinIO n est plus maintenu en
 amont) - voir [docker](../../docs/wiki/infrastructure/docker.md). Le depot restic continue le

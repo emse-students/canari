@@ -2,8 +2,7 @@
 # Sourced, never run. The DECISIONS of the release's MiConnect deploy (deploy-stack.sh) and of the
 # daily drift report, as pure functions: every input is an argument or stdin, nothing here calls
 # docker, curl or the clock, so `.github/scripts/tests/authentik-release.test.sh` proves each verdict
-# without a host. The mechanism and its reasons: docs/wiki/infrastructure/authentik.md, "The release
-# deploys MiConnect's version".
+# without a host. The mechanism and its reasons: docs/wiki/infrastructure/authentik-release-deploy.md, "What one run does"
 
 # ak_service_image <compose-file> <service>
 # The `image:` of one service, as written (quotes stripped). Empty when the service or its image is

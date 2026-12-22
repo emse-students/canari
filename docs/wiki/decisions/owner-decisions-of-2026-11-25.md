@@ -28,7 +28,7 @@ Recorded so no question answered here is asked again.
     sous silence"*): an internal tool for a few hand-picked operators, not a member service. No new terms version
     was cut for it. Two days later the minor revision of the full text (`/legal/miconnect`) named it among the
     recipients, with what it receives, and asked nobody again ([item 3 of 2026-11-27](owner-decisions-of-2026-11-27.md));
-    the two-sentence notice still names no service. Where: [authentik](../infrastructure/authentik.md#the-reseau-console-of-the-mde-network-owner-2026-11-25),
+    the two-sentence notice still names no service. Where: [authentik](../infrastructure/authentik-applications.md#the-reseau-console-of-the-mde-network),
     [register M1](../compliance/register-of-processing.md).
 
 13. **MiConnect's in-app-browser `gate` is our own stack, not an install on the school's host** (owner, 2026-11-25): a

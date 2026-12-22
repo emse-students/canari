@@ -2560,7 +2560,7 @@ the eight `--text-*` tokens of `app.css` AND their `--text-*--line-height` multi
   project and every target, extensions included - an extension above the phone's iOS is never run), `project.yml`,
   the `Podfile`, and `bundle.iOS.minimumSystemVersion` in `tauri.conf.json` - plus the Rust prebuild's
   `IPHONEOS_DEPLOYMENT_TARGET` in `ios.yml`. `csp.test.ts` asserts them
-  ([cloudflare-edge](../infrastructure/cloudflare-edge.md#no-script-runs-unless-the-policy-names-it-2026-10-22)).
+  ([cloudflare-edge](../infrastructure/cloudflare-edge.md#no-script-runs-unless-the-policy-names-it)).
 
 ### A build for the phone on the bench
 

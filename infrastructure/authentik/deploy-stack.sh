@@ -73,7 +73,7 @@
 # Exit: 0 done or nothing to do; 1 refused or rolled back (the stack runs what it ran before);
 #       2 the rollback itself failed, could not decide, or the run was interrupted mid-change (the
 #         stack needs a human NOW - the message says what state it is in and what to do).
-# docs/wiki/infrastructure/authentik.md, "The release deploys MiConnect's version".
+# docs/wiki/infrastructure/authentik-release-deploy.md, "What one run does".
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

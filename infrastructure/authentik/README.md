@@ -20,17 +20,17 @@ refusee avant le bump (porte 8 de `release-preflight.sh`) si ce dernier n a pas 
 version d authentik qu elle livre. Les deux pas a la main d avant la fusion sont faits (2026-11-20) :
 le dry-run de la production, mesure en lecture seule, ne recree rien, et `server` et `worker` de la
 stack de test ont ete recrees sur la version qu ils font tourner
-([l ordre](../../docs/wiki/infrastructure/authentik.md#the-order-the-hand-step-then-the-merge)). Les
+([l ordre](../../docs/wiki/infrastructure/authentik-release-deploy.md#rules-in-force)). Les
 copies de retour arriere (dump, `.env`, journaux) restent 3 par type et 30 jours au plus (le
 proprietaire, 2026-11-19), purgees par chaque release et par le job quotidien `drift`. Le compte du runner doit pouvoir lire et ecrire le `.env` de chaque stack
 ([MIGRATION](../MIGRATION.md)). Le detail et ses raisons : le
-[wiki](../../docs/wiki/infrastructure/authentik.md#the-release-deploys-miconnects-version-2026-11-13).
+[wiki](../../docs/wiki/infrastructure/authentik-release-deploy.md).
 Depuis le 2026-11-30, une stable ecrit AUSSI dans le `.env` de production
 `AUTHENTIK_CACHE__TIMEOUT_FLOWS=0` et `AUTHENTIK_CACHE__TIMEOUT_POLICIES=0` (`deploy-stack.sh set-caches`,
 `server` et `worker` recrees une seule fois), et refuse ses blueprints tant que les deux conteneurs ne
 tournent pas avec (`deploy-stack.sh caches`) : le flux d autorisation decide au plan si les conditions ou
 l etape Alumni sont dues, et un plan en cache pourrait en omettre une
-([wiki](../../docs/wiki/infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16)).
+([wiki](../../docs/wiki/infrastructure/authentik-terms-of-use.md)).
 Ce qui suit decrit le RESTE de la stack, qui est toujours deploye a la main.
 
 **Cette stack a rejoint l hote mutualise le 2026-09-24** : elle tourne dans
@@ -98,7 +98,7 @@ levee par un `git revert`. Le dossier est vide depuis le 2026-11-18 : `45-consen
 (les conditions d utilisation) en est sorti, et sa retenue hors de la production est
 desormais le `authorization_flow` de chaque provider dans `50-providers.yaml` (dev et
 local demandent les conditions, la production non - voir
-[authentik](../../docs/wiki/infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16)) :
+[authentik](../../docs/wiki/infrastructure/authentik-terms-of-use.md)) :
 
 ```sh
 bash apply-blueprints.sh dry-run    # applique dans une transaction, affiche le diff, annule
@@ -126,7 +126,7 @@ qu un blueprint ne nomme pas n est pas touche, donc ils ne quittent jamais la ba
 et n entrent jamais dans ce depot public), le certificat de signature (cree au
 demarrage), et les objets par defaut d Authentik. La sauvegarde de la base reste
 ce qui les restaure. Le pourquoi de chaque choix, et les pieges d Authentik
-trouves en l ecrivant, sont dans le [wiki](../../docs/wiki/infrastructure/authentik.md#the-configuration-is-code-infrastructureauthentikblueprints-2026-09-30).
+trouves en l ecrivant, sont dans le [wiki](../../docs/wiki/infrastructure/authentik-blueprints.md).
 
 ## Deux choses retirees le 2026-09-24, avant le demenagement
 
@@ -184,7 +184,7 @@ Elles vivent dans le `.env` de la boite, a cote du `compose.yml`.
 ## Donnees et sauvegarde
 
 La base PostgreSQL (volume `miconnect_database_18`, PostgreSQL 18 depuis le 2026-10-31 :
-[procedure](../../docs/wiki/infrastructure/authentik.md#postgresql-16---18-2026-10-31)) contient toute la configuration
+[procedure](../../docs/wiki/infrastructure/authentik.md#database-and-backup)) contient toute la configuration
 - providers, applications, utilisateurs, OIDC - et **elle est le seul endroit ou
 elle existe**. La perdre, c est un estate applicatif intact dont plus personne ne
 peut ouvrir de session.
