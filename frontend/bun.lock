@@ -14,7 +14,7 @@
         "@fontsource/chewy": "^5.3.1",
         "@fontsource/leckerli-one": "^5.3.1",
         "@huggingface/transformers": "4.3.2",
-        "@humanspeak/svelte-markdown": "^2.4.2",
+        "@humanspeak/svelte-markdown": "^2.5.0",
         "@lucide/svelte": "^1.91.0",
         "@sosweetham/tauri-plugin-system-components-api": "0.1.8",
         "@tauri-apps/api": "^2.13.0",
@@ -153,7 +153,7 @@
 
     "@humanspeak/memory-cache": ["@humanspeak/memory-cache@1.2.0", "", {}, "sha512-im7GIIpgjdD6Fx68xCeiXw3XiDv30/WMRAaodMm+ep0ptYfEUd0cdNeTAylHGIRTJIeByKFHdTmPjAktyDM/JQ=="],
 
-    "@humanspeak/svelte-markdown": ["@humanspeak/svelte-markdown@2.4.2", "", { "dependencies": { "@humanspeak/memory-cache": "^1.2.0", "github-slugger": "^2.0.0", "htmlparser2": "^12.0.0", "marked": "~18.4.0" }, "peerDependencies": { "@humanspeak/svelte-motion": "^2.0.1-0", "@tanstack/highlight": ">=0.1.0", "katex": ">=0.16.0", "mermaid": ">=10.0.0", "pele": ">=1.10.1", "shiki": ">=4.0.0", "svelte": "^5.0.0" }, "optionalPeers": ["@humanspeak/svelte-motion", "@tanstack/highlight", "katex", "mermaid", "pele", "shiki"] }, "sha512-f0+PhYkCNwk1okUkR+A/z0cBKmYfVt0cpaR/zRMnGcAlU4fZKMED4L2cCg+BOuzwoCFi8CtJxQqIoryiUqxhLw=="],
+    "@humanspeak/svelte-markdown": ["@humanspeak/svelte-markdown@2.5.0", "", { "dependencies": { "@humanspeak/memory-cache": "^1.2.0", "github-slugger": "^2.0.0", "htmlparser2": "^12.0.0", "marked": "~18.4.0" }, "peerDependencies": { "@humanspeak/svelte-motion": "^2.0.1-0", "@tanstack/highlight": ">=0.1.0", "katex": ">=0.16.0", "mermaid": ">=10.0.0", "pele": ">=1.10.1", "shiki": ">=4.0.0", "svelte": "^5.0.0" }, "optionalPeers": ["@humanspeak/svelte-motion", "@tanstack/highlight", "katex", "mermaid", "pele", "shiki"] }, "sha512-EI7JItsUpKohAatm9su9dbPpX4kBIJJWc33ZaBJ1haI6DMSmlj3sT0JMHHCSPwPPH0Kw2mLnubDxgM8wcHKFSw=="],
 
     "@img/colour": ["@img/colour@1.1.0", "", {}, "sha512-Td76q7j57o/tLVdgS746cYARfSyxk8iEfRxewL9h4OMzYhbW4TAcppl0mT4eyqXddh6L/jwoM75mo7ixa/pCeQ=="],
 
