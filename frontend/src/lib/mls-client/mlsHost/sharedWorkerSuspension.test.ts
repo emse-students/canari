@@ -8,7 +8,7 @@ import { SHARED_WORKER_MLS_COMPILED } from '$lib/features';
  * not close it, and the worker's own refusals would never reach the page. Until the suspension crosses
  * the port as a TYPE (`AccountSuspendedError`) and notes the page's store, the worker model must stay
  * compiled out. Flipping `SHARED_WORKER_MLS_COMPILED` fails here until the host names the error
- * (docs/wiki/services/account-suspension.md, "The shared worker").
+ * (docs/wiki/services/account-suspension.md, "What it does to the sessions and the devices").
  */
 const src = resolve(__dirname, '../..');
 
