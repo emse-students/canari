@@ -29,7 +29,17 @@ import type { AccountErasureService } from '../account-erasure/account-erasure.s
 describe('GET /users/batch', () => {
   function makeController(rows: User[]) {
     const find = jest.fn().mockResolvedValue(rows);
-    const userRepository = { find } as unknown as Repository<User>;
+    // The merging-duplicate read (UsersService.mergingDuplicateIds): no open Alumni merge here.
+    const mergingQuery = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([]),
+    };
+    const userRepository = {
+      find,
+      createQueryBuilder: jest.fn().mockReturnValue(mergingQuery),
+    } as unknown as Repository<User>;
     const blocks = {
       invisibleUserIdsFor: jest.fn().mockResolvedValue([]),
     } as unknown as UserBlocksService;
