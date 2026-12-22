@@ -15,6 +15,7 @@
   import TimetableEventDetail from './TimetableEventDetail.svelte';
   import { portal } from '$lib/actions/portal';
   import { Log } from '$lib/utils/Log';
+  import { placeHoverCard } from '$lib/timetable/hoverCardPlacement';
   import type { CalEvent } from '$lib/timetable/timetableLogic';
 
   interface Props {
@@ -38,9 +39,11 @@
     }
   });
 
-  /** Room the card needs to the right of the lesson before it flips to the left. */
-  const CARD_WIDTH = 288;
-  const GAP = 8;
+  /**
+   * The card's rendered height: the placement lifts the card so all of it stays on screen. Hidden
+   * until first measured, so a lesson low in the window never shows the card a frame below the edge.
+   */
+  let cardHeight = $state(0);
 
   /**
    * Bumped by a scroll (any scroller) or a resize while a card shows: the placement reads the lesson's
@@ -53,11 +56,10 @@
   const place = $derived.by(() => {
     void layoutTick;
     if (!event || !anchor) return null;
-    const r = anchor.getBoundingClientRect();
-    const fitsRight = r.right + GAP + CARD_WIDTH <= window.innerWidth;
-    const left = fitsRight ? r.right + GAP : Math.max(GAP, r.left - GAP - CARD_WIDTH);
-    const top = Math.max(GAP, Math.min(r.top, window.innerHeight - 200));
-    return { left, top };
+    return placeHoverCard(anchor.getBoundingClientRect(), cardHeight, {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    });
   });
 </script>
 
@@ -70,11 +72,14 @@
   <div
     use:portal
     bind:this={card}
+    bind:offsetHeight={cardHeight}
     class="bg-surface-elevated border-cn-border fixed z-50 w-72 rounded-2xl border p-1 shadow-xl {pinned
-      ? 'max-h-[70vh] overflow-y-auto outline-none'
-      : 'pointer-events-none'}"
+      ? 'overflow-y-auto outline-none'
+      : 'pointer-events-none overflow-hidden'}"
     style:left="{place.left}px"
     style:top="{place.top}px"
+    style:max-height="{place.maxHeight}px"
+    style:visibility={cardHeight > 0 ? undefined : 'hidden'}
     role={pinned ? 'dialog' : 'tooltip'}
     aria-label={pinned ? event.title : undefined}
     tabindex={pinned ? -1 : undefined}

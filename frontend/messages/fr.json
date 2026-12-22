@@ -9527,7 +9527,6 @@
   "timetable_slot_end": "Fin",
   "timetable_slot_date": "Date",
   "timetable_slot_save": "Ajouter",
-  "timetable_slot_private": "Ce créneau est rien que pour toi : il n'est envoyé à aucun lien.",
   "timetable_slot_error_end": "La fin doit être après le début.",
   "timetable_hidden_heading": "Cours masqués",
   "timetable_hidden_empty": "Tu n'as masqué aucun cours.",
