@@ -115,8 +115,9 @@
     <label
       for={id}
       class="text-text-muted flex h-10 w-10 shrink-0 items-center text-sm font-semibold"
-      >{label}</label
     >
+      {label}
+    </label>
     <div class="flex min-h-10 min-w-0 flex-1 flex-wrap items-center gap-1.5">
       {#each recipients as recipient (recipient.address)}
         <span
@@ -129,9 +130,9 @@
             seed={recipient.address}
             class="text-2xs h-6 w-6 rounded-full"
           />
-          <span class="text-fade max-w-32" title={recipient.address}
-            >{displayNameOf(recipient)}</span
-          >
+          <span class="text-fade max-w-32" title={recipient.address}>
+            {displayNameOf(recipient)}
+          </span>
           <Button
             variant="bare"
             class="text-text-muted hover:text-text-main rounded-full p-0.5"
@@ -185,9 +186,9 @@
               class="h-8 w-8 shrink-0 rounded-full text-xs"
             />
             <span class="flex min-w-0 flex-col">
-              <span class="text-text-main text-fade text-sm font-bold"
-                >{displayNameOf(suggestion)}</span
-              >
+              <span class="text-text-main text-fade text-sm font-bold">
+                {displayNameOf(suggestion)}
+              </span>
               <span class="text-text-muted text-fade text-xs">{suggestion.address}</span>
             </span>
           </Button>

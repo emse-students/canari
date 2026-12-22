@@ -498,9 +498,9 @@
           <tr class="bg-cn-border/20">
             <th class="sticky left-0 z-10 w-1/3 min-w-30 bg-(--cn-surface) p-3"></th>
             {#each item.options ?? [] as col (col.id)}
-              <th class="text-text-muted min-w-20 px-3 py-3 text-center text-xs font-bold"
-                >{col.label}</th
-              >
+              <th class="text-text-muted min-w-20 px-3 py-3 text-center text-xs font-bold">
+                {col.label}
+              </th>
             {/each}
           </tr>
         </thead>
@@ -509,8 +509,9 @@
             <tr class="hover:bg-cn-border/10 transition-colors">
               <td
                 class="text-text-main border-cn-border sticky left-0 z-10 border-t bg-(--cn-surface) px-3 py-3 text-sm font-medium"
-                >{row}</td
               >
+                {row}
+              </td>
               {#each item.options ?? [] as col (col.id)}
                 <td class="border-cn-border border-t py-3 text-center">
                   {#if item.type === 'matrix_single'}
@@ -545,9 +546,9 @@
           class="border-cn-border bg-cn-bg flex items-center gap-2 rounded-2xl border-2 px-4 py-3"
         >
           <Paperclip size={16} class="text-text-muted shrink-0" />
-          <span class="text-text-main min-w-0 flex-1 truncate text-sm font-medium"
-            >{pickedName ?? m.form_answer_file()}</span
-          >
+          <span class="text-text-main min-w-0 flex-1 truncate text-sm font-medium">
+            {pickedName ?? m.form_answer_file()}
+          </span>
           <Button
             variant="ghost"
             icon

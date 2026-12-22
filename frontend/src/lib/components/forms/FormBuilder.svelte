@@ -427,26 +427,30 @@
         {#if !isBlock}
           <span
             class="text-text-muted bg-cn-border/50 text-2xs shrink-0 rounded-md px-1.5 py-0.5 font-bold tabular-nums"
-            >{questionIndex}</span
           >
+            {questionIndex}
+          </span>
         {/if}
         <span
           class="min-w-0 flex-1 truncate text-sm font-semibold {item.label || rowTitle
             ? 'text-text-main'
             : 'text-text-muted/60 italic'}"
-          >{isBlock
+        >
+          {isBlock
             ? rowTitle || currentType?.label()
             : item.label || m.form_builder_title_placeholder()}{#if item.required && !isBlock}<span
               class="ml-0.5 text-red-500"
-              data-testid="required-mark">*</span
-            >{/if}</span
-        >
+              data-testid="required-mark"
+            >
+              *
+            </span>{/if}
+        </span>
         {#if currentType}
           {@const CurIcon = currentType.Icon}
           <CurIcon size={14} class="text-text-muted shrink-0" />
-          <span class="text-text-muted text-2xs hidden shrink-0 font-medium sm:inline"
-            >{currentType.label()}</span
-          >
+          <span class="text-text-muted text-2xs hidden shrink-0 font-medium sm:inline">
+            {currentType.label()}
+          </span>
         {/if}
       </Button>
       <Button
@@ -473,8 +477,9 @@
       {#if !isBlock}
         <span
           class="text-text-muted bg-cn-border/50 text-2xs shrink-0 rounded-md px-1.5 py-0.5 font-bold tabular-nums"
-          >{questionIndex}</span
         >
+          {questionIndex}
+        </span>
       {/if}
       <!-- `focusOnMount` is written AFTER `bind:value`: the selection must be taken once the value is set. -->
       <Input
@@ -584,8 +589,10 @@
             }}
             class="absolute top-1.5 right-1.5"
             title={m.form_builder_remove_desc_title()}
-            aria-label={m.form_builder_remove_desc_title()}><X size={14} /></Button
+            aria-label={m.form_builder_remove_desc_title()}
           >
+            <X size={14} />
+          </Button>
         </div>
       {/if}
 
@@ -746,9 +753,9 @@
               <div>
                 <div class="mb-2 flex items-center gap-1.5">
                   <GitBranch size={13} class="text-text-muted/70 shrink-0" />
-                  <span class="text-text-muted text-2xs font-bold"
-                    >{m.form_builder_conditional_label()}</span
-                  >
+                  <span class="text-text-muted text-2xs font-bold">
+                    {m.form_builder_conditional_label()}
+                  </span>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                   <Picker

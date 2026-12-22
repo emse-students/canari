@@ -210,8 +210,9 @@
             role="alert"
           >
             <span>{m.posts_card_render_failed()}</span>
-            <Button variant="link" class="ml-auto" onclick={reset}>{m.common_retry_button()}</Button
-            >
+            <Button variant="link" class="ml-auto" onclick={reset}>
+              {m.common_retry_button()}
+            </Button>
           </div>
         {/snippet}
       </svelte:boundary>
@@ -243,8 +244,9 @@
           variant="link"
           class="ml-auto"
           onclick={() => readPage(posts.length > 0 ? nextCursor : null)}
-          >{m.common_retry_button()}</Button
         >
+          {m.common_retry_button()}
+        </Button>
       </div>
     {:else if posts.length === 0}
       <div

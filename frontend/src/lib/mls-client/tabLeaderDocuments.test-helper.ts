@@ -277,8 +277,8 @@ async function loadDocument(
 export class FakeBroadcastChannel {
   private static readonly open = new Map<string, Set<FakeBroadcastChannel>>();
   private readonly listeners = new Set<(event: MessageEvent) => void>();
-  /** The document that opened it: its deliveries run as that document. */
-  private readonly owner = actingDocument();
+  /** The document that opened it: its deliveries run as that document (read by its sibling channels). */
+  readonly owner = actingDocument();
   constructor(readonly name: string) {
     const peers = FakeBroadcastChannel.open.get(name) ?? new Set();
     peers.add(this);

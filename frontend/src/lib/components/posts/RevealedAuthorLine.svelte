@@ -52,11 +52,11 @@
   data-revealed-author={userId}
 >
   <Glyph size={11} strokeWidth={2.5} class="shrink-0" aria-hidden="true" />
-  <span class="sr-only"
-    >{under === 'association'
+  <span class="sr-only">
+    {under === 'association'
       ? m.post_association_writer_label()
-      : m.post_anonymous_revealed_label()}</span
-  >
+      : m.post_anonymous_revealed_label()}
+  </span>
   <UserName
     {userId}
     {fallback}

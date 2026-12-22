@@ -275,9 +275,9 @@
           <Toggle bind:checked={allowCashPayment} label={m.form_cash_label()} />
           {#if allowCashPayment}
             <div>
-              <label for="cash-expiry" class={CONTROL_LABEL_CLASS}
-                >{m.form_cash_expiry_label()}</label
-              >
+              <label for="cash-expiry" class={CONTROL_LABEL_CLASS}>
+                {m.form_cash_expiry_label()}
+              </label>
               <Input
                 id="cash-expiry"
                 type="number"

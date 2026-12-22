@@ -91,9 +91,9 @@
     {/if}
     {#if offerQuota}
       <div class="text-text-muted text-2xs flex gap-2 font-semibold sm:text-xs">
-        <span class="w-20 text-right" title={m.form_option_quota_hint()}
-          >{m.form_option_quota_label()}</span
-        >
+        <span class="w-20 text-right" title={m.form_option_quota_hint()}>
+          {m.form_option_quota_label()}
+        </span>
       </div>
     {/if}
   </div>
@@ -193,9 +193,9 @@
           {/if}
           {#if priced}
             <div>
-              <label for="opt-price-{opt.id}" class="text-text-muted text-2xs mb-1 block font-bold"
-                >{m.form_builder_price_public_mobile()}</label
-              >
+              <label for="opt-price-{opt.id}" class="text-text-muted text-2xs mb-1 block font-bold">
+                {m.form_builder_price_public_mobile()}
+              </label>
               <Input
                 id="opt-price-{opt.id}"
                 type="number"

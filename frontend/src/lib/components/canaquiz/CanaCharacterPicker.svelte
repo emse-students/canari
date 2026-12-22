@@ -77,8 +77,10 @@
           icon
           size="compact"
           aria-label={m.canaquiz_char_prev({ slot: slot.label() })}
-          onclick={() => step(slot.field, -1)}><ChevronLeft size={16} /></Button
+          onclick={() => step(slot.field, -1)}
         >
+          <ChevronLeft size={16} />
+        </Button>
         <div class="min-w-0 flex-1 text-center">
           <p class="text-text-muted text-xs">{slot.label()}</p>
           <p class="truncate font-semibold">{characterOptionName(slot, character)}</p>
@@ -88,8 +90,10 @@
           icon
           size="compact"
           aria-label={m.canaquiz_char_next({ slot: slot.label() })}
-          onclick={() => step(slot.field, 1)}><ChevronRight size={16} /></Button
+          onclick={() => step(slot.field, 1)}
         >
+          <ChevronRight size={16} />
+        </Button>
       </li>
     {/each}
   </ul>

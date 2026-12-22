@@ -2520,9 +2520,9 @@
             class="chat-chrome-bar border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
           >
             <ChartColumn size={14} class="text-accent-icon shrink-0" />
-            <span class="font-semibold"
-              >{m.chat_active_polls_count({ activePolls: activePolls.length })}</span
-            >
+            <span class="font-semibold">
+              {m.chat_active_polls_count({ activePolls: activePolls.length })}
+            </span>
             <ChevronDown
               size={15}
               class="ml-auto transition-transform {showPolls ? 'rotate-180' : ''}"
@@ -2560,9 +2560,9 @@
             class="chat-chrome-bar border-cn-border text-text-main bg-cn-surface flex w-full items-center gap-2 rounded-xl border px-3 py-1.5 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
           >
             <Pin size={14} class="text-accent-text shrink-0" />
-            <span class="font-semibold"
-              >{m.chat_pinned_messages_count({ pinnedIds: pinnedIds.length })}</span
-            >
+            <span class="font-semibold">
+              {m.chat_pinned_messages_count({ pinnedIds: pinnedIds.length })}
+            </span>
             <ChevronDown
               size={15}
               class="ml-auto transition-transform {showPinned ? 'rotate-180' : ''}"

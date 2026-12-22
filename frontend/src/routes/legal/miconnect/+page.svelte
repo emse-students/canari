@@ -125,9 +125,9 @@
     <h2>3. Pourquoi, et sur quelle base</h2>
     <p>
       Ces données servent à te reconnaître et à afficher ton profil dans les services auxquels tu te
-      connectes, et à protéger les comptes. La base légale est l'<strong
-        >exécution du service</strong
-      >
+      connectes, et à protéger les comptes. La base légale est l'<strong>
+        exécution du service
+      </strong>
       que tu demandes en te connectant : sans ces données, la connexion est impossible. Ce n'est pas un
       consentement que tu pourrais refuser en gardant l'accès : c'est pourquoi la case ne sert qu'à garder
       la preuve que tu as pris connaissance de ce texte. Ce que les services te proposent en plus (photo,
@@ -146,9 +146,9 @@
     <p>
       La console de supervision du réseau de la Maison des Élèves, outil de l'association Rootz, ne
       reçoit que les personnes que ses administrateurs y autorisent, et d'elles seulement leur nom
-      complet, leur identifiant, un identifiant technique et le nom de son groupe d'accès (<code
-        >acces-reseau</code
-      >), rien de leur profil.
+      complet, leur identifiant, un identifiant technique et le nom de son groupe d'accès (<code>
+        acces-reseau
+      </code>), rien de leur profil.
     </p>
     <p>
       Le "Jeu BDE", un jeu du bureau des élèves, est ouvert à tout compte MiConnect. Il ne reçoit

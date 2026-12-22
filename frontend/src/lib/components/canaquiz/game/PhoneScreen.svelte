@@ -227,9 +227,9 @@
             maxlength="20"
             autocomplete="off"
           />
-          <Button variant="bare" class="ph-btn big" type="submit" disabled={busy}
-            >{m.canaquiz_game_send()}</Button
-          >
+          <Button variant="bare" class="ph-btn big" type="submit" disabled={busy}>
+            {m.canaquiz_game_send()}
+          </Button>
           <small>{m.canaquiz_game_typed_limit()}</small>
         </form>
       {:else}
@@ -244,13 +244,13 @@
             >
               <AnswerShape index={i} class="ph-tsh" />
               {#if layout.phoneShowsText || tileCount === 2}
-                <span class="tx"
-                  >{isTrueFalse
+                <span class="tx">
+                  {isTrueFalse
                     ? i === 0
                       ? m.canaquiz_tf_true()
                       : m.canaquiz_tf_false()
-                    : choices[i]}</span
-                >
+                    : choices[i]}
+                </span>
               {/if}
             </Button>
           {/each}

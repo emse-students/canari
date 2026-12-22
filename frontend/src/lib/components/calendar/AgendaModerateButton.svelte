@@ -33,8 +33,10 @@
     {#if pendingCount > 0}
       <span
         class="text-2xs text-on-accent bg-accent pointer-events-none absolute top-0.5 right-0.5 min-w-4 rounded-full px-1 text-center leading-4 font-bold"
-        aria-hidden="true">{pendingCount}</span
+        aria-hidden="true"
       >
+        {pendingCount}
+      </span>
     {/if}
   </div>
 {/if}

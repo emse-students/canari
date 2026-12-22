@@ -410,9 +410,9 @@
     placeholder="contact@asso.fr"
   />
   <div class="space-y-2">
-    <span class="text-text-main ml-1 block text-sm font-bold"
-      >{m.asso_edit_description_label()}</span
-    >
+    <span class="text-text-main ml-1 block text-sm font-bold">
+      {m.asso_edit_description_label()}
+    </span>
     <MarkdownComposerField
       bind:value={editDescription}
       maxlength={2000}
@@ -434,9 +434,9 @@
     />
   </div>
   <div class="flex flex-col gap-3">
-    <span class="text-text-main ml-1 block text-sm font-bold"
-      >{m.asso_edit_calendar_color_label()}</span
-    >
+    <span class="text-text-main ml-1 block text-sm font-bold">
+      {m.asso_edit_calendar_color_label()}
+    </span>
     {@render presetSwatches(editColor, (c) => (editColor = c))}
     <div class="ml-0.5 flex items-center gap-2">
       <span class="text-text-muted text-xs">{m.asso_edit_custom_color_label()}</span>
@@ -445,9 +445,9 @@
   </div>
   {#if asso.isBDE && storedNeutralColor !== undefined}
     <div class="flex flex-col gap-3" data-testid="neutral-event-color">
-      <span class="text-text-main ml-1 block text-sm font-bold"
-        >{m.asso_edit_neutral_color_label()}</span
-      >
+      <span class="text-text-main ml-1 block text-sm font-bold">
+        {m.asso_edit_neutral_color_label()}
+      </span>
       <p class="text-text-muted ml-1 text-xs">{m.asso_edit_neutral_color_hint()}</p>
       {@render presetSwatches(editNeutralColor, (c) => (editNeutralColor = c), editColor)}
       {#if neutralClashes}

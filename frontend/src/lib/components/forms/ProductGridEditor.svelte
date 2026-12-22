@@ -415,9 +415,9 @@
   <!-- Settings bar: price mode and cap per cell (the cap stays in the card, never in the wizard). -->
   <div class="bg-cn-surface-alt flex flex-wrap items-end gap-x-6 gap-y-4 rounded-lg p-4">
     <div class="flex flex-col gap-1.5">
-      <span id="pg-mode-{domKey}" class="text-text-main text-xs font-bold"
-        >{m.form_pgrid_mode_label()}</span
-      >
+      <span id="pg-mode-{domKey}" class="text-text-main text-xs font-bold">
+        {m.form_pgrid_mode_label()}
+      </span>
       <div
         role="group"
         aria-labelledby="pg-mode-{domKey}"
@@ -428,17 +428,19 @@
             variant="bare"
             aria-pressed={mode === option.value}
             onclick={() => setPriceMode(grid, option.value)}
-            class={segmentClass(mode === option.value)}>{option.label()}</Button
+            class={segmentClass(mode === option.value)}
           >
+            {option.label()}
+          </Button>
         {/each}
       </div>
     </div>
 
     {#if !essentials}
       <div class="flex flex-col gap-1.5">
-        <span id="pg-max-{domKey}" class="text-text-main text-xs font-bold"
-          >{m.form_pgrid_max_label()}</span
-        >
+        <span id="pg-max-{domKey}" class="text-text-main text-xs font-bold">
+          {m.form_pgrid_max_label()}
+        </span>
         <div
           role="group"
           aria-labelledby="pg-max-{domKey}"
@@ -450,21 +452,27 @@
             icon
             aria-label={m.form_pgrid_max_decrease()}
             disabled={grid.maxPerCell <= PRODUCT_GRID_MIN_PER_CELL}
-            onclick={() => setMaxPerCell(grid, grid.maxPerCell - 1)}><Minus size={16} /></Button
+            onclick={() => setMaxPerCell(grid, grid.maxPerCell - 1)}
           >
+            <Minus size={16} />
+          </Button>
           <span
             class="text-text-main min-w-6 text-center text-sm font-bold tabular-nums"
             aria-live="polite"
-            data-testid="max-per-cell">{grid.maxPerCell}</span
+            data-testid="max-per-cell"
           >
+            {grid.maxPerCell}
+          </span>
           <Button
             variant="ghost"
             size="compact"
             icon
             aria-label={m.form_pgrid_max_increase()}
             disabled={grid.maxPerCell >= PRODUCT_GRID_MAX_PER_CELL}
-            onclick={() => setMaxPerCell(grid, grid.maxPerCell + 1)}><Plus size={16} /></Button
+            onclick={() => setMaxPerCell(grid, grid.maxPerCell + 1)}
           >
+            <Plus size={16} />
+          </Button>
         </div>
       </div>
       <p class="text-text-muted max-w-52 pb-1 text-xs">
@@ -505,21 +513,22 @@
                   if (grid.pricing.tiers?.kind !== kind) startTiers(kind);
                 }}
                 class={segmentClass(grid.pricing.tiers.kind === kind)}
-                >{kind === 'cotisation'
+              >
+                {kind === 'cotisation'
                   ? m.form_criterion_cotisation()
                   : kind === 'promo'
                     ? m.form_criterion_promo()
-                    : m.form_criterion_formation()}</Button
-              >
+                    : m.form_criterion_formation()}
+              </Button>
             {/if}
           {/each}
         </div>
         <!-- One criterion only, said where it is chosen (owner, 2026-11-07). -->
         <InfoTip label={m.form_pgrid_tiers_info_aria()} text={m.form_pgrid_tiers_info()} />
         {#if formTiers}
-          <Button variant="ghost" size="compact" onclick={copyFormTiers}
-            >{m.form_pgrid_tiers_copy_form()}</Button
-          >
+          <Button variant="ghost" size="compact" onclick={copyFormTiers}>
+            {m.form_pgrid_tiers_copy_form()}
+          </Button>
         {/if}
       </div>
       <CriterionEditor
@@ -548,8 +557,10 @@
               onclick={() => (selectedTier = tierId)}
               class="min-h-11 border-b-3 px-4 text-sm {activeTier === tierId
                 ? 'border-accent-icon text-text-main font-bold'
-                : 'text-text-muted border-transparent font-semibold'}">{tierName(tierId)}</Button
+                : 'text-text-muted border-transparent font-semibold'}"
             >
+              {tierName(tierId)}
+            </Button>
           {/each}
         </div>
         <span class="text-text-muted pb-3 text-xs">
@@ -560,11 +571,11 @@
 
     {#if mode === 'single'}
       <label class="flex items-center gap-3 pt-4 pb-1">
-        <span class="text-text-main text-sm font-bold"
-          >{tierIds.length > 1
+        <span class="text-text-main text-sm font-bold">
+          {tierIds.length > 1
             ? m.form_pgrid_single_price_tier({ tier: tierName(activeTier) })
-            : m.form_pgrid_single_price()}</span
-        >
+            : m.form_pgrid_single_price()}
+        </span>
         {@render priceField(singleKey, undefined, 'price-single')}
       </label>
     {/if}
@@ -589,8 +600,10 @@
             <Button
               variant="link"
               onclick={() => leaveColumnSet(grid)}
-              data-testid="column-set-leave">{m.form_pgrid_colset_leave()}</Button
+              data-testid="column-set-leave"
             >
+              {m.form_pgrid_colset_leave()}
+            </Button>
           </div>
         {:else}
           <p class="text-text-muted text-xs">{m.form_pgrid_colset_share_hint()}</p>
@@ -612,8 +625,10 @@
               variant="secondary"
               disabled={!shareName.trim() || !orderedReady}
               onclick={() => void shareThese()}
-              data-testid="column-set-share">{m.form_pgrid_colset_share()}</Button
+              data-testid="column-set-share"
             >
+              {m.form_pgrid_colset_share()}
+            </Button>
           </div>
           {#if availableSets.length > 0}
             <div
@@ -629,11 +644,12 @@
                   disabled={!orderedReady}
                   onclick={() => void useShared(set.id)}
                   data-testid="column-set-use"
-                  >{m.form_pgrid_colset_use_option({
+                >
+                  {m.form_pgrid_colset_use_option({
                     name: set.name,
                     count: set.columns.length,
-                  })}</Button
-                >
+                  })}
+                </Button>
               {/each}
             </div>
           {/if}
@@ -677,9 +693,9 @@
       >
         {#snippet afterCornerHeader()}
           {#if mode === 'per_row'}
-            <th scope="col" class="text-text-muted w-24 px-1.5 pb-2 text-left text-xs font-bold"
-              >{m.form_pgrid_price_header()}</th
-            >
+            <th scope="col" class="text-text-muted w-24 px-1.5 pb-2 text-left text-xs font-bold">
+              {m.form_pgrid_price_header()}
+            </th>
           {/if}
         {/snippet}
         {#snippet headerRow()}
@@ -688,8 +704,9 @@
               <th
                 scope="row"
                 class="text-text-main bg-cn-surface sticky left-0 z-1 pr-2 pb-2 text-left text-xs font-bold"
-                >{m.form_pgrid_price_header()}</th
               >
+                {m.form_pgrid_price_header()}
+              </th>
               {#each grid.columns as column (column.id)}
                 <td class="px-1 pb-2">
                   {@render priceField(
@@ -726,10 +743,11 @@
             class="flex h-11 w-full min-w-18 items-center justify-center rounded-lg text-xs transition-colors max-sm:min-w-0 {closed
               ? 'border-text-muted bg-cn-surface-alt text-text-main border border-dashed font-bold line-through'
               : 'bg-cn-surface text-text-muted hover:bg-accent/15 border border-black/10 font-semibold dark:border-white/10'}"
-            ><span class="max-sm:hidden"
-              >{closed ? m.form_pgrid_cell_closed() : cellPriceLabel(row.id, column.id)}</span
-            >{#if closed}<X size={14} class="sm:hidden" aria-hidden="true" />{/if}</Button
           >
+            <span class="max-sm:hidden">
+              {closed ? m.form_pgrid_cell_closed() : cellPriceLabel(row.id, column.id)}
+            </span>{#if closed}<X size={14} class="sm:hidden" aria-hidden="true" />{/if}
+          </Button>
         {/snippet}
       </GridAxesTable>
     </fieldset>

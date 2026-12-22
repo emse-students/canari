@@ -83,11 +83,20 @@ afterEach(() => {
 async function crashAPage(): Promise<HTMLElement> {
   // Kit's `RenderNode` and `Props` are `$state` classes in a `.svelte.js` module this suite does not
   // compile from `node_modules`; Root reads only these fields, once, so plain objects stand in.
+  // Since Kit 3.5.3 Root arms a boundary only on a `guarded` node, which the real class sets from
+  // `!!error` (`props.svelte.js`): the layout has no error page of its own, the page node has one.
   const tree = {
     component: KitLayoutStub,
     error: undefined,
+    guarded: false,
     data: {},
-    child: { component: ThrowingPageStub, error: ErrorPage, data: {}, child: undefined },
+    child: {
+      component: ThrowingPageStub,
+      error: ErrorPage,
+      guarded: true,
+      data: {},
+      child: undefined,
+    },
   };
   const resetters = new Set<() => void>();
   const props = {

@@ -116,8 +116,10 @@
       onclick={(e) => {
         e.stopPropagation();
         onRetry?.();
-      }}>{m.common_retry_button()}</Button
+      }}
     >
+      {m.common_retry_button()}
+    </Button>
   {/if}
   {#if withRestore && onRestore}
     <Button
@@ -127,8 +129,10 @@
       onclick={(e) => {
         e.stopPropagation();
         onRestore?.();
-      }}>{m.msg_remettre_dans_le_champ()}</Button
+      }}
     >
+      {m.msg_remettre_dans_le_champ()}
+    </Button>
   {/if}
   {#if onDiscard}
     <Button
@@ -138,8 +142,10 @@
       onclick={(e) => {
         e.stopPropagation();
         onDiscard?.();
-      }}>{m.common_delete_button()}</Button
+      }}
     >
+      {m.common_delete_button()}
+    </Button>
   {/if}
 {/snippet}
 
@@ -162,8 +168,10 @@
         onclick={(e) => {
           e.stopPropagation();
           unverifiedOpen = !unverifiedOpen;
-        }}>{m.msg_restored_unverified()}</Button
+        }}
       >
+        {m.msg_restored_unverified()}
+      </Button>
     {/if}
     {#if showSendStatus}
       {#if status === 'pending'}

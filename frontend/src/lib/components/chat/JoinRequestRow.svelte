@@ -95,13 +95,15 @@
       class="text-text-muted inline-flex max-w-md flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-xl border border-black/5 bg-black/5 px-3.5 py-1.5 text-center text-xs font-medium shadow-sm dark:border-white/10 dark:bg-white/5"
     >
       <Info size={14} class="shrink-0 opacity-60" aria-hidden="true" />
-      <span
-        >{textBefore}<a
+      <span>
+        {textBefore}<a
           href="/profile/{encodeURIComponent(request.userId)}"
           class="text-text-main underline underline-offset-2"
-          data-join-profile={request.userId}>{nameOf(request.userId)}</a
-        >{textAfter}</span
-      >
+          data-join-profile={request.userId}
+        >
+          {nameOf(request.userId)}
+        </a>{textAfter}
+      </span>
       <span class="text-text-main inline-flex items-center gap-2 font-semibold">
         <Button
           variant="bare"
@@ -109,16 +111,20 @@
           class="underline underline-offset-2 disabled:opacity-50"
           disabled={busy}
           data-join-answer="approve"
-          onclick={() => answer(request, 'approve')}>{m.join_request_accept()}</Button
+          onclick={() => answer(request, 'approve')}
         >
+          {m.join_request_accept()}
+        </Button>
         <Button
           variant="bare"
           type="button"
           class="underline underline-offset-2 disabled:opacity-50"
           disabled={busy}
           data-join-answer="decline"
-          onclick={() => answer(request, 'decline')}>{m.join_request_decline()}</Button
+          onclick={() => answer(request, 'decline')}
         >
+          {m.join_request_decline()}
+        </Button>
       </span>
     </div>
   </div>

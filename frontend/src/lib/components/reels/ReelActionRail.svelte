@@ -246,9 +246,13 @@
         data-reel-rail-heart
       >
         {#if otherEmoji}
-          <span class="text-2xl leading-none drop-shadow-md" aria-hidden="true" data-reel-rail-emoji
-            ><EmojiText text={otherEmoji} /></span
+          <span
+            class="text-2xl leading-none drop-shadow-md"
+            aria-hidden="true"
+            data-reel-rail-emoji
           >
+            <EmojiText text={otherEmoji} />
+          </span>
         {:else}
           <Heart
             size={30}
@@ -258,9 +262,9 @@
           />
         {/if}
       </Button>
-      <span class="text-xs font-semibold drop-shadow-md" aria-hidden="true"
-        >{compactCount(reactionCount, locale)}</span
-      >
+      <span class="text-xs font-semibold drop-shadow-md" aria-hidden="true">
+        {compactCount(reactionCount, locale)}
+      </span>
     </div>
 
     {#if onComments}
@@ -275,9 +279,9 @@
         >
           <MessageCircle size={30} strokeWidth={2} class="drop-shadow-md" aria-hidden="true" />
         </Button>
-        <span class="text-xs font-semibold drop-shadow-md" aria-hidden="true"
-          >{compactCount(commentCount, locale)}</span
-        >
+        <span class="text-xs font-semibold drop-shadow-md" aria-hidden="true">
+          {compactCount(commentCount, locale)}
+        </span>
       </div>
     {/if}
 

@@ -268,17 +268,17 @@
                           aria-hidden="true"
                         ></span>
                         <span class="min-w-0 flex-1">
-                          <span class="text-text-main block truncate text-sm font-semibold"
-                            >{event.title}</span
-                          >
+                          <span class="text-text-main block truncate text-sm font-semibold">
+                            {event.title}
+                          </span>
                           <span class="text-text-muted mt-0.5 flex items-center gap-1.5 text-xs">
                             <span class="shrink-0 font-medium">{formatEventTimeRange(event)}</span>
                             {#if owners}
                               <span aria-hidden="true">&#183;</span>
                               <OrganiserFaces owners={ownerList} />
-                              <span class="truncate" title={organisersFullList(ownerList)}
-                                >{owners}</span
-                              >
+                              <span class="truncate" title={organisersFullList(ownerList)}>
+                                {owners}
+                              </span>
                             {/if}
                           </span>
                         </span>

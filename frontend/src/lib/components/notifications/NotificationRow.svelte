@@ -573,9 +573,9 @@
       aria-hidden="true"
     >
       {#if notif.type === 'reaction'}
-        <span class="leading-none" style:font-size="{glyph}px"
-          ><EmojiText text={reactionTypeToEmoji(notif.text)} /></span
-        >
+        <span class="leading-none" style:font-size="{glyph}px">
+          <EmojiText text={reactionTypeToEmoji(notif.text)} />
+        </span>
       {:else if notif.type === 'mention'}
         <AtSign size={glyph} strokeWidth={2.75} />
       {:else if notif.type === 'reply'}
@@ -679,17 +679,17 @@
       {:else if isLydiaPaymentsNotif}
         <span class="font-semibold"><EmojiText text={lydiaNoticeText} /></span>
       {:else if isLydiaRefundNotif}
-        <span class="font-semibold"
-          ><EmojiText text={m.notif_lydia_refund_issued_text({ name: notif.text })} /></span
-        >
+        <span class="font-semibold">
+          <EmojiText text={m.notif_lydia_refund_issued_text({ name: notif.text })} />
+        </span>
       {:else if isCampusTrend}
         <span class="font-semibold">{m.notif_campus_trend_text()}</span>
       {:else if isAdminQueueNotif}
         <span class="font-semibold">{adminQueueText}</span>
       {:else}
-        <span class="font-semibold"
-          ><EmojiText text={actorNames[0] || m.notif_actor_unknown()} /></span
-        >
+        <span class="font-semibold">
+          <EmojiText text={actorNames[0] || m.notif_actor_unknown()} />
+        </span>
       {/if}
       {#if isUnknownNotif || isLiveModerationNotif || isBookingReminder || isLydiaPaymentsNotif || isLydiaRefundNotif || isCampusTrend || isAdminQueueNotif}
         <!-- Neutral and unlinked: nothing more to say about a type this build cannot read. -->
@@ -816,12 +816,12 @@
         {#if bookingNotice}
           <!-- The space, then the slot on the space's clock in the reader's locale; the organiser's
                word (`meta.word`, plain text) on its own line. -->
-          {#if bookingNotice.place}<span class="italic"
-              ><EmojiText text={bookingNotice.place} /></span
-            >{#if bookingSlot}&#32;&#183;&#32;{/if}{/if}{bookingSlot ?? ''}
-          {#if bookingNotice.word}<span class="mt-0.5 block whitespace-pre-line italic"
-              ><EmojiText text={m.notif_booking_word_quoted({ word: bookingNotice.word })} /></span
-            >{/if}
+          {#if bookingNotice.place}<span class="italic">
+              <EmojiText text={bookingNotice.place} />
+            </span>{#if bookingSlot}&#32;&#183;&#32;{/if}{/if}{bookingSlot ?? ''}
+          {#if bookingNotice.word}<span class="mt-0.5 block whitespace-pre-line italic">
+              <EmojiText text={m.notif_booking_word_quoted({ word: bookingNotice.word })} />
+            </span>{/if}
         {:else if bodyText}<span class="italic"><EmojiText text={bodyText} /></span>{/if}
       {:else if isFollowNotif}
         {notif.type === 'follow_request'

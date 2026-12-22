@@ -304,8 +304,9 @@
         <LiveIdentity {live} size="sm" onName={(n) => (names[live.id] = n)} />
       </span>
       {#if large && live.poster}
-        <span class="text-2xs text-white/70" data-live-poster-age>{ageText(live.poster.ageMs)}</span
-        >
+        <span class="text-2xs text-white/70" data-live-poster-age>
+          {ageText(live.poster.ageMs)}
+        </span>
       {/if}
     </span>
   </Button>

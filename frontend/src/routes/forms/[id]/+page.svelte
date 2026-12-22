@@ -1835,8 +1835,10 @@
 {#snippet statusChip(status: string)}
   <span
     class="rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap {statusClass(status)}"
-    data-testid="form-own-answer-status">{statusLabel(status)}</span
+    data-testid="form-own-answer-status"
   >
+    {statusLabel(status)}
+  </span>
 {/snippet}
 
 <!-- Who is answering and at which price category: a form whose grids price by category. -->
@@ -2400,9 +2402,9 @@
           {:else if submitted}
             <!-- ONE LINE when it fits, wraps when it does not (owner, 2026-11-14): status and short edit action share a row; the sent button already carries the check, so neither text carries an icon. -->
             <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span class="text-green-ok text-sm font-bold whitespace-nowrap"
-                >{m.form_view_response_sent()}</span
-              >
+              <span class="text-green-ok text-sm font-bold whitespace-nowrap">
+                {m.form_view_response_sent()}
+              </span>
               <!-- One answer to this form: it is reopened from here (several: the list above). -->
               {#if !form.allowMultipleSubmissions && editableAnswers.length > 0}
                 <Button

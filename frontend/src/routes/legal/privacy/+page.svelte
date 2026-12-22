@@ -912,17 +912,17 @@
         <tbody>
           <tr>
             <td>Compte, profil, annuaire</td>
-            <td
-              >Vous reconnaître, vous permettre de trouver et d'être trouvé par tout membre
-              connecté, grâce à l'annuaire des membres</td
-            >
+            <td>
+              Vous reconnaître, vous permettre de trouver et d'être trouvé par tout membre connecté,
+              grâce à l'annuaire des membres
+            </td>
             <td>Exécution du service (6.1.b)</td>
           </tr>
           <tr>
             <td>Messagerie, communautés, salons</td>
-            <td
-              >Acheminer et synchroniser vos messages chiffrés entre vos appareils et vos contacts</td
-            >
+            <td>
+              Acheminer et synchroniser vos messages chiffrés entre vos appareils et vos contacts
+            </td>
             <td>Exécution du service (6.1.b)</td>
           </tr>
           <tr>
@@ -932,10 +932,10 @@
           </tr>
           <tr>
             <td>Notification « Nouvelles photos de toi » (MiGallery)</td>
-            <td
-              >Vous prévenir, par une phrase fixe, que de nouvelles photos vous concernent sur
-              MiGallery</td
-            >
+            <td>
+              Vous prévenir, par une phrase fixe, que de nouvelles photos vous concernent sur
+              MiGallery
+            </td>
             <td>
               Consentement (6.1.a) pour la notification elle-même : réglage activé par vous,
               désactivé par défaut, retirable en un geste dans Paramètres &gt; Notifications.
@@ -946,20 +946,20 @@
           </tr>
           <tr>
             <td>Directs, chat et réactions</td>
-            <td
-              >Diffuser un direct aux membres autorisés et prévenir son public : pour le direct
-              d'une association, chaque membre que ses règles ou son adhésion atteignent ; pour le
-              direct d'un membre, ses abonnés acceptés ; conserver votre acceptation des règles du
-              direct, condition pour en lancer un</td
-            >
+            <td>
+              Diffuser un direct aux membres autorisés et prévenir son public : pour le direct d'une
+              association, chaque membre que ses règles ou son adhésion atteignent ; pour le direct
+              d'un membre, ses abonnés acceptés ; conserver votre acceptation des règles du direct,
+              condition pour en lancer un
+            </td>
             <td>Exécution du service (6.1.b)</td>
           </tr>
           <tr>
             <td>Anniversaire</td>
-            <td
-              >Montrer la date à l'audience que vous avez choisie, marquer le jour d'un cercle
-              festif et en prévenir vos abonnés acceptés qui peuvent voir la date</td
-            >
+            <td>
+              Montrer la date à l'audience que vous avez choisie, marquer le jour d'un cercle festif
+              et en prévenir vos abonnés acceptés qui peuvent voir la date
+            </td>
             <td>Exécution du service (6.1.b) ; facultatif, retirable à tout moment</td>
           </tr>
           <tr>
@@ -1193,17 +1193,17 @@
           </tr>
           <tr>
             <td>Parties CanaQuiz (pseudonyme, personnage, réponses, points)</td>
-            <td
-              >30 jours après la fin de la partie (après sa création si elle n'a jamais été
-              terminée), puis supprimées automatiquement</td
-            >
+            <td>
+              30 jours après la fin de la partie (après sa création si elle n'a jamais été
+              terminée), puis supprimées automatiquement
+            </td>
           </tr>
           <tr>
             <td>Journal de diagnostic envoyé à l'équipe</td>
-            <td
-              >30 jours après l'envoi, puis supprimé automatiquement ; supprimé aussi à la
-              suppression du compte</td
-            >
+            <td>
+              30 jours après l'envoi, puis supprimé automatiquement ; supprimé aussi à la
+              suppression du compte
+            </td>
           </tr>
           <tr>
             <td>Sessions de connexion, et leur clé de restauration sur Android</td>
@@ -1214,14 +1214,14 @@
             <td>Effacée à la déconnexion de l'appareil, 90 secondes au plus après</td>
           </tr>
           <tr>
-            <td
-              >Statistiques d'utilisation : compteurs qui reçoivent une empreinte du compte calculée
-              avec une clé secrète</td
-            >
-            <td
-              >40 jours (30 pour ceux d'une heure) ; les chiffres d'ensemble qui en sont tirés, sans
-              limite</td
-            >
+            <td>
+              Statistiques d'utilisation : compteurs qui reçoivent une empreinte du compte calculée
+              avec une clé secrète
+            </td>
+            <td>
+              40 jours (30 pour ceux d'une heure) ; les chiffres d'ensemble qui en sont tirés, sans
+              limite
+            </td>
           </tr>
           <tr>
             <td>Messages privés en attente de remise (chiffrés)</td>
@@ -1295,9 +1295,9 @@
           </tr>
           <tr>
             <td>Démineur : parties classées, scores, exclusions du classement</td>
-            <td
-              >Jusqu'à la suppression du compte ; un score retiré par la modération est supprimé</td
-            >
+            <td>
+              Jusqu'à la suppression du compte ; un score retiré par la modération est supprimé
+            </td>
           </tr>
           <tr>
             <td>
@@ -1342,10 +1342,10 @@
           </tr>
           <tr>
             <td>Coupure d'un direct par la modération</td>
-            <td
-              >90 jours ; elle compte pendant ce délai dans les sanctions des conditions
-              d'utilisation</td
-            >
+            <td>
+              90 jours ; elle compte pendant ce délai dans les sanctions des conditions
+              d'utilisation
+            </td>
           </tr>
           <tr>
             <td>Retrait du droit de lancer un direct</td>
@@ -1396,10 +1396,10 @@
           </tr>
           <tr>
             <td>Documents d'une association</td>
-            <td
-              >Tant que l'association les conserve, y compris après la suppression du compte qui les
-              a déposés</td
-            >
+            <td>
+              Tant que l'association les conserve, y compris après la suppression du compte qui les
+              a déposés
+            </td>
           </tr>
           <tr>
             <td>Fichiers déposés dans un formulaire</td>
@@ -1440,10 +1440,10 @@
           </tr>
           <tr>
             <td>Jeton de notification</td>
-            <td
-              >Supprimé à la déconnexion ou à la suppression du compte ; 90 jours au plus sans
-              renouvellement</td
-            >
+            <td>
+              Supprimé à la déconnexion ou à la suppression du compte ; 90 jours au plus sans
+              renouvellement
+            </td>
           </tr>
           <tr>
             <td>État d'un appel sur le serveur (conversation, appelant, appareils, heure)</td>
@@ -1481,10 +1481,10 @@
           </tr>
           <tr>
             <td>Bio effacée par la modération (texte effacé, motif, fonction de l'auteur)</td>
-            <td
-              >Texte effacé : 90 jours. Trace de l'acte (auteur, fonction, motif, date) : aussi
-              longtemps que votre compte, supprimée avec lui</td
-            >
+            <td>
+              Texte effacé : 90 jours. Trace de l'acte (auteur, fonction, motif, date) : aussi
+              longtemps que votre compte, supprimée avec lui
+            </td>
           </tr>
           <tr>
             <td>Achats, paiements et remboursements</td>
@@ -1514,10 +1514,10 @@
           </tr>
           <tr>
             <td>Journaux techniques (IP, date, requête)</td>
-            <td
-              >90 jours au plus ; cette limite est en cours de mise en place sur l'ensemble des
-              journaux</td
-            >
+            <td>
+              90 jours au plus ; cette limite est en cours de mise en place sur l'ensemble des
+              journaux
+            </td>
           </tr>
           <tr>
             <td>Cotisations des anciennes bases</td>
@@ -1585,15 +1585,15 @@
               Vos messages, l'état de chiffrement et la file d'envoi, chiffrés par une clé protégée
               par votre code PIN ; la liste des conversations (noms, dates) n'est pas chiffrée
             </td>
-            <td
-              >Sur l'appareil, jusqu'à l'effacement des données de l'application ou sa
-              désinstallation</td
-            >
+            <td>
+              Sur l'appareil, jusqu'à l'effacement des données de l'application ou sa
+              désinstallation
+            </td>
           </tr>
           <tr>
-            <td
-              >Copie des fichiers déjà ouverts et des logos d'association (stockage du navigateur)</td
-            >
+            <td>
+              Copie des fichiers déjà ouverts et des logos d'association (stockage du navigateur)
+            </td>
             <td>
               Les fichiers restent chiffrés ; la copie évite de les télécharger à nouveau. Sa taille
               est plafonnée (500 Mo par défaut, réglable dans Paramètres) et les logos sont limités
@@ -1624,12 +1624,12 @@
               &gt; Préférences) ; les notifications de message y confient aussi le nom et la photo
               de la conversation. Le système et l'écran d'accueil peuvent donc les afficher
             </td>
-            <td
-              >Effacés à la déconnexion (les suggestions aussi à la désactivation du réglage) ou à
-              la désinstallation. Un raccourci que vous avez épinglé sur l'écran d'accueil ne peut
-              pas être retiré par l'application : il est désactivé, et c'est le lanceur qui décide
-              s'il reste affiché</td
-            >
+            <td>
+              Effacés à la déconnexion (les suggestions aussi à la désactivation du réglage) ou à la
+              désinstallation. Un raccourci que vous avez épinglé sur l'écran d'accueil ne peut pas
+              être retiré par l'application : il est désactivé, et c'est le lanceur qui décide s'il
+              reste affiché
+            </td>
           </tr>
           <tr>
             <td>Suggestions de partage et notifications de message (application iPhone)</td>
@@ -1647,10 +1647,10 @@
               n'empêche pas cette transmission, comme sur Android. Rien de cela n'est envoyé à nos
               serveurs
             </td>
-            <td
-              >Effacés à la déconnexion ; les suggestions de partage aussi à la désactivation du
-              réglage, pas les données des notifications de message</td
-            >
+            <td>
+              Effacés à la déconnexion ; les suggestions de partage aussi à la désactivation du
+              réglage, pas les données des notifications de message
+            </td>
           </tr>
           <tr>
             <td>Publications déjà affichées (application et navigateur)</td>
@@ -1664,14 +1664,14 @@
               n'en est envoyé à nos serveurs, et une publication vue sur un autre appareil n'y est
               pas reconnue
             </td>
-            <td
-              >Publications : environ 25 heures après leur publication, 500 au plus (la copie de
+            <td>
+              Publications : environ 25 heures après leur publication, 500 au plus (la copie de
               l'application et du navigateur peut les garder jusqu'à la prochaine mise à jour de vos
               notifications par l'application) ; décisions sur les notifications : tant que
               celles-ci peuvent figurer dans votre cloche (90 jours). Effacées à la déconnexion, à
               la suppression du compte, à l'effacement des données de l'application ou à sa
-              désinstallation</td
-            >
+              désinstallation
+            </td>
           </tr>
           <tr>
             <td>Identifiant aléatoire <code>klipy_cid</code></td>
@@ -1684,10 +1684,10 @@
           </tr>
           <tr>
             <td>Journal de l'application</td>
-            <td
-              >Diagnostic ; expurgé des jetons et adresses, il ne quitte l'appareil que si vous
-              l'exportez</td
-            >
+            <td>
+              Diagnostic ; expurgé des jetons et adresses, il ne quitte l'appareil que si vous
+              l'exportez
+            </td>
             <td>2 Mo, les lignes les plus anciennes sont effacées</td>
           </tr>
           <tr>
@@ -1757,9 +1757,9 @@
     <h2>9. Âge minimum et mineurs</h2>
     <p>
       Canari est réservé aux membres de la communauté de l'École des Mines de Saint-Étienne qui
-      disposent d'un compte MiConnect. <strong
-        >Il n'est pas destiné aux personnes de moins de 15 ans</strong
-      >
+      disposent d'un compte MiConnect. <strong>
+        Il n'est pas destiné aux personnes de moins de 15 ans
+      </strong>
       : cet âge minimum est fixé par référence à l'article 45 de la loi Informatique et Libertés. Un élève
       mineur de 15 ans ou plus peut utiliser Canari et exercer lui-même ses droits (section 10). Si vous
       pensez qu'une personne de moins de 15 ans utilise Canari, écrivez à

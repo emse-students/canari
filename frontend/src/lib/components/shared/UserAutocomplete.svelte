@@ -307,9 +307,9 @@
         >
           <span class="text-text-main font-medium">{user.displayName || user.id}</span>
           {#if homonymDetails.get(user.id)}
-            <span class="text-text-muted ml-2 text-xs" data-homonym-detail
-              >{homonymDetails.get(user.id)}</span
-            >
+            <span class="text-text-muted ml-2 text-xs" data-homonym-detail>
+              {homonymDetails.get(user.id)}
+            </span>
           {/if}
         </li>
       {/each}

@@ -97,9 +97,9 @@
       {stateLabel[live.state]}
     </span>
     {#if broadcasterName}
-      <span class="text-text-main font-medium"
-        >{m.moderation_live_broadcaster_label({ name: broadcasterName })}</span
-      >
+      <span class="text-text-main font-medium">
+        {m.moderation_live_broadcaster_label({ name: broadcasterName })}
+      </span>
     {/if}
   </div>
   {#if live.startedAt}

@@ -17,7 +17,7 @@
 >
   <p class="font-bold">{m.form_payment_handed_heading()}</p>
   <p class="text-text-muted mt-1">{m.form_payment_handed_desc()}</p>
-  <a {href} class="text-accent-text mt-2 inline-block font-semibold underline"
-    >{m.form_payment_open_canari()}</a
-  >
+  <a {href} class="text-accent-text mt-2 inline-block font-semibold underline">
+    {m.form_payment_open_canari()}
+  </a>
 </div>

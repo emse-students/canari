@@ -69,17 +69,19 @@
           <span
             class="flex h-6 min-w-6 items-center justify-center rounded-full text-sm font-bold {today
               ? 'bg-accent text-on-accent'
-              : 'text-text-main'}">{day}</span
+              : 'text-text-main'}"
           >
+            {day}
+          </span>
           <span class="flex w-full flex-col items-stretch gap-0.5 px-1.5">
             {#each bars.slice(0, MAX_BARS) as colour, bi (bi)}
               <i class="block h-1 rounded-full" style="background:{colour};"></i>
             {/each}
           </span>
           {#if bars.length > MAX_BARS}
-            <span class="text-text-muted text-2xs -mt-0.5 leading-none font-bold"
-              >+{bars.length - MAX_BARS}</span
-            >
+            <span class="text-text-muted text-2xs -mt-0.5 leading-none font-bold">
+              +{bars.length - MAX_BARS}
+            </span>
           {/if}
         </Button>
       {/if}

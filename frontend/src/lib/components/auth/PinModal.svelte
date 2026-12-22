@@ -634,18 +634,19 @@
           <div class="flex items-start gap-2">
             <TriangleAlert size={16} class="mt-0.5 shrink-0 text-red-500" />
             <p class="text-text-muted text-xs leading-relaxed">
-              {m.auth_pin_forgot_p1()}<strong class="text-text-main"
-                >{m.auth_pin_forgot_never_stored()}</strong
-              >{m.auth_pin_forgot_p2()}
+              {m.auth_pin_forgot_p1()}<strong class="text-text-main">
+                {m.auth_pin_forgot_never_stored()}
+              </strong>{m.auth_pin_forgot_p2()}
             </p>
           </div>
 
           {#if onForgotPinReset}
             <p class="text-text-muted text-xs leading-relaxed">
-              <strong class="text-text-main">{m.auth_pin_reset_strong1()}</strong
-              >{m.auth_pin_reset_mid()}<strong class="text-text-main"
-                >{m.auth_pin_reset_strong2()}</strong
-              >{m.auth_pin_reset_end()}
+              <strong class="text-text-main">
+                {m.auth_pin_reset_strong1()}
+              </strong>{m.auth_pin_reset_mid()}<strong class="text-text-main">
+                {m.auth_pin_reset_strong2()}
+              </strong>{m.auth_pin_reset_end()}
             </p>
             {@render twoTapDestructive(
               confirmReset,

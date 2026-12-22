@@ -147,9 +147,9 @@
         </fieldset>
         {#if kind === 'partial'}
           <div class="space-y-1">
-            <label for="refund-amount" class="text-text-muted block text-xs font-semibold"
-              >{m.asso_refund_amount_label()}</label
-            >
+            <label for="refund-amount" class="text-text-muted block text-xs font-semibold">
+              {m.asso_refund_amount_label()}
+            </label>
             <Input id="refund-amount" inputmode="decimal" bind:value={amountTyped} class="w-full" />
             <p class="text-xs {amountTyped && !amountValid ? 'text-red-err' : 'text-text-muted'}">
               {amountTyped && !amountValid
@@ -159,9 +159,9 @@
           </div>
         {/if}
         <div class="space-y-1">
-          <label for="refund-reason" class="text-text-muted block text-xs font-semibold"
-            >{m.asso_refund_reason_label()}</label
-          >
+          <label for="refund-reason" class="text-text-muted block text-xs font-semibold">
+            {m.asso_refund_reason_label()}
+          </label>
           <Input
             id="refund-reason"
             maxlength="500"

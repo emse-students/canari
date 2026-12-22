@@ -408,10 +408,10 @@
     <div
       class="animate-in fade-in slide-in-from-bottom-1 text-2xs border-accent/20 bg-accent/10 text-accent-text ml-10 flex items-center justify-between rounded-xl border px-3 py-1.5 font-bold"
     >
-      <span class="flex items-center gap-1.5"
-        ><CornerDownRight size={14} />
-        {m.post_replying_to_label({ name: replyTo.name })}</span
-      >
+      <span class="flex items-center gap-1.5">
+        <CornerDownRight size={14} />
+        {m.post_replying_to_label({ name: replyTo.name })}
+      </span>
       <Button
         variant="bare"
         onclick={onCancelReply}

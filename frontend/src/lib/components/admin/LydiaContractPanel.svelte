@@ -217,9 +217,9 @@
                   <p class="text-text-main font-semibold">
                     {share.name ?? m.admin_lydia_breakdown_deleted()}
                     {#if share.type === 'list'}
-                      <span class="text-text-muted font-normal"
-                        >({m.admin_lydia_breakdown_list()})</span
-                      >
+                      <span class="text-text-muted font-normal">
+                        ({m.admin_lydia_breakdown_list()})
+                      </span>
                     {/if}
                   </p>
                   <p class="text-text-main">

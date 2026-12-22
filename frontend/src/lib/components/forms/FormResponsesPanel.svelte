@@ -545,8 +545,10 @@
                         {:else}
                           <span
                             class={value > 0 ? 'text-text-main font-bold' : 'text-text-muted'}
-                            data-testid="cell-{key}">{value}</span
+                            data-testid="cell-{key}"
                           >
+                            {value}
+                          </span>
                         {/if}
                       </td>
                     {/each}

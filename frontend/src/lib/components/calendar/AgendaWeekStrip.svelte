@@ -56,8 +56,10 @@
       <span
         class="flex h-8 min-w-8 items-center justify-center rounded-full text-sm font-bold {today
           ? 'bg-accent text-on-accent'
-          : 'text-text-main'}">{day.getDate()}</span
+          : 'text-text-main'}"
       >
+        {day.getDate()}
+      </span>
       <span class="flex h-1.5 items-center gap-0.5" aria-hidden="true">
         {#each marks.colours as colour, ci (ci)}
           <i class="block h-1.5 w-1.5 rounded-full" style="background:{colour};"></i>

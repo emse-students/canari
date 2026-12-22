@@ -219,9 +219,9 @@
           class="live-chat-line live-chat-arrival flex items-center gap-2 text-xs"
           data-live-chat-arrival
         >
-          <span class="shrink-0" aria-hidden="true"
-            ><Avatar userId={line.authorId} size="xs" /></span
-          >
+          <span class="shrink-0" aria-hidden="true">
+            <Avatar userId={line.authorId} size="xs" />
+          </span>
           <span class="min-w-0 flex-1 break-words">
             <bdi class="font-semibold">{nameOf(line)}</bdi>
             {m.live_chat_arrival()}
@@ -247,9 +247,9 @@
           data-live-chat-status={line.status}
         >
           {#snippet body()}
-            <span class="shrink-0" aria-hidden="true"
-              ><Avatar userId={line.authorId} size="xs" /></span
-            >
+            <span class="shrink-0" aria-hidden="true">
+              <Avatar userId={line.authorId} size="xs" />
+            </span>
             <span class="min-w-0 flex-1 break-words">
               <bdi class="font-bold">{nameOf(line)}</bdi>
               {#if hostId !== null && line.authorId === hostId.toLowerCase()}

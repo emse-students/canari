@@ -162,11 +162,12 @@
       <span
         class="text-sm text-white/85 tabular-nums {micNotice ? 'text-fade min-w-0' : 'shrink-0'}"
         data-testid="call-banner-status"
-        >{callView.audioBlocked ? m.call_tap_to_hear() : (micNotice ?? statusText)}</span
       >
-      <span class="ml-auto hidden shrink-0 text-xs text-white/75 sm:inline"
-        >{m.call_banner_return_hint()}</span
-      >
+        {callView.audioBlocked ? m.call_tap_to_hear() : (micNotice ?? statusText)}
+      </span>
+      <span class="ml-auto hidden shrink-0 text-xs text-white/75 sm:inline">
+        {m.call_banner_return_hint()}
+      </span>
     </Button>
     {#if isIncoming}
       <Button

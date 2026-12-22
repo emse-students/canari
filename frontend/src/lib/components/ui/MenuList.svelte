@@ -98,8 +98,10 @@
           <span class="flex min-w-0 flex-1 flex-col">
             <span
               class="text-sm font-semibold {item.danger ? 'text-red-err' : 'text-text-main'}"
-              data-menu-item-label>{item.label}</span
+              data-menu-item-label
             >
+              {item.label}
+            </span>
             {#if item.description}
               <span class="text-text-muted text-xs">{item.description}</span>
             {/if}

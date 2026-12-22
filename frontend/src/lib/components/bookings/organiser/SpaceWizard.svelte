@@ -489,9 +489,9 @@
             <span class="text-text-main block text-sm font-bold">
               {m.bookings_wizard_duration_fixed()}
             </span>
-            <span class="text-text-muted block text-xs"
-              >{m.bookings_wizard_duration_fixed_sub()}</span
-            >
+            <span class="text-text-muted block text-xs">
+              {m.bookings_wizard_duration_fixed_sub()}
+            </span>
             {#if draft.slotMode === 'slots'}
               <Select
                 id="wizard-slot"
@@ -546,9 +546,9 @@
             <span class="text-text-main block text-sm font-bold">
               {m.bookings_wizard_audience_some()}
             </span>
-            <span class="text-text-muted block text-xs"
-              >{m.bookings_wizard_audience_some_sub()}</span
-            >
+            <span class="text-text-muted block text-xs">
+              {m.bookings_wizard_audience_some_sub()}
+            </span>
           </span>
         </label>
         {#if draft.restricted}

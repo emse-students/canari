@@ -91,9 +91,9 @@
     </div>
     <p>
       Vous pouvez également signaler directement aux autorités françaises via le portail
-      <a href="https://www.internet-signalement.gouv.fr" target="_blank" rel="noopener"
-        >internet-signalement.gouv.fr</a
-      >
+      <a href="https://www.internet-signalement.gouv.fr" target="_blank" rel="noopener">
+        internet-signalement.gouv.fr
+      </a>
       ou contacter le <strong>3018</strong> (numéro national de prévention du cyberharcèlement).
     </p>
   </section>

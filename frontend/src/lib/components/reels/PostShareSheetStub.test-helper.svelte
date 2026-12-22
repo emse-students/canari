@@ -20,7 +20,9 @@
       onclick={() => {
         onClose();
         onSentInApp?.();
-      }}>sent</Button
+      }}
     >
+      sent
+    </Button>
   </div>
 {/if}

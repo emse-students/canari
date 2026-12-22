@@ -121,8 +121,10 @@
         <span
           class="relative min-w-0 break-words after:absolute after:inset-x-1/4 after:-bottom-1 after:h-0.5 after:rounded-full {selected
             ? 'after:bg-white'
-            : 'after:bg-transparent'}">{item.label}</span
+            : 'after:bg-transparent'}"
         >
+          {item.label}
+        </span>
       {:else}
         <span class="min-w-0 break-words">{item.label}</span>
       {/if}

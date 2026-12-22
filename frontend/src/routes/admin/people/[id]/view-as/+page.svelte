@@ -127,9 +127,9 @@
             {#if (post.viewAsReasons ?? []).length === 0}
               <span class="text-text-main">{m.admin_viewas_reasons_none()}</span>
             {:else}
-              <span class="text-text-main"
-                >{(post.viewAsReasons ?? []).map(reasonLabel).join(' · ')}</span
-              >
+              <span class="text-text-main">
+                {(post.viewAsReasons ?? []).map(reasonLabel).join(' · ')}
+              </span>
             {/if}
           </p>
         </li>

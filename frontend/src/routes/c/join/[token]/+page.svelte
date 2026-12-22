@@ -184,9 +184,9 @@
       <Button onclick={join} disabled={joining} class="w-full">
         {joining ? m.common_connecting_label() : m.community_join_btn()}
       </Button>
-      <a href={resolve('/communities')} class="text-text-muted hover:text-text-main block text-xs"
-        >{m.common_cancel_button()}</a
-      >
+      <a href={resolve('/communities')} class="text-text-muted hover:text-text-main block text-xs">
+        {m.common_cancel_button()}
+      </a>
     {/if}
   </div>
 </PageContainer>

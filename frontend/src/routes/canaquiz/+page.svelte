@@ -109,8 +109,10 @@
                   icon
                   size="compact"
                   aria-label={m.common_delete_button()}
-                  onclick={() => remove(q)}><Trash2 size={16} /></Button
+                  onclick={() => remove(q)}
                 >
+                  <Trash2 size={16} />
+                </Button>
               </div>
             </div>
           </Card>

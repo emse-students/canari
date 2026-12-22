@@ -172,11 +172,11 @@
 >
   {#snippet actions()}
     {#if lastUpdated}
-      <span class="text-text-muted text-xs"
-        >{m.admin_status_last_updated_label({
+      <span class="text-text-muted text-xs">
+        {m.admin_status_last_updated_label({
           time: lastUpdated.toLocaleTimeString(intlLocale()),
-        })}</span
-      >
+        })}
+      </span>
     {/if}
     <Button variant="secondary" size="compact" onclick={refreshAll}>
       <RefreshCw size={14} />
@@ -305,9 +305,9 @@
         {#each versions as v (v.version)}
           <li class="px-4 py-3" data-testid="status-version">
             <div class="flex items-baseline justify-between gap-3">
-              <span class="text-text-main font-mono text-sm font-medium"
-                >{versionLabel(v.version)}</span
-              >
+              <span class="text-text-main font-mono text-sm font-medium">
+                {versionLabel(v.version)}
+              </span>
               <span class="text-text-muted text-sm">
                 {m.admin_status_version_count({ count: v.devices })} - {percent(v.share)}
               </span>

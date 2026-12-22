@@ -33,8 +33,8 @@
       locked={!card.earned}
       size={64}
     />
-    <span class="text-cn-dark text-2xs line-clamp-2 text-center font-bold" aria-hidden="true"
-      >{card.name}</span
-    >
+    <span class="text-cn-dark text-2xs line-clamp-2 text-center font-bold" aria-hidden="true">
+      {card.name}
+    </span>
   </Button>
 </li>

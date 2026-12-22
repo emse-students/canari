@@ -163,8 +163,9 @@
             <a
               href="#{section.id}"
               class="hover:text-text-main pointer-coarse:flex pointer-coarse:min-h-11 pointer-coarse:items-center"
-              >{section.label}</a
             >
+              {section.label}
+            </a>
           </li>
         {/each}
       </ul>

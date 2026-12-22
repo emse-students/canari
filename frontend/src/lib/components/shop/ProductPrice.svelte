@@ -46,14 +46,17 @@
   {#if numeric}
     <span
       class="text-text-main font-bold tabular-nums {size === 'headline' ? 'text-lg' : 'text-base'}"
-      data-due>{preferential ?? full}</span
+      data-due
     >
+      {preferential ?? full}
+    </span>
     {#if preferential !== null}
       <span class="text-text-muted text-xs tabular-nums line-through" data-struck>{full}</span>
       <span class="text-text-muted block text-xs" data-preferential-reason>{reasonText}</span>
     {:else if memberOffer !== null}
-      <span class="text-text-muted block text-xs tabular-nums" data-member-offer>{memberOffer}</span
-      >
+      <span class="text-text-muted block text-xs tabular-nums" data-member-offer>
+        {memberOffer}
+      </span>
     {/if}
   {:else}
     <span class="text-text-main text-sm font-semibold">{full}</span>

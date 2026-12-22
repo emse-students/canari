@@ -1291,9 +1291,9 @@
                   contentType={attachment.contentType}
                   size={attachment.size}
                 />
-                <span class="text-text-main text-fade max-w-48 font-bold"
-                  >{chipName(attachment)}</span
-                >
+                <span class="text-text-main text-fade max-w-48 font-bold">
+                  {chipName(attachment)}
+                </span>
                 <span class="text-text-muted text-xs">{formatFileSize(attachment.size)}</span>
               </Button>
               {#if openable}
@@ -1328,9 +1328,9 @@
               data-mail-uploading
             >
               <span class="text-fade max-w-48 font-bold">{pending.name}</span>
-              <span class="text-xs" aria-live="polite"
-                >{m.mail_compose_uploading_progress({ percent: uploadPercent(pending) })}</span
-              >
+              <span class="text-xs" aria-live="polite">
+                {m.mail_compose_uploading_progress({ percent: uploadPercent(pending) })}
+              </span>
               <div
                 class="bg-cn-border h-1.5 w-16 overflow-hidden rounded-full"
                 role="progressbar"

@@ -259,8 +259,9 @@
           <th
             scope="col"
             class="text-text-muted {stickyLabelClass} w-56 min-w-44 pr-2 pb-2 text-left text-xs font-bold max-sm:w-auto max-sm:min-w-26 max-sm:pr-1"
-            >{m.form_pgrid_corner()}</th
           >
+            {m.form_pgrid_corner()}
+          </th>
           {@render afterCornerHeader?.()}
           {#each columns as column, ci (column.id)}
             <th
@@ -286,8 +287,9 @@
                   onkeydown={(e) => onGripKeydown(e, 'columns', ci)}
                   aria-label={m.form_pgrid_move_column({ label: column.label || ci + 1 })}
                   class="text-text-muted flex h-8 w-4 shrink-0 cursor-grab items-center justify-center max-sm:hidden pointer-coarse:hidden"
-                  ><GripVertical size={12} /></Button
                 >
+                  <GripVertical size={12} />
+                </Button>
                 <Input
                   data-axis-input="columns"
                   value={column.label}
@@ -306,8 +308,9 @@
                   disabled={columns.length <= 1}
                   aria-label={m.form_pgrid_remove_column({ label: column.label || ci + 1 })}
                   class="text-text-muted hover:text-red-err tap-target tap-target--within-x flex h-8 w-7 shrink-0 items-center justify-center rounded-full disabled:opacity-30 max-sm:w-full"
-                  ><X size={12} /></Button
                 >
+                  <X size={12} />
+                </Button>
               </span>
               <span
                 class="mt-1 hidden justify-center gap-0.5 max-sm:flex max-sm:flex-col pointer-coarse:flex"
@@ -318,16 +321,20 @@
                   onclick={() => moveByButton('columns', ci, -1)}
                   disabled={ci === 0}
                   aria-label={m.form_pgrid_move_column_left({ label: column.label || ci + 1 })}
-                  class={columnMoveButtonClass}><ArrowLeft size={16} /></Button
+                  class={columnMoveButtonClass}
                 >
+                  <ArrowLeft size={16} />
+                </Button>
                 <Button
                   variant="bare"
                   data-axis-move="columns:forward"
                   onclick={() => moveByButton('columns', ci, 1)}
                   disabled={ci === columns.length - 1}
                   aria-label={m.form_pgrid_move_column_right({ label: column.label || ci + 1 })}
-                  class={columnMoveButtonClass}><ArrowRight size={16} /></Button
+                  class={columnMoveButtonClass}
                 >
+                  <ArrowRight size={16} />
+                </Button>
               </span>
             </th>
           {/each}
@@ -340,8 +347,10 @@
               onclick={() => addEntry('columns')}
               aria-label={m.form_pgrid_add_column()}
               title={m.form_pgrid_add_column()}
-              class="max-sm:hidden"><Plus size={16} /></Button
+              class="max-sm:hidden"
             >
+              <Plus size={16} />
+            </Button>
           </th>
         </tr>
         {@render headerRow?.()}
@@ -366,8 +375,9 @@
                   onkeydown={(e) => onGripKeydown(e, 'rows', ri)}
                   aria-label={m.form_pgrid_move_row({ label: row.label || ri + 1 })}
                   class="ui-icon-button text-text-muted cursor-grab rounded-lg max-sm:hidden pointer-coarse:hidden"
-                  ><GripVertical size={14} /></Button
                 >
+                  <GripVertical size={14} />
+                </Button>
                 <!-- On a phone the arrows go under the label, the label keeping the width. -->
                 <span class="contents max-sm:order-last max-sm:flex max-sm:w-full">
                   <Button
@@ -376,16 +386,20 @@
                     onclick={() => moveByButton('rows', ri, -1)}
                     disabled={ri === 0}
                     aria-label={m.form_pgrid_move_row_up({ label: row.label || ri + 1 })}
-                    class={moveButtonClass}><ArrowUp size={16} /></Button
+                    class={moveButtonClass}
                   >
+                    <ArrowUp size={16} />
+                  </Button>
                   <Button
                     variant="bare"
                     data-axis-move="rows:forward"
                     onclick={() => moveByButton('rows', ri, 1)}
                     disabled={ri === rows.length - 1}
                     aria-label={m.form_pgrid_move_row_down({ label: row.label || ri + 1 })}
-                    class={moveButtonClass}><ArrowDown size={16} /></Button
+                    class={moveButtonClass}
                   >
+                    <ArrowDown size={16} />
+                  </Button>
                 </span>
                 <textarea
                   rows="1"
@@ -410,8 +424,9 @@
                   disabled={rows.length <= 1}
                   aria-label={m.form_pgrid_remove_row({ label: row.label || ri + 1 })}
                   class="text-text-muted hover:text-red-err tap-target flex h-11 w-11 shrink-0 items-center justify-center rounded-full disabled:opacity-30 max-sm:w-8"
-                  ><X size={14} /></Button
                 >
+                  <X size={14} />
+                </Button>
               </span>
             </th>
             {@render afterRowLabel?.(row)}
@@ -457,9 +472,9 @@
       </label>
       <div class="flex flex-col gap-2 sm:pt-6">
         <Button onclick={() => pasteAs('rows')}>{m.form_pgrid_paste_as_rows()}</Button>
-        <Button variant="secondary" onclick={() => pasteAs('columns')}
-          >{m.form_pgrid_paste_as_columns()}</Button
-        >
+        <Button variant="secondary" onclick={() => pasteAs('columns')}>
+          {m.form_pgrid_paste_as_columns()}
+        </Button>
       </div>
     </div>
   {/if}

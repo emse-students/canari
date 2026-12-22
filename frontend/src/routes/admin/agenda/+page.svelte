@@ -308,9 +308,9 @@
       {m.admin_agenda_reject_modal_desc()}
     </p>
     <div class="space-y-1.5">
-      <span class="text-text-muted text-xs font-semibold"
-        >{m.admin_agenda_reject_reason_label()}</span
-      >
+      <span class="text-text-muted text-xs font-semibold">
+        {m.admin_agenda_reject_reason_label()}
+      </span>
       <Textarea
         bind:value={rejectReason}
         rows={3}

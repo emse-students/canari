@@ -106,9 +106,9 @@
     </p>
     {#if !single}
       <fieldset class="space-y-2" data-testid="history-grant-people">
-        <legend class="text-text-main mb-1 text-sm font-medium"
-          >{m.chat_history_grant_people()}</legend
-        >
+        <legend class="text-text-main mb-1 text-sm font-medium">
+          {m.chat_history_grant_people()}
+        </legend>
         {#each ordered as p (p.id)}
           <label class="text-text-main flex items-center gap-2 text-sm">
             <input

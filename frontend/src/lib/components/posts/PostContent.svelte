@@ -300,9 +300,9 @@
                   data-gallery-more
                   data-double-tap-defers
                 >
-                  <span class="text-3xl font-bold" aria-hidden="true"
-                    >{m.post_gallery_more_count({ count: gallery.overflow })}</span
-                  >
+                  <span class="text-3xl font-bold" aria-hidden="true">
+                    {m.post_gallery_more_count({ count: gallery.overflow })}
+                  </span>
                 </Button>
               {:else if media.caption}
                 <p

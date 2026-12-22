@@ -187,9 +187,9 @@
          there are enough options for "some but not all" to be a distinction. -->
     {#if multipleChoice && capChoices.length > 0}
       <div>
-        <label for="poll-max-selections" class="text-text-main mb-2 ml-1 block text-sm font-bold"
-          >{m.post_poll_max_selections_label()}</label
-        >
+        <label for="poll-max-selections" class="text-text-main mb-2 ml-1 block text-sm font-bold">
+          {m.post_poll_max_selections_label()}
+        </label>
         <Picker
           id="poll-max-selections"
           label={m.post_poll_max_selections_label()}

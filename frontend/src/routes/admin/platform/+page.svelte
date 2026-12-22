@@ -501,9 +501,9 @@
           class="border-cn-border text-accent-text focus:ring-accent-icon mt-1 h-4 w-4 rounded"
         />
         <span>
-          <span class="text-text-main block text-sm font-bold"
-            >{m.admin_platform_maintenance_toggle_label()}</span
-          >
+          <span class="text-text-main block text-sm font-bold">
+            {m.admin_platform_maintenance_toggle_label()}
+          </span>
           <span class="text-text-muted mt-0.5 block text-xs">
             {m.admin_platform_maintenance_toggle_desc()}
           </span>
@@ -757,9 +757,9 @@
       </div>
 
       <fieldset class="space-y-3">
-        <legend class="text-text-main text-sm font-bold"
-          >{m.admin_platform_media_max_title()}</legend
-        >
+        <legend class="text-text-main text-sm font-bold">
+          {m.admin_platform_media_max_title()}
+        </legend>
         <p class="text-text-muted text-xs">{m.admin_platform_media_max_hint()}</p>
         <div class="max-w-xs space-y-1">
           <Input
@@ -783,9 +783,9 @@
       </fieldset>
 
       <fieldset class="space-y-3">
-        <legend class="text-text-main text-sm font-bold"
-          >{m.admin_platform_retention_title()}</legend
-        >
+        <legend class="text-text-main text-sm font-bold">
+          {m.admin_platform_retention_title()}
+        </legend>
         <p class="text-text-muted text-xs">{m.admin_platform_retention_hint()}</p>
         {#each RETENTION_ADMIN_SETTINGS as setting (setting.key)}
           <div class="max-w-xs space-y-1">

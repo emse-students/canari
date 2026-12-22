@@ -34,8 +34,10 @@
   data-compact={compact ? 'true' : 'false'}
   data-info-sender={postInfo?.senderName}
   data-info-sent={postInfo?.sentAt}
-  onclick={() => onOpen?.()}>open</Button
+  onclick={() => onOpen?.()}
 >
+  open
+</Button>
 {#if onLoaded}
   <Button data-post-media-loaded onclick={() => onLoaded('blob:loaded')}>loaded</Button>
 {/if}

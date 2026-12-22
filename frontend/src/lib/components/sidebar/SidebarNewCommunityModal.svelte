@@ -31,9 +31,9 @@
 <Modal {open} {onClose} topAnchored title={m.sidebar_add_community_title()}>
   <div class="space-y-4 pt-2">
     <div>
-      <label for="new-community-name" class="text-text-main mb-1 block text-sm font-medium"
-        >{m.chat_modal_community_name_label()}</label
-      >
+      <label for="new-community-name" class="text-text-main mb-1 block text-sm font-medium">
+        {m.chat_modal_community_name_label()}
+      </label>
       <Input
         bind:el={nameInput}
         id="new-community-name"
