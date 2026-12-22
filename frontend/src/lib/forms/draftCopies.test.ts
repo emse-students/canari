@@ -58,7 +58,6 @@ class Refused extends Error {
 function deps(store: ResendDeps['store'], over: Partial<ResendDeps> = {}): ResendDeps {
   return {
     store,
-    formDrafts: () => true,
     signedIn: () => true,
     createDraft: vi.fn(async (c: FormDraftCopy) => ({ id: `form-of-${c.key}` })),
     save: vi.fn(async () => undefined),
@@ -285,15 +284,6 @@ describe('resendFormDraftCopies', () => {
     release();
     await resendFormDraftCopies(d);
     expect(d.save).toHaveBeenCalledTimes(1);
-  });
-
-  it('waits while the estate does not say it stores revisions', async () => {
-    const store = storeOf();
-    await store.put(copyOf('f1'));
-    const d = deps(store, { formDrafts: () => false });
-    await resendFormDraftCopies(d);
-    expect(d.save).not.toHaveBeenCalled();
-    expect(await store.list()).toHaveLength(1);
   });
 });
 

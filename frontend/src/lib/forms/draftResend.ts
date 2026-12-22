@@ -13,7 +13,6 @@ import {
   type ResendDeps,
 } from './draftCopies';
 import { m } from '$lib/paraglide/messages';
-import { serverFormDrafts } from '$lib/stores/appVersionCheck.svelte';
 import { showToast } from '$lib/stores/toast.svelte';
 import { currentUserId } from '$lib/stores/userState.svelte';
 import { refusalStatus } from '$lib/utils/apiRefusal';
@@ -25,7 +24,6 @@ let running: { userId: string; onOnline: () => void } | null = null;
 function depsFor(userId: string): ResendDeps {
   return {
     store: formDraftCopyStore(userId),
-    formDrafts: () => serverFormDrafts() === true,
     signedIn: () => currentUserId() === userId,
     // The shell a create page makes first: its association and the title it is listed under - the
     // SAME create, by its key. The rest is the revision the save below stores.

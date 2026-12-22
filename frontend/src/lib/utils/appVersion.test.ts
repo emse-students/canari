@@ -93,7 +93,6 @@ describe('parseServerVersionInfo', () => {
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
       retention: null,
     });
   });
@@ -114,14 +113,6 @@ describe('parseServerVersionInfo', () => {
     expect(parseServerVersionInfo({ version: '1.2.3', publishQueue: 'yes' })?.publishQueue).toBe(
       false
     );
-  });
-
-  it('reads the form drafts capability, absent or non-true as none, and stores it round-trip', () => {
-    const info = parseServerVersionInfo({ version: '1.2.3', formDrafts: true });
-    expect(info?.formDrafts).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.formDrafts).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.2.3' })?.formDrafts).toBe(false);
-    expect(parseServerVersionInfo({ version: '1.2.3', formDrafts: 1 })?.formDrafts).toBe(false);
   });
 
   it('reads the retention durations in force, absent as null, and stores them round-trip', () => {
@@ -264,7 +255,6 @@ describe('buildAppVersionCheckResult', () => {
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
       retention: null,
     });
     expect(result.callsMode).toBe('audio');
@@ -292,7 +282,6 @@ describe('buildAppVersionCheckResult', () => {
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
       retention: null,
     });
     expect(result.belowMinVersion).toBe(true);
@@ -375,7 +364,6 @@ describe('fetchServerAppVersionReliable', () => {
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
       retention: null,
     });
     expect(fetchFn).toHaveBeenCalledTimes(2);

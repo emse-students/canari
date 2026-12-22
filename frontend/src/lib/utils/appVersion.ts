@@ -156,8 +156,6 @@ export type ServerVersionInfo = {
   publishQueue: boolean;
   /** Whether this estate serves the queued edit and comment routes - see {@link AppVersionCheckResult}. */
   queuedWrites: boolean;
-  /** Whether this estate builds forms as drafts - see {@link AppVersionCheckResult}. */
-  formDrafts: boolean;
   /** The retention durations in force (`retention`), `null` from a server older than the field. */
   retention: RetentionDays | null;
 };
@@ -214,14 +212,6 @@ export type AppVersionCheckResult = {
    * the field - and a store build reaches phones before production deploys.
    */
   queuedWrites: boolean;
-  /**
-   * A CAPABILITY of the estate, not a switch: social-service creates a form as a draft, publishes it
-   * by its own route and keeps its unpublished revision. The form editors use drafts only when this
-   * is true, and otherwise save as before: an older server strips `draft` and publishes the form at
-   * once, and answers the revision routes `404` - and a store build reaches phones before production
-   * deploys. `false` for every server older than the field.
-   */
-  formDrafts: boolean;
   /**
    * The retention durations the server applies to new content (`retention`, core migration 025),
    * which the privacy policy and the live texts render; `null` until a server has said so, and for
@@ -347,7 +337,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     presencePost?: unknown;
     publishQueue?: unknown;
     queuedWrites?: unknown;
-    formDrafts?: unknown;
     retention?: unknown;
   };
   const version = typeof obj.version === 'string' ? obj.version.trim() : '';
@@ -369,7 +358,6 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     presencePost: obj.presencePost === true,
     publishQueue: obj.publishQueue === true,
     queuedWrites: obj.queuedWrites === true,
-    formDrafts: obj.formDrafts === true,
     retention: parseRetention(obj.retention),
   };
 }
@@ -394,7 +382,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   presencePost: boolean;
   publishQueue: boolean;
   queuedWrites: boolean;
-  formDrafts: boolean;
   retention?: RetentionDays;
 } {
   return {
@@ -411,7 +398,6 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     presencePost: info.presencePost,
     publishQueue: info.publishQueue,
     queuedWrites: info.queuedWrites,
-    formDrafts: info.formDrafts,
     ...(info.retention ? { retention: info.retention } : {}),
   };
 }
@@ -546,7 +532,6 @@ export function buildAppVersionCheckResult(
     presencePost: serverInfo?.presencePost ?? false,
     publishQueue: serverInfo?.publishQueue ?? false,
     queuedWrites: serverInfo?.queuedWrites ?? false,
-    formDrafts: serverInfo?.formDrafts ?? false,
     retention: serverInfo?.retention ?? null,
   };
 }

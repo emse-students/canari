@@ -1238,6 +1238,11 @@ older server, or no answer yet - it saves as it always did: one "Enregistrer" th
 published, and an edit saved straight to the form (`PATCH /forms/:id`).
 **Removal condition:** when no estate older than the release carrying `formDrafts` is served (both
 estates deployed past it), the client branch for `false` may go; the field stays, always `true`.
+**REMOVED (2026-12-22):** both estates say `true` and the floor is `1.12.0`. `serverFormDrafts()`, the
+`formDrafts` field of `appVersion.ts`, the `formDrafts` dependency of the resend and every `false`
+branch of the create and edit pages are gone, with their tests (the "estate older than drafts" and
+"older than revisions" cases, the resend waiting case); the pages always build drafts. The server's
+`/api/version` keeps `formDrafts: true` for older apps.
 
 ### No date yet - a form created by a build that does not know drafts (2026-11-08)
 
@@ -1502,6 +1507,9 @@ not a fallback: it states what the server CAN do, read before the request, and t
 path behind it. **core-service is never rolled back below the first release whose `/api/version`
 publishes `oidcPkce: true`**: a client that read the capability before the rollback still
 challenges, and its sign-in fails against the older server until it reads `/api/version` again.
+**Client half REMOVED (2026-12-22):** `startOidcLogin` always sends the S256 challenge; `oidcPkce` is no
+longer read by the client (field, parser and tests gone). The server keeps publishing `oidcPkce: true`
+for apps older than `1.12.2`, and the callback branch below still stands.
 **Removal condition:** `minClientVersion` at or above the first stable carrying the client half, on
 both estates with both stores serving it, AND the warning silent on production for a week. Then the
 branch becomes a 400, which is what makes PKCE REQUIRED rather than offered. It also needs the

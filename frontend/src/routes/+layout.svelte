@@ -68,7 +68,6 @@
     refreshAppVersionCheck,
     getAppVersionCheck,
     isBelowMinClientVersion,
-    serverFormDrafts,
   } from '$lib/stores/appVersionCheck.svelte';
   import { watchVersionReturns } from '$lib/stores/versionReturn';
   import { connectivity } from '$lib/stores/connectivity.svelte';
@@ -516,10 +515,10 @@
   });
 
   // -- The forms' device copies: edits a closed editor left unsent reach the server -------------
-  // Once the session is up AND the estate says it stores revisions; again at each `online`.
+  // Once the session is up; again at each `online`.
   $effect(() => {
     const userId = !inAppBrowser && globalSession.isLoggedIn ? globalSession.userId : null;
-    if (userId && serverFormDrafts() === true) startFormDraftResend(userId);
+    if (userId) startFormDraftResend(userId);
     else stopFormDraftResend();
   });
 
