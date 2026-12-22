@@ -6,7 +6,7 @@ untouched), by the platform admin alone (never a BDE, [moderation-authority](../
 reversible and journaled. The design is [the 2026-12-17 page](../decisions/2026-12-17/account-suspension-design.md);
 this page is what was built and how it is kept honest.
 
-**The charter, cited** ([principes](../principes.md)): principle 1 (*tes messages sont a toi*) - the others in a
+**The charter, cited** ([principes](../../principes.md)): principle 1 (*tes messages sont a toi*) - the others in a
 conversation are shown nothing (no marker, no system message), and nothing of a message, a key or a device is
 read or changed; principle 2 (*l'essentiel n'est jamais perdu*) - the person's devices keep their encrypted
 state, so a lift needs no re-enrolment, and a message sent meanwhile waits on the server as it always does;
