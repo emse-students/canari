@@ -3,17 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { pkceChallenge } from '$lib/utils/pkce';
 
 /**
- * THE MICONNECT SIGN-IN CARRIES PKCE WHEN THE SERVER CAN REDEEM IT. The authorize request sends an
- * S256 challenge, the verifier stays on the device, and the callback hands it to core-service with
- * the code - but only after `/api/version` said `oidcPkce`: an older core-service drops the verifier
- * and MiConnect would refuse the challenged code, so against it no challenge is sent at all.
+ * THE MICONNECT SIGN-IN CARRIES PKCE. The authorize request sends an S256 challenge, the verifier
+ * stays on the device, and the callback hands it to core-service with the code. Both estates forward
+ * the verifier, so the former `oidcPkce` capability gate is gone.
  *
  * WHERE THE VERIFIER LIVES. On the web, `sessionStorage` (the redirect stays in one tab); in a native
  * app, the plugin store file, which survives the WebView's navigation.
  */
 
 const invokeMock = vi.hoisted(() => vi.fn<(cmd: string, args?: unknown) => Promise<unknown>>());
-const env = vi.hoisted(() => ({ native: false, oidcPkce: true as boolean | undefined }));
+const env = vi.hoisted(() => ({ native: false }));
 const nativeStore = vi.hoisted(() => new Map<string, unknown>());
 
 vi.mock('$lib/stores/user', () => ({
@@ -35,9 +34,6 @@ vi.mock('@tauri-apps/plugin-store', () => ({
     delete: async (k: string) => nativeStore.delete(k),
     save: async () => {},
   }),
-}));
-vi.mock('$lib/stores/appVersionCheck.svelte', () => ({
-  getAppVersionCheck: () => (env.oidcPkce === undefined ? null : { oidcPkce: env.oidcPkce }),
 }));
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: (cmd: string, args?: unknown) => invokeMock(cmd, args),
@@ -88,7 +84,6 @@ describe('PKCE on the MiConnect sign-in', () => {
     sessionStorage.clear();
     nativeStore.clear();
     env.native = false;
-    env.oidcPkce = true;
   });
 
   it('sends an S256 challenge, and redeems the code with the verifier it hashes', async () => {
@@ -122,21 +117,6 @@ describe('PKCE on the MiConnect sign-in', () => {
     expect(body.code_verifier).toBe(held);
     expect(await pkceChallenge(held as string)).toBe(url.searchParams.get('code_challenge'));
     expect(nativeStore.has(VERIFIER_KEY)).toBe(false);
-  });
-
-  it.each([
-    ['says it has no oidcPkce', false],
-    ['has not answered', undefined],
-  ])('sends no challenge and no verifier when the server %s', async (_n, offered) => {
-    env.oidcPkce = offered;
-    sessionStorage.setItem(VERIFIER_KEY, 'left-by-a-sign-in-that-never-came-back');
-    await startOidcLogin('/chat');
-    const url = openedAuthorizeUrl();
-    expect(url.searchParams.has('code_challenge')).toBe(false);
-    expect(url.searchParams.has('code_challenge_method')).toBe(false);
-
-    const body = await callbackBody(url.searchParams.get('state')!);
-    expect(body).not.toHaveProperty('code_verifier');
   });
 
   it('marks a challenged sign-in beside its state, and spends the mark with the code', async () => {
@@ -186,15 +166,16 @@ describe('PKCE on the MiConnect sign-in', () => {
     warn.mockRestore();
   });
 
-  it('still posts an unchallenged code from any context, and clears a stale mark', async () => {
-    env.oidcPkce = false;
-    localStorage.setItem(CHALLENGED_KEY, 'S256');
-    await startOidcLogin('/chat');
-    expect(localStorage.getItem(CHALLENGED_KEY)).toBeNull();
-    const state = openedAuthorizeUrl().searchParams.get('state')!;
-    sessionStorage.clear();
-    const body = await callbackBody(state);
+  it('still posts an unchallenged code (a sign-in a pre-PKCE build started) from any context', async () => {
+    localStorage.setItem('canari_oidc_state', 'old-state');
+    const body = await callbackBody('old-state');
     expect(body).not.toHaveProperty('code_verifier');
+  });
+
+  it('overwrites a verifier left by a sign-in that never came back', async () => {
+    sessionStorage.setItem(VERIFIER_KEY, 'left-by-a-sign-in-that-never-came-back');
+    await startOidcLogin('/chat');
+    expect(sessionStorage.getItem(VERIFIER_KEY)).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 
   it.each(['OIDC_PKCE_REFUSED', 'OIDC_CODE_REFUSED'])(
@@ -238,7 +219,6 @@ describe('PKCE on the MiConnect sign-in', () => {
  */
 describe('startOidcLogin on a phone answers the in-app browser outcome', () => {
   beforeEach(() => {
-    env.oidcPkce = true;
     localStorage.clear();
     sessionStorage.clear();
   });
@@ -268,7 +248,6 @@ describe('a passing sign-in on a browser that keeps the account', () => {
   beforeEach(() => {
     invokeMock.mockReset().mockResolvedValue({ outcome: 'completed' });
     env.native = false;
-    env.oidcPkce = true;
     localStorage.clear();
     sessionStorage.clear();
   });

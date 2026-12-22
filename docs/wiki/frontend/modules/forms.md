@@ -367,8 +367,7 @@ platform switch is the client's own read of `payments/provider`, so a member rea
 core-service). They agree on the accounts; publication also checks the kind through
 `assertKindMayPrice`. Merging them would make every form read call core-service.
 
-**The client asks the estate first.** The builder creates drafts only where `/api/version` says
-`formDrafts: true`, and saves as before otherwise ([legacy-compatibility](../../legacy-compatibility.md)).
+**The builder always creates drafts** (the `formDrafts` capability branch was retired 2026-12-22; the server still publishes it, `true`, for older apps - [legacy-compatibility](../../legacy-compatibility.md)).
 
 **A published paid form while online is not ready.** It stays published and readable (unchanged
 behaviour, measured before this change): every read serves `paymentsPaused`, now
@@ -514,7 +513,7 @@ revision dropped.
   a revision another writer moved past is dropped, logged at WARN,
   **and the member TOLD by a toast naming the form** ("Les modifications de « ... » gardées sur cet
   appareil n'ont pas pu être enregistrées ..."). **The background resend** (`draftResend.ts`, started
-  by the layout once the session is up and the estate says `formDrafts`, again at each `online`)
+  by the layout once the session is up, again at each `online`)
   sends the copies no editor holds open - a shared Web Lock per form (`holdFormEditor`) tells it, in
   every tab - creating the form first under its create key when no create of it was answered, then
   re-keying the copy to the form's id. It reads `currentUserId()` before every request and every
@@ -544,9 +543,6 @@ revision dropped.
   Question images uploaded once the draft exists name it; one uploaded before is bound by the save. A
   reload of the create page starts a new form; the draft already saved is in "Mes formulaires" with its
   badge, and edits a closed create page left unsent reach it through the background resend;
-- **an estate older than revisions** (`formDrafts` absent from `/api/version`, or no answer yet): the
-  editor reads no revision and saves as it always did ("Enregistrer les modifications" writes the form),
-  the create page creates the form published ([legacy-compatibility](../../legacy-compatibility.md));
 - **"Voir le formulaire" in the editor saves the pending edit first**: the tab is opened at the press
   (a popup opened after an await is blocked) and pointed at the preview once the save returned;
 - **a revision refused `FORM_CHANGED_SINCE_REVISION`** says so ("Ce formulaire a ete modifie ailleurs

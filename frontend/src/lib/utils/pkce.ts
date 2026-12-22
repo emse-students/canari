@@ -15,9 +15,6 @@
  * own authorization runs its own PKCE too, and still receives the custom-scheme redirect. That is
  * closed by a redirect only Canari can receive (a claimed `https` host), tracked in the backlog
  * (docs/wiki/backlog.md, "the mobile sign-in returns through a custom scheme").
- *
- * A challenge is sent only to a core-service that publishes `oidcPkce` in `GET /api/version`: an
- * older one drops the verifier, and MiConnect refuses a challenged code redeemed without it.
  */
 
 /** The pair one authorization request needs: the secret kept here, the hash sent to MiConnect. */

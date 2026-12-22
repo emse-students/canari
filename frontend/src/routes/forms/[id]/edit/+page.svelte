@@ -26,7 +26,6 @@
     getSubmissions,
     publishFormDraft,
     saveFormDraft,
-    updateForm,
     uploadFormImage,
     uploadFormItemImage,
     deleteFormImage,
@@ -121,7 +120,6 @@
   } from '$lib/forms/draftCopies';
   import { tellCopyDropped } from '$lib/forms/draftResend';
   import { FORM_CHANGED_SINCE_REVISION, openingNotifiesMessage } from '$lib/forms/publish';
-  import { serverFormDrafts } from '$lib/stores/appVersionCheck.svelte';
   import { waitlistPayload } from '$lib/forms/waitlist';
   import { currentUserId } from '$lib/stores/user';
   import { m } from '$lib/paraglide/messages';
@@ -130,13 +128,6 @@
   import { gotoAppPath } from '$lib/navigation/gotoAppPath';
 
   const formId = $derived(page.params.id as string);
-
-  /**
-   * Whether this estate stores revisions (`formDrafts` in `/api/version`). An older server has no
-   * revision routes: the editor then saves as it always did, one "Enregistrer" that writes the form
-   * (docs/wiki/legacy-compatibility.md).
-   */
-  const formDrafts = serverFormDrafts() === true;
 
   let form = $state<Form | null>(null);
   let loadError = $state('');
@@ -264,10 +255,7 @@
       return;
     }
     try {
-      const [stored, revision] = await Promise.all([
-        getForm(id),
-        formDrafts ? getFormDraft(id) : Promise.resolve(null),
-      ]);
+      const [stored, revision] = await Promise.all([getForm(id), getFormDraft(id)]);
       form = stored;
       // The editor opens on what was last TYPED: what this device kept and no server holds yet,
       // else the unpublished revision, else the form as published (owner, 2026-11-08).
@@ -620,14 +608,7 @@
     isSubmitting = true;
     error = '';
     try {
-      if (formDrafts) {
-        await publishRevision();
-      } else {
-        // An estate older than revisions: the form is written as the editor always wrote it.
-        await updateForm(formId, buildPayload());
-        Log.d('forms-editor', `saved ${formId} (an estate without revisions)`);
-        goto(resolve('/forms'));
-      }
+      await publishRevision();
     } catch (e: any) {
       // Written outside the revision since it started: publishing would undo that unseen. Said,
       // and "Publier" becomes "Publier quand meme" for the manager who has read it.
@@ -760,7 +741,7 @@
     void autosave?.flush();
   });
   // While this editor is open, the background resend leaves this form's device copy to it.
-  $effect(() => (formDrafts ? holdFormEditor(formId) : undefined));
+  $effect(() => holdFormEditor(formId));
 
   /**
    * "Voir le formulaire" opens what the respondents would see: the pending edit is saved first, so
@@ -1112,8 +1093,8 @@
       {summary}
       autosaveStatus={autosave?.status ?? null}
       saveLabel={m.form_save_changes_button()}
-      onSave={formDrafts ? null : handlePublish}
-      publish={formDrafts && (isDraft || hasUnpublishedChanges)
+      onSave={null}
+      publish={isDraft || hasUnpublishedChanges
         ? {
             onPublish: handlePublish,
             blockedReason: blockedReason ?? unsavedReason,

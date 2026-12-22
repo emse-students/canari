@@ -77,8 +77,7 @@ interface OidcCallbackDto {
   /**
    * The PKCE verifier of the authorization request that produced `code` (RFC 7636). MiConnect checks
    * it against the challenge the client sent, so a code captured on its way back cannot be redeemed
-   * here by anybody but the device that asked for it. Absent from a build that predates PKCE, and
-   * from a client that read no `oidcPkce` capability in `GET /api/version` before it signed in
+   * here by anybody but the device that asked for it. Absent from a build that predates PKCE
    * (docs/wiki/legacy-compatibility.md).
    */
   code_verifier?: string;

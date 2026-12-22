@@ -67,7 +67,6 @@ vi.mock('$lib/pricing/criteriaOptions', async (orig) => ({
   fetchFormations: async () => [],
 }));
 
-const caps = vi.hoisted(() => ({ formDrafts: true as boolean | null }));
 vi.mock('$lib/stores/user', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/user')>()),
   currentUserId: () => 'u1',
@@ -95,10 +94,6 @@ vi.mock('$lib/forms/draftCopies', () => ({
       drop: async () => keys().forEach((k) => device.copies.delete(k)),
     };
   },
-}));
-vi.mock('$lib/stores/appVersionCheck.svelte', async (orig) => ({
-  ...(await orig<typeof import('$lib/stores/appVersionCheck.svelte')>()),
-  serverFormDrafts: () => caps.formDrafts,
 }));
 
 import Page from './+page.svelte';
@@ -425,28 +420,6 @@ describe('the form builder, once the form is saved', () => {
       await vi.waitFor(() =>
         expect(nav.goto).toHaveBeenCalledWith('/associations/bde/edit/forms', {})
       );
-    },
-    MOUNT_BUDGET_MS
-  );
-
-  it(
-    'an estate older than drafts: one save that publishes, no draft flag, no publish route',
-    async () => {
-      caps.formDrafts = false;
-      try {
-        await saveReturningTo('/associations/bde/edit/forms', m.form_save_button());
-        expect(api.createForm).toHaveBeenCalledTimes(1);
-        expect(api.createForm.mock.calls[0]).not.toHaveProperty('0.draft');
-        // Nor a client id: an older server's validation would strip it, and it is not needed.
-        expect(api.createForm.mock.calls[0]).not.toHaveProperty('0.id');
-        expect(api.saveFormDraft).not.toHaveBeenCalled();
-        expect(api.publishFormDraft).not.toHaveBeenCalled();
-        await vi.waitFor(() =>
-          expect(nav.goto).toHaveBeenCalledWith('/associations/bde/edit/forms', {})
-        );
-      } finally {
-        caps.formDrafts = true;
-      }
     },
     MOUNT_BUDGET_MS
   );

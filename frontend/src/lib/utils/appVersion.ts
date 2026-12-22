@@ -150,16 +150,12 @@ export type ServerVersionInfo = {
   pushMode: PushMode;
   checkpointSkipMode: CheckpointSkipMode;
   callAnswerUnlockMode: CallAnswerUnlockMode;
-  /** Whether this core-service redeems a code with a PKCE verifier - see {@link AppVersionCheckResult}. */
-  oidcPkce: boolean;
   /** Whether this estate's gateway takes presence ids in a POST body - see {@link AppVersionCheckResult}. */
   presencePost: boolean;
   /** Whether this estate serves the background publish queue - see {@link AppVersionCheckResult}. */
   publishQueue: boolean;
   /** Whether this estate serves the queued edit and comment routes - see {@link AppVersionCheckResult}. */
   queuedWrites: boolean;
-  /** Whether this estate builds forms as drafts - see {@link AppVersionCheckResult}. */
-  formDrafts: boolean;
   /** The retention durations in force (`retention`), `null` from a server older than the field. */
   retention: RetentionDays | null;
 };
@@ -195,13 +191,6 @@ export type AppVersionCheckResult = {
   /** Whether a call answered on the native ring joins before the app lock; `off` until a server said otherwise. */
   callAnswerUnlockMode: CallAnswerUnlockMode;
   /**
-   * A CAPABILITY of the server, not a switch: core-service forwards a PKCE `code_verifier` to
-   * MiConnect. `startOidcLogin` sends a `code_challenge` only when this is true, because an older
-   * core-service drops the verifier and MiConnect refuses a challenged code redeemed without it.
-   * `false` until a server has said so, and for every server older than the field.
-   */
-  oidcPkce: boolean;
-  /**
    * A CAPABILITY of the estate, not a switch: its chat-gateway answers `POST /api/presence` with
    * the ids in the body. `presenceStore.ts` sends the POST only when this is true, because an older
    * gateway answers it 405 and a store build reaches phones before production deploys. `false` for
@@ -223,14 +212,6 @@ export type AppVersionCheckResult = {
    * the field - and a store build reaches phones before production deploys.
    */
   queuedWrites: boolean;
-  /**
-   * A CAPABILITY of the estate, not a switch: social-service creates a form as a draft, publishes it
-   * by its own route and keeps its unpublished revision. The form editors use drafts only when this
-   * is true, and otherwise save as before: an older server strips `draft` and publishes the form at
-   * once, and answers the revision routes `404` - and a store build reaches phones before production
-   * deploys. `false` for every server older than the field.
-   */
-  formDrafts: boolean;
   /**
    * The retention durations the server applies to new content (`retention`, core migration 025),
    * which the privacy policy and the live texts render; `null` until a server has said so, and for
@@ -353,11 +334,9 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     lives?: unknown;
     checkpointSkip?: unknown;
     callAnswerUnlock?: unknown;
-    oidcPkce?: unknown;
     presencePost?: unknown;
     publishQueue?: unknown;
     queuedWrites?: unknown;
-    formDrafts?: unknown;
     retention?: unknown;
   };
   const version = typeof obj.version === 'string' ? obj.version.trim() : '';
@@ -376,11 +355,9 @@ export function parseServerVersionInfo(data: unknown): ServerVersionInfo | null 
     pushMode: normalizePushMode(obj.push),
     checkpointSkipMode: normalizeCheckpointSkipMode(obj.checkpointSkip),
     callAnswerUnlockMode: normalizeCallAnswerUnlockMode(obj.callAnswerUnlock),
-    oidcPkce: obj.oidcPkce === true,
     presencePost: obj.presencePost === true,
     publishQueue: obj.publishQueue === true,
     queuedWrites: obj.queuedWrites === true,
-    formDrafts: obj.formDrafts === true,
     retention: parseRetention(obj.retention),
   };
 }
@@ -402,11 +379,9 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
   push: { mode: PushMode };
   checkpointSkip: { mode: CheckpointSkipMode };
   callAnswerUnlock: { mode: CallAnswerUnlockMode };
-  oidcPkce: boolean;
   presencePost: boolean;
   publishQueue: boolean;
   queuedWrites: boolean;
-  formDrafts: boolean;
   retention?: RetentionDays;
 } {
   return {
@@ -420,11 +395,9 @@ export function serverVersionInfoToWire(info: ServerVersionInfo): {
     push: { mode: info.pushMode },
     checkpointSkip: { mode: info.checkpointSkipMode },
     callAnswerUnlock: { mode: info.callAnswerUnlockMode },
-    oidcPkce: info.oidcPkce,
     presencePost: info.presencePost,
     publishQueue: info.publishQueue,
     queuedWrites: info.queuedWrites,
-    formDrafts: info.formDrafts,
     ...(info.retention ? { retention: info.retention } : {}),
   };
 }
@@ -556,11 +529,9 @@ export function buildAppVersionCheckResult(
     pushMode: serverInfo?.pushMode ?? 'full',
     checkpointSkipMode: serverInfo?.checkpointSkipMode ?? 'off',
     callAnswerUnlockMode: serverInfo?.callAnswerUnlockMode ?? 'off',
-    oidcPkce: serverInfo?.oidcPkce ?? false,
     presencePost: serverInfo?.presencePost ?? false,
     publishQueue: serverInfo?.publishQueue ?? false,
     queuedWrites: serverInfo?.queuedWrites ?? false,
-    formDrafts: serverInfo?.formDrafts ?? false,
     retention: serverInfo?.retention ?? null,
   };
 }

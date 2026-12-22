@@ -37,8 +37,8 @@ Browser -> Authentik /authorize (PKCE S256 + state)
 ```
 
 - The `sub` claim becomes the canonical `userId` across all Canari services (`findOrCreateFromOidc`).
-- core-service forwards the `code_verifier` when the client sends one and publishes `oidcPkce: true` in
-  `GET /api/version`, which a client reads before it sends a challenge, so the server half ships first
+- core-service forwards the `code_verifier` when the client sends one and still publishes `oidcPkce: true` in
+  `GET /api/version` for apps older than 1.12.2 (no current client reads it)
   ([legacy-compatibility](../legacy-compatibility.md#no-date-yet---an-oidc-callback-with-no-pkce-verifier)).
   A challenged code redeemed without its verifier, or with a wrong one, is `400 invalid_grant`; a verifier
   sent for an unchallenged code is too (`test-pkce.py`). core-service turns any refusal into a `401` with a

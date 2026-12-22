@@ -90,19 +90,11 @@ describe('parseServerVersionInfo', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: false,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
       retention: null,
     });
-  });
-
-  it('reads the PKCE capability, and an absent or non-true field as none', () => {
-    expect(parseServerVersionInfo({ version: '1.2.3', oidcPkce: true })?.oidcPkce).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.2.3' })?.oidcPkce).toBe(false);
-    expect(parseServerVersionInfo({ version: '1.2.3', oidcPkce: 'true' })?.oidcPkce).toBe(false);
   });
 
   it('reads the presence POST capability, and an absent or non-true field as none', () => {
@@ -121,14 +113,6 @@ describe('parseServerVersionInfo', () => {
     expect(parseServerVersionInfo({ version: '1.2.3', publishQueue: 'yes' })?.publishQueue).toBe(
       false
     );
-  });
-
-  it('reads the form drafts capability, absent or non-true as none, and stores it round-trip', () => {
-    const info = parseServerVersionInfo({ version: '1.2.3', formDrafts: true });
-    expect(info?.formDrafts).toBe(true);
-    expect(parseServerVersionInfo(serverVersionInfoToWire(info!))?.formDrafts).toBe(true);
-    expect(parseServerVersionInfo({ version: '1.2.3' })?.formDrafts).toBe(false);
-    expect(parseServerVersionInfo({ version: '1.2.3', formDrafts: 1 })?.formDrafts).toBe(false);
   });
 
   it('reads the retention durations in force, absent as null, and stores them round-trip', () => {
@@ -268,11 +252,9 @@ describe('buildAppVersionCheckResult', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: true,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
       retention: null,
     });
     expect(result.callsMode).toBe('audio');
@@ -297,11 +279,9 @@ describe('buildAppVersionCheckResult', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: false,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
       retention: null,
     });
     expect(result.belowMinVersion).toBe(true);
@@ -317,10 +297,6 @@ describe('buildAppVersionCheckResult', () => {
 
   it('knows the checkpoint skip as off before any server has answered', () => {
     expect(buildAppVersionCheckResult(null).checkpointSkipMode).toBe('off');
-  });
-
-  it('offers no PKCE before any server has answered', () => {
-    expect(buildAppVersionCheckResult(null).oidcPkce).toBe(false);
   });
 
   it('claims no presence POST before any server has answered', () => {
@@ -385,11 +361,9 @@ describe('fetchServerAppVersionReliable', () => {
       pushMode: 'full',
       checkpointSkipMode: 'off',
       callAnswerUnlockMode: 'off',
-      oidcPkce: false,
       presencePost: false,
       publishQueue: false,
       queuedWrites: false,
-      formDrafts: false,
       retention: null,
     });
     expect(fetchFn).toHaveBeenCalledTimes(2);

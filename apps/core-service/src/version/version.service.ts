@@ -115,11 +115,9 @@ export type AppVersionResponse = {
    */
   retention: PublicRetention;
   /**
-   * A CAPABILITY, NOT A SWITCH: this core-service forwards a PKCE `code_verifier` from
-   * `POST /api/auth/oidc/callback` to MiConnect. A client sends a `code_challenge` only to a server
-   * that says so, because a core-service older than this field drops the verifier, and MiConnect
-   * refuses a challenged code redeemed without one - a client that challenged anyway could not sign
-   * in. Always `true` from this release on; its absence is what an older server looks like.
+   * Kept for clients older than 1.12.2, which send a PKCE `code_challenge` only to a server that
+   * says so; no current client reads it. This core-service forwards a PKCE `code_verifier` from
+   * `POST /api/auth/oidc/callback` to MiConnect, always `true` (docs/wiki/legacy-compatibility.md).
    */
   oidcPkce: true;
   /**

@@ -419,7 +419,7 @@ REST: those rows need a count, then a migration.
 | Send answered without `receivedAt` read as accepted-undated (`postApplicationMessage`, #1878) | no estate runs a chat-delivery older than #1878 | not a client version question | none | the `null` arm | kept: harmless (the copy is undated); only the API's PARSEABLE JSON reaches it since 2026-10-25 - a non-JSON 2xx is no answer ([chat](frontend/modules/chat-outbox-sending.md)) |
 | `canari_post_feed_kind` drop (`posts/retiredFeedKind.ts`, run by the feed's `load`) | every device that ran a `1.2.9-alpha.2`/`.3` has opened the feed once on a later build | not a version question (alphas only) | one device-global `localStorage` key | 1 module + 1 call | remove with the first stable after `1.2.9` ([reels](frontend/modules/reels.md#the-canareels-entry---an-icon-beside-the-tabs-that-opens-the-viewer-user-2026-10-16)) |
 | Plaintext native cache reader (`native_cache::open_file`/`open_line`, the `Plaintext` arm, and the one-pass migration) | floor >= the release carrying the at-rest seal | NO (unreleased) | `graine_seeds.json`, `fcm_message_cache*.ndjson` on devices not yet updated | 2 match arms + 3 migration functions | waits for the floor ([diary](#no-date-yet---a-plaintext-native-cache-written-by-a-build-older-than-the-at-rest-seal)) |
-| OIDC callback with no PKCE `code_verifier` (`auth.controller.ts`, `oidcCallback`) | floor >= the first stable carrying the client half, AND the `without a PKCE verifier` warning silent for a week on production | NO (unreleased) | none | 1 branch: refuse instead of warn | waits for the floor ([diary](#no-date-yet---an-oidc-callback-with-no-pkce-verifier)) |
+| OIDC callback with no PKCE `code_verifier` (`auth.controller.ts`, `oidcCallback`) | floor >= `1.5.0` (the first stable carrying the client half; MET, floor `1.12.0` since 2026-12-21), AND the `without a PKCE verifier` warning silent for a week on production | the floor half YES; the warning is read at removal | none | 1 branch: refuse instead of warn | waits for the floor ([diary](#no-date-yet---an-oidc-callback-with-no-pkce-verifier)) |
 | `klipy_cid` drop (`utils/chat/retiredKlipyCustomerId.ts`, run at the root layout's mount) | every install older than 2026-10-16 has started once on a later build - a CLIENT FLOOR, since an install that never updates keeps the key and also keeps sending it | `minClientVersion` past the release carrying it | one device-global `localStorage` key, the per-install id older builds sent to KLIPY | 1 module + 1 call | remove with the first stable after the floor passes that release ([chat](frontend/modules/chat-gif.md)) |
 | Send-ledger entry with no epoch (`sendRatchetLedger.ts`, `parseKey`) | floor past the first stable carrying #2269 | NO (unreleased) | `mls_send_ledger_<user>` in `localStorage` on devices not yet updated | 1 parse branch + 1 debt arm | waits for the floor ([diary](#no-date-yet---a-send-ledger-entry-with-no-epoch-written-by-a-client-older-than-2026-10-23)) |
 | Plaintext live key: the `"liveKey"` column, `openLiveKey`'s plaintext arm, `LivesService.sealPlaintextKeys` (migration 110) | 0 rows with `"liveKey" IS NOT NULL` on both estates, read AFTER the first deploy carrying 110 has fully replaced the previous replica | not a version question (server only) | `lives."liveKey"` | 1 arm + 1 sweep step + a migration dropping the column, the index and `lives_key_one_form` | owed: the count below, then that migration ([lives](services/lives.md#the-live-key-at-rest)) |
@@ -1226,18 +1226,24 @@ of `LIST_POST_FEEDS`, its arm and `followedFeedSql`, the `me/suggested-posts` ro
 
 ### No date yet - a form editor newer than its server (2026-11-08)
 
-**Site:** `serverFormDrafts()` (`frontend/src/lib/stores/appVersionCheck.svelte.ts`), read by the
-form builder and editor; the server half is `formDrafts: true` in core-service's `GET /api/version`.
+**Site (REMOVED 2026-12-22):** `serverFormDrafts()` (`appVersionCheck.svelte.ts`) is gone with its
+readers in the form builder and editor; what stays is the server half, `formDrafts: true` in
+core-service's `GET /api/version`, for older apps.
 **Why.** A stable ships both stores before production deploys, so for days a phone build that
 creates drafts talks to a social-service that does not know them: its validation strips `draft`,
 creating a PUBLISHED form at once (an empty one, for a builder that creates its draft early), and it
 answers the revision routes `404` - every editor would fail to open.
-**What the client does.** It builds forms as drafts, reads and saves revisions, mints create keys and
+**What the client did (until 2026-12-22).** It built forms as drafts, reads and saves revisions, mints create keys and
 resends device copies only on an estate whose `/api/version` says `formDrafts: true`; otherwise - an
 older server, or no answer yet - it saves as it always did: one "Enregistrer" that creates the form
 published, and an edit saved straight to the form (`PATCH /forms/:id`).
 **Removal condition:** when no estate older than the release carrying `formDrafts` is served (both
 estates deployed past it), the client branch for `false` may go; the field stays, always `true`.
+**REMOVED (2026-12-22):** both estates say `true` and the floor is `1.12.0`. `serverFormDrafts()`, the
+`formDrafts` field of `appVersion.ts`, the `formDrafts` dependency of the resend and every `false`
+branch of the create and edit pages are gone, with their tests (the "estate older than drafts" and
+"older than revisions" cases, the resend waiting case); the pages always build drafts. The server's
+`/api/version` keeps `formDrafts: true` for older apps.
 
 ### No date yet - a form created by a build that does not know drafts (2026-11-08)
 
@@ -1490,10 +1496,11 @@ group exists, and stays.
 **Site:** `oidcCallback` in `apps/core-service/src/auth/auth.controller.ts`, the branch that logs
 `OIDC callback without a PKCE verifier` and redeems the code anyway.
 **Shim (2026-10-23):** core-service forwards a `code_verifier` to MiConnect when the client sends one,
-and says so in `GET /api/version` (`oidcPkce: true`). A client sends a `code_challenge` only after
-reading that capability ([auth](frontend/modules/auth.md#login-flow)), so a callback with no verifier
-is one of: a build older than the client half, a new build that read no capability, or a caller that
-is not the app.
+and says so in `GET /api/version` (`oidcPkce: true`, kept for old apps only). Every client from
+`1.4.1-alpha.2` (first stable `1.5.0`) sends a `code_challenge` and the verifier
+([auth](frontend/modules/auth.md#login-flow)), so a callback with no verifier is one of: a build
+older than `1.5.0`, or a foreign authorize request that carried no challenge (a caller that is not
+the app).
 **The order the two halves ship in, and the constraint it adds:** core-service first, the client
 later. A core-service older than the capability DROPS the verifier, and MiConnect refuses a
 challenged code redeemed without one, so a client that challenged it could not sign in. The
@@ -1502,8 +1509,11 @@ not a fallback: it states what the server CAN do, read before the request, and t
 path behind it. **core-service is never rolled back below the first release whose `/api/version`
 publishes `oidcPkce: true`**: a client that read the capability before the rollback still
 challenges, and its sign-in fails against the older server until it reads `/api/version` again.
-**Removal condition:** `minClientVersion` at or above the first stable carrying the client half, on
-both estates with both stores serving it, AND the warning silent on production for a week. Then the
+**Client half REMOVED (2026-12-22):** `startOidcLogin` always sends the S256 challenge; `oidcPkce` is no
+longer read by the client (field, parser and tests gone). The server keeps publishing `oidcPkce: true`
+for apps older than `1.12.2`, and the callback branch below still stands.
+**Removal condition:** `minClientVersion` at or above `1.5.0` (the first stable carrying the client
+half; both estates are at `1.12.0`, so this half is MET), on both stores, AND the warning silent on production for a week. Then the
 branch becomes a 400, which is what makes PKCE REQUIRED rather than offered. It also needs the
 redirect hardening in [backlog](backlog.d/auth-refresh-sign-out-and-sessions.md#p2---the-mobile-sign-in-returns-through-a-custom-scheme-pkce-binds-the-code-not-the-app-2026-10-23)
 to close what PKCE alone does not.

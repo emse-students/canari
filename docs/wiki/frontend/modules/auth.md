@@ -31,17 +31,11 @@ without the verifier, which the client secret cannot ensure, since core-service 
 that secret. What authentik refuses is measured by `infrastructure/authentik/test-pkce.py`
 ([authentik](../../infrastructure/authentik.md)).
 
-- **Sent only to a server that can redeem it.** The challenge goes out only when the last
-  `/api/version` answer carried `oidcPkce: true` (`getAppVersionCheck()`, refreshed by the login
-  preamble just before). A core-service older than that field drops the verifier, and MiConnect
-  refuses a challenged code redeemed without one, so a challenge sent to it would make the sign-in
-  fail. This is a CAPABILITY read before the request, not a fallback: no failed attempt sits behind
-  it, and a new client facing an older server simply signs in without PKCE, as before. A verifier
-  left by a sign-in that never returned is removed when no challenge is sent, since MiConnect also
-  refuses a verifier for an unchallenged code.
-- **Ship order.** The server half ships first, and core-service is never rolled back below the
-  release that publishes `oidcPkce`; the condition that later makes PKCE required lives in
-  [legacy-compatibility](../../legacy-compatibility.md).
+- **Every sign-in is challenged** (since 2026-12-22). The client no longer reads the `oidcPkce`
+  capability: both estates forward the verifier and the floor is past the first release that did
+  not. A verifier left by a sign-in that never returned is overwritten by the next one. core-service
+  is never rolled back below the release that forwards the verifier; the condition that later makes
+  PKCE required lives in [legacy-compatibility](../../legacy-compatibility.md).
 - **Where the verifier lives.** On the web, `sessionStorage`: the redirect to MiConnect and back stays
   in one tab, and the secret dies with it rather than staying readable by every tab of the origin. In
   the apps, the `oidc-state.json` plugin store, with the state, because the WebView's navigation can

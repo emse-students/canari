@@ -292,8 +292,6 @@ interface CopyConflict {
 /** What a resend needs from the forms API and the session (injected by the tests). */
 export interface ResendDeps {
   store: Pick<FormDraftCopyStore, 'list' | 'put' | 'rekey' | 'deleteIfSent' | 'delete'>;
-  /** Whether this estate stores revisions (`formDrafts`); a copy waits while it does not say so. */
-  formDrafts: () => boolean;
   /**
    * Whether the copies' account is still the one signed in: read before EVERY request and every
    * write, and the pass ends at the first no - a copy is never sent under another account's token.
@@ -327,10 +325,6 @@ type Sent = 'done' | 'kept' | { created: FormDraftCopy };
  * The pass also stops the moment the account is no longer the one signed in.
  */
 export async function resendFormDraftCopies(deps: ResendDeps): Promise<void> {
-  if (!deps.formDrafts()) {
-    Log.d('FORM-DRAFT-COPY', 'resend skipped: this estate does not say it stores revisions');
-    return;
-  }
   try {
     live(deps);
     const copies = await deps.store.list();

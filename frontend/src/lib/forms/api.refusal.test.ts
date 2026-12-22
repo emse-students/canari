@@ -6,7 +6,7 @@ vi.mock('$lib/stores/auth', () => ({ getToken: async () => 'tok' }));
 vi.mock('$lib/utils/apiUrl', () => ({ socialUrl: () => 'http://social' }));
 
 import { refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
-import { getForms, deleteForm, listPendingCashSubmissions, submitForm, updateForm } from './api';
+import { getForms, deleteForm, listPendingCashSubmissions, submitForm, saveFormDraft } from './api';
 import { providerRefusalMessage } from '$lib/associations/paymentRefusal';
 import { formatAmount } from './fillAnswers';
 import { m } from '$lib/paraglide/messages';
@@ -42,11 +42,11 @@ describe('every refused forms call is typed at the throw', () => {
     apiFetch.mockResolvedValue(
       json(400, { code: 'PRODUCT_GRID_TIER_INVALID', message: 'x', itemId: 'q-grid' })
     );
-    const err = await updateForm('f1', {} as any).catch((e) => e);
+    const err = await saveFormDraft('f1', 1, {} as any, 's1').catch((e) => e);
     expect(refusalCode(err)).toBe('PRODUCT_GRID_TIER_INVALID');
     expect(err.itemId).toBe('q-grid');
     apiFetch.mockResolvedValue(json(400, { code: 'OTHER', message: 'x' }));
-    expect((await updateForm('f1', {} as any).catch((e) => e)).itemId).toBeNull();
+    expect((await saveFormDraft('f1', 1, {} as any, 's1').catch((e) => e)).itemId).toBeNull();
   });
 
   it('keeps a status for a list read refused with a 5xx', async () => {
