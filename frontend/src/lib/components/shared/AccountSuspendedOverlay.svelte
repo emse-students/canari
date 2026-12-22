@@ -9,7 +9,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import { Ban } from '@lucide/svelte';
-  import { getAccountSuspension } from '$lib/stores/accountSuspension.svelte';
+  import { suspensionToDraw } from '$lib/stores/accountSuspension.svelte';
   import {
     confirmChosenSignOut,
     endSessionByChoice,
@@ -20,7 +20,7 @@
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
 
-  const suspension = $derived(getAccountSuspension());
+  const suspension = $derived(suspensionToDraw());
   let loggingOut = $state(false);
 
   // The refusal that raised this screen carries neither the date nor the reason: asked once.

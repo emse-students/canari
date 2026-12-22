@@ -92,10 +92,7 @@ import {
   SignOutInProgressError,
   AccountSuspendedError,
 } from '$lib/stores/authErrors';
-import {
-  noteSuspensionFromBody,
-  clearAccountSuspension,
-} from '$lib/stores/accountSuspension.svelte';
+import { noteSuspensionFromBody, clearAccountSuspension } from '$lib/stores/accountSuspension';
 import {
   REFRESH_HEADER,
   NativeCredentialUnreadableError,

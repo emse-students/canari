@@ -5,7 +5,7 @@ import {
   clearAccountSuspension,
   getAccountSuspension,
   onAccountSuspended,
-} from '$lib/stores/accountSuspension.svelte';
+} from '$lib/stores/accountSuspension';
 import { classifyExitFailure } from '$lib/utils/chat/pendingGroupExits';
 import { askPinStatus } from '$lib/composables/session/pinStatus';
 import { refusalOrigin } from '$lib/utils/apiJson';

@@ -14,7 +14,7 @@
  */
 
 import { AccountSuspendedError } from '$lib/stores/authErrors';
-import { isAccountSuspended, noteSuspensionFromBody } from '$lib/stores/accountSuspension.svelte';
+import { isAccountSuspended, noteSuspensionFromBody } from '$lib/stores/accountSuspension';
 
 /** The `code` of the suspension refusal (server: `AuthController.suspensionRefusal`, nginx `@api_error_403`). */
 const ACCOUNT_SUSPENDED_CODE = 'ACCOUNT_SUSPENDED';
@@ -51,7 +51,7 @@ export async function suspensionBodyOf(res: Response): Promise<unknown> {
 /**
  * Returns `res`, or throws {@link AccountSuspendedError} when it is the suspension refusal - after
  * noting it, which raises the person's screen and stops every socket
- * (`accountSuspension.svelte.ts`). Nothing else is touched: no session is latched dead, no
+ * (`accountSuspension.ts`). Nothing else is touched: no session is latched dead, no
  * conversation retired, no exit forgotten.
  */
 export async function raiseIfSuspended(res: Response): Promise<Response> {

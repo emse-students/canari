@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountSuspendedError } from '$lib/stores/authErrors';
-import { clearAccountSuspension, getAccountSuspension } from '$lib/stores/accountSuspension.svelte';
+import { clearAccountSuspension, getAccountSuspension } from '$lib/stores/accountSuspension';
 import { raiseIfSuspended, refusingSuspension, suspensionBodyOf } from './suspensionRefusal';
 import { trackedFetch } from './trackedFetch';
 

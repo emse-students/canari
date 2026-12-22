@@ -6,7 +6,7 @@
  * This file is intentionally thin: reactive state, SessionContext construction,
  * and delegation to the session/* sub-modules.
  */
-import { onAccountSuspended } from '$lib/stores/accountSuspension.svelte';
+import { onAccountSuspended } from '$lib/stores/accountSuspension';
 import { deliveryUrl } from '$lib/utils/apiUrl';
 import { RECONNECT_DELAYS_MS } from '$lib/utils/reconnectBackoff';
 import { createMlsService } from '$lib/mlsService';

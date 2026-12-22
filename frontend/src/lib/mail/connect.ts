@@ -1,5 +1,5 @@
 import { getToken } from '$lib/stores/auth';
-import { isAccountSuspended, onAccountSuspended } from '$lib/stores/accountSuspension.svelte';
+import { isAccountSuspended, onAccountSuspended } from '$lib/stores/accountSuspension';
 import { isTauriRuntime } from '$lib/utils/tauriRuntime';
 import { Log } from '$lib/utils/Log';
 import { mailRelayUrl, newSocketTag, relayTransport, type RelayPurpose } from './relayTransport';

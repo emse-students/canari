@@ -55,7 +55,7 @@ import {
 } from './callGroupCurrent';
 import { getToken } from '$lib/stores/auth';
 import { AccountSuspendedError } from '$lib/stores/authErrors';
-import { isAccountSuspended, onAccountSuspended } from '$lib/stores/accountSuspension.svelte';
+import { isAccountSuspended, onAccountSuspended } from '$lib/stores/accountSuspension';
 import {
   buildCallAudioConstraints,
   configureCallAudioSenders,

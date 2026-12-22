@@ -86,6 +86,11 @@ gateway failure that is neither a transport failure nor a known-offline link, th
 per outage (`utils/suspensionProbe.ts`, re-armed when a socket opens); the request seam notes the suspension and the
 ladder stops. The push registration ladder stops by type too (nothing sent, reported or accused).
 
+**The client store is a plain module** (`stores/accountSuspension.ts`), not a rune module: the fetch wrappers note a
+suspension from inside the MLS worker too, where a `.svelte.ts` module dies at load (`workers/workerMlsService.test.ts`
+pins what the worker may reach). The overlay draws through `stores/accountSuspension.svelte.ts`, a `$state` mirror fed
+by `onAccountSuspensionChange`.
+
 **The shared worker** (`SHARED_WORKER_MLS_COMPILED`, false today) would hold the chat socket for every tab, out of reach
 of a page's store. Its flag stays off until the suspension crosses the port as a type and notes the page's store:
 `mlsHost/sharedWorkerSuspension.test.ts` fails if the flag is flipped before the host names `AccountSuspendedError`.

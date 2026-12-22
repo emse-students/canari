@@ -55,7 +55,7 @@ const {
   stopConnectionForSuspensionImpl,
 } = await import('./sessionConnection');
 const { AccountSuspendedError } = await import('$lib/stores/authErrors');
-const suspensionStore = await import('$lib/stores/accountSuspension.svelte');
+const suspensionStore = await import('$lib/stores/accountSuspension');
 const { SessionExpiredError } = await import('$lib/stores/auth');
 import type { SessionContext, ChatSessionCallbacks } from './sessionTypes';
 

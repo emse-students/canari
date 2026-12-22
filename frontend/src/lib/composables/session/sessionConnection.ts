@@ -27,7 +27,7 @@ import { resetSalonSendGate } from '$lib/utils/graine/salonSendGate';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
 import { SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
 import { AccountSuspendedError } from '$lib/stores/authErrors';
-import { isAccountSuspended } from '$lib/stores/accountSuspension.svelte';
+import { isAccountSuspended } from '$lib/stores/accountSuspension';
 
 /** Connection watchdog duration - same value as RECOVERY_TIMEOUT_MS. */
 const CONNECTION_WATCHDOG_MS = RECOVERY_TIMEOUT_MS;

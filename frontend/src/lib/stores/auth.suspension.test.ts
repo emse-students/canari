@@ -18,7 +18,7 @@ vi.mock('$lib/stores/user', () => ({
 
 const auth = await import('$lib/stores/auth');
 const { AccountSuspendedError } = await import('$lib/stores/authErrors');
-const store = await import('$lib/stores/accountSuspension.svelte');
+const store = await import('$lib/stores/accountSuspension');
 const { apiFetch } = await import('$lib/utils/apiFetch');
 
 const json = (status: number, body: unknown) =>
