@@ -110,5 +110,4 @@ capture line says which was GRANTED (`bps=`), so a phone that ignores it is visi
 
 **The AAC figures are a proxy (ffmpeg's encoder), not a phone's.** A phone encoder that ignores 48 kb/s, or sounds worse at it, reopens this choice: the bench-phone reading decides.
 
-**Reading owed, taken by the lead on the bench phones with the next alpha:** record a note on the Mi 9T
-and the iPhone 12, read `bps=` in the capture line and the byte size of the file, and play it on both.
+**Read on the Mi 9T (2026-12-22, `1.12.2-alpha.4`, dev):** a 5.7 s note recorded by hand arrived in a web seat as `audio/mp4;codecs=opus` of 30385 bytes, 43 kb/s (the old 128 kb/s default would weigh about 91 KB), and plays on the phone with its waveform. The `bps=` capture line was not read (the release build's logcat carries no page console). **Still owed:** the iPhone 12, with the iOS readings (record, read `bps=`, play).
