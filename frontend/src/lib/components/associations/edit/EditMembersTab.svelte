@@ -3,6 +3,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import { draggableCard } from '$lib/actions/draggableCard';
   import { onMount } from 'svelte';
+  import { applyMemberRoleUpdate } from '$lib/associations/memberRoleUpdate';
   import {
     addMember,
     updateMemberRole,
@@ -12,8 +13,6 @@
     MEMBER_FLAGS_BEYOND_GRANTER,
     PUBLISHER_PRESET,
     SocialApiError,
-    AssociationPermissionFlag,
-    hasPermissionFlag,
     type Association,
     type AssociationMember,
   } from '$lib/associations/api';
@@ -173,23 +172,7 @@
   async function handleChangeRole(targetId: string, role: string, permissions?: number) {
     try {
       await updateMemberRole(asso.id, targetId, role, permissions);
-      members = members.map((m) =>
-        m.userId === targetId
-          ? {
-              ...m,
-              role,
-              ...(permissions === undefined
-                ? {}
-                : {
-                    permissions,
-                    isAdmin: hasPermissionFlag(
-                      permissions,
-                      AssociationPermissionFlag.MANAGE_MEMBERS
-                    ),
-                  }),
-            }
-          : m
-      );
+      members = applyMemberRoleUpdate(members, targetId, role, permissions);
     } catch (err) {
       memberError = memberWriteError(err, m.common_save_error());
     }

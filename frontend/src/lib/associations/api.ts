@@ -85,6 +85,16 @@ export function hasPermissionFlag(permissions: number, flag: AssociationPermissi
 }
 
 /**
+ * Whether a member holds ANY right on an association: the "may open its management area" test,
+ * shared by the association page's Manage link and both edit pages' redirect. NOT the board
+ * (`AssociationMember.isAdmin`, MANAGE_MEMBERS only): a member holding just PROPOSE_EVENT manages
+ * something and must get in.
+ */
+export function holdsAnyRight(permissions: number | null | undefined): boolean {
+  return (permissions ?? 0) > 0;
+}
+
+/**
  * Flags a cross-association super-admin (a BDE member holding `MANAGE_ASSO`) does NOT inherit on
  * an association they are not a member of. Mirrors the backend `SUPER_ADMIN_EXCLUDED_FLAGS`, which
  * carries the reasoning: `MANAGE_ASSO` grants administration, and neither an association's bank
