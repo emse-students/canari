@@ -3800,7 +3800,7 @@ root bought them nothing - the four Bun services run as the image's `bun` user, 
 (`make test-ci-scripts`) fails a final stage left as root, a compose `user: root`, and an `apt-get
 install` with recommends. One image stays root BY NAME in its allowlist, with its reason, and
 the entry fails once it gains a `USER`: the nginx frontend (port 80). media-service moved to `USER bun` on 2026-12-20:
-its only mount is `media_meta`, read-only, and root-owned 755 directories stay readable by uid 1000 - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---one-miconnect-hardening-still-to-do-and-nginx-still-root-the-media-service-and-the-trixie-base-shipped-2026-12-20).
+its only mount is `media_meta`, read-only, and root-owned 755 directories stay readable by uid 1000 - [backlog](backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---nginx-root-and-the-two-dev-checks-the-media-service-the-trixie-base-shipped-miconnect-impersonation-merged-and-applied-by-the-1122-stable).
 
 ### The images production RUNS are scanned weekly, and each finding is one issue (2026-12-07)
 
