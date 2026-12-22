@@ -1432,7 +1432,12 @@ export function useChannelWorkspaces() {
     ledger.present(channel.id);
     // A SALON ALREADY DRAWN KEEPS ITS NAME: the event's plaintext is no newer than the listing's
     // name or the opened record's, so a join into a row this device holds renames nothing.
-    if (salonNameOf(channel.id) !== null) {
+    // Looked up in the TARGET community only: the merge writes only there, and the same salon id
+    // under another sidebar entry (a duplicated community) must not leave this one nameless.
+    const held = channelWorkspaces
+      .find((ws) => ws.id === workspaceSlug)
+      ?.channels.some((ch) => ch.id === channel.id);
+    if (held) {
       const { name: _event, ...kept } = channel;
       upsertChannelRow(workspaceSlug, kept as ChannelSidebarItem);
       return;
@@ -1459,6 +1464,9 @@ export function useChannelWorkspaces() {
     }));
   }
 
+  /** What a community is called when the event that drew it carried no name. */
+  const COMMUNITY_PLACEHOLDER_NAME = 'Community';
+
   /** Returns the sidebar workspace matching the event's workspaceId/workspaceSlug, creating a placeholder entry if none exists yet. Used when a real-time channel event arrives before the full workspace list has been fetched. */
   function ensureWorkspaceForChannelEvent(event: {
     workspaceId?: string;
@@ -1468,7 +1476,8 @@ export function useChannelWorkspaces() {
   }): ChannelSidebarWorkspace {
     const slugFromEvent = event.workspaceSlug?.trim().toLowerCase();
     const workspaceId = event.workspaceId;
-    const workspaceName = event.workspaceName?.trim() || 'Community';
+    const eventName = event.workspaceName?.trim() || '';
+    const workspaceName = eventName || COMMUNITY_PLACEHOLDER_NAME;
 
     const existing = channelWorkspaces.find(
       (workspace) =>
@@ -1480,6 +1489,14 @@ export function useChannelWorkspaces() {
       if (!existing.workspaceDbId && workspaceId) existing.workspaceDbId = workspaceId;
       // THE EVENT NEVER RENAMES A COMMUNITY THIS DEVICE HOLDS: its name is the listing's or the
       // opened record's, and the event's plaintext is no newer than either.
+      // EXCEPT THE PLACEHOLDER: a community drawn from an event that named none (a private grant)
+      // is called "Community" until a name is known, and a real name replaces that, never another.
+      if (eventName && existing.name === COMMUNITY_PLACEHOLDER_NAME) {
+        existing.name = eventName;
+        if (!existing.avatarUserId || existing.avatarUserId === COMMUNITY_PLACEHOLDER_NAME) {
+          existing.avatarUserId = eventName;
+        }
+      }
       if (!existing.avatarUserId) existing.avatarUserId = existing.name || workspaceName;
       if (event.imageMediaId !== undefined) existing.imageMediaId = event.imageMediaId;
       channelWorkspaces = [...channelWorkspaces];

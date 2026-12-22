@@ -438,7 +438,7 @@ describe('useChannelWorkspaces - loadChannelWorkspacesFromBackend', () => {
       expect(openedStateCalls - before).toBe(3);
     });
 
-    it('the record is written AFTER the event: the next read applies it, an event alone reads nothing', async () => {
+    it('the record is written AFTER the event: the rename draws the row at once and the next read applies the record', async () => {
       const { store, ctx } = await listed();
       const before = openedStateCalls;
       // The real order: the rename event first (it publishes inside the rename request) ...
@@ -460,6 +460,33 @@ describe('useChannelWorkspaces - loadChannelWorkspacesFromBackend', () => {
       expect(store.channelWorkspaces[0].channels[0].name).toBe('plain general');
       expect(store.salonNameOf('channel_ch1')).toBe('plain general');
       expect(store.salonNameOf('channel_none')).toBeNull();
+    });
+
+    it('a join into a salon held under ANOTHER community entry still names the row it appends', async () => {
+      const { store } = await listed();
+      // The same salon id under a second sidebar entry (the duplicated-community case).
+      store.ensureWorkspaceForChannelEvent({ workspaceSlug: 'other', workspaceName: 'Other' });
+      store.addChannelToWorkspace('other', { id: 'channel_ch1', name: 'event plaintext' } as never);
+      const other = store.channelWorkspaces.find((w) => w.id === 'other');
+      expect(other?.channels.find((c) => c.id === 'channel_ch1')?.name).toBe('event plaintext');
+    });
+
+    it('a real name replaces the placeholder of a community drawn from a nameless event, never another real name', async () => {
+      const { store } = await listed();
+      store.ensureWorkspaceForChannelEvent({ workspaceId: 'ws9', workspaceSlug: 'late' });
+      expect(store.channelWorkspaces.find((w) => w.id === 'late')?.name).toBe('Community');
+      store.ensureWorkspaceForChannelEvent({
+        workspaceId: 'ws9',
+        workspaceSlug: 'late',
+        workspaceName: 'Real name',
+      });
+      expect(store.channelWorkspaces.find((w) => w.id === 'late')?.name).toBe('Real name');
+      store.ensureWorkspaceForChannelEvent({
+        workspaceId: 'ws9',
+        workspaceSlug: 'late',
+        workspaceName: 'Another event name',
+      });
+      expect(store.channelWorkspaces.find((w) => w.id === 'late')?.name).toBe('Real name');
     });
 
     it('an event naming a community this device holds never renames it', async () => {
