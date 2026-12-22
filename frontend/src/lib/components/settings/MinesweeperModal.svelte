@@ -1255,6 +1255,9 @@
           glyph={Trophy}
           variant="bare"
           label={m.minesweeper_leaderboard()}
+          title={m.minesweeper_leaderboard()}
+          strokeWidth={2.5}
+          iconSize={20}
           class="ui-icon-button bg-accent text-on-accent hover:bg-accent-hover pointer-events-auto rounded-full shadow-sm transition-colors"
         />
       </div>

@@ -33,6 +33,8 @@
     glyph?: Component<{ size?: number; strokeWidth?: number }>;
     /** The glyph's pixel size; the row's 20 unless a floating chrome needs another. */
     iconSize?: number;
+    /** The glyph's stroke (the lucide default when omitted). */
+    strokeWidth?: number;
     /** Anything else (an attachment, a `data-*` marker) lands on the button. */
     [key: string]: unknown;
   }
@@ -46,6 +48,7 @@
     variant = 'ghost',
     glyph: Glyph = ArrowLeft,
     iconSize = 20,
+    strokeWidth,
     ...rest
   }: Props = $props();
 </script>
@@ -62,15 +65,15 @@
   {#if href}
     <Button
       {href}
-      variant="ghost"
-      icon
+      {variant}
+      icon={variant === 'ghost'}
       aria-label={label}
+      {...rest}
       data-back-link
       data-page-back
-      {...rest}
       class="shrink-0 {className}"
     >
-      <Glyph size={iconSize} />
+      <Glyph size={iconSize} {strokeWidth} />
     </Button>
   {:else}
     <Button
@@ -78,12 +81,11 @@
       {variant}
       icon={variant === 'ghost'}
       aria-label={label}
-      title={label}
-      data-step-back
       {...rest}
+      data-step-back
       class="shrink-0 {className}"
     >
-      <Glyph size={iconSize} />
+      <Glyph size={iconSize} {strokeWidth} />
     </Button>
   {/if}
 </span>

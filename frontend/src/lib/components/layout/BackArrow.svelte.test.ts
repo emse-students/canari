@@ -44,4 +44,20 @@ describe('BackArrow', () => {
     b.click();
     expect(steps).toBe(1);
   });
+
+  it('honours variant="bare" on a link too: no ghost classes, title and stroke pass through', () => {
+    const target = document.createElement('div');
+    document.body.append(target);
+    const c = mount(BackArrow, {
+      target,
+      props: { href: '/games', label: 'Jeux', variant: 'bare', title: 'Jeux', strokeWidth: 2.5 },
+    });
+    flushSync();
+    mounted.push(() => unmount(c));
+    const a = target.querySelector('a[data-back-link]')!;
+    expect(a.className).not.toContain('ui-control');
+    expect(a.className).not.toContain('bg-transparent');
+    expect(a.getAttribute('title')).toBe('Jeux');
+    expect(a.querySelector('svg')?.getAttribute('stroke-width')).toBe('2.5');
+  });
 });

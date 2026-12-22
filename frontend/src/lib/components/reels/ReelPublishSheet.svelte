@@ -262,6 +262,8 @@
       iconSize={24}
       class="ui-icon-button"
       label={m.reels_publish_back()}
+      title={m.reels_publish_back()}
+      strokeWidth={2.5}
       disabled={publishing}
       onclick={() => overlay.dismissFromUi()}
     />

@@ -182,6 +182,8 @@
                 onClose();
               }}
               label={m.common_back()}
+              title={m.common_back()}
+              strokeWidth={2.25}
             />
           {/if}
           {@render headerLead?.()}

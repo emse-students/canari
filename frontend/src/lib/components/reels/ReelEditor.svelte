@@ -657,6 +657,8 @@
       iconSize={24}
       class="ui-icon-button"
       label={m.reels_editor_back()}
+      title={m.reels_editor_back()}
+      strokeWidth={2.5}
       onclick={() => void requestLeave()}
     />
     <h1 class="font-body min-w-0 text-base font-bold">{m.reels_editor_title()}</h1>

@@ -372,6 +372,8 @@
       iconSize={24}
       class="ui-icon-button"
       label={m.reel_sendto_back()}
+      title={m.reel_sendto_back()}
+      strokeWidth={2.5}
       onclick={() => overlay.dismissFromUi()}
     />
     <h1 bind:this={heading} tabindex="-1" class="font-body text-base font-bold outline-none">

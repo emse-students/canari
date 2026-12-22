@@ -316,8 +316,10 @@
       <BackArrow
         variant="bare"
         iconSize={22}
+        strokeWidth={2.25}
         onclick={onBack}
         label={m.chat_back_label()}
+        title={m.chat_back_label()}
         {@attach fromAction(nativeGlassPiece, () => ({
           id: 'chat-back',
           label: m.chat_back_label(),

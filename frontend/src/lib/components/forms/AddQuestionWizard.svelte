@@ -149,7 +149,12 @@
   <div bind:this={bodyEl} data-testid="add-question-wizard" data-step={kind ? 'details' : 'type'}>
     <div class="mb-3 flex items-center gap-2">
       {#if kind}
-        <BackArrow onclick={back} label={m.form_add_wizard_back()} data-testid="wizard-back" />
+        <BackArrow
+          onclick={back}
+          label={m.form_add_wizard_back()}
+          title={m.form_add_wizard_back()}
+          data-testid="wizard-back"
+        />
         {@const Icon = kind.Icon}
         <Icon size={18} aria-hidden="true" class="text-text-muted shrink-0" />
       {/if}
