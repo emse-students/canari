@@ -82,7 +82,12 @@ maybe('a user write against PostgreSQL', () => {
       set: (k: string, v: string) => (headers[k] = v),
       status: () => ({ send: () => undefined, json: () => undefined }),
     } as unknown as Response;
-    const req = { headers: { authorization: `Bearer ${token}` } } as unknown as Request;
+    // `get` as Express answers it: verify reads `x-original-uri` through it (the socket credential).
+    const reqHeaders: Record<string, string> = { authorization: `Bearer ${token}` };
+    const req = {
+      headers: reqHeaders,
+      get: (name: string) => reqHeaders[name.toLowerCase()],
+    } as unknown as Request;
     await auth.verify(req, res);
     return headers;
   };
