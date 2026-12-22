@@ -45,7 +45,7 @@ async function lockFeedShared(manager: EntityManager, userId: string): Promise<v
   ]);
 }
 
-async function lockFeedExclusive(manager: EntityManager, userId: string): Promise<void> {
+export async function lockFeedExclusive(manager: EntityManager, userId: string): Promise<void> {
   await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
     feedLockKey(userId),
   ]);
@@ -70,15 +70,19 @@ export async function recordGroupDeletions(
       WHERE m."groupId" = ANY($1::uuid[]) AND m."awaitingAdmission" IS NOT TRUE ORDER BY 1`,
     [groupIds]
   )) as Array<{ userId: string }>;
-  for (const { userId } of people) await lockFeedShared(manager, userId);
+  const locked = people.map((p) => p.userId);
+  for (const userId of locked) await lockFeedShared(manager, userId);
   // An INSERT answers its RETURNING rows (a DELETE or UPDATE answers `[rows, count]`).
   const rows = (await manager.query(
     `INSERT INTO dm_group_endings ("userId", "groupId", "reason")
      SELECT m."userId", m."groupId"::text, 'deleted'
        FROM dm_group_members m
       WHERE m."groupId" = ANY($1::uuid[]) AND m."awaitingAdmission" IS NOT TRUE
+        AND m."userId" = ANY($2::varchar[])
   RETURNING id`,
-    [groupIds]
+    // Exactly the people locked above: a roster change between the two statements cannot give a
+    // row to somebody whose feed lock is not held.
+    [groupIds, locked]
   )) as unknown[];
   logger.log(`[ENDINGS] deleted groups=${groupIds.length} recorded=${rows.length}`);
   return rows.length;

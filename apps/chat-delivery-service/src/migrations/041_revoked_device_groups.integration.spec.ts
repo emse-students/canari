@@ -42,6 +42,7 @@ import { SentFrameReceipt } from '../entities/sent-frame-receipt.entity';
 import { UninvitedEntry } from '../entities/uninvited-entry.entity';
 import { GroupLastMessage } from '../entities/group-last-message.entity';
 import { deleteGroupOwnedRows } from '../utils/group-purge';
+import { lockFeedExclusive, readEndedFeed } from '../utils/group-endings';
 
 const URL = process.env.CHAT_DELIVERY_IT_DATABASE_URL;
 const maybe = URL ? describe : describe.skip;
@@ -209,6 +210,35 @@ maybe('migration 041 (dm_revoked_device_groups) against PostgreSQL', () => {
     await holds('erin', 'e1', KEY_GROUP);
     await service.purgeDeviceFootprintRows('erin', 'e1', { recordKeyGroupsHeld: true });
     expect(await bindings()).toEqual(['1:erin:e1']);
+  });
+
+  it('a purge waits for a feed read in flight, so no orphan cursor survives it', async () => {
+    await q(
+      `INSERT INTO key_package ("userId", "deviceId", "keyPackage") VALUES ('gil', 'g1', 'kp')`
+    );
+    // A feed read mid-flight: it holds the person's exclusive feed lock and has created the cursor.
+    const reader = ds.createQueryRunner();
+    await reader.connect();
+    await reader.startTransaction();
+    await lockFeedExclusive(reader.manager, 'gil');
+    await reader.manager.query(
+      `INSERT INTO dm_ended_feed_cursors ("userId", "deviceId") VALUES ('gil', 'g1')`
+    );
+    let settled = false;
+    const purging = service.purgeDeviceFootprintRows('gil', 'g1').then(() => {
+      settled = true;
+    });
+    await new Promise((r) => setTimeout(r, 700));
+    expect(settled).toBe(false);
+    await reader.commitTransaction();
+    await reader.release();
+    await purging;
+    // The purge ran AFTER the read, so the cursor it created is gone with the device.
+    expect(await q(`SELECT 1 FROM dm_ended_feed_cursors WHERE "userId" = 'gil'`)).toHaveLength(0);
+    // And a read after the purge finds no key package: an empty feed, no cursor.
+    const feed = await readEndedFeed(ds.manager, 'gil', 'g1');
+    expect(feed.entries).toEqual([]);
+    expect(await q(`SELECT 1 FROM dm_ended_feed_cursors WHERE "userId" = 'gil'`)).toHaveLength(0);
   });
 
   it("the group's end takes its bindings, and leaves another group's", async () => {

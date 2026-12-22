@@ -94,6 +94,7 @@ import {
   salonIdOf,
 } from '../internal/distribution-entitlement';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
+import { lockFeedExclusive } from '../utils/group-endings';
 import {
   ADMITTED_SEAT,
   seatStillAwaits,
@@ -1492,6 +1493,15 @@ export class MessagingService {
       held.add(groupId);
     }
 
+    // THE PERSON'S ENDINGS-FEED LOCK, EXCLUSIVE, before any row goes: a concurrent feed read checks the
+    // key package and creates the device's cursor under this same lock, so it either finishes before
+    // this purge (the cursor is deleted below) or starts after it (no key package, no cursor) - never
+    // an orphan cursor that would pin the feed's pruning. NO CYCLE: this comes AFTER the seat locks,
+    // the order every feed writer takes them in (seat lock, then the feed lock shared), and a writer
+    // holding the feed lock in a group the seat locks above did not cover holds no row of these
+    // devices (their device rows and queue sit in the groups locked above; a seat admitted meanwhile
+    // makes the TRY above throw). A reader holds only the feed lock.
+    await lockFeedExclusive(manager, userId);
     for (const deviceId of inLockOrder) {
       const memberships = await manager.getRepository(DeviceGroupMembership).find({
         where: { userId, deviceId },

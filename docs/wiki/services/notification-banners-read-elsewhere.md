@@ -106,6 +106,10 @@ positively (principle 2: a stale notice stays the safer error, so nothing is end
   wait for every open writer of that person, and a later writer draws a higher id. Tested with two
   connections (an open writer holds a read back; its row is served once it commits). The snapshot
   xmin route was not chosen: it would couple the feed to the vacuum horizon for no gain.
+- **A purge of the device takes the same lock** (`purgeDeviceRows`, exclusive, after the seat locks - the
+  order every writer uses, so no cycle): a read in flight either finishes before it (its cursor is
+  deleted with the device) or starts after it (no key package, no cursor), never leaving an orphan
+  cursor that pins the pruning. `recordGroupDeletions` inserts only for the people it locked.
 - **Read** with `GET mls/users/:userId/ended-groups` (header `X-Canari-Device`): the rows above THIS
   device's cursor (`dm_ended_feed_cursors`), one entry per conversation, minus the groups the person
   is a member of again (a Welcome re-admission) or dismissed themselves. A device's first read creates
@@ -119,7 +123,7 @@ positively (principle 2: a stale notice stays the safer error, so nothing is end
 - **Consumed once per catch-up**, in discovery (`actions.ts`, beside the dismissed-groups read):
   `consumeEndedGroupsFeed` records each entry as a fact the watcher ends banners on
   (`recordServerEnding`, skipped for a re-keyed id and dropped signed out), then WAITS until the watcher
-  has taken the banners down (`whenServerEndingsTaken`, never on the discovery path), and only then
+  has taken the banners down (`whenServerEndingsTaken`, never on the discovery path; "taken down" means the watcher's `onEnded` returned, which STARTS the native cancel and the reaction dismissal and does not await them, so a kill between the two can still leave a banner - the safe error), and only then
   calls `POST mls/users/:userId/ended-groups/ack` with `through`. Only the acknowledgement moves the cursor
   (never past the person's newest row), so a read or an acknowledgement that fails serves the same
   entries again. Rows every device of the person has acknowledged are pruned; the account erasure

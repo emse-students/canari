@@ -202,6 +202,12 @@ export function settleEndingFacts(signedIn: boolean, next: KnownConversations): 
     rekeyedAway.clear();
     confirmedEndings.clear();
     serverEndings.clear();
+    if (takedownWaiters.length > 0) {
+      Log.d(
+        'Endings',
+        `signed out: dropping ${takedownWaiters.length} feed acknowledgement(s), cursor kept`
+      );
+    }
     takedownWaiters.length = 0;
     return;
   }
