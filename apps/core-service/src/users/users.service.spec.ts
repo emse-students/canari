@@ -73,6 +73,39 @@ describe('UsersService.search type guard', () => {
 });
 
 /**
+ * The batch read names an Alumni duplicate waiting for its merge (D56), so a roster-fed mention
+ * list can leave it out as the search does: `merging: true` on that row and nowhere else.
+ */
+describe('UsersService.findManyPublic merging duplicates', () => {
+  function makeService(users: Partial<User>[], merging: string[]) {
+    const qb = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue(merging.map((id) => ({ id }))),
+    };
+    const userRepository = {
+      find: jest.fn().mockResolvedValue(users),
+      createQueryBuilder: jest.fn().mockReturnValue(qb),
+    } as unknown as Repository<User>;
+    return { service: new UsersService(userRepository, {} as DataSource, makeBlocksStub()), qb };
+  }
+
+  it('marks the duplicate of an open merge and only that row', async () => {
+    const { service } = makeService([{ id: 'dup' }, { id: 'target' }], ['dup']);
+    const out = await service.findManyPublic(['dup', 'target']);
+    expect(out.find((u) => u.id === 'dup')?.merging).toBe(true);
+    expect(out.find((u) => u.id === 'target')).not.toHaveProperty('merging');
+  });
+
+  it('asks for the OPEN merges only', async () => {
+    const { service, qb } = makeService([{ id: 'a' }], []);
+    await service.findManyPublic(['a']);
+    expect(String(qb.andWhere.mock.calls[0][0])).toContain('"completedAt" IS NULL');
+  });
+});
+
+/**
  * The notepad is stored as opaque ciphertext under a per-user key, and is RETIRED into "Mes notes"
  * (`notepad.ts`). These cover what would silently defeat either: leaking the legacy plaintext once
  * an encrypted copy exists, regenerating the key on every read, writing or minting for a notepad

@@ -3,10 +3,11 @@
  * promos differ, the formation when they are equal, and a warning - never a bare pair - when both
  * are equal. Names are compared folded, as the server's `normalizeName` folds them.
  */
-import { describe, it, expect, afterEach, vi } from 'vitest';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { m } from '$lib/paraglide/messages';
-import { distinguishHomonyms } from './distinguishHomonyms';
+import { distinguishHomonyms, resetHomonymWarning } from './distinguishHomonyms';
 
+beforeEach(() => resetHomonymWarning());
 afterEach(() => vi.restoreAllMocks());
 
 const row = (id: string, displayName: string, promo: number | null, formation: string | null) => ({
@@ -58,6 +59,18 @@ describe('distinguishHomonyms', () => {
     );
     // No name in the line: it reaches the in-app log.
     expect(String(warn.mock.calls[0][0])).not.toContain('Camille');
+  });
+
+  it('says the warning once while the same twins stay on screen, and again for other twins', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const twins = [
+      row('a', 'Camille Durand', 2020, 'ICM'),
+      row('b', 'Camille Durand', 2020, 'ICM'),
+    ];
+    for (let keystroke = 0; keystroke < 4; keystroke++) distinguishHomonyms(twins);
+    expect(warn).toHaveBeenCalledTimes(1);
+    distinguishHomonyms([row('c', 'Léa Martin', 2020, 'ICM'), row('d', 'Léa Martin', 2020, 'ICM')]);
+    expect(warn).toHaveBeenCalledTimes(2);
   });
 
   it('does not accuse a row told apart by the details its homonyms carry', () => {

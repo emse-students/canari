@@ -3,6 +3,7 @@
  * Refusals are typed by the `code` in the body: the profile editor's codes (the merge goes through
  * the same MiConnect account) plus the merge's own, and the client branches on them, never on prose.
  */
+import { readJsonBody } from '$lib/utils/readJsonBody';
 import { apiFetch } from '$lib/utils/apiFetch';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
@@ -148,10 +149,7 @@ class AlumniMergeError extends Error {
 
 /** Reads a failed answer: the merge's own code, else the profile editor's typed refusal. */
 async function refusal(res: Response): Promise<Error> {
-  const body = (await res
-    .clone()
-    .json()
-    .catch(() => null)) as { code?: unknown } | null;
+  const body = await readJsonBody<{ code?: unknown }>(res.clone(), 'alumniMerge');
   const own = ALUMNI_MERGE_CODES.find((c) => c === body?.code);
   return own ? new AlumniMergeError(res.status, own) : readProfileError(res);
 }

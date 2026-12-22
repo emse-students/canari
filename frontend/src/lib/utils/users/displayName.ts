@@ -17,6 +17,7 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { SYSTEM_SENDER_ID } from '$lib/utils/chat/messageUtils';
 import { noteAbsentUser } from './absentUsers';
 import { noteDeletedAccount, noteResolvedName } from './nameMirror';
+import { noteRosterIdentity } from './rosterIdentity';
 import { forgetPeerName, notePeerName, readPeerName } from './peerNameDirectory';
 import { notificationNicknameScope, visibleNickname } from './conversationNicknames.svelte';
 
@@ -404,6 +405,7 @@ export async function resolveUserDisplayName(userId: string): Promise<string | n
     .then((profile) => {
       const value = formatProfileDisplayName(profile);
       profileAsked.add(normalized);
+      noteRosterIdentity(normalized, profile);
       // WHAT THIS CONDITION MEANT AND WHAT IT DOES ARE NOT THE SAME. It asks "is the result
       // different from the raw user id", which was written against this function's doc comment
       // ("firstName+lastName > displayName > id") - and the function returns the LABEL, never the

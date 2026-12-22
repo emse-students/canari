@@ -4,6 +4,7 @@ import {
   responseOrigin,
   type ResponseOrigin,
 } from '$lib/utils/apiJson';
+import { swallowed } from '$lib/utils/swallowed';
 
 /**
  * A request abandoned because NOTHING arrived for a while - never because it took a while.
@@ -130,7 +131,9 @@ export async function fetchJsonUnderProgressDeadline<T>(
     if (!res.ok) {
       // Nothing here reads a non-2xx body, and an unread one holds the connection open until it is
       // collected. Cancelling is not a failure path, so a refusal to cancel is not one either.
-      await res.body?.cancel().catch(() => {});
+      await res.body
+        ?.cancel()
+        .catch(swallowed('progressDeadline', 'releasing a refusal body', 'd'));
       return { ok: false, status: res.status, origin: responseOrigin(res) };
     }
     // WHO ANSWERED, from the head: a 2xx that is not the API's JSON (a captive portal's page) is no
@@ -178,11 +181,13 @@ export async function fetchJsonUnderProgressDeadline<T>(
     if (stalled) {
       // Releases the body a stalled read is still holding. The frames already read are discarded
       // with it: half a JSON array is not a smaller answer, it is no answer.
-      await reader?.cancel().catch(() => {});
+      await reader?.cancel().catch(swallowed('progressDeadline', 'releasing a stalled body', 'd'));
       throw new StalledRequestError(stallMs, headReceived, bytesReceived);
     }
     if (readingBody) {
-      await reader?.cancel().catch(() => {});
+      await reader
+        ?.cancel()
+        .catch(swallowed('progressDeadline', 'releasing an interrupted body', 'd'));
       throw new BodyInterruptedError(bytesReceived, e);
     }
     throw e;

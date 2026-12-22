@@ -1431,11 +1431,14 @@ duplicate's account by that subject alone, since nothing else tells two rows of 
   legacy pair, silent because it runs per hit); `distinguishHomonyms` is rendered by
   `UserAutocomplete.svelte` (so `MultiUserSelector` too) and `MentionDropdown.svelte`. A pair nothing
   tells apart keeps its promo beside it, and the warning names a count, never a name.
-  **Not yet every path (found after #4170):** when the mention list is fed from a conversation's
-  ROSTER rather than the search, its rows carry no promo or formation, so homonyms read identical (and
-  the warning repeats at every keystroke), and a merging duplicate already a member is shown - the
-  claim above holds for the search-fed pickers only until
-  [the entry](backlog.d/browser-storage-and-frontend-hygiene.md#p3---the-mention-list-fed-from-a-conversations-roster-tells-no-homonyms-apart-and-shows-a-merging-duplicate) ships.
+  **The roster-fed mention list (found after #4170, closed 2026-12-22):** its rows come from the
+  conversation's members, not the search, so the profile read that already names each member also
+  keeps its earliest cursus entry and a `merging` flag (`utils/users/rosterIdentity.ts`; the batch
+  read `GET /users/batch` names an open merge's duplicate, `UsersService.mergingDuplicateIds`).
+  `suggestFromRoster` puts promo and formation on the row and leaves a merging duplicate out. A member
+  whose profile was never read (a name only seeded) shows no detail until it is, and the "nothing to tell
+  apart" warning is said once per set of twins, not at every keystroke. A cancelled merge keeps the
+  account hidden from mentions until the cached profile is refreshed.
 - **D57 - The merge's Event survives the duplicate** (a defect of `1.8.0`, P2, found 2026-11-26). No
   `custom_alumni_merge` Event exists in production although a merge completed. Cause, read in
   authentik 2026.8.6: the policy journals through `Event.from_http`, which during a flow sets the

@@ -22,10 +22,12 @@ import {
 } from '$lib/utils/users/mentionRoster';
 import { listBlockedUsers } from '$lib/users/blocks';
 import { Log } from '$lib/utils/Log';
+import { peekRosterIdentity } from '$lib/utils/users/rosterIdentity';
 
 /**
  * A mention row. `promo` and `formation` come with a directory search row (D56) and tell two people
- * of the same name apart in the list; a roster row has none.
+ * of the same name apart in the list; a roster row carries them once its member's profile was read
+ * (`rosterIdentity.ts`).
  */
 export type MentionUser = {
   id: string;
@@ -361,6 +363,7 @@ export function useMentionAutocomplete(opts: {
     const offered = suggestFromRoster(roster, query, {
       excludeIds: [...(me ? [me] : []), ...(blockedIds ?? [])],
       resolveName: peekUserDisplayName,
+      resolveIdentity: peekRosterIdentity,
       onUnnamed: (id) => {
         if (droppedLogged.has(id)) return;
         droppedLogged.add(id);

@@ -18,6 +18,7 @@
   import { deliveryUrl } from '$lib/utils/apiUrl';
   import { proxiedPreviewImageUrl } from '$lib/utils/previewImageProxy';
   import { nearViewport } from '$lib/actions/nearViewport';
+  import { createImageProbe, loadsAsImage } from '$lib/utils/imageProbe.svelte';
   import { Log } from '$lib/utils/Log';
   import { ensurePreviewTicket } from '$lib/utils/previewTicket.svelte';
   import { inAppPathFromHref, isInAppHref, publicAppLinkLabel } from '$lib/utils/publicAppUrl';
@@ -199,16 +200,6 @@
           (externalPreview?.title || coverCard ? undefined : parsed.path || undefined)
   );
 
-  /** Resolves once we know whether `src` decodes as an image. Never rejects. */
-  function loadsAsImage(src: string): Promise<boolean> {
-    return new Promise((resolve) => {
-      const probe = new Image();
-      probe.onload = () => resolve(probe.naturalWidth > 0);
-      probe.onerror = () => resolve(false);
-      probe.src = src;
-    });
-  }
-
   /** The Open Graph image, likewise fetched through the proxy rather than from its host. */
   const previewImageUrl = $derived(proxiedPreviewImageUrl(externalPreview?.image));
 
@@ -227,19 +218,8 @@
    * answer can only be about the URL that was asked - and it costs no second download, since the
    * proxy answers `max-age` and the displayed `<img>` reads the same HTTP cache entry.
    */
-  let previewImageBroken = $state(false);
-  $effect(() => {
-    const src = previewImageUrl;
-    previewImageBroken = false;
-    if (!src) return;
-    let cancelled = false;
-    void loadsAsImage(src).then((ok) => {
-      if (!cancelled) previewImageBroken = !ok;
-    });
-    return () => {
-      cancelled = true;
-    };
-  });
+  const previewProbe = createImageProbe(() => previewImageUrl, 'LINK_PREVIEW');
+  const previewImageBroken = $derived(previewProbe.state === 'broken');
 
   /** Whether the Open Graph image is what the card draws - the first rung of the cascade. */
   const showsPreviewImage = $derived(Boolean(previewImageUrl) && !previewImageBroken);
@@ -258,22 +238,8 @@
    * URL existing is not an image existing, and an album that is gone or private answers an error,
    * which drew a broken-image glyph over the whole banner.
    */
-  let coverLoads = $state(false);
-  $effect(() => {
-    const src = coverUrl;
-    coverLoads = false;
-    if (!src) return;
-    let cancelled = false;
-    void loadsAsImage(src).then((ok) => {
-      if (cancelled) return;
-      coverLoads = ok;
-      if (!ok)
-        Log.d('LINK_PREVIEW', `album cover did not decode, card drawn without it: ${parsed.host}`);
-    });
-    return () => {
-      cancelled = true;
-    };
-  });
+  const coverProbe = createImageProbe(() => coverUrl, 'LINK_PREVIEW');
+  const coverLoads = $derived(coverProbe.state === 'ok');
 
   /**
    * THE HERO BANNER DRAWS THE WIDE COVER, NOT THE SQUARE ONE (owner, 2026-11-26: a MiGallery card
@@ -286,23 +252,14 @@
    * key) - so the banner draws it when it is there and PROVEN to decode, and the square otherwise
    * (a payload read from the page rather than MiGallery's API may carry none).
    */
-  const wideCoverUrl = $derived(coverCard ? proxiedPreviewImageUrl(externalPreview?.image) : '');
-  let wideCoverLoads = $state(false);
-  $effect(() => {
-    const src = wideCoverUrl;
-    wideCoverLoads = false;
-    if (!src) return;
-    let cancelled = false;
-    void loadsAsImage(src).then((ok) => {
-      if (cancelled) return;
-      wideCoverLoads = ok;
-      if (!ok)
-        Log.d('LINK_PREVIEW', `wide cover did not decode, banner keeps the square: ${parsed.host}`);
-    });
-    return () => {
-      cancelled = true;
-    };
-  });
+  const wideCoverUrl = $derived(coverCard ? previewImageUrl : '');
+  /** THE WIDE COVER IS THE OPEN GRAPH PICTURE: its probe is the first rung's, never a second one. */
+  const wideCoverLoads = $derived(Boolean(wideCoverUrl) && previewProbe.state === 'ok');
+  /**
+   * THE BANNER WAITS FOR THE WIDE COVER'S VERDICT (no square-to-wide swap flash): the square is drawn
+   * only once the wide one is known not to decode, or when there is none.
+   */
+  const bannerSettled = $derived(!wideCoverUrl || previewProbe.state !== 'pending');
   /** What the hero banner draws: the wide cover when proven, else the square, else the OG image. */
   const bannerUrl = $derived(
     coverCard ? (wideCoverLoads ? wideCoverUrl : coverUrl) : previewImageUrl
@@ -313,7 +270,7 @@
 
   /** What a HERO card can put forward: a picture. Without one it stays a row. */
   const hasBanner = $derived(
-    hasPostImage || (coverCard ? coverLoads : !isInApp && showsPreviewImage)
+    hasPostImage || (coverCard ? coverLoads && bannerSettled : !isInApp && showsPreviewImage)
   );
 
   /**

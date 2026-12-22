@@ -1012,8 +1012,14 @@ run_deploy caches; st=$?
 eq "caches once set: exit 0" "$st" 0
 fake_reset "$pin" "$pin_tag"; printf 'AUTHENTIK_CACHE__TIMEOUT_FLOWS=0\nAUTHENTIK_CACHE__TIMEOUT_POLICIES=0\n' >>"$S/dir/.env"
 run_deploy set-caches; st=$?
-eq "set-caches, the .env already holds the cache lines but neither container runs them: refused (no sibling runs them), exit 1, nothing restarted" "$st/$(ups)" 1/0
-eq "  saying so, for each" "$(grep -c "AUTHENTIK_CACHE__TIMEOUT_FLOWS (the value server would get is not the one worker runs), AUTHENTIK_CACHE__TIMEOUT_POLICIES (the value server would get is not the one worker runs)" "$tmp/out")" 1
+# A RUN KILLED BETWEEN ITS .env WRITE AND THE RECREATE leaves exactly these lines, which no container runs.
+eq "set-caches, the .env already holds the cache lines at 0 but neither container runs them (a killed run): carried, recreated ONCE, exit 0" "$st/$(ups)" 0/1
+eq "  both run with them now" "$(cat "$S/cenv-server" "$S/cenv-worker" | grep -c '=0$')" 4
+eq "  and nothing was written to the .env (it already said it)" "$(find "$tmp/dumps" -name '*-miconnect.env' 2>/dev/null | grep -c .)" 0
+fake_reset "$pin" "$pin_tag"; printf 'AUTHENTIK_CACHE__TIMEOUT_FLOWS=0\nAUTHENTIK_CACHE__TIMEOUT_POLICIES=300\n' >>"$S/dir/.env"
+run_deploy set-caches; st=$?
+eq "set-caches, a cache line at another value than 0 is still a change for a human: refused, exit 1, nothing restarted" "$st/$(ups)" 1/0
+eq "  naming the line that is not 0, and not the one that is" "$(grep -c "AUTHENTIK_CACHE__TIMEOUT_POLICIES (the value server would get is not the one worker runs)" "$tmp/out")/$(grep -c "AUTHENTIK_CACHE__TIMEOUT_FLOWS (the value" "$tmp/out")" 1/0
 fake_reset "$pin" "$pin_tag"; touch "$S/confdrift"; cp "$S/dir/.env" "$tmp/env-before"
 run_deploy set-caches; st=$?
 eq "set-caches, the host's files hold a change nobody applied: refused BEFORE writing, exit 1" "$st" 1

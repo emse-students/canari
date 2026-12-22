@@ -25,11 +25,20 @@ describe('a selection turn', () => {
   it('gives up after a newer gesture, and says so at debug naming its cause', () => {
     const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
     const turn = captureSelectionTurn();
-    advanceSelectionTurn();
+    advanceSelectionTurn('gesture');
     const select = vi.fn();
     expect(turn.select('g-1', 'channel-autoselect', select)).toBe(false);
     expect(select).not.toHaveBeenCalled();
     expect(String(debug.mock.calls[0][0])).toContain('from=channel-autoselect');
+    expect(String(debug.mock.calls[0][0])).toContain('newer gesture');
+  });
+
+  it('names a landing as the cause when a landing is what moved the turn on', () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const turn = captureSelectionTurn();
+    notifNav.navigate('g-2', 'deep-link');
+    expect(turn.select('g-1', 'tap', () => {})).toBe(false);
+    expect(String(debug.mock.calls.at(-1)?.[0])).toContain('newer landing');
   });
 
   it('keeps its right after its own selection: a completion notes no gesture', () => {

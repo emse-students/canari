@@ -583,15 +583,18 @@ ak_env_jq_common='
   | ([(.[3] // [])[] | index("=") as $n | {key: .[:$n], value: .[$n + 1:]}] | from_entries) as $sib
 '
 
-# ak_env_diff_names  - (stdin: the four documents; --arg s) one line per NAME whose value differs
-# between what the container runs and what its files give it (present on one side only included):
-# `NAME sibling` when the value it would get is EXACTLY the one its sibling runs (absent from both
-# included), `NAME other` otherwise. Names and that verdict only - no value, and no carriage return,
-# which a Windows jq writes and which no name holds.
+# ak_env_diff_names <service> [<names carried at zero>]  - (stdin: the four documents) one line per NAME
+# whose value differs between what the container runs and what its files give it (present on one side
+# only included): `NAME sibling` when the value it would get is EXACTLY the one its sibling runs (absent
+# from both included), `NAME zero` when it is one of the space-separated names of the second argument
+# and the value it would get is exactly `0` (set-caches: the value that step is about to write, left in
+# the .env by a run killed between its write and its recreate, which no sibling runs), `NAME other`
+# otherwise. Names and that verdict only - no value, and no carriage return, which a Windows jq writes
+# and which no name holds.
 ak_env_diff_names() {
-  jq -r -s --arg s "$1" "$ak_env_jq_common"'
+  jq -r -s --arg s "$1" --arg z "${2:-}" "$ak_env_jq_common"'
     | [$run, $r] | map(keys) | add | unique | map(select($run[.] != $r[.]))
-    | .[] | "\(.) \(if $r[.] == $sib[.] then "sibling" else "other" end)"' | tr -d '\r'
+    | .[] as $n | "\($n) \(if $r[$n] == $sib[$n] then "sibling" elif ($r[$n] == "0" and ($z | split(" ") | index($n) != null)) then "zero" else "other" end)"' | tr -d '\r'
 }
 
 # ak_env_override  - (stdin: the four documents; --arg s) a compose override that gives the service
