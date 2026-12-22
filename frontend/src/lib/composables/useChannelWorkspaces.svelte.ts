@@ -777,7 +777,7 @@ export function useChannelWorkspaces() {
       if (!state) return;
       if (openedNamesGeneration.get(workspaceId) !== generation) {
         ctx.log(
-          `[STATE] the opened names of ${workspaceId.slice(0, 8)} are dropped: a newer listing superseded them`
+          `[STATE] the opened names of ${workspaceId.slice(0, 8)} are dropped: a newer apply superseded them`
         );
         return;
       }
@@ -838,6 +838,82 @@ export function useChannelWorkspaces() {
         `[STATE] the opened names of ${workspaceId.slice(0, 8)} were not applied: ${String(error)}`
       );
     }
+  }
+
+  /**
+   * Per community, the re-read of {@link refreshOpenedNames} in flight and whether one more is owed:
+   * one read at a time and at most one queued, so a burst of events costs two reads, not one each.
+   */
+  const refreshRuns = new SvelteMap<string, { queued: boolean }>();
+
+  /**
+   * Re-reads the opened state records of ONE community after a live event DREW a row on this device
+   * (a salon heard of live, sealed-names slice E2b): the row came from the event's plaintext and the
+   * device's own record says what it is called, through the same generation-guarded
+   * {@link applyOpenedNames} a listing uses.
+   *
+   * NOT a rename trigger: a rename's `channel.updated` is published inside the rename request,
+   * BEFORE the renamer's device seals and writes the record (which publishes nothing), so a read
+   * on it would meet the previous record. The next listing applies a rename.
+   *
+   * COALESCED, never debounced: one read in flight per community and at most one queued (joined on
+   * the same promise, like a listing), each judging the rows as they show when it STARTS. Never
+   * throws; the caller does not await it.
+   *
+   * @param target the community by its server id, or a salon whose community is looked up.
+   */
+  function refreshOpenedNames(
+    ctx: ChannelWorkspaceContext,
+    target: { workspaceDbId?: string; channelConversationId?: string },
+    why: string
+  ): Promise<void> {
+    const current = channelWorkspaces.find((item) =>
+      target.workspaceDbId
+        ? item.workspaceDbId === target.workspaceDbId
+        : item.channels.some((ch) => ch.id === target.channelConversationId)
+    );
+    const workspaceDbId = current?.workspaceDbId;
+    if (!workspaceDbId) {
+      ctx.log(`[STATE] ${why}: no community of this device to re-read the names of`);
+      return Promise.resolve();
+    }
+    const running = refreshRuns.get(workspaceDbId);
+    if (running) {
+      running.queued = true;
+      ctx.log(
+        `[STATE] ${why}: a re-read of ${workspaceDbId.slice(0, 8)} is running, one more is queued`
+      );
+      return Promise.resolve();
+    }
+    const run = { queued: false };
+    refreshRuns.set(workspaceDbId, run);
+    return (async () => {
+      try {
+        do {
+          run.queued = false;
+          const now = channelWorkspaces.find((item) => item.workspaceDbId === workspaceDbId);
+          if (!now) return;
+          ctx.log(`[STATE] ${why}: re-reading the opened names of ${workspaceDbId.slice(0, 8)}`);
+          await applyOpenedNames(ctx, now, workspaceDbId, currentSalonSession(), ledger.tick, {
+            workspaceName: now.name,
+            salons: new SvelteMap(
+              now.channels.map((ch) => [ch.id.replace(/^channel_/, ''), ch.name] as const)
+            ),
+          });
+        } while (run.queued);
+      } finally {
+        refreshRuns.delete(workspaceDbId);
+      }
+    })();
+  }
+
+  /** The name this device shows for a salon, or `null` when it holds no such row. */
+  function salonNameOf(channelConversationId: string): string | null {
+    for (const ws of channelWorkspaces) {
+      const row = ws.channels.find((ch) => ch.id === channelConversationId);
+      if (row) return row.name;
+    }
+    return null;
   }
 
   /**
@@ -1354,6 +1430,18 @@ export function useChannelWorkspaces() {
    */
   function addChannelToWorkspace(workspaceSlug: string, channel: ChannelSidebarItem) {
     ledger.present(channel.id);
+    // A SALON ALREADY DRAWN KEEPS ITS NAME: the event's plaintext is no newer than the listing's
+    // name or the opened record's, so a join into a row this device holds renames nothing.
+    // Looked up in the TARGET community only: the merge writes only there, and the same salon id
+    // under another sidebar entry (a duplicated community) must not leave this one nameless.
+    const held = channelWorkspaces
+      .find((ws) => ws.id === workspaceSlug)
+      ?.channels.some((ch) => ch.id === channel.id);
+    if (held) {
+      const { name: _event, ...kept } = channel;
+      upsertChannelRow(workspaceSlug, kept as ChannelSidebarItem);
+      return;
+    }
     upsertChannelRow(workspaceSlug, channel);
   }
 
@@ -1376,6 +1464,9 @@ export function useChannelWorkspaces() {
     }));
   }
 
+  /** What a community is called when the event that drew it carried no name. */
+  const COMMUNITY_PLACEHOLDER_NAME = 'Community';
+
   /** Returns the sidebar workspace matching the event's workspaceId/workspaceSlug, creating a placeholder entry if none exists yet. Used when a real-time channel event arrives before the full workspace list has been fetched. */
   function ensureWorkspaceForChannelEvent(event: {
     workspaceId?: string;
@@ -1385,7 +1476,8 @@ export function useChannelWorkspaces() {
   }): ChannelSidebarWorkspace {
     const slugFromEvent = event.workspaceSlug?.trim().toLowerCase();
     const workspaceId = event.workspaceId;
-    const workspaceName = event.workspaceName?.trim() || 'Community';
+    const eventName = event.workspaceName?.trim() || '';
+    const workspaceName = eventName || COMMUNITY_PLACEHOLDER_NAME;
 
     const existing = channelWorkspaces.find(
       (workspace) =>
@@ -1395,10 +1487,17 @@ export function useChannelWorkspaces() {
 
     if (existing) {
       if (!existing.workspaceDbId && workspaceId) existing.workspaceDbId = workspaceId;
-      if (workspaceName) {
-        existing.name = workspaceName;
-        if (!existing.avatarUserId) existing.avatarUserId = workspaceName;
+      // THE EVENT NEVER RENAMES A COMMUNITY THIS DEVICE HOLDS: its name is the listing's or the
+      // opened record's, and the event's plaintext is no newer than either.
+      // EXCEPT THE PLACEHOLDER: a community drawn from an event that named none (a private grant)
+      // is called "Community" until a name is known, and a real name replaces that, never another.
+      if (eventName && existing.name === COMMUNITY_PLACEHOLDER_NAME) {
+        existing.name = eventName;
+        if (!existing.avatarUserId || existing.avatarUserId === COMMUNITY_PLACEHOLDER_NAME) {
+          existing.avatarUserId = eventName;
+        }
       }
+      if (!existing.avatarUserId) existing.avatarUserId = existing.name || workspaceName;
       if (event.imageMediaId !== undefined) existing.imageMediaId = event.imageMediaId;
       channelWorkspaces = [...channelWorkspaces];
       // HEARD OF LIVE: the event is newer than any listing in flight, as for its salon.
@@ -3491,6 +3590,10 @@ export function useChannelWorkspaces() {
 
     handleWorkspaceUpdated,
     handleChannelUpdated,
+    /** Re-reads one community's opened state records after a live event touched its names. */
+    refreshOpenedNames,
+    /** The name this device shows for a salon (a toast names what the row says, not the event). */
+    salonNameOf,
     /** Applies an incoming real-time workspace-deleted event (an admin deleted the community). */
     handleWorkspaceDeleted,
     /** Applies an incoming real-time removal of THIS user from a community (admin kick). */

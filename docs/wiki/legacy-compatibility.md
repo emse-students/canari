@@ -752,6 +752,10 @@ entry.
 
 `adminQueueCounts.news` (`frontend/src/lib/admin/adminQueueCounts.svelte.ts`) fell back to the WHOLE agenda and reported-post queue when the server answered a count with no `unseen` (a server older than migration 192), and accused it once per account. The removal date (2026-12-15) passed, so the `?? counts[key]` fallback, the `accusedOlderServer` branch of `applyAnswer` and its test are gone: a seen queue with no `unseen` now lights nothing (`adminQueueCounts.svelte.test.ts`, "a seen queue with no unseen lights nothing"). Nothing at rest depended on it.
 
+### A community invite link with no name in its fragment (2026-12-22)
+
+**Shim:** the card of `/c/join/<token>` (`routes/c/join/[token]/+page.svelte`) and the in-chat card (`fetchCommunityInvitePreview`) name the community from the server's `GET invites/:token` while it answers a name (the ordinary path, silent), and from the link's fragment only when the server names none. The named form is `g=<grant>&name=<name>` (`communityInviteName.ts`); the bare grant is what every build up to `1.12.1` writes AND reads, and none of them can read an appended name (it would join with no past), so **the writer ships OFF** (`COMMUNITY_INVITE_NAME_WRITER_ENABLED`). **Removed when:** the floor is past the build that reads the named form, the writer is flipped, and one stable later the server's preview and the SSR head of `/c/join` (`communityInviteSeo`) stop naming the community (E3, [sealed-names](protocols/sealed-names-slice-e2.md)); a bare link then shows "a community" until re-shared, the cost group links paid. **Kept until then:** the plaintext is still the server's.
+
 ### REMOVED with sealed names slice C - a group invite link with no name in its fragment (2026-11-21, removed 2026-12-06)
 
 The card of a `/g/join/<token>` link read the server's `groupName` when the link carried no name in

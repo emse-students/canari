@@ -1707,6 +1707,9 @@
         // READ BEFORE THE PLACEHOLDER IS MADE: a community this device has never seen is a join
         // in-session, and the event names ONE salon of it.
         const communityIsNew = globalChannels.isCommunityUnknownToEvent(event);
+        // READ BEFORE THE ROW IS DRAWN too: the server sends a join to EVERY member, and only a salon
+        // this event drew here has a name worth re-reading (sealed names, slice E2b).
+        const salonIsNew = globalChannels.salonNameOf(channelConversationId) === null;
         const workspace = globalChannels.ensureWorkspaceForChannelEvent(event);
         const isPrivate = event.visibility === 'private';
         // The server's casing (`validateChannelName` keeps it), so a salon shows the same on a
@@ -1760,6 +1763,17 @@
             );
         }
         appendLog(`Joined channel ${event.channelId}`);
+        // THE ROW IS NAMED FROM THIS DEVICE'S OPENED RECORD (sealed names, slice E2b): the event
+        // says a salon was joined, its payload name (still there while the server holds the
+        // plaintext) only drew the row. A community new to this device is named by the listing
+        // `hydrateJoinedCommunity` runs, which reads the records itself.
+        if (!communityIsNew && salonIsNew) {
+          void globalChannels.refreshOpenedNames(
+            channelsCtx(),
+            { channelConversationId },
+            'a salon was drawn from an event'
+          );
+        }
 
         // Add a system message to the channel so the inviter (and other members) see who joined.
         if (event.invitedBy && event.joinedBy) {
@@ -1855,6 +1869,9 @@
         }
 
         const channelConversationId = `channel_${event.channelId}`;
+        // The name this device shows, read before the row goes: the event's is the server's word.
+        const removedSalonName =
+          globalChannels.salonNameOf(channelConversationId) ?? event.channelName ?? '';
         globalConvs.invalidateChannelHistoryCache(channelConversationId);
         globalConvs.conversations.delete(channelConversationId);
         void globalSession.storage
@@ -1875,7 +1892,7 @@
         const selfLeft = isOwnLeave(event, globalSession.userId);
         appendLog(`${selfLeft ? 'Left' : 'Removed from'} channel ${event.channelId}`);
         if (!selfLeft) {
-          showToast(m.channel_removed_from_channel({ channel: event.channelName || '' }), 'info');
+          showToast(m.channel_removed_from_channel({ channel: removedSalonName }), 'info');
         }
       },
       onRolePermissionsChanged: (event: {
