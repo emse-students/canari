@@ -1,6 +1,6 @@
 # Account suspension, in Canari only: the design, and what is still open (2026-12-17)
 
-**Status: DESIGN ONLY, not built.** The 2026-11-19 decision ([decisions](../owner-decisions-of-2026-11-19.md))
+**Status: BUILT 2026-12-22, see [account-suspension](../../services/account-suspension.md) (what was built, the inventory its gate asserts, and one correction: an already-open WebSocket is closed by the client, not by a push).** Written as a design on 2026-12-17: The 2026-11-19 decision ([decisions](../owner-decisions-of-2026-11-19.md))
 fixes the policy: a suspension, stronger than the mute, in Canari only (MiConnect and the sites untouched), by
 the platform admin alone (never a BDE, [moderation-authority](../../moderation-authority.md#sanctions)),
 reversible and journaled. The backlog entry listed five things "to build" and left two open (what the person

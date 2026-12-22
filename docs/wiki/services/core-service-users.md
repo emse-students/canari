@@ -31,6 +31,10 @@ list, the platform-admin flag, how a write is made, and the (retired) personal n
 | PATCH | `/api/users/me` | JWT | Update the caller's profile |
 | DELETE | `/api/users/me` | JWT | Deactivate at once and queue a guaranteed erasure in every service ([account-erasure](../account-erasure.md)) |
 | PATCH | `/api/users/:id/admin` | global admin | `{ admin: boolean }` else `400`; never one's own (`403` `ADMIN_SELF_DEMOTE` / `ADMIN_SELF_CHANGE`); a removal ends every session of the person |
+| GET | `/api/users/admin/people/:id/suspension` | global admin | `{ suspended, suspendedAt, reason }`: the state the Moderation tab shows |
+| POST, DELETE | `/api/users/:id/suspension` | global admin | suspend (`{ reason }`, REQUIRED, at most 500; never one's own `403 SUSPENSION_SELF`, never an admin's `403 SUSPENSION_OF_ADMIN`; ends every session) and lift; journaled in `account_suspensions` ([account-suspension](account-suspension.md)) |
+| POST | `/api/users/:id/sessions/end` | global admin | ends every session of the person (S8), no journal row; an admin's own call keeps the calling session |
+| GET | `/api/users/admin/service-health` | global admin | `{ services: [{ id, ok, ms }] }` for core, social, chat-delivery and media: a probe made now, each on its own |
 | GET | `/api/users/admin/people`, `/admin/people-summary`; POST `/admin/people/names`; GET `/admin/people/:id/profile-changes`; GET `/admin/flag-journal` | global admin | The admin people list (below) and the admin-flag journal |
 | GET, PUT, POST | `/api/users/me/notes`, `/me/notepad-held`, `/me/notes-key`, `/me/notes/moved` | JWT | The retired notepad (below) |
 | GET/PUT/DELETE, POST | `/api/users/me/avatar-choice`, `/me/avatar-refresh`, GET `/avatar-presence`, `/:id/avatar` | see avatars | [core-service-avatars](core-service-avatars.md) |

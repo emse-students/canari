@@ -444,12 +444,26 @@ server {\n\
     # and so does not inherit this; the other locations serve files and make no 5xx of their own.\n\
     # 413 and 429 too (2026-10-18): client_max_body_size and limit_req answer them HERE, and a\n\
     # broadcaster told "too large" or "too fast" must read a status, not a transport failure.\n\
+    error_page 403 @api_error_403;\n\
     error_page 413 @api_error_413;\n\
     error_page 429 @api_error_429;\n\
     error_page 500 @api_error_500;\n\
     error_page 502 @api_error_502;\n\
     error_page 503 @api_error_503;\n\
     error_page 504 @api_error_504;\n\
+    # A 403 MADE HERE is the refusal of `auth_request` and of nothing else on this server, bar the two\n\
+    # GET-only public live locations below (which carry their own error_page): `/api/auth/verify` answers\n\
+    # 403 only for an account a platform admin SUSPENDED (core-service `AuthController.check`), and\n\
+    # nginx discards that subrequest body, so the code the client branches on is written HERE\n\
+    # (docs/wiki/services/account-suspension.md). A 403 a service answers passes through untouched.\n\
+    location @api_error_403 {\n\
+    include /etc/nginx/snippets/api-error-headers.conf;\n\
+    return 403 "{\\"statusCode\\":403,\\"code\\":\\"ACCOUNT_SUSPENDED\\",\\"message\\":\\"account suspended\\"}";\n\
+    }\n\
+    location @api_error_403_method {\n\
+    include /etc/nginx/snippets/api-error-headers.conf;\n\
+    return 403 "{\\"statusCode\\":403,\\"message\\":\\"method not allowed\\"}";\n\
+    }\n\
     location @api_error_413 {\n\
     include /etc/nginx/snippets/api-error-headers.conf;\n\
     return 413 "{\\"statusCode\\":413,\\"message\\":\\"request body too large\\"}";\n\
@@ -1178,6 +1192,7 @@ server {\n\
     location ^~ /api/media/public/live/ {\n\
     location ~ "^/api/media/public/live/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\z" {\n\
     limit_except GET { deny all; }\n\
+    error_page 403 @api_error_403_method;\n\
     limit_req zone=lives_segments burst=60 nodelay;\n\
     limit_req_status 429;\n\
     limit_req_log_level warn;\n\
@@ -1242,6 +1257,7 @@ server {\n\
     location ^~ /api/media/public/live-poster/ {\n\
     location ~ "^/api/media/public/live-poster/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\\z" {\n\
     limit_except GET { deny all; }\n\
+    error_page 403 @api_error_403_method;\n\
     limit_req zone=lives_posters burst=50 nodelay;\n\
     limit_req_status 429;\n\
     limit_req_log_level warn;\n\

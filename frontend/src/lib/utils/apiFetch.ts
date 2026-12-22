@@ -11,7 +11,14 @@
  */
 
 import { isQuietRequestPath, loggedRequestPath } from './requestPath';
-import { getToken, refresh, SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
+import {
+  getToken,
+  learnSuspensionDetails,
+  refresh,
+  SessionExpiredError,
+  SignOutInProgressError,
+} from '$lib/stores/auth';
+import { noteSuspensionFromBody } from '$lib/stores/accountSuspension.svelte';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
 import { connectivity } from '$lib/stores/connectivity.svelte';
 import { trackedFetch } from '$lib/utils/trackedFetch';
@@ -201,7 +208,7 @@ export async function apiFetch(url: string, options: ApiFetchOptions = {}): Prom
   // `SessionExpiredError` here, and a failed renewal is rethrown AS IT CAME (`refresh()` separates a dead
   // cookie, a non-verdict answer and a transport failure at its own throw) - the one rule, in
   // `renewOn401.ts`, shared with the media upload and the MLS delivery API.
-  return sendRenewingOn401(
+  const answered = await sendRenewingOn401(
     async (bearer) => {
       headers['Authorization'] = `Bearer ${bearer}`;
       const answer = await attempt(url, { ...init, headers }, deadlineMs);
@@ -219,4 +226,26 @@ export async function apiFetch(url: string, options: ApiFetchOptions = {}): Prom
       signal: init.signal,
     }
   );
+  await noteIfSuspended(answered, `${method} ${logUrl}`);
+  return answered;
+}
+
+/**
+ * A 403 whose body is the typed `ACCOUNT_SUSPENDED` refusal is the server saying the ACCOUNT is
+ * suspended: the screen is raised, the details are fetched once (single-flight), and the response is
+ * returned UNCHANGED - a 403 is never a sign-out, and any other 403 is left alone. Branches on the
+ * body's `code`, never on its words.
+ */
+async function noteIfSuspended(answer: Response, where: string): Promise<void> {
+  if (answer.status !== 403) return;
+  let body: unknown = null;
+  try {
+    body = await answer.clone().json();
+  } catch {
+    console.debug(`[API] 403 of ${where} carries no JSON body - not a typed refusal`);
+    return;
+  }
+  if (!noteSuspensionFromBody(body)) return;
+  console.warn(`[API] ${where} refused: the account is suspended - details asked once`);
+  void learnSuspensionDetails();
 }

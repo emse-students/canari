@@ -48,6 +48,8 @@ const REFUSAL_WORDING: Readonly<Record<WordedRefusalCode, () => string>> = {
   NOT_BLOCKED: m.refusal_not_blocked,
   ADMIN_SELF_DEMOTE: m.refusal_admin_self_demote,
   ADMIN_SELF_CHANGE: m.refusal_admin_self_change,
+  SUSPENSION_SELF: m.refusal_suspension_self,
+  SUSPENSION_OF_ADMIN: m.refusal_suspension_of_admin,
   USER_SEARCH_FILTER_REQUIRED: m.refusal_user_search_filter_required,
   USER_SEARCH_TOO_LONG: m.refusal_user_search_too_long,
   CALLS_DISABLED: m.call_calls_disabled,

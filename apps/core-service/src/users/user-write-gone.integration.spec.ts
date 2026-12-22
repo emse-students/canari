@@ -32,6 +32,7 @@ import { ProfileChange } from './entities/profile-change.entity';
 import { AdminFlagChange } from './entities/admin-flag-change.entity';
 import { ProfileCorrectionRequest } from './entities/profile-correction-request.entity';
 import { UsersService } from './users.service';
+import { AccountSuspensionService } from './account-suspension.service';
 import { ProfileEditService } from './profile-edit.service';
 import type { MiconnectEditorClient } from './miconnect-editor.client';
 import type { ReaderFeedPagesClient } from './reader-feed-pages.client';
@@ -227,7 +228,8 @@ maybe('a user write against PostgreSQL', () => {
       { enabled: false } as never,
       erasure as never,
       unused,
-      {} as never // HandoffService: no handoff route here
+      {} as never, // HandoffService: no handoff route here
+      new AccountSuspensionService(ds)
     );
   }, 60_000);
 

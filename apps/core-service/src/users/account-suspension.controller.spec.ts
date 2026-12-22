@@ -1,0 +1,119 @@
+/// <reference types="jest" />
+
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { AccountSuspensionController } from './account-suspension.controller';
+import { GlobalAdminGuard } from '../common/guards/global-admin.guard';
+import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
+
+function build(suspendedAt: Date | null = null) {
+  const suspensions = {
+    suspensionOf: jest
+      .fn()
+      .mockResolvedValue(suspendedAt ? { suspendedAt, reason: 'Raison' } : null),
+    suspend: jest
+      .fn()
+      .mockResolvedValue({ changed: true, suspendedAt: new Date('2026-12-20T10:00:00Z') }),
+    lift: jest.fn().mockResolvedValue({ changed: true, suspendedAt: null }),
+  };
+  const sessions = { revokeOthers: jest.fn().mockResolvedValue(3) };
+  const controller = new AccountSuspensionController(suspensions as never, sessions as never);
+  return { controller, suspensions, sessions };
+}
+
+describe('AccountSuspensionController', () => {
+  it('suspends, then ends every session of the person', async () => {
+    const { controller, suspensions, sessions } = build();
+
+    const out = await controller.suspend('target', 'actor', { reason: '  Raison  ' });
+
+    expect(suspensions.suspend).toHaveBeenCalledWith('target', 'actor', 'Raison');
+    expect(sessions.revokeOthers).toHaveBeenCalledWith('target', null);
+    expect(out).toEqual({
+      ok: true,
+      userId: 'target',
+      suspendedAt: '2026-12-20T10:00:00.000Z',
+      sessionsEnded: 3,
+    });
+  });
+
+  it('ends the sessions of a retry too, so a failure between the two steps is finished by asking again', async () => {
+    const { controller, suspensions, sessions } = build();
+    suspensions.suspend.mockResolvedValue({
+      changed: false,
+      suspendedAt: new Date('2026-12-19T10:00:00Z'),
+    });
+
+    await controller.suspend('target', 'actor', { reason: 'r' });
+
+    expect(sessions.revokeOthers).toHaveBeenCalledWith('target', null);
+  });
+
+  it('refuses one own account with the typed code, before anything is written', async () => {
+    const { controller, suspensions, sessions } = build();
+
+    const error = await controller
+      .suspend('Actor', ' actor ', { reason: 'r' })
+      .catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as ForbiddenException).getResponse()).toMatchObject({ code: 'SUSPENSION_SELF' });
+    expect(suspensions.suspend).not.toHaveBeenCalled();
+    expect(sessions.revokeOthers).not.toHaveBeenCalled();
+  });
+
+  it('requires a reason: an empty or blank one is a 400 and nothing is written', async () => {
+    const { controller, suspensions } = build();
+
+    await expect(controller.suspend('target', 'actor', { reason: '   ' })).rejects.toBeInstanceOf(
+      BadRequestException
+    );
+    expect(suspensions.suspend).not.toHaveBeenCalled();
+  });
+
+  it('lifts without restoring a session', async () => {
+    const { controller, suspensions, sessions } = build();
+
+    await expect(controller.lift('target', 'actor')).resolves.toEqual({
+      ok: true,
+      userId: 'target',
+    });
+    expect(suspensions.lift).toHaveBeenCalledWith('target', 'actor');
+    expect(sessions.revokeOthers).not.toHaveBeenCalled();
+  });
+
+  it('reads the state for the Moderation tab', async () => {
+    const { controller } = build(new Date('2026-12-20T10:00:00Z'));
+
+    await expect(controller.state('target')).resolves.toEqual({
+      suspended: true,
+      suspendedAt: '2026-12-20T10:00:00.000Z',
+      reason: 'Raison',
+    });
+    const live = build();
+    await expect(live.controller.state('target')).resolves.toEqual({
+      suspended: false,
+      suspendedAt: null,
+      reason: null,
+    });
+  });
+
+  it('ends the sessions of another person entirely, and keeps the caller own session for oneself', async () => {
+    const { controller, sessions } = build();
+
+    await controller.endSessions('target', 'actor', 'caller-sid');
+    expect(sessions.revokeOthers).toHaveBeenLastCalledWith('target', null);
+
+    await controller.endSessions('actor', 'actor', 'caller-sid');
+    expect(sessions.revokeOthers).toHaveBeenLastCalledWith('actor', 'caller-sid');
+  });
+
+  it.each(['state', 'suspend', 'lift', 'endSessions'] as const)(
+    '%s is a global-admin route (the platform admin alone, never a BDE)',
+    (handler) => {
+      const guards: unknown[] =
+        Reflect.getMetadata(GUARDS_METADATA, AccountSuspensionController.prototype[handler]) ?? [];
+      expect(guards).toEqual([NginxAuthGuard, GlobalAdminGuard]);
+    }
+  );
+});

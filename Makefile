@@ -457,6 +457,7 @@ test-ci-scripts: lint-ci-scripts
 	@bun .github/scripts/tests/shellcheck-scope.test.mjs
 	@bun .github/scripts/tests/husky-hookspath.test.mjs
 	@bun .github/scripts/tests/auth-request-coverage.test.mjs
+	@bun .github/scripts/tests/suspension-coverage.test.mjs
 	@bun .github/scripts/tests/claude-md-cap.test.mjs
 	@bun .github/scripts/tests/control-characters.test.mjs
 	@bun .github/scripts/tests/executable-bit.test.mjs
