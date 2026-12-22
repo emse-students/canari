@@ -8102,7 +8102,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                             replayWakeFrameOnLane(held, step.fields)
                         } catch (e: Throwable) {
                             failure = "threw at ${throwableSite(e)}"
-                            HeldFrames.afterThrow(SystemServerFailures.isOne(e))
+                            HeldFrames.Replay.FAILED
                         }
                         finishHeldWake(held, replay, failure, verdict)
                     }

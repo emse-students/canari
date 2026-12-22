@@ -457,7 +457,7 @@ class HeldFrameWorker(context: Context, workerParams: WorkerParameters) :
                     service.replayHeldFrameOnLane(frame)
                 } catch (e: Throwable) {
                     failure = throwableSite(e)
-                    HeldFrames.afterThrow(SystemServerFailures.isOne(e))
+                    HeldFrames.Replay.FAILED
                 }
                 if (!HeldFrames.keeps(replay)) settle(applicationContext, frame)
                 Step(frame, replay, failure)

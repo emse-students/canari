@@ -25,6 +25,7 @@ Each is the visible end of something upstream ("NOISE IS NEVER ACCEPTABLE"). The
 
 Each line is deleted when it ships.
 
+1. **A system-server throw while replaying a held frame is settled as FAILED.** `notify` rethrows a binder `RemoteException` (a `DeadSystemException` when the system died); keeping the frame (`STATE_BUSY`, retried by the job) was tried and REFUSED in review of #5173. Conditions to build it: (a) termination needs a durable bounded count or a proof - `RemoteException` also covers `TransactionTooLargeException`, deterministic for one frame, which would be kept for ever and stop its conversation's run (`stopsRun`); (b) the retry must not re-decrypt - the frame was already decrypted before the failed `notify` (`CanariFirebaseMessagingService.kt` ~6457), no decrypt cache exists, and MLS may refuse a second decrypt and DROP the message - so keep the plaintext or the decrypted line across the retry. Test: a throw N times ends settled; a retry after a failed post never decrypts twice.
 3. **A landing counted as a gesture - the test half.** The cause half shipped (`advanceSelectionTurn('gesture' | 'landing')`, the skipped selection's line names which one it met). `followPendingChatOpening.svelte.test.ts` still asserts by reading the source of `MainChatPage.svelte` (last case): replace it with a behavioural test once a mounted `MainChatPage` harness exists (no test mounts it today).
 
 ### P3 - about a hundred promise rejections in the frontend end in an empty handler: triage owed, no fix yet
