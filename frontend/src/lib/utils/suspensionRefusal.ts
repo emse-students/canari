@@ -17,7 +17,7 @@ import { AccountSuspendedError } from '$lib/stores/authErrors';
 import { isAccountSuspended, noteSuspensionFromBody } from '$lib/stores/accountSuspension.svelte';
 
 /** The `code` of the suspension refusal (server: `AuthController.suspensionRefusal`, nginx `@api_error_403`). */
-export const ACCOUNT_SUSPENDED_CODE = 'ACCOUNT_SUSPENDED';
+const ACCOUNT_SUSPENDED_CODE = 'ACCOUNT_SUSPENDED';
 
 /** Whether a parsed body is the suspension refusal. */
 export function isAccountSuspendedBody(body: unknown): boolean {

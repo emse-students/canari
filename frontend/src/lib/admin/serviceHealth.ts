@@ -10,7 +10,7 @@ import { Log } from '$lib/utils/Log';
 import { m } from '$lib/paraglide/messages';
 
 /** The services a tile exists for, in display order. */
-export const SERVICE_IDS = ['core', 'social', 'chat-delivery', 'media'] as const;
+const SERVICE_IDS = ['core', 'social', 'chat-delivery', 'media'] as const;
 export type ServiceId = (typeof SERVICE_IDS)[number];
 
 /** One probe result: `ms` is the round trip when the service answered, else null. */
