@@ -916,7 +916,14 @@
     {#snippet moreMenuBody()}
       <div class="flex w-72 max-w-full flex-col gap-2">
         {#if shape === 'phone' && !filterAssociationId && associations.length > 0}
-          {@render associationList()}
+          <!-- Aligned on the MenuList rows below (12px text inset): the list keeps its own padding
+               on the standalone filter, so the sheet insets it here instead. -->
+          <div
+            class="px-1 [&_[data-agenda-association-list]>div:first-child]:px-2"
+            data-calendar-sheet-associations
+          >
+            {@render associationList()}
+          </div>
         {/if}
         <MenuList
           sections={[subscribeSection(), ...downloadItems]}

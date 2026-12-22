@@ -55,3 +55,11 @@ describe('parseActionKey', () => {
     }
   });
 });
+
+describe('the phone sheet', () => {
+  it('insets the association filter onto the MenuList rows', () => {
+    const wrapper = page.slice(page.indexOf('data-calendar-sheet-associations') - 200);
+    expect(wrapper).toContain('px-1');
+    expect(wrapper).toContain('[data-agenda-association-list]>div:first-child]:px-2');
+  });
+});
