@@ -53,6 +53,21 @@ export type RefreshProtocol = 'receipt' | 'clock';
 export const LEGACY_ROTATION_GRACE_SECONDS = 60;
 
 /**
+ * A refresh presenting the CURRENT token does not rotate while the last rotation is younger than
+ * this (owner decision, 2026-12-21; KILL-2 in docs/wiki/sessions.md). Why: every start is a refresh
+ * and every refresh used to rotate, so a browser killed without a clean shutdown inside the window
+ * relaunched with a cookie file one or two generations behind and was signed out as a replay. Not
+ * rotating keeps the credential the client already holds valid, so it cannot fall two generations
+ * behind inside it. Equal to the previous-token floor on purpose: the two windows then describe one
+ * period in which the session's token is not changing under its holder.
+ * It only SKIPS issuing a new token: a token that is not the current one is judged exactly as before,
+ * PER REQUEST. Across a sequence the window does change one thing: a token that a second owner refresh
+ * inside the window would have made "older" (a replay) stays "previous" (answerable) until 60 s after
+ * `rotatedAt`, bounded by this same window.
+ */
+export const MIN_ROTATION_INTERVAL_SECONDS = 60;
+
+/**
  * Whether `presented` is the `jti` the session's last rotation replaced AND is still answered. ONE
  * predicate for every caller that accepts that token: the refresh itself, and a restore-key
  * registration racing it (docs/wiki/account-restore.md).
@@ -126,6 +141,14 @@ export const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
  */
 export const RECEIPT_WHERE =
   'id = :id AND "tokenId" = :tokenId AND ("tokenReceivedAt" IS NULL OR "tokenReceivedAt" < "rotatedAt")';
+
+/**
+ * The one WHERE of the rotating UPDATE: the presented token is current, the session is live, and the
+ * last rotation is at least {@link MIN_ROTATION_INTERVAL_SECONDS} old (or there was none). Exported
+ * so the in-memory spec can recognise it.
+ */
+export const ROTATE_WHERE =
+  'id = :id AND "tokenId" = :presented AND "expiresAt" > :now AND ("rotatedAt" IS NULL OR "rotatedAt" <= :rotatedBefore)';
 
 /** Whole seconds from `then` to `now`, as the replay and reissue lines print it; `never` when unset. */
 function secondsSince(then: Date | null | undefined, now: Date): string {
@@ -344,11 +367,14 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         userAgent: truncateUserAgent(client.userAgent),
         lastIp: client.ip ?? null,
       })
-      .where('id = :id AND "tokenId" = :presented AND "expiresAt" > :now', {
+      // THE MINIMUM INTERVAL IS IN THE WHERE, so two refreshes racing inside the window cannot both
+      // rotate: the loser matches nothing and is answered below with the current token.
+      .where(ROTATE_WHERE, {
         id: sessionId,
         presented: presentedTokenId,
         now,
         nextExpiresAt,
+        rotatedBefore: new Date(now.getTime() - MIN_ROTATION_INTERVAL_SECONDS * 1000),
       })
       .returning(['expiresAt', 'visitor'])
       .execute();
@@ -385,6 +411,27 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
         `Refresh refused sid=${sessionId} - ${row ? 'session expired' : 'no such session'}`
       );
       return { status: 'unknown' };
+    }
+
+    // THE CURRENT TOKEN, TOO SOON TO ROTATE (KILL-2). The UPDATE matched nothing only because the last
+    // rotation is under the minimum interval old (the row is live and the token is current). Answer
+    // with the SAME token: no rotation, no write. The presented token is the one the session expects,
+    // so this is no replay and no older token is revived - see MIN_ROTATION_INTERVAL_SECONDS.
+    if (
+      row.tokenId === presentedTokenId &&
+      row.rotatedAt !== null &&
+      row.rotatedAt !== undefined &&
+      now.getTime() - row.rotatedAt.getTime() < MIN_ROTATION_INTERVAL_SECONDS * 1000
+    ) {
+      this.logger.log(
+        `Refresh answered without rotating sid=${sessionId} protocol=${protocol} ip=${client.ip ?? 'unknown'} rotatedAgo=${secondsSince(row.rotatedAt, now)} - the current token was presented inside ${MIN_ROTATION_INTERVAL_SECONDS} s of the last rotation`
+      );
+      return {
+        status: 'reissued',
+        tokenId: row.tokenId,
+        expiresAt: row.expiresAt,
+        visitor: row.visitor === true,
+      };
     }
 
     // AN ANSWER, NOT A WRITE: the row is not touched, so the classification above and a receipt
