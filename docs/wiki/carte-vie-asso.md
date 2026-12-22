@@ -432,8 +432,8 @@ editor.
     shape-configurable **blob**: new `carte/shapes.ts` (`CARTE_SHAPES` border-radius catalog of 8 silhouettes
     + `shapeRadius`/`isShapeKey`/`DEFAULT_SHAPE`), `PositionedBubble` gained `shape` (merged defensively),
     and the bubble property panel has an 8-swatch shape picker. The blob holds the logo + name + president
-    inside (`showPresident`), and the **bureau** (`PosterBubble.bureau` = asso admins other than the
-    president, from `isAdmin`) fans out as auto-radial polaroids around it (`RING_RADIUS`, evenly spaced,
+    inside (`showPresident`), and the **bureau** (`PosterBubble.bureau` = asso board members other than the
+    president, from `isAdmin`; since 2026-12-22 that is "holds MANAGE_MEMBERS" (`isBoardMember`), no longer "holds any right") fans out as auto-radial polaroids around it (`RING_RADIUS`, evenly spaced,
     capped at `MAX_BUREAU`). Seed units start at `SEED_SCALE = 0.6` so a full roster fits as a starting grid;
     the frame is fixed-height so the editor preview wrapper height is deterministic (`STAGE_HEIGHT * scale`,
     `stageHeight()`/`canvasHeight` dropped). New i18n `carte_shape_label` + parametrized `carte_shape_option`

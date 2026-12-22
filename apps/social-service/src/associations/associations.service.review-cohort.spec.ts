@@ -70,6 +70,26 @@ describe('association profiles and rosters and the review cohort', () => {
     expect(listed[0].avatarUrl).toBe('https://canari.example/api/public/members/row-member/avatar');
   });
 
+  it('marks only the MANAGE_MEMBERS holders as board on a public roster', async () => {
+    const raw = (userId: string, permissions: number) => ({
+      m_id: `row-${userId}`,
+      m_userId: userId,
+      m_permissions: permissions,
+      m_createdAt: new Date(0),
+    });
+    const qb: Record<string, jest.Mock> = {};
+    for (const step of ['select', 'addSelect', 'leftJoin', 'where', 'orderBy', 'addOrderBy']) {
+      qb[step] = jest.fn(() => qb);
+    }
+    // 4 = MANAGE_MEMBERS, 2 = PROPOSE_EVENT only.
+    qb.getRawMany = jest.fn(() => Promise.resolve([raw('a', 4), raw('b', 2), raw('c', 0)]));
+    const service = serviceWith({ createQueryBuilder: jest.fn(() => qb) });
+    const listed = await service.listMembersPublic('asso1');
+    expect(listed.map((m) => m.isAdmin)).toEqual([true, false, false]);
+    const roster = await service.listMembers('asso1');
+    expect(roster.map((m) => m.isAdmin)).toEqual([true, false, false]);
+  });
+
   describe('the account behind a public roster row (the photo relay)', () => {
     const ROW = '0b6f3c2e-1111-4222-8333-123456789abc';
 

@@ -130,7 +130,7 @@
   let canManage = $derived(
     isGlobalAdmin() ||
       (!!asso && bdeReach.manageAsso.includes(asso.id)) ||
-      (!!myMembership && myMembership.isAdmin)
+      (!!myMembership && (myMembership.permissions ?? 0) > 0)
   );
   /** Whether the current user holds PROPOSE_EVENT as a MEMBER of this association. */
   let holdsProposeEvent = $derived(

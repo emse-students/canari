@@ -12,6 +12,8 @@
     MEMBER_FLAGS_BEYOND_GRANTER,
     PUBLISHER_PRESET,
     SocialApiError,
+    AssociationPermissionFlag,
+    hasPermissionFlag,
     type Association,
     type AssociationMember,
   } from '$lib/associations/api';
@@ -176,7 +178,15 @@
           ? {
               ...m,
               role,
-              ...(permissions === undefined ? {} : { permissions, isAdmin: permissions > 0 }),
+              ...(permissions === undefined
+                ? {}
+                : {
+                    permissions,
+                    isAdmin: hasPermissionFlag(
+                      permissions,
+                      AssociationPermissionFlag.MANAGE_MEMBERS
+                    ),
+                  }),
             }
           : m
       );

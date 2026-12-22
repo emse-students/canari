@@ -264,7 +264,7 @@ export interface AssociationMember {
   /** Family name from the users mirror - the key any roster ordered like a directory sorts on. */
   lastName: string | null;
   role: string;
-  /** True if the member has at least one permission flag set. */
+  /** True if the member is on the board: holds MANAGE_MEMBERS (the bureau). NOT "holds any right" - read `permissions` for that. */
   isAdmin: boolean;
   /** Full bitmask - only present when the caller holds MANAGE_MEMBERS. */
   permissions?: number;

@@ -11,7 +11,6 @@ export interface UserMembershipRow {
   slug: string;
   logoUrl: string | null;
   role: string;
-  isAdmin: boolean;
   /** The row's kind - lets the client hide finished campaign lists and count by kind. */
   type?: 'association' | 'list' | 'institution';
   /** Lists only: campaign year; null for associations. */
