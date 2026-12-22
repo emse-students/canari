@@ -74,8 +74,10 @@ It also reads the hypervisor's dump mirror (map: [every-backup-and-who-holds-its
 ## Restore
 
 ```bash
-./infrastructure/backup/restore.sh canari-backup-YYYYMMDD-HHMMSS.tar.gz
+./infrastructure/backup/restore.sh canari-backup-YYYYMMDD-HHMMSS.tar.gz --yes
 ```
+
+The restore is destructive: it overwrites the current postgres, garage, media and Authentik data with the archive, and refuses to run without `--yes`.
 
 The full procedure is in `infrastructure/backup/README.md`. A brand-new production database is bootstrapped from a restore, never by replaying migrations ([databases](databases.md#migrations)).
 

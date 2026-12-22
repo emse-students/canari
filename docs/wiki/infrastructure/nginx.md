@@ -47,7 +47,7 @@ The three `limit_req` zones of the file are `lives_ingest`, `lives_segments`, `l
 
 1. Add the `location` in `Dockerfile.frontend`; without it the route is unreachable from outside Docker.
 2. Decide on `auth_request` - it decorates and never refuses, so **this step protects nothing**.
-3. Add `proxy_set_header X-User-Id $upstream_http_x_user_id;` if the upstream needs the user.
+3. Add `proxy_set_header X-User-Id $upstream_http_x_user_id;` if the upstream needs the user. Guarded locations set `X-User-Logged-In $user_logged_in`; unguarded and server-level blocks overwrite it with `"false"`, because a client-supplied copy must never be trusted (`Dockerfile.frontend`).
 4. **Put the guard on the route itself**, or declare it public with its reason in `.github/scripts/tests/auth-request-coverage.test.mjs` (CI refuses the route otherwise).
 
 Docker strips `#` comment lines inside a backslash-continued `RUN`, so comments never reach the generated `nginx.conf`. Anything reproducing the file locally must strip comments first and join continuations second, or it diagnoses a config the image does not contain.

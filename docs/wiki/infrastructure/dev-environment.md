@@ -259,7 +259,7 @@ silently.
 | `tools/dev-seed/seed.test.ts` | every table, column and CHECK the seed touches, from the entities and migrations |
 | `dev-gap.test.sh` | the row set from production's compose file's stateful images |
 | `ceiling.test.sh` | the stateful image names from `docker-compose.prod.yml` |
-| `deploy-env.test.sh` | the expected `.env` key set from `deploy.yml`'s `upsert_env_var` calls, the dev secret list from the manifest; `deploy-dev` references no production secret by its bare name |
+| `deploy-env.test.sh` | the expected `.env` key set from `serve-prod.yml`'s `upsert_env_var` calls, the dev secret list from the manifest; `deploy-dev` references no production secret by its bare name |
 
 ## See also
 

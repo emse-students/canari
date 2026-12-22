@@ -49,7 +49,7 @@ day, 500 community messages per day.
 Media are about 87 % of the central total, so there is no point optimising Postgres. Retention was
 later lengthened to 90 days (below), which triples the media line (central 26 GB to about 78 GB): the
 number to re-read if the estate ever reaches that scale. Redis history streams are
-`history:<groupId>` capped `MAXLEN ~1000` with a ~90-day TTL, about 460 B per entry.
+`history:<groupId>` capped `MAXLEN ~8000` and trimmed by age at the 90-day window, about 431 B per entry.
 
 ## Rules in force
 

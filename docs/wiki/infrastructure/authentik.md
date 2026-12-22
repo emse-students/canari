@@ -119,8 +119,7 @@ Browser -> Authentik /authorize (PKCE S256 + state)
 
 The PostgreSQL database (volume `miconnect_database_18`) holds all configuration, users and client secrets.
 It is backed up daily by `infrastructure/backup/backup.sh` as `authentik_db.sql.gz` ([backup](backup.md));
-restore with `./infrastructure/backup/restore.sh --latest-from-mitv --yes` (restores `authentik_db` beside
-Canari's data). A restore also loses any change made by hand since the backup that the blueprints have not
+restore with `./infrastructure/backup/restore.sh --latest-from-mitv --yes` (destructive: it restores postgres, garage and media as well as `authentik_db`, overwriting the current data). A restore also loses any change made by hand since the backup that the blueprints have not
 re-applied; the next stable re-applies them. PostgreSQL 18 since a logical-dump cut-over; the method is the
 rehearsed major-crossing procedure of [databases](databases.md#crossing-a-major-version---the-rehearsed-procedure).
 

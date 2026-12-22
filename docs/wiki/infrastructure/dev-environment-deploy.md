@@ -56,8 +56,8 @@ nothing, which is also what holds off a stateful major bump auto-merging into pr
   because a `git reset --hard` for one estate would rewrite the compose file the other is deployed from.
 - **`dev-deployed` is a tag recording which commit runs here** and `prod-released` is production's; neither
   is the change detector's input.
-- **Production still carries its own inlined deploy shell**; it moves onto `deploy-environment.sh` once
-  dev has exercised that script, because one implementation is proven before it is imposed.
+- **Both estates deploy through `deploy-environment.sh`** (`--environment dev` or `--environment prod`, run by
+  `serve-dev.yml` and `serve-prod.yml`), because one implementation is proven on both.
 
 ## A virgin dev estate is seeded, not migrated
 

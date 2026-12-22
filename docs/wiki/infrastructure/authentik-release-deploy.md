@@ -42,9 +42,9 @@ caller's environment override `.env`.
    tag each container already runs must leave both `Running`**, else the host's compose file or `.env`
    differ from what runs and the real `up` would apply that too (refused, with the exact hand command).
    One difference is carried: an environment staged in `.env` under a name declared in
-   `.env.example` (the one list of stack variables) whose value the sibling container already runs,
+   `.env.example` (the one list of stack variables), not marked `# never-carried:` there, whose value the sibling container already runs,
    and only after compose's dry run, given an override reproducing the running environment, says
-   `Running`. A rotation (`AUTHENTIK_SECRET_KEY`, `PG_PASS`, a client secret) is never carried.
+   `Running`. A rotation (`AUTHENTIK_SECRET_KEY`, `PG_PASS`, a client secret) is never carried, and neither are the `# never-carried:` names (`AUTHENTIK_COOKIE_SAMESITE`, `AUTHENTIK_SECURE`, `AUTHENTIK_VERSION`), because a security setting changes by a decision, not by a carry (`release-lib.sh`).
    Then the root disk ceiling (85 %, estimated from the image it replaces plus the dump), the
    ANONYMOUS pull (a private empty `DOCKER_CONFIG`, since an expired `ghcr.io` login makes the daemon
    refuse), and the database state read as two numbers: `django_migrations` row count and the newest
