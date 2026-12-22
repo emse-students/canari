@@ -1,4 +1,4 @@
-import { Entity, Column, PrimaryGeneratedColumn, Index, Check } from 'typeorm';
+import { Entity, Column, PrimaryColumn, Index, Check } from 'typeorm';
 
 /** What happened to the account: a platform admin suspended it, or lifted the suspension. */
 export type AccountSuspensionAction = 'suspended' | 'lifted';
@@ -19,7 +19,11 @@ export type AccountSuspensionAction = 'suspended' | 'lifted';
 // Paged newest first on `(at, id)`, read by a backward scan (migration 051 builds it the same way).
 @Index('IDX_account_suspensions_at', ['at', 'id'])
 export class AccountSuspension {
-  @PrimaryGeneratedColumn('uuid')
+  /**
+   * Defaulted by the database (`gen_random_uuid()`), never `PrimaryGeneratedColumn('uuid')`, which
+   * makes `synchronize` emit `uuid_generate_v4()` (see `PlatformConfigChange`).
+   */
+  @PrimaryColumn({ type: 'uuid', default: () => 'gen_random_uuid()' })
   id!: string;
 
   /** The global admin who acted. */
