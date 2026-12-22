@@ -32,6 +32,11 @@ vi.mock('$lib/proposals/api', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   countMyRepublicationRequests: () => new Promise(() => {}),
 }));
+vi.mock('$lib/notifications/galleryInvitation', () => ({
+  fetchGalleryInvitation: vi.fn(() => Promise.resolve(false)),
+  acceptGalleryInvitation: vi.fn(),
+  declineGalleryInvitation: vi.fn(),
+}));
 vi.mock('$lib/follows/api', async (orig) => ({
   ...(await orig<Record<string, unknown>>()),
   countFollowRequests: () => new Promise(() => {}),

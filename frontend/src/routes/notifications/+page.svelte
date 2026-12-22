@@ -8,6 +8,7 @@
   import { BellOff, Repeat2, UserPlus } from '@lucide/svelte';
   import { postNotifStore } from '$lib/stores/postNotifStore.svelte';
   import NotificationRow from '$lib/components/notifications/NotificationRow.svelte';
+  import GalleryInvitationCard from '$lib/components/notifications/GalleryInvitationCard.svelte';
   import DeviceNoticeRow from '$lib/components/notifications/DeviceNoticeRow.svelte';
   import {
     markDeviceNoticesRead,
@@ -206,6 +207,9 @@
         {/each}
       </div>
     </PageHeader>
+
+    <!-- THE ONE-TIME MIGALLERY INVITATION: drawn only while photos wait and the notice is off, never again once answered. -->
+    <GalleryInvitationCard />
 
     {#if pendingFollowRequests > 0}
       <a

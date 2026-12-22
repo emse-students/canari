@@ -29,6 +29,8 @@ action, ever; the handoff covers only the sites Canari opens that sign in throug
 BUILT and switched off ([migallery-notices](../migallery-notices.md)); there is still no `/ecosystem/[site]` route, so the
 push opens the notification list for now.
 
+**The invitation is BUILT (2026-12-22, `target: 1.12.3`):** every known recipient was opted out on the day the receiver went live, so an account named by a batch while opted out is flagged once (migration 243) and offered the switch ONCE, as a card on the notifications page ([migallery-notices](../migallery-notices.md#the-invitation-offered-once-owner-2026-12-22-charter-principles-1-and-3)). Still owed: its reading on dev (a test account named by a batch sees the card, "Activer" turns the category on, the card never returns on a second device).
+
 - **MiGallery side (N2, repo `../MiGallery`)**: ledger `face_notice_ledger (user_id, asset_id)` (batch = visible matches
   minus ledger, keyed by asset because the engine re-decides faces), a batch closes at the first ingestion tick whose
   pass found nothing new, one outbox row per closed batch written with the ledger rows and sent until a 2xx

@@ -62,6 +62,8 @@ const RAW_TABLES = [
   // Migration 240's outbox of pushes owed to people: holds an account id, so its `userId` is classified
   // (deleted by the erasure) - the table's other columns are keys, counters and dates.
   'external_notice_outbox',
+  // Migration 243: the one-time MiGallery invitation flag; its `userId` is classified (deleted by the erasure).
+  'gallery_notice_invitations',
   'read_grants',
   'read_grant_journal',
   // Migration 132's per-reader switch "voit les commentaires": the reader, who set it.

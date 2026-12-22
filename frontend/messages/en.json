@@ -9594,5 +9594,10 @@
   "admin_status_service_media": "Media",
   "admin_status_service_ok": "Online ({ms} ms)",
   "admin_status_service_down": "Not answering",
-  "admin_status_services_not_measured": "Not measured: reading the services' state failed."
+  "admin_status_services_not_measured": "Not measured: reading the services' state failed.",
+  "gallery_invite_title": "Photos of you are waiting on MiGallery",
+  "gallery_invite_body": "Do you want to be told when MiGallery has new photos of you? The notification says nothing about the photos. You can turn it off at any time in Settings, Notifications. We only offer this once.",
+  "gallery_invite_accept": "Turn on",
+  "gallery_invite_decline": "No thanks",
+  "gallery_invite_error": "Your choice could not be saved. Try again."
 }

@@ -17,6 +17,11 @@ vi.mock('$lib/proposals/api', async (importOriginal) => ({
   listMyRepublicationRequests: api.list,
 }));
 const follows = vi.hoisted(() => ({ count: vi.fn(), list: vi.fn() }));
+vi.mock('$lib/notifications/galleryInvitation', () => ({
+  fetchGalleryInvitation: vi.fn(() => Promise.resolve(false)),
+  acceptGalleryInvitation: vi.fn(),
+  declineGalleryInvitation: vi.fn(),
+}));
 vi.mock('$lib/follows/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/follows/api')>()),
   countFollowRequests: follows.count,

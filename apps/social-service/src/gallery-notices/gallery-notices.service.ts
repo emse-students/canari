@@ -2,6 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { Cron, Interval } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
 import { GALLERY_CATEGORY, recipientsOptedIn } from '../push/notification-category';
+import { flagOptedOut } from './gallery-invitation.service';
 import { galleryNewPhotosContent } from '../push/push-content';
 import { NOTIFICATIONS_TARGET } from '../push/push-target';
 import { PushService, WAKE_ONLY_DATA_KEY, type PushOutcome } from '../push/push.service';
@@ -131,6 +132,18 @@ export class GalleryNoticesService implements OnApplicationBootstrap {
              SELECT $1, $2, u FROM unnest($3::varchar[]) AS u
              ON CONFLICT DO NOTHING`,
             [GALLERY_NOTICE_SOURCE, batch.idempotencyKey, optedIn]
+          );
+        }
+        // The invitation flag: ONE row per known account named while opted out (and nothing about the
+        // batch). Written in this transaction, so a rolled-back receipt leaves no flag either.
+        const optedInSet = new Set(optedIn);
+        const flagged = await flagOptedOut(
+          em,
+          knownIds.filter((id) => !optedInSet.has(id))
+        );
+        if (flagged > 0) {
+          this.logger.log(
+            `[GALLERY_NOTICE] batch ${tag}: ${flagged} account(s) newly flagged for the invitation`
           );
         }
         return {
