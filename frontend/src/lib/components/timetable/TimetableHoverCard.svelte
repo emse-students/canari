@@ -39,7 +39,10 @@
     }
   });
 
-  /** The card's rendered height: the placement lifts the card so all of it stays on screen. */
+  /**
+   * The card's rendered height: the placement lifts the card so all of it stays on screen. Hidden
+   * until first measured, so a lesson low in the window never shows the card a frame below the edge.
+   */
   let cardHeight = $state(0);
 
   /**
@@ -76,6 +79,7 @@
     style:left="{place.left}px"
     style:top="{place.top}px"
     style:max-height="{place.maxHeight}px"
+    style:visibility={cardHeight > 0 ? undefined : 'hidden'}
     role={pinned ? 'dialog' : 'tooltip'}
     aria-label={pinned ? event.title : undefined}
     tabindex={pinned ? -1 : undefined}
