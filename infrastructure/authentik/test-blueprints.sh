@@ -276,6 +276,15 @@ if ! run_ak_shell "$worker" <"$here/test-password-guard.py" 2>&1 | tee >(cat >&2
 fi
 echo "password sign-in is guarded and enrolment starts only from a source"
 
+# IMPERSONATION IS OFF. apply-blueprints.py (exact_instance_settings) turns it off; only reading the row back
+# shows it reached the instance (infrastructure/authentik/test-system-settings.py).
+echo "system settings: impersonation must be disabled"
+if ! run_ak_shell "$worker" <"$here/test-system-settings.py" 2>&1 | tee >(cat >&2) | grep -x 'SYSTEM-SETTINGS-OK' >/dev/null; then
+  echo "::error::the instance still allows impersonation - read the assertion above"
+  exit 1
+fi
+echo "the instance refuses impersonation"
+
 # THE PROFILE EDITOR, USED. Applying 80-profile-editor.yaml proves the account, role and token exist;
 # only calling the API with the token shows what a holder of it can DO - read and change users, and
 # nothing else (infrastructure/authentik/test-profile-editor.py).

@@ -16,6 +16,7 @@ release. Users, groups' members and client secrets are not in it.
 | `50-providers.yaml`, `60-applications.yaml` | providers and applications, both sorted by name |
 | `55-handoff-reader.yaml` | the read-only account of Canari's handoff mint |
 | `70-brand.yaml` | the brand and the login CSS |
+| `apply-blueprints.py` (`exact_instance_settings`) | the instance settings no blueprint may name (authentik refuses `SystemSettings`): impersonation OFF (owner, 2026-10-23), proven by `test-system-settings.py`; on 2026.8 it is the default tenant, on 2026.11 the system-settings row |
 | `85-alumni-merge-push.yaml` | the notification rule and webhook transport that push an Alumni merge to Canari (`POST /api/hooks/miconnect/alumni-merge`); the body is only a hint, Canari re-reads MiConnect |
 | `80-profile-editor.yaml` | the profile editor's service account and write flow |
 | `apply-blueprints.sh` / `.py` | `dry-run`, `apply`, `snapshot`; sends the files on stdin, nothing is mounted on the host |
