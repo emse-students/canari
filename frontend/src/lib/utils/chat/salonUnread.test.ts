@@ -981,3 +981,73 @@ describe('reconcileSalonUnreadFromServer - one salon (only)', () => {
     expect(asked.sort()).toEqual([rawA, rawB].sort());
   });
 });
+
+/**
+ * Review of #5180: the two kinds of answer are ordered by the server's own clock. A per-salon answer
+ * applied after a batch is newer for its salon only; "Marquer tout comme lu" is bounded by the
+ * OLDEST instant any of its salons speaks for; and an older batch never overwrites a newer salon.
+ */
+describe('mixed per-salon and batch answers', () => {
+  beforeEach(() => resetSalonUnread());
+  const rawA = SALON.replace('channel_', '');
+  const rawB = OTHER.replace('channel_', '');
+  const ask = (
+    map: Map<string, Conversation>,
+    answer: { asOf: number; counts: Record<string, number>; muted?: string[] },
+    only?: string
+  ) =>
+    reconcileSalonUnreadFromServer({
+      conversations: map,
+      selectedId: null,
+      userId: ME,
+      reason: 'test',
+      log: () => {},
+      fetchCounts: async () => answer,
+      ...(only ? { only } : {}),
+    });
+
+  it('clears a community only up to the OLDEST asOf of its salons, never up to one salon newer', async () => {
+    const map = new Map([
+      [SALON, convo()],
+      [OTHER, convo({ id: OTHER })],
+    ]);
+    await ask(map, { asOf: 1000, counts: {} });
+    await ask(map, { asOf: 9000, counts: {} }, SALON);
+    // B was counted at 1000: a row of B created at 5000 was never shown in a badge.
+    expect(communityUnreadUpTo(map, [SALON, OTHER])).toBe(1000);
+    expect(communityUnreadUpTo(map, [SALON])).toBe(9000);
+  });
+
+  it('a batch older than a per-salon answer already applied does not overwrite that salon', async () => {
+    const map = new Map([
+      [SALON, convo()],
+      [OTHER, convo({ id: OTHER })],
+    ]);
+    await ask(map, { asOf: 9000, counts: { [rawA]: 3 } }, SALON);
+    await ask(map, { asOf: 5000, counts: { [rawA]: 1, [rawB]: 2 } });
+    expect(map.get(SALON)?.unreadCount).toBe(3);
+    // The other salon has no newer answer: the batch applies to it.
+    expect(map.get(OTHER)?.unreadCount).toBe(2);
+  });
+
+  it('keeps the level of a salon a newer per-salon answer set, against an older batch', async () => {
+    const map = new Map([[SALON, convo()]]);
+    await ask(map, { asOf: 9000, counts: {}, muted: [rawA] }, SALON);
+    await ask(map, { asOf: 5000, counts: {}, muted: [] });
+    expect(isSalonMuted(SALON)).toBe(true);
+  });
+
+  it('a batch then a NEWER per-salon answer applies the salon answer', async () => {
+    const map = new Map([[SALON, convo()]]);
+    await ask(map, { asOf: 5000, counts: { [rawA]: 1 } });
+    await ask(map, { asOf: 9000, counts: { [rawA]: 4 } }, SALON);
+    expect(map.get(SALON)?.unreadCount).toBe(4);
+  });
+
+  it('a per-salon answer older than an applied batch is dropped', async () => {
+    const map = new Map([[SALON, convo()]]);
+    await ask(map, { asOf: 9000, counts: { [rawA]: 1 } });
+    await ask(map, { asOf: 5000, counts: { [rawA]: 7 } }, SALON);
+    expect(map.get(SALON)?.unreadCount).toBe(1);
+  });
+});

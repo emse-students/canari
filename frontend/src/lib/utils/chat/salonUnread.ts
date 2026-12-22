@@ -101,6 +101,22 @@ let lastAppliedAsOf = 0;
  */
 const salonAppliedAsOf = new Map<string, number>();
 
+/** The newest server instant any applied count (batch or per-salon) speaks for, for one salon. */
+function appliedAsOfFor(key: string): number {
+  return Math.max(lastAppliedAsOf, salonAppliedAsOf.get(key) ?? 0);
+}
+
+/**
+ * Whether a newer count of this salon was already applied than `asOf`: a PER-SALON answer applied
+ * earlier is newer than a batch counted before it (the batch is skipped for that salon), and a
+ * per-salon answer is stale against any newer applied count, batch or per-salon. Orders by the
+ * server's own clock, so no timer is involved.
+ */
+function isSupersededFor(key: string, asOf: number, scoped: boolean): boolean {
+  const applied = scoped ? appliedAsOfFor(key) : (salonAppliedAsOf.get(key) ?? 0);
+  return applied > asOf;
+}
+
 /**
  * Replaces the muted set IN PLACE: the set is reactive (a `SvelteSet`), so the home card's
  * `$derived` re-runs when a salon is muted from another device or when the first answer lands - a
@@ -401,13 +417,15 @@ export function withdrawAllSalonLastMessageProofs<C extends { serverLastMessageI
 export function applySalonLastMessageIds<C extends { serverLastMessageId?: string }>(
   conversations: Map<string, C>,
   lastId: Record<string, string> | undefined,
-  only?: string
+  only?: string,
+  skip?: (key: string) => boolean
 ): string[] {
   const changed: string[] = [];
   if (!lastId) return changed;
   for (const [key, convo] of conversations.entries()) {
     if (!isSalonKey(key)) continue;
     if (only && key !== only) continue;
+    if (skip?.(key)) continue;
     const proposed = lastId[key.replace(/^channel_/, '').toLowerCase()];
     const next =
       proposed && !wasSalonRowRemoved(proposed) && !editedLastIds.has(proposed)
@@ -444,17 +462,44 @@ export function reconcileSalonUnread(
   if (only) {
     // ONE salon's answer: only that salon's level and count are applied, never the rest's.
     const id = only.replace(/^channel_/, '').toLowerCase();
+    if (isSupersededFor(only, answer.asOf, true)) {
+      Log.d('UNREAD', `salon ${id}: a newer count was already applied - this answer is stale`);
+      return changed;
+    }
+    if (!conversations.has(only))
+      Log.d('UNREAD', `salon ${id}: no conversation held here - nothing to apply`);
     applyScopedLevel(mutedSalons, id, (answer.muted ?? []).includes(id), token);
     applyScopedLevel(mentionsOnlySalons, id, (answer.mentionsOnly ?? []).includes(id), token);
   } else {
-    replaceMuted(mergeMuted(answer.muted ?? [], token));
-    replaceMentionsOnly(mergeMentionsOnly(answer.mentionsOnly ?? [], token));
+    // A salon already counted by a per-salon answer NEWER than this batch keeps its level too.
+    const newer = [...salonAppliedAsOf.keys()].filter((k) =>
+      isSupersededFor(k, answer.asOf, false)
+    );
+    const keepLevels = (next: Set<string>, current: ReadonlySet<string>) => {
+      for (const k of newer) {
+        const id = k.replace(/^channel_/, '').toLowerCase();
+        if (current.has(id)) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    };
+    replaceMuted(keepLevels(mergeMuted(answer.muted ?? [], token), mutedSalons));
+    replaceMentionsOnly(
+      keepLevels(mergeMentionsOnly(answer.mentionsOnly ?? [], token), mentionsOnlySalons)
+    );
   }
   // The server answered: a salon level read that failed may be asked again (one warning per episode).
   notificationPreferences.forgetChannelReadFailures();
   for (const [key, convo] of conversations.entries()) {
     if (!isSalonKey(key) || key === selectedId) continue;
     if (only && key !== only) continue;
+    if (!only && isSupersededFor(key, answer.asOf, false)) {
+      Log.d(
+        'UNREAD',
+        `salon ${key.slice(0, 16)}: a newer per-salon count was applied - the older batch skips it`
+      );
+      continue;
+    }
     if ((openedAtTick.get(key) ?? 0) > token) continue;
     if (isSalonMuted(key)) {
       if ((convo.unreadCount ?? 0) === 0) continue;
@@ -623,6 +668,12 @@ export async function reconcileSalonUnreadFromServer(opts: {
       );
       return;
     }
+    if (opts.only && isSupersededFor(opts.only, answer.asOf, true)) {
+      opts.log(
+        `[UNREAD] ${opts.reason}: a newer count of this salon was already applied - this answer is stale and dropped`
+      );
+      return;
+    }
     const changed = reconcileSalonUnread(
       opts.conversations,
       answer,
@@ -644,7 +695,12 @@ export async function reconcileSalonUnreadFromServer(opts: {
       );
     }
     const idsMoved = proofTrusted
-      ? applySalonLastMessageIds(opts.conversations, answer.lastId, opts.only)
+      ? applySalonLastMessageIds(
+          opts.conversations,
+          answer.lastId,
+          opts.only,
+          opts.only ? undefined : (key) => isSupersededFor(key, answer.asOf, false)
+        )
       : [];
     if (idsMoved.length > 0) Log.d('UNREAD', `${idsMoved.length} salon last-message id(s) moved`);
     const movedAt = Object.fromEntries(
@@ -747,9 +803,12 @@ export function communityUnreadUpTo(
   conversations: Map<string, Conversation>,
   salonKeys: readonly string[]
 ): number {
-  let upTo = lastAppliedAsOf;
+  // THE SERVER HALF IS THE OLDEST instant any of these salons' badge speaks for: a per-salon count
+  // newer than the batch speaks for its own salon only, and clearing another salon up to it would
+  // clear rows that salon's badge never counted.
+  let upTo = salonKeys.length === 0 ? lastAppliedAsOf : Infinity;
+  for (const key of salonKeys) upTo = Math.min(upTo, appliedAsOfFor(key));
   for (const key of salonKeys) {
-    upTo = Math.max(upTo, salonAppliedAsOf.get(key) ?? 0);
     for (const m of conversations.get(key)?.messages ?? []) {
       upTo = Math.max(upTo, readOrderKey(m));
     }
