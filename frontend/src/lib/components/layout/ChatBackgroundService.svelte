@@ -1956,8 +1956,17 @@
           });
         }
       },
-      onSalonUnreadCleared: () => {
-        // One request for every salon, whichever community was cleared: the answer is per account.
+      onSalonUnreadCleared: (event: { workspaceId: string; channelIds: string[] }) => {
+        // The frame names the salons whose mark moved. ONE salon is read alone; several (the usual
+        // case of a whole community) are one batch, cheaper than a request each.
+        if (event.channelIds.length === 1) {
+          void globalChannels.refreshSalonUnreadFor(
+            channelsCtx(),
+            event.channelIds[0],
+            'salon cleared on a device'
+          );
+          return;
+        }
         void globalChannels.refreshSalonUnread(channelsCtx(), 'community cleared on a device');
       },
       onSalonArrivalUncounted: (event: { channelId: string; messageId: string }) => {

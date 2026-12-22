@@ -7083,11 +7083,15 @@ export class ChannelService implements OnApplicationBootstrap {
    * named ONLY when no silent row (an edit or a reaction: the server cannot tell them apart) is
    * newer than that row, so an edited message is never proven current by its pre-edit copy.
    *
+   * @param onlyChannelId - restrict the answer to this one salon (`GET /api/channels/:id/unread-count`).
    * @returns `asOf`, the server clock the counts were taken at, `counts` keyed by channel id,
    *          absent when the count is zero, `muted`, the readable salons at level `none`, and
    *          `lastAt` and `lastId`, the newest visible row's time and id per countable salon.
    */
-  async listUnreadCounts(userId: string): Promise<{
+  async listUnreadCounts(
+    userId: string,
+    onlyChannelId?: string
+  ): Promise<{
     asOf: number;
     counts: Record<string, number>;
     muted: string[];
@@ -7095,21 +7099,43 @@ export class ChannelService implements OnApplicationBootstrap {
     lastAt: Record<string, number>;
     lastId: Record<string, string>;
   }> {
-    const members = await this.memberRepo.find({ where: { userId } });
-    if (members.length === 0) {
-      return { asOf: Date.now(), counts: {}, muted: [], mentionsOnly: [], lastAt: {}, lastId: {} };
-    }
-    const memberOf = new Map(members.map((m) => [m.workspaceId, m]));
-    const channels = await this.channelRepo.find({
-      where: { workspaceId: In([...memberOf.keys()]) },
+    const empty = () => ({
+      asOf: Date.now(),
+      counts: {},
+      muted: [],
+      mentionsOnly: [],
+      lastAt: {},
+      lastId: {},
     });
+    this.logger.debug(
+      `[UNREAD] listUnreadCounts user=${userId.slice(0, 8)} scope=${onlyChannelId ? `salon ${onlyChannelId.slice(0, 8)}` : 'all'}`
+    );
+    // ONE SALON (the live frame that raised the re-read names it): the same rules as the batch, the
+    // same answer shape, restricted to that salon. A salon the caller may not read, or that does not
+    // exist, is simply absent - exactly what the batch says of it, so the route confirms nothing
+    // about a salon the caller cannot see.
+    const scoped = onlyChannelId
+      ? await this.channelRepo.findOne({ where: { id: onlyChannelId } })
+      : null;
+    if (onlyChannelId && !scoped) {
+      this.logger.debug(`[UNREAD] salon ${onlyChannelId.slice(0, 8)} unknown - empty answer`);
+      return empty();
+    }
+    const members = await this.memberRepo.find({
+      where: scoped ? { userId, workspaceId: scoped.workspaceId } : { userId },
+    });
+    if (members.length === 0) return empty();
+    const memberOf = new Map(members.map((m) => [m.workspaceId, m]));
+    const channels = scoped
+      ? [scoped]
+      : await this.channelRepo.find({
+          where: { workspaceId: In([...memberOf.keys()]) },
+        });
     const readable = channels.filter((c) => {
       const member = memberOf.get(c.workspaceId);
       return !!member && this.canAccessChannel(c, member, userId);
     });
-    if (readable.length === 0) {
-      return { asOf: Date.now(), counts: {}, muted: [], mentionsOnly: [], lastAt: {}, lastId: {} };
-    }
+    if (readable.length === 0) return empty();
     const muted: string[] = [];
     const countable: string[] = [];
     const mentionsOnly: string[] = [];

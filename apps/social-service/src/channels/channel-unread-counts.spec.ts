@@ -28,7 +28,12 @@ describe('ChannelService - unread counts', () => {
     lastRows: { channelId: string; at: string; messageId?: string; tipId?: string }[] = []
   ) {
     const memberRepo = { find: jest.fn().mockResolvedValue(members) };
-    const channelRepo = { find: jest.fn().mockResolvedValue(channels) };
+    const channelRepo = {
+      find: jest.fn().mockResolvedValue(channels),
+      findOne: jest.fn(async ({ where }: { where: { id: string } }) => {
+        return (channels as { id: string }[]).find((c) => c.id === where.id) ?? null;
+      }),
+    };
     // The first query is the count, the second the newest row's time per salon.
     const messageRepo = {
       query: jest.fn().mockResolvedValueOnce(rows).mockResolvedValue(lastRows),
@@ -43,7 +48,7 @@ describe('ChannelService - unread counts', () => {
       noop as unknown as Repository<WorkspaceInvite>,
       {} as unknown as RedisService
     );
-    return { service, messageRepo };
+    return { service, messageRepo, channelRepo, memberRepo };
   }
 
   it('asks only about the salons the caller may read, and maps the rows by channel id', async () => {
@@ -283,5 +288,63 @@ describe('ChannelService - unread counts', () => {
     expect(cleanMentionIds([' AbC ', 'abc', '', 7, 'def'])).toEqual(['abc', 'def']);
     const many = Array.from({ length: 900 }, (_, i) => `u${i}`);
     expect(cleanMentionIds(many)).toHaveLength(500);
+  });
+
+  // 2026-12-22: the live frame that raises a re-read names the salon, and the client asks for that
+  // salon alone (GET /api/channels/:id/unread-count). Same rules, same shape, one salon.
+  describe('one salon (listUnreadCounts with a channel id)', () => {
+    const channels = [
+      { id: 'open', workspaceId: 'ws', isPrivate: false, allowedUsers: [] },
+      { id: 'other', workspaceId: 'ws', isPrivate: false, allowedUsers: [] },
+      { id: 'closed', workspaceId: 'ws', isPrivate: true, allowedUsers: ['someone'] },
+    ];
+
+    it('counts only the named salon, never the whole batch', async () => {
+      const { service, messageRepo, channelRepo } = makeService(
+        channels,
+        [{ channelId: 'open', n: '4' }],
+        [member],
+        [{ channelId: 'open', at: '1790000000000' }]
+      );
+      const answer = await service.listUnreadCounts(ME, 'open');
+      expect(answer.counts).toEqual({ open: 4 });
+      const [, params] = messageRepo.query.mock.calls[0] as [string, unknown[]];
+      expect(params[1]).toEqual(['open']);
+      const [, lastParams] = messageRepo.query.mock.calls[1] as [string, unknown[]];
+      expect(lastParams[1]).toEqual(['open']);
+      // The community's salon list is never loaded: one row by id.
+      expect(channelRepo.find).not.toHaveBeenCalled();
+    });
+
+    it('carries the level of that salon in the same answer shape', async () => {
+      const { service } = makeService(
+        channels,
+        [],
+        [{ ...member, notifLevels: { open: 'none', other: 'mentions' } }]
+      );
+      expect((await service.listUnreadCounts(ME, 'open')).muted).toEqual(['open']);
+      expect((await service.listUnreadCounts(ME, 'other')).mentionsOnly).toEqual(['other']);
+    });
+
+    it('answers a non-member exactly as the batch would: nothing, and no count query', async () => {
+      const { service, messageRepo, memberRepo } = makeService(channels, [], []);
+      const answer = await service.listUnreadCounts(ME, 'open');
+      expect(answer).toMatchObject({ counts: {}, muted: [], lastAt: {}, lastId: {} });
+      expect(memberRepo.find).toHaveBeenCalledWith({ where: { userId: ME, workspaceId: 'ws' } });
+      expect(messageRepo.query).not.toHaveBeenCalled();
+    });
+
+    it('answers a private salon the caller may not read with nothing, never its traffic', async () => {
+      const { service, messageRepo } = makeService(channels, [{ channelId: 'closed', n: '9' }]);
+      const answer = await service.listUnreadCounts(ME, 'closed');
+      expect(answer.counts).toEqual({});
+      expect(messageRepo.query).not.toHaveBeenCalled();
+    });
+
+    it('answers an unknown salon with nothing', async () => {
+      const { service, messageRepo } = makeService(channels, []);
+      await expect(service.listUnreadCounts(ME, 'nope')).resolves.toMatchObject({ counts: {} });
+      expect(messageRepo.query).not.toHaveBeenCalled();
+    });
   });
 });

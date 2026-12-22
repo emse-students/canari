@@ -92,6 +92,8 @@ describe('channel path ids are declared', () => {
 
   it.each([
     ['channelId', 'GET', '/api/channels/some-channel/members'],
+    ['channelId', 'GET', '/api/channels/some-channel/unread-count'],
+    ['channelId', 'GET', '/api/channels/some-channel/read-marks'],
     ['workspaceId', 'GET', '/api/channels/workspaces/some-community/members'],
     ['messageId', 'DELETE', `/api/channels/${ID}/messages/some-message`],
     ['roleId', 'GET', '/api/channels/roles/some-role/permissions'],
@@ -109,7 +111,9 @@ describe('channel path ids are declared', () => {
   it('control: the same routes with uuids reach their handlers', async () => {
     expect((await signed('GET', `/api/channels/${ID}/members`)).status).toBe(200);
     expect((await signed('GET', `/api/channels/workspaces/${ID}/members`)).status).toBe(200);
-    expect(calls).toHaveLength(2);
+    expect((await signed('GET', `/api/channels/${ID}/unread-count`)).status).toBe(200);
+    expect(calls).toContain('listUnreadCounts');
+    expect(calls).toHaveLength(3);
   });
 
   it('a user id, a slug and an invite token are not uuids and pass as they came', async () => {

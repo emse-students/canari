@@ -29,7 +29,9 @@ A DM, group or self thread counts locally: foreign rows newer than the read poin
 
 `GET /api/channels/unread-counts` (`listUnreadCounts`) answers `{ asOf, counts, muted, mentionsOnly, lastAt, lastId }`. For each salon the caller may read, it counts the rows that are not `silent`, not the caller's own, and newer than the latest of: the caller's read mark, the caller's private `clearedMarks` entry, the caller's membership date and `UNREAD_TRACKED_SINCE_MS` (a floor, so history older than read marks is not called unread). Comparisons are on whole milliseconds. `asOf` is taken right before the count, on the server clock.
 
-The client asks (`reconcileSalonUnreadFromServer`) after every community load and every return of the socket. `reconcileSalonUnread` then sets each salon's count to:
+The client asks (`reconcileSalonUnreadFromServer`) after every community load and every return of the socket.
+
+**An event that names a salon re-reads that salon alone (2026-12-22):** one request to `GET /api/channels/:channelId/unread-count`, the batch kept for a cold start and a stream-back. Callers, ordering and bounds: [per-salon read](chat-unread-counts-per-salon.md).
 
 `server count + live rows with serverTimestamp > asOf that are unread and would count`
 
@@ -72,11 +74,7 @@ The "member added" row is an encrypted row, so the server cannot tell it from a 
 
 ### A message that arrives before its seed
 
-A salon granted, or a community joined, a moment ago may not yet hold the key seed of the messages sent right after: the frame cannot be opened, is reported unreadable and is dropped, and the repair's history load never touches `unreadCount`. So the frame states in the clear what the count needs (`senderId`, `silent`); an unopened frame from another member that is not silent calls `onSalonArrivalUncounted` (`mls-client/messagePipeline/channelEventHandler.ts`), which runs `noteUncountedSalonArrival` and asks the server for the count (`refreshSalonUnreadForUncountedArrival`).
-
-- It is not a local `+1`: a tally of rows nobody can show yet would need its own ledger against a re-delivered frame and the repair's load, and the server's count already is that ledger.
-- The request never joins one already on the wire (`joinInFlight: false`), because that one may have been counted before the row existed.
-- A burst costs at most two requests: the one running, and one more if an arrival came during it (a flag and a loop).
+A frame that cannot be opened (its salon's seed is not here yet) and is not silent asks the server for THAT salon's count, never a local `+1`: see [per-salon read](chat-unread-counts-per-salon.md#a-message-that-arrives-before-its-seed).
 
 ### A community joined in-session is listed whole
 
@@ -138,7 +136,7 @@ Clearing a badge is not reading, so no receipt moves. The clear writes a private
 |---|---|
 | Local clear | `markCommunityRead`: `communityUnreadUpTo` then `clearSalonUnreadLocally` (the count only falls, the watermark is untouched) |
 | Request | `POST /api/channels/workspaces/:workspaceId/unread/clear { upTo }` -> `clearWorkspaceUnread`: one `UPDATE` for every salon the caller may read (`canAccessChannel`) |
-| Other devices | event `channel.unread.cleared` to the caller alone; each device re-reads `unread-counts`, plus one silent `channel_read` push per salon that moved to dismiss banners |
+| Other devices | event `channel.unread.cleared` to the caller alone; each device re-reads the counts (the one salon if the frame names one, else `unread-counts`), plus one silent `channel_read` push per salon that moved to dismiss banners |
 | Refusal | a toast and a re-read of the server's counts |
 
 `upTo` is the later of the last applied server count's `asOf` and the newest message held in those salons, both on the server clock. On the server:
@@ -173,6 +171,7 @@ The position (`utils/chat/visibleRow.ts`) is the last row above the scroller's b
 
 ## How to verify
 
+- Per-salon read: [chat-unread-counts-per-salon.md](chat-unread-counts-per-salon.md).
 - Frontend tests: `salonUnread.test.ts`, `unreadTotal.test.ts`, `readState.test.ts`, `discussionsRead.test.ts`, `arrivalVisibility.test.ts`, `channelEventHandler.uncountedArrival.test.ts`, `Sidebar.markAllRead.svelte.test.ts`, `useChannelWorkspaces.svelte.test.ts`.
 - Server tests: `channel-unread-counts.spec.ts`, `channel.service.spec.ts`, `channel-unread-clear.integration.spec.ts`, `channel-grant-unread-floor.integration.spec.ts`.
 - Log tags: `[UNREAD]` (one line per reconcile with the number of salons unread and counts moved; "joined the counts request already in flight"; a warning when counts could not be refreshed), `[CHANNEL_CLEAR]` (community clear), `READ` (mark all discussions). Server: `[UNREAD] floor at grant`, `[CHANNEL_CLEAR]`.

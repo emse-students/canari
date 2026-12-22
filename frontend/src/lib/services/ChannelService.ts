@@ -1491,6 +1491,17 @@ export class ChannelService {
     return res.json();
   }
 
+  /**
+   * ONE salon's unread count, in the batch's answer shape restricted to that salon: what a live
+   * frame naming the salon re-reads (`GET /api/channels/:id/unread-count`). Raw off the wire.
+   */
+  async getSalonUnreadCount(channelId: string): Promise<unknown> {
+    const cid = this.normalizeChannelId(channelId);
+    const res = await this.fetchWithAuth(`${this.baseUrl}/api/channels/${cid}/unread-count`);
+    await this.handleError(res);
+    return res.json();
+  }
+
   /** Every current reader's read mark on `channelId`, `{ [userId]: epochMs }`, raw off the wire. */
   async listReadMarks(channelId: string): Promise<unknown> {
     const cid = this.normalizeChannelId(channelId);

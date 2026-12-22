@@ -93,6 +93,8 @@ const renameChannel = vi.fn();
 const reorderChannels = vi.fn();
 const reorderWorkspaces = vi.fn();
 const clearWorkspaceUnread = vi.fn();
+const listUnreadCounts = vi.fn();
+const getSalonUnreadCount = vi.fn();
 const inviteToChannel = vi.fn();
 const deleteChannel = vi.fn();
 
@@ -113,7 +115,8 @@ vi.mock('$lib/services/ChannelService', async (importOriginal) => ({
     inviteToChannel = inviteToChannel;
     deleteChannel = deleteChannel;
     // Every listing asks the unread counts at its end; a fake without them logged a TypeError there.
-    listUnreadCounts = vi.fn().mockResolvedValue([]);
+    listUnreadCounts = listUnreadCounts;
+    getSalonUnreadCount = getSalonUnreadCount;
   },
 }));
 
@@ -235,6 +238,8 @@ function tick() {
 
 describe('useChannelWorkspaces - loadChannelWorkspacesFromBackend', () => {
   beforeEach(() => {
+    listUnreadCounts.mockReset().mockResolvedValue([]);
+    getSalonUnreadCount.mockReset().mockResolvedValue({ asOf: 1, counts: {} });
     openedStateFor = null;
     openedStateGate = null;
     openedStateCalls = 0;
@@ -3018,5 +3023,60 @@ describe('useChannelWorkspaces - markAllCommunitiesRead (owner, 2026-12-09)', ()
     await store.loadChannelWorkspacesFromBackend(ctx);
     await store.markAllCommunitiesRead(ctx);
     expect(clearWorkspaceUnread).not.toHaveBeenCalled();
+  });
+});
+
+// What raises a re-read of unread counts names a salon when it can (2026-12-22, backlog entry
+// "repeated reads of the same answer", item 1): the event asks for that salon alone, the batch stays
+// for the community load.
+describe('useChannelWorkspaces - which unread read an event asks', () => {
+  beforeEach(() => {
+    listUserWorkspaces.mockReset().mockResolvedValue([makeWorkspaceDto('ws1', 'Alpha', 'alpha')]);
+    listChannels.mockReset().mockResolvedValue([makeChannelDto('ch1', 'one')]);
+    listUnreadCounts.mockReset().mockResolvedValue([]);
+    getSalonUnreadCount.mockReset().mockResolvedValue({ asOf: 1, counts: {} });
+  });
+
+  it('an arrival that could not be opened re-reads ONE salon, never the batch', async () => {
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    await tick();
+    listUnreadCounts.mockClear();
+    getSalonUnreadCount.mockClear();
+
+    await store.refreshSalonUnreadForUncountedArrival(ctx, 'ch1');
+
+    expect(getSalonUnreadCount).toHaveBeenCalledExactlyOnceWith('ch1');
+    expect(listUnreadCounts).not.toHaveBeenCalled();
+  });
+
+  it('a clear naming one salon re-reads that salon alone', async () => {
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    await tick();
+    listUnreadCounts.mockClear();
+    getSalonUnreadCount.mockClear();
+
+    await store.refreshSalonUnreadFor(ctx, 'channel_ch1', 'salon cleared on a device');
+
+    expect(getSalonUnreadCount).toHaveBeenCalledExactlyOnceWith('ch1');
+    expect(listUnreadCounts).not.toHaveBeenCalled();
+  });
+
+  it('the community load and a stream-back still read the batch', async () => {
+    const store = useChannelWorkspaces();
+    const ctx = makeContext();
+    await store.loadChannelWorkspacesFromBackend(ctx);
+    await tick();
+    expect(listUnreadCounts).toHaveBeenCalled();
+    expect(getSalonUnreadCount).not.toHaveBeenCalled();
+    listUnreadCounts.mockClear();
+
+    await store.refreshSalonUnread(ctx, 'community cleared on a device');
+
+    expect(listUnreadCounts).toHaveBeenCalledTimes(1);
+    expect(getSalonUnreadCount).not.toHaveBeenCalled();
   });
 });
