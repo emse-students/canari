@@ -253,6 +253,48 @@ describe('videoSpanTrim', () => {
   });
 });
 
+describe('range (the member trim)', () => {
+  it('hands the chosen span to the conversion in ONE pass and plans on the kept length', async () => {
+    state.script = { ...state.script, duration: 60 };
+    const out = await prepareVideoForUpload(SOURCE, {
+      range: { startSeconds: 10, endSeconds: 25 },
+    });
+    expect(state.init!.trim).toEqual({ start: 10, end: 25 });
+    expect(out.durationSeconds).toBe(15);
+  });
+
+  it('counts the span from the first frame and stops at the container end', async () => {
+    state.script = { ...state.script, duration: 20, videoStart: 0.5, videoEnd: 20 };
+    await prepareVideoForUpload(SOURCE, { range: { startSeconds: 2, endSeconds: 99 } });
+    expect(state.init!.trim).toEqual({ start: 2.5, end: 20 });
+  });
+
+  it('judges the KEPT length against maxSeconds, not the whole file', async () => {
+    state.script = { ...state.script, duration: 600 };
+    const out = await prepareVideoForUpload(SOURCE, {
+      maxSeconds: 30,
+      range: { startSeconds: 100, endSeconds: 120 },
+    });
+    expect(out.durationSeconds).toBe(20);
+  });
+
+  it('refuses a span outside the video, never widens it', async () => {
+    state.script = { ...state.script, duration: 20 };
+    await expect(
+      prepareVideoForUpload(SOURCE, { range: { startSeconds: 30, endSeconds: 40 } })
+    ).rejects.toMatchObject({ fault: 'unreadable' });
+  });
+
+  it('wins over trimToVideo', async () => {
+    state.script = { ...state.script, duration: 30, videoStart: 0.067, videoEnd: 29.9 };
+    await prepareVideoForUpload(SOURCE, {
+      trimToVideo: true,
+      range: { startSeconds: 1, endSeconds: 5 },
+    });
+    expect(state.init!.trim).toEqual({ start: 1.067, end: 5.067 });
+  });
+});
+
 describe('trimToVideo', () => {
   it('hands the video span to the conversion and returns its duration', async () => {
     state.script = { ...state.script, duration: 3.52, videoStart: 0.067, videoEnd: 3.449 };

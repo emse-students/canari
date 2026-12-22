@@ -5,6 +5,7 @@ import {
   preparedShapeOf,
   rawQueueCeiling,
 } from './prepareBeforeQueue';
+import { setVideoTrim } from '$lib/video/videoTrim';
 import { rememberPreparedAtPick } from '$lib/video/preparedAtPick';
 
 const file = (bytes: number, type = 'video/mp4') =>
@@ -54,6 +55,17 @@ describe('prepareOversizedVideos', () => {
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(prepare).toHaveBeenCalledWith(big, 1);
     expect(out.map((o) => o?.file.name ?? null)).toEqual([null, 'p.mp4', null]);
+  });
+
+  it('prepares a TRIMMED video even under the ceiling, so the range reaches the encoder', async () => {
+    const small = file(5);
+    setVideoTrim(small, { startSeconds: 2, endSeconds: 8 });
+    const untouched = file(5);
+    const prepare = vi.fn(() => Promise.resolve({ file: new File(['p'], 'p.mp4') }));
+    const out = await prepareOversizedVideos([small, untouched], { ceiling: 10, isVideo, prepare });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenCalledWith(small, 0);
+    expect(out.map((o) => o?.file.name ?? null)).toEqual(['p.mp4', null]);
   });
 
   it('sniffs by the bytes: a video typed empty is still prepared', async () => {

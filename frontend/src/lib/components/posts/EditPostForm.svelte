@@ -1,4 +1,7 @@
 <script lang="ts">
+  import MediaTrimChip from '$lib/components/posts/MediaTrimChip.svelte';
+  import VideoTrimSheet from '$lib/components/posts/VideoTrimSheet.svelte';
+  import { getVideoTrim } from '$lib/video/videoTrim';
   import { needsThumbIcon, resolveMediaType } from '$lib/utils/mediaLayout';
   import { Log } from '$lib/utils/Log';
   import { showToast } from '$lib/stores/toast.svelte';
@@ -267,6 +270,14 @@
    */
 
   const mediaService = new MediaService();
+  /** The video whose trim sheet is open, if any (opened from the thumbnail chip or the lower-quality toast). */
+  let trimTarget = $state<File | null>(null);
+  /** Bumped when a trim is kept or cleared: the registry is a WeakMap, so the chip re-reads on this. */
+  let trimTick = $state(0);
+  function isTrimmed(f: File): boolean {
+    void trimTick;
+    return getVideoTrim(f) !== undefined;
+  }
 
   /** Every change of the text is kept on the device while it differs from the saved post. */
   $effect(() => {
@@ -322,7 +333,7 @@
     // A video too long for the ceiling is refused here, from its metadata (videoDurationLimit.ts).
     const incoming = !picked.some(mayBeVideo)
       ? picked
-      : await withoutOverLongVideos(picked, mediaService);
+      : await withoutOverLongVideos(picked, mediaService, (f) => (trimTarget = f));
     if (incoming.length === 0) return;
     if (saving) {
       // The new media are SNAPSHOT before a long preparation: a pick now would not be in the edit.
@@ -383,10 +394,10 @@
     const uploadedRefs: PostMediaRef[] = [];
     const limits = await mediaService.uploadLimits();
     for (let i = 0; i < newFiles.length; i++) {
-      const { file, dims, loudness } = await preparePostMedia(
-        newFiles[i],
-        videoPreparation.optionsFor(limits?.maxPlaintextBytes)
-      );
+      const { file, dims, loudness } = await preparePostMedia(newFiles[i], {
+        ...videoPreparation.optionsFor(limits?.maxPlaintextBytes),
+        ...(getVideoTrim(newFiles[i]) ? { range: getVideoTrim(newFiles[i]) } : {}),
+      });
       videoPreparation.finish();
       // Read at upload time: the token is the one the refresh keeps live, never a copy held by the form.
       let uploadToken: string;
@@ -703,6 +714,9 @@
                     onclick={() => removeNewFile(i)}
                   />
                 {/if}
+                {#if !saving && file.type.startsWith('video/')}
+                  <MediaTrimChip trimmed={isTrimmed(file)} onclick={() => (trimTarget = file)} />
+                {/if}
                 <MediaCaptionChip
                   hasCaption={!!newMediaCaptions[i]?.trim()}
                   active={captionIndex === i}
@@ -825,3 +839,12 @@
     </PostComposerBar>
   </div>
 </article>
+
+{#if trimTarget}
+  <VideoTrimSheet
+    file={trimTarget}
+    media={mediaService}
+    onClose={() => (trimTarget = null)}
+    onApplied={() => trimTick++}
+  />
+{/if}

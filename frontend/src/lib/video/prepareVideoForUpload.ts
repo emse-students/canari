@@ -137,6 +137,13 @@ export interface PrepareVideoOptions {
    */
   trimToVideo?: boolean;
   /**
+   * The span the member chose to KEEP (the post composer's trim, `videoTrim.ts`), in seconds from the
+   * start of the video. It becomes the conversion's own `trim`, so the clip is cut and encoded in ONE
+   * pass and the size budget is planned on the KEPT length (a trimmed clip may keep a sharper picture).
+   * It wins over `trimToVideo`.
+   */
+  range?: { startSeconds: number; endSeconds: number };
+  /**
    * The encoding profile ({@link VIDEO_PROFILES}): `feed` (720p, ~2.5 Mb/s, the default) or `chat`
    * (about 540p at 1.2 Mb/s, for a reel sent in a conversation). Same container and codecs.
    */
@@ -195,6 +202,7 @@ export async function prepareVideoForUpload(
     signal,
     removeAudio = false,
     trimToVideo = false,
+    range,
     profile: profileName = 'feed',
   } = options;
   const profile = VIDEO_PROFILES[profileName];
@@ -202,6 +210,7 @@ export async function prepareVideoForUpload(
     `[video-prep] start: ${source.type || 'unknown'}, ${source.size} bytes` +
       (removeAudio ? ', audio removed' : '') +
       (trimToVideo ? ', trim to video' : '') +
+      (range ? `, range ${range.startSeconds.toFixed(2)}-${range.endSeconds.toFixed(2)} s` : '') +
       (maxSeconds !== undefined ? `, max ${maxSeconds} s` : '') +
       `, profile ${profileName}` +
       (maxBytes !== undefined ? `, max ${maxBytes} bytes` : '')
@@ -242,14 +251,22 @@ export async function prepareVideoForUpload(
       console.warn('[video-prep] refused: no video track');
       throw new VideoPrepareError('no-video-track', 'video: the file has no video track');
     }
-    const trim = trimToVideo
-      ? videoSpanTrim(
-          await videoTrack.getFirstTimestamp(),
-          await videoTrack.computeDuration(),
-          durationSeconds
-        )
-      : null;
-    if (trim) {
+    const trim = range
+      ? rangeTrim(range, await videoTrack.getFirstTimestamp(), durationSeconds)
+      : trimToVideo
+        ? videoSpanTrim(
+            await videoTrack.getFirstTimestamp(),
+            await videoTrack.computeDuration(),
+            durationSeconds
+          )
+        : null;
+    if (trim && range) {
+      console.debug(
+        `[video-prep] trimmed to the chosen range: ${trim.start.toFixed(3)}-${trim.end.toFixed(3)} s` +
+          ` of ${durationSeconds.toFixed(3)} s`
+      );
+      durationSeconds = trim.end - trim.start;
+    } else if (trim) {
       console.debug(
         `[video-prep] trimmed to the video: ${trim.start.toFixed(3)}-${trim.end.toFixed(3)} s` +
           ` of ${durationSeconds.toFixed(3)} s`
@@ -534,6 +551,28 @@ export async function prepareVideoForUpload(
     signal?.removeEventListener('abort', onAbort);
     input.dispose();
   }
+}
+
+/**
+ * The conversion's trim for a span the member chose, which is counted from the first frame: shifted
+ * by the track's first timestamp and cut off at the container's end. A span that no longer lies
+ * inside the video (the file is not the one the member trimmed) is refused, never widened.
+ */
+function rangeTrim(
+  range: { startSeconds: number; endSeconds: number },
+  firstTimestamp: number,
+  containerDuration: number
+): { start: number; end: number } {
+  const origin = Math.max(0, firstTimestamp);
+  const start = origin + Math.max(0, range.startSeconds);
+  const end = Math.min(origin + range.endSeconds, containerDuration);
+  if (!(end > start)) {
+    console.warn(
+      `[video-prep] refused: the range ${range.startSeconds}-${range.endSeconds} s is outside the video`
+    );
+    throw new VideoPrepareError('unreadable', 'video: the chosen range is outside the video');
+  }
+  return { start, end };
 }
 
 /**

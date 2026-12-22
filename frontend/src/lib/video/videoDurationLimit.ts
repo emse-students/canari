@@ -34,7 +34,7 @@ export function maxVideoMinutes(maxBytes: number): number {
  * planned: the encoder's own refusal stays the authority). The source's audio is unknown at pick,
  * so the encoded cost is assumed.
  */
-function reducedResolutionFor(
+export function reducedResolutionFor(
   facts: { width: number | null; height: number | null; durationSeconds: number },
   maxBytes: number
 ): number | null {
@@ -53,24 +53,58 @@ function reducedResolutionFor(
 }
 
 /**
+ * What a TRIMMED clip of `durationSeconds` would come to, asked by the trim sheet on every handle
+ * move: `tooLong` when even the lowest bitrate cannot fit it under the ceiling (the same arithmetic
+ * as the pick refusal, {@link maxVideoSeconds}), else the short side it would be reduced to, or
+ * `null` when it keeps its full resolution - a clip that fits no longer warns.
+ */
+export function trimQualityFor(
+  facts: { width: number | null; height: number | null; durationSeconds: number },
+  maxBytes: number
+): { tooLong: boolean; reducedShortSide: number | null } {
+  if (facts.durationSeconds > maxVideoSeconds(maxBytes)) {
+    return { tooLong: true, reducedShortSide: null };
+  }
+  return { tooLong: false, reducedShortSide: reducedResolutionFor(facts, maxBytes) };
+}
+
+/**
  * ONE lower-quality toast for a whole pick: tells the member the LOWEST resolution among the planned
  * outcomes that were `reduced` (below what the profile or the source would give), and stays silent
  * when none was. Shared by the web pick (`withoutOverLongVideos`) and any native pick that plans an
  * encode at pick time, so the warning is worded in one place.
  *
  * @param outcomes One entry per picked video: `shortSide` is the planned output's short side in
- *                 pixels, `reduced` is `VideoEncodingPlan.reduced`.
+ *                 pixels, `reduced` is `VideoEncodingPlan.reduced`, `file` the video itself.
+ * @param onTrim When given, the toast offers "Trim" and it is called with the reduced video that
+ *               would gain the most (the one with the lowest planned resolution), when the outcome
+ *               names its file.
  */
 export function warnLowerQuality(
-  outcomes: ReadonlyArray<{ shortSide: number; reduced: boolean }>
+  outcomes: ReadonlyArray<{ shortSide: number; reduced: boolean; file?: File }>,
+  onTrim?: (file: File) => void
 ): void {
   const reduced = outcomes.filter((o) => o.reduced);
   if (reduced.length === 0) return;
   const lowest = Math.min(...reduced.map((o) => o.shortSide));
+  const worst = reduced.find((o) => o.shortSide === lowest)?.file;
   console.info(
     `[VIDEO-LIMIT] ${reduced.length} video(s) reduced, lowest ${lowest}p: member warned`
   );
-  showToast(m.video_pick_lower_quality({ resolution: lowest }), 'info');
+  const message = m.video_pick_lower_quality({ resolution: lowest });
+  if (!onTrim || !worst) {
+    showToast(message, 'info');
+    return;
+  }
+  showToast(message, 'info', {
+    action: {
+      label: m.video_trim_action(),
+      run: () => {
+        console.debug(`[VIDEO-LIMIT] trim offered from the warning: ${worst.name}`);
+        onTrim(worst);
+      },
+    },
+  });
 }
 
 /**
@@ -96,7 +130,8 @@ export function mayBeVideo(file: File): boolean {
  */
 export async function withoutOverLongVideos(
   files: File[],
-  media: Pick<MediaService, 'uploadLimits'>
+  media: Pick<MediaService, 'uploadLimits'>,
+  onTrim?: (file: File) => void
 ): Promise<File[]> {
   const candidates = files.filter(mayBeVideo);
   if (candidates.length === 0) return files;
@@ -110,7 +145,7 @@ export async function withoutOverLongVideos(
   }
   const limitSeconds = maxVideoSeconds(limits.maxPlaintextBytes);
   const kept: File[] = [];
-  const outcomes: { shortSide: number; reduced: boolean }[] = [];
+  const outcomes: { shortSide: number; reduced: boolean; file: File }[] = [];
   for (const file of files) {
     if (!candidates.includes(file) || !(await looksLikeVideo(file))) {
       kept.push(file);
@@ -141,11 +176,11 @@ export async function withoutOverLongVideos(
         { width, height, durationSeconds: durationMs / 1000 },
         limits.maxPlaintextBytes
       );
-      if (reduced !== null) outcomes.push({ shortSide: reduced, reduced: true });
+      if (reduced !== null) outcomes.push({ shortSide: reduced, reduced: true, file });
     }
     kept.push(file);
   }
-  warnLowerQuality(outcomes);
+  warnLowerQuality(outcomes, onTrim);
   return kept;
 }
 
@@ -157,7 +192,8 @@ export async function withoutOverLongVideos(
  */
 export async function vetPickedFiles(
   files: File[],
-  media: Pick<MediaService, 'uploadLimits'>
+  media: Pick<MediaService, 'uploadLimits'>,
+  onTrim?: (file: File) => void
 ): Promise<File[]> {
-  return files.some(mayBeVideo) ? withoutOverLongVideos(files, media) : files;
+  return files.some(mayBeVideo) ? withoutOverLongVideos(files, media, onTrim) : files;
 }

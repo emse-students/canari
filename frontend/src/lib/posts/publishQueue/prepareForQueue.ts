@@ -2,6 +2,7 @@ import { preparePostMedia, type MediaService } from '$lib/media';
 import { preparedMediaPlaceholder } from '$lib/reels/reelFirstFrame';
 import { EncoderLeaseAbortedError, withEncoderLease } from '$lib/video/encoderLease';
 import { VideoPrepareError, type PrepareVideoOptions } from '$lib/video/prepareVideoForUpload';
+import type { VideoRange } from '$lib/video/videoTrim';
 import type { QueuedTakePreparation } from './publishQueueStore';
 
 /**
@@ -15,7 +16,8 @@ export async function prepareForQueue(
   file: File,
   onProgress: (fraction: number) => void,
   signal: AbortSignal,
-  take: QueuedTakePreparation | undefined
+  take: QueuedTakePreparation | undefined,
+  range?: VideoRange
 ) {
   const isVideo = file.type.startsWith('video/');
   const limits = isVideo ? await media.uploadLimits() : null;
@@ -23,6 +25,8 @@ export async function prepareForQueue(
     maxBytes: limits?.maxPlaintextBytes,
     onProgress,
     signal,
+    // The member's trim: cut and encoded in the ONE pass (`PrepareVideoOptions.range`).
+    ...(range && isVideo ? { range } : {}),
     ...(take
       ? {
           maxSeconds: take.maxDurationMs / 1000,

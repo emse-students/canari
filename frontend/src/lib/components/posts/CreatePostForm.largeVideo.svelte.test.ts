@@ -147,6 +147,59 @@ describe('CreatePostForm - a video over the upload ceiling', () => {
     expect(post.media[0].prepared).toBeUndefined();
   });
 
+  it('a trim chosen on a small video reaches the ONE preparation as its range, and the prepared clip is queued', async () => {
+    const prepared = new File(['p'], 'clip.mp4', { type: 'video/mp4' });
+    prepareForQueue.mockResolvedValue({ file: prepared, durationMs: 20_000 });
+    vi.spyOn(MediaService.prototype, 'uploadLimits').mockResolvedValue({
+      maxBytes: 60 * 1024 * 1024,
+      maxPlaintextBytes: 50 * 1024 * 1024,
+    });
+    const small = video(10);
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    mounted.push(
+      mount(CreatePostForm, { target, props: { onPostCreated: vi.fn(), onGoLive: vi.fn() } })
+    );
+    flushSync();
+    await tick();
+    const input = target.querySelector<HTMLInputElement>('input[accept="image/*,video/*"]')!;
+    Object.defineProperty(input, 'files', { value: [small], configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    for (let i = 0; i < 6; i++) await tick();
+    // The chip on the thumbnail opens the sheet on that very file.
+    target.querySelector<HTMLButtonElement>('[data-trim-chip]')!.click();
+    flushSync();
+    await tick();
+    const preview = document.querySelector(
+      '[data-testid="video-trim-sheet"] video'
+    ) as HTMLVideoElement;
+    Object.defineProperty(preview, 'duration', { value: 60, configurable: true });
+    preview.dispatchEvent(new Event('loadedmetadata'));
+    flushSync();
+    await tick();
+    document
+      .querySelector('[data-trim-handle="start"]')!
+      .dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })
+      );
+    flushSync();
+    await tick();
+    [...document.querySelectorAll('button')]
+      .find((b) => b.textContent?.trim() === m.video_trim_apply())!
+      .click();
+    flushSync();
+    await tick();
+    [...target.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.trim() === m.post_create_publish_button_label())!
+      .click();
+    for (let i = 0; i < 12; i++) await tick();
+    expect(prepareForQueue).toHaveBeenCalledTimes(1);
+    expect(prepareForQueue.mock.calls[0][5]).toEqual({ startSeconds: 10, endSeconds: 60 });
+    const [, , files] = enqueuePost.mock.calls[0] as [string, unknown, File[]];
+    expect(files).toEqual([prepared]);
+  });
+
   it('a video the device cannot prepare says why, queues nothing, and keeps the composer', async () => {
     prepareForQueue.mockRejectedValue(new VideoPrepareError('unsupported', 'no encoder'));
     const target = await pickAndPublish(video(CEILING + 1));

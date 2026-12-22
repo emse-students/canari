@@ -1,4 +1,5 @@
 import { preparedAtPick } from '$lib/video/preparedAtPick';
+import { getVideoTrim } from '$lib/video/videoTrim';
 import type { MediaLoudness } from '$lib/video/loudnessMeter';
 import type { QueuedMedia } from './publishQueueStore';
 
@@ -76,7 +77,8 @@ export interface PrepareBeforeQueueDeps {
  * PREPARED bytes with their shape already recorded - so what the queue persists is never larger
  * than the server accepts, and the runner skips the preparation it was handed (`media.prepared`).
  * A video the native picker already encoded (`preparedAtPick`) is handed over as prepared, never
- * encoded twice. A video at or under the ceiling is queued raw as before: its kill-and-resume property is kept
+ * encoded twice. A video the member TRIMMED is prepared here at any size (the range is applied by
+ * that one pass). A video at or under the ceiling is queued raw as before: its kill-and-resume property is kept
  * exactly where a whole-file write is safe.
  *
  * @returns One entry per file: `null` to queue the file raw, or the prepared media.
@@ -98,12 +100,17 @@ export async function prepareOversizedVideos(
       out.push({ file: atPick.file, prepared: preparedShapeOf(atPick) });
       continue;
     }
-    if (file.size <= deps.ceiling || !(await deps.isVideo(file))) {
+    // A TRIMMED video is prepared here whatever its size: the queue keeps the RAW file, and the
+    // range lives on the composer's File object only, so a raw queue would publish the whole clip.
+    const trimmed = getVideoTrim(file) !== undefined;
+    if ((file.size <= deps.ceiling && !trimmed) || !(await deps.isVideo(file))) {
       out.push(null);
       continue;
     }
     console.info(
-      `[PUBLISH-QUEUE] media ${i + 1} is ${file.size} bytes, over ${deps.ceiling}: prepared before it is queued`
+      trimmed
+        ? `[PUBLISH-QUEUE] media ${i + 1} is trimmed: prepared before it is queued`
+        : `[PUBLISH-QUEUE] media ${i + 1} is ${file.size} bytes, over ${deps.ceiling}: prepared before it is queued`
     );
     const prepared = await deps.prepare(file, i);
     out.push({ file: prepared.file, prepared: preparedShapeOf(prepared) });
