@@ -34,7 +34,7 @@ Built in `1.8.3` (D54, D55, D57). Still owed, by the lead:
 
 ### P2 - Le Cercle: an Alumni duplicate's account is transferred to the real account, then erased
 
-Merged on Le Cercle's `main` (!45); code lives there, the entry here by the ecosystem convention. Owed, by the lead: confirm the deploy (a backup first, migration 10 `ledger_transfer`), then the reading: the next `[ALUMNI_MERGE_SITE]` call turns its job from UNREADY to done; `bun run db:check` agrees the balances with the ledger. Two P3 follow-ups of the 2026-11-29 review: (1) the early `202` for a parked top-up delays one whose apply failed at sign-in to the NEXT sign-in; (2) in `erase` mode with an old parked row, skip the early `202` when the row is still filed under the re-sent subject and that account is closed. Canari's side of the same money path is [closed by a production reading](../device-readings-1-10-1-prod.md).
+Merged on Le Cercle's `main` (!45); code lives there, the entry here by the ecosystem convention. Owed, by the lead: confirm the deploy (a backup first, migration 10 `ledger_transfer`), then the reading: the next `[ALUMNI_MERGE_SITE]` call turns its job from UNREADY to done; `bun run db:check` agrees the balances with the ledger. Two P3 follow-ups of the 2026-11-29 review: (1) the early `202` for a parked top-up delays one whose apply failed at sign-in to the NEXT sign-in; (2) in `erase` mode with an old parked row, skip the early `202` when the row is still filed under the re-sent subject and that account is closed. Canari's side of the same money path is closed by a production reading.
 
 ### P2 - MiGallery: an Alumni duplicate's account is transferred to the real account, then erased
 

@@ -95,7 +95,7 @@ hardware; `owed` = not done. A blocker closes only when its last column is true.
 | B8 | **Background, Android (WP-C-BG-A)** | **built** (#2162, in `1.3.1-alpha.5`); the declaration is in `src/main/AndroidManifest.xml` since the flip PR (2026-10-22); Play FGS declaration FILLED by the owner 2026-10-21; **twelve readings owed** on the Mi 9T ([below](#wp-c-bg-a---the-android-ongoing-call-service-2026-10-20)) | the readings |
 | B9 | **Background, iPhone (WP-C-BG-I)**: the `audio` mode, in the committed plist since the flip PR (2026-10-22) | **built** (#2164, in `1.3.1-alpha.5`); the failure was read before the fix; **after-fix reading owed** (CALL-L1 row 12); the app-wide side effect ACCEPTED (Q4) | row 12 `PASS` |
 | B10 | **The hardware readings of the audio path**: CALL-L1 rows 0-12 on the current build; the Tier B audio cells (K1, K9, K12 on Mi 9T / iPhone / desktop; K6 both phones) of [the matrix](calls-revival-plan.md#7-the-test-matrix) | **partly read**: audio clean both ways and both transforms fed on `1.3.1-alpha.4` (#2161); forced TURN relay over UDP, TCP and TLS 443 clean on all three engines (#2165, readings PR open on 2026-10-21); row 8 `PASS` on alpha.2. **Owed**: row 0, rows 9-12 on the build carrying their fixes, cellular and campus Wi-Fi (no SIM on the bench), CALL-WS-V6's fix (#2167) on an IPv6-broken Wi-Fi | the board rows `PASS`, never `PASS-DIRTY` |
-| B11 | **Two P2 defects met on the bench**: CALL-PAIR-STALL and CALL-LATE-RING ([backlog](../../device-readings-1-10-1-mi9t-final.md)) | **owed**: the dev `call-service` log of that minute and the iPhone's exported log, before any cause is named | diagnosis, then a fix or a refutation |
+| B11 | **Two P2 defects met on the bench**: CALL-PAIR-STALL and CALL-LATE-RING | **owed**: the dev `call-service` log of that minute and the iPhone's exported log, before any cause is named | diagnosis, then a fix or a refutation |
 | B12 | **A kill that is not two store releases** (WP-C13, `platform_config.calls_mode` = `off/testers/on`, enforced at `initiate`/`ring`/`room-token`) | **decided yes (Q2), a HARD PRE-FLIP BLOCKER; being built** (another agent) | merged and its `off` read refusing a ring, before the first alpha with the flip |
 | B13 | **The production server preflight** (read-only, below) | **checklist written** (P1-P10, each with its command, 2026-10-21); **owed**: running it after #2180 deploys production, P7 and P8 (c) in the review window | every line of the preflight read |
 | B15 | **An unanswered call was written as a call with a duration** (CALL-WEB-4..7, `1.4.1-alpha.6`, 2026-10-26): cancelled, declined, unreachable and busy calls all read "lasted less than a minute". Two writers disagreed about the same call (`recordCallMissed` and `recordCallEnded`) | **built (draft PR, 2026-10-27)**: ONE writer, `recordCallEnded(ctx, groupId, callId, outcome?, starterId?)` in `utils/chat/callSystemMessages.ts`; `recordCallMissed` is deleted. The outcome is TYPED (`CallEndReason`: `cancelled` / `declined` / `not-answered` / `busy`, absent = answered), sent on the hangup as proto `CallMsg.end_reason`, stored in the row as `callEvent.outcome`, never read from text. See [the call record](#the-call-record-one-writer-a-typed-reason-2026-10-27) | read on the web rows (CALL-WEB-4..7), then the blocker closes |
@@ -229,7 +229,7 @@ Production HAS Cloudflare TURN and has never used it: the `canari-calls` key car
 
 Every line below READS; none writes production. It is run once, after the release carrying B7 and
 B12 (#2180, open on 2026-10-21) has deployed production and before the flip's stable is tagged; its
-outcome is a row of the [readings](../../device-readings-2026-10.md) pages, each line `PASS` or the
+outcome is a row of the readings pages, each line `PASS` or the
 defect it found. **The host's address, its SSH alias, the database and Redis credentials and the
 Cloudflare account and token values are in the private operations notes**, never here: the commands
 use `<prod-host>` and read every secret from the environment of the machine that runs them, never
@@ -1860,7 +1860,7 @@ carrying this answers it, and a refusal names itself in the `[ICE]` error line.
 
 ## A network blip does not end the call (CALL-WIFI, 2026-10-19)
 
-**Measured** on the bench ([readings](../../device-readings-2026-10.md)): a 6 s and a 14 s Wi-Fi
+**Measured** on the bench: a 6 s and a 14 s Wi-Fi
 outage on the Mi 9T each ended a connected call on the FIRST signalling close -
 `[Call] terminal failure: signalling WebSocket closed code=1006 - ending call` - with no reconnect
 and no ICE restart. A transport failure is not an answer, so it no longer ends anything.
@@ -1891,7 +1891,7 @@ timer, and its own socket dropping hands it to its own attempt budget.
 
 ### What the `1.3.1-alpha.2` bench reading found (2026-10-19), and the fix
 
-[Readings](../../device-readings-2026-10.md): 6 s outage `PASS`; 14 s `FAIL` (resumed only at
+Readings: 6 s outage `PASS`; 14 s `FAIL` (resumed only at
 attempt 5, +32 s, a restart request went out, then nothing - both phones on "Reconnexion..." with no
 audio); 90 s `FAIL` (the Mi 9T ended itself at +30 s, the iPhone sat on "Reconnexion..." for 100+ s).
 Read from the Mi 9T's exported log and the code, three causes, one chain:
@@ -2203,7 +2203,7 @@ for a group ([group calls](../../decisions/group-calls-p2p-mesh-up-to-4-audio-3-
 
 **The report.** The user: the call audio "sounds horrible", then "un bruit informe au lieu d'un son"
 (a formless noise instead of a sound). The same day's phone reading (Mi 9T calling the iPhone 12,
-`1.3.1-alpha.1`, [device-readings](../../device-readings-2026-10.md), CALL-AUDIO-1): clean network
+`1.3.1-alpha.1`, device-readings, CALL-AUDIO-1): clean network
 (jitter 3-19 ms, ~0 loss, `host/udp`), yet the Mi 9T's NetEq logged 14,568 `Decode error` (~30 % of
 the iPhone's 50 packets a second), 62 % of samples concealed, `audioLevel` 1.000.
 
@@ -2373,7 +2373,7 @@ encrypting/decrypting audio (1 frame(s))`.
   removed in lot 1).
 
 **What the readings rule out.** On `1.3.1-alpha.1` the Mi 9T paired with desktop Chrome was CLEAN
-both ways (0 decode errors, [device-readings](../../device-readings-2026-10.md)). Desktop Chrome
+both ways (0 decode errors, device-readings). Desktop Chrome
 encrypts (the rig taps it), so the Mi 9T's receiver transform decrypts, and its sender transform
 encrypts: frames DO reach the Mi 9T's worker. **So the likely fault is posts from inside the
 transform not reaching the main thread on Android WebView 152**, not a transform that is off. That
@@ -2437,8 +2437,7 @@ becomes `bun callpeer.mjs --browser w3 --launch --url https://dev.canari-emse.fr
 **TURN / server.** Every row runs `host/udp` on loopback; nothing here exercises TURN. The phone
 reading's `TURN CreatePermission error response` (403 and 600, CALL-TURN) is NOT a credential
 fault: Cloudflare refusing relay pairs to private or IPv6 peers that could never carry media, none
-when both ends relay; and the relayed path itself carries clean E2E audio over UDP, TCP and TLS 443
-([readings, 2026-10-20 afternoon](../../device-readings-2026-10.md#2026-10-20-afternoon---v131-alpha4-across-networks-forced-relay-tcp-and-tls-turn-a-nated-hotspot)).
+when both ends relay; and the relayed path itself carries clean E2E audio over UDP, TCP and TLS 443.
 
 #### The native lines of a call on the Mi 9T, re-read (2026-12-05)
 
@@ -3347,7 +3346,7 @@ per frame, the audio route unchanged on both, a call answered from the native ri
 
 ## CALL-E2E-BYPASS-MI9T (2026-10-20) - Chromium short-circuits a transform assigned one task late
 
-**The reading** ([device-readings](../../device-readings-2026-10.md), `1.3.1-alpha.3`): on the Mi 9T
+**The reading** (device-readings, `1.3.1-alpha.3`): on the Mi 9T
 the worker report said `transformers sender=1 receiver=1 | frames in sender=0 receiver=0`, `attr
 native`, in ten reports over five calls, while audio flowed both ways; the iPhone failed to decrypt
 every frame from the Mi 9T; the screen said "Appel chiffre de bout en bout".
@@ -3955,7 +3954,7 @@ severe drop, the probe price, the cap) and by the service tests on fake stats
 
 The reading agent runs this on both bench phones against a desktop Chrome
 (`bun tools/cross-client-harness/callpeer.mjs --browser w3 --launch --dial --video --seconds 300 --hangup`),
-records the numbers in [device-readings-2026-10](../../device-readings-2026-10.md), and the verdict
+records the numbers in the plan entry of the reading, and the verdict
 in [device-verification VQ](../../device-checks-media-calls.md#check-vq---call-video-at-720p-and-its-quality-ladder).
 
 1. **The climb.** Good Wi-Fi, phone screen on, the call screen up. First record three lines: the
@@ -4398,7 +4397,7 @@ work packages WP-C-BG-A and WP-C-BG-I below, built in `v1.3.1`, their readings o
 | Diagnosis | `[Call] app hidden` / `visible`, with `state=`, `mic=live/os-muted` and `voice=playing` or `paused`, `the system took the microphone`, `the voice was paused while hidden - starting it again` | - |
 | The partner is told | `MicSuspended { suspended }` over the relay, sent by the side whose OS took its microphone; a notice on both screens and in the live region, a toast on the way back ([below](#wp-c-bg-i---the-iphones-microphone-in-the-background-2026-10-20)) | - |
 
-**Read on both phones since** ([device readings](../../device-readings-2026-10.md)): the Mi 9T loses its
+**Read on both phones since**: the Mi 9T loses its
 call socket and all audio 5 s into a lock (CALL-LOCK-ANDROID, WP-C-BG-A); the iPhone keeps the call
 and loses only its microphone - next section.
 
@@ -4464,7 +4463,7 @@ native audio session written blind.
 
 ### WP-C-BG-A - the Android ongoing-call service (2026-10-20)
 
-**Why.** Read on the Mi 9T (`1.3.1-alpha.3`, [readings](../../device-readings-2026-10.md), CALL-L1
+**Why.** Read on the Mi 9T (`1.3.1-alpha.3`, readings, CALL-L1
 row 11): locked 40 s or sent HOME 40 s, the call socket was reset 5 s in and both directions of audio
 stopped, while the page's JavaScript KEPT RUNNING (a `connection failed` every 4 s in the
 background). The process was not frozen, it was cut off from the network and the microphone - what

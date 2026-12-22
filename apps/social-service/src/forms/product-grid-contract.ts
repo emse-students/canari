@@ -3,8 +3,7 @@
  *
  * A question of type `product_grid` is an order: rows x columns ("Vert" x "M"), each cell a
  * quantity from 0 to `maxPerCell`, each unit charged at the price the grid gives the payer's
- * category (owner, 2026-11-06; design in `docs/wiki/forms-capability-audit-2026-11-06.md`, section
- * 4, and the mechanism in `docs/wiki/frontend/modules/forms.md`, "The priced grid").
+ * category (owner, 2026-11-06; the mechanism in `docs/wiki/frontend/modules/forms.md`, "The priced grid").
  *
  * THIS FILE IS COPIED, BYTE FOR BYTE, between social-service and the frontend, and the copy is
  * declared in `.github/scripts/lib/declared-duplicates.mjs` so a gate refuses the two drifting

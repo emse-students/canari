@@ -151,7 +151,7 @@ is closed (won't do) and G-STOCK is "not now" (owner, 2026-11-06); the owner's a
 section 8. G-VALID (answer formats) moved to [its own entry](../frontend/modules/forms.md#answer-formats-on-a-short-text-question-and-the-empty-answer-stored-as-absent-owner-2026-11-21-180), owner 2026-11-21.
 
 Impact, effort, files, migration and risk of each, and the benchmark behind them:
-[forms capability audit, section 5](../forms-capability-audit-2026-11-06.md#5-the-other-gaps-ranked).
+forms capability audit, section 5.
 
 ### P3 - an anonymous form's answer, copied to its sender through the conversation with oneself
 

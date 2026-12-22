@@ -974,8 +974,7 @@ stays beside it.
 The SQL runs against an in-memory fake in `calendar-months.service.spec.ts` and
 `calendar-month-media.spec.ts`; the real migration and queries are owed a pass on dev, as is the
 claim and release round trip against a real media service. The download in the Android and iOS
-apps, a real BDE photograph, and a busy month's files through the chunked upload are owed a reading
-([backlog](../../device-readings-1-10-1-mi9t-last.md)).
+apps, a real BDE photograph, and a busy month's files through the chunked upload are owed a reading.
 
 ## ICS export
 

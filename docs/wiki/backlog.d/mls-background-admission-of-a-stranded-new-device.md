@@ -2,7 +2,7 @@
 
 target: 1.12.2
 
-Found by step 2 of the [WP-W4 reading](../device-readings-wp-w4-2026-12-19.md) (Mi 9T, dev, 2026-12-19). A device signed in as new was waiting in 42 groups; the Mi's background admissions (`processWelcomeRequestBackground`, driven by envelope wakes) accepted 6 of 42 in the best run. The rest ended in:
+Found by step 2 of the WP-W4 reading (Mi 9T, dev, 2026-12-19). A device signed in as new was waiting in 42 groups; the Mi's background admissions (`processWelcomeRequestBackground`, driven by envelope wakes) accepted 6 of 42 in the best run. The rest ended in:
 
 - `409 epoch_mismatch` from stale local state ("built on base N, the group is at N+4 - the Add is cleared, left to the foreground"), and
 - `add-lock not acquired ... (Unreachable(cause=UnknownHostException)) -> not retried, left to the foreground`, about 15 to 45 seconds into the background burst (the network of a background app is not yet, or no longer, reliable).

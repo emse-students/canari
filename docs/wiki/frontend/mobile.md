@@ -380,7 +380,7 @@ the OS connect timeout (20-21 s on the Mi 9T) before IPv4 was tried, past the pa
 every time: the phone sent, fetched and dialled (HTTP is `reqwest`/`hyper-util`, which falls back to
 IPv4 after 300 ms; call signalling is the WebView's own socket), and received NO live frame and NO
 call invite for as long as it stayed on that network (CALL-WS-V6,
-[readings](../device-readings-2026-10.md)).
+readings).
 
 - **The connect is Happy Eyeballs (RFC 8305)**, in [happy_eyeballs.rs](../../../frontend/src-tauri/src/happy_eyeballs.rs):
   addresses interleaved by family, the next attempt started 250 ms after the previous one (at once if
@@ -3577,7 +3577,7 @@ pushed with the app in the background, then the app brought back - one line each
 `0 added, 2 upgraded`. That was a WARM resume, whose path already injected first; the owner's case is
 a page started anew (whether its native process survived is not in the log), and the reading owed
 is one:
-[the entry](../device-readings-1-10-1-mi9t-final.md).
+the entry.
 Tests: `AlertedMessageTest`, `SupersededLinesTest`, `ReadElsewhereMarksTest` (JVM),
 `announced_wire_tests` (Rust), `dismissedNotificationReplay.test.ts`, `startupOrder.test.ts`,
 `nativeNotification.test.ts`.
@@ -4490,7 +4490,7 @@ Tests (JVM, `frontend/src-tauri/android-tests`): `ServerFetchTest`, `HeldFramesT
 `SupersededLinesTest` (including the insertion place), `PlaceholderRepliesTest` (including own lines
 skipped), and the ladder cases in `PushDecryptLadderTest` (an unreachable catch-up, a yielding one and
 a locality the lock kept from being read are handed on, never left refused). Owed on the Mi 9T:
-[the reading](../device-readings-1-10-1-mi9t-final.md).
+the reading.
 
 ##### A wake-up push the network refused is held too (2026-12-03)
 
@@ -5481,7 +5481,7 @@ Tests: `SweepFailureLedgerTest` (runs that did not fail raise nothing, three rea
 notice on the third, a success resets the streak, a late request raises no second notice) and the
 two `cleanup_pending_db` tests in `background.rs` (no table is a success; exhausted and expired rows
 are pruned, the rest kept). The phone reading is
-[owed](../device-readings-1-10-1-mi9t-final.md).
+owed.
 
 ### Outbox mirror
 
@@ -6550,7 +6550,7 @@ both halves run only on hardware.
 
 **Decided and implemented 2026-10-06 (design b, #1550)**: `push/GenericBannerLedger.kt` pairs the real banner and the generic one in either order, and one batched real banner answers every refused push it covers (`covers`). Kotlin-side only; the service cannot be compiled outside the Tauri Android project, so the ledger is JVM-tested. One on-device NOTIF-10 re-read is owed (the batched-banner half was added after the `messages=5` reading); the Mi 9T third pass on `v1.0.4-alpha.5` read NOTIF-10 failing in a new shape (#1555).
 
-**Real banners that no push was waiting for are remembered, bounded (2026-10-09, NOTIF-10 `FAIL` of 2026-10-07).** With the push channel cut, five messages each got their OWN real banner (`covers=1`) while NO push was in flight, so they left no credit; the pushes then arrived ~9 min later, were refused `SecretReuse`, and the shade ended with the summary plus one generic `Nouveau message de ...` nothing would replace ([device readings](../device-readings-2026-10.md#2026-10-07---mi-9t-v104-alpha5-debug-apk-from-tag-1be223001-versioncode-100000405)). A refusal PROVES the other engine held that generation, so a real banner for the group exists or is being posted: `GenericBannerLedger` now keeps, per group, a count of real posts no push claimed (`unclaimed`, capped at `MAX_UNCLAIMED = 8`), a refused push with no credit consumes one and posts nothing, and `groupCleared` / `allCleared` forget them when the group's notification is cancelled or the app opens (`cancelConversationNotification`, `cancelAllMessageNotifications`) - no clock. The ACK-won-race case the old rule protected now costs at most one swallowed generic line for a message whose real banner the refusal proves. Proven in `GenericBannerLedgerTest` (the 2026-10-07 case is a test; `cd frontend/src-tauri/android-tests && ./gradlew test`); the two cancel call sites are in the service and were NOT compiled from here. Owed: `bun archive/notif.mjs 10` on the Mi 9T, which must end with no generic line in the shade.
+**Real banners that no push was waiting for are remembered, bounded (2026-10-09, NOTIF-10 `FAIL` of 2026-10-07).** With the push channel cut, five messages each got their OWN real banner (`covers=1`) while NO push was in flight, so they left no credit; the pushes then arrived ~9 min later, were refused `SecretReuse`, and the shade ended with the summary plus one generic `Nouveau message de ...` nothing would replace. A refusal PROVES the other engine held that generation, so a real banner for the group exists or is being posted: `GenericBannerLedger` now keeps, per group, a count of real posts no push claimed (`unclaimed`, capped at `MAX_UNCLAIMED = 8`), a refused push with no credit consumes one and posts nothing, and `groupCleared` / `allCleared` forget them when the group's notification is cancelled or the app opens (`cancelConversationNotification`, `cancelAllMessageNotifications`) - no clock. The ACK-won-race case the old rule protected now costs at most one swallowed generic line for a message whose real banner the refusal proves. Proven in `GenericBannerLedgerTest` (the 2026-10-07 case is a test; `cd frontend/src-tauri/android-tests && ./gradlew test`); the two cancel call sites are in the service and were NOT compiled from here. Owed: `bun archive/notif.mjs 10` on the Mi 9T, which must end with no generic line in the shade.
 
 **The web-side overlap (HEAL-NEW).** One line on W3 on every HEAL-NEW run with a fresh device pulling while a socket is live: `[QUEUE] delivery ... arrived twice - the pull listed a row the socket had already handed in ...; not decrypting it again`. Nothing is lost or decrypted twice, but it is the visible end of two delivery paths overlapping BY CONSTRUCTION, and a race that heals cleanly is still a defect. Declaring it `ignoringExpectedLog` would demote a real overlap to keep a cell green, so HEAL-NEW-2 stays `PASS-DIRTY` until the overlap goes. **The direction is small**: the duplicate is caught at the DRAIN, by a queue that already holds the row; the pull that lists it again could ask the same question one step earlier (a row already queued for this device is not a row to queue). Both halves are in memory in the same module, so it is a membership test, not a new ledger. **Owed before the change**: the RATE against the population - `notableCount` on the same record was 91, so the counted-not-printed tail holds the real number.
 

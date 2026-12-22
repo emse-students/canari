@@ -10,7 +10,7 @@ it, and this page is the only copy of what that costs and in what order it is pa
 
 **This page is the DELTA and the ordered restart, and nothing else.** Where the campaign stands is
 the [board](cross-client-testing.md); what the old board said is
-[the archive](cross-client-testing-archive.md); what each rung is for is the
+the archive; what each rung is for is the
 [campaign page](cross-client-campaign.md); why a result may be believed is
 [testing-methodology](testing-methodology.md); how to drive the rig is
 [the harness README](../../tools/cross-client-harness/README.md). None of that is restated here.
@@ -27,7 +27,7 @@ the [board](cross-client-testing.md); what the old board said is
 | **The accounts are new again** | 2026-09-03 | The rig restarts on fresh dedicated accounts, and the fixtures they own have to be built by hand once. |
 
 **The board was reset to zero on 2026-09-03** and the old one archived. Read
-[the archive](cross-client-testing-archive.md) when a re-run disagrees with itself - it says which
+the archive when a re-run disagrees with itself - it says which
 mechanisms held once, on which build - and never as a gate.
 
 ### The one correction this page owes, because it was the stated reason the rig could not move

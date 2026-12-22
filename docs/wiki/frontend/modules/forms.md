@@ -6,7 +6,7 @@
 
 **CanaQuiz reuses this module's authority rules** (personal, or an association whose member holds MANAGE_FORMS): [canaquiz](canaquiz.md).
 
-**What forms cannot do yet, and the decided priced grid**: [forms capability audit, 2026-11-06](../../forms-capability-audit-2026-11-06.md).
+**What forms cannot do yet, and the decided priced grid**: forms capability audit, 2026-11-06.
 
 ## Responsibilities
 
@@ -139,7 +139,7 @@ submit path a person can meet now carries a typed `code`, and both fill pages wo
 
 ## Answers, grids, and the codes a submit is refused with (2026-11-06)
 
-From the forms capability audit of 2026-11-06 (`docs/wiki/forms-capability-audit-2026-11-06.md`, work package WP-G0).
+From the forms capability audit of 2026-11-06 (work package WP-G0; the audit page is deleted, git history keeps it).
 
 **A form holding a visible grid could not be submitted from 2026-06-01 to this fix (D1).** A grid
 (`matrix_single`, `matrix_multiple`) is answered `{ rowLabel: columnOptionId }` (a list of ids per row
@@ -2566,7 +2566,7 @@ visible, harmless failure as any new field; no estate gate was added for it.
 ## Answer formats on a short text question, and the empty answer stored as absent (owner, 2026-11-21, 1.8.0)
 
 **Decision** (owner, 2026-11-21, read-only production survey: *"lancer maintenant"* for answer formats, G-VALID of
-[the audit](../../forms-capability-audit-2026-11-06.md#5-the-other-gaps-ranked)). Of 419 short answers in production, 18%
+the audit). Of 419 short answers in production, 18%
 were a bare 1-3 digit number, 6 looked like phone numbers, 18 were "oui", "non" or "x" typed by hand, and 93 skipped
 optional answers were stored as `""`. Charter: principle 2 (the essential is never lost - a refused answer keeps what
 was typed and says why; an old app is never locked out), principle 7 (one picker, bounds only for a number).
@@ -3712,8 +3712,7 @@ until this shipped, so whether it can be rotated is a question for Lydia
 
 **Server side built (WP-G1), the fill page (WP-G2, [below](#the-fill-page-wp-g2)) and the editor
 (WP-G3, [below](#the-editor-wp-g3)); the client half of the export (WP-G4) builds on it.** Decided by the owner on 2026-11-06; design, use cases and the work
-packages: the forms capability audit of 2026-11-06 (`docs/wiki/forms-capability-audit-2026-11-06.md`),
-section 4.
+packages: the forms capability audit of 2026-11-06 (deleted, in git history).
 
 **The builders offer the type since WP-G3.** `QUESTION_TYPES` (frontend) lists it, because a form
 may hold it and the server's `SUPPORTED_QUESTION_TYPES` must equal that list; the two pickers
@@ -4452,7 +4451,7 @@ The reading on a phone is a backlog entry.
 ## Duplicating a form (G-DUP, owner, 2026-11-30)
 
 **Why.** Every yearly event rebuilt last year's form by hand, prices and grid included
-([audit](../../forms-capability-audit-2026-11-06.md), G-DUP). Charter: principle 7 (simplicity: one
+(audit, G-DUP). Charter: principle 7 (simplicity: one
 action, no rebuilding) and principle 2 (nothing of the original is touched).
 
 **What it is.** "Dupliquer" in the "..." menu of a row of the management list (`FormRowMenu`, so `/forms` and an

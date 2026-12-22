@@ -738,7 +738,7 @@ so was a finger tap on the banner. Never read, and not part of the closed entry:
 long-press menu after a second account, the lock screen, Spotlight and the Siri widget, and a kill
 right after a sign-out. Those bullets below stay as the description of what is unproven.
 
-**Read on the Mi 9T on 2026-10-28** ([readings](../device-readings-2026-10.md#2026-10-28---sharing-on-the-mi-9t-151-rig-builds)):
+**Read on the Mi 9T on 2026-10-28**:
 a text warm and cold behind the PIN, one and several pictures, a refused stream, an undrained share
 kept across a kill, S3 and S6, and the S5 suggestions appearing in the sheet. Left on the Mi 9T:
 

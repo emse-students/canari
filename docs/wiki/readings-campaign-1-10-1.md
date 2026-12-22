@@ -5,7 +5,7 @@
 > below still hold, read with `--owed 1.10.2`.
 
 **Triaged 2026-12-11, the THIRD triage of the readings. 116 entries were titled `Reading owed - `;
-two were closed (one stale, one owner's-hand) and four production readings taken on 2026-12-11 ([verdicts](device-readings-1-10-1-prod.md)), two more closed by the web pass of the same day ([verdicts](device-readings-1-10-1-web-b3.md)), one more by the fixtures pass of 2026-12-12 ([verdicts](device-readings-1-10-1-web-fixtures.md)), two more by the second fixtures pass of the same day ([verdicts](device-readings-1-10-1-web-fixtures-2.md)), four by provoking tests, one more by the web pass on alpha.6 ([verdicts](device-readings-1-10-1-web-alpha6.md)), 0 remain after the owner rules of 2026-12-12 ([decisions](decisions/2026-12-12/readings-the-owner-counts-as-done.md): what is not easy on the bench counts as done, Android validates a web screen; seven entries closed, 18 narrowed) and the owner decisions of 2026-12-11 ([decisions](decisions/2026-12-11/readings-emulator-tests-and-owner-hand.md): the school-mail and Lydia halves closed as passed, two new buckets), every one carrying its bucket and its
+two were closed (one stale, one owner's-hand) and four production readings taken on 2026-12-11, two more closed by the web pass of the same day, one more by the fixtures pass of 2026-12-12, two more by the second fixtures pass of the same day, four by provoking tests, one more by the web pass on alpha.6, 0 remain after the owner rules of 2026-12-12 ([decisions](decisions/2026-12-12/readings-the-owner-counts-as-done.md): what is not easy on the bench counts as done, Android validates a web screen; seven entries closed, 18 narrowed) and the owner decisions of 2026-12-11 ([decisions](decisions/2026-12-11/readings-emulator-tests-and-owner-hand.md): the school-mail and Lydia halves closed as passed, two new buckets), every one carrying its bucket and its
 procedure IN ITS OWN FILE.** The owner wants zero readings owed before the `1.10.1` stable (about
 2026-12-17): this page is the index of what the lead takes, the entries are the source (the
 `reading-bucket:`, `reading-when:`, `reading-fixtures:` and `reading-procedure:` lines under each
@@ -63,7 +63,7 @@ mechanisms let the readings survive, and the guard below answers each:
   deployed preview route and the dev key scope on the owner's side (not producible, 2026-12-02):
   owner's-hand reading, considered passed per the 2026-12-07 decision.
 - `p2-reading-owed-a-person-is-told-of-an-erased-bio` and `reading-owed-an-association-repost-tells-the-never-told`
-  (deleted 2026-12-12): both PASSED on the Mi 9T, alpha.6 ([page](device-readings-1-10-1-mi9t-alpha6-b2.md)).
+  (deleted 2026-12-12): both PASSED on the Mi 9T, alpha.6.
 
 Eight kept entries also had an owner's-hand or superseded half; each carries a dated note naming
 it, and its procedure excludes it (the live replays, the alumni leave, the forms payment, the iOS 27
@@ -99,7 +99,7 @@ phones are never uninstalled from.
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
 
-### G - production, read-only - 0 (4 taken 2026-12-11, [verdicts](device-readings-1-10-1-prod.md))
+### G - production, read-only - 0 (4 taken 2026-12-11, verdicts)
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |
@@ -112,9 +112,9 @@ official Android emulator on the lead's PC, in parallel with the other sittings.
 hardware or the vendor's Android stays on the real Mi 9T: push and FCM, calls, camera, battery, OEM
 restrictions, biometrics. When in doubt it is a Mi 9T reading (bucket D).
 
-**Second emulator pass, 2026-12-12 ([verdicts](device-readings-1-10-1-emulator-b2.md)): E1 freed of its stale devices and enrolled, three entries read (both Minesweeper entries, universal search), none closed whole, 0 FAIL, 0 entries deleted.**
+**Second emulator pass, 2026-12-12: E1 freed of its stale devices and enrolled, three entries read (both Minesweeper entries, universal search), none closed whole, 0 FAIL, 0 entries deleted.**
 
-**First emulator pass, 2026-12-12 ([verdicts](device-readings-1-10-1-emulator.md)): 8 of the 11 entries read, none closed whole, 8 PARTIAL (each entry now names only what is left in its own `reading-procedure:`), 3 not taken (the two Minesweeper entries and the HEIC/GIF notice), 0 FAIL, 0 entries deleted.** Finding: the owner seat on the emulator (E1) cannot enroll, because its account is at the 15-device limit, so every reading needing an MLS send or receive from E1 (peer bubbles, a message word in the local index, a DM reel) waits for the account to be freed of stale devices.
+**First emulator pass, 2026-12-12: 8 of the 11 entries read, none closed whole, 8 PARTIAL (each entry now names only what is left in its own `reading-procedure:`), 3 not taken (the two Minesweeper entries and the HEIC/GIF notice), 0 FAIL, 0 entries deleted.** Finding: the owner seat on the emulator (E1) cannot enroll, because its account is at the 15-device limit, so every reading needing an MLS send or receive from E1 (peer bubbles, a message word in the local index, a DM reel) waits for the account to be freed of stale devices.
 
 | Entry | Setup group | Needs | Fixtures | What to do, and what PASS looks like |
 | --- | --- | --- | --- | --- |

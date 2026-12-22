@@ -31,6 +31,6 @@ Pinned by `noticeSeen.test.ts`, a table over `KNOWN_NOTIFICATION_TYPES`: **a new
 
 ## What is still open (named, not hidden)
 
-- A banner whose notice is resolved ELSEWHERE (the asker withdrew the request, accepted from another device, a booking removed) stays on this phone: nothing tells the device to take it down. Needs a content-free dismissal push, [backlog](device-readings-1-10-1-mi9t-last.md).
-- iOS code is verified by compiling only; both platforms are owed a reading on a phone ([backlog](device-readings-1-10-1-mi9t-last.md)).
+- A banner whose notice is resolved ELSEWHERE (the asker withdrew the request, accepted from another device, a booking removed) stays on this phone: nothing tells the device to take it down. Needs a content-free dismissal push, backlog.
+- iOS code is verified by compiling only; both platforms are owed a reading on a phone.
 - The 7 slug kinds and the live moderation notices are seen on the list, not on their page.

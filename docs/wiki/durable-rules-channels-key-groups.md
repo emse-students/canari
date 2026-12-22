@@ -156,4 +156,3 @@ the sibling page of this area.
 - [channel-encryption](protocols/channel-encryption.md) (sections 4.5, 9, 10, 11, 21)
 - [chat](frontend/modules/chat.md), [chat-group-lifecycle](frontend/modules/chat-group-lifecycle.md)
 - [social-service](services/social-service.md), [read-receipt-privacy](read-receipt-privacy.md)
-- [cross-client-testing-archive-1-4-0](cross-client-testing-archive-1-4-0.md)

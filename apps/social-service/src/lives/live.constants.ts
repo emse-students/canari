@@ -181,7 +181,7 @@ export const LIVE_EGRESS_SHARE = 0.8;
 /**
  * What one viewer costs the uplink, in bits per second: the MEASURED mean of the WP-L1 bench on the
  * platform that produces more (Chrome/Android, 2.89-3.06 Mb/s against a 2.5 Mb/s target;
- * device-readings-calls-live-2026-10-18.md). Sized on the heavier broadcaster, so a live from an
+ * 2026-10-18 bench). Sized on the heavier broadcaster, so a live from an
  * iPhone (~1.45 Mb/s) leaves headroom rather than the reverse.
  */
 export const LIVE_VIEWER_BITRATE_BPS = 3_000_000;

@@ -1200,7 +1200,7 @@ value is never ahead of the state it moves into. Shim recorded in
   and the group whole ([cicd](../cicd.md#what-it-refuses-and-why-it-is-not-a-semver-rule)).
 - The web catch-up session stages marks before its state is installed in the live client - the same
   window the old design had; read on dev on 2026-12-11 with a tab reloaded mid-walk over 300
-  queued messages, none was lost ([readings](../device-readings-1-10-1-web.md)).
+  queued messages, none was lost.
 
 **Pinned by** `stateLedgers.test.ts`, `stateLedgerMigration.test.ts`, `sendRatchetLedger.test.ts`,
 `history.checkpointBoundMarks.test.ts`, `history.consumedFrames.test.ts`, `seenLedgerBounds.test.ts`,
