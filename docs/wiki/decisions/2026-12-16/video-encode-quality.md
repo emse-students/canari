@@ -20,9 +20,9 @@
 
 ## Split proposed for images and audio (not shipped half-measured)
 
-Measure-then-decide for images and voice notes is a chantier of its own, so it is split from this PR
-and recorded as [a backlog entry](../../backlog.d/images-and-voice-notes-encode-quality.md) with the
-facts already gathered: canvas `toBlob` cannot encode AVIF anywhere, WebKit cannot encode WebP, so
+Measure-then-decide for images and voice notes was a chantier of its own, so it was split from this PR
+and is closed by [the 2026-12-22 measurement](../2026-12-22/image-and-voice-encode-quality.md). The facts
+gathered first: canvas `toBlob` cannot encode AVIF anywhere, WebKit cannot encode WebP, so
 "JPEG vs WebP vs AVIF where the platform can encode" is in practice WebP (JPEG on iOS); ssimulacra2
 and ffmpeg are available to score; every reader (web, Android, iOS, older app versions) must be
 checked before any format change.

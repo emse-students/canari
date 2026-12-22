@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>loading</title>
+<script>
+  // Plays a speech WAV into a MediaStream and records it with the SAME call `VoiceRecorder.svelte`
+  // makes (a mono stream, a MediaRecorder, an optional audioBitsPerSecond), in real time.
+  async function record({ mimeType, bps }) {
+    if (!MediaRecorder.isTypeSupported(mimeType)) return { supported: false };
+    const ctx = new AudioContext({ sampleRate: 48000 });
+    const buf = await ctx.decodeAudioData(await (await fetch('/aud/speech.wav')).arrayBuffer());
+    const dest = ctx.createMediaStreamDestination();
+    dest.channelCount = 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(dest);
+    const opts = { mimeType, ...(bps ? { audioBitsPerSecond: bps } : {}) };
+    const rec = new MediaRecorder(dest.stream, opts);
+    const chunks = [];
+    rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+    const done = new Promise((r) => (rec.onstop = r));
+    rec.start();
+    src.start();
+    await new Promise((r) => (src.onended = r));
+    rec.stop();
+    await done;
+    await ctx.close();
+    const blob = new Blob(chunks, { type: rec.mimeType });
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return {
+      supported: true,
+      type: rec.mimeType,
+      reportedBps: rec.audioBitsPerSecond,
+      bytes: bytes.length,
+      seconds: buf.duration,
+      b64: btoa(s),
+    };
+  }
+  document.title = 'ready';
+</script>
