@@ -240,8 +240,18 @@ updates:
     # (no `api`, `ice`, `interceptor`, `rtcp`, `sdp` modules; 32+ compile errors in call-service).
     # 0.17 keeps working and production calls run peer to peer, so no port is planned; one would need the
     # Call Service E2E (coturn, SFU pair, p2p mesh, SFU group) green and a reading on devices.
+    #
+    # ed25519-dalek and curve25519-dalek are DIRECT dependencies of mls-core only to rebuild the VSS
+    # signing pair from a seed (and, in tests, to forge a lax signature); they MUST stay on the major
+    # `openmls_rust_crypto` resolves, or two `Scalar` types meet and clippy refuses the crate (#5145,
+    # #5146: curve25519-dalek 5 and ed25519-dalek 3 against openmls_rust_crypto 0.6's 4 and 2, 2026-12-21).
+    # Their majors move with the openmls train, by hand; minors and patches still arrive.
     ignore:
       - dependency-name: "tokio-tungstenite"
+      - dependency-name: "ed25519-dalek"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "curve25519-dalek"
+        update-types: ["version-update:semver-major"]
       - dependency-name: "webrtc"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
     # ORDER MATTERS: first matching group wins, so the specific ones come before the catch-alls.

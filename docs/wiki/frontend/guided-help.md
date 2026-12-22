@@ -296,11 +296,15 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.12.2
+
+The what's-new (`guides/whatsNew1122.ts`), replacing 1.12.1's. ONE id, `whats-new-1-12-2`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, two one-line items: the phone agenda opens as a list, and the two calendars are named Événements and Emploi du temps (#5118). Pinned in `guides/whatsNew1122.test.ts`. 1.12.1's id stays on the allowlist for old clients (retirement
+rule below). `store/whats-new.txt` (`version: 1.12.2`) may say more: the month poster, opened from the month title.
+
 ## What's new in 1.12.1
 
-The what's-new (`guides/whatsNew1121.ts`), replacing 1.12.0's. ONE id, `whats-new-1-12-1`, `news: true`, a centred
-"Quoi de neuf" summary on `/posts`, two one-line items: the 37 Minesweeper medals, the strip of five medals chosen for the profile. Pinned in `guides/whatsNew1121.test.ts`. 1.12.0's id stays on the allowlist for old clients (retirement
-rule below). `store/whats-new.txt` (`version: 1.12.1`) may say more: the shelf, the rarity and the faster long press.
+The what's-new of 1.12.1 (retired by 1.12.2; `guides/whatsNew1121.ts` is gone), replacing 1.12.0's. ONE id, `whats-new-1-12-1`: the 37 Minesweeper medals, the strip of five medals chosen for the profile.
 
 ## What's new in 1.12.0
 
