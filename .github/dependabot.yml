@@ -170,10 +170,24 @@ updates:
         applies-to: security-updates
         patterns:
           - "@nestjs/*"
+      # WHY THE TWO CATCH-ALLS BELOW EXCLUDE `@nestjs/*` (measured 2026-12-22, job log of the
+      # multi-directory run "bun in /apps/chat-delivery-service, ..."): `dependency-type` is NOT
+      # supported for the bun ecosystem (Dependabot warns "The dependency-type option is not
+      # supported for the bun package manager ... This option will be ignored"). Ignored, the two
+      # groups below match EVERY dependency, and the updater logged "Skipping @nestjs/core for group
+      # nestjs - belongs to more specific group production-dependencies" for every @nestjs
+      # package, then "groups where no dependencies match: nestjs". The patch-only catch-all then
+      # refused a minor, so on 2026-12-21 twelve single `@nestjs/*` pull requests opened (#5149 to
+      # #5163), one per package per service, conflicting on the same package.json and bun.lock.
+      # `exclude-patterns` takes @nestjs out of both, so the group above is the only one left for it.
       development-dependencies:
+        exclude-patterns:
+          - "@nestjs/*"
         dependency-type: "development"
         update-types: ["minor", "patch"]
       production-dependencies:
+        exclude-patterns:
+          - "@nestjs/*"
         dependency-type: "production"
         update-types: ["patch"]
 
