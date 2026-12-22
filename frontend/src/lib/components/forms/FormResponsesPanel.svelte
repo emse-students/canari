@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Search, UsersRound } from '@lucide/svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { getSavedUserId } from '$lib/stores/user';
@@ -477,9 +478,12 @@
         {/if}
       </div>
       {#if shown.length === 0}
-        <p class="text-text-muted py-4 text-center text-sm" data-testid="responses-no-match">
-          {m.form_responses_no_match()}
-        </p>
+        <EmptyState
+          layout="inline"
+          titleLevel="p"
+          title={m.form_responses_no_match()}
+          data-testid="responses-no-match"
+        />
       {:else}
         <FormSubmissionsTable
           formId={form.id}

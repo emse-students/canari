@@ -11,7 +11,9 @@
  *  - `link`: a `data-back-link` attribute written in markup instead of by the header;
  *  - `text`: a back message rendered as TEXT ("Retour aux ..."), or a literal "Retour". The same
  *    message used as an `aria-label` or `title` is the arrow's accessible name and is fine;
- *  - `crumb`: a `<Breadcrumb` or a `crumbs=` path, the other way to draw the same back arrow.
+ *  - `crumb`: a hand-drawn path (`data-breadcrumb` written in markup). `navigation/Breadcrumb.svelte`
+ *    is the one path component and its arrow is `layout/BackArrow.svelte`; `<Breadcrumb>` and the
+ *    `crumbs` prop of `PageHeader` are the sanctioned way to give a page its path, not a copy.
  *
  * Test-only: no runtime code reads its own source.
  */
@@ -54,9 +56,7 @@ export function backControlsIn(text: string): BackPatternCounts {
   const counts: BackPatternCounts = { arrow: 0, link: 0, text: 0, crumb: 0 };
 
   counts.link = (source.match(/\bdata-back-link\b/g) ?? []).length;
-  counts.crumb =
-    (source.match(/<Breadcrumb(?=[\s/>])/g) ?? []).length +
-    (source.match(/\bcrumbs\s*[=:{]/g) ?? []).length;
+  counts.crumb = (source.match(/\bdata-breadcrumb\b(?!-)/g) ?? []).length;
 
   /** Where the file says "back": a back link, `history.back()`, or a back message. */
   const signals: number[] = [];

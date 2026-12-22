@@ -83,7 +83,7 @@
         <Button onclick={retry}>{m.common_retry_button()}</Button>
       {/if}
       <Button variant={failed ? 'secondary' : 'primary'} onclick={home}>
-        {m.error_back_home()}
+        {m.error_go_home()}
       </Button>
     </div>
   </EmptyState>

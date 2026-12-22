@@ -1,6 +1,7 @@
 <script lang="ts">
   import Input from '$lib/components/ui/Input.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import type { ConversationReactions } from '$lib/utils/chat/reactionsByConversation';
   import type { ChannelWritePolicy } from '$lib/services/ChannelService';
   import { writePolicyLine } from '$lib/utils/chat/channelWritePolicy';
@@ -10,16 +11,7 @@
   import { foldForSearch } from '$lib/utils/textFold';
   import { isSearchHit } from '$lib/utils/chat/threadSearch';
   import { ShieldCheck, TriangleAlert, LoaderCircle, CloudOff } from '@lucide/svelte';
-  import {
-    ArrowDown,
-    Search,
-    ChevronUp,
-    ChevronDown,
-    X,
-    ChevronLeft,
-    Pin,
-    ChartColumn,
-  } from '@lucide/svelte';
+  import { ArrowDown, Search, ChevronUp, ChevronDown, X, Pin, ChartColumn } from '@lucide/svelte';
   import { flushSync, onDestroy, tick, untrack } from 'svelte';
   import { createEditSession } from '$lib/utils/chat/editSession.svelte';
   import { slide } from 'svelte/transition';
@@ -2948,14 +2940,13 @@
       <header
         class="bg-cn-surface z-20 flex items-center border-b border-black/5 px-3 py-3 md:hidden dark:border-white/10"
       >
-        <Button
+        <BackArrow
           variant="bare"
+          iconSize={24}
           onclick={onBack}
-          aria-label={m.chat_back_label()}
+          label={m.chat_back_label()}
           class="ui-icon-button text-text-muted hover:text-text-main rounded-xl transition-all hover:bg-black/5 active:scale-95 dark:hover:bg-white/10"
-        >
-          <ChevronLeft size={24} />
-        </Button>
+        />
       </header>
     {/if}
     <EmptyState

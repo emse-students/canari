@@ -615,7 +615,7 @@
             onclick={() => overlay.dismissFromUi()}
             data-live-back
           >
-            {m.live_viewer_back()}
+            {m.live_viewer_leave()}
           </Button>
         {/if}
       </div>

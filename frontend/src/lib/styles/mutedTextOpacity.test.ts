@@ -42,10 +42,6 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
     count: 3,
     why: 'form builder pages are in a pull request of their own (#5002); migrate with them',
   },
-  'lib/components/forms/FormsManagerList.svelte': {
-    count: 1,
-    why: 'form pages are in a pull request of their own (#5002); migrate with them',
-  },
   'lib/components/forms/FormSubmissionsTable.svelte': {
     count: 3,
     why: 'form pages are in a pull request of their own (#5002); migrate with them',

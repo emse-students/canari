@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import {
     eventAccentColor,
     eventsOnDay as eventsOnDayOf,
@@ -48,18 +49,15 @@
 </script>
 
 {#if selectedDay == null}
-  <div
-    class="border-cn-border bg-cn-bg/30 text-text-muted rounded-2xl border border-dashed px-4 py-6 text-center text-sm"
-  >
-    <CalendarDays size={20} class="mx-auto mb-2 opacity-50" />
-    {m.calendar_day_select_prompt()}
-  </div>
+  <EmptyState
+    layout="inline"
+    titleLevel="p"
+    icon={CalendarDays}
+    iconSize={20}
+    title={m.calendar_day_select_prompt()}
+  />
 {:else if dayEvents.length === 0}
-  <div
-    class="border-cn-border text-text-muted bg-cn-surface rounded-2xl border px-4 py-5 text-center text-sm"
-  >
-    {m.calendar_day_no_events()}
-  </div>
+  <EmptyState layout="inline" titleLevel="p" title={m.calendar_day_no_events()} />
 {:else}
   <div class="border-cn-border bg-cn-surface overflow-hidden rounded-2xl border shadow-sm">
     <div

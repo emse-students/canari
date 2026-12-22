@@ -23,6 +23,7 @@
    * too short for the server clears the list without a request.
    */
   import { resolve } from '$app/paths';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { goto } from '$app/navigation';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { page } from '$app/state';
@@ -546,9 +547,7 @@
           : m.directory_results_count_one({ count: total })}
       </p>
       {#if results.length === 0}
-        <div class="text-text-muted px-4 py-12 text-center text-sm">
-          {m.directory_empty_result()}
-        </div>
+        <EmptyState layout="inline" titleLevel="p" title={m.directory_empty_result()} />
       {:else}
         {#if view === 'list'}
           <div class="flex items-start gap-2" data-directory-list>

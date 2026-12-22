@@ -155,7 +155,7 @@
         </Button>
       {:else}
         <Button variant="ghost" onclick={() => (step = 'pick')} disabled={submitting}>
-          {m.moderation_live_cut_back_button()}
+          {m.moderation_live_cut_previous_step_button()}
         </Button>
         <Button
           variant="danger"

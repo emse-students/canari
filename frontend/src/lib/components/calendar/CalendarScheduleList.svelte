@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   /**
    * THE AGENDA ON A PHONE IS A LIST, NOT A GRID - AND IT ROLLS FORWARD FROM TODAY.
    *
@@ -186,12 +187,13 @@
     ></div>
   </div>
 {:else if empty}
-  <div
-    class="border-cn-border bg-cn-bg/30 text-text-muted rounded-2xl border border-dashed px-4 py-8 text-center text-sm"
-  >
-    <CalendarDays size={20} class="mx-auto mb-2 opacity-50" />
-    {m.calendar_schedule_empty()}
-  </div>
+  <EmptyState
+    layout="inline"
+    titleLevel="p"
+    icon={CalendarDays}
+    iconSize={20}
+    title={m.calendar_schedule_empty()}
+  />
 {:else}
   <div class="space-y-4">
     {#each sections as section, index (section.key)}

@@ -14,7 +14,7 @@
    */
   import { onDestroy, onMount, untrack } from 'svelte';
   import { fade } from 'svelte/transition';
-  import { ChevronLeft, CircleAlert, Clock } from '@lucide/svelte';
+  import { CircleAlert, Clock } from '@lucide/svelte';
   import { goto } from '$app/navigation';
   import PostIdentityPicker from '$lib/components/posts/PostIdentityPicker.svelte';
   import StudentsOnlySwitch from '$lib/components/posts/StudentsOnlySwitch.svelte';
@@ -30,6 +30,7 @@
   import type { ComposerReelState } from '$lib/posts/composerReelState';
   import VideoPoster from '$lib/components/shared/VideoPoster.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import type { Association } from '$lib/associations/api';
   import type { ReelLimits } from '$lib/posts/api';
   import { listPostAsAssociations } from '$lib/posts/postIdentity';
@@ -256,16 +257,14 @@
   <header
     class="border-cn-border bg-cn-surface flex shrink-0 items-center gap-2 border-b px-2 pt-[calc(var(--safe-area-inset-top,0px)+0.5rem)] pb-2"
   >
-    <Button
+    <BackArrow
       variant="bare"
+      iconSize={24}
       class="ui-icon-button"
-      aria-label={m.reels_publish_back()}
-      title={m.reels_publish_back()}
+      label={m.reels_publish_back()}
       disabled={publishing}
       onclick={() => overlay.dismissFromUi()}
-    >
-      <ChevronLeft size={24} strokeWidth={2.5} />
-    </Button>
+    />
     <h1 bind:this={heading} tabindex="-1" class="font-body text-base font-bold outline-none">
       {m.reels_publish_title()}
     </h1>

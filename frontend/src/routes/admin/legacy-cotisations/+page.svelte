@@ -1,5 +1,6 @@
 <script lang="ts">
   import { intlLocale } from '$lib/utils/intlLocale';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { resolve } from '$app/paths';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
   import { onMount } from 'svelte';
@@ -181,7 +182,7 @@
       ></div>
     </div>
   {:else if items.length === 0}
-    <p class="text-text-muted py-8 text-center text-sm">{m.admin_legacy_empty()}</p>
+    <EmptyState layout="inline" titleLevel="p" title={m.admin_legacy_empty()} />
   {:else}
     <div class="border-cn-border overflow-x-auto rounded-xl border">
       <table class="w-full text-sm">

@@ -1,10 +1,11 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { ArrowLeft, X } from '@lucide/svelte';
+  import { X } from '@lucide/svelte';
   import Modal from '$lib/components/shared/Modal.svelte';
   import MenuList from '$lib/components/ui/MenuList.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import ChoiceOptionsEditor from './ChoiceOptionsEditor.svelte';
   import ScaleEditor from './ScaleEditor.svelte';
@@ -148,17 +149,7 @@
   <div bind:this={bodyEl} data-testid="add-question-wizard" data-step={kind ? 'details' : 'type'}>
     <div class="mb-3 flex items-center gap-2">
       {#if kind}
-        <Button
-          variant="ghost"
-          icon
-          onclick={back}
-          aria-label={m.form_add_wizard_back()}
-          title={m.form_add_wizard_back()}
-          data-testid="wizard-back"
-          class="-ml-2"
-        >
-          <ArrowLeft size={18} />
-        </Button>
+        <BackArrow onclick={back} label={m.form_add_wizard_back()} data-testid="wizard-back" />
         {@const Icon = kind.Icon}
         <Icon size={18} aria-hidden="true" class="text-text-muted shrink-0" />
       {/if}

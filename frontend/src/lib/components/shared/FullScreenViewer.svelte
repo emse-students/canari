@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import { coversScreen } from '$lib/actions/coversScreen.svelte';
   /**
    * The chrome every full-screen viewer shares: portal, backdrop, card, header and footer.
@@ -26,7 +27,7 @@
    * @see MediaLightbox.svelte, PdfViewerModal.svelte
    */
   import type { Snippet } from 'svelte';
-  import { ArrowLeft, X } from '@lucide/svelte';
+  import { X } from '@lucide/svelte';
   import { portal } from '$lib/actions/portal';
   import { sideSafePadding } from '$lib/utils/sideSafeArea';
   import { focusTrap } from '$lib/actions/focusTrap.svelte';
@@ -172,19 +173,16 @@
       >
         <div class="flex min-w-0 flex-1 items-center gap-2">
           {#if immersive}
-            <Button
+            <BackArrow
               variant="bare"
-              type="button"
+              iconSize={24}
               class="ui-icon-button rounded-full transition-colors hover:bg-white/15"
               onclick={(e) => {
                 e.stopPropagation();
                 onClose();
               }}
-              aria-label={m.common_back()}
-              title={m.common_back()}
-            >
-              <ArrowLeft size={24} strokeWidth={2.25} />
-            </Button>
+              label={m.common_back()}
+            />
           {/if}
           {@render headerLead?.()}
         </div>

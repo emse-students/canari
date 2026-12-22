@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { onMount } from 'svelte';
   import { X } from '@lucide/svelte';
   import {
@@ -150,11 +151,7 @@
       ></div>
     </div>
   {:else if !loading && items.length === 0 && !error}
-    <p
-      class="border-cn-border text-text-muted rounded-2xl border border-dashed p-6 text-center text-sm"
-    >
-      {m.bookings_upcoming_empty()}
-    </p>
+    <EmptyState layout="inline" titleLevel="p" title={m.bookings_upcoming_empty()} />
   {:else}
     {#each days as day (day.date)}
       <div class="space-y-2">

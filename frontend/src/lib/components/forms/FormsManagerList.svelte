@@ -17,6 +17,7 @@
    * row is right in the narrow settings column and on the wide page.
    */
   import { onMount, tick, untrack } from 'svelte';
+  import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import { goto } from '$app/navigation';
   import { resolve } from '$app/paths';
   import { internalPath } from '$lib/utils/internalPath';
@@ -512,24 +513,19 @@
 {:else}
   {@render notice?.(forms)}
   {#if forms.length === 0}
-    <div
-      class="border-cn-border rounded-2xl border-2 border-dashed bg-(--cn-surface) px-8 py-16 text-center"
+    <EmptyState
+      icon={FileText}
+      title={m.form_list_empty_title()}
+      description={m.form_list_empty_desc()}
       data-testid="forms-empty"
     >
-      <div
-        class="bg-accent/15 text-cn-dark mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl"
-      >
-        <FileText size={28} />
-      </div>
-      <p class="text-text-muted mb-1 font-medium">{m.form_list_empty_title()}</p>
-      <p class="text-text-muted/60 mb-4 text-sm">{m.form_list_empty_desc()}</p>
       {#if createHref}
         <Button href={createHref}>
           <Plus size={16} />
           {m.form_list_create_button()}
         </Button>
       {/if}
-    </div>
+    </EmptyState>
   {:else}
     <ul class="space-y-3">
       {#each forms as form (form.id)}
@@ -748,9 +744,7 @@
                   {m.form_list_responses_error()}
                 </p>
               {:else if Array.isArray(submissionsData[form.id]) && (submissionsData[form.id] as Submission[]).length === 0}
-                <p class="text-text-muted py-2 text-center text-sm">
-                  {m.form_list_responses_empty()}
-                </p>
+                <EmptyState layout="inline" titleLevel="p" title={m.form_list_responses_empty()} />
               {:else if Array.isArray(submissionsData[form.id])}
                 <FormResponsesPanel
                   {form}

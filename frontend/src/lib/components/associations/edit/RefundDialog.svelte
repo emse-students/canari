@@ -189,7 +189,7 @@
       <p class="text-text-muted text-xs">{m.asso_refund_lydia_notice()}</p>
       <div class="flex justify-end gap-2">
         <Button variant="secondary" disabled={step === 'sending'} onclick={() => (step = 'form')}>
-          {m.asso_refund_back()}
+          {m.asso_refund_previous_step()}
         </Button>
         <Button
           variant="danger"

@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   /**
    * The post-capture editor (CanaReels, docs/wiki/frontend/modules/reel-editor.md): text and emoji
@@ -29,7 +30,6 @@
   import { tick } from 'svelte';
   import {
     ArrowRight,
-    ChevronLeft,
     Eraser,
     Pencil,
     RectangleHorizontal,
@@ -652,15 +652,13 @@
     bind:this={header}
     class="from-cn-scrim/60 pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-between gap-2 bg-gradient-to-b to-transparent px-3 pt-[calc(var(--safe-area-inset-top,0px)+0.5rem)] pb-6 [&>*]:pointer-events-auto"
   >
-    <Button
+    <BackArrow
       variant="bare"
+      iconSize={24}
       class="ui-icon-button"
-      aria-label={m.reels_editor_back()}
-      title={m.reels_editor_back()}
+      label={m.reels_editor_back()}
       onclick={() => void requestLeave()}
-    >
-      <ChevronLeft size={24} strokeWidth={2.5} />
-    </Button>
+    />
     <h1 class="font-body min-w-0 text-base font-bold">{m.reels_editor_title()}</h1>
     <Button
       variant="bare"

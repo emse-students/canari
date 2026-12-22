@@ -1,61 +1,32 @@
 /**
- * THE BACK-PATTERN GUARD: a screen does not draw its own way back.
+ * THE BACK-PATTERN GUARD: a screen does not draw its own way back. ABSOLUTE since the ratchet was
+ * drained (2026-12-22): no list, no exemption but the two components below.
  *
  * WHY (owner, 2026-12-08, after reviewing every screen on web, Android and iOS): back was a
  * "Retour aux ..." text link here, a breadcrumb there, a hand-drawn arrow elsewhere, each on its own
  * rule. The decision: a SINGLE ARROW at the top left, no text, the page title beside it, everywhere;
- * the system back gesture or button does the same thing. `layout/PageHeader.svelte` is the only thing
- * that draws it (`backHref`, or the parent crumb of `crumbs`); THIS file is the test, the same
- * mandatory-component-plus-test mechanism as `controlsGuard.test.ts`.
+ * the system back gesture or button does the same thing. `layout/BackArrow.svelte` is the only thing
+ * that draws it: as a link to the parent route (`PageHeader`'s `backHref`, or the parent crumb of
+ * `crumbs`), or as a step-back button (`onclick`) in a sheet, a viewer, a wizard step or a chat
+ * pane. THIS file is the test, the same mandatory-component-plus-test mechanism as
+ * `controlsGuard.test.ts`.
  *
- * WHAT IT COUNTS: see `backPattern.ts` (hand-drawn left arrows, `data-back-link`, back text,
- * breadcrumbs) in any `.svelte` file outside `layout/PageHeader.svelte`.
- *
- * THE RATCHET, with the same drain plan the controls ratchet lacked (a ratchet with no plan to
- * drain it is not a convention, docs/wiki/decisions/owner-decisions-of-2026-12-08-ui-homogeneity.md):
- * `backPatternRatchet.json` lists, per file, what it may still contain. A file not in it can never
- * gain a hand-made back; a listed one may not exceed its counts, and fails when it has FEWER until
- * the list is lowered:
- * `CANARI_RATCHET_WRITE=1 bun x vitest run src/lib/styles/backPatternGuard.test.ts`
- * rewrites it, refusing a number that went up or an entry that is new. The list only shrinks, and
- * the file is deleted when it is empty (docs/wiki/backlog.d/).
+ * WHAT IT COUNTS: see `backPattern.ts` (hand-drawn left arrows beside a back signal,
+ * `data-back-link`, back text, a hand-drawn path) in any `.svelte` file outside `BackArrow`,
+ * `PageHeader` and `Breadcrumb`. A control that says "go to X" and is not a way BACK (a terminal
+ * state's call to action, a wizard's previous step) names its message `..._open_...` or
+ * `..._previous_step`, never `..._back`: the key is the declaration.
  */
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { sourceFiles } from '../../test/sourceTree';
-import {
-  backControlsIn,
-  isBackKey,
-  totalBackControls,
-  type BackPatternCounts,
-} from './backPattern';
+import { backControlsIn, isBackKey, totalBackControls } from './backPattern';
 
-const RATCHET_PATH = resolve(import.meta.dirname, 'backPatternRatchet.json');
-
-/** The component allowed to place the arrow. */
-const HEADER = 'src/lib/components/layout/PageHeader.svelte';
-/** The arrow itself, which the header and the search page place. */
-const ARROW = 'src/lib/components/layout/BackArrow.svelte';
-
-type Ratchet = Record<string, BackPatternCounts>;
-
-const KINDS: (keyof BackPatternCounts)[] = ['arrow', 'link', 'text', 'crumb'];
-
-function readRatchet(): Ratchet {
-  return JSON.parse(readFileSync(RATCHET_PATH, 'utf8')) as Ratchet;
-}
-
-/** The hand-made backs of every screen file, by path; files with none are absent. */
-function scan(): Ratchet {
-  const found: Ratchet = {};
-  for (const file of sourceFiles({ under: 'src', extensions: ['svelte'], tests: 'exclude' })) {
-    if (file.path === HEADER || file.path === ARROW) continue;
-    const counts = backControlsIn(file.text);
-    if (totalBackControls(counts) > 0) found[file.path] = counts;
-  }
-  return found;
-}
+/** The components allowed to place the arrow, and the one that draws a path. */
+const ALLOWED = new Set([
+  'src/lib/components/layout/PageHeader.svelte',
+  'src/lib/components/layout/BackArrow.svelte',
+  'src/lib/components/navigation/Breadcrumb.svelte',
+]);
 
 describe('backControlsIn', () => {
   it('counts a hand-drawn arrow beside a back message, and a back link', () => {
@@ -77,9 +48,24 @@ describe('backControlsIn', () => {
     expect(backControlsIn('<a aria-label={m.common_back()} href="/x"></a>').text).toBe(0);
   });
 
-  it('counts a breadcrumb and a path', () => {
-    expect(backControlsIn('<Breadcrumb crumbs={trail} />').crumb).toBe(2);
-    expect(backControlsIn('<PageHeader crumbs={trail} />').crumb).toBe(1);
+  it('counts a hand-drawn path, not the components that draw one', () => {
+    expect(backControlsIn('<nav data-breadcrumb><a href="/x">x</a></nav>').crumb).toBe(1);
+    expect(backControlsIn('<BackArrow href="/x" data-breadcrumb-back label="x" />').crumb).toBe(0);
+    expect(backControlsIn('<Breadcrumb crumbs={trail} />').crumb).toBe(0);
+    expect(backControlsIn('<PageHeader crumbs={trail} />').crumb).toBe(0);
+  });
+
+  it('counts a hand-made back arrow written as a bare button, and not a BackArrow', () => {
+    expect(
+      totalBackControls(
+        backControlsIn(
+          '<Button onclick={back} aria-label={m.chat_back_label()}><ChevronLeft /></Button>'
+        )
+      )
+    ).toBe(1);
+    expect(
+      totalBackControls(backControlsIn('<BackArrow onclick={back} label={m.chat_back_label()} />'))
+    ).toBe(0);
   });
 
   it('is not tripped by a comment describing the rule', () => {
@@ -99,69 +85,26 @@ describe('backControlsIn', () => {
   });
 });
 
-describe('the back-pattern ratchet', () => {
-  const found = scan();
+describe('the back-pattern guard', () => {
+  const files = sourceFiles({ under: 'src', extensions: ['svelte'], tests: 'exclude' });
 
   it('reads the tree it thinks it is reading', () => {
-    // A scan that walked nothing would pass every assertion below.
-    expect(
-      sourceFiles({ under: 'src', extensions: ['svelte'], tests: 'exclude' }).length
-    ).toBeGreaterThan(300);
-    expect(
-      sourceFiles({ under: 'src', extensions: ['svelte'], tests: 'exclude' }).map((f) => f.path)
-    ).toContain(HEADER);
+    // A scan that walked nothing would pass the assertion below.
+    expect(files.length).toBeGreaterThan(300);
+    for (const path of ALLOWED) expect(files.map((f) => f.path)).toContain(path);
   });
 
-  it('rewrites the list downwards only, when asked', () => {
-    if (process.env.CANARI_RATCHET_WRITE !== '1') return;
-    const ratchet = readRatchet();
-    const next: Ratchet = {};
-    for (const [path, counts] of Object.entries(found)) {
-      const old = ratchet[path];
-      if (!old) throw new Error(`${path} is new: a file cannot be added to the ratchet`);
-      for (const kind of KINDS) {
-        if (counts[kind] > old[kind])
-          throw new Error(`${path}: ${kind} went UP (${old[kind]} to ${counts[kind]})`);
-      }
-      next[path] = counts;
-    }
-    writeFileSync(RATCHET_PATH, `${JSON.stringify(next, null, 2)}\n`);
-  });
-
-  it('lets no file outside the list draw its own way back', () => {
-    const ratchet = readRatchet();
-    const offenders = Object.keys(found).filter((path) => !ratchet[path]);
+  it('lets no screen draw its own way back', () => {
+    const offenders = files
+      .filter((file) => !ALLOWED.has(file.path))
+      .map((file) => ({ path: file.path, counts: backControlsIn(file.text) }))
+      .filter(({ counts }) => totalBackControls(counts) > 0)
+      .map(({ path, counts }) => `${path}: ${JSON.stringify(counts)}`);
     expect(
       offenders,
-      'These files draw a back arrow, a back link, a "Retour" text or a breadcrumb by hand. Use ' +
-        '<PageHeader backHref="<parent route>"> (docs/wiki/frontend/design-reference.md, "Back"). ' +
-        'The ratchet is not a place to add a file.'
-    ).toEqual([]);
-  });
-
-  it('lets no listed file gain a hand-made back', () => {
-    const ratchet = readRatchet();
-    const grown = Object.entries(found)
-      .filter(([path]) => ratchet[path])
-      .flatMap(([path, counts]) =>
-        KINDS.filter((kind) => counts[kind] > ratchet[path][kind]).map(
-          (kind) => `${path}: ${kind} ${ratchet[path][kind]} -> ${counts[kind]}`
-        )
-      );
-    expect(grown).toEqual([]);
-  });
-
-  it('has been lowered to what the tree now holds', () => {
-    const ratchet = readRatchet();
-    const stale = Object.entries(ratchet)
-      .filter(([path, allowed]) => {
-        const counts = found[path] ?? { arrow: 0, link: 0, text: 0, crumb: 0 };
-        return KINDS.some((kind) => counts[kind] < allowed[kind]);
-      })
-      .map(([path]) => path);
-    expect(
-      stale,
-      'Fewer hand-made backs than recorded: lower the list with CANARI_RATCHET_WRITE=1 (it only ever goes down).'
+      'These files draw a back arrow, a back link, a "Retour" text or a path by hand. Use ' +
+        '<PageHeader backHref="<parent route>"> or <BackArrow href|onclick label> ' +
+        '(docs/wiki/frontend/design-reference.md, "Back"). There is no list to add a file to.'
     ).toEqual([]);
   });
 });

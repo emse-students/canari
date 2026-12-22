@@ -131,7 +131,7 @@
         <p class="text-text-main text-sm font-semibold">{m.invite_invalid_or_expired()}</p>
         {#if error}<p class="text-text-muted text-xs">{error}</p>{/if}
         <a href={resolve('/chat')} class="text-cn-dark text-sm font-semibold hover:underline">
-          {m.group_join_back_chat()}
+          {m.group_join_open_chat()}
         </a>
       </div>
     {:else}

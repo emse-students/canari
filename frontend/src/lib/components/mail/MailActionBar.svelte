@@ -5,8 +5,9 @@
    * read toggle, a selection keeps it, and select all, in the sheet (`mailSelectionMenu`).
    * The bar only names what was pressed; the screen applies it in ONE call for every id.
    */
-  import { Archive, ArrowLeft, Ellipsis, Mail, MailOpen, Trash2, X } from '@lucide/svelte';
+  import { Archive, Ellipsis, Mail, MailOpen, Trash2, X } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import BackArrow from '$lib/components/layout/BackArrow.svelte';
   import { m } from '$lib/paraglide/messages';
   import type { MailUiAction } from '$lib/mail/mailView';
   import { deleteShortcutKey } from '$lib/mail/mailShortcuts';
@@ -59,14 +60,13 @@
   data-mail-action-bar={mode}
 >
   {#if showBack && !inline}
-    <Button
-      variant="ghost"
-      icon
-      aria-label={mode === 'selection' ? m.mail_selection_close() : m.mail_back()}
-      onclick={onBack}
-    >
-      {#if mode === 'selection'}<X size={22} />{:else}<ArrowLeft size={22} />{/if}
-    </Button>
+    {#if mode === 'selection'}
+      <Button variant="ghost" icon aria-label={m.mail_selection_close()} onclick={onBack}>
+        <X size={22} />
+      </Button>
+    {:else}
+      <BackArrow class="" onclick={onBack} label={m.mail_back()} />
+    {/if}
   {/if}
   {#if mode === 'selection'}
     <span
