@@ -20,7 +20,7 @@ export const MIN_TRIM_SECONDS = 1;
 /** A range this close to the whole video is no trim at all (a frame or two of slack). */
 const WHOLE_SLACK_SECONDS = 0.05;
 /** The arrow keys move a handle by this much; Shift or PageUp/PageDown by {@link COARSE_STEP_SECONDS}. */
-export const FINE_STEP_SECONDS = 1;
+const FINE_STEP_SECONDS = 1;
 export const COARSE_STEP_SECONDS = 10;
 
 const trims = new WeakMap<File, VideoRange>();
