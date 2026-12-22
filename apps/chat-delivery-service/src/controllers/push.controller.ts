@@ -600,6 +600,15 @@ export class PushController {
           `- stored 0, the device gets the full push`
       );
     }
+    if (!declared.malformed && body.wakeVersion === undefined && body.wake === true) {
+      // A FALLBACK, SO A SIGNAL: a build below the 1.12.0 floor (it sends only the step-1 boolean) is
+      // stored at version 0, like an iOS version-0 row, so the table can no longer tell them apart -
+      // this line is the count of that population (WP-W7 reading, docs/wiki/legacy-compatibility.md).
+      this.logger.warn(
+        `[PUSH_REGISTER] [LEGACY] user=${userId} device=${deviceId} platform=${platform} sent only ` +
+          `wake=true (no wakeVersion, a build below the floor) - stored 0, the device gets the full push`
+      );
+    }
     const wakeVersion = declared.version;
     const wakeCapable = wakeVersion >= MLS_WAKE_VERSION;
 

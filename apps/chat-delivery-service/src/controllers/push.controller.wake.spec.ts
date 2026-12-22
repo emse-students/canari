@@ -148,11 +148,13 @@ describe('PushController - the wake-up push', () => {
     });
 
     it('reads a step-1 binary (`wake: true`, no version) as 0: the full push, below the floor (WP-W3c)', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
       await controller.registerPushToken({ ...body, wake: true }, 'user-1', SID);
       expect(pushTokenRepo.upsert.mock.calls[0][0]).toMatchObject({
         wakeVersion: 0,
         wakeCapable: false,
       });
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[PUSH_REGISTER] [LEGACY]'));
     });
 
     it('stores a declared version, capped at the highest this server serves', async () => {
