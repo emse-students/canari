@@ -71,7 +71,7 @@ dependencies {
     // The JSON reader the app gets from Android: for the shared contracts in `libs/contracts`
     // (`NotificationLevelGateTest` reads `mention-decision.cases.json`), and for the app source the
     // native mail watcher's rules are written in (`mail/NativeMailWatch.kt`, lot 4b) - so `main`.
-    implementation("org.json:json:20260814")
+    implementation("org.json:json:20261213")
 }
 
 kotlin {
