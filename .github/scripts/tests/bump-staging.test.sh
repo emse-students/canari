@@ -86,6 +86,15 @@ PREV="$(grep -m1 '"version"' "$WT/frontend/package.json" | sed 's/.*"version"[^"
 # the real checkout it would bump the REAL tree, the one outcome this suite must never have.
 cp "$SCRIPT" "$WT/scripts/bump-app-version.sh"
 
+# THE NEWS GATE RUNS BEFORE THE BUMP WRITES (.github/scripts/news-gate.mjs), and TARGET is a new base
+# version no what's-new names: the fixture renames the news guide to it, as a real release's pull request would, and
+# the working tree's gate is copied in for the same reason as the script above. The refusal itself is
+# asserted by news-gate.test.mjs.
+cp "$REPO/.github/scripts/news-gate.mjs" "$WT/.github/scripts/news-gate.mjs"
+cp "$REPO/frontend/src/lib/guidance/newsDeclaration.ts" "$WT/frontend/src/lib/guidance/newsDeclaration.ts"
+sed -i -E "s/id: 'whats-new-[0-9-]+'/id: 'whats-new-9-87-65'/" "$WT/frontend/src/lib/guidance/guides/whatsNew1122.ts"
+sed -i -E "1s/.*/version: $TARGET/" "$WT/store/whats-new.txt"
+
 # A CHANGELOG OF THIS SUITE'S OWN MAKING, and not the repository's. The promotion's behaviour
 # depends on whether `changelog.d/` holds entries, and the repository's answer to that changes with
 # every release: v0.15.0 promoted its section and left nothing behind, at which point three
