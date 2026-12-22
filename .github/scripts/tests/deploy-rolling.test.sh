@@ -164,8 +164,14 @@ with_release_1_8_3() {
 
 # build <version> [<frontend conf>] - the API and the frontend of one release.
 build() {
+  # The fixture's nginx is the one production's frontend image is built on, read from its Dockerfile
+  # (one source of truth: Dependabot bumps that file only).
+  local nginx_image
+  nginx_image="$(grep -m1 -E '^FROM ' "$REPO/infrastructure/local/Dockerfile.frontend" | awk '{ print $2 }')"
+  echo "build: fixture frontend base is $nginx_image" >&2
   docker build -q -t "rolltest/api:$1" --build-arg "VERSION=$1" -f "$FIX/api.Dockerfile" "$FIX" >/dev/null &&
     docker build -q -t "rolltest/frontend:$1" --build-arg "VERSION=$1" --build-arg "CONF=${2:-frontend.conf}" \
+      --build-arg "NGINX_IMAGE=$nginx_image" \
       -f "$FIX/frontend.Dockerfile" "$FIX" >/dev/null
 }
 

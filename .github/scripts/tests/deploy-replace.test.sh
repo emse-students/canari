@@ -587,11 +587,15 @@ else
   fail "the edge has no connect failover"
 fi
 
-base_of() { grep -m1 -E '^FROM ' "$1" | awk '{ print $2 }'; }
-if [ "$(base_of "$FRONTEND_NGINX")" = "$(base_of "$FIXTURE_DIR/frontend.Dockerfile")" ]; then
-  ok "the rolling fixture's frontend is built on the frontend image's base ($(base_of "$FRONTEND_NGINX"))"
+# The fixture repeats no digest: its FROM is the bare ${NGINX_IMAGE} that deploy-rolling.test.sh fills
+# from Dockerfile.frontend's FROM line, so a Dependabot bump of that file alone keeps them equal.
+# shellcheck disable=SC2016 # Dockerfile text, unexpanded on purpose
+if [ "$(grep -cE '^FROM ' "$FIXTURE_DIR/frontend.Dockerfile")" = 1 ] && grep -qxF 'FROM ${NGINX_IMAGE}' "$FIXTURE_DIR/frontend.Dockerfile" &&
+  grep -qF -- '--build-arg "NGINX_IMAGE=$nginx_image"' "$REPO/.github/scripts/tests/deploy-rolling.test.sh" &&
+  grep -qE '^FROM nginx:[^ ]+@sha256:[0-9a-f]{64}$' "$FRONTEND_NGINX"; then
+  ok "the rolling fixture's frontend takes its nginx base from the frontend image's FROM line, not a copy"
 else
-  fail "the frontend image is built on '$(base_of "$FRONTEND_NGINX")', the fixture's on '$(base_of "$FIXTURE_DIR/frontend.Dockerfile")'"
+  fail "the rolling fixture's frontend.Dockerfile is not a bare 'FROM \${NGINX_IMAGE}' fed from Dockerfile.frontend - a second copy of the digest would drift on every bump"
 fi
 
 # ── 4. The deploy replaces nothing the old way ────────────────────────────────
