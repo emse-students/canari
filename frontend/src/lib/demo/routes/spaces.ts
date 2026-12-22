@@ -4,6 +4,7 @@ import type {
   WorkspaceDetailDto,
   WorkspaceDto,
 } from '$lib/services/ChannelService';
+import type { StateRecordsAnswer } from '$lib/services/ChannelService';
 import { DEMO_PEOPLE, DEMO_USER } from '../fixtures/people';
 import { DEMO_NOW_MS, minutesAgo } from '../clock';
 import { any, get, post } from '../registry';
@@ -48,6 +49,14 @@ get<WorkspaceDto[]>('/api/channels/workspaces/user/me', () => [DEMO_WORKSPACE]);
 get<WorkspaceDetailDto>('/api/channels/workspaces/by-slug/:slug', () => DETAIL);
 get('/api/channels/unread-counts', () => ({ asOf: DEMO_NOW_MS, counts: {} }));
 get<ChannelDto[]>('/api/channels/workspace/:id/user/me', () => DEMO_CHANNELS);
+// The sealed state records (sealed-names): the demo community has none, and says the writer is off.
+// WITHOUT this fixture every listing's read is an unhandled request, which the screenshot tool counts
+// as a demo gap and fails every shot on.
+get<StateRecordsAnswer>('/api/channels/workspace/:id/state-records', () => ({
+  writerEnabled: false,
+  records: [],
+  plainRevs: { community: 0, roles: 0, salons: {} },
+}));
 get('/api/channels/workspaces/key-group-versions', () => ({ items: [] }));
 get('/api/channels/workspaces/:id/distribution-group', () => ({ groupId: null }));
 get('/api/posts/birthdays/today', () => []);
