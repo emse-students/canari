@@ -331,6 +331,38 @@ describe('admitNewcomerToDistributionGroup', () => {
     warn.mockRestore();
   });
 
+  it('abandons the admission, with nothing committed, when the gate refuses to admit the newcomer', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mls.addMembersBulk.mockRejectedValue(
+      new CommitRefusedError('admit_refused', 5, 5, null, ['Bob'])
+    );
+
+    const out = await admitNewcomerToDistributionGroup(workspaceScope('ws-1'), 'bob', log);
+
+    // Not a retry (the refusal moved nothing and rebuilding without the one person offered leaves
+    // nothing), not a failure to report: the person is not entitled.
+    expect(out).toEqual({ kind: 'not-admitted' });
+    expect(mls.addMembersBulk).toHaveBeenCalledTimes(1);
+    expect(mls.sendWelcome).not.toHaveBeenCalled();
+    expect(persisted).toBe(0);
+    expect(mls.releaseAddLock).toHaveBeenCalled();
+    expect(lines.some((l) => l.includes('admit_refused'))).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('does not read an admit_refused naming somebody else as the newcomer refused', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mls.addMembersBulk.mockRejectedValue(
+      new CommitRefusedError('admit_refused', 5, 5, null, ['carol'])
+    );
+
+    const out = await admitNewcomerToDistributionGroup(workspaceScope('ws-1'), 'bob', log);
+
+    expect(out).toEqual({ kind: 'failed', stage: 'commit' });
+    warn.mockRestore();
+  });
+
   it('sends no Welcome and persists nothing when the Add fails for any other cause', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mls.addMembersBulk.mockRejectedValue(new Error('network down'));

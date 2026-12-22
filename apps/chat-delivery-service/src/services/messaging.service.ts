@@ -3462,6 +3462,7 @@ export class MessagingService {
           }
           if (admitClaims) {
             const kept: typeof declaredAdmits = [];
+            const refusedPeople = new Set<string>();
             for (const a of declaredAdmits) {
               const claim = admitClaims.get(a.userId);
               const refusal = claim ? await seatClaimHolds(m, claim) : 'not_entitled';
@@ -3479,10 +3480,22 @@ export class MessagingService {
                 );
                 throw new SeatClaimOvertaken('admit');
               }
+              // A PERSON NOT ENTITLED (or departing) REFUSES THE WHOLE COMMIT, as in a conversation
+              // ({@link AdmitRefused}): accepting it with the admit dropped merged a leaf no seat
+              // holds into every member's tree. Decided for every declared admit before the throw,
+              // so the answer names everyone at once and the client rebuilds once.
               this.logger.warn(
                 `[COMMIT][${traceId}] ADMIT_REFUSED group=${groupId} device=${a.userId}:${a.deviceId} reason=${refusal}`
               );
-              admitRefusalsInTx.push({ userId: a.userId, deviceId: a.deviceId, reason: refusal });
+              refusedPeople.add(a.userId);
+            }
+            if (refusedPeople.size > 0) {
+              this.logger.warn(
+                `[COMMIT][${traceId}] REJECT admit_refused group=${groupId} baseEpoch=${baseEpoch} ` +
+                  `users=${[...refusedPeople].map(cutUserId).join(',')} - key group: the commit would give ` +
+                  `them a leaf no seat holds; nothing advanced`
+              );
+              throw new AdmitRefused([...refusedPeople], false);
             }
             admitted = kept;
           }

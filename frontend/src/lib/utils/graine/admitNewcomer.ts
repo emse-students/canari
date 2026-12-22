@@ -7,9 +7,13 @@ import {
 import { persistMlsStateAfterMutation } from '$lib/utils/chat/groupActions';
 import { holdsGroupState } from '$lib/utils/chat/groupUsability';
 import { isGraineReady, rawChannelId, requireGraineRuntime, workspaceForChannel } from './runtime';
-import { treeHoldsDevice } from '$lib/mls-client/leafIdentity';
+import { canonicalUserId, treeHoldsDevice } from '$lib/mls-client/leafIdentity';
 import { untilListedWhole } from '$lib/mls-client/IMlsService';
-import { CommitRefusedError, rebuildableRefusal } from '$lib/mls-client/CommitRefusedError';
+import {
+  CommitRefusedError,
+  rebuildableRefusal,
+  refusedAdmits,
+} from '$lib/mls-client/CommitRefusedError';
 import { groupSkippedByReason } from '$lib/mls-client/skippedKeyPackage';
 
 /**
@@ -56,6 +60,7 @@ export type NewcomerAdmission =
   | { kind: 'no-key-package' }
   | { kind: 'already-in-tree' }
   | { kind: 'lock-busy' }
+  | { kind: 'not-admitted' }
   | { kind: 'failed'; stage: 'devices' | 'lock' | 'tree' | 'commit' };
 
 /**
@@ -238,6 +243,19 @@ export async function admitNewcomerToDistributionGroup(
               `[GRAINE] ADMIT ${newcomer.slice(0, 8)} into ${label}: the drain the refusal waited for was abandoned (${String(drainError)})`
             );
           }
+        }
+        // THE GATE REFUSED TO ADMIT THE NEWCOMER (`admit_refused`): they are no longer entitled to
+        // this key group (departing, or off its roster), and the WHOLE commit was refused - nothing
+        // advanced, no leaf was merged (before 2026-12-22 the gate dropped the admit and accepted
+        // the commit, leaving a leaf no seat holds). The newcomer is the one person this Add
+        // offers, so "rebuild without them" leaves nothing to add: abandoned, and said so. A refusal
+        // naming nobody this Add offered proves nothing a rebuild could change and falls through.
+        const refusedPeople = refusedAdmits(e);
+        if (refusedPeople?.some((u) => canonicalUserId(u) === canonicalUserId(newcomer))) {
+          log(
+            `[GRAINE] ADMIT ${newcomer.slice(0, 8)} into ${label}: the gate refused to admit them (admit_refused, epoch ${builtOn}) - not entitled any more, nothing committed, nobody admitted`
+          );
+          return { kind: 'not-admitted' };
         }
         const caughtUpTo = mlsService.getEpoch(groupId);
         const rebuild = rebuildableRefusal(e, caughtUpTo);

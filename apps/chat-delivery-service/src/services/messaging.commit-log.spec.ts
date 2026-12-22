@@ -2475,28 +2475,32 @@ describe('MessagingService - commit-log (rung-1 backbone)', () => {
             });
           });
 
-          it('admits nobody whose departure has settled and who is no longer entitled', async () => {
+          // THE WHOLE COMMIT IS REFUSED, as in a conversation: accepting it with the admit dropped
+          // merged a leaf no seat holds into every member's tree (ADM-3 review, 2026-10-26).
+          it('refuses the whole commit for a person who is no longer entitled', async () => {
             await service.evictSeats('group-1', 'user-2', 'begin');
             await service.evictSeats('group-1', 'user-2', { settles: 1 });
             fetchSpy.mockResolvedValueOnce(entitled(false));
 
             await expect(admitUser2()).resolves.toMatchObject({
-              accepted: true,
-              refusedAdmits: [{ userId: 'user-2', deviceId: 'device-2', reason: 'not_entitled' }],
+              accepted: false,
+              reason: 'admit_refused',
+              userIds: ['user-2'],
             });
+            expect(groupUpdate).not.toHaveBeenCalled();
             expect(membershipInsertBuilder.values).not.toHaveBeenCalled();
           });
 
-          it('admits nobody whose departure is in progress', async () => {
+          it('refuses the whole commit for a person whose departure is in progress', async () => {
             await service.evictSeats('group-1', 'user-2', 'begin');
             fetchSpy.mockResolvedValueOnce(entitled(true));
 
             await expect(admitUser2()).resolves.toMatchObject({
-              accepted: true,
-              refusedAdmits: [
-                { userId: 'user-2', deviceId: 'device-2', reason: 'departure_in_progress' },
-              ],
+              accepted: false,
+              reason: 'admit_refused',
+              userIds: ['user-2'],
             });
+            expect(groupUpdate).not.toHaveBeenCalled();
             expect(membershipInsertBuilder.values).not.toHaveBeenCalled();
           });
 
