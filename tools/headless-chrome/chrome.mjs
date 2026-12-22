@@ -9,7 +9,7 @@
  * behaviour, when the second one was written.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -147,6 +147,8 @@ export async function until(fn, what, ms = 20_000) {
  * side is added before anything can throw. Returns `{ name, proc, exited, port, cdp, profile,
  * fault }`.
  *
+ * `side.stderrFile` is the caller's log of Chrome's stderr, removed by `closeChrome`.
+ *
  * `side.fault` is a promise that only ever REJECTS, with the proof that this side can no longer
  * answer: its Chrome exited, or - with `failOnPageError` - the page threw an uncaught exception or
  * logged an error (a script that would not load is a `Log.entryAdded` error, not an exception).
@@ -168,10 +170,13 @@ export async function launchChrome({
   readyMs = 20_000,
   failOnPageError = false,
   extraArgs = [],
+  stderrFile = null,
   abortOn = new Promise(() => {}),
 }) {
   rmSync(profile, { recursive: true, force: true });
   mkdirSync(profile, { recursive: true });
+  // `stderrFile`: Chrome's own log, kept for a caller that reports it when the browser stalls.
+  const errFd = stderrFile ? openSync(stderrFile, 'w') : null;
   const proc = spawn(
     chrome,
     [
@@ -195,8 +200,9 @@ export async function launchChrome({
       ...extraArgs,
       'about:blank',
     ],
-    { stdio: 'ignore' }
+    { stdio: ['ignore', 'ignore', errFd ?? 'ignore'] }
   );
+  if (errFd !== null) closeSync(errFd);
   const exited = new Promise((res) => proc.once('exit', res));
   let pageFailed = () => {};
   const fault = Promise.race([
@@ -209,7 +215,7 @@ export async function launchChrome({
   ]);
   // Observed by whoever races it; never an unhandled rejection when nobody is waiting.
   fault.catch(() => {});
-  const side = { name, proc, exited, port: 0, cdp: null, profile, fault };
+  const side = { name, proc, exited, port: 0, cdp: null, profile, fault, stderrFile };
   live.add(side);
   const guarded = (p) => Promise.race([p, fault, abortOn]);
   try {
@@ -310,4 +316,6 @@ export async function closeChrome(side, { live, keep = false, log = console.log 
   } catch (e) {
     log(`WARN ${side.name}: profile not removed yet (${e.code}), retried at the end of the run`);
   }
+  // The caller's copy of Chrome's stderr: read (if ever) before the close, so nothing lingers beside the profile.
+  if (side.stderrFile) rmSync(side.stderrFile, { force: true });
 }

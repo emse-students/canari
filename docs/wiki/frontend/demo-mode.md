@@ -120,3 +120,17 @@ The logs cannot say WHY (a hidden tab, a navigation swapped over the unlock, a c
 - every picture goes through `captureScreenshot` (`session.mjs`): the page must first answer two animation frames (a page that does not is named as "no frame", not as a screenshot stall), and a failure carries `pageVitals` - `document.visibilityState`, `hasFocus`, `readyState`, `performance.now()`, whether two frames still draw, and the target types (a stray extra page or worker shows there).
 
 No timeout was lengthened and nothing is retried more: the three-launch retry of `shootWithRetries` is the older, measured protection against a browser that never starts answering. If a stall still shows after this change, its log line names the layer; read it before touching anything else.
+
+### The screenshot that never answers survives the frame proof (2026-12-22)
+
+The 2026-12-20 change (unlock finished by two drawn frames, `bringToFront`, vitals) did not remove the stall: it recurred on main's own build (job 158087922767: `feed light phone`, three launches in a row; job 158065262600: `feed dark phone`, one launch, the retry passed). What the vitals now rule out, in both logs: not hidden (`visibility: visible`), not unfocused, `readyState: complete`, the main thread answers, **two animation frames still draw**, one extra target only (`browser_ui`, the new headless's own). Always the FIRST picture of a fresh phone-viewport profile, after the unlock settled, never a later screen: the page is alive and the compositor asks it for frames, but the readback of the picture never comes.
+
+That leaves the capture path itself. Candidates, none proven (no local reproduction: the stall is Linux-runner only, about one launch in a dozen (about one CI run in six, which shoots four launches), and a Windows Chrome did not show it):
+
+| Candidate | Which probe separates it |
+| --- | --- |
+| `--run-all-compositor-stages-before-draw` with mobile emulation: a capture waits for a stage that never completes | `captureNoSurface` answers while `captureAgain` does not -> drop the flag (the shot is then pinned by the other raster flags) |
+| A slow first capture of a cold software rasteriser (no GPU, 30 s too short) | `captureAgain` answers |
+| The browser process, or its GPU/viz process, is stuck or crashed | `layoutMetrics` or `browserVersion` do not answer, or the Chrome log tail names the process |
+
+So `captureScreenshot` now, after a stall, bounds-probes those four calls (`stallProbes`) and quotes the last 3 kB of Chrome's own stderr (`--enable-logging=stderr`, kept by `launchChrome`'s `stderrFile`, read back with `tailOf`), in the log line and in the error. Nothing was lengthened or retried more. Backlog: `p2-demo-shots-first-capture-stall`.

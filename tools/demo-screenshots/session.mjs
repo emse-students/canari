@@ -4,6 +4,7 @@
  * differ is pinned HERE, at the source, rather than tolerated afterwards: the time zone, the
  * viewport and scale, the colour scheme, motion, and the fonts (the app bundles its own).
  */
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { closeChrome, launchChrome, until } from '../headless-chrome/chrome.mjs';
 
@@ -39,6 +40,8 @@ const RASTER_FLAGS = [
   '--run-all-compositor-stages-before-draw',
   '--disable-checker-imaging',
   '--disable-image-animation-resync',
+  // Chrome's own log on stderr, kept in a file and quoted when a picture never comes (see `captureScreenshot`).
+  '--enable-logging=stderr',
 ];
 
 /** Disables every CSS animation and transition, caret blink included, before the page paints. */
@@ -116,7 +119,9 @@ export async function openDemo({ url, profileDir, theme, viewport, live, log = c
     live,
     log,
     extraArgs: RASTER_FLAGS,
+    stderrFile: `${join(profileDir, `${theme}-${viewport}`)}.chrome.log`,
   });
+  side.cdp.chromeLog = () => tailOf(`${side.profile}.chrome.log`);
   await configurePage(side, { theme, vp });
   return side;
 }
@@ -224,6 +229,48 @@ export async function pageDrawsFrames(cdp, log = console.log, { frameMs = 10_000
   }
 }
 
+/** The last `bytes` BYTES of a text file (a cut multi-byte character shows as a replacement mark), or the reason it cannot be read (a probe never throws, it reports). */
+export function tailOf(file, bytes = 3000) {
+  try {
+    const fd = openSync(file, 'r');
+    try {
+      const size = fstatSync(fd).size;
+      const length = Math.min(size, bytes);
+      const buf = Buffer.alloc(length);
+      readSync(fd, buf, 0, length, size - length);
+      return buf.toString('utf8');
+    } finally {
+      closeSync(fd);
+    }
+  } catch (e) {
+    return `unreadable (${e.message})`;
+  }
+}
+
+/**
+ * What still answers after a picture did not: the discriminator between the candidate causes, each
+ * bounded and read on its own. A plain second capture answering means the first was slow, not lost;
+ * one answering only with `fromSurface:false` (a render of the page without the compositor's surface)
+ * puts the cause in the surface readback; a `Page.getLayoutMetrics` or `Browser.getVersion` that does not
+ * answer puts it in the browser process, not in the capture.
+ */
+export async function stallProbes(cdp, ms = 5_000) {
+  const probe = async (method, params = {}) => {
+    try {
+      await sendWithin(cdp, method, params, ms);
+      return 'answered';
+    } catch (e) {
+      return `no answer (${e.message})`;
+    }
+  };
+  return {
+    layoutMetrics: await probe('Page.getLayoutMetrics'),
+    browserVersion: await probe('Browser.getVersion'),
+    captureAgain: await probe('Page.captureScreenshot', { format: 'png' }),
+    captureNoSurface: await probe('Page.captureScreenshot', { format: 'png', fromSurface: false }),
+  };
+}
+
 /**
  * The shooter's one screenshot: a PNG as base64, or an error that carries {@link pageVitals}. Before
  * asking for the picture the page must prove it still draws frames (two animation frames, a bounded
@@ -237,7 +284,11 @@ export async function captureScreenshot(cdp, log = console.log, { frameMs = 10_0
     return data;
   } catch (e) {
     const vitals = await pageVitals(cdp, vitalsMs);
+    vitals.probes = await stallProbes(cdp, vitalsMs);
+    // Chrome's own stderr (a crashed GPU or compositor process says so there), when the caller kept it.
+    const chromeLog = cdp.chromeLog?.();
     log(`demo-shots: capture failed (${e.message}); page vitals ${JSON.stringify(vitals)}`);
+    if (chromeLog !== undefined) log(`demo-shots: chrome log tail:\n${chromeLog}`);
     throw new Error(`${e.message}; page vitals ${JSON.stringify(vitals)}`, { cause: e });
   }
 }
