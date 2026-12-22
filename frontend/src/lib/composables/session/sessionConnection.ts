@@ -26,6 +26,8 @@ import { endSessionStatePersister } from './sessionStatePersisterEnd';
 import { resetSalonSendGate } from '$lib/utils/graine/salonSendGate';
 import { IdentitySplitError } from '$lib/stores/tokenIdentity.svelte';
 import { SessionExpiredError, SignOutInProgressError } from '$lib/stores/auth';
+import { AccountSuspendedError } from '$lib/stores/authErrors';
+import { isAccountSuspended } from '$lib/stores/accountSuspension';
 
 /** Connection watchdog duration - same value as RECOVERY_TIMEOUT_MS. */
 const CONNECTION_WATCHDOG_MS = RECOVERY_TIMEOUT_MS;
@@ -93,6 +95,12 @@ export function runGroupDiscoveryImpl(
 export function scheduleReconnectImpl(ctx: SessionContext, cb: ChatSessionCallbacks): void {
   if (!ctx.isLoggedIn()) return;
   ctx.setIsWsConnected(false);
+  // A SUSPENDED ACCOUNT IS THE THIRD PROOF that retrying is pointless (the server answers the same
+  // 403 to every attempt, until a lift the person learns by signing in again).
+  if (isAccountSuspended()) {
+    cb.log('[WS] Reconnect request refused - the account is suspended.');
+    return;
+  }
   // A PAUSED CONNECTION IS DOWN ON PURPOSE. The pause closed it; the foreground resume is what opens
   // the next one. A request arriving now - the platform's `online` event, the service's own
   // visibility hook - is answered with a line, never with a socket in a backgrounded app.
@@ -150,6 +158,10 @@ export async function attemptReconnectImpl(
     ctx.timers.reconnect = null;
   }
   if (!ctx.isLoggedIn() || ctx.isReconnecting()) return;
+  if (isAccountSuspended()) {
+    cb.log('[WS] Reconnect skipped - the account is suspended.');
+    return;
+  }
   if (!getIsTabLeader()) {
     cb.log('[TAB] Follower tab - reconnect skipped.');
     return;
@@ -213,6 +225,12 @@ export async function attemptReconnectImpl(
       cb.log('[AUTH] Session expired - redirecting to /login.');
       console.warn('[WS] Session expired, stopping reconnect loop');
       void gotoLoginAfterExpiry();
+      return;
+    }
+    // A SUSPENSION ENDS THE LADDER, and nothing else: no log-out, no redirect, no wipe (charter
+    // principle 2) - the person's screen is up and the stored identity stays for a lift.
+    if (err instanceof AccountSuspendedError) {
+      cb.log('[WS] Reconnect stopped - the account is suspended.');
       return;
     }
     if (err instanceof IdentitySplitError) {
@@ -308,6 +326,10 @@ export async function resumeConnectionImpl(
   // Lifted first, even logged out: the foreground is the one fact the pause was waiting for.
   ctx.setConnectionPaused(false);
   if (!ctx.isLoggedIn()) return;
+  if (isAccountSuspended()) {
+    appendLog('[LIFECYCLE] App in foreground - nothing re-armed: the account is suspended.');
+    return;
+  }
   // `prepared` is what the caller made the reconnect wait for, folded into this one line so a
   // resume still prints exactly one.
   appendLog(
@@ -334,6 +356,37 @@ export async function resumeConnectionImpl(
     return;
   }
   await attemptReconnectImpl(ctx, cb);
+}
+
+/**
+ * Stops the session's connection for a SUSPENSION: every timer, and the socket itself, closed
+ * (`pauseSocket`, which tells the gateway and lets go of it). Registered with `onAccountSuspended`, so
+ * it runs the moment any answer says the account is suspended. Unlike {@link pauseConnectionImpl} it
+ * does not set the pause flag - nothing resumes this: the guards of {@link scheduleReconnectImpl},
+ * {@link attemptReconnectImpl} and {@link resumeConnectionImpl} refuse while the suspension stands,
+ * and a sign-out after a lift starts a new session. Idempotent.
+ */
+export function stopConnectionForSuspensionImpl(ctx: SessionContext): void {
+  appendLog('[SUSPENSION] the account is suspended - closing the gateway socket, no reconnect');
+  if (ctx.timers.reconnect !== null) {
+    clearTimeout(ctx.timers.reconnect);
+    ctx.timers.reconnect = null;
+  }
+  if (ctx.timers.health !== null) {
+    clearInterval(ctx.timers.health);
+    ctx.timers.health = null;
+  }
+  if (ctx.timers.syncWatchdog !== null) {
+    clearInterval(ctx.timers.syncWatchdog);
+    ctx.timers.syncWatchdog = null;
+  }
+  stopConnectionWatchdogImpl(ctx);
+  try {
+    ctx.ensureMls().pauseSocket();
+  } catch (e) {
+    appendLog(`[SUSPENSION] the gateway socket could not be closed (no service yet): ${String(e)}`);
+  }
+  ctx.setIsWsConnected(false);
 }
 
 /**

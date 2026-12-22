@@ -161,7 +161,8 @@ describe('AuthController sessions', () => {
         confirmAfterSignIn: jest.fn().mockResolvedValue('none'),
       } as never,
       {} as never, // RestoreCredentialsService: no restore route here
-      {} as never // HandoffService: no handoff route here
+      {} as never, // HandoffService: no handoff route here
+      { suspensionOf: jest.fn().mockResolvedValue(null) } as never // AccountSuspensionService: nobody is suspended here
     );
   });
 
@@ -190,7 +191,8 @@ describe('AuthController sessions', () => {
           confirmAfterSignIn: jest.fn().mockResolvedValue('none'),
         } as never,
         {} as never, // RestoreCredentialsService: no restore route here
-        {} as never // HandoffService: no handoff route here
+        {} as never, // HandoffService: no handoff route here
+        { suspensionOf: jest.fn().mockResolvedValue(null) } as never // AccountSuspensionService: nobody is suspended here
       );
 
     const cookieOptionsFor = async (origin: string): Promise<Record<string, unknown>> => {
@@ -872,7 +874,8 @@ describe('AuthController sessions', () => {
           confirmAfterSignIn: jest.fn().mockResolvedValue(erasure.after),
         } as never,
         {} as never, // RestoreCredentialsService: no restore route here
-        {} as never // HandoffService: no handoff route here
+        {} as never, // HandoffService: no handoff route here
+        { suspensionOf: jest.fn().mockResolvedValue(null) } as never // AccountSuspensionService: nobody is suspended here
       );
     }
 

@@ -44,7 +44,7 @@ reason, no history (the changelog and git keep that).
 
 ## Product areas
 
-- People and access: [profiles and access](profiles-and-access.md), [association permissions](association-permissions.md), [sessions](sessions.md), [MiGallery notices](migallery-notices.md), [visitor sign-in](visitor-sign-in.md), [anonymous surface](anonymous-surface.md), [spaces and audiences](spaces-and-audiences-reform.md), [account erasure](account-erasure.md), [account restore](account-restore.md)
+- People and access: [profiles and access](profiles-and-access.md), [association permissions](association-permissions.md), [sessions](sessions.md), [MiGallery notices](migallery-notices.md), [visitor sign-in](visitor-sign-in.md), [anonymous surface](anonymous-surface.md), [spaces and audiences](spaces-and-audiences-reform.md), [account erasure](account-erasure.md), [account restore](account-restore.md), [account suspension](services/account-suspension.md)
 - Moderation: [moderation and blocking](moderation-and-blocking.md), [moderation authority](moderation-authority.md), [read-receipt privacy](read-receipt-privacy.md), [retention settings](retention-settings.md)
 - Money: [cotisations](cotisations.md), [Lydia API](lydia-api.md), [Lydia flow](lydia-contract-flux.md), [public paid forms](public-paid-forms-chantier.md), [Stripe archive](stripe-archive.md), [Cercle link](cercle-link.md)
 - Mail: [mail client](mail-client.md), [transport](mail-client-transport.md), [thread](mail-thread.md), [reactions](mail-reactions.md)

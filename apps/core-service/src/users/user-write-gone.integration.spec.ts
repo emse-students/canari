@@ -32,6 +32,7 @@ import { ProfileChange } from './entities/profile-change.entity';
 import { AdminFlagChange } from './entities/admin-flag-change.entity';
 import { ProfileCorrectionRequest } from './entities/profile-correction-request.entity';
 import { UsersService } from './users.service';
+import { AccountSuspensionService } from './account-suspension.service';
 import { ProfileEditService } from './profile-edit.service';
 import type { MiconnectEditorClient } from './miconnect-editor.client';
 import type { ReaderFeedPagesClient } from './reader-feed-pages.client';
@@ -81,7 +82,12 @@ maybe('a user write against PostgreSQL', () => {
       set: (k: string, v: string) => (headers[k] = v),
       status: () => ({ send: () => undefined, json: () => undefined }),
     } as unknown as Response;
-    const req = { headers: { authorization: `Bearer ${token}` } } as unknown as Request;
+    // `get` as Express answers it: verify reads `x-original-uri` through it (the socket credential).
+    const reqHeaders: Record<string, string> = { authorization: `Bearer ${token}` };
+    const req = {
+      headers: reqHeaders,
+      get: (name: string) => reqHeaders[name.toLowerCase()],
+    } as unknown as Request;
     await auth.verify(req, res);
     return headers;
   };
@@ -227,7 +233,8 @@ maybe('a user write against PostgreSQL', () => {
       { enabled: false } as never,
       erasure as never,
       unused,
-      {} as never // HandoffService: no handoff route here
+      {} as never, // HandoffService: no handoff route here
+      new AccountSuspensionService(ds)
     );
   }, 60_000);
 

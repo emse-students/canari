@@ -32,6 +32,8 @@ export interface UsageView {
   weeks: UsagePeriod[];
   months: UsagePeriod[];
   hours: { from: string; to: string; cells: number[][] };
+  /** Distinct people over the rolling 30 Paris days ending today; absent from an older server. */
+  active30d?: { from: string; to: string; people: number };
 }
 
 /** The seven categories, in the server's order (`libs/contracts/usage-dashboard.json`). */

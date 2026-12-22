@@ -751,23 +751,30 @@
           qu'une erreur puisse être réparée ; ce n'est jamais réécrit et vous pouvez écrire une
           nouvelle bio. Le texte effacé est supprimé au bout de 90 jours ; il reste alors seulement
           la trace de l'acte (qui, sa fonction, le motif, la date), qui disparaît avec votre compte.
-          Chaque acte de modération (masquer, supprimer, couper un direct, restreindre un compte,
-          traiter un signalement, ouvrir un contenu non publié pour le modérer...) est inscrit dans
-          un journal : l'acte, qui l'a fait et à quel titre, le contenu ou la personne visés, le
-          lieu (l'association, le BDE ou l'institution), le motif s'il y en a un, la date. Ce
-          journal est lu par les autres modérateurs du même lieu et par l'administration de la
-          plateforme. Une personne ne lit pas les actes qui visent son compte ou ses publications et
-          directs ; pour un commentaire ou une ligne de chat, le journal ne garde pas son auteur
-          mais la publication ou le direct où il se trouvait, que seul leur auteur ne lit pas. Il
-          est supprimé au bout de 90 jours, et votre nom en sort à la suppression de votre compte.
-          Quand un modérateur ou l'administration masque ou supprime votre publication, votre
-          commentaire ou votre rediffusion, ou restreint votre compte, une notification de l'app
-          vous dit quel lieu (l'administration de Canari, un BDE ou une institution) est à l'origine
-          de l'acte et, s'il y en a un, le motif, jamais la personne qui l'a décidé ; elle est
-          écrite à partir de ce journal, n'est jamais envoyée sur votre téléphone, se désactive dans
-          les réglages de notifications (« Avis de modération »), ce qui ne retire pas les avis déjà
-          affichés, et est conservée comme vos autres notifications ; celle d'un CanaReel survit à
-          la suppression du CanaReel.
+          Un administrateur de la plateforme peut suspendre votre compte dans Canari seulement
+          (MiConnect n'est pas concerné), pour un motif écrit qui vous est montré avec la date : vos
+          sessions s'arrêtent, mais rien de vos messages ni de vos appareils n'est lu ni effacé, les
+          autres membres de vos conversations n'en sont pas informés, et la levée de la suspension
+          vous laisse retrouver votre compte en vous reconnectant. La suspension et sa levée sont
+          inscrites (qui, pour qui, le motif, la date), pour l'administration de la plateforme
+          seule, et cette trace disparaît avec votre compte. Chaque acte de modération (masquer,
+          supprimer, couper un direct, restreindre un compte, traiter un signalement, ouvrir un
+          contenu non publié pour le modérer...) est inscrit dans un journal : l'acte, qui l'a fait
+          et à quel titre, le contenu ou la personne visés, le lieu (l'association, le BDE ou
+          l'institution), le motif s'il y en a un, la date. Ce journal est lu par les autres
+          modérateurs du même lieu et par l'administration de la plateforme. Une personne ne lit pas
+          les actes qui visent son compte ou ses publications et directs ; pour un commentaire ou
+          une ligne de chat, le journal ne garde pas son auteur mais la publication ou le direct où
+          il se trouvait, que seul leur auteur ne lit pas. Il est supprimé au bout de 90 jours, et
+          votre nom en sort à la suppression de votre compte. Quand un modérateur ou
+          l'administration masque ou supprime votre publication, votre commentaire ou votre
+          rediffusion, ou restreint votre compte, une notification de l'app vous dit quel lieu
+          (l'administration de Canari, un BDE ou une institution) est à l'origine de l'acte et, s'il
+          y en a un, le motif, jamais la personne qui l'a décidé ; elle est écrite à partir de ce
+          journal, n'est jamais envoyée sur votre téléphone, se désactive dans les réglages de
+          notifications (« Avis de modération »), ce qui ne retire pas les avis déjà affichés, et
+          est conservée comme vos autres notifications ; celle d'un CanaReel survit à la suppression
+          du CanaReel.
         </dd>
       </div>
       <div>

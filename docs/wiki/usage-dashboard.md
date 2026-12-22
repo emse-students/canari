@@ -177,6 +177,7 @@ Redis or a database that cannot be read is a 503, never an empty dashboard:
   days:   [{ start, people: { all, categories: {..}, versions: {..} }, activity: { messages, .. } }],
   weeks:  [{ start, people: {..} }],
   months: [{ start, people: {..} }],
+  active30d: { from: 'YYYY-MM-DD', to: 'YYYY-MM-DD', people: number },
   hours:  { from: 'YYYY-MM-DD', to: 'YYYY-MM-DD', cells: number[7][24] } }
 ```
 
@@ -185,6 +186,18 @@ id, no per-person field. `hours.cells[d][h]` is the MEAN number of distinct peop
 Paris hour `h` of weekday `d` (0 = Monday) over the 28 complete days before today - read live from the
 hour keys, each local hour visited once (the autumn hour that happens twice is one key; the spring
 hour that does not exist is not averaged as a zero).
+
+### Active in the last 30 days: a union, nothing added
+
+`active30d` is the distinct people of the 30 Paris days ending today (today and the 29 before), asked as ONE
+`PFCOUNT` over those days' `usage:people:{day}` keys (`readActivePeople`, `usage/usage-read.ts`). A HyperLogLog union
+counts a person once however many days they came, and the daily keys already live 40 days
+(`USAGE_DAY_KEY_TTL_SECS`; the window must stay under it, asserted), so **the smallest durable state that answers it
+is the one already kept: no key, no table, no migration**, and no clock decides - the window is a list of days. The
+figure is read live from Redis (it is not folded: a rolling window has no calendar period to hang a row on), so
+it is as exact as the day counts (the HyperLogLog's standard error, under one percent at this size) and carries the
+same rotation caveat as every other keyed figure. It serves the Accounts section of `/admin/usage`, which used to show the
+calendar month's people because this figure did not exist. Charter principle 3: a count of people, never a person.
 
 ## The page: `/admin/usage`
 

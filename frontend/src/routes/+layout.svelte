@@ -75,6 +75,7 @@
   import { bootSessionBlocks } from '$lib/stores/bootSession.svelte';
   import { appLockHeldForCall } from '$lib/stores/callAnswerUnlock.svelte';
   import PlatformGateOverlay from '$lib/components/shared/PlatformGateOverlay.svelte';
+  import AccountSuspendedOverlay from '$lib/components/shared/AccountSuspendedOverlay.svelte';
   import IdentitySplitOverlay from '$lib/components/shared/IdentitySplitOverlay.svelte';
   import MaintenanceAdminBanner from '$lib/components/shared/MaintenanceAdminBanner.svelte';
   import {
@@ -1010,6 +1011,7 @@
   <a href="#main-content" class="skip-link">{m.layout_skip_to_content()}</a>
 
   <PlatformGateOverlay />
+  <AccountSuspendedOverlay />
   <IdentitySplitOverlay />
 
   <!-- The swipe gesture's touch listeners are bound to this node in script, and only on a screen that

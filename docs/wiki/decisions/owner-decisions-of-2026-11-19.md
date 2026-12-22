@@ -57,7 +57,7 @@ Recorded so that no question answered here is asked again. The owner took them i
    - The lead may reset one TEST account's terms acceptance on MiConnect for the terms-prompt reading, logged and reverted after.
    - The guest-payment reading on dev is waived: *"tout fonctionne"*.
 
-30. **A platform admin can suspend an account, in Canari only**, in `1.9.0` ([entry](../backlog.d/admin-people-and-observatory.md#a-platform-admin-suspends-an-account-in-canari-only-owner-2026-11-19)).
+30. **A platform admin can suspend an account, in Canari only**, in `1.9.0` ([built 2026-12-22](../services/account-suspension.md)).
 31. **A Lydia Responsable may not leave the association before handing over to another member** ([entry](../backlog.d/forms-payments-and-shop.md#p2---a-lydia-cashier-add-binds-the-person-and-not-the-number-and-overwrites-a-number-lydia-already-knows), item 7).
 32. **An institution's "Personnel" calendar event reaches the staff of its ticked campuses**, as posts do, in `1.8.0` ([entry](../profiles-and-access.md#an-institutions-reach-per-calendar-event-as-built-owner-2026-11-13)).
 33. **A device that dropped a frame does not tell its user.** The server reports the drop to the team.
