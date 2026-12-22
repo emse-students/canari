@@ -9562,7 +9562,16 @@
   "admin_sessions_end_hint": "Signs the person out of all their devices without suspending the account: they can sign in again right away.",
   "admin_sessions_end_confirm": "End all of {name}'s sessions? The person will have to sign in again on each of their devices.",
   "admin_sessions_end_button": "End the sessions",
-  "admin_sessions_end_done": "{count} session(s) ended.",
+  "admin_sessions_end_done": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} session ended.",
+        "countPlural=other": "{count} sessions ended."
+      }
+    }
+  ],
   "admin_usage_accounts_active_30d": "Active in the last 30 days",
   "admin_status_services_heading": "Services",
   "admin_status_service_core": "Accounts and sign-in",

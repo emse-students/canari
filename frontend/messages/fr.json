@@ -9562,7 +9562,16 @@
   "admin_sessions_end_hint": "Déconnecte la personne de tous ses appareils sans suspendre le compte : elle peut se reconnecter tout de suite.",
   "admin_sessions_end_confirm": "Fermer toutes les sessions de {name} ? La personne devra se reconnecter sur chacun de ses appareils.",
   "admin_sessions_end_button": "Fermer les sessions",
-  "admin_sessions_end_done": "{count} session(s) fermée(s).",
+  "admin_sessions_end_done": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} session fermée.",
+        "countPlural=other": "{count} sessions fermées."
+      }
+    }
+  ],
   "admin_usage_accounts_active_30d": "Actifs ces 30 derniers jours",
   "admin_status_services_heading": "Services",
   "admin_status_service_core": "Comptes et connexion",
