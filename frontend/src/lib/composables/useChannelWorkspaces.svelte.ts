@@ -92,6 +92,7 @@ import {
   type DelegatedCommitExecutors,
 } from '$lib/utils/chat/tabCommitDelegation';
 import { requestCommunityHistory } from '$lib/utils/graine/repair';
+import { readOpenedState, resolveListedNames } from '$lib/utils/graine/stateReader';
 import { orderByIds } from '$lib/utils/chat/channelOrder';
 import { GraineSealUnavailableError } from '$lib/utils/graine/sealUnavailable';
 import {
@@ -707,6 +708,17 @@ export function useChannelWorkspaces() {
     }
     if (join.failed) throw join.error;
     assertListingSession(session, `the salon entries of ${workspaceId}`);
+    // THE LISTS READ THEIR NAMES FROM THE DEVICE'S OPENED RECORDS (sealed-names, slice E2). Started
+    // here, beside the salon entries, and never awaited: the rows are already drawn from the
+    // plaintext, the records only correct a name, and a read that fails leaves the plaintext.
+    void applyOpenedNames(
+      ctx,
+      sidebarWorkspace,
+      workspaceId,
+      salons.map((salon) => salon.actualId),
+      session,
+      epochAtRequest
+    );
     for (const { actualId, isPrivate, viewerHasAccess } of salons) {
       if (goneSinceRequest()) {
         removedSinceRequest(ctx, 'community', sidebarWorkspace.id, epochAtRequest);
@@ -732,6 +744,73 @@ export function useChannelWorkspaces() {
       assertListingSession(session, `the salon ${actualId}`);
       // ENTERED: a send typed into this salon before the walk reached it goes now (`salonSendGate`).
       openSalonSendGate(actualId);
+    }
+  }
+
+  /**
+   * Replaces the community and salon names a listing just drew with the ones this device's OPENED
+   * state records say (sealed-names, slice E2), where the rules of `listedName` allow it. Never
+   * throws: a record that cannot be read leaves the plaintext, logged. A name heard live after the
+   * listing was asked stays (the ledger), and so does a community that has since gone.
+   */
+  async function applyOpenedNames(
+    ctx: ChannelWorkspaceContext,
+    sidebarWorkspace: ChannelSidebarWorkspace,
+    workspaceId: string,
+    salonIds: readonly string[],
+    session: number,
+    epochAtRequest: number
+  ): Promise<void> {
+    try {
+      const state = await readOpenedState(workspaceId);
+      if (!state) return;
+      assertListingSession(session, `the opened names of ${workspaceId}`);
+      if (ledger.learnedSince(communityLedgerKey(sidebarWorkspace.id), epochAtRequest) === 'gone') {
+        return;
+      }
+      const current = channelWorkspaces.find((item) => item.id === sidebarWorkspace.id);
+      if (!current) return;
+      const change = resolveListedNames(state, {
+        workspaceName: current.name,
+        // Only the salons whose row is still drawn: a row removed meanwhile is not drawn back.
+        salons: salonIds.flatMap((id) => {
+          const row = current.channels.find((ch) => ch.id === `channel_${id}`);
+          return row ? [{ id, name: row.name }] : [];
+        }),
+      });
+      if (change.workspaceName !== null) {
+        ctx.log(`[STATE] community ${workspaceId.slice(0, 8)} is named from its opened record`);
+        channelWorkspaces = channelWorkspaces.map((item) =>
+          item.id === current.id ? { ...item, name: change.workspaceName as string } : item
+        );
+      }
+      for (const [id, name] of change.salons) {
+        if (!name) continue;
+        const rowId = `channel_${id}`;
+        ctx.log(`[STATE] salon ${id.slice(0, 8)} is named from its opened record`);
+        // The ledger-guarded merge: a rename heard live after the listing was asked is kept.
+        upsertChannelRow(
+          sidebarWorkspace.id,
+          { id: rowId, name } as ChannelSidebarItem,
+          epochAtRequest
+        );
+        const conversation = ctx.conversations.get(rowId);
+        if (conversation && !ledger.fieldHeardSince(rowId, 'name', epochAtRequest)) {
+          ctx.conversations.set(
+            rowId,
+            buildConversationRow({
+              id: rowId,
+              lifecycle: 'active',
+              identity: { contactName: rowId, displayName: name },
+              existing: conversation,
+            })
+          );
+        }
+      }
+    } catch (error) {
+      ctx.log(
+        `[STATE] the opened names of ${workspaceId.slice(0, 8)} were not applied: ${String(error)}`
+      );
     }
   }
 

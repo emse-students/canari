@@ -880,6 +880,10 @@ step 5.
    nulling `channel_workspaces.name`, `channel_workspaces.slug` and `channels.name`, and dropping the
    slug's unique index, with a before and after count.
 
+## Slice E2 - the readers move to the device
+
+The slicing (every reader, in order) and E2a as built are on [their own page](sealed-names-slice-e2.md).
+
 ## Slice E1 - the design
 
 The design of slice E1 (a sealed state record is a Graine v2 message of a one-message session) lives on [part 1](sealed-names-slice-e1-design.md) and [part 2](sealed-names-slice-e1-protocol.md).
