@@ -2963,7 +2963,7 @@ request is READ at Lydia by its order_ref (below) - resuming it blind would make
 request for one answer repeatable. **The decision reads a
 CODE, never a status class** (`coreRefusedRequest`, `CHECKOUT_REFUSAL_CODES` in
 `apps/social-service/src/common/core-payment-error.ts`, review of #3949): only `PAYMENT_PROVIDER_REFUSED`,
-`LYDIA_BUSINESS_NOT_VALIDATED`, `LYDIA_BUSINESS_BLOCKED`, `AMOUNT_OUT_OF_RANGE` and
+`LYDIA_BUSINESS_NOT_VALIDATED`, `LYDIA_BUSINESS_BLOCKED`, `LYDIA_PROVIDER_UNKNOWN` (error 104), `AMOUNT_OUT_OF_RANGE` and
 `CHECKOUT_REQUEST_INVALID` (core refused the payload, the payer e-mail, the lifetime or its own
 configuration BEFORE calling Lydia) - each a 400 core answers on a fact it holds - mean "nothing
 created". A 401/403 (the internal secret: a misconfiguration, left unknown because that reading fails

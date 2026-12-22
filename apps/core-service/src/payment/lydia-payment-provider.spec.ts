@@ -887,7 +887,7 @@ describe('LydiaPaymentProvider - a request/do refused on the Business itself (lo
   });
 
   it('error 104 names OUR Provider token: typed LYDIA_PROVIDER_UNKNOWN, logged at ERROR, no Business state', async () => {
-    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     mockedAxios.post.mockResolvedValue({ data: { error: '104', message: 'Provider inconnu' } });
     const outcome = makeProvider().createCheckoutSession(request);
@@ -898,6 +898,8 @@ describe('LydiaPaymentProvider - a request/do refused on the Business itself (lo
     expect(error).toHaveBeenCalledWith(
       'our Lydia Provider token is refused by Lydia (104) - every payment is down until it is replaced'
     );
+    // ONE accusing line: no WARN from postForm for this code on request/do.
+    expect(warn.mock.calls.filter(([m]) => String(m).includes('refused by Lydia'))).toEqual([]);
     expect(mockedAxios.post.mock.calls).toHaveLength(1);
   });
 });

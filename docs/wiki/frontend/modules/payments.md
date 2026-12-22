@@ -903,6 +903,8 @@ after error 5) updates the cause and its date, with no transition and no second 
   "no earlier marking on record">; managers told next` (`at the first request Lydia issues on it` after a bridge switch), or `managers not notified (notices off by
   switch, LYDIA_PAYMENTS_NOTIFICATIONS_ENABLED)` when the kill switch is off. The anomalies
   of this path keep their level: the clear of a Lydia refusal and the bridge switch at WARN, the revert at ERROR.
+- **Error 104 is deliberately NOT a revert**: it names our Provider token, a platform failure, so it
+  changes no readiness and switches no bridge ([decision](../../decisions/2026-12-22/lydia-104-is-our-provider-token.md)).
 - **Reverted** when `request/do` answers **error 5** (not validated; core's typed
   `LYDIA_BUSINESS_NOT_VALIDATED`) or **2701** (blocked; `LYDIA_BUSINESS_BLOCKED`), from the shop and
   from a form (member or guest): the unissued attempt is released, then the HOLDER of the vendor token
