@@ -63,7 +63,7 @@ export const notifNav = {
     appendLog(`[TAP #${landingSeq}] ${from} on ${id.slice(0, 8)}`);
     pendingConvoId = id;
     landingFrom = from;
-    advanceSelectionTurn();
+    advanceSelectionTurn('landing');
     dropCarriedConversation({ label: `${id.slice(0, 8)}...`, from, how: 'landing' });
   },
   /** What published the current landing - a notification click, a deep link, a share, a tap. */

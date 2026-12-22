@@ -1,5 +1,5 @@
 /**
- * A SELECTION THAT ENDS A FLOW NEVER OVERRIDES A NEWER GESTURE OF THE READER.
+ * A SELECTION THAT ENDS A FLOW NEVER OVERRIDES A NEWER GESTURE OF THE READER, OR A NEWER LANDING.
  *
  * Some selections end a flow that awaits first: a group or a DM created (through the leader when
  * this tab follows, which can wait out a whole leader reload), "Mes notes", a community created and
@@ -22,11 +22,21 @@ import type { SelectionCause } from './selectionCause';
 let gestures = 0;
 
 /**
- * Says the reader just made a gesture. Called by `noteReaderGesture` and `notifNav.navigate` - never
- * by a selection that completes an earlier one.
+ * What advanced the turn: the reader's own press (`gesture`), or a landing another surface
+ * published (`landing`: a notification, an OS link, a share). Both end a flow's pending selection,
+ * but they are different facts, so the skipped selection's line names which one it met.
  */
-export function advanceSelectionTurn(): void {
+export type TurnCause = 'gesture' | 'landing';
+
+let lastCause: TurnCause = 'gesture';
+
+/**
+ * Says the turn moved on. Called by `noteReaderGesture` (`gesture`) and `notifNav.navigate`
+ * (`landing`) - never by a selection that completes an earlier one.
+ */
+export function advanceSelectionTurn(cause: TurnCause): void {
   gestures += 1;
+  lastCause = cause;
 }
 
 /** A flow's right to select, captured at its gesture. */
@@ -45,7 +55,7 @@ export function captureSelectionTurn(): SelectionTurn {
       if (gestures !== seen) {
         Log.d(
           'SELECT',
-          `${key.slice(0, 8)}... not selected (from=${from}) - the reader made a newer gesture while the flow ran`
+          `${key.slice(0, 8)}... not selected (from=${from}) - a newer ${lastCause} came while the flow ran`
         );
         return false;
       }

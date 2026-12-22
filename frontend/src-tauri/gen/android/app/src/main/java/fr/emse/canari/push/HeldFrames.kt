@@ -416,7 +416,10 @@ object HeldFrames {
          * wakes after it.
          */
         COLD_ONLY,
-        /** The MLS state lock was held - a fact about the lock, not the frame: kept, the job retries. */
+        /**
+         * The MLS state lock was held, or the SYSTEM SERVER failed a post ([afterThrow]) - a fact about
+         * the device, not the frame: kept, the job retries.
+         */
         STATE_BUSY,
         /**
          * The frame decrypted to no message at all (a commit, key material - [UnshownReason.CONTROL_FRAME]):
@@ -459,6 +462,16 @@ object HeldFrames {
     /** The generic lines of [frame] the shade still holds - the ones the real line must replace. */
     fun stillShown(frame: HeldFrame, shownStamps: Set<Long>): Set<Long> =
         frame.placeholderStamps.filterTo(LinkedHashSet()) { it in shownStamps }
+
+    /**
+     * WHAT A REPLAY THAT THREW COMES TO. A throw is a verdict on the frame (FAILED: settled, said at
+     * error) EXCEPT when the system server failed the post - `NotificationManager.notify` rethrows the
+     * binder's `RemoteException` as a RuntimeException, a `DeadSystemException` when the system died:
+     * that says nothing of this frame, so it is kept for the job's retry and the frame is not lost.
+     * [systemServerFailed] is read at the catch (`SystemServerFailures`), where Android is in reach.
+     */
+    fun afterThrow(systemServerFailed: Boolean): Replay =
+        if (systemServerFailed) Replay.STATE_BUSY else Replay.FAILED
 
     /** Whether the frame stays in the store after [replay]: only for what says nothing about the frame. */
     fun keeps(replay: Replay): Boolean =

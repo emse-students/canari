@@ -50,6 +50,11 @@ export interface UserProfile {
    * absent is unknown, never "not linked".
    */
   alumniLinked?: boolean | null;
+  /**
+   * `true` on a batch answer for an Alumni duplicate waiting for its merge (D56): the same person
+   * as its target, never offered by a person picker. Absent otherwise.
+   */
+  merging?: boolean;
   /** Media ID of the uploaded avatar, or `null` if using the generated placeholder. */
   avatarMediaId: string | null;
   bio: string | null;

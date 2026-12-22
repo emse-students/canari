@@ -287,6 +287,7 @@ import {
   roomToKeep,
 } from '$lib/mls-client/keptKeyGroupFrames';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
+import { swallowed, routineFailure } from '$lib/utils/swallowed';
 import { Log } from '$lib/utils/Log';
 import { recordAbandonedDevice, retireAbandonedDevices } from '$lib/mls-client/abandonedDevices';
 import { forgetRefusedDevicesOf } from '$lib/mls-client/refusedDevices';
@@ -3387,7 +3388,9 @@ export abstract class BaseMlsService implements IMlsService {
         return this.settleMailbox();
       }
       // Ends by awaiting `settleMailbox` itself, so this is the whole barrier and not a step of it.
-      return this.fetchPendingMessages().catch(() => {});
+      return this.fetchPendingMessages().catch(
+        swallowed('PENDING', 'the mailbox barrier pull', 'w', routineFailure)
+      );
     }
     return this.settleMailbox();
   }

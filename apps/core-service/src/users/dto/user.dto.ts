@@ -162,6 +162,11 @@ export class PublicUserDto {
    * profile only (`GET /users/me`).
    */
   alumniLinked?: boolean | null;
+  /**
+   * `true` when the account is the DUPLICATE of an open Alumni merge (D56), served by the batch read
+   * only so a roster-fed picker can leave it out as the search does; absent otherwise.
+   */
+  merging?: true;
 }
 
 /**

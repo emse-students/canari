@@ -206,6 +206,19 @@ class HeldFramesTest {
         assertEquals(HeldFrames.RunEnd.DONE, HeldFrames.runEnd(listOf(Replay.FAILED)))
     }
 
+    /**
+     * A POST THE SYSTEM SERVER FAILED IS NOT A VERDICT ON THE FRAME: `notify` rethrows the binder's
+     * RemoteException (a DeadSystemException when the system died), which says nothing of the frame.
+     * It is kept for the job's retry and never settled as FAILED, which would lose the message.
+     */
+    @Test
+    fun `a throw from the system server keeps the frame, any other throw settles it`() {
+        assertEquals(Replay.STATE_BUSY, HeldFrames.afterThrow(systemServerFailed = true))
+        assertTrue(HeldFrames.keeps(HeldFrames.afterThrow(systemServerFailed = true)))
+        assertEquals(Replay.FAILED, HeldFrames.afterThrow(systemServerFailed = false))
+        assertFalse(HeldFrames.keeps(HeldFrames.afterThrow(systemServerFailed = false)))
+    }
+
     // --- A wake-up push whose fetch never reached the server (2026-12-03) -------------------------
 
     private fun wakeFields(queued: String = "q1", silent: Boolean = false) =

@@ -51,17 +51,24 @@ class FakeObserver {
 }
 
 let decodes: (src: string) => boolean = () => true;
+/** Every URL a probe was asked about, in order. */
+let probed: string[] = [];
+/** A URL whose verdict is held back until `release` is called. */
+let held: { match: string; release: (() => void) | null } | null = null;
 class FakeImage {
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
   naturalWidth = 0;
   set src(value: string) {
-    queueMicrotask(() => {
+    probed.push(value);
+    const answer = () => {
       if (decodes(value)) {
         this.naturalWidth = 64;
         this.onload?.();
       } else this.onerror?.();
-    });
+    };
+    if (held && value.includes(held.match)) held.release = answer;
+    else queueMicrotask(answer);
   }
 }
 
@@ -85,6 +92,8 @@ const banner = (target: HTMLElement) =>
 beforeEach(() => {
   payloadImage = WIDE;
   decodes = () => true;
+  probed = [];
+  held = null;
   FakeObserver.last = null;
   vi.stubGlobal('IntersectionObserver', FakeObserver);
   vi.stubGlobal('Image', FakeImage);
@@ -112,5 +121,23 @@ describe('LinkPreviewCard hero, MiGallery album', () => {
     decodes = (src) => !src.includes(encodeURIComponent(WIDE));
     const target = await mountHero();
     await vi.waitFor(() => expect(banner(target)?.getAttribute('src')).toBe(proxied(SQUARE)));
+  });
+
+  it('probes the wide cover ONCE: it is the Open Graph picture, not a second image', async () => {
+    const target = await mountHero();
+    await vi.waitFor(() => expect(banner(target)?.getAttribute('src')).toBe(proxied(WIDE)));
+    expect(probed.filter((src) => src === proxied(WIDE))).toHaveLength(1);
+  });
+
+  it('never draws the square while the wide cover is still being proven (no swap flash)', async () => {
+    held = { match: encodeURIComponent(WIDE), release: null };
+    const target = await mountHero();
+    await vi.waitFor(() => expect(held?.release).not.toBeNull());
+    // The square has answered by now; the banner waits for the wide cover's verdict.
+    await Promise.resolve();
+    flushSync();
+    expect(banner(target)).toBeNull();
+    held!.release!();
+    await vi.waitFor(() => expect(banner(target)?.getAttribute('src')).toBe(proxied(WIDE)));
   });
 });

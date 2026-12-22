@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { fetchJsonUnderProgressDeadline, StalledRequestError } from './progressDeadline';
 
 /**
@@ -139,6 +140,21 @@ describe('fetchJsonUnderProgressDeadline', () => {
     // An unread body holds the connection open, and a status is an ANSWER - there is nothing here
     // to wait for and nothing to parse.
     expect(cancel).toHaveBeenCalled();
+  });
+
+  it('answers the status AND says at debug that releasing the refusal body failed', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    const cancel = vi.fn().mockRejectedValue(new Error('already released'));
+    const fetchFn = vi
+      .fn()
+      .mockResolvedValue(
+        responding({ ok: false, status: 503, body: { cancel } as unknown as ReadableStream })
+      );
+    await expect(run(fetchFn, 1_000)).resolves.toMatchObject({ ok: false, status: 503 });
+    expect(debug.mock.calls.some((c) => String(c[0]).includes('releasing a refusal body'))).toBe(
+      true
+    );
+    debug.mockRestore();
   });
 
   // WHO ANSWERED travels with the status: a portal's 511 is not the server's refusal.

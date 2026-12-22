@@ -26,6 +26,7 @@ import { installSvelteWarningAudit } from '$lib/utils/svelteWarningAudit';
 import { redactConsoleProse } from '$lib/utils/appLogRedact';
 import { captureConsoleLine, installAppLogFlushTriggers } from '$lib/utils/appLog';
 import { apiServiceOrigins } from '$lib/utils/apiUrl';
+import { swallowed } from '$lib/utils/swallowed';
 import { createRoutedFetch } from '$lib/utils/fetchRouting';
 import { conformNativeFetch } from '$lib/utils/transportFailure';
 import { handleClientError } from '$lib/navigation/handleClientError';
@@ -286,9 +287,9 @@ if (isTauriRuntime()) {
         () => apiServiceOrigins()
       );
     })
-    .catch(() => {
-      // May fail during an in-flight page reload; the next load will retry.
-    });
+    // May fail during an in-flight page reload; the next load will retry. Said, because until then
+    // every request goes through the WebView's own fetch instead of the plugin's.
+    .catch(swallowed('hooks', 'routing fetch through the Tauri HTTP plugin'));
 }
 
 // ════════════════════════════════════════════════════════════════════════════

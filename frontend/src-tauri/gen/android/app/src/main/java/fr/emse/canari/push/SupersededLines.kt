@@ -49,15 +49,22 @@ object SupersededLines {
      * THE INSTANTS A POST'S QUICK ACTIONS CARRY (2026-11-25): "Marquer comme lu" marks the
      * conversation read up to them, and the reply answers them. A line inserted at its place is not
      * the newest - lines that arrived after its generic stand-in are below it - so its own instants
-     * would leave those newer messages unread. The actions then carry the NEWEST line's instants, as
-     * the silent re-post does; an appended line is the newest and carries its own.
+     * would leave those newer messages unread. The actions then carry the LARGEST instants across
+     * every shown line, as the silent re-post does; an appended line is the newest and carries its own.
+     *
+     * THE MAXIMUM ACROSS THE LINES, never the last line's pair: a placeholder is the newest line with
+     * no sent instant (it knows only the server's), and reading the last line alone fell back to the
+     * posted, OLDER, pair - "Marquer comme lu" then named an older instant than a line on screen. Each
+     * instant is maximised on its own, so a line carrying only one of them still counts for it.
      *
      * @param posted the posted line's (sentAt, serverAt)
-     * @param newest the newest line's (sentAt, serverAt), null when it carries none
+     * @param shown every shown line's (sentAt, serverAt); a line carrying none is (0, 0)
      * @param insertedInPlace whether the posted line went in above the newest one
      */
-    fun actionInstants(posted: Pair<Long, Long>, newest: Pair<Long, Long>?, insertedInPlace: Boolean): Pair<Long, Long> =
-        if (insertedInPlace && newest != null && newest.first > 0L) newest else posted
+    fun actionInstants(posted: Pair<Long, Long>, shown: List<Pair<Long, Long>>, insertedInPlace: Boolean): Pair<Long, Long> =
+        if (!insertedInPlace) posted
+        else maxOf(posted.first, shown.maxOfOrNull { it.first } ?: 0L) to
+            maxOf(posted.second, shown.maxOfOrNull { it.second } ?: 0L)
 
     /** One line of the shade as the builder re-reads it: its instant, who and when it names, and whether it is a stand-in. */
     data class ShadeLine(val timestamp: Long, val identity: AlertedMessage.Identity, val placeholder: Boolean)

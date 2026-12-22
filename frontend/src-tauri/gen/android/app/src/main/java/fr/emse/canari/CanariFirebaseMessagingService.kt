@@ -5072,8 +5072,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     // instants, or "Marquer comme lu" would leave the lines below it unread.
                     val (actionSentAt, actionServerAt) = SupersededLines.actionInstants(
                         posted = sentAt to serverAt,
-                        newest = style.messages.lastOrNull()?.extras?.let {
-                            it.getLong(LINE_SENT_AT, 0L) to it.getLong(LINE_SERVER_AT, 0L)
+                        shown = style.messages.map {
+                            (it.extras.getLong(LINE_SENT_AT, 0L)) to it.extras.getLong(LINE_SERVER_AT, 0L)
                         },
                         insertedInPlace = insertedInPlace,
                     )
@@ -8102,7 +8102,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                             replayWakeFrameOnLane(held, step.fields)
                         } catch (e: Throwable) {
                             failure = "threw at ${throwableSite(e)}"
-                            HeldFrames.Replay.FAILED
+                            HeldFrames.afterThrow(SystemServerFailures.isOne(e))
                         }
                         finishHeldWake(held, replay, failure, verdict)
                     }

@@ -193,7 +193,32 @@ export class UsersService implements OnModuleInit {
   async findManyPublic(ids: string[]): Promise<PublicUserDto[]> {
     if (ids.length === 0) return [];
     const users = await this.userRepository.find({ where: { id: In(ids) } });
-    return users.map((user) => this.toPublicDto(user));
+    const merging = await this.mergingDuplicateIds(users.map((u) => u.id));
+    this.logger.debug(
+      `[users.batch] ${users.length} profile(s), ${merging.size} Alumni duplicate(s) waiting for their merge`
+    );
+    return users.map((user) => ({
+      ...this.toPublicDto(user),
+      ...(merging.has(user.id) ? { merging: true as const } : {}),
+    }));
+  }
+
+  /**
+   * Which of these accounts is the DUPLICATE of an open Alumni merge (the rule of
+   * {@link applyMergingDuplicateVisibility}, read the other way round): a roster-fed picker cannot
+   * hide it with a query, so the batch read names it.
+   */
+  async mergingDuplicateIds(ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const rows = await this.userRepository
+      .createQueryBuilder('user')
+      .select(['user.id'])
+      .where('user.id IN (:...ids)', { ids })
+      .andWhere(
+        `EXISTS (SELECT 1 FROM alumni_merges merging WHERE merging."duplicateUuid" = user.miconnectUuid AND merging."completedAt" IS NULL)`
+      )
+      .getMany();
+    return new Set(rows.map((r) => r.id));
   }
 
   /**
