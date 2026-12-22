@@ -25,6 +25,33 @@ export interface EndedFeed {
 }
 
 /**
+ * THE PER-PERSON LOCK THAT MAKES THE SEQUENCE A SAFE CURSOR. A bigserial hands out ids at insert
+ * time but they become visible at COMMIT time, so without ordering a transaction holding id 5 could
+ * commit after a device read and acknowledged id 6, and 5 would never be served (or be pruned).
+ * Every writer therefore takes this lock SHARED, inside the ending's own transaction, before it
+ * inserts (writers never block each other), and the reader and the acknowledgement take it
+ * EXCLUSIVE: they wait for every open writer of that person, and a writer arriving after them
+ * draws its id after what they served. So no lower id can commit after a higher one was served.
+ * Lock order: writers hold the group's seat lock first and then person locks in sorted order; the
+ * reader takes this one lock alone, so there is no cycle.
+ */
+export function feedLockKey(userId: string): string {
+  return `ended-feed:${userId}`;
+}
+
+async function lockFeedShared(manager: EntityManager, userId: string): Promise<void> {
+  await manager.query(`SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))`, [
+    feedLockKey(userId),
+  ]);
+}
+
+async function lockFeedExclusive(manager: EntityManager, userId: string): Promise<void> {
+  await manager.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+    feedLockKey(userId),
+  ]);
+}
+
+/**
  * Records, in the caller's transaction, that every ADMITTED member of `groupIds` just lost the
  * conversation to a deletion. Must run BEFORE the group's owned rows (the roster) are deleted: the
  * roster is where "who was a member" is read from. A seat still awaiting admission holds no banner
@@ -37,6 +64,13 @@ export async function recordGroupDeletions(
   groupIds: string[]
 ): Promise<number> {
   if (groupIds.length === 0) return 0;
+  // Every affected person's feed lock, shared, in sorted order, BEFORE the insert (see {@link feedLockKey}).
+  const people = (await manager.query(
+    `SELECT DISTINCT m."userId" FROM dm_group_members m
+      WHERE m."groupId" = ANY($1::uuid[]) AND m."awaitingAdmission" IS NOT TRUE ORDER BY 1`,
+    [groupIds]
+  )) as Array<{ userId: string }>;
+  for (const { userId } of people) await lockFeedShared(manager, userId);
   // An INSERT answers its RETURNING rows (a DELETE or UPDATE answers `[rows, count]`).
   const rows = (await manager.query(
     `INSERT INTO dm_group_endings ("userId", "groupId", "reason")
@@ -62,6 +96,7 @@ export async function recordSeatRemoval(
   groupId: string,
   userId: string
 ): Promise<number> {
+  await lockFeedShared(manager, userId);
   const rows = (await manager.query(
     `INSERT INTO dm_group_endings ("userId", "groupId", "reason")
      SELECT m."userId", m."groupId"::text, 'excluded'
@@ -86,6 +121,13 @@ export async function recordSeatRemoval(
  * - the person dismissed it themselves (their own device already purged it).
  *
  * Reading moves nothing: only {@link acknowledgeEndedFeed} advances the cursor.
+ *
+ * ONE TRANSACTION under the person's EXCLUSIVE feed lock ({@link feedLockKey}): the cursor's
+ * creation, its read and the selection of the rows see one state in which no open writer can still
+ * commit a lower id. ONLY A DEVICE REGISTERED TO THE PERSON (a `key_package` row) owns a cursor:
+ * any other device id is answered an empty feed, logged, and creates nothing - so no junk header
+ * can pin the pruning. A revoked or purged device loses its cursor with its other rows
+ * (`MessagingService.purgeDeviceRows`).
  */
 export async function readEndedFeed(
   manager: EntityManager,
@@ -93,6 +135,25 @@ export async function readEndedFeed(
   deviceId: string
 ): Promise<EndedFeed> {
   logger.debug(`[ENDINGS] read user=${userId.slice(0, 8)} device=${deviceId.slice(0, 8)}`);
+  return manager.transaction((tx) => readEndedFeedLocked(tx, userId, deviceId));
+}
+
+async function readEndedFeedLocked(
+  manager: EntityManager,
+  userId: string,
+  deviceId: string
+): Promise<EndedFeed> {
+  await lockFeedExclusive(manager, userId);
+  const registered = (await manager.query(
+    `SELECT 1 FROM key_package WHERE "userId" = $1 AND "deviceId" = $2 LIMIT 1`,
+    [userId, deviceId]
+  )) as unknown[];
+  if (registered.length === 0) {
+    logger.warn(
+      `[ENDINGS] user=${userId.slice(0, 8)} device=${deviceId.slice(0, 8)} is not a registered device - empty feed, no cursor`
+    );
+    return { entries: [], through: '0', more: false, pending: 0 };
+  }
   await manager.query(
     `INSERT INTO dm_ended_feed_cursors ("userId", "deviceId", "ackedThrough")
      SELECT $1::varchar, $2::varchar, COALESCE(MAX(id), 0) FROM dm_group_endings WHERE "userId" = $1::varchar
@@ -158,6 +219,19 @@ export async function acknowledgeEndedFeed(
   logger.log(
     `[ENDINGS] ack user=${userId.slice(0, 8)} device=${deviceId.slice(0, 8)} through=${through}`
   );
+  // Under the same exclusive lock as the read: the clamp's MAX(id) is then a committed head.
+  return manager.transaction(async (tx) => {
+    await lockFeedExclusive(tx, userId);
+    return acknowledgeLocked(tx, userId, deviceId, through);
+  });
+}
+
+async function acknowledgeLocked(
+  manager: EntityManager,
+  userId: string,
+  deviceId: string,
+  through: string
+): Promise<string> {
   const [rows] = (await manager.query(
     `UPDATE dm_ended_feed_cursors c
         SET "ackedThrough" = GREATEST(c."ackedThrough",
@@ -168,6 +242,11 @@ export async function acknowledgeEndedFeed(
     [userId, deviceId, through]
   )) as [Array<{ ackedThrough: string }>, number];
   const after = String(rows[0]?.ackedThrough ?? '0');
+  if (rows.length === 0) {
+    logger.warn(
+      `[ENDINGS] ack from device=${deviceId.slice(0, 8)} which holds no cursor - ignored`
+    );
+  }
   await manager.query(
     `DELETE FROM dm_group_endings
       WHERE "userId" = $1

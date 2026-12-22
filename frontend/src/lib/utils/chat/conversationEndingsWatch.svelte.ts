@@ -1,6 +1,7 @@
 import { untrack } from 'svelte';
 import {
   currentEndingFacts,
+  markServerEndingsTaken,
   serverEndingCount,
   settleEndingFacts,
   takeServerEndings,
@@ -43,5 +44,6 @@ export function watchConversationEndings(
     for (const id of [...watched.ended, ...reported.filter((r) => !watched.ended.includes(r))]) {
       onEnded(id);
     }
+    markServerEndingsTaken();
   });
 }

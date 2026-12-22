@@ -70,7 +70,16 @@ maybe('migration 066 (the endings feed) against PostgreSQL', () => {
   };
   const exclude = (groupId: string, userId: string) =>
     ds.manager.transaction((tx) => endGroupMembership(tx, groupId, userId));
+  /** A device is registered to a person by its key package. */
+  const register = (userId: string, device: string) =>
+    q(
+      `INSERT INTO key_package ("userId", "deviceId", "keyPackage")
+       SELECT $1::varchar, $2::varchar, 'kp'
+        WHERE NOT EXISTS (SELECT 1 FROM key_package WHERE "userId" = $1 AND "deviceId" = $2)`,
+      [userId, device]
+    );
   const read = async (userId: string, device: string) => {
+    await register(userId, device);
     const feed = await readEndedFeed(ds.manager, userId, device);
     return { ...feed, ids: feed.entries.map((e) => `${e.groupId.slice(0, 2)}:${e.reason}`) };
   };
@@ -130,6 +139,7 @@ maybe('migration 066 (the endings feed) against PostgreSQL', () => {
       'dm_user_dismissed_groups',
       'dm_group_membership_intervals',
       'dm_group_members',
+      'key_package',
     ]) {
       await q(`DELETE FROM ${t}`);
     }
@@ -193,6 +203,41 @@ maybe('migration 066 (the endings feed) against PostgreSQL', () => {
     await seat(G3, 'u1');
     await exclude(G3, 'u1');
     expect((await read('u1', 'phone')).ids).toEqual(['33:excluded']);
+  });
+
+  it('a device that is not registered to the person gets an empty feed and no cursor', async () => {
+    await seat(G1, 'u1');
+    await exclude(G1, 'u1');
+    const feed = await readEndedFeed(ds.manager, 'u1', 'junk-device');
+    expect(feed.entries).toEqual([]);
+    expect(await q(`SELECT 1 FROM dm_ended_feed_cursors`)).toHaveLength(0);
+  });
+
+  it('a writer still open when a later one commits is never skipped: the reader waits for it', async () => {
+    await seat(G1, 'u1');
+    await seat(G2, 'u1');
+    await read('u1', 'phone'); // cursor at the head, nothing owed
+    // Transaction A takes the lower id and stays OPEN; B takes the higher id and commits.
+    const a = ds.createQueryRunner();
+    await a.connect();
+    await a.startTransaction();
+    await endGroupMembership(a.manager, G1, 'u1');
+    await exclude(G2, 'u1'); // B: its own transaction, committed
+    // The read must WAIT for A (it holds the person's feed lock shared), not serve B alone.
+    let settled = false;
+    const reading = read('u1', 'phone').then((r) => {
+      settled = true;
+      return r;
+    });
+    await new Promise((r) => setTimeout(r, 700));
+    expect(settled).toBe(false);
+    await a.commitTransaction();
+    await a.release();
+    const feed = await reading;
+    expect(feed.entries.map((e) => e.groupId.slice(0, 2)).sort()).toEqual(['11', '22']);
+    // Acknowledging through the head leaves nothing behind.
+    await acknowledgeEndedFeed(ds.manager, 'u1', 'phone', feed.through);
+    expect((await read('u1', 'phone')).entries).toEqual([]);
   });
 
   it('is per device: a new device is owed nothing, another keeps its own cursor, consumed rows go', async () => {

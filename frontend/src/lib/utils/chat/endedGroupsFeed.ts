@@ -1,5 +1,5 @@
 import type { IMlsService } from '../../mls-client/IMlsService';
-import { recordServerEnding } from './endedConversations';
+import { recordServerEnding, whenServerEndingsTaken } from './endedConversations';
 
 /** Pages asked in one catch-up at most: the server serves 500 rows a page, so this is a ceiling. */
 const MAX_PAGES = 5;
@@ -11,7 +11,9 @@ const MAX_PAGES = 5;
  * ever saw end) goes down. Never "absence from a list incomplete at boot", never a clock.
  *
  * ORDER IS THE CONTRACT: every entry is recorded ({@link recordServerEnding}, the fact the watcher
- * ends banners on) BEFORE the cursor is acknowledged, and the acknowledgement is skipped when the
+ * ends banners on) and the banners are TAKEN DOWN ({@link whenServerEndingsTaken}) BEFORE the cursor
+ * is acknowledged (a kill in between leaves the cursor, so the entries return). The caller must not
+ * await this on the discovery path: it settles when the watcher has run, and the acknowledgement is skipped when the
  * answer covered nothing. A read or an acknowledgement that fails leaves the cursor where it was,
  * so the same entries are served at the next catch-up (idempotent: a banner is taken down once).
  *
@@ -46,6 +48,8 @@ export async function consumeEndedGroupsFeed(
         recorded++;
       }
       if (feed.pending <= 0) return recorded;
+      // Acknowledged only once the watcher has TAKEN the banners down, not when they were recorded.
+      await whenServerEndingsTaken();
       await mls.acknowledgeEndedGroups(feed.through);
       log(
         `[ENDINGS] consumed ${feed.entries.length} ending(s) of ${feed.pending} row(s), acknowledged through ${feed.through}`

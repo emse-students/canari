@@ -29,6 +29,7 @@
  * marked {@link ENDED} and never ended twice.
  */
 
+import { Log } from '$lib/utils/Log';
 import { SvelteSet } from 'svelte/reactivity';
 
 /** Ids whose row was re-keyed onto another id, noted since the watcher last looked. */
@@ -84,8 +85,32 @@ export function takeServerEndings(signedIn: boolean, rekeyed: ReadonlySet<string
   const ids = [...serverEndings];
   if (ids.length === 0) return [];
   serverEndings.clear();
-  if (!signedIn) return [];
+  if (!signedIn) {
+    // Decision: a lost session ends nothing; the waiters are dropped with the facts, so no cursor
+    // moves for banners that were never taken down.
+    Log.d('Endings', `signed out: dropping ${ids.length} server-reported ending(s), nothing ended`);
+    takedownWaiters.length = 0;
+    return [];
+  }
   return ids.filter((id) => !rekeyed.has(id));
+}
+
+/** Resolvers of {@link whenServerEndingsTaken}, released by {@link markServerEndingsTaken}. */
+const takedownWaiters: (() => void)[] = [];
+
+/**
+ * Resolves once the watcher has TAKEN DOWN what the server reported (immediately when nothing is
+ * waiting). The feed's cursor is acknowledged on this, never on the mere recording: a kill between
+ * the two must leave the cursor where it was. Never resolves for facts dropped by a sign-out.
+ */
+export function whenServerEndingsTaken(): Promise<void> {
+  if (serverEndings.size === 0) return Promise.resolve();
+  return new Promise((resolve) => takedownWaiters.push(resolve));
+}
+
+/** Called by the watcher after it fired `onEnded` for the reported ids: releases the waiters. */
+export function markServerEndingsTaken(): void {
+  for (const release of takedownWaiters.splice(0)) release();
 }
 
 /** The facts noted so far, as a copy: they are dropped by {@link settleEndingFacts} once used. */
@@ -177,6 +202,7 @@ export function settleEndingFacts(signedIn: boolean, next: KnownConversations): 
     rekeyedAway.clear();
     confirmedEndings.clear();
     serverEndings.clear();
+    takedownWaiters.length = 0;
     return;
   }
   for (const id of new Set(rekeyedAway)) {

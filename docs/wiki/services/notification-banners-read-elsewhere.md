@@ -98,15 +98,29 @@ positively (principle 2: a stale notice stays the safer error, so nothing is end
   removal (`endGroupMembership`, `excluded`; a self-leave lands here too and is dropped at read time
   through the dismissal marker). Table `dm_group_endings` (migration 066): a bigserial `id` is the
   cursor, never a clock. A seat still awaiting admission holds no banner and writes nothing.
+- **Why a lock, not just the sequence.** A bigserial id is drawn at insert and visible at commit, so a
+  writer holding id 5 could commit after a device read and acknowledged id 6, and 5 would never be
+  served. Every writer therefore takes a per-person advisory lock SHARED inside its transaction
+  before inserting (`feedLockKey`, writers never block each other), and the read (cursor creation,
+  cursor read and row selection in ONE transaction) and the acknowledgement take it EXCLUSIVE: they
+  wait for every open writer of that person, and a later writer draws a higher id. Tested with two
+  connections (an open writer holds a read back; its row is served once it commits). The snapshot
+  xmin route was not chosen: it would couple the feed to the vacuum horizon for no gain.
 - **Read** with `GET mls/users/:userId/ended-groups` (header `X-Canari-Device`): the rows above THIS
   device's cursor (`dm_ended_feed_cursors`), one entry per conversation, minus the groups the person
   is a member of again (a Welcome re-admission) or dismissed themselves. A device's first read creates
-  its cursor at the head and serves nothing (a new device holds no banner). `through` is the highest
+  its cursor at the head and serves nothing (a new device holds no banner). Only a device registered to
+  the person (a `key_package` row) owns a cursor; any other `X-Canari-Device` gets an empty feed,
+  logged, and a device's cursor is deleted with its other rows when it is revoked or purged
+  (`purgeDeviceRows`), so no retired or junk device pins the pruning. `through` is the highest
   row covered, `pending` how many rows the answer covered, `more` that a page of 500 was full.
+- **One-time gap.** Endings between the deploy of migration 066 and a device's first read are not
+  served (that read creates the cursor at the head), and endings before it were never recorded.
 - **Consumed once per catch-up**, in discovery (`actions.ts`, beside the dismissed-groups read):
   `consumeEndedGroupsFeed` records each entry as a fact the watcher ends banners on
-  (`recordServerEnding`, skipped for a re-keyed id and dropped signed out), THEN calls
-  `POST mls/users/:userId/ended-groups/ack` with `through`. Only the acknowledgement moves the cursor
+  (`recordServerEnding`, skipped for a re-keyed id and dropped signed out), then WAITS until the watcher
+  has taken the banners down (`whenServerEndingsTaken`, never on the discovery path), and only then
+  calls `POST mls/users/:userId/ended-groups/ack` with `through`. Only the acknowledgement moves the cursor
   (never past the person's newest row), so a read or an acknowledgement that fails serves the same
   entries again. Rows every device of the person has acknowledged are pruned; the account erasure
   deletes both tables.

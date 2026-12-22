@@ -1338,7 +1338,7 @@ export async function discoverMissingGroups(params: {
   // conversations were deleted or excluded this person while the app was closed (it never rejects).
   const endedFeed = consumeEndedGroupsFeed(mlsService, log);
   const snapshot = await readGroupSweepSnapshot(mlsService, userId, log);
-  await endedFeed;
+  void endedFeed; // settles when the banners are down; never rejects, never blocks discovery
   const uniqueServerGroups = snapshot.serverGroups;
 
   // Active groups only: exclude soft-deleted tombstones (kept server-side for the 90-day

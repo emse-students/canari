@@ -1523,6 +1523,11 @@ export class MessagingService {
         .getRepository(OneTimeKeyPackage)
         .delete({ userId, deviceId });
       await manager.getRepository(PushToken).delete({ userId, deviceId });
+      // The device's endings cursor goes with it, so a retired device never pins the feed's pruning.
+      await manager.query(
+        `DELETE FROM dm_ended_feed_cursors WHERE "userId" = $1 AND "deviceId" = $2`,
+        [userId, deviceId]
+      );
       const [owedRow] = (await manager.query(
         `INSERT INTO device_routes_owed ("userId", "deviceId", "groupIds") VALUES ($1, $2, $3) RETURNING id`,
         [userId, deviceId, groupIds]

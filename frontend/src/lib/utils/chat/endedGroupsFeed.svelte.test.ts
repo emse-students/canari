@@ -35,6 +35,24 @@ function mount() {
   return { rows, ended, cleanup };
 }
 
+/**
+ * Runs one consumption with the watcher mounted: the watcher's effect is flushed until the
+ * consumption settles (it settles after the banners are taken down and the cursor acknowledged).
+ */
+async function run(
+  mls: Parameters<typeof consumeEndedGroupsFeed>[0],
+  log: (m: string) => void = () => undefined
+): Promise<number> {
+  let result = -1;
+  const done = consumeEndedGroupsFeed(mls, log).then((n) => (result = n));
+  await vi.waitFor(() => {
+    flushSync();
+    expect(result).not.toBe(-1);
+  });
+  await done;
+  return result;
+}
+
 describe('consumeEndedGroupsFeed', () => {
   it('a deletion that happened while the app was closed takes the banner down at the boot', async () => {
     const { ended, cleanup } = mount();
@@ -47,8 +65,7 @@ describe('consumeEndedGroupsFeed', () => {
         ),
       acknowledgeEndedGroups: vi.fn().mockResolvedValue(undefined),
     };
-    await consumeEndedGroupsFeed(mls, () => undefined);
-    flushSync();
+    await run(mls);
     expect(ended).toEqual(['g1']);
     expect(mls.acknowledgeEndedGroups).toHaveBeenCalledWith('7');
     cleanup();
@@ -61,8 +78,7 @@ describe('consumeEndedGroupsFeed', () => {
       getEndedGroups: vi.fn().mockResolvedValue(listed({ through: '9', pending: 1 })),
       acknowledgeEndedGroups: vi.fn().mockResolvedValue(undefined),
     };
-    await consumeEndedGroupsFeed(mls, () => undefined);
-    flushSync();
+    await run(mls);
     expect(ended).toEqual([]);
     // The covered row is still acknowledged, so the cursor moves past it.
     expect(mls.acknowledgeEndedGroups).toHaveBeenCalledWith('9');
@@ -83,8 +99,8 @@ describe('consumeEndedGroupsFeed', () => {
         order.push(`ack after ended=${ended.join(',')}`);
       }),
     };
-    await consumeEndedGroupsFeed(mls, () => undefined);
-    // Recorded before the acknowledgement ran (the watcher saw it by then).
+    await run(mls);
+    // Taken down before the acknowledgement ran (the watcher had fired by then).
     expect(order).toEqual(['ack after ended=g2']);
 
     const log = vi.fn();
@@ -114,7 +130,9 @@ describe('consumeEndedGroupsFeed', () => {
         ),
       acknowledgeEndedGroups: vi.fn().mockRejectedValue(new Error('refused')),
     };
-    await expect(consumeEndedGroupsFeed(mls, log)).resolves.toBe(1);
+    const { cleanup } = mount();
+    await expect(run(mls, log)).resolves.toBe(1);
+    cleanup();
     expect(log).toHaveBeenCalledWith(expect.stringContaining('cursor kept where it was'));
   });
 
@@ -154,10 +172,25 @@ describe('consumeEndedGroupsFeed', () => {
         ),
       acknowledgeEndedGroups: vi.fn().mockResolvedValue(undefined),
     };
-    await consumeEndedGroupsFeed(mls, () => undefined);
-    flushSync();
+    await run(mls);
     expect(ended).toEqual([]);
     cleanup();
+  });
+
+  it('the cursor is NOT acknowledged while the banners are still up (no watcher has run)', async () => {
+    settleEndingFacts(false, new Map());
+    const mls = {
+      getEndedGroups: vi
+        .fn()
+        .mockResolvedValue(
+          listed({ entries: [{ groupId: 'g9', reason: 'deleted' }], through: '8', pending: 1 })
+        ),
+      acknowledgeEndedGroups: vi.fn().mockResolvedValue(undefined),
+    };
+    void consumeEndedGroupsFeed(mls, () => undefined);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mls.acknowledgeEndedGroups).not.toHaveBeenCalled();
+    settleEndingFacts(false, new Map());
   });
 
   it('signed out, a reported ending ends nothing', async () => {
@@ -179,9 +212,16 @@ describe('consumeEndedGroupsFeed', () => {
         ),
       acknowledgeEndedGroups: vi.fn().mockResolvedValue(undefined),
     };
-    await consumeEndedGroupsFeed(mls, () => undefined);
+    void consumeEndedGroupsFeed(mls, () => undefined);
+    await vi.waitFor(() => {
+      flushSync();
+      expect(mls.getEndedGroups).toHaveBeenCalled();
+    });
+    await new Promise((r) => setTimeout(r, 20));
     flushSync();
     expect(ended).toEqual([]);
+    // Nothing was taken down, so the cursor stays.
+    expect(mls.acknowledgeEndedGroups).not.toHaveBeenCalled();
     cleanup();
   });
 });

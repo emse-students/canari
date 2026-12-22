@@ -40,6 +40,7 @@ import { MlsGroupInfo } from '../entities/mls-group-info.entity';
 import { GroupInvite } from '../entities/group-invite.entity';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
 import { GroupEnding } from '../entities/group-ending.entity';
+import { EndedFeedCursor } from '../entities/ended-feed-cursor.entity';
 import { InvitationsController } from '../controllers/invitations.controller';
 import { MembersController } from '../controllers/members.controller';
 import { InternalController } from '../controllers/internal.controller';
@@ -281,6 +282,7 @@ maybe('a link join waits for a member admission (PostgreSQL)', () => {
         GroupInvite,
         GroupMembershipInterval,
         GroupEnding,
+        EndedFeedCursor,
       ],
       synchronize: false,
       uuidExtension: 'pgcrypto',

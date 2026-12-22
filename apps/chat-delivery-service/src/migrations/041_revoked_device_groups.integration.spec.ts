@@ -23,6 +23,7 @@ import { MessagingService } from '../services/messaging.service';
 import { QueuedMessage } from '../entities/queued-message.entity';
 import { QueuedPayload } from '../entities/queued-payload.entity';
 import { KeyPackage } from '../entities/key-package.entity';
+import { EndedFeedCursor } from '../entities/ended-feed-cursor.entity';
 import { OneTimeKeyPackage } from '../entities/one-time-key-package.entity';
 import { GroupMember } from '../entities/group-member.entity';
 import { Group } from '../entities/group.entity';
@@ -48,6 +49,7 @@ const maybe = URL ? describe : describe.skip;
 const MIGRATION = readFileSync(join(__dirname, '041_revoked_device_groups.sql'), 'utf8');
 /** The table every purge writes its owed routes to, in its own transaction. */
 const MIGRATION_062 = readFileSync(join(__dirname, '062_device_routes_owed.sql'), 'utf8');
+const MIGRATION_066 = readFileSync(join(__dirname, '066_group_endings_feed.sql'), 'utf8');
 
 /** Every table the purge and the group's end touch, as the estate holds them before 041. */
 const BEFORE_041 = [
@@ -120,7 +122,7 @@ maybe('migration 041 (dm_revoked_device_groups) against PostgreSQL', () => {
     ds = new DataSource({
       type: 'postgres',
       url: URL,
-      entities: [...BEFORE_041, RevokedDeviceGroup],
+      entities: [...BEFORE_041, RevokedDeviceGroup, EndedFeedCursor],
       synchronize: false,
       uuidExtension: 'pgcrypto',
       installExtensions: false,
@@ -131,6 +133,7 @@ maybe('migration 041 (dm_revoked_device_groups) against PostgreSQL', () => {
     await q(MIGRATION);
     await q(MIGRATION);
     await q(MIGRATION_062);
+    await q(MIGRATION_066);
 
     service = new MessagingService(
       ds.getRepository(QueuedMessage),

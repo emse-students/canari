@@ -39,6 +39,7 @@ import { DeviceSignatureKey } from '../entities/device-signature-key.entity';
 import { NotificationPreference } from '../entities/notification-preference.entity';
 import { GroupMembershipInterval } from '../entities/group-membership-interval.entity';
 import { GroupEnding } from '../entities/group-ending.entity';
+import { EndedFeedCursor } from '../entities/ended-feed-cursor.entity';
 import { SeatEviction } from '../entities/seat-eviction.entity';
 import { JoinAskPush } from '../entities/join-ask-push.entity';
 import { RevokedDeviceGroup } from '../entities/revoked-device-group.entity';
@@ -443,6 +444,7 @@ maybe('"Mes notes" gates against PostgreSQL', () => {
         NotificationPreference,
         GroupMembershipInterval,
         GroupEnding,
+        EndedFeedCursor,
         SeatEviction,
         JoinAskPush,
         RevokedDeviceGroup,
