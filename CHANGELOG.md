@@ -1823,7 +1823,7 @@ Two new reading buckets (I, the emulator; T, a test that provokes the rare event
 
 ### Changed - five web readings of 1.10.1 taken on dev, the rest of bucket C listed with its blocker
 
-The post bell answers in about 150 ms, a group joined by Welcome renders its transcript while another conversation is showing, a salon message whose seed is still queued is drawn on arrival, a 300-message catch-up loses nothing, and a finished live's replay expires exactly three days after its end. The verdict of every bucket C entry is in [device-readings-1-10-1-web](docs/wiki/device-readings-owed.md).
+The post bell answers in about 150 ms, a group joined by Welcome renders its transcript while another conversation is showing, a salon message whose seed is still queued is drawn on arrival, a 300-message catch-up loses nothing, and a finished live's replay expires exactly three days after its end. The verdict of every bucket C entry is in [device-readings-owed](docs/wiki/device-readings-owed.md).
 
 ### Fixed - a sign-out erases every account's recent searches, and the mail quote pill has a title and a wider touch target
 
