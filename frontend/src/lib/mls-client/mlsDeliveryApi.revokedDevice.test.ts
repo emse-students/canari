@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { Log } from '$lib/utils/Log';
 import { DeviceRevokedByOwnerError, DeviceRevokedError, MlsDeliveryApi } from './mlsDeliveryApi';
 
 /**
@@ -111,5 +112,16 @@ describe('deleteDevice', () => {
     await expect(other.client.deleteDevice('u1', 'd1')).resolves.toMatchObject({
       status: 'error',
     });
+  });
+
+  it('says why a 409 carries no readable code, instead of reading it as silence', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const said = vi.spyOn(Log, 'd');
+    const html = api(new Response('<html>conflict</html>', { status: 409 }));
+    await expect(html.client.deleteDevice('u1', 'd1')).resolves.toMatchObject({ status: 'error' });
+    expect(said).toHaveBeenCalledWith(
+      '[deleteDevice]',
+      expect.stringContaining('carries no readable JSON body')
+    );
   });
 });
