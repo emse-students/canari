@@ -1921,6 +1921,31 @@ setting off still removes the share sheet's own suggestions.
 Focus without it holds it back, the avatar shows, groups (and their mentions) show their name, a signed-out phone donates nothing
 (backlog).
 
+**Reactions are communication notifications too (owner, 2026-12-22)** - the first sentence above
+no longer holds for a reaction to a private message (salons still stay plain). A reaction banner
+drew the plain app icon plus a purple "?" disc: `applyReactionContent` read `userInfo["title"]`, but
+the push's title is `aps.alert.title` (never a key of the payload root), so an actor with no
+conversation nickname was nameless, the face and initials went unnamed, and `attachInitials("")`
+drew the `"?"` fallback letter. Now: the name is the alert title already on `content.title` (never
+the generic `Canari`); `attachInitials` draws nothing for an empty name; and the reaction ends in the
+same `applyCommunicationStyle` step as a message, the actor being the sender.
+
+**Groups, before and after.** A group MESSAGE push declares `isGroup`, the device titles it from its
+own `group_names.json` copy (else the members' first names, else "Conversation de groupe"), the
+sender is the subtitle, and the donation carries `speakableGroupName` and the stand-in recipient. A
+group REACTION used to declare no kind and be titled with the actor, as if a DM; `mls/notify-reaction`
+now sends `isGroup` (`conversationIsGroup`: the one boolean column a message push already reads - a
+KIND, never a name, nothing new for FCM or APNs; absent for a salon or an unreadable row) and the
+extension gives it the group rendering above, the actor as speaker. Android reads the same field in
+`handleReactionNotification` (and the WebSocket frame's `isGroup`) and titles the post with the
+group (`ConversationShape`) instead of the actor.
+
+**What was verified, and how.** The server payload (`isGroup` group, DM, absent for a salon) and the
+Swift and Kotlin sources by `iosCommunicationNotifications.test.ts` (source-reading, as for the
+message path); nothing here compiled Swift or Kotlin and nothing ran on a phone, so the iPhone and
+Android readings are owed (a reaction from a person with no photo and no nickname, direct and in a
+group).
+
 ### The extension's copy of the state follows every write (2026-11-05)
 
 **The defect** (owner: blocks `1.6.5`). On the iPhone 12, `1.6.5-alpha.1`: a DM created from the

@@ -5718,6 +5718,37 @@ export class MessagingService {
   }
 
   /**
+   * Whether the conversation `groupId` is a multi-member GROUP (`true`) or a direct message
+   * (`false`), or `undefined` when it is a salon or the row cannot be read - the kind a reaction's
+   * push declares (`isGroup`), exactly as a message push does (`PushMessageInput.isGroup`).
+   *
+   * A KIND, NEVER A NAME: the server holds no group name (sealed names) and this reads the one
+   * boolean column the message push already reads, so nothing new reaches FCM or APNs. The device
+   * titles the group from its own copy.
+   */
+  async conversationIsGroup(groupId: string): Promise<boolean | undefined> {
+    if (!isGroupUuid(groupId)) {
+      this.logger.debug('[REACTION_KIND] not a private conversation (a salon) - no kind declared');
+      return undefined;
+    }
+    try {
+      const group = await this.groupRepo.findOne({
+        where: { id: groupId },
+        select: { isGroup: true },
+      });
+      if (typeof group?.isGroup === 'boolean') return group.isGroup;
+      this.logger.warn(
+        `[REACTION_KIND] group=${groupId} has no readable kind - the reaction push declares none`
+      );
+    } catch (e) {
+      this.logger.warn(
+        `[REACTION_KIND] group=${groupId} kind lookup failed (${sanitizeLogValue(String(e))}) - the reaction push declares none`
+      );
+    }
+    return undefined;
+  }
+
+  /**
    * Whether `userId` is a member of `groupId`, asked of the table that records membership for that
    * kind of group (see `memberOfGroupKind`). An unknown group has no members.
    */

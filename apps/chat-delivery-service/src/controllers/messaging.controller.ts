@@ -839,6 +839,9 @@ export class MessagingController {
     // Legacy body only - carries the emoji and the actor, never the message. Clients that
     // understand `reaction` compose their own from `strings.xml` / `Localizable.strings`.
     const legacyBody = `${actor} a réagi ${emoji} à votre message`;
+    // THE KIND TRAVELS, NEVER THE NAME (as on a message push): the device draws a group reaction
+    // under the group's title with the actor as the speaker, from its own copy of the name.
+    const isGroup = await this.messagingService.conversationIsGroup(groupId);
 
     return this.messagingService.sendPushToUser(body.targetSenderId, actor, legacyBody, {
       type: 'social',
@@ -850,6 +853,7 @@ export class MessagingController {
       // The ACTOR, so the device can fetch their avatar - the message path needs it and the
       // social path never carried one.
       senderId: callerId,
+      ...(isGroup === undefined ? {} : { isGroup: isGroup ? 'true' : 'false' }),
       ...stamp,
     });
   }

@@ -308,6 +308,30 @@ describe('the relay routes refuse a caller with no seat in the group they name',
       );
     });
 
+    it('declares the conversation kind of a GROUP reaction, never its name - the device draws the group from its own copy', async () => {
+      groups.set(GROUP, { id: GROUP, isGroup: true });
+      await controller.notifyReaction(MEMBER, reaction(GROUP));
+      const data = push.mock.calls[0][3] as Record<string, string>;
+      expect(data).toHaveProperty('isGroup', 'true');
+      expect(data).not.toHaveProperty('groupName');
+      expect(JSON.stringify(data)).not.toContain('Group name');
+    });
+
+    it('declares a direct-message reaction as isGroup=false', async () => {
+      groups.set(GROUP, { id: GROUP, isGroup: false });
+      await controller.notifyReaction(MEMBER, reaction(GROUP));
+      expect(push.mock.calls[0][3]).toHaveProperty('isGroup', 'false');
+    });
+
+    it('declares no kind for a salon or an unreadable row - absent says "not known", never "a DM"', async () => {
+      fetchMock.mockResolvedValue({ ok: true, json: async () => ({ reader: true }) });
+      await controller.notifyReaction(MEMBER, reaction(`channel_${SALON}`));
+      await controller.notifyReaction(MEMBER, reaction(GROUP));
+      for (const call of push.mock.calls) {
+        expect(call[3]).not.toHaveProperty('isGroup');
+      }
+    });
+
     it("carries the reaction's own instant AND its collapse id, so the author's device makes one notification of push and frame", async () => {
       await controller.notifyReaction(MEMBER, { ...reaction(GROUP), at: 1_700_000_000_123 });
       expect(push).toHaveBeenCalledWith(

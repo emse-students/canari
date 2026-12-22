@@ -115,8 +115,9 @@ describe('the extension donates, THEN redraws', () => {
     expect(capture(nse, /private func cachedAvatar\(([\s\S]*?)\n {2}\}\n/)).toContain('{ nil }');
   });
 
-  it('is applied to MLS messages only - salons, posts and social notifications stay as they were', () => {
-    expect(nse.match(/applyCommunicationStyle\(/g)?.length).toBe(2); // the call and the declaration
+  it('is applied to MLS messages and message reactions only - salons, posts and social notifications stay as they were', () => {
+    // The declaration, the message call and the reaction call.
+    expect(nse.match(/applyCommunicationStyle\(/g)?.length).toBe(3);
     const messageContent = capture(
       nse,
       /private func applyMessageContent\(([\s\S]*?)\n {2}\/\/ MARK: - Communication notification/
@@ -370,5 +371,59 @@ describe('a signed-out push offers no quick reply and logs no ERROR', () => {
     expect(nse).toMatch(
       /\} else if ctx != nil \{[^}]*NseLog\.log\.error\("\[CanariNSE\] ERROR a message notification with no push context names no recipient/
     );
+  });
+});
+
+/** The body of `applyReactionContent` up to the next declaration. */
+const reactionStep = capture(
+  nse,
+  /private func applyReactionContent\(([\s\S]*?)\n {2}\/\/\/ The picture on a SOCIAL push/
+);
+const androidService = read(
+  resolve(TAURI, 'gen/android/app/src/main/java/fr/emse/canari/CanariFirebaseMessagingService.kt')
+);
+
+describe('a reaction banner is a communication notification like the messages (owner, 2026-12-22)', () => {
+  it('draws the actor as a person: the same step, the actor as sender', () => {
+    expect(reactionStep).toMatch(
+      /applyCommunicationStyle\(\s*senderId: actorId, senderName: actorName, groupId: groupId,/
+    );
+  });
+
+  it('never reads a `title` key the payload does not have: the name is the alert title already on the content', () => {
+    // aps.alert.title is not a key of the payload's root, so userInfo["title"] was always nil and an
+    // actor with no nickname came out nameless (plain app icon + a "?" disc).
+    expect(reactionStep).not.toContain('userInfo["title"]');
+    expect(reactionStep).toContain('content.title');
+  });
+
+  it('titles a GROUP reaction with the group and the actor as subtitle, like a group message', () => {
+    expect(reactionStep).toContain('userInfo["isGroup"]');
+    expect(reactionStep).toMatch(/content\.subtitle = actorName/);
+    expect(reactionStep).toContain('notif.group.unnamed');
+    expect(reactionStep).toMatch(/groupName: isGroup \? \(content\.title\) : nil/);
+  });
+
+  it('keeps a salon reaction plain and still ends the run', () => {
+    expect(reactionStep).toMatch(/if isSalon \{[\s\S]*?finish\(\)\s*return/);
+  });
+
+  it('the dispatcher leaves the delivery to the step (a donation completes asynchronously)', () => {
+    expect(nse).toMatch(
+      /trace\?\.outcome = "server-content"\n\s*applyReactionContent\(userInfo: userInfo, content: content\)\n\s*case "call_ring"/
+    );
+  });
+
+  it('draws no initials disc for a nameless actor: no "?" attachment', () => {
+    expect(capture(nse, /private func attachInitials\(([\s\S]*?)\n {2}\}\n/)).toMatch(
+      /if name\.isEmpty \{[\s\S]*?return\s*\}/
+    );
+  });
+
+  it('Android draws a group reaction under the group, from the declared kind', () => {
+    expect(androidService).toMatch(
+      /val declaredGroup = data\["isGroup"\]\?\.let \{ it == "true" \}/
+    );
+    expect(androidService).toMatch(/groupName = groupName, declaredGroup = declaredGroup,/);
   });
 });
