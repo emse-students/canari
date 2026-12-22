@@ -15,7 +15,10 @@ function makeService() {
   const touched = jest.fn();
   const manager = new Proxy({}, { get: () => touched });
   const repo = { manager } as unknown as Repository<SealedStateRecord>;
-  return { service: new SealedStateWriterService(repo), touched };
+  return {
+    service: new SealedStateWriterService(repo, { publishChannelEvent: jest.fn() } as never),
+    touched,
+  };
 }
 
 const OK = {
@@ -88,9 +91,12 @@ describe('SealedStateWriterService.sweepOnce - what it counts', () => {
       [[], 0], // pending DELETE
     ];
     const manager = { query: jest.fn(() => Promise.resolve(answers.shift())) };
-    const service = new SealedStateWriterService({
-      manager,
-    } as unknown as Repository<SealedStateRecord>);
+    const service = new SealedStateWriterService(
+      {
+        manager,
+      } as unknown as Repository<SealedStateRecord>,
+      { publishChannelEvent: jest.fn() } as never
+    );
     expect(await service.sweepOnce()).toEqual({ erasedMinter: 1, abandonedPending: 0 });
   });
 });

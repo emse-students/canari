@@ -53,6 +53,7 @@ export interface ChannelEventContext extends Pick<
   | 'onRolePermissionsChanged'
   | 'onChannelDeleted'
   | 'onWorkspaceUpdated'
+  | 'onStateRecordWritten'
   | 'onSalonUnreadCleared'
   | 'onSalonArrivalUncounted'
   | 'onWorkspaceRoleChanged'
@@ -104,6 +105,7 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
     onRolePermissionsChanged,
     onChannelDeleted,
     onWorkspaceUpdated,
+    onStateRecordWritten,
     onSalonUnreadCleared,
     onSalonArrivalUncounted,
     onWorkspaceRoleChanged,
@@ -376,6 +378,21 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
       // somebody renamed. Absent means unchanged, and the handler must treat it that way.
       viewerCanWrite: typeof data.viewerCanWrite === 'boolean' ? data.viewerCanWrite : undefined,
       writePolicy: isWritePolicy(data.writePolicy) ? data.writePolicy : undefined,
+    });
+    return;
+  }
+
+  // A sealed state record was written (sealed-names E2): ids only, nothing to read in the frame. The
+  // server publishes it AFTER the record is servable, which a rename's `channel.updated` never is.
+  if (event.type === 'workspace.state.written') {
+    const data = event.data || {};
+    const workspaceId = String(data.workspaceId || '');
+    if (!workspaceId) return unaddressable(log, event.type, 'workspaceId');
+    const kind = data.kind === 'roles' || data.kind === 'salon' ? data.kind : 'community';
+    onStateRecordWritten?.({
+      workspaceId,
+      kind,
+      channelId: typeof data.channelId === 'string' && data.channelId ? data.channelId : undefined,
     });
     return;
   }

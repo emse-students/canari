@@ -39,6 +39,7 @@ and Redis (`chat:channel_events` pub/sub, consumed by chat-gateway). Boot: `src/
 | `channel.updated` / `.deleted` | rename, access change, delete |
 | `workspace.updated` / `.deleted` | cover image, history visibility, nickname, delete |
 | `workspace.role.permissions` / `workspace.role.changed` | a role's permission set or label / one member's standing |
+| `workspace.state.written` | a sealed state record was confirmed: ids only (community, kind, salon), to the record's audience, never a name ([E2](../protocols/sealed-names-slice-e2.md)) |
 | `channel.read`, `channel.unread.cleared`, `channel.typing`, `channel.pin`, `channel.poll.vote` | read marks and live UI signals (typing goes to the audience minus the typist) |
 
 chat-gateway fans them out to every connected device of the affected users. The audience always comes

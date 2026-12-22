@@ -333,6 +333,7 @@ export function setupMessageHandler(handlerDeps: MessageHandlerDeps): void {
       onRolePermissionsChanged: deps.onRolePermissionsChanged,
       onChannelDeleted: deps.onChannelDeleted,
       onWorkspaceUpdated: deps.onWorkspaceUpdated,
+      onStateRecordWritten: deps.onStateRecordWritten,
       onSalonUnreadCleared: deps.onSalonUnreadCleared,
       onSalonArrivalUncounted: deps.onSalonArrivalUncounted,
       onWorkspaceRoleChanged: deps.onWorkspaceRoleChanged,

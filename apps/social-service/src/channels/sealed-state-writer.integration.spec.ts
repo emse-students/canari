@@ -60,6 +60,7 @@ maybe('the sealed state writer against PostgreSQL', () => {
   let ds: DataSource;
   let writer: SealedStateWriterService;
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
+  const publish = jest.fn().mockResolvedValue(undefined);
 
   let ws: string;
   let publicSalon: string;
@@ -123,7 +124,9 @@ maybe('the sealed state writer against PostgreSQL', () => {
     // The status check that allows the `erased` tombstone: dropped and added again, so idempotent.
     await q(migration('242_sealed_state_erased_status.sql'));
     await q(migration('242_sealed_state_erased_status.sql'));
-    writer = new SealedStateWriterService(ds.getRepository(SealedStateRecord));
+    writer = new SealedStateWriterService(ds.getRepository(SealedStateRecord), {
+      publishChannelEvent: publish,
+    } as never);
   });
 
   afterAll(async () => {
@@ -137,6 +140,7 @@ maybe('the sealed state writer against PostgreSQL', () => {
 
   beforeEach(async () => {
     process.env.SEALED_STATE_WRITER_ENABLED = 'true';
+    publish.mockClear();
     await q(`DELETE FROM sealed_state_records`);
     await q(`DELETE FROM channel_members`);
     await q(`DELETE FROM channels`);
@@ -306,6 +310,59 @@ maybe('the sealed state writer against PostgreSQL', () => {
       await outcome(writer.put(ws, 'sneak', salonBody(publicSalon, { sessionId: 'y' })))
     ).toMatchObject({ status: 403 });
     warned(2);
+  });
+  describe('the record write announces itself (sealed-names E2, ids only)', () => {
+    const confirmed = async (dto: ReturnType<typeof body>, who = 'adm') => {
+      await writer.put(ws, who, dto);
+      await writer.confirm(ws, who, {
+        kind: dto.kind,
+        channelId: (dto as { channelId?: string }).channelId,
+        sessionId: dto.sessionId as string,
+      });
+    };
+
+    it('tells every member of the community of a community record, ids only, after the confirm', async () => {
+      // MUTATION: dropping the announce call in confirm leaves publish uncalled.
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'sA' }));
+      expect(publish).not.toHaveBeenCalled(); // a pending record is not served, so not announced
+      await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'sA' });
+      expect(publish).toHaveBeenCalledTimes(1);
+      const [type, data, audience] = publish.mock.calls[0];
+      expect(type).toBe('workspace.state.written');
+      expect(data).toEqual({ workspaceId: ws, kind: 'community' });
+      expect([...audience].sort((a: string, b: string) => a.localeCompare(b))).toEqual([
+        'adm',
+        'chm',
+        'insider',
+        'plain',
+      ]);
+    });
+
+    it('tells a public salon of the community, a private salon only of who it is listed to', async () => {
+      await confirmed(salonBody(publicSalon, { sessionId: 'sP' }));
+      expect(publish.mock.calls[0][1]).toEqual({
+        workspaceId: ws,
+        kind: 'salon',
+        channelId: publicSalon,
+      });
+      expect(
+        [...publish.mock.calls[0][2]].sort((a: string, b: string) => a.localeCompare(b))
+      ).toEqual(['adm', 'chm', 'insider', 'plain']);
+      publish.mockClear();
+      await confirmed(salonBody(privateSalon, { sessionId: 'sQ' }));
+      // the reader (insider) and the community manager (adm: workspace.manage), never `plain`
+      expect(
+        [...publish.mock.calls[0][2]].sort((a: string, b: string) => a.localeCompare(b))
+      ).toEqual(['adm', 'insider']);
+    });
+
+    it('a failing publish never fails the confirm (the record is already current)', async () => {
+      publish.mockRejectedValueOnce(new Error('redis down'));
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'sA' }));
+      await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'sA' });
+      expect((await rows("status = 'current'")).length).toBe(1);
+      warned(1);
+    });
   });
 
   describe('the counter', () => {

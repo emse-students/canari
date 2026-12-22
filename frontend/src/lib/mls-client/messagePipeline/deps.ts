@@ -163,6 +163,15 @@ export interface MessageHandlerDeps {
     permissions: string[];
   }) => void;
   onWorkspaceDeleted?: (event: { workspaceId: string; deletedBy?: string }) => void;
+  /**
+   * A sealed state record of a community was written (confirmed) by someone: the device re-reads its
+   * opened records (sealed-names E2). Ids only: the community, the kind and, for a salon, the salon.
+   */
+  onStateRecordWritten?: (event: {
+    workspaceId: string;
+    kind: 'community' | 'roles' | 'salon';
+    channelId?: string;
+  }) => void;
   onChannelMessageDeleted?: (event: {
     channelId: string;
     messageId: string;

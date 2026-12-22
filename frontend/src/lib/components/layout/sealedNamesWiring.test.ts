@@ -37,6 +37,14 @@ describe('ChatBackgroundService - the sealed names wiring', () => {
     expect(updated).not.toContain('refreshOpenedNames');
   });
 
+  it('a written state record re-reads the community by its id, through the coalesced call', () => {
+    const written = handlerOf('onStateRecordWritten', 900);
+    expect(written).toMatch(
+      /void globalChannels\.refreshOpenedNames\(\s*channelsCtx\(\),\s*\{ workspaceDbId: event\.workspaceId \}/
+    );
+    expect(written.match(/refreshOpenedNames/g)).toHaveLength(1);
+  });
+
   it('the removed-from toast names the row the device shows, read before the row goes', () => {
     const kicked = handlerOf('onChannelMemberKicked', 6000);
     expect(kicked).toContain('globalChannels.salonNameOf(channelConversationId)');

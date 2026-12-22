@@ -27,6 +27,8 @@ import { Channel } from './entities/channel.entity';
 import { SealedStateRecord, type SealedStateKind } from './entities/sealed-state-record.entity';
 import { Workspace } from './entities/workspace.entity';
 import { CHANNEL_PERMISSIONS, roleGrantsChannelManagement } from './permissions';
+import { RedisService } from '../common/redis';
+import { announceStateRecordWritten } from './sealed-state-audience';
 
 /** The most a writer may raise a record's counter in one write: a bound on burning the uint32 range. */
 export const SEALED_STATE_MAX_COUNTER_STEP = 1000;
@@ -91,7 +93,8 @@ export class SealedStateWriterService {
   private readonly logger = new Logger(SealedStateWriterService.name);
 
   constructor(
-    @InjectRepository(SealedStateRecord) private readonly records: Repository<SealedStateRecord>
+    @InjectRepository(SealedStateRecord) private readonly records: Repository<SealedStateRecord>,
+    private readonly redis: RedisService
   ) {}
 
   /**
@@ -285,6 +288,17 @@ export class SealedStateWriterService {
         currentCounter: result.staleAgainst,
       });
     }
+    // THE RECORD WRITE IS THE TRIGGER of a peer's re-read (sealed-names E2): a rename's own event is
+    // published before its record exists, so this announces the record, after the commit that made
+    // it servable. Ids only, to the audience it is served to; never fails the confirm.
+    await announceStateRecordWritten(
+      this.logger,
+      this.redis,
+      this.records.manager,
+      workspaceId,
+      kind,
+      channelId
+    );
     return result;
   }
 
