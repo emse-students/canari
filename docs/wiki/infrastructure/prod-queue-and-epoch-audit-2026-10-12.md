@@ -456,7 +456,7 @@ that asked. It shipped in `v1.2.6` on 2026-10-13, so the rate should fall as cli
 24 h / 72 h re-measure planned here was never taken, and can no longer be read in its own terms: the
 third and fourth passes below revoked the devices holding most of those rows (backlog entry closed
 2026-11-11; the regrowth is watched daily, [closure decision](../decisions/2026-12-13/backlog-closures-of-2026-12-13.md)). What still reads #1768 is copies per payload,
-and [the read of 2026-11-09](repair-answer-reaches-the-asking-device-2026-11-09.md) finds 1.
+and [the read of 2026-11-09](repair-answer-reaches-the-asking-device.md) finds 1.
 No deletion is proposed: these rows belong to live devices.
 
 ## How to re-measure
@@ -492,7 +492,7 @@ production before touching them.
 ## Third pass - 2026-10-24: the key group's orphan devices
 
 **Decided by the user on 2026-10-24**, after the measurement in
-[backup](backup.md#why-the-archive-went-from-80-mb-to-700-mb-2026-10-13): revoke every device that
+[backup](backup.md#what-is-backed-up): revoke every device that
 holds rows of key group `1b1687d0` and has **neither a session row nor a push token**, through the
 revoke path of the first two passes, not by deleting rows. Deleting rows alone was rejected: the rows
 include commits, so a device signing in again under the same id would meet holes, and its seats
@@ -620,4 +620,4 @@ A pass is the owner's decision each time.
 
 ## Closed since
 
-- [A repair answer reaches the device that asked, and nobody else](repair-answer-reaches-the-asking-device-2026-11-09.md) (2026-11-09).
+- [A repair answer reaches the device that asked, and nobody else](repair-answer-reaches-the-asking-device.md) (2026-11-09).

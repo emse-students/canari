@@ -233,7 +233,7 @@ entries:
   # THE BINDINGS BELOW ARE WRITTEN `enabled: false` (decided 2026-12-07): the policies, the groups and
   # the binding rows exist and are proven by CI, but NOTHING is gated by them. Turning Sky's two on
   # before `acces-sky` holds Sky's non-ICM administrators would lock them out of Sky; the apply order is
-  # in docs/wiki/infrastructure/authentik.md ("WP5: the per-application gates"). Enabling is the
+  # in docs/wiki/infrastructure/authentik-alumni-and-gates.md ("The per-application gates"). Enabling is the
   # one-line change `enabled: true`, made by the lead after filling the group. core-service's handoff
   # gate recognises Sky's enabled shape exactly (engine mode `any`, `miconnect-cursus-icm` and
   # `acces-sky`, nothing else) and keeps minting for who passes it (miconnect-reader.client.ts).

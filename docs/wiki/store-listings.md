@@ -85,7 +85,7 @@ list before upload; never resample silently.
 
 **Since 2026-10-16 dev holds no production row**: a fictional seed (ten `Fictif` people, six
 fictional associations, their posts and events) plus whatever testers create there
-([dev-environment](infrastructure/dev-environment.md#3-the-data-a-fictional-seed-and-nothing-from-production-owner-2026-10-16)).
+([dev-environment](infrastructure/dev-environment.md#the-data-a-fictional-seed-and-nothing-from-production)).
 That is option B below, reached for a privacy reason rather than for the screenshots. Two things
 still put a real person on screen: a TESTER's own row (testers sign in with their real MiConnect
 account, so a directory or member list on dev shows their names), and Authentik being ONE instance

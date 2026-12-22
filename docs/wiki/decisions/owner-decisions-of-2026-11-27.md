@@ -8,12 +8,12 @@ Recorded so no question answered here is asked again. All three ship in `1.8.3`,
    D43's shape, one policy for the three sites. The lead added a third binding so the wiki's own
    administrators and editors (the `mino-*` groups) are never locked out by it
    (`miconnect-mino-wiki-roles`; [profiles-and-access](../profiles-and-access.md),
-   [mino-access](../infrastructure/mino-access.md#who-may-enter-the-same-cotisant-gate-as-migallery-and-le-cercle-owner-2026-11-27)).
+   [mino-access](../infrastructure/mino-access.md#who-may-enter-the-same-cotisant-gate-as-migallery-and-le-cercle)).
 
 2. **Archives MINO is retired** (owner, 2026-11-27): its content is in MinoWiki. Its application and
    provider are deleted by `state: absent` entries; the logout redirect MinoWiki shared with it is
    renamed and pointed at the wiki; the `301` container and the public name go after the stable
-   ([mino-access](../infrastructure/mino-access.md#archives-mino-is-retired-2026-11-27)).
+   ([mino-access](../infrastructure/mino-access.md#archives-mino-is-retired)).
 
 3. **A minor change to the MiConnect terms asks nobody again, and the notice is the minimum** (owner,
    verbatim: *"Nouvelle version en 1.8.3. Pas la peine de faire réaccepter les modifications mineures,

@@ -1228,7 +1228,7 @@ which also holds **the contract a site implements**. This section is what Canari
   application is REFUSED, never evaluated in Canari - except the bindings on an ALLOWLIST of policy,
   stage, group and application names (`miconnect-reader.client.ts`), each answered from what the
   reader reads: the two bindings of the terms-of-use flow (`miconnect-authorization`), from the
-  person's `cgu_version` ([authentik](infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16));
+  person's `cgu_version` ([authentik](infrastructure/authentik-terms-of-use.md));
   and since `1.8.0` the Alumni rule (D42-D44, lead 2026-11-23): on the same flow the link step's
   reminder (skippable, so it never stops a mint) and its block, and on MiGallery and Le Cercle the
   gate in its exact shape (engine mode `any`, the policy `miconnect-access-window-post-or-cotisant`

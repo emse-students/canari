@@ -629,8 +629,7 @@ export class AuthController {
       /**
        * MiConnect's id_token, handed on for ONE use: the `id_token_hint` the client's sign-out sends
        * to MiConnect's end-session, which refuses a return address without it. It authenticates
-       * nothing here or there (docs/wiki/infrastructure/authentik.md, "Signing out of Canari ends
-       * MiConnect").
+       * nothing here or there (docs/wiki/infrastructure/authentik.md, "Rules in force").
        */
       id_token?: string;
       /**

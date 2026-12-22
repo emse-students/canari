@@ -4680,7 +4680,7 @@ per-group copies-per-payload query of the audit, and the `[SEND][trace] ADDRESSE
 chat-delivery (`ADDRESSED_NOBODY` warns when the device that asked is no longer a member).
 **Read on production 2026-11-09**: one bundle of 16 KB or more in 7 days, one copy; 24 addressed
 frames in 72 h, each matched to exactly one device; the backlog P1 is closed
-([the read](../infrastructure/repair-answer-reaches-the-asking-device-2026-11-09.md)).
+([the read](../infrastructure/repair-answer-reaches-the-asking-device.md)).
 A session-less seat is never addressed: the addressee is the device that just sent the ask.
 
 ### Risks, stated

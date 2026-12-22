@@ -5,7 +5,7 @@ Run through `ak shell` by editor-reach.sh, which prefixes `BLUEPRINT` (the text 
 (the event ids already examined, from editor-reach-known.txt). Prints one `FINDING` line per problem
 and `EDITOR-REACH-OK` when there is none; exits 1 otherwise. Writes nothing.
 
-THREE PARTS (docs/wiki/infrastructure/authentik.md, "The profile editor's one write path"):
+THREE PARTS (docs/wiki/infrastructure/authentik-blueprints.md, "The profile editor's one write path"):
   1. THE GRANT. The account is the service account the blueprint builds, not a superuser, a member of
      `miconnect-profile-editors` alone (no parent group), holding exactly ONE token, and every role
      reaching it - the group's, its own, a managed one - holds no global permission beyond the
@@ -29,7 +29,7 @@ THREE PARTS (docs/wiki/infrastructure/authentik.md, "The profile editor's one wr
      gate on MiGallery, Le Cercle and, since 2026-11-27, MinoWiki) offers no refresh: no `offline_access` scope mapping, and - once
      the given `50-providers.yaml` (`PROVIDERS`, the same tree's) closes the D43 providers, i.e. from
      the stable that closed them - no `refresh_token` grant type. The read-only form of
-     test-refresh-gate.py's check (a): docs/wiki/infrastructure/authentik.md, "The refresh grant is
+     test-refresh-gate.py's check (a): docs/wiki/infrastructure/authentik-alumni-and-gates.md, "The refresh grant is
      closed on gated providers".
 
 The log is PUBLIC (the scheduled job's): a finding names an event id, its action, the model kind and

@@ -7,7 +7,7 @@ import { m } from '$lib/paraglide/messages';
  * indefinitely, because apps already installed on a phone call it for `/api/`, `/ws` and `/media/`
  * and cannot be told otherwise - but it is no longer canonical, and no browser is meant to stay on
  * it: the user decided every web visitor is redirected off it
- * (docs/wiki/infrastructure/estate-migration.md#a-browser-cannot-follow-a-redirect-and-keep-its-state---and-the-user-took-that-cost-knowingly-2026-09-25).
+ * (docs/wiki/infrastructure/estate-migration.md#public-names-and-the-legacy-name).
  * So this is what share links, canonical tags and previews must carry.
  */
 export const DEFAULT_PUBLIC_APP_ORIGIN = 'https://canari.emse.fr';
@@ -19,7 +19,7 @@ export const LEGACY_PUBLIC_APP_ORIGIN = 'https://canari-emse.fr';
  * Hostnames treated as in-app navigation targets (not external browser).
  *
  * `canari.emse.fr` is claimed ADDITIVELY here (phase 2 of the estate migration,
- * see docs/wiki/infrastructure/estate-migration.md#7-phase-2---the-names): both hosts stay claimed
+ * see docs/wiki/infrastructure/estate-migration.md#public-names-and-the-legacy-name): both hosts stay claimed
  * for several releases, `canari-emse.fr` keeps answering indefinitely, and no date is set for
  * removing it here.
  */

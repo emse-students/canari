@@ -46,7 +46,7 @@ Merged (#195, 2026-11-29) and deployed (v1.5.0, 2026-12-03). Owed, by the lead: 
 
 ### P3 - the first connection of an alumnus: what the 2026-12-11 pass left
 
-What the first-connection pass ([texts](../infrastructure/miconnect-sign-in-paths.md#the-texts-of-the-first-connection-2026-12-11)) did not do:
+What the first-connection pass ([texts](../infrastructure/miconnect-sign-in-paths.md#the-texts-of-the-first-connection)) did not do:
 
 - Pre-tick "Je suis ou j'ai été élève" on the enrolment page for an Alumni arrival (needs the enrolment test to drive it).
 - Hide Canari's profile-photo invite when MiGallery refuses the person (to verify first).

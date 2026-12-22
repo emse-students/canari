@@ -78,7 +78,7 @@ seat-hold test interleaving the poll with `duringCancel`. Payments mechanism:
 (`socket_token` in `apps/chat-gateway/src/handlers.rs`), because a client that cannot keep the `canari_ws_token`
 cookie has no other place on an upgrade request. Every log that prints a request line must be redacted on its own
 (the access log map `$logged_request_uri`; the error log of those two locations set to `crit`,
-[logging](../infrastructure/logging.md#the-error-log-of-a-websocket-location-2026-11-13)): a guard to keep, not a
+[logging](../infrastructure/logging.md#the-error-log-of-a-websocket-location)): a guard to keep, not a
 property of the design.
 
 **Build: no credential in a URL at all**, in one of two shapes, chosen by a measurement on both phones: a

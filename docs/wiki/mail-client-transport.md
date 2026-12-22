@@ -1122,7 +1122,7 @@ Settings pages, fixed in one pull request:
   "hide"; only a `password` field given them draws one - the app had no reveal pattern before).
 - **Canari's register is "tu" everywhere, like the Mail screens, Sky, Le Cercle and MiConnect**
   (lead decision, 2026-11-30, reversible; the ecosystem's register,
-  [authentik](infrastructure/authentik.md#one-language-french-in-the-ecosystems-tu-2026-09-25)).
+  [authentik](infrastructure/authentik.md#rules-in-force)).
   This pass converted every string rendered in the Settings pages and their sections (Preferences,
   Notifications, Security with the change-PIN, Backup, Blocked, About, Storage, the minesweeper
   rows) and the two dashboard summaries beside the Settings tile. The remaining older "vous"

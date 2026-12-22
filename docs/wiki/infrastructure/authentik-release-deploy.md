@@ -1,0 +1,175 @@
+# Authentik: how a release deploys MiConnect's version
+
+Purpose: how the authentik image of the MiConnect stacks is upgraded by the release, checked every
+morning, and rolled back. It is not the configuration (that is
+[blueprints](authentik-blueprints.md)) and not the compose file, which is still deployed by hand.
+
+## Where it lives
+
+| Thing | Path |
+| --- | --- |
+| The pin: a LITERAL `image: ghcr.io/goauthentik/server:<version>` on `server` and `worker` | `infrastructure/authentik/compose.yml` (a differing pair or an interpolated tag is refused; Dependabot reads it; `test-miconnect-blueprints` boots it) |
+| The deploy | `infrastructure/authentik/deploy-stack.sh`, decisions in `release-lib.sh` |
+| Its proof | `.github/scripts/tests/authentik-release.test.sh` (pure functions plus the script against a fake `docker` and `curl`) |
+| The daily report | job `drift` of `scheduled.yml`; `infrastructure/deploy/image-drift-report.sh`, `image-drift-known.txt` |
+| Gate 8's verdict | job `miconnect-preflight` of `scheduled.yml` (check run `MiConnect production preflight`) |
+
+Two stacks on the shared host, one per release kind:
+
+| Release | Stack | Step |
+| --- | --- | --- |
+| pre-release (`serve-dev.yml`) | `miconnect-test` (own instance, database and loopback port) | "Put the test MiConnect on the pinned authentik version", FIRST, before the dev estate and the blueprints' dry run |
+| stable (`serve-prod.yml`) | `miconnect` (production) | "Put MiConnect on the pinned authentik version" (`--newer keep`), FIRST; then, after the estate, "Apply MiConnect's blueprints" and the after-check |
+
+The stack's compose file and `.env` (but for the tag, base URL and cache lines) are NOT deployed by the
+release: a change reaches the host only when someone copies the file and runs `docker compose up -d`.
+The test stack's copy differs from the repository's more than by a tag, so it is not copied.
+
+## What one run does
+
+Every decision is a pure function of `release-lib.sh`. Compose always runs in a scrubbed environment
+(`env -i`, keeping `PATH`, `HOME` and docker's own variables, plus the tag) because compose lets the
+caller's environment override `.env`.
+
+1. **Decide from durable state** (`ak_decide`): the images the containers RUN and the `AUTHENTIK_TAG`
+   line of `.env`. Both on the pin and the line agreeing: nothing restarts. Line stale: the line is
+   written after a backup. Anything older: an upgrade. Both on one version newer than the pin:
+   `keep-newer` on production (`--newer keep`), refused on the test stack (`--newer refuse`, default).
+   A stack not running, a tag that is not a version, or two containers split around the pin is
+   refused. The pin must be a TAG, never a digest. The no-restart outcomes still run the after-checks.
+2. **Everything that can fail without touching the stack** (this is `deploy-stack.sh preflight`, read
+   only): `docker compose config --images` with the new tag names the pin; **a dry run asked with the
+   tag each container already runs must leave both `Running`**, else the host's compose file or `.env`
+   differ from what runs and the real `up` would apply that too (refused, with the exact hand command).
+   One difference is carried: an environment staged in `.env` under a name declared in
+   `.env.example` (the one list of stack variables) whose value the sibling container already runs,
+   and only after compose's dry run, given an override reproducing the running environment, says
+   `Running`. A rotation (`AUTHENTIK_SECRET_KEY`, `PG_PASS`, a client secret) is never carried.
+   Then the root disk ceiling (85 %, estimated from the image it replaces plus the dump), the
+   ANONYMOUS pull (a private empty `DOCKER_CONFIG`, since an expired `ghcr.io` login makes the daemon
+   refuse), and the database state read as two numbers: `django_migrations` row count and the newest
+   `authentik_version_history` id.
+3. **A dump** (`pg_dump -Fc`), after checking twice the database's size is free, read back by
+   `pg_restore --list` and `pg_restore -f /dev/null`, into `~/authentik-release-dumps/<project>/` of the
+   runner account (0600 in a 0700 tree). Tool messages go to a 0600 log beside it, never the job log.
+4. **The `.env` is backed up** byte for byte, then rewritten IN PLACE (never by rename: the runner has
+   no write access to the directory, and inode, owner and mode must stay), read back with `cmp`.
+   `write_env` status 1 always means the file is byte for byte as before; 2 that neither read back.
+5. **The change**: `docker compose up -d --no-deps server worker`. The stack directory is read from
+   the containers' compose labels, so no host path is in the repository.
+6. **The checks**: Docker's health verdict (a restart DURING this run counts as failure, against a
+   per-run baseline of `RestartCount`; `unhealthy` is not final while the migration count still rises),
+   then both on the pin, `/-/health/live/`, `/-/health/ready/` and the discovery document of the
+   `canari` application, each asked up to five times. A COUNT decides, never a clock; the 15-minute
+   deadline is only a floor and reaching it fails.
+7. **On failure, an automatic rollback** that never dies on its own: `server` and `worker` stopped;
+   state read again (`ak_rollback_plan`): unchanged is `retag`, moved is `restore`, **unreadable is
+   `unknown` and nothing is restored on a guess** (a restore drops the database); `.env` put back;
+   dump restored when `restore`; `up`; the same checks on the old version. Exit 1 means rolled back,
+   exit 2 means the rollback failed, could not decide or the run was interrupted mid-change.
+8. **Retention**: per stack and kind (`.dump`, `.env`, logs) the three newest copies AND none older
+   than 30 days, by the stamp in the name (never mtime), from an allowlist of the script's own names.
+   They hold every account, so they live no longer than their purpose (principle 2, and the
+   [register](../compliance/register-of-processing.md)). The deploy prunes on every outcome that keeps
+   the stack; `drift` prunes daily.
+
+Interruption: before step 4 an INT or TERM exits 1 with nothing changed; from step 4 it exits 2 saying
+what `.env` names and what runs. INT and TERM are ignored while `.env` is written and a dump restored.
+
+**When the rollback fails** (exit 2), by hand in the stack directory: put back the `.env` backup the
+message names; ONLY if the database moved (the `count:id` no longer matches) stop `server` and
+`worker`, drop and recreate the database, `pg_restore` the dump; then
+`docker compose up -d --no-deps server worker`. Copy the dump and the `.env` backup out of the dump
+directory FIRST: every run prunes it.
+
+## Rules in force
+
+- **The version step runs first in both release jobs**, because run after the estate a failed upgrade
+  would leave a release half shipped (new application on production, stores already on the version).
+- **A newer version than the pin is kept on production, never taken back** (`--newer keep`), because the
+  estate's documented rollback is re-running an older release's deploy, and a rerun of a stable whose
+  estate step failed must not be blocked. The stable then SKIPS "Apply MiConnect's blueprints" (older
+  blueprints would be written over a newer authentik). A real downgrade is a database restore by hand
+  from the pre-upgrade dump; authentik's migrations do not run backwards.
+- **A retag is NOT a rollback once a new major has started**: the new version adds its row to
+  `authentik_version_history`, and the old image's `ensure_allowed_version` refuses a database of a
+  newer family ("Major version skips are not allowed"). The way back is the dump restored: automatic
+  during the release, by hand afterwards and it LOSES every write since the upgrade (copy the dump
+  aside first; the nightly `authentik_db.sql.gz` of [backup](backup.md) is the second copy). So a
+  defect found after an upgrade is fixed forward unless sign-in is broken for everybody.
+- **The rollback state is two numbers**, because authentik's system migrations and
+  `version_history_update.py` write the version row before Django's migrations: a count alone calls
+  "database already says it is the new version, migrations flat" a `retag`.
+- **A restore is gated on a failed check AND a state that provably moved**, because it drops the
+  database. A single missed probe is not that proof, hence five asks.
+- **The pre-release rehearses PRODUCTION's upgrade, or says it does not** (`deploy-stack.sh rehearsal`,
+  `ak_rehearsal_verdict`): production on the pin, or the test stack on production's version, passes;
+  a test stack that must upgrade from another version FAILS naming both tags. A test stack already on
+  the pin while production is not is a warning only, since an earlier pre-release of the version made
+  the upgrade.
+- **Gate 8 carries a verdict, it does not recompute it**: `release.yml`'s preflight runs on GitHub's
+  runners, the preflight needs the host's daemon. `release-preflight.sh` reads check run `MiConnect
+  production preflight` on the stable's commit and `main`'s last 50 commits together, takes the newest
+  that reached a verdict, and refuses unless it SUCCEEDED and judged the pin the stable ships. Skipped
+  runs, runs cancelled before a runner, and same-named jobs of other workflows are not verdicts; every
+  page of the listing is read; a failed API call refuses as undecidable. The serve-prod step asks the
+  same question again at the moment of the change.
+- **The root disk ceiling is measured only by the deploy**, just before the dump, because it depends on
+  the image about to be pulled; it is the one question gate 8 does not carry.
+- **A preflight leaves no file**: compose messages go to a `mktemp` file removed on exit.
+- **Public logs name no host path, account or value**: the compose file is named relative to the
+  repository; paths of the host go to the 0600 log.
+- **The runner account must read and write each stack's `.env`** (group-owned, `0660`); `deploy-stack.sh
+  access` probes it daily (`test -r && test -w`, never opening the file).
+- **A recreate of our own existing containers is not a "new container"** under the shared host's rule
+  ([host-updates](host-updates.md#the-root-disk)); the disk it adds is checked against the 85 % ceiling.
+- **The base URL is rendered by the release**: authentik 2026.11 refuses to start without one and fills
+  it once at first start. `deploy-stack.sh` writes `AUTHENTIK_WEB__BASE_URL` into the `.env` with the
+  version line, from the repository secret `MICONNECT_BASE_URL` (production) or `DEV_MICONNECT_BASE_URL`
+  (test), and refuses when it is missing or not an http(s) URL. A crossing of 2026.11 reads the old
+  database (`base-url-probe.sql`, digests only) and refuses when it would start with no base URL. After
+  the crossing the setting, not the secret, is what authentik reads: a later change goes through a
+  blueprint or the admin UI; each preflight compares setting and secret (`base-url-setting.sql`) and
+  warns on a difference.
+- **The cache lines are set by the stable**: `AUTHENTIK_CACHE__TIMEOUT_FLOWS` and
+  `AUTHENTIK_CACHE__TIMEOUT_POLICIES` are `"0"` on server and worker ([terms](authentik-terms-of-use.md#stale-plans-and-the-cache-lines)),
+  written by `deploy-stack.sh set-caches` after the version and before the blueprints; `deploy-stack.sh
+  caches` is the GATE that refuses the apply unless `docker inspect` shows both at 0. The test stack
+  keeps authentik's 300 s defaults. Never run `apply-blueprints.sh` by hand while `deploy-stack.sh
+  caches --project miconnect` fails.
+
+Known limits: the rollback puts BOTH containers on the tag `server` ran (one `AUTHENTIK_TAG` line); the
+checks reach the published loopback port only; sign-in is down while `server` restarts (about a minute,
+longer with migrations).
+
+## The daily drift report
+
+Job `drift` (07:30 UTC, self-hosted, `production` environment with `deployment: false`) reports, each
+independently:
+
+- **Images**: every third-party image pinned by the RELEASED trees (`prod-released`, `dev-deployed`,
+  never `main`) against `.Config.Image` of the running containers; `DRIFT`, or `ABSENT` for a pinned
+  service not running. A drift with a known cause is a warning until its date and red after it: a row
+  of `image-drift-known.txt` (project, service, the exact running image or `absent`, expiry, backlog
+  entry).
+- **Blueprints** (`blueprint-drift.sh`): the released tree's `apply-blueprints.sh dry-run` against
+  production, red on any change, which means **a hand edit in the admin UI that the next stable will
+  overwrite**: write it into `blueprints/` in a pull request or undo it. The job log is public, so it
+  shows object and field, never values (`ak_redact_blueprint_output`).
+- **The profile editor's reach** (`editor-reach.sh`), see [blueprints](authentik-blueprints.md#the-profile-editors-one-write-path).
+- **Access**, **rehearsal and preflight of the test stack** (what the next pre-release would refuse,
+  with the hand command, the morning before), and **retention** (`prune`, the one write).
+
+It cannot overlap a deploy because exactly one self-hosted runner runs one job at a time, not because of
+a concurrency group (a `cd-deploy` group would let a queued report cancel a waiting deploy). With a
+second runner it needs a lock ([cicd](../cicd.md#there-is-one-runner-so-a-workflow-that-asks-for-it-must-say-what-it-may-not-overlap-with)).
+
+## How to verify
+
+`bash .github/scripts/tests/authentik-release.test.sh`; the check run `MiConnect production preflight`;
+the `drift` job output; `docker logs miconnect-server-1` after a release.
+
+## See also
+
+[authentik](authentik.md) · [blueprints](authentik-blueprints.md) · [backup](backup.md) ·
+[host-updates](host-updates.md) · [cicd](../cicd.md) · `infrastructure/MIGRATION.md`

@@ -2251,7 +2251,7 @@ read (`fetchGifFile`, `gifMediaProxy.ts`) so they can be encrypted before upload
 bytes were fetched from `static.klipy.com` directly, so `connect-src` had to list that host, and
 listing only the search API (`api.klipy.com`) once blocked every picked GIF while leaving the grid
 visible: the failure and the one-definition policy that replaced three copies are on
-[cloudflare-edge](../../infrastructure/cloudflare-edge.md#the-origin-policy-is-stated-once-and-it-is-a-description-of-the-clients-code),
+[cloudflare-edge](../../infrastructure/cloudflare-edge.md#the-origin-policy-is-stated-once),
 guarded by `frontend/src/lib/security/csp.test.ts` (the host stays listed for a tab on an older
 bundle). The keyboard path is unaffected - it is handed the bytes directly.
 

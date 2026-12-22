@@ -1333,7 +1333,7 @@ The composer hands the file back with a specific line instead of the generic fai
 
 ### Fixed - MiConnect's sign-in buttons no longer run past the card edge
 
-The identification page's source buttons were pushed 48 px right of the title and clipped by the viewport on a phone: the source list kept PatternFly's side padding and let its longest label size the group. The brand CSS now bounds it, and long labels wrap ([authentik](docs/wiki/infrastructure/authentik.md#login-page-branding)).
+The identification page's source buttons were pushed 48 px right of the title and clipped by the viewport on a phone: the source list kept PatternFly's side padding and let its longest label size the group. The brand CSS now bounds it, and long labels wrap ([authentik](docs/wiki/infrastructure/authentik-blueprints.md#login-page-branding)).
 
 ### Fixed - MiConnect's two source buttons wrap their label on a phone
 
@@ -1435,11 +1435,11 @@ A phone answering a `welcome_request` from the background no longer retries the 
 
 ### Changed - the shared host accepts request bodies up to 50 MiB
 
-The host's WAF limit went from 10 MiB to 50 MiB on the owner's order (2026-12-13, for MinoWiki). Canari keeps its 8 MiB requests and chunked uploads until the school IT department confirms the change ([host-waf-body-limit](docs/wiki/infrastructure/host-waf-body-limit.md#the-host-limit-is-50-mib-since-2026-12-13-and-the-app-keeps-its-8-mib)).
+The host's WAF limit went from 10 MiB to 50 MiB on the owner's order (2026-12-13, for MinoWiki). Canari keeps its 8 MiB requests and chunked uploads until the school IT department confirms the change ([host-waf-body-limit](docs/wiki/infrastructure/host-waf-body-limit.md#rules-in-force)).
 
 ### Documented - the host WAF's timeouts are measured and are not the app's
 
-Its local decision service times out about 13 times a day and the WAF fails open, so nothing of Canari is refused ([host WAF](docs/wiki/infrastructure/host-waf-body-limit.md#the-wafs-own-timeouts-are-the-hosts-not-the-apps-measured-2026-12-14)).
+Its local decision service times out about 13 times a day and the WAF fails open, so nothing of Canari is refused ([host WAF](docs/wiki/infrastructure/host-waf-body-limit.md#the-wafs-own-errors-are-the-hosts-not-the-apps)).
 
 ### Removed - iOS: the volume-button shutter of the in-app camera
 
@@ -1502,7 +1502,7 @@ A stable now fails its preflight, naming each entry, while a `Reading owed - ` b
 
 Plain words and one register on the MiConnect screens (login buttons, terms, enrolment, routing page,
 refusals with a contact, the cotisant refusal saying where to pay), Canari's login subtitle true for
-alumni, and a bell notice when an admin's "Rattacher" completes ([sign-in paths](docs/wiki/infrastructure/miconnect-sign-in-paths.md#the-texts-of-the-first-connection-2026-12-11)).
+alumni, and a bell notice when an admin's "Rattacher" completes ([sign-in paths](docs/wiki/infrastructure/miconnect-sign-in-paths.md#the-texts-of-the-first-connection)).
 
 ### Fixed - the Alumni duplicate notice reaches the admins when the account is created, not when the page is opened
 
@@ -1563,7 +1563,7 @@ A result row now grows with its excerpt (clamped to two lines, the date under it
 
 ### Changed - the dev bench now holds the accounts the 1.10.1 readings were waiting for
 
-A non-admin institution manager, a MANAGE_FORMS-only holder and a creator without the flag were added on dev, and the fixture map is on [dev-environment](docs/wiki/infrastructure/dev-environment.md#3b-the-reading-fixtures-on-dev-2026-12-11).
+A non-admin institution manager, a MANAGE_FORMS-only holder and a creator without the flag were added on dev, and the fixture map is on [dev-environment](docs/wiki/infrastructure/dev-environment-deploy.md#the-reading-fixtures-on-dev).
 
 ### Changed - the directory is drawn like Google Contacts
 
@@ -2385,7 +2385,7 @@ The blueprint applier and its tests no longer enter a tenant (authentik removed 
 passwords through password devices and read the new flow-title and application-library shapes; the
 release writes each stack's base URL from a GitHub secret and refuses an upgrade that would start
 without one, CI's upgraded leg runs the real 2026.8 to 2026.11 upgrade, and the way back is a dump
-restore, never the old tag ([authentik](docs/wiki/infrastructure/authentik.md#authentik-202611-2026-12-05-what-changed-the-rollout-the-way-back)).
+restore, never the old tag ([authentik](docs/wiki/infrastructure/authentik-release-deploy.md#rules-in-force)).
 
 ### Fixed - the authentik blueprint tests report a verdict in one atomic write, so a log line can no longer hide a passed check
 
@@ -2584,7 +2584,7 @@ A session and its received parts are rows and each staged part is an object of i
 
 ### Added - MiConnect's per-application access policies (WP5, step 1), written disabled
 
-The blueprint now defines `profile-valid`, `cursus-icm` and the `acces-<app>` groups, bound disabled so nothing is gated yet; the sign-in handoff recognises Sky's enabled gate and CI runs one shared case table on both sides ([as built, and the order to apply it](docs/wiki/infrastructure/authentik.md#wp5-the-per-application-gates-written-disabled-2026-12-07)).
+The blueprint now defines `profile-valid`, `cursus-icm` and the `acces-<app>` groups, bound disabled so nothing is gated yet; the sign-in handoff recognises Sky's enabled gate and CI runs one shared case table on both sides ([as built, and the order to apply it](docs/wiki/infrastructure/authentik-alumni-and-gates.md#the-per-application-gates-written-disabled)).
 
 ### Changed - core-service and chat-delivery read one MiGallery key each
 
@@ -2946,7 +2946,7 @@ is marked (never refused, since ranked is playable offline) and shown to moderat
 
 ### Added - the scheduled monitor now watches Le Cercle (health, schema and latency)
 
-Le Cercle stayed down 16 h on 2026-11-30 with nobody alerted. The 15-minute `upstream` job now asks `cercle.emse.fr/api/health` (`status: ok` plus a schema number, within 3 s) and the public `/menu` page (within 5 s), and reports through the same one-issue-per-incident path as production ([upstream-reachability](docs/wiki/infrastructure/upstream-reachability.md#le-cercle-is-watched-too-2026-12-03)).
+Le Cercle stayed down 16 h on 2026-11-30 with nobody alerted. The 15-minute `upstream` job now asks `cercle.emse.fr/api/health` (`status: ok` plus a schema number, within 3 s) and the public `/menu` page (within 5 s), and reports through the same one-issue-per-incident path as production ([upstream-reachability](docs/wiki/infrastructure/upstream-reachability.md#le-cercle-is-watched-too)).
 
 ### Fixed - an attachment shared out of Canari and back into a Canari conversation is no longer lost (Android)
 
@@ -3103,7 +3103,7 @@ A permission box the viewer cannot grant or revoke is no longer drawn (the summa
 
 ### Added - the Reseau console has a read-only role
 
-MiConnect's `reseau` application admits a second group, `acces-reseau-lecture`, and sends it in the `groups` claim so the console can tell its read-only operators from its admins ([authentik](docs/wiki/infrastructure/authentik.md#the-reseau-console-of-the-mde-network-owner-2026-11-25)).
+MiConnect's `reseau` application admits a second group, `acces-reseau-lecture`, and sends it in the `groups` claim so the console can tell its read-only operators from its admins ([authentik](docs/wiki/infrastructure/authentik-applications.md#the-reseau-console-of-the-mde-network)).
 
 ### Fixed - a Minesweeper lesson's bottom bar, legend and board fit at any text size
 
@@ -3447,13 +3447,13 @@ Every thread the native mail watcher owns now runs guarded: what it throws is lo
 
 ### Fixed - a stable no longer stops on a MiConnect secret added to the stack by hand
 
-A release recreates MiConnect's server and worker on an environment staged in the stack's `.env` when every name that differs is a declared stack variable (`infrastructure/authentik/.env.example`) whose value the other container already runs, proven by compose's own dry run - never a rotated secret or a security setting; the morning preflight asks it every day ([authentik](docs/wiki/infrastructure/authentik.md#the-release-deploys-miconnects-version-2026-11-13)).
+A release recreates MiConnect's server and worker on an environment staged in the stack's `.env` when every name that differs is a declared stack variable (`infrastructure/authentik/.env.example`) whose value the other container already runs, proven by compose's own dry run - never a rotated secret or a security setting; the morning preflight asks it every day ([authentik](docs/wiki/infrastructure/authentik-release-deploy.md)).
 
 ### Fixed - MiConnect no longer flashes the terms page at every sign-in, and its title reads right
 
-Every authorization loaded the terms flow's page, whose loading card showed `Conditions d&#x27;utilisation de MiConnect` before redirecting: the bindings are now decided when the authorization is planned, so a person who owes nothing is answered with the code directly; a stable sets authentik's plan and policy cache timeouts to 0 on the stack and refuses its blueprints without them, and flow titles use a typographic apostrophe ([authentik](docs/wiki/infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16)).
+Every authorization loaded the terms flow's page, whose loading card showed `Conditions d&#x27;utilisation de MiConnect` before redirecting: the bindings are now decided when the authorization is planned, so a person who owes nothing is answered with the code directly; a stable sets authentik's plan and policy cache timeouts to 0 on the stack and refuses its blueprints without them, and flow titles use a typographic apostrophe ([authentik](docs/wiki/infrastructure/authentik-terms-of-use.md)).
 
-The "Jeu BDE" client created by hand on production is now described by the blueprints as it runs, its secret untouched by any apply ([authentik](docs/wiki/infrastructure/authentik.md#jeu-bde-made-by-hand-kept-written-down-as-it-runs-owner-2026-11-30)).
+The "Jeu BDE" client created by hand on production is now described by the blueprints as it runs, its secret untouched by any apply ([authentik](docs/wiki/infrastructure/authentik-applications.md#jeu-bde)).
 
 ### Fixed - "Jouer" asks ranked or training, the scores show their day and hour, and the tutorial follows its design
 
@@ -3647,7 +3647,7 @@ A device holding a profile notepad posts it into "Mes notes" once, then has the 
 
 ### Fixed - the daily drift report no longer goes red on MiConnect's in-app browser gate, which is put in by hand later by design
 
-`gate` (#4103) is pinned in MiConnect's compose file but stands only once every sibling site gates itself; the report now takes a dated `absent` row for a service deliberately not running yet, and turns red again at its date ([authentik](docs/wiki/infrastructure/authentik.md#the-daily-report-does-the-host-run-what-was-released-and-was-miconnect-edited-by-hand)).
+`gate` (#4103) is pinned in MiConnect's compose file but stands only once every sibling site gates itself; the report now takes a dated `absent` row for a service deliberately not running yet, and turns red again at its date ([authentik](docs/wiki/infrastructure/authentik-release-deploy.md#the-daily-drift-report)).
 
 ### Changed - the MiConnect terms say the truth without asking anyone to accept again, and the sign-in notice is two sentences
 
@@ -3683,7 +3683,7 @@ Miner / Drapeau buttons
 
 ### Changed - MinoWiki is gated like MiGallery and Le Cercle, and Archives MINO is retired from MiConnect
 
-MiConnect lets a person into MinoWiki under the same rule as MiGallery and Le Cercle (the free window, a post, an Alumni contribution this year, the group `acces-mino-wiki`, or one of the wiki's own `mino-*` roles), and its provider offers no refresh grant. The Archives MINO application and provider are deleted at the next stable, and signing out of the wiki returns to the wiki instead of the archives ([mino-access](docs/wiki/infrastructure/mino-access.md#archives-mino-is-retired-2026-11-27)).
+MiConnect lets a person into MinoWiki under the same rule as MiGallery and Le Cercle (the free window, a post, an Alumni contribution this year, the group `acces-mino-wiki`, or one of the wiki's own `mino-*` roles), and its provider offers no refresh grant. The Archives MINO application and provider are deleted at the next stable, and signing out of the wiki returns to the wiki instead of the archives ([mino-access](docs/wiki/infrastructure/mino-access.md#archives-mino-is-retired)).
 
 ### Changed - a new device's restore can be measured on both sides
 
@@ -3904,7 +3904,7 @@ Since 1.8.2-alpha.3 a device holding its Notes conversation showed no Notes entr
 
 ### Added - MiConnect signs in the Rootz association's MDE network console
 
-A new provider `miconnect-reseau` and application `reseau`, open to the group `acces-reseau` alone, code grant with PKCE and no refresh ([authentik](docs/wiki/infrastructure/authentik.md#the-reseau-console-of-the-mde-network-owner-2026-11-25)).
+A new provider `miconnect-reseau` and application `reseau`, open to the group `acces-reseau` alone, code grant with PKCE and no refresh ([authentik](docs/wiki/infrastructure/authentik-applications.md#the-reseau-console-of-the-mde-network)).
 
 ### Fixed - a MiGallery album card is sharp: its large banner draws the 1200x630 cover, not the 400px square stretched
 
@@ -4088,7 +4088,7 @@ discarded
 authentik's `refresh_token` grant evaluates no application binding, so a refresh token would outlive the
 cotisant gate (D43). Neither site refreshes; their providers now list `authorization_code` alone, and
 `test-refresh-gate.py` asserts every provider of a gated application closed and probes its token endpoint
-([authentik](docs/wiki/infrastructure/authentik.md#the-refresh-grant-is-closed-on-gated-providers-181)).
+([authentik](docs/wiki/infrastructure/authentik-alumni-and-gates.md#the-refresh-grant-is-closed-on-gated-providers)).
 
 ### Fixed - creating a space or a resource with an empty body is refused with a 400
 
@@ -4105,7 +4105,7 @@ A tab may now shrink to any width and break inside a word, as the theme control'
 
 ### Security - the MiConnect profile editor token writes through one allowlisted path
 
-The token Canari edits profiles and marks Alumni duplicates with loses its broader write right on users: it writes a profile, a name or a merge mark on a person, non-superuser account through one MiConnect flow, and a daily check reports any other grant or write ([authentik](docs/wiki/infrastructure/authentik.md#the-profile-editors-one-write-path-181)).
+The token Canari edits profiles and marks Alumni duplicates with loses its broader write right on users: it writes a profile, a name or a merge mark on a person, non-superuser account through one MiConnect flow, and a daily check reports any other grant or write ([authentik](docs/wiki/infrastructure/authentik-blueprints.md#the-profile-editors-one-write-path)).
 
 ### Fixed - MiConnect reads "CAS EMSE" and no longer lists the dev applications
 
@@ -4133,7 +4133,7 @@ A device asked for seeds while its community key group held a commit of unknown 
 
 ### Fixed - the cross-client rig passes the Alumni-link reminder and boots every web seat in French
 
-`login.mjs` now answers the D44 reminder stage (`authentik-continue`) instead of reporting a blank page, and `launch.mjs` starts every seat with `--lang=fr` ([authentik](docs/wiki/infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16)). The Svelte regression note now names 5.58.1 and the upstream issue ([architecture](docs/wiki/frontend/architecture.md)).
+`login.mjs` now answers the D44 reminder stage (`authentik-continue`) instead of reporting a blank page, and `launch.mjs` starts every seat with `--lang=fr` ([authentik](docs/wiki/infrastructure/authentik-terms-of-use.md)). The Svelte regression note now names 5.58.1 and the upstream issue ([architecture](docs/wiki/frontend/architecture.md)).
 
 ### Fixed - a Welcome sent again is no longer published twice
 
@@ -4208,7 +4208,7 @@ The leader tab kept the lead after its own session ended (keypad, sign-out, expi
 
 ### Changed - MiConnect's Alumni sign-in is live behind a direct link
 
-The Alumni SAML source now verifies Alumnforce's signing certificate and is enabled, without a button on the login page, so its real answers were measured before it is offered to anyone: a persistent alumni id, both levels signed in SHA-256, and a link onto an existing account ([authentik](docs/wiki/infrastructure/authentik.md#the-alumni-saml-source-enabled-not-promoted-measured-2026-11-23)).
+The Alumni SAML source now verifies Alumnforce's signing certificate and is enabled, without a button on the login page, so its real answers were measured before it is offered to anyone: a persistent alumni id, both levels signed in SHA-256, and a link onto an existing account ([authentik](docs/wiki/infrastructure/authentik-alumni-and-gates.md#the-alumni-saml-source)).
 
 ### Added - the Alumni link reminder, and the merge of an Alumni duplicate
 
@@ -4227,7 +4227,7 @@ window, and the MiConnect terms change to say so; Canari's sign-in to those site
 rule from one shared case table. An Alumni duplicate an admin marks in Canari is merged into the real
 account at its next Alumni sign-in, once it holds a CAS link and the asserted name, each merge
 journalled; the link reminder shows once per session
-([authentik](docs/wiki/infrastructure/authentik.md#the-alumni-sso-as-built-for-180-d42-d49-owner-2026-11-23)).
+([authentik](docs/wiki/infrastructure/authentik-alumni-and-gates.md#the-alumni-sso-as-built)).
 
 ### Fixed - an upload finishing after the account erasure no longer keeps the erased owner
 
@@ -4288,7 +4288,7 @@ releases an attempt or a form answer ([forms](docs/wiki/frontend/modules/forms.m
 
 ### Fixed - the access log no longer pairs an address with a form id or a user id; three rig and test papercuts
 
-The nginx access log writes `/api/forms/<id>/submit` and `/api/public/forms/<id>/submit` as their route and drops the whole query of `/api/ws` (its `userId` included) ([nginx](docs/wiki/infrastructure/nginx.md#the-access-log-never-records-a-token-2026-10-06)). The iPhone sign-in helper scrolls to a terms "Continue" below the fold, the rig classifier names a seat's ordinary start lines (`SEAT_START_NARRATION`, exact shapes) so a KILL row can read clean, and two slow-under-load frontend tests pay their cold paths in a `beforeAll`.
+The nginx access log writes `/api/forms/<id>/submit` and `/api/public/forms/<id>/submit` as their route and drops the whole query of `/api/ws` (its `userId` included) ([nginx](docs/wiki/infrastructure/nginx.md#the-access-log-never-records-a-token)). The iPhone sign-in helper scrolls to a terms "Continue" below the fold, the rig classifier names a seat's ordinary start lines (`SEAT_START_NARRATION`, exact shapes) so a KILL row can read clean, and two slow-under-load frontend tests pay their cold paths in a `beforeAll`.
 
 ### Fixed - a comment with neither text nor media, or an edit to blank text, is refused with a 400
 
@@ -4436,7 +4436,7 @@ A pinned row at the top of the conversation list opens an end-to-end encrypted c
 
 ### Fixed - the MiConnect terms and first-sign-in checkboxes read as one left-aligned row
 
-On a phone the terms checkbox sat at the far left while its label centred in a narrower column and "Obligatoire." fell under the box. A box and its label are now one left-aligned row, the helper sits under the label, and the information paragraph is left-aligned too; applied by the next stable ([authentik](docs/wiki/infrastructure/authentik.md#login-page-branding)).
+On a phone the terms checkbox sat at the far left while its label centred in a narrower column and "Obligatoire." fell under the box. A box and its label are now one left-aligned row, the helper sits under the label, and the information paragraph is left-aligned too; applied by the next stable ([authentik](docs/wiki/infrastructure/authentik-blueprints.md#login-page-branding)).
 
 ### Fixed - Android no longer logs "Keystore lost" at ERROR after an ordinary sign-out
 
@@ -4954,11 +4954,11 @@ system migrations ran, accepts a `.env` put back by its backup, counts only this
 keeps host paths out of the public log, and expires its rollback copies to 3 and 30 days at most,
 daily. It refuses early, read-only and with the exact hand command, what would stop it, checks that
 the test stack rehearses production's upgrade, pulls anonymously under the host's 85 % disk ceiling,
-asks each probe five times before a rollback, and redacts the blueprints' output. A stable is refused before its bump (gate 8) unless production MiConnect's morning preflight passed on the pin it ships ([authentik](docs/wiki/infrastructure/authentik.md#the-release-deploys-miconnects-version-2026-11-13)).
+asks each probe five times before a rollback, and redacts the blueprints' output. A stable is refused before its bump (gate 8) unless production MiConnect's morning preflight passed on the pin it ships ([authentik](docs/wiki/infrastructure/authentik-release-deploy.md)).
 
 ### Added - MiConnect asks for the terms of use once per version, for every service
 
-A required tick before any application receives the person, on the CAS and the Alumni source alike, new accounts and existing ones; the answer is stored on the account ([authentik](docs/wiki/infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16)).
+A required tick before any application receives the person, on the CAS and the Alumni source alike, new accounts and existing ones; the answer is stored on the account ([authentik](docs/wiki/infrastructure/authentik-terms-of-use.md)).
 
 ### Changed - the PIN screen says one short thing, and a phone that lost its key restarts as a new device
 
@@ -4977,7 +4977,7 @@ Its label and hint were the theme's near-black and grey over the camera; the sha
 A pre-release puts the test MiConnect, a stable production, on the image `compose.yml` pins (dump,
 restart only on a difference, health and OIDC checks, automatic rollback); Dependabot watches that
 pin; `scheduled.yml` reports running images against the released pins and hand edits the next stable
-would overwrite ([authentik](docs/wiki/infrastructure/authentik.md#the-release-deploys-miconnects-version-2026-11-13)).
+would overwrite ([authentik](docs/wiki/infrastructure/authentik-release-deploy.md)).
 
 ### Changed - the privacy policy and the register say the images and sound of a replay are never backed up
 
@@ -5173,7 +5173,7 @@ A Business marked ready by Lydia's webhook was logged at WARN with "before: noth
 
 ### Security - MiConnect's three Canari clients accept only the redirect URIs their clients use, and dev asks for the terms
 
-Production and dev lost their `tauri.localhost` and loopback callbacks (unused since April on production; loopback is the local client's alone), and the terms-of-use flow is now bound to the dev and local clients in the blueprints, so a stable no longer resets it and the pre-release apps can read it; production stays held ([authentik](docs/wiki/infrastructure/authentik.md#the-three-canari-providers-and-what-each-one-lets-a-client-come-back-to)).
+Production and dev lost their `tauri.localhost` and loopback callbacks (unused since April on production; loopback is the local client's alone), and the terms-of-use flow is now bound to the dev and local clients in the blueprints, so a stable no longer resets it and the pre-release apps can read it; production stays held ([authentik](docs/wiki/infrastructure/authentik-applications.md#the-three-canari-providers)).
 
 ### Changed - Minesweeper: anyone can replay a won game, in a full-screen viewer; "Aucune" makes a dig instant
 
@@ -5903,10 +5903,10 @@ show the price paid with the exact net beneath it.
 `ModalOverlay.test.ts` called `relative`, an import #3594 had just removed, while #3556 added the line that used it. Each PR was green on its own, and `main` failed `svelte-check` once both had merged. The call is now `relativeTo`; why `CI passed` cannot see two changes that are each correct is in [cicd](docs/wiki/cicd.md).
 
 ### MiConnect terms stage: bound to the test client's provider only
-The held terms-of-use stage now guards the harness's `Canari Local` provider alone, to be read on the phones before the hold lifts for the eight. See [authentik](docs/wiki/infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16).
+The held terms-of-use stage now guards the harness's `Canari Local` provider alone, to be read on the phones before the hold lifts for the eight. See [authentik](docs/wiki/infrastructure/authentik-terms-of-use.md).
 
 ### Test rig: the iPhone sign-in sheet knows the MiConnect terms page
-The cross-client rig's iOS sign-in (`signInThroughSheet`) now ticks and submits the MiConnect terms page, the second of the three conditions to lift the held terms stage. See [authentik](docs/wiki/infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16).
+The cross-client rig's iOS sign-in (`signInThroughSheet`) now ticks and submits the MiConnect terms page, the second of the three conditions to lift the held terms stage. See [authentik](docs/wiki/infrastructure/authentik-terms-of-use.md).
 
 ### Changed - MiGallery opens signed in from Canari
 
@@ -6560,7 +6560,7 @@ beside it, and a guard fails on one that is not ([cicd](docs/wiki/cicd.md#depend
 ### Changed - the error log of a WebSocket location records no request line
 
 The access log's redaction does not reach nginx's error log, so `/api/ws` and `/api/call` set their
-own error log to `crit` ([logging](docs/wiki/infrastructure/logging.md#the-error-log-of-a-websocket-location-2026-11-13)).
+own error log to `crit` ([logging](docs/wiki/infrastructure/logging.md#the-error-log-of-a-websocket-location)).
 
 ## [1.6.11] - 2026-11-13
 
@@ -7261,7 +7261,7 @@ When publishing as an institution, the author ticks the spaces of the institutio
 
 ### Fixed - the first MiConnect sign-in drew its campus, status and formation choices in black on the dark page
 
-On a phone or computer in light mode, authentik kept PatternFly's light-theme ink on the radios and checkboxes (1.02:1); the brand now pins authentik's dark theme, and the required asterisk and the field placeholder were brought above 4.5:1 too ([authentik](docs/wiki/infrastructure/authentik.md#login-page-branding)).
+On a phone or computer in light mode, authentik kept PatternFly's light-theme ink on the radios and checkboxes (1.02:1); the brand now pins authentik's dark theme, and the required asterisk and the field placeholder were brought above 4.5:1 too ([authentik](docs/wiki/infrastructure/authentik-blueprints.md#login-page-branding)).
 
 ### Changed - "Nos principes": suggestions in two levels, "Partager mon activité" off until chosen, and three reading settings
 
@@ -7403,7 +7403,7 @@ Fredoka now carries only page titles, names and the wordmark; `h2..h6` are Nunit
 
 ### Added - the dev estate can serve an explicit avatar per account, and cannot be made to on production
 
-`DEV_AVATAR_OVERRIDE_DIR` swaps the gallery's avatar for an invented geometric portrait on listed accounts; core-service refuses to boot with it set on any estate whose `FRONTEND_URL` is not dev's ([dev-environment](docs/wiki/infrastructure/dev-environment.md#explicit-dev-avatars-the-only-face-dev-has-2026-11-09)).
+`DEV_AVATAR_OVERRIDE_DIR` swaps the gallery's avatar for an invented geometric portrait on listed accounts; core-service refuses to boot with it set on any estate whose `FRONTEND_URL` is not dev's ([dev-environment](docs/wiki/infrastructure/dev-environment.md#explicit-dev-avatars-the-only-face-dev-has)).
 
 ### Fixed - the reaction picker no longer sits under the keyboard for seconds when its search is focused
 
@@ -7838,7 +7838,7 @@ The "files" entry listed a few types and Android greyed out the rest; it now acc
 
 ### Fixed - a gallery known to be down is probed at spaced intervals of requests, not asked by every avatar
 
-During the five-hour gallery outage of 2026-11-05 every avatar request asked it again and logged again (2 000 `502`s an hour). core-service now remembers the outage, spaces its probes by a count of skipped requests, answers the rest without asking, and logs two lines: down, and back. The 25-minute tunnel outage of the same day is closed with no change: its cause was an independent problem outside the project (owner, 2026-11-07), and the `upstream` job's `tunnel-down` issue stays the watch. See [upstream-reachability](docs/wiki/infrastructure/upstream-reachability.md#the-app-does-not-keep-asking-a-gallery-known-to-be-down-2026-11-07).
+During the five-hour gallery outage of 2026-11-05 every avatar request asked it again and logged again (2 000 `502`s an hour). core-service now remembers the outage, spaces its probes by a count of skipped requests, answers the rest without asking, and logs two lines: down, and back. The 25-minute tunnel outage of the same day is closed with no change: its cause was an independent problem outside the project (owner, 2026-11-07), and the `upstream` job's `tunnel-down` issue stays the watch. See [upstream-reachability](docs/wiki/infrastructure/upstream-reachability.md#the-app-does-not-keep-asking-a-gallery-known-to-be-down).
 
 ### Fixed - a video call between an iPhone and an Android phone carries a picture
 
@@ -9041,11 +9041,11 @@ A commit answer refusing an admit for `not_entitled`, `departure_in_progress` or
 
 ### Changed - the identity provider's PostgreSQL 16 volume is retired
 
-The rollback volume of the 2026-10-31 move to PostgreSQL 18 was removed the same day on the owner's decision, after production was re-checked; the way back is the kept dump ([authentik](docs/wiki/infrastructure/authentik.md#postgresql-16---18-2026-10-31)).
+The rollback volume of the 2026-10-31 move to PostgreSQL 18 was removed the same day on the owner's decision, after production was re-checked; the way back is the kept dump ([authentik](docs/wiki/infrastructure/authentik.md#database-and-backup)).
 
 ### Changed - the identity provider's database runs PostgreSQL 18
 
-MiConnect's PostgreSQL moved from 16 to 18 by a dump and restore onto a new volume, rehearsed on a copy first; the compose file carries the 18 image and its new mount, and the 16 volume is kept as the rollback ([authentik](docs/wiki/infrastructure/authentik.md#postgresql-16---18-2026-10-31)).
+MiConnect's PostgreSQL moved from 16 to 18 by a dump and restore onto a new volume, rehearsed on a copy first; the compose file carries the 18 image and its new mount, and the 16 volume is kept as the rollback ([authentik](docs/wiki/infrastructure/authentik.md#database-and-backup)).
 
 ### Changed - a new backlog entry is its own file, so pull requests stop conflicting on `backlog.md`
 
@@ -9493,7 +9493,7 @@ A desktop webcam reports no facing, so the exact `facingMode` the live and reel 
 ### Changed - the CSP refusal on every dev page is Cloudflare's injected script
 
 The one console error on every `dev.canari-emse.fr` page is the dev zone's JavaScript detections script, refused by the page policy; production is not behind Cloudflare and is unaffected, and turning the detections off is owed to the owner
-([cloudflare-edge](docs/wiki/infrastructure/cloudflare-edge.md#no-script-runs-unless-the-policy-names-it-2026-10-22)).
+([cloudflare-edge](docs/wiki/infrastructure/cloudflare-edge.md#no-script-runs-unless-the-policy-names-it)).
 
 ### Fixed - the dev seed meets every CHECK on its tables, asserted on the pull request
 
@@ -9505,7 +9505,7 @@ The save dialog now carries the file's extension, so Android keeps it when it nu
 
 ### Changed - tighten referrer policy and access-log redaction for pages and routes whose URL carries a capability
 
-Join pages, the sign-in callback and the login page now send only their origin as Referer (`strict-origin`, which keeps the real `Origin` header). The container's access log redacts invite tokens, link-preview queries, the callback query, every spelling of a `token` key, and the referer of those pages ([nginx](docs/wiki/infrastructure/nginx.md#urls-that-carry-a-capability-2026-10-28)).
+Join pages, the sign-in callback and the login page now send only their origin as Referer (`strict-origin`, which keeps the real `Origin` header). The container's access log redacts invite tokens, link-preview queries, the callback query, every spelling of a `token` key, and the referer of those pages ([nginx](docs/wiki/infrastructure/nginx.md#the-access-log-never-records-a-token)).
 
 ### Added - a test settles how an unmerged external join is held and dropped
 
@@ -9798,15 +9798,15 @@ The page also edits a person's profile, so its name, summary and subtitle say bo
 
 ### Security - production Adminer pinned to the newest image (Adminer 6.1.2, PHP 8.4.27)
 
-The previous pin (#2283) was merged but never deployed, so production still ran PHP 8.4.26. The digest is now the one published on 2026-10-22, still PHP 8.4.27, the newest PHP line the image ships. See [databases](docs/wiki/infrastructure/databases.md#the-adminer-route---the-database-in-a-browser-for-global-admins-2026-10-02).
+The previous pin (#2283) was merged but never deployed, so production still ran PHP 8.4.26. The digest is now the one published on 2026-10-22, still PHP 8.4.27, the newest PHP line the image ships. See [databases](docs/wiki/infrastructure/databases.md#the-adminer-route---the-database-in-a-browser-for-global-admins).
 
 ### Security - production Adminer moved to PHP 8.4.27
 
-The pinned digest ran PHP 8.4.26, flagged vulnerable (upload progress) by the host's scanner; the new digest carries 8.4.27. See [databases](docs/wiki/infrastructure/databases.md#the-adminer-route---the-database-in-a-browser-for-global-admins-2026-10-02).
+The pinned digest ran PHP 8.4.26, flagged vulnerable (upload progress) by the host's scanner; the new digest carries 8.4.27. See [databases](docs/wiki/infrastructure/databases.md#the-adminer-route---the-database-in-a-browser-for-global-admins).
 
 ### Security - production Adminer runs with `session.upload_progress.enabled = Off`
 
-Requested by the host's IT department; Adminer does not use the feature. PHP stays patched by moving the image digest, not by the host's updates. See [databases](docs/wiki/infrastructure/databases.md#the-adminer-route---the-database-in-a-browser-for-global-admins-2026-10-02).
+Requested by the host's IT department; Adminer does not use the feature. PHP stays patched by moving the image digest, not by the host's updates. See [databases](docs/wiki/infrastructure/databases.md#the-adminer-route---the-database-in-a-browser-for-global-admins).
 
 ### Changed - a new person joins a group only through a member
 
@@ -9818,7 +9818,7 @@ Version, feed, comments sheet and a CanaReel shot, published and played on dev, 
 
 ### Security - the Alumni SAML source stays disabled until its verification certificate exists
 
-MiConnect's Alumni SAML source ships disabled in the blueprint until the identity provider's verification certificate is imported and attached as its verification key pair, and the blueprint suite now gates it: no SAML source may be enabled without a verification key pair, and none may run an unsigned, weakly-signed (SHA-1/MD5) or IdP-initiated configuration. See [authentik](docs/wiki/infrastructure/authentik.md#the-alumni-saml-source-enabled-not-promoted-measured-2026-11-23).
+MiConnect's Alumni SAML source ships disabled in the blueprint until the identity provider's verification certificate is imported and attached as its verification key pair, and the blueprint suite now gates it: no SAML source may be enabled without a verification key pair, and none may run an unsigned, weakly-signed (SHA-1/MD5) or IdP-initiated configuration. See [authentik](docs/wiki/infrastructure/authentik-alumni-and-gates.md#the-alumni-saml-source).
 
 ### Changed - "Anonyme" is the name, the real author a small line; "Republie par" beside the time
 
@@ -9952,7 +9952,7 @@ Two administrators editing different platform settings keep both; a tag grant an
 
 ### Security - a stricter Content-Security-Policy on the web and in the native apps
 
-Scripts run only from the app itself or by hash: no `'unsafe-inline'` or `'unsafe-eval'`, the web page's policy now written by SvelteKit and the native WebView given one at last ([cloudflare-edge](docs/wiki/infrastructure/cloudflare-edge.md#no-script-runs-unless-the-policy-names-it-2026-10-22)).
+Scripts run only from the app itself or by hash: no `'unsafe-inline'` or `'unsafe-eval'`, the web page's policy now written by SvelteKit and the native WebView given one at last ([cloudflare-edge](docs/wiki/infrastructure/cloudflare-edge.md#no-script-runs-unless-the-policy-names-it)).
 
 ### Documented - the user's decisions of 2026-10-23
 
@@ -10197,7 +10197,7 @@ column-scoped `UPDATE`; 0 rows refuses the call
 
 ### Security - MiConnect's password sign-in and enrolment flows are guarded
 
-A password sign-in is stopped after repeated failures and for admin accounts, and asks for a second factor that exists; enrolment starts only from a source ([authentik](docs/wiki/infrastructure/authentik.md#signing-in-without-the-cas-2026-10-23)).
+A password sign-in is stopped after repeated failures and for admin accounts, and asks for a second factor that exists; enrolment starts only from a source ([authentik](docs/wiki/infrastructure/authentik.md#rules-in-force)).
 
 ### Security - a KeyPackage is checked against the device it was fetched for; device keys are pinned on first sight
 
@@ -11441,7 +11441,7 @@ original URL for older clients
 
 ### Changed - the rig's sign-in answers the MiConnect terms page
 
-`login.mjs` recognises the terms page that blueprint `45-consent.yaml` will add after the password and ticks its one box, so a harness login no longer stalls on it; the stage logic moved to `tools/cross-client-harness/idpform.mjs` with a self-test (backlog (entry deleted 2026-11-22, read in [authentik](docs/wiki/infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16))).
+`login.mjs` recognises the terms page that blueprint `45-consent.yaml` will add after the password and ticks its one box, so a harness login no longer stalls on it; the stage logic moved to `tools/cross-client-harness/idpform.mjs` with a self-test (backlog (entry deleted 2026-11-22, read in [authentik](docs/wiki/infrastructure/authentik-terms-of-use.md))).
 
 ### Fixed - a community whose answerer holds nothing is no longer asked for its history at every launch
 
@@ -11746,7 +11746,7 @@ The rail and salon rows are saved per account and drawn at launch before the ses
 
 ### Changed - dev holds a fictional seed, and nothing copies production into it any more
 
-The weekly copy of production's database into `dev.canari-emse.fr` is deleted (GDPR, 2026-10-16); an on-demand `dev-reset` job empties dev and loads a generated, schema-checked seed of invented people and associations ([dev-environment](docs/wiki/infrastructure/dev-environment.md#3-the-data-a-fictional-seed-and-nothing-from-production-owner-2026-10-16)).
+The weekly copy of production's database into `dev.canari-emse.fr` is deleted (GDPR, 2026-10-16); an on-demand `dev-reset` job empties dev and loads a generated, schema-checked seed of invented people and associations ([dev-environment](docs/wiki/infrastructure/dev-environment.md#the-data-a-fictional-seed-and-nothing-from-production)).
 
 ### Changed - the docs privacy guard now covers every markdown file
 
@@ -11899,7 +11899,7 @@ The ten-minute deadline cut the one re-apply that rescues a 30/31 boot; it now b
 
 ### Changed - the MiConnect terms-of-use stage is held out of production
 
-By the user's decision, this release does not apply the terms stage to MiConnect: the blueprint waits in `blueprints/held/`, is named at every apply, and every service keeps the implicit-consent flow; the `/legal/miconnect` page stays (backlog (entry deleted 2026-11-22, read in [authentik](docs/wiki/infrastructure/authentik.md#the-terms-of-use-are-a-stage-of-the-authorization-flow-2026-10-16))).
+By the user's decision, this release does not apply the terms stage to MiConnect: the blueprint waits in `blueprints/held/`, is named at every apply, and every service keeps the implicit-consent flow; the `/legal/miconnect` page stays (backlog (entry deleted 2026-11-22, read in [authentik](docs/wiki/infrastructure/authentik-terms-of-use.md))).
 
 ### Fixed - a focused field in a modal no longer settles under its submit button
 
@@ -11979,7 +11979,7 @@ The bottom bar answers a tap without Chrome's double-tap wait, each route's code
 
 ### Fixed - the privacy policy's 90 days on technical logs, enforced where this repository can
 
-The deploy-log archive now keeps 30 days of each log for 30 days, and a daily job prunes it and goes red on any live container log older than 60 days; the host-level logs are a request to the host operator ([logging](docs/wiki/infrastructure/logging.md#the-90-day-ceiling-2026-10-16)).
+The deploy-log archive now keeps 30 days of each log for 30 days, and a daily job prunes it and goes red on any live container log older than 60 days; the host-level logs are a request to the host operator ([logging](docs/wiki/infrastructure/logging.md#the-90-day-ceiling)).
 
 ### Docs - an audit of which pages are on the /admin standard, and a plan for the rest, the dashboard first
 
@@ -12049,7 +12049,7 @@ Every sign-out ran `clearAuth()` only and left the chat session live on the devi
 
 ### Changed - signing out of Canari also ends the MiConnect session
 
-A sign-out somebody chose now goes through MiConnect's end-session, so the next sign-in asks who you are instead of coming back as the account that left; a dead session still goes straight to `/login`, and an offline sign-out completes locally and says so ([auth](docs/wiki/frontend/modules/auth.md#signing-out-ends-the-miconnect-session-2026-10-14), [authentik](docs/wiki/infrastructure/authentik.md#signing-out-of-canari-ends-the-miconnect-session-2026-10-14)).
+A sign-out somebody chose now goes through MiConnect's end-session, so the next sign-in asks who you are instead of coming back as the account that left; a dead session still goes straight to `/login`, and an offline sign-out completes locally and says so ([auth](docs/wiki/frontend/modules/auth.md#signing-out-ends-the-miconnect-session-2026-10-14), [authentik](docs/wiki/infrastructure/authentik.md#rules-in-force)).
 
 ### A member added to a group no longer shows as a message you typed
 
@@ -12532,7 +12532,7 @@ On the shared Portail-etu host the report was red every day on three facts nobod
 
 ### Changed - the four media-service audit ignores retire themselves, and the 22h band is re-measured
 
-CI now fails the day an ignored advisory is no longer reported, instead of a dated hand re-check of minio ([cicd](docs/wiki/cicd.md#five-audit-advisories-are-suppressed-on-one-edge-of-media-service-and-why-each-is-unreachable)). The tunnel's 22h drop did not recur in seven days ([cloudflare-edge](docs/wiki/infrastructure/cloudflare-edge.md#the-tunnel-drops-in-the-22h-band-and-nothing-on-this-page-can-fix-it)), and every backlog item whose only action was a request to the School is deleted.
+CI now fails the day an ignored advisory is no longer reported, instead of a dated hand re-check of minio ([cicd](docs/wiki/cicd.md#five-audit-advisories-are-suppressed-on-one-edge-of-media-service-and-why-each-is-unreachable)). The tunnel's 22h drop did not recur in seven days ([cloudflare-edge](docs/wiki/infrastructure/cloudflare-edge.md#the-tunnel-drops-in-the-22h-band)), and every backlog item whose only action was a request to the School is deleted.
 
 ### Fixed - a join waits for the server's statement that the device has a KeyPackage, and the round's requests can no longer hang it
 
@@ -12726,7 +12726,7 @@ The summary is now `setOnlyAlertOnce(true)` with `GROUP_ALERT_CHILDREN`; see [mo
 
 ### Changed - the host-update report's reach and the needrestart blindness are measured
 
-The report reads the Portail-etu host, where the runner lives; one check cannot be wired in until the host operator grants a rule ([host-updates](docs/wiki/infrastructure/host-updates.md#what-stays-open-the-reports-reach-the-raid-channel-and-libraries-nothing-restarts)).
+The report reads the Portail-etu host, where the runner lives; one check cannot be wired in until the host operator grants a rule ([host-updates](docs/wiki/infrastructure/host-updates.md#scope-deliberately)).
 
 ### Changed - the lockfile-superseding mechanism for Dependabot is recorded, parked on one decision
 
@@ -12754,7 +12754,7 @@ The mark is now owed durably from the instant it is decided and delivered before
 
 ### Changed - nothing is installed, removed or re-secured on the shared host without the DSI's written agreement
 
-The DSI found `gitlab-runner` on the host and set the rule; the installed set is now listed for their audit ([estate-migration](docs/wiki/infrastructure/estate-migration.md#what-this-project-installed-on-the-shared-host-and-what-the-dsi-must-map-2026-10-09)).
+The DSI found `gitlab-runner` on the host and set the rule; the installed set is now listed for their audit ([estate-migration](docs/wiki/infrastructure/estate-migration.md#shape)).
 
 ### Fixed - the conversation rises with the keyboard when you are at its bottom
 
@@ -12796,7 +12796,7 @@ The backlog's MLS healing, mentions, harness and graphical-pass sections keep on
 
 ### Changed - the "one CAS return in six fails" reading was half probes, not people
 
-Read-only on the MiConnect log: 52 % of the bare-callback failures are Java and okhttp calls, the flow heals a browser once, and the log is unreadable since the 2026-10-07 restart ([authentik](docs/wiki/infrastructure/authentik.md#the-hand-built-configuration-audited-2026-09-29)). The DSI answer is still owed.
+Read-only on the MiConnect log: 52 % of the bare-callback failures are Java and okhttp calls, the flow heals a browser once, and the log is unreadable since the 2026-10-07 restart ([authentik](docs/wiki/infrastructure/authentik.md#rules-in-force)). The DSI answer is still owed.
 
 ### Fixed - chat-delivery-service no longer trusts the `x-user-logged-in` header alone outside production
 
@@ -12988,7 +12988,7 @@ The reaction picker named reactions by their stored key (`Marteau`, in every lan
 
 ### Found - the 1 MiB upload refusal on the legacy names is the relay's nginx default, not Cloudflare
 
-The `413` page's own body is nginx's, and both relay files on the old VM carry no `client_max_body_size`. The two-line fix and its check are in [cloudflare-edge](docs/wiki/infrastructure/cloudflare-edge.md#a-request-body-over-1-mib-is-refused-with-a-413-on-the-legacy-names---it-is-the-relays-nginx-not-cloudflare-measured-2026-10-07-cause-found-2026-10-09); the gesture is on the owed table of the [backlog](docs/wiki/backlog.md).
+The `413` page's own body is nginx's, and both relay files on the old VM carry no `client_max_body_size`. The two-line fix and its check are in [cloudflare-edge](docs/wiki/infrastructure/cloudflare-edge.md#a-413-on-a-legacy-name-is-the-relays-nginx-not-cloudflare); the gesture is on the owed table of the [backlog](docs/wiki/backlog.md).
 
 ### Added - a plain-French guide to message encryption, the PIN and history on a new device
 
@@ -13018,7 +13018,7 @@ Docs only ([backlog](docs/wiki/backlog.md)).
 
 ### Changed - the app's URL scheme is derived from its identifier, spelled once
 
-Every deep link, the OIDC return URI and the Play URL now come from `MOBILE_APP_PACKAGE`, and a test fails on any other literal. This is the first step towards a side-by-side dev build ([dev-environment](docs/wiki/infrastructure/dev-environment.md#9-a-pre-release-cannot-measure-production-state---the-second-package-id-dropped-2026-12-07-owner-not-useful)).
+Every deep link, the OIDC return URI and the Play URL now come from `MOBILE_APP_PACKAGE`, and a test fails on any other literal. This is the first step towards a side-by-side dev build ([dev-environment](docs/wiki/infrastructure/dev-environment.md#what-is-deliberately-absent-and-what-is-wired)).
 
 ### Changed - backlog: the audience rules decided for associations, lists and institutions
 
@@ -13301,11 +13301,11 @@ The third pass is on [device-verification](docs/wiki/device-verification.md); th
 
 ### Changed - the clients of MiConnect name miconnect.emse.fr, the old Sky and Cercle names are pure redirects
 
-The `/api/` exceptions on the two old names are gone (zero calls in two days), and Cercle, Sky, MiGallery and the Canari secrets point at the new MiConnect name ([estate-migration](docs/wiki/infrastructure/estate-migration.md#the-old-name-of-miconnect-redirects-and-the-dsi-replaced-the-cas-callback-2026-10-06)).
+The `/api/` exceptions on the two old names are gone (zero calls in two days), and Cercle, Sky, MiGallery and the Canari secrets point at the new MiConnect name ([estate-migration](docs/wiki/infrastructure/estate-migration.md#public-names-and-the-legacy-name)).
 
 ### Fixed - signing in through the School account on the old MiConnect name
 
-The DSI replaced the CAS callback with the new host, so `auth.canari-emse.fr` answered 401 on the School login; its pages now `301` to `miconnect.emse.fr` while the token/userinfo/jwks endpoints stay served, and the brand domain follows ([estate-migration](docs/wiki/infrastructure/estate-migration.md#the-old-name-of-miconnect-redirects-and-the-dsi-replaced-the-cas-callback-2026-10-06)).
+The DSI replaced the CAS callback with the new host, so `auth.canari-emse.fr` answered 401 on the School login; its pages now `301` to `miconnect.emse.fr` while the token/userinfo/jwks endpoints stay served, and the brand domain follows ([estate-migration](docs/wiki/infrastructure/estate-migration.md#public-names-and-the-legacy-name)).
 
 ### Changed - every navigation goes through `resolve()`, and the lint rule that enforces it is on
 
@@ -13321,7 +13321,7 @@ NestJS 12 for chat-delivery-service and social-service, as ONE coherent bump rep
 
 ### The nginx access log no longer records the WebSocket token
 
-`?token=` values are redacted in the container's access log, auth unchanged; see [nginx](docs/wiki/infrastructure/nginx.md#the-access-log-never-records-a-token-2026-10-06). Gate: `access-log-redaction.test.mjs`.
+`?token=` values are redacted in the container's access log, auth unchanged; see [nginx](docs/wiki/infrastructure/nginx.md#the-access-log-never-records-a-token). Gate: `access-log-redaction.test.mjs`.
 
 ### Fixed - a second tap on the same conversation's notification, from another page, now opens it
 
@@ -13597,7 +13597,7 @@ suspected read it correctly; the Welcome writer is now pinned by a test
 
 ### Fixed - a deploy tells an unreachable registry from a broken change
 
-The registry login and image pull are re-attempted three times, then fail with exit 75 under the title `Registry unreachable - not a broken change` ([dev-environment](docs/wiki/infrastructure/dev-environment.md#the-deploy-is-two-scripts-and-the-order-is-load-bearing)).
+The registry login and image pull are re-attempted three times, then fail with exit 75 under the title `Registry unreachable - not a broken change` ([dev-environment](docs/wiki/infrastructure/dev-environment-deploy.md#rules-in-force)).
 
 ### Added - a gate that a desktop build hands over no push token
 
@@ -13799,7 +13799,7 @@ The 1.0.1 tag was cut and refused at a34898f (nothing deployed); the next versio
 
 ### Added - a gated `/adminer/` route: the database in a browser, for global admins, in production only
 
-A short signed cookie checked on every request, then Adminer's own database login ([databases](docs/wiki/infrastructure/databases.md#the-adminer-route---the-database-in-a-browser-for-global-admins-2026-10-02)).
+A short signed cookie checked on every request, then Adminer's own database login ([databases](docs/wiki/infrastructure/databases.md#the-adminer-route---the-database-in-a-browser-for-global-admins)).
 
 ### Fixed - Android status bar icons were white on a white page after a live theme switch
 
@@ -14082,7 +14082,7 @@ filters on campus and post ([profiles-and-access](docs/wiki/profiles-and-access.
 
 ### Fixed - `mitv` ran a kernel two months behind its security update, and nothing watched its RAID1
 
-The reboot owed since 12 July was taken on 2026-09-03, and it exposed a `mdmonitor.service` that had refused to start on every boot; it now runs and its alarm was proven by a test event. The array still has no report that reaches a human ([host-updates](docs/wiki/infrastructure/host-updates.md#the-73-tb-raid1-nobody-was-watching-found-while-rebooting-for-the-kernel-2026-09-03)).
+The reboot owed since 12 July was taken on 2026-09-03, and it exposed a `mdmonitor.service` that had refused to start on every boot; it now runs and its alarm was proven by a test event. The array still has no report that reaches a human ([host-updates](docs/wiki/infrastructure/host-updates.md#the-report-and-why-a-red-workflow-run-is-the-channel)).
 
 ### Fixed - the four notification-tap rows could not run, and their failure accused the product
 
@@ -14205,14 +14205,14 @@ Two advisories published 2026-09-30 (GHSA-p98j-92pf-mc4p, GHSA-m9gg-hp2v-232j) f
 From 2026-09-26 to 2026-09-30 the nightly backup died reaching Authentik through an SSH alias the
 new host never had, and took `auth_db` down with it. Authentik runs on the same host, so the
 default is now a local dump; nothing reported the failure, which stays open
-([backup](docs/wiki/infrastructure/backup.md#five-nights-with-no-backup-at-all-2026-09-26-to-2026-09-30)).
+([backup](docs/wiki/infrastructure/backup.md#what-reports-it-backup-reportsh)).
 
 ### Fixed - the media backup never held Garage's node key, and nothing reported a failed backup
 
 Garage's `node_key` is root-only, so no restic snapshot ever held it and the nightly run stopped
 before its offsite mirror; the backup step now reads as root. A daily `backups` job reads last
 night's archive and snapshot, whole and offsite, and goes red when they are not
-([backup](docs/wiki/infrastructure/backup.md#five-nights-with-no-backup-at-all-2026-09-26-to-2026-09-30)).
+([backup](docs/wiki/infrastructure/backup.md#what-reports-it-backup-reportsh)).
 
 ### Security - brace-expansion 5.0.12 in all five trees
 
@@ -14318,13 +14318,13 @@ leaked read key is deleted ([profiles-and-access](docs/wiki/profiles-and-access.
 Its wait for authentik's default blueprints had no end but the job timeout, so one lost race at boot
 (a blueprint left in `error`, never retried) failed three PRs. It now re-applies what is stuck once,
 naming it, and fails in minutes with the evidence otherwise
-([authentik](docs/wiki/infrastructure/authentik.md#the-configuration-is-code-infrastructureauthentikblueprints-2026-09-30)).
+([authentik](docs/wiki/infrastructure/authentik-blueprints.md)).
 
 ### Changed - MiConnect's configuration is code, applied by every stable release
 
 The flows, sources, providers, applications and login CSS built by hand are now seven blueprints,
 proven equal to production, tested on a fresh instance in CI and dry-run by every pre-release
-([authentik](docs/wiki/infrastructure/authentik.md#the-configuration-is-code-infrastructureauthentikblueprints-2026-09-30)).
+([authentik](docs/wiki/infrastructure/authentik-blueprints.md)).
 
 ### Removed - MiConnect's provider for the old Portail Etu
 
@@ -14449,7 +14449,7 @@ The top-up webhook row now names `cercle.emse.fr`; `wiki.canari-emse.fr` has its
 ### Changed - Le Cercle is `cercle.emse.fr`
 
 The ecosystem menu links to it and link previews recognise both School names, old ones kept for
-links already posted ([estate-migration](docs/wiki/infrastructure/estate-migration.md#sky-moved-2026-09-27)).
+links already posted ([estate-migration](docs/wiki/infrastructure/estate-migration.md#shape)).
 
 ### Changed - the channel access panel has no "Enregistrer" left to forget
 
@@ -14531,7 +14531,7 @@ the rest ([design-reference](docs/wiki/frontend/design-reference.md#the-row-got-
 ### Changed - Sky is `sky.emse.fr`
 
 The ecosystem menu and the backend's `SKY_API_URL` name Sky's new host; the old name redirects its
-pages since 2026-09-28 ([estate-migration](docs/wiki/infrastructure/estate-migration.md#sky-moved-2026-09-27)).
+pages since 2026-09-28 ([estate-migration](docs/wiki/infrastructure/estate-migration.md#shape)).
 
 ### Fixed - "Prendre la main" gave the leadership back to the old tab a second later
 
@@ -14638,7 +14638,7 @@ so a shut phone reads the next salon message instead of waiting for the app to b
 ### Fixed - refreshing dev from production no longer rolls dev's schema back to production's
 
 The copy now ends by applying the migrations of the commit dev runs, with the deploy's own loop
-([dev-environment](docs/wiki/infrastructure/dev-environment.md#the-copy-ends-on-devs-schema-not-productions---it-runs-the-deploys-own-migration-loop-2026-09-28)).
+([dev-environment](docs/wiki/infrastructure/dev-environment.md#the-reset-and-what-it-keeps)).
 
 ### Fixed - The gateway no longer claims a control frame "stays in DB queue"
 
@@ -14739,7 +14739,7 @@ naming the sender, the date, the file, its size and its dimensions
 ### Changed - Sky runs on the School host
 
 `sky.mitv.fr` is served from the School host since 2026-09-27, through a relay on `mitv`; 28 s of
-downtime, data carried with matching checksums ([estate-migration](docs/wiki/infrastructure/estate-migration.md#sky-moved-2026-09-27)).
+downtime, data carried with matching checksums ([estate-migration](docs/wiki/infrastructure/estate-migration.md#shape)).
 
 ## [0.18.26] - 2026-09-26
 
@@ -14760,7 +14760,7 @@ auto-hidden by the report threshold was reachable by anyone who typed a word of 
 
 `BACKUP_SSH_HOST`, `MICONNECT_PG_CONTAINER` and `MICONNECT_SSH_HOST` were read with `:-`, which puts
 the default back on an empty value, so none of the three could be switched off - including the
-escape hatch `restore.sh` prints. Now `-` ([backup](docs/wiki/infrastructure/backup.md#important-notes)).
+escape hatch `restore.sh` prints. Now `-` ([backup](docs/wiki/infrastructure/backup.md#configuration-variables-infrastructureenv)).
 
 ### Fixed - un apercu de publication partage dans une discussion prenait toute la largeur
 
@@ -14823,7 +14823,7 @@ What shipped, what is pushed but unverified, and the order to pick it back up ([
 
 The legacy vhost now answers a document with a `302` to the same path on the new name, and still
 proxies `/api/`, `/.well-known/` and the assets an open tab loads
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#a-browser-cannot-follow-a-redirect-and-keep-its-state---and-the-user-took-that-cost-knowingly-2026-09-25)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#public-names-and-the-legacy-name)).
 
 ### Removed - the web login page no longer offers "Reinitialiser l'appareil"
 
@@ -14831,15 +14831,15 @@ A developer tool under the sign-in button; the link, its only caller `resetThisD
 
 ### Fixed - MiConnect's card is no longer clipped on a phone
 
-`custom-login.css` stops forcing `display: flex` on `.pf-c-login`, whose GRID is what stacks and centres the card; still to be pasted into the Brand by hand ([authentik](docs/wiki/infrastructure/authentik.md#login-page-branding)).
+`custom-login.css` stops forcing `display: flex` on `.pf-c-login`, whose GRID is what stacks and centres the card; still to be pasted into the Brand by hand ([authentik](docs/wiki/infrastructure/authentik-blueprints.md#login-page-branding)).
 
 ### Changed - MiConnect's sign-in pages are flat, centred and full-width on a phone
 
-No glass, gradient or glow on the card and buttons, the logo centred at a sign-in size, the error's grey rule and default-blue button brought into the palette ([authentik](docs/wiki/infrastructure/authentik.md#login-page-branding)).
+No glass, gradient or glow on the card and buttons, the logo centred at a sign-in size, the error's grey rule and default-blue button brought into the palette ([authentik](docs/wiki/infrastructure/authentik-blueprints.md#login-page-branding)).
 
 ### Changed - MiConnect speaks French, and signing in to it lands on Canari
 
-Flow titles and prompts in French with the ecosystem's "tu"; accounts are external so the brand's default application (Canari) applies, and the five admins stay internal to keep the admin UI ([authentik](docs/wiki/infrastructure/authentik.md#signing-in-to-miconnect-lands-on-canari-and-admins-keep-the-admin-ui-2026-09-25)).
+Flow titles and prompts in French with the ecosystem's "tu"; accounts are external so the brand's default application (Canari) applies, and the five admins stay internal to keep the admin UI ([authentik](docs/wiki/infrastructure/authentik.md#rules-in-force)).
 
 ### Changed - the School host reaches `mitv` privately, so the wiki and Omeka are a plain reverse proxy
 
@@ -14863,7 +14863,7 @@ Pages served from `canari.emse.fr` were declaring `canari-emse.fr` in their cano
 browsers are about to be redirected away from. Share links, the canonical origin, `robots.txt` and
 the bare-domain linkifier now carry the new name; the CORS list, the deep-link claims and the
 `wss://` allowlist carry BOTH, because apps already installed on a phone still call the old one
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#7-phase-2---the-names)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#public-names-and-the-legacy-name)).
 
 ### Changed - the host's access logs now see real clients
 
@@ -14899,7 +14899,7 @@ Cloudflare's cache; `dev.canari-emse.fr`, with no warm cache, was visibly broken
 ~7.5 KB `Link: rel=modulepreload` header overflowed nginx's default 4 KB `proxy_buffer_size` on the
 four vhosts written before that lesson (`canari-prod`, `canari-dev` and both relays). Buffers raised
 on both hosts; both origins now answer `200`
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#the-legacy-hostname-was-answering-502-at-the-origin-and-the-edge-cache-hid-it-2026-09-25)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#rules-that-bind-code)).
 
 ### Fixed - the first automated production deploy after the move could not bind its port
 
@@ -14909,7 +14909,7 @@ hostnames answered `502` for about fifteen minutes.
 on 8081 and taught nginx 8081 without bringing `render-env.sh` along. Production's port is now 8081
 everywhere it is declared, the container publishes on the loopback like dev, and the deploy tests
 assert every rendered port against a measured list of what this machine has already given away
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#the-move-was-finished-by-hand-so-the-first-automated-deploy-took-production-down---2026-09-25)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#rules-that-bind-code)).
 
 ### Changed - the last live mentions of the old apex
 
@@ -14917,7 +14917,7 @@ The egress probe now measures `canari.emse.fr` and keeps `canari-emse.fr` as a S
 than a replacement: the two arrive by different paths - one straight to the shared host, the other
 through the old box's relay and the Cloudflare tunnel - so they can fail independently and which
 one failed is the diagnosis. The Cercle runbook and the Tauri navigation fixture follow
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#7-phase-2---the-names)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#public-names-and-the-legacy-name)).
 
 ### Fixed - unlocking a session still addressed the old hostname
 
@@ -14926,7 +14926,7 @@ fetched from `mlsDeliveryHttp.ts`, which had rebuilt the same base-URL decision 
 polarity and was missed when `apiUrl.ts` was fixed. Three callers had their own copy - the MLS
 gateway/delivery pair, `useChatSession`'s history base, and `CallService` - and all three now
 delegate to the one resolver
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#the-frontend-bakes-one-absolute-origin-per-build-and-phase-2-gave-it-two---login-broke-2026-09-25)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#rules-that-bind-code)).
 
 ## [0.18.23] - 2026-09-25
 
@@ -14948,7 +14948,7 @@ content (e.g. the `redirect_uri` error page). The light input text color was gat
 `input[type='text'|'password'|'email']`, so a first-connection field with no/other `type` kept the
 dark background but not the light text. Both fixed in `infrastructure/authentik/custom-login.css`;
 still needs the usual manual paste into the live Brand
-([authentik](docs/wiki/infrastructure/authentik.md#login-page-branding)).
+([authentik](docs/wiki/infrastructure/authentik-blueprints.md#login-page-branding)).
 
 ### Changed - Authentik sert depuis la machine cible, et un proxy n'herite d'aucun defaut
 
@@ -14973,14 +14973,14 @@ Re-verified against the live host: `canari.emse.fr` serves the identical `Cache-
 to begin with. What is genuinely gone is the shared edge cache itself, with no `cf-cache-status`
 header at all on the new hostname; the nginx substitute for it was proposed and then refuted by
 measurement
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#refuted---an-nginx-proxy_cache-substitute-for-the-lost-edge-cache-buys-3-ms-of-an-80-ms-path)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#rules-that-bind-code)).
 
 ### Changed - `canari.emse.fr` is now claimed everywhere `canari-emse.fr` is
 
 CORS, the public-app-URL host list, and both platforms' deep-link claims (App Links, Universal
 Links, `tauri.conf.json`) now accept `canari.emse.fr` in addition to `canari-emse.fr`. Nothing is
 removed and no default origin changes yet - the vhost still needs fixing before the new host
-actually serves the site ([estate-migration](docs/wiki/infrastructure/estate-migration.md#7-phase-2---the-names)).
+actually serves the site ([estate-migration](docs/wiki/infrastructure/estate-migration.md#public-names-and-the-legacy-name)).
 
 ### Fixed - `canari.emse.fr` served the wrong app since the estate move
 
@@ -14988,7 +14988,7 @@ Its vhost's `proxy_pass` still pointed at Portail-etu's port (`127.0.0.1:3000`);
 Canari's (`127.0.0.1:8081`) and verified live. No DSI ticket was ever needed for this name. New
 durable rule found in the process: a browser's local storage cannot follow a host change the way a
 native app's can, so nothing may ever redirect an existing session between the two hosts
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#a-browser-cannot-follow-a-redirect-and-keep-its-state---and-the-user-took-that-cost-knowingly-2026-09-25)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#public-names-and-the-legacy-name)).
 
 ### Fixed - logging in via `canari.emse.fr` was refused with a redirect_uri error
 
@@ -14997,7 +14997,7 @@ The `Canari` OAuth2 provider only listed `canari-emse.fr`'s callback. Added
 host-claiming steps). Found in the process: `redirect_uris` must be REASSIGNED as a whole list, not
 appended to in place - the attribute is rebuilt fresh from stored JSON on every read, so mutating
 the returned list and calling `.save()` silently keeps the old value
-([authentik](docs/wiki/infrastructure/authentik.md#the-three-canari-providers-and-what-each-one-lets-a-client-come-back-to)).
+([authentik](docs/wiki/infrastructure/authentik-applications.md#the-three-canari-providers)).
 
 ### Fixed - ce sont trois conteneurs LXC, pas trois VM, et la question de capacite a une reponse
 
@@ -15028,7 +15028,7 @@ desormais un fichier de `changelog.d/`, verse sous sa version par le bump stable
 Re-checked every deliberate Cloudflare zone setting against the live host: TLS floor holds, the
 `www.` question is moot (no such DNS record), CSP and CSRF were never Cloudflare's job. The
 "DDoS absorption" row is answered by the host's own intrusion-prevention tooling.
-Full audit: [estate-migration](docs/wiki/infrastructure/estate-migration.md#what-the-edge-did-that-the-origin-must-now-do).
+Full audit: [estate-migration](docs/wiki/infrastructure/estate-migration.md#rules-that-bind-code).
 
 ### Fixed - deux fichiers supprimes par accident sont revenus, et le gate qui aurait du le dire
 ne regardait que le quart des liens
@@ -15069,7 +15069,7 @@ Les deux mecanismes sont verifies en place : l'origine annonce `public, max-age=
 encore de maison hors de la file y entre - le couple controle HIT ~54 ms / MISS ~96 ms qui prouve
 que le bord SERT, le plafond honnete de ~80 ms plutot qu'un cold start sous la seconde, et la
 refutation mesuree du seul argument pour `no-cache` : ici `no-store` ne coute pas le bfcache
-([cloudflare-edge](docs/wiki/infrastructure/cloudflare-edge.md#the-shell-is-cached-at-the-edge-and-nowhere-else-and-the-deploy-says-when-it-expired)).
+([cloudflare-edge](docs/wiki/infrastructure/cloudflare-edge.md#the-shell-is-cached-at-the-edge-only)).
 
 ### Changed - l'etape 2 du check R n'est plus bloquee par un fixture inexistant
 
@@ -15116,7 +15116,7 @@ Deux estates ont demenage sans que les conteneurs soient renommes comme la secti
 demandait : cercle est parti en projet `le-cercle`, Authentik en `miconnect`. La section 10 du
 plan porte ce qui reste, dans l ordre, avec le tableau des ports mesure sur la cible et la
 capacite disponible pour le demenagement de Canari.
-[estate-migration](docs/wiki/infrastructure/estate-migration.md#10-the-ordered-list---written-2026-09-24-data-and-traffic-now-done-for-all-three-estates).
+[estate-migration](docs/wiki/infrastructure/estate-migration.md#shape).
 
 ### Fixed - la page d Authentik disait encore que la stack avait sa propre VM
 
@@ -15131,7 +15131,7 @@ Le runner et le crontab de l'ancienne boite ont bascule le 2026-09-24 : le runne
 cible repond `online`, celui du depot sur l'ancienne boite `offline`, et son crontab est vide. Les
 trois lignes qu'il portait tournent desormais depuis la cible sous `gha-runner`. La phase 2, non
 reversible, est ouverte et cadree par l'utilisateur a `canari-emse.fr` -> `canari.emse.fr` seul
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#10-the-ordered-list---written-2026-09-24-data-and-traffic-now-done-for-all-three-estates)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#shape)).
 
 ### Changed - la porte interne ne demenage pas, et le relais sert quand meme: la phase 1 en depend
 
@@ -15375,14 +15375,14 @@ sante a 200 sur la loopback, refusee depuis l'IP publique, et la liaison loopbac
 23 stopped containers (12 prod + 11 dev) and 10 named volumes on the old `canari` box, kept as a
 rollback copy since the estate migration, deleted by explicit user consent now that the target has
 run both estates stably. The target is the only copy from this point on
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#canari---moved-2026-09-24-it-was-two-estates-and-a-ci-runner-not-one-estate)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#shape)).
 
 ### Found - the nginx cache proposed to replace Cloudflare's edge was refuted before it was built
 
 Timed on the host: the origin answers the SSR shell in 2.6-5.2 ms and an immutable asset in under
 1.2 ms, so a cache sitting one hop above it removes milliseconds of local work rather than the
 network path Cloudflare's edge actually shortened
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#refuted---an-nginx-proxy_cache-substitute-for-the-lost-edge-cache-buys-3-ms-of-an-80-ms-path)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#rules-that-bind-code)).
 
 ### Added - quel conteneur publie quoi, et un port que Canari ne pourra pas garder
 
@@ -15390,7 +15390,7 @@ La table de loopback de la cible disait ce qui etait pris, jamais ce qui etait d
 quatre machines : la pile de production Canari n'expose qu'UN port sur le chemin public, et c'est
 `8080`, deja tenu sur la cible par un agent que ce projet n'administre pas. Deux points restent
 ouverts, le `9443` d'Authentik et la paire publiee par garage.
-[estate-migration](docs/wiki/infrastructure/estate-migration.md#5-the-target-shape-and-the-one-thing-it-forces).
+[estate-migration](docs/wiki/infrastructure/estate-migration.md#shape).
 
 ### Fixed - seuls 22, 80 et 443 entrent sur l'hote cible, ce qui refute un mecanisme deja choisi
 
@@ -15516,7 +15516,7 @@ population : rien ici n'a d'autre sortie que la couleur d'un run
 `coreUrl()`/`gatewayUrl()`/`deliveryUrl()`/`socialUrl()` and two duplicated media-URL readers now
 check the page's own origin before the build-time env var in any real browser, so one web build can
 correctly serve both public hostnames instead of hardcoding the older one
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#the-frontend-bakes-one-absolute-origin-per-build-and-phase-2-gave-it-two---login-broke-2026-09-25)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#rules-that-bind-code)).
 
 ### Fixed - `canari.emse.fr` can carry a WebSocket now
 
@@ -15525,7 +15525,7 @@ correctly serve both public hostnames instead of hardcoding the older one
 unreachable on the now-primary hostname. Added the same two `proxy_set_header` lines the working
 vhosts already carry and reloaded nginx; a WS handshake now reaches the app and gets `401`
 (unauthenticated, the correct answer) instead of a bare `400`
-([estate-migration](docs/wiki/infrastructure/estate-migration.md#what-the-edge-did-that-the-origin-must-now-do)).
+([estate-migration](docs/wiki/infrastructure/estate-migration.md#rules-that-bind-code)).
 
 ## [0.18.22] - 2026-09-24
 
@@ -15718,7 +15718,7 @@ La moitie des medias du fil etaient deja perdus : 22 des 44 references, tous des
 toujours a l'ecran. Une fenetre d'oisivete est la bonne question pour une conversation, pas pour une
 ligne permanente. Le chat passe de 30 a 90 jours ; posts, commentaires et avatars prennent une
 classe `archive` que le balayage ne touche jamais, liberee quand le post est supprime.
-[storage-forecast](docs/wiki/infrastructure/storage-forecast.md#6b-reopened-and-moved-2026-09-23-90-days-and-the-feed-leaves-the-clock-entirely),
+[storage-forecast](docs/wiki/infrastructure/storage-forecast.md#media-retention),
 [media-service](docs/wiki/services/media-retention.md#the-classes).
 ### Fixed - le travail qu'un scroll fait, a chaque tick
 
@@ -15999,7 +15999,7 @@ publication ne pouvait pas etre servie, et FCM etait coupe pour ce service. `FRO
 aux quatre services NestJS du meme fichier. La troisieme verification de `compose-wiring.test.sh`
 disait deja, mot pour mot, que `.env` ne prouve rien : elle ne regardait que l'estate locale, et juge
 desormais les deux.
-[dev](docs/wiki/infrastructure/dev-environment.md#the-consequence-nobody-had-written-down-a-media-path-cannot-be-rehearsed-here-2026-09-22).
+[dev](docs/wiki/infrastructure/dev-environment.md#the-data-a-fictional-seed-and-nothing-from-production).
 
 ### Mesure - l'affiche d'un lien partage arrive, 10 sur 10 la ou c'etait 0 sur 10
 

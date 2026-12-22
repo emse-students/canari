@@ -43,7 +43,7 @@ This page covers the shell scripts, workflow steps and environment rendering tha
 
 ## See also
 
-- [dev-environment](infrastructure/dev-environment.md#3-the-data-a-fictional-seed-and-nothing-from-production-owner-2026-10-16)
+- [dev-environment](infrastructure/dev-environment.md#the-data-a-fictional-seed-and-nothing-from-production)
 - [cicd](cicd.md)
 - [development](development.md)
 - [sessions](sessions.md#the-cookies-own-attributes-are-a-deployment-fact-not-a-per-request-one)
