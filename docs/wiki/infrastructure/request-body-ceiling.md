@@ -68,6 +68,8 @@ is a generic 400 from the validation pipe, a shape no client sends (`institution
 **2026-12-20: `SetPosterEntriesDto` is bounded at `POSTER_ENTRIES_MAX` = 333** (three leaves an entry, so 999;
 it was 500 and 1500 leaves). Since 1.11.0 the client sends the list in chunks of 330 (`chunkForLeafBudget`); an older build already met the WAF wall above 333 entries, so nothing regresses; its `over` line left the baseline.
 
+**2026-12-22: 31 untyped bodies are declared** (25 in media-service, 6 Lydia routes in core-service). Each DTO field carries `@IsOptional()` alone when it is a scalar: the handler keeps its own typed 400, and the decorator only keeps the property on the `whitelist: true` allowlist (a property with no decorator is stripped). The arrays carry `@IsArray()` and `@ArrayMaxSize`. A purge item is two leaves, so 500 items is exactly 1000; the reel purge also carries `reason`, so its cap is 499 (`REEL_PURGE_ITEMS_MAX`) and the social client batches at `PURGE_BATCH_SIZE` = 499 - it sent 500 and 1001 leaves before. Specs: `internal-bodies.dto.spec.ts`, `lydia-bodies.dto.spec.ts`, `reel-media.batch.spec.ts`.
+
 **The partnership codes cap is one number for both sides**: `libs/contracts/partnership-codes.json`. The server
 DTO and the client each keep it as a constant that a spec pins to that file, so a drift fails a test; the client
 sends a longer paste in chunks of at most that size and reports a partial add by its error type.
