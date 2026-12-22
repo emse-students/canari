@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 /**
  * The viewer's reaction bar was drawn over the picture for as long as the viewer was open and never
- * went away (owner, 2026-12-22). It now closes on any touch outside it, on a reaction, and when the
- * page goes hidden; the smiley button brings it back.
+ * went away (owner, 2026-12-22). It is now closed on entry, the smiley button opens it, and any touch
+ * outside it, Escape, a reaction or the page going hidden closes it; the keyboard closes return focus
+ * to the smiley.
  */
 import { describe, it, expect, afterAll, afterEach, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
@@ -60,15 +61,26 @@ const touch = (el: Element) => {
   flushSync();
 };
 
+const openBar = () => {
+  (reopen() as HTMLButtonElement).click();
+  flushSync();
+};
+const settleFocus = async () => {
+  await tick();
+  await tick();
+};
+
 describe('the viewer reaction bar closes', () => {
-  it('is open when the viewer opens', async () => {
+  it('is CLOSED when the viewer opens, with the smiley to open it', async () => {
     await open([]);
-    expect(bar()).not.toBeNull();
-    expect(reopen()).toBeNull();
+    expect(bar()).toBeNull();
+    expect(reopen()).not.toBeNull();
   });
 
   it('on a touch on the media', async () => {
     await open([]);
+    openBar();
+    expect(bar()).not.toBeNull();
     touch(document.querySelector('img')!);
     expect(bar()).toBeNull();
     expect(reopen()).not.toBeNull();
@@ -76,12 +88,14 @@ describe('the viewer reaction bar closes', () => {
 
   it('on a touch anywhere else in the viewer', async () => {
     await open([]);
+    openBar();
     touch(document.body);
     expect(bar()).toBeNull();
   });
 
   it('when the page goes hidden', async () => {
     await open([]);
+    openBar();
     Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
     document.dispatchEvent(new Event('visibilitychange'));
     flushSync();
@@ -91,6 +105,7 @@ describe('the viewer reaction bar closes', () => {
   it('and stays open on a touch inside it, then closes after the reaction', async () => {
     const reacted: string[] = [];
     await open(reacted);
+    openBar();
     const first = bar()!.querySelector('button')!;
     touch(first);
     expect(bar()).not.toBeNull();
@@ -98,13 +113,39 @@ describe('the viewer reaction bar closes', () => {
     flushSync();
     expect(reacted).toEqual(['❤️']);
     expect(bar()).toBeNull();
+    await settleFocus();
+    expect(document.activeElement).toBe(reopen());
+  });
+
+  it('on Escape, which does not close the viewer, and focus returns to the smiley', async () => {
+    const closedViewer = vi.fn();
+    const instance = mount(ConversationMediaViewer, {
+      target: document.body,
+      props: {
+        items,
+        startKey: viewerItemKey(items[0]),
+        onClose: closedViewer,
+        onReact: () => {},
+      },
+    });
+    handles.push(() => unmount(instance));
+    flushSync();
+    await tick();
+    await tick();
+    openBar();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    flushSync();
+    expect(bar()).toBeNull();
+    await settleFocus();
+    expect(document.activeElement).toBe(reopen());
+    expect(closedViewer).not.toHaveBeenCalled();
   });
 
   it('and the smiley button opens it again', async () => {
     await open([]);
+    openBar();
     touch(document.querySelector('img')!);
-    (reopen() as HTMLButtonElement).click();
-    flushSync();
+    openBar();
     expect(bar()).not.toBeNull();
   });
 });

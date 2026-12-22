@@ -13,7 +13,7 @@
    *
    * Moving swaps the player for the next item's, which unmounts the previous video and so stops it.
    */
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import VideoPlayer from '../shared/VideoPlayer.svelte';
   import MediaLightbox from '../shared/MediaLightbox.svelte';
   import MediaLoadFailure from '../shared/MediaLoadFailure.svelte';
@@ -54,15 +54,24 @@
   let { items, startKey, onClose, known = null, onReact, reactedEmojis = [] }: Props = $props();
 
   /**
-   * Whether the reaction bar is drawn over the picture. It opens with the viewer and closes on any
-   * touch outside it (`utils/chat/reactionBar`, the one owner of that rule), so the picture is
-   * never covered for good; the smiley button brings it back.
+   * Whether the reaction bar is drawn over the picture. It is CLOSED when the viewer opens (owner,
+   * 2026-12-22) and the smiley button opens it; any touch outside it, Escape, a reaction or the page
+   * going hidden closes it (`utils/chat/reactionBar`, the one owner of those rules).
    */
-  let barOpen = $state(true);
+  let barOpen = $state(false);
   $effect(() => {
     if (!onReact || !barOpen) return;
-    return registerReactionBar('viewer', () => (barOpen = false));
+    return registerReactionBar('viewer', (reason) => closeBar(reason === 'escape'));
   });
+
+  /** Closes the bar; after the keyboard or a reaction, focus goes back to the smiley that opens it. */
+  function closeBar(returnFocus: boolean) {
+    barOpen = false;
+    if (!returnFocus) return;
+    void tick().then(() => {
+      document.querySelector<HTMLElement>('[data-viewer-reactions-open]')?.focus();
+    });
+  }
 
   function react(emoji: string) {
     if (!onReact) return;
@@ -71,7 +80,7 @@
       `react ${emoji} on the whole send (item ${current?.messageId.slice(0, 8) ?? '-'} on screen)`
     );
     onReact(emoji);
-    barOpen = false;
+    closeBar(true);
   }
 
   // svelte-ignore state_referenced_locally

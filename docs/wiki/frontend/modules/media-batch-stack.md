@@ -118,5 +118,7 @@ viewing ("la section des reactions ne se cache jamais"), and the long-press shee
 closed by the app going to the background (the sheet and the viewer's bar live inside the Canari
 window; no native overlay exists, nothing was drawn over another app). `utils/chat/reactionBar.ts` is
 now the ONE owner: each surface registers while its bar is open, and a capture `pointerdown` outside
-an element marked `data-reaction-bar`, `visibilitychange` to hidden, or another bar opening closes
-it. The viewer's bar is open on entry, closes after a reaction, and a smiley button reopens it.
+an element marked `data-reaction-bar`, `visibilitychange` to hidden, Escape, or another bar opening closes
+it (a scrim activated by keyboard asks through `closeReactionBar`, so the close runs once). The
+viewer's bar is CLOSED on entry (owner, 2026-12-22) and a smiley button opens it; after a reaction or
+Escape, focus returns to that smiley.

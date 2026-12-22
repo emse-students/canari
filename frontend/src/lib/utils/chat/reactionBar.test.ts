@@ -4,7 +4,7 @@
  * implementation (owner, 2026-12-22: the bar stayed over a conversation's media for good).
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { REACTION_BAR_ATTR, registerReactionBar } from './reactionBar';
+import { REACTION_BAR_ATTR, closeReactionBar, registerReactionBar } from './reactionBar';
 
 const releases: (() => void)[] = [];
 afterEach(() => {
@@ -87,5 +87,43 @@ describe('reactionBar', () => {
     touch(media);
     touch(media);
     expect(closed).toEqual(['bar']);
+  });
+
+  it('closes on Escape, and swallows it so nothing under the bar closes too', () => {
+    const closed: string[] = [];
+    barWith(closed);
+    const seen: string[] = [];
+    document.body.addEventListener('keydown', () => seen.push('under'));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(closed).toEqual(['bar']);
+    expect(seen).toEqual([]);
+  });
+
+  it('an Escape with no bar open is left alone', () => {
+    const seen: string[] = [];
+    document.body.addEventListener('keydown', () => seen.push('under'));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(seen).toEqual(['under']);
+  });
+
+  it('a control asking to close runs the close once, whatever came before it', () => {
+    const closed: string[] = [];
+    const { media } = barWith(closed);
+    touch(media);
+    closeReactionBar('bar');
+    expect(closed).toEqual(['bar']);
+    barWith(closed, 'other');
+    closeReactionBar('other');
+    closeReactionBar('other');
+    expect(closed).toEqual(['bar', 'other']);
+  });
+
+  it('tells its owner why it closed', () => {
+    const reasons: string[] = [];
+    const media = document.createElement('img');
+    document.body.append(media);
+    releases.push(registerReactionBar('bar', (reason) => reasons.push(reason)));
+    touch(media);
+    expect(reasons).toEqual(['outside']);
   });
 });

@@ -6,6 +6,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
+import { m } from '$lib/paraglide/messages';
 import MessageMobileActions from './MessageMobileActions.svelte';
 
 let releaseAnimations: (() => void) | null = null;
@@ -35,11 +36,27 @@ function open() {
 const touch = (el: Element) => el.dispatchEvent(new Event('pointerdown', { bubbles: true }));
 
 describe('the message sheet closes through the one reaction-bar owner', () => {
-  it('on a touch outside it (a media tapped behind the scrim, a batch media included)', () => {
+  const scrim = () =>
+    document.querySelector<HTMLButtonElement>(
+      `button[aria-label="${m.msg_close_actions_label()}"]`
+    )!;
+
+  it('on a tap on the scrim, ONCE (the pointer closes it, the click that follows is a no-op)', () => {
     const onClose = open();
-    const media = document.createElement('img');
-    document.body.append(media);
-    touch(media);
+    touch(scrim());
+    scrim().click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('on a keyboard activation of the scrim, which has no pointer, once', () => {
+    const onClose = open();
+    scrim().click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('on Escape', () => {
+    const onClose = open();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
