@@ -3058,13 +3058,11 @@ export function useChannelWorkspaces() {
       .get(channelConversationId)
       ?.messages.find((msg) => msg.id === messageId)?.senderId;
     if (removed || !author || author === userId) return;
-    const getName = await resolveDisplayNames([userId]);
     void notifyReaction({
       groupId: channelConversationId,
       targetSenderId: author,
       emoji,
       messageId,
-      actorName: getName(userId),
       at,
     });
   }

@@ -33,7 +33,7 @@ export async function notifyReaction(params: {
   emoji: string;
   /** The reacted-to message, so the author's devices can find their own copy of it. */
   messageId: string;
-  actorName: string;
+  // No actor name: the server names the actor from the caller's own account (#5199).
   /**
    * The reaction's own instant - the `at` its frame carries - so the author's device recognises the
    * push and the frame of ONE reaction as one line (Android's `alreadyPosted`, keyed on the stamp).

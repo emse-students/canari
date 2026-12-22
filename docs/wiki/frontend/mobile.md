@@ -1943,8 +1943,9 @@ frame and the push of ONE reaction draw one shape whichever arrives first; a sal
 group and Kotlin keeps `channel_` ids plain too. The post is titled with the group
 (`ConversationShape`) instead of the actor. The actor's name is resolved on the SERVER
 (`reactionActorName`), never taken from the reacting client; unknown, the title is the app name and
-the device names the actor (iOS: nickname, else the alert title). **The `?` fix is iOS-only**: an
-Android large icon cannot be absent, so a nameless actor still gets the app-name initial disc there.
+the device names the actor (iOS: nickname, else the alert title). **The `?` fix covers both platforms**: iOS draws no
+disc for a nameless actor; Android requires a large icon on that path, so it draws the app's own
+mark (`canariMarkBitmap`), never an initials disc. The frontend no longer sends `actorName`.
 
 **A reaction is now also donated as an incoming `INSendMessageIntent`**, exactly like a message: it
 can break through a Focus for a person the member allowed, and it enters Siri's conversation history.

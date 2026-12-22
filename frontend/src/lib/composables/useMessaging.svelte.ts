@@ -101,10 +101,7 @@ import {
   reactionTriggerRefusal,
   type InboundReaction,
 } from '$lib/utils/chat/reactionNotification';
-import {
-  getUserDisplayNameSync,
-  resolveNotificationSenderName,
-} from '$lib/utils/users/displayName';
+import { resolveNotificationSenderName } from '$lib/utils/users/displayName';
 import { flushNameMirror } from '$lib/utils/users/nameMirror';
 import { flushNicknameMirror } from '$lib/utils/users/nicknameMirror';
 import { chat_system_message_deleted, m } from '$lib/paraglide/messages';
@@ -5431,7 +5428,6 @@ export function useMessaging() {
       userId: ctx.userId,
       deviceKeyB64: ctx.deviceKeyB64,
       conversation: convo,
-      currentUserDisplayName: getUserDisplayNameSync(ctx.userId),
     };
   }
 

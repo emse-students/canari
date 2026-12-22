@@ -425,6 +425,12 @@ describe('a reaction banner is a communication notification like the messages (o
     expect(reactionStep).toMatch(/source=\\\(kindSource/);
   });
 
+  it('Android draws the app mark, never an initials disc, for a nameless actor', () => {
+    expect(androidService).toMatch(
+      /if \(actorName\.isNotEmpty\(\)\) generateInitialsBitmap\(actorName\) else \{[\s\S]*?canariMarkBitmap\(\)/
+    );
+  });
+
   it('Android draws a group reaction under the group, from the declared kind', () => {
     expect(androidService).toMatch(
       /val declaredGroup = data\["isGroup"\]\?\.let \{ it == "true" \}/

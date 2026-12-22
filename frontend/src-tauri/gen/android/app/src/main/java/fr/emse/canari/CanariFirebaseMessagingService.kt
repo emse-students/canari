@@ -4046,8 +4046,14 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             val actorName = nicknameLookup(
                 this, MlsContextLoader.loadPushContext(this)?.userId, salon = false, conversation = groupId, label = "[REACTION_NAME]",
             )(actorId) ?: fallbackName
+            // A NAMELESS ACTOR HAS NO INITIAL (iOS draws nothing for one): the picture is the app's own
+            // mark, never an app-name "C" disc. The platform requires a large icon on this path, so
+            // the launcher mark is the nearest to none. Said once, as a decision.
             val largeIcon = (if (actorId.isNotEmpty()) fetchAvatar(actorId) else null)
-                ?: generateInitialsBitmap(actorName)
+                ?: if (actorName.isNotEmpty()) generateInitialsBitmap(actorName) else {
+                    Log.d(TAG, "showReactionNotification: nameless actor and no photo -> the app mark, no initials disc")
+                    canariMarkBitmap() ?: generateInitialsBitmap(getString(R.string.app_name))
+                }
             // ONE CHECK-AND-POST AT A TIME: the push (its FCM thread) and the frame (the WebSocket
             // lane) may build the SAME reaction at once now that the frame trigger no longer defers to
             // the push. Each asks the shade and the alerted ledger, then posts and records; two
@@ -4070,6 +4076,25 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     suppressInForeground = suppressInForeground,
                 )
             }
+        }
+
+        /**
+         * The Canari mark as a notification picture: the launcher foreground on `cn-ink` (#151b2c, the
+         * app's ink, as the in-app disc), in a disc, so a system-originated notice carries the same face as the app icon.
+         */
+        private fun Context.canariMarkBitmap(size: Int = 192): Bitmap? {
+            val fg = decodeSampled(size, quiet = true) { BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher_foreground, it) }
+            if (fg == null) {
+                Log.w(TAG, "canariMarkBitmap: launcher foreground missing, no picture")
+                return null
+            }
+            val bmp    = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val paint  = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            paint.color = android.graphics.Color.parseColor("#151B2C")
+            canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+            canvas.drawBitmap(fg, null, Rect(0, 0, size, size), paint)
+            return bmp
         }
 
         /** Serialises [showReactionNotification]'s check-and-post across its two triggers. */
@@ -9055,24 +9080,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
     }
 
-    /**
-     * The Canari mark as a notification picture: the launcher foreground on `cn-ink` (#151b2c, the
-     * app's ink, as the in-app disc), in a disc, so a system-originated notice carries the same face as the app icon.
-     */
-    private fun canariMarkBitmap(size: Int = 192): Bitmap? {
-        val fg = decodeSampled(size, quiet = true) { BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher_foreground, it) }
-        if (fg == null) {
-            Log.w(TAG, "canariMarkBitmap: launcher foreground missing, no picture")
-            return null
-        }
-        val bmp    = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val paint  = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        paint.color = android.graphics.Color.parseColor("#151B2C")
-        canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
-        canvas.drawBitmap(fg, null, Rect(0, 0, size, size), paint)
-        return bmp
-    }
 
 
     /**
@@ -9654,7 +9661,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val groupName = if (declaredGroup == true) heldGroupName(groupId, "[REACTION_GROUP]") ?: "" else ""
         Log.d(TAG, "reaction: declaredGroup=$declaredGroup groupNamed=${groupName.isNotEmpty()}")
         showReactionNotification(
-            groupId, actorId, data["title"]?.takeIf { it.isNotBlank() } ?: getString(R.string.app_name), emoji, reactionAt,
+            groupId, actorId, data["title"].orEmpty(), emoji, reactionAt,
             groupName = groupName, declaredGroup = declaredGroup,
         )
     }
