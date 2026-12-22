@@ -150,3 +150,42 @@ describe('MessageReplyQuote - the quoted photo', () => {
     expect(release).not.toHaveBeenCalled();
   });
 });
+
+describe('MessageReplyQuote - no own-colour frame around a quoted picture (owner, 2026-12-22)', () => {
+  const FRAME = /bg-bubble-(out|in)|rounded-bubble|px-3|py-2/;
+
+  it.each([true, false])('draws the picture alone, with no bubble fill (isOwn=%s)', (isOwn) => {
+    warm.mockReturnValue('blob:held');
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(MessageReplyQuote, {
+      target,
+      props: {
+        content: m.chat_preview_photo(),
+        isOwn,
+        replierDisplayName: 'Jeanne',
+        quotedMedia: { ref: photo, caption: '' },
+      },
+    });
+    flushSync();
+    mounted.push(() => unmount(app, { outro: false }));
+    const quote = target.querySelector('[data-testid="reply-quote"]')!;
+    expect(quote.getAttribute('data-quote-kind')).toBe('picture');
+    expect(quote.className).not.toMatch(FRAME);
+    expect(quote.className).toContain('text-text-muted');
+    const img = quote.querySelector('img[data-testid="reply-media-thumb"]')!;
+    // same corner tier as the original media (MessageMediaRenderer: rounded-3xl)
+    expect(img.className).toContain('rounded-3xl');
+  });
+
+  it('keeps the bubble fill for a text quote, and stays tappable for a picture', () => {
+    warm.mockReturnValue(null);
+    const t = render({ ref: photo, caption: '' });
+    const quote = t.querySelector('[data-testid="reply-quote"]')!;
+    expect(quote.getAttribute('data-quote-kind')).toBe('text');
+    expect(quote.className).toContain('bg-bubble-out/65');
+    warm.mockReturnValue('blob:held');
+    const p = render({ ref: photo, caption: '' });
+    expect(p.querySelector('button[data-testid="reply-quote"]')).not.toBeNull();
+  });
+});

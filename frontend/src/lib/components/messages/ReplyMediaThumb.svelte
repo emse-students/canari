@@ -27,5 +27,5 @@
   {height}
   draggable="false"
   data-testid="reply-media-thumb"
-  class="block h-auto max-h-20 w-auto max-w-40 rounded-lg object-contain opacity-60 select-none"
+  class="block h-auto max-h-20 w-auto max-w-40 rounded-3xl object-contain opacity-60 select-none"
 />
