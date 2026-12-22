@@ -18,6 +18,7 @@ import {
   notificationIsGroup,
   postNativeMessageNotification,
   postNativeReactionNotification,
+  reactionConversationKind,
   type NativeMessageNotification,
 } from './nativeNotification';
 
@@ -156,6 +157,8 @@ describe('postNativeReactionNotification', () => {
     actorId: 'peer-1',
     actorName: 'Alice',
     emoji: '❤️',
+    isGroup: false as boolean | null,
+    groupName: '',
     at: 1_700_000_000_123,
   };
 
@@ -185,10 +188,34 @@ describe('postNativeReactionNotification', () => {
       serverAt: 0,
       covers: 1,
       authorProven: false,
-      isGroup: null,
+      isGroup: false,
       reaction: true,
       // A reaction is one event and keys by its own stamp: no message set to ask.
       announced: [],
+    });
+  });
+
+  it('sends a GROUP reaction as a group with the held title, a DM and a salon as not a group', async () => {
+    // The frame and the push of ONE reaction must draw one shape (review of #5199).
+    isAndroidTauriRuntime.mockReturnValue(true);
+    invoke.mockResolvedValue(true);
+    const sent = async (kind: ReturnType<typeof reactionConversationKind>) => {
+      invoke.mockClear();
+      await postNativeReactionNotification({ ...REACTION, ...kind });
+      const args = invoke.mock.calls[0][1] as { isGroup: boolean | null; groupName: string };
+      return { isGroup: args.isGroup, groupName: args.groupName };
+    };
+    expect(await sent(reactionConversationKind(false, 'group', 'Les gourmands'))).toEqual({
+      isGroup: true,
+      groupName: 'Les gourmands',
+    });
+    expect(await sent(reactionConversationKind(false, 'direct', ''))).toEqual({
+      isGroup: false,
+      groupName: '',
+    });
+    expect(await sent(reactionConversationKind(true, 'channel', 'general'))).toEqual({
+      isGroup: false,
+      groupName: '',
     });
   });
 
@@ -200,6 +227,24 @@ describe('postNativeReactionNotification', () => {
     expect(await postNativeReactionNotification(REACTION)).toBe(false);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('no JavaVM'));
     error.mockRestore();
+  });
+});
+
+describe('reactionConversationKind', () => {
+  it('keeps a salon plain even though a salon message is a group', () => {
+    expect(notificationIsGroup('channel')).toBe(true);
+    expect(reactionConversationKind(true, 'channel', 'general')).toEqual({
+      isGroup: false,
+      groupName: '',
+    });
+  });
+
+  it('says "not said" for a row with no type, and never carries a name for a DM', () => {
+    expect(reactionConversationKind(false, undefined, 'x')).toEqual({
+      isGroup: null,
+      groupName: '',
+    });
+    expect(reactionConversationKind(false, 'direct', 'x').groupName).toBe('');
   });
 });
 

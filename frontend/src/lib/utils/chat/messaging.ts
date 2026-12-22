@@ -1351,8 +1351,6 @@ interface MessageActionDeps {
   userId: string;
   deviceKeyB64: string;
   conversation: Conversation;
-  /** Display name of the current user - used as actor in reaction notifications. */
-  currentUserDisplayName?: string;
 }
 
 /**
@@ -1423,7 +1421,7 @@ export async function addReaction(
   at: number,
   deps: MessageActionDeps
 ): Promise<boolean> {
-  const { userId, conversation, currentUserDisplayName } = deps;
+  const { userId, conversation } = deps;
   // The author as this device holds it: stated in the frame (`target_author_id`) and named to the
   // server below - the ONE claim both of the author's triggers read.
   const targetMsg = conversation.messages.find((m) => m.id === messageId);
@@ -1444,7 +1442,6 @@ export async function addReaction(
       targetSenderId: targetMsg.senderId,
       emoji,
       messageId,
-      actorName: currentUserDisplayName ?? userId,
       at,
     });
   }

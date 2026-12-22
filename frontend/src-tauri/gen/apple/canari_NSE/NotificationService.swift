@@ -116,6 +116,9 @@ class NotificationService: UNNotificationServiceExtension {
   /// content is drawn - nil for every other run. Read by the expiry: an account that signed out
   /// since gets the blank banner, not this one (review of #3938). Under `deliveryLock`.
   private var namesContentOf: String?
+  /// The title the server gives an alert whose actor it could not name (`push-payload.ts`: `title || 'Canari'`).
+  /// It is the app name, not a person: a reaction never takes it for the actor.
+  private static let genericAlertTitle = "Canari"
   /// This run's outcome record (`NseOutcomeLog`), written once by `finish` or the expiry.
   private var trace: NseOutcomeLog.Trace?
   /// The announced-messages key of the message this run draws (`noteAnnouncement`), claimed by
@@ -174,9 +177,10 @@ class NotificationService: UNNotificationServiceExtension {
       // rather than dropping it into the MLS ladder - see notify-reaction in
       // chat-delivery-service. Its server-composed body is a French fallback for exactly those
       // clients; here it is replaced by one in the phone's own language.
-      applyReactionContent(userInfo: userInfo, content: content)
+      // `applyReactionContent` ends the run itself: it makes the banner a communication
+      // notification, whose donation completes asynchronously.
       trace?.outcome = "server-content"
-      finish()
+      applyReactionContent(userInfo: userInfo, content: content)
     case "call_ring":
       // The GENERIC ring alert of an iPhone with no VoIP token (calls.service `ringViaFcm`, no native
       // ring until CALLS_NATIVE_RING_COMPILED). It is NOT an MLS message: falling to the default
@@ -582,13 +586,48 @@ class NotificationService: UNNotificationServiceExtension {
     let emoji = Self.string(userInfo["emoji"]) ?? ""
     let groupId = Self.string(userInfo["groupId"]) ?? ""
     let ctx = loadPushContext()
-    // The actor's nickname in that conversation first (owner, 2026-11-14), else the push's title.
+    // The actor's nickname in that conversation first (owner, 2026-11-14), else the name the server
+    // titled the alert with. THE PAYLOAD'S ROOT HAS NO `title` KEY: the server's title lives in
+    // `aps.alert.title`, which iOS has already put on `content.title`, so reading
+    // the payload-root `title` key was always nil and an actor with no nickname came out nameless (owner,
+    // 2026-12-22: a plain app icon and a "?" disc where the person's face belongs).
     let actorId = Self.string(userInfo["senderId"]) ?? ""
+    let serverTitle = Self.nonEmpty(content.title).flatMap { $0 == Self.genericAlertTitle ? nil : $0 }
     let actorName =
       Self.conversationNicknameLookup(
         me: ctx?.userId, salon: false, conversation: groupId, label: "[REACTION_NAME]")(actorId)
-      ?? Self.nonEmpty(Self.string(userInfo["title"])) ?? ""
-    if !actorName.isEmpty {
+      ?? serverTitle ?? ""
+    NseLog.log.debug(
+      "[CanariNSE] reaction actor named=\(!actorName.isEmpty, privacy: .public) group=\(groupId.prefix(8), privacy: .public)")
+    // THE KIND, as a message push resolves it: the server's `isGroup`, else a name this phone holds
+    // for the conversation (the device's copy lists groups only). A salon (`channel_<id>`) is neither.
+    let isSalon = groupId.hasPrefix("channel_")
+    let declared: Bool? = Self.string(userInfo["isGroup"]).map { $0 == "true" }
+    // The install's cache key is read LAZILY (keychain): `heldGroupName` reads its own, and the
+    // title call below reads it only for a group - a direct message touches the keychain not at all.
+    let heldName: String? =
+      (declared == nil && !isSalon && !groupId.isEmpty)
+      ? heldGroupName(groupId, tag: "[GROUP_KIND]") : nil
+    let isGroup: Bool = declared ?? (heldName != nil)
+    // WHICH SOURCE DECIDED THE KIND, said once: a banner drawn as a DM that should be a group is
+    // found from this line (declared by the push, a name the device holds, or neither).
+    let kindSource = declared != nil ? "declared" : (heldName != nil ? "held-name" : "none")
+    NseLog.log.notice(
+      "[CanariNSE] reaction kind isGroup=\(isGroup, privacy: .public) source=\(kindSource, privacy: .public) salon=\(isSalon, privacy: .public)")  // log-safe: a fixed source label (declared, held-name, none) and two booleans
+    var groupTitleText: String?
+    if isGroup, let ctx = ctx {
+      groupTitleText =
+        heldName
+        ?? Self.groupTitle(
+          groupId: groupId, decrypted: nil, ctx: ctx, serverName: "",
+          cacheKey: Self.retrieveNativeCacheKey(), serverAtMs: 0, declaredGroup: declared)
+    }
+    if isGroup {
+      // A group reaction reads as a group message does: the group is the title, the actor the
+      // subtitle. An unnamed group is "Conversation de groupe", never its first member.
+      content.title = groupTitleText ?? Self.localized("notif.group.unnamed", locale: ctx?.locale)
+      if !actorName.isEmpty { content.subtitle = actorName }
+    } else if !actorName.isEmpty {
       content.title = actorName
     }
     content.body = Self.localizedFormat("notif.reaction.body", emoji, locale: ctx?.locale)
@@ -600,15 +639,33 @@ class NotificationService: UNNotificationServiceExtension {
     // reaction arriving on a phone with Canari closed showed a blank icon and left the app-icon
     // count one too high, while the in-app path (canari_push.mm) and Android both did neither.
     var attachedFace = false
-    if let ctx = ctx, let actorId = Self.nonEmpty(Self.string(userInfo["senderId"])),
-      let avatarUrl = fetchAvatar(ctx: ctx, userId: actorId)
-    {
-      attachedFace = attachImage(content: content, fileUrl: avatarUrl, identifier: "avatar")
+    var face: URL?
+    if let ctx = ctx, let actorId = Self.nonEmpty(Self.string(userInfo["senderId"])) {
+      face = fetchAvatar(ctx: ctx, userId: actorId)
+    }
+    if let face = face {
+      attachedFace = attachImage(content: content, fileUrl: face, identifier: "avatar")
     }
     if !attachedFace {
       attachInitials(content: content, name: actorName)
     }
     applyBadgeCount(content: content, incomingThreadId: content.threadIdentifier)
+    // THE COMMUNICATION STYLE, as a message banner gets it (owner, 2026-12-22): the actor's face as
+    // the banner's avatar and, in a group, the group's name. The plain content above is complete and
+    // is what an expiry delivers; this step calls `finish`. A salon keeps the plain banner: no
+    // donation is made for a salon (the message path makes none either).
+    if isSalon {
+      NseLog.log.notice("[CanariNSE] communication style skipped reason=salon-reaction - the plain notification is delivered")
+      finish()
+      return
+    }
+    deliveryLock.lock()
+    namesContentOf = ctx?.userId
+    deliveryLock.unlock()
+    applyCommunicationStyle(
+      senderId: actorId, senderName: actorName, groupId: groupId,
+      groupName: isGroup ? (content.title) : nil, face: face, mentionsMe: false,
+      signedInUserId: ctx?.userId)
   }
 
   /// The picture on a SOCIAL push: an association's logo, or a person's photo.
@@ -4054,6 +4111,12 @@ class NotificationService: UNNotificationServiceExtension {
   /// Deliberately silent about failure: an icon is decoration, and a notification with no image is
   /// the state this whole helper exists to improve on - never a reason to lose the notification.
   private func attachInitials(content: UNMutableNotificationContent, name: String) {
+    // A NAMELESS ACTOR HAS NO INITIAL: the disc used to fall back to "?", the purple circle with a
+    // white question mark the owner saw beside a reaction (2026-12-22). No picture is the honest state.
+    if name.isEmpty {
+      NseLog.log.notice("[CanariNSE] initials disc skipped: no name to take a letter from")
+      return
+    }
     guard let url = Self.initialsImageUrl(name: name) else { return }
     _ = attachImage(content: content, fileUrl: url, identifier: "avatar")
     // `attachImage` copies into its own temp file because the OS consumes an attachment's URL, so

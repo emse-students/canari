@@ -238,10 +238,10 @@ describe('the push half', () => {
     );
     expect(reactionNotificationKey('grp-1')).toBe('reaction:grp-1');
     expect(kotlin).toMatch(
-      /showReactionNotification\(groupId, actorId, data\["title"\] \?: getString\(R\.string\.app_name\), emoji, reactionAt\)/
+      /showReactionNotification\(\s*groupId, actorId, data\["title"\]\.orEmpty\(\), emoji, reactionAt,/
     );
     expect(kotlin).toContain(
-      'context.showReactionNotification(groupId, senderId, senderName, body, sentAt, suppressInForeground = false)'
+      'groupId, senderId, senderName, body, sentAt, suppressInForeground = false,'
     );
     // The composition files a reaction on its own channel, without the message actions.
     const composer = kotlin.slice(kotlin.indexOf('internal fun Context.showReactionNotification('));

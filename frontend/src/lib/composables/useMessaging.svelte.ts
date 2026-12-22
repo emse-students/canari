@@ -92,6 +92,7 @@ import {
 import {
   notificationGroupName,
   notificationIsGroup,
+  reactionConversationKind,
   type NativeMessageNotification,
   type NativeReactionNotification,
 } from '$lib/utils/nativeNotification';
@@ -100,10 +101,7 @@ import {
   reactionTriggerRefusal,
   type InboundReaction,
 } from '$lib/utils/chat/reactionNotification';
-import {
-  getUserDisplayNameSync,
-  resolveNotificationSenderName,
-} from '$lib/utils/users/displayName';
+import { resolveNotificationSenderName } from '$lib/utils/users/displayName';
 import { flushNameMirror } from '$lib/utils/users/nameMirror';
 import { flushNicknameMirror } from '$lib/utils/users/nicknameMirror';
 import { chat_system_message_deleted, m } from '$lib/paraglide/messages';
@@ -2195,6 +2193,19 @@ export function useMessaging() {
             actorId: reaction.reactorId,
             actorName,
             emoji: reaction.emoji,
+            ...reactionConversationKind(
+              isSalon,
+              convo?.conversationType,
+              convo
+                ? notificationGroupName(
+                    convo.conversationType,
+                    convo.contactName,
+                    convo.name,
+                    notificationGroupTitle(convo, ctx.userId),
+                    ctx.userId
+                  )
+                : ''
+            ),
             at: reaction.at,
           },
           // The live re-ask, as for a message (`notifyInbound`).
@@ -5417,7 +5428,6 @@ export function useMessaging() {
       userId: ctx.userId,
       deviceKeyB64: ctx.deviceKeyB64,
       conversation: convo,
-      currentUserDisplayName: getUserDisplayNameSync(ctx.userId),
     };
   }
 

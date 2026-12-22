@@ -3843,7 +3843,11 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                 Log.d(TAG, "notifyMessageFromWebSocket: reaction queued groupId=${ConversationRef.of(groupId)} actor=${senderId.take(8)}")
                 WS_NOTIF_LANE.execute {
                     try {
-                        context.showReactionNotification(groupId, senderId, senderName, body, sentAt, suppressInForeground = false)
+                        context.showReactionNotification(
+                            groupId, senderId, senderName, body, sentAt, suppressInForeground = false,
+                            groupName = if (isGroup == true && !groupId.startsWith("channel_")) groupName else "",
+                            declaredGroup = if (groupId.startsWith("channel_")) false else isGroup,
+                        )
                     } catch (e: Exception) {
                         // EVERY SWALLOWED BRANCH LOGS: in the foreground this lane is the only path.
                         Log.e(TAG, "notifyMessageFromWebSocket: reaction build failed for ${ConversationRef.of(groupId)}: ${throwableSite(e)}")
@@ -4035,13 +4039,21 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             emoji: String,
             reactionAt: Long,
             suppressInForeground: Boolean = true,
+            groupName: String = "",
+            declaredGroup: Boolean? = null,
         ) {
             // The actor's nickname in that conversation first (owner, 2026-11-14), else the fallback.
             val actorName = nicknameLookup(
                 this, MlsContextLoader.loadPushContext(this)?.userId, salon = false, conversation = groupId, label = "[REACTION_NAME]",
             )(actorId) ?: fallbackName
+            // A NAMELESS ACTOR HAS NO INITIAL (iOS draws nothing for one): the picture is the app's own
+            // mark, never an app-name "C" disc. The platform requires a large icon on this path, so
+            // the launcher mark is the nearest to none. Said once, as a decision.
             val largeIcon = (if (actorId.isNotEmpty()) fetchAvatar(actorId) else null)
-                ?: generateInitialsBitmap(actorName)
+                ?: if (actorName.isNotEmpty()) generateInitialsBitmap(actorName) else {
+                    Log.d(TAG, "showReactionNotification: nameless actor and no photo -> the app mark, no initials disc")
+                    canariMarkBitmap() ?: generateInitialsBitmap(getString(R.string.app_name))
+                }
             // ONE CHECK-AND-POST AT A TIME: the push (its FCM thread) and the frame (the WebSocket
             // lane) may build the SAME reaction at once now that the frame trigger no longer defers to
             // the push. Each asks the shade and the alerted ledger, then posts and records; two
@@ -4050,7 +4062,10 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
             synchronized(REACTION_POST_LOCK) {
                 showMessageNotification(
                     senderName = actorName,
-                    groupName = "",
+                    // A GROUP reaction is drawn under the group's title with the actor as speaker,
+                    // like a group message ([ConversationShape]); a direct one keeps the actor's name.
+                    groupName = groupName,
+                    declaredGroup = declaredGroup,
                     body = appLocaleContext(this).getString(R.string.notif_reaction_body, emoji),
                     largeIcon = largeIcon,
                     groupId = groupId,
@@ -4061,6 +4076,25 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     suppressInForeground = suppressInForeground,
                 )
             }
+        }
+
+        /**
+         * The Canari mark as a notification picture: the launcher foreground on `cn-ink` (#151b2c, the
+         * app's ink, as the in-app disc), in a disc, so a system-originated notice carries the same face as the app icon.
+         */
+        private fun Context.canariMarkBitmap(size: Int = 192): Bitmap? {
+            val fg = decodeSampled(size, quiet = true) { BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher_foreground, it) }
+            if (fg == null) {
+                Log.w(TAG, "canariMarkBitmap: launcher foreground missing, no picture")
+                return null
+            }
+            val bmp    = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val paint  = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            paint.color = android.graphics.Color.parseColor("#151B2C")
+            canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+            canvas.drawBitmap(fg, null, Rect(0, 0, size, size), paint)
+            return bmp
         }
 
         /** Serialises [showReactionNotification]'s check-and-post across its two triggers. */
@@ -9046,24 +9080,6 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         }
     }
 
-    /**
-     * The Canari mark as a notification picture: the launcher foreground on `cn-ink` (#151b2c, the
-     * app's ink, as the in-app disc), in a disc, so a system-originated notice carries the same face as the app icon.
-     */
-    private fun canariMarkBitmap(size: Int = 192): Bitmap? {
-        val fg = decodeSampled(size, quiet = true) { BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher_foreground, it) }
-        if (fg == null) {
-            Log.w(TAG, "canariMarkBitmap: launcher foreground missing, no picture")
-            return null
-        }
-        val bmp    = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val paint  = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        paint.color = android.graphics.Color.parseColor("#151B2C")
-        canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
-        canvas.drawBitmap(fg, null, Rect(0, 0, size, size), paint)
-        return bmp
-    }
 
 
     /**
@@ -9638,7 +9654,16 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         // The reaction's own instant, the stamp the frame trigger uses too; absent from an older reactor.
         val reactionAt = data["at"]?.toLongOrNull() ?: 0L
         // The push's title is the server's name for the actor - the fallback behind their nickname.
-        showReactionNotification(groupId, actorId, data["title"] ?: getString(R.string.app_name), emoji, reactionAt)
+        // THE KIND, as a message push declares it (`isGroup`); a group's name is the one this phone
+        // holds, never the push's (the server knows none). Not declared (a salon, an older server):
+        // drawn as before, the actor's name.
+        val declaredGroup = data["isGroup"]?.let { it == "true" }
+        val groupName = if (declaredGroup == true) heldGroupName(groupId, "[REACTION_GROUP]") ?: "" else ""
+        Log.d(TAG, "reaction: declaredGroup=$declaredGroup groupNamed=${groupName.isNotEmpty()}")
+        showReactionNotification(
+            groupId, actorId, data["title"].orEmpty(), emoji, reactionAt,
+            groupName = groupName, declaredGroup = declaredGroup,
+        )
     }
 
     // --- Channel (community) message push --------------------------------------

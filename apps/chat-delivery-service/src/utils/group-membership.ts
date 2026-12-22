@@ -913,7 +913,7 @@ export async function assertCallerActsOnGroup(
   route: string,
   groupId: string,
   callerUserId: string
-): Promise<GroupKindRow> {
+): Promise<GroupKindRow & Pick<Group, 'isGroup'>> {
   // An id that cannot name a group IS an unknown group: the same 403, asked of no table - a uuid
   // column answers a string it refuses with a 500 (22P02), and that 500 named no one's fault.
   if (!isGroupUuid(groupId)) {
@@ -921,7 +921,8 @@ export async function assertCallerActsOnGroup(
   }
   const group = await repos.groups.findOne({
     where: { id: groupId, deletedAt: IsNull() },
-    select: { id: true, distributionWorkspaceId: true, distributionChannelId: true },
+    // `isGroup` rides along for `mls/notify-reaction`, which declares the kind: one read, not two.
+    select: { id: true, isGroup: true, distributionWorkspaceId: true, distributionChannelId: true },
   });
   const standing = group ? await standingOnGroupOfKind(repos, group, groupId, callerUserId) : null;
   if (group && standing === 'admitted') return group;

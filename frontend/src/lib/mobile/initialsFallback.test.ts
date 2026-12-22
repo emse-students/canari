@@ -84,7 +84,10 @@ describe('the initials disc, across the three notification implementations', () 
     //
     // The eighth of 2026-12-15 is a GROUP notification's header circle: with no picture stated for
     // the group it draws the GROUP's initials, never the sender's face (sharing.md, group pictures).
-    expect(kotlin.match(/generateInitialsBitmap\(/g)).toHaveLength(8); // 7 calls + the definition
+    //
+    // The ninth of 2026-12-22 is the last resort of a NAMED reaction actor with no photo; a nameless
+    // one draws the app mark (`canariMarkBitmap`) instead, never a disc.
+    expect(kotlin.match(/generateInitialsBitmap\(/g)).toHaveLength(9); // 8 calls + the definition
     expect(swift.match(/attachInitials\(/g)).toHaveLength(5); // 4 calls + the definition
     // The ObjC trunk is the IN-APP path and serves the message AND the salon paths, so it has two
     // call sites, not three - and no social one: a social push in the foreground is a banner the

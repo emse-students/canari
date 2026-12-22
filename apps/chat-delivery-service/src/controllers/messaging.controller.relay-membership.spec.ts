@@ -106,6 +106,12 @@ describe('the relay routes refuse a caller with no seat in the group they name',
     const groupRepo = {
       ...emptyRepo(),
       findOne: groupFindOne,
+      // The shared `users` table, read to name a reaction's actor (the client's word is not used).
+      manager: {
+        query: jest.fn(async (_sql: string, [id]: [string]) =>
+          id === MEMBER ? [{ id, displayName: 'Someone' }] : []
+        ),
+      },
     };
     const memberRepo = {
       ...emptyRepo(),
@@ -306,6 +312,62 @@ describe('the relay routes refuse a caller with no seat in the group they name',
         expect.any(String),
         expect.objectContaining({ groupId: GROUP, senderId: MEMBER })
       );
+    });
+
+    it('declares the conversation kind of a GROUP reaction, never its name - the device draws the group from its own copy', async () => {
+      groups.set(GROUP, { id: GROUP, isGroup: true });
+      await controller.notifyReaction(MEMBER, reaction(GROUP));
+      const data = push.mock.calls[0][3] as Record<string, string>;
+      expect(data).toHaveProperty('isGroup', 'true');
+      expect(data).not.toHaveProperty('groupName');
+      expect(JSON.stringify(data)).not.toContain('Group name');
+    });
+
+    it('declares a direct-message reaction as isGroup=false', async () => {
+      groups.set(GROUP, { id: GROUP, isGroup: false });
+      await controller.notifyReaction(MEMBER, reaction(GROUP));
+      expect(push.mock.calls[0][3]).toHaveProperty('isGroup', 'false');
+    });
+
+    it('declares no kind for a salon - and still pushes', async () => {
+      fetchMock.mockResolvedValue({ ok: true, json: async () => ({ reader: true }) });
+      await controller.notifyReaction(MEMBER, reaction(`channel_${SALON}`));
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(push.mock.calls[0][3]).not.toHaveProperty('isGroup');
+    });
+
+    it('declares no kind for a row with no readable kind - absent says "not known", never "a DM" - and says so', async () => {
+      const warned = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => {});
+      groups.set(GROUP, { id: GROUP });
+      await controller.notifyReaction(MEMBER, reaction(GROUP));
+      expect(push).toHaveBeenCalledTimes(1);
+      expect(push.mock.calls[0][3]).not.toHaveProperty('isGroup');
+      expect(warned.mock.calls.flat().join(' ')).toContain('[REACTION_KIND]');
+    });
+
+    it("reads the group row ONCE: the gate's read answers the kind too", async () => {
+      groups.set(GROUP, { id: GROUP, isGroup: true });
+      await controller.notifyReaction(MEMBER, reaction(GROUP));
+      expect(groupFindOne).toHaveBeenCalledTimes(1);
+    });
+
+    it("a failing group read is the gate's failure: nothing is pushed", async () => {
+      groupFindOne.mockRejectedValueOnce(new Error('db down'));
+      await expect(controller.notifyReaction(MEMBER, reaction(GROUP))).rejects.toThrow('db down');
+      expect(push).not.toHaveBeenCalled();
+    });
+
+    it("names the actor from the server's own record, never the client's word or a raw id", async () => {
+      await controller.notifyReaction(MEMBER, { ...reaction(GROUP), actorName: 'Spoofed Name' });
+      expect(push.mock.calls[0][1]).toBe('Someone');
+      expect(push.mock.calls[0][2]).toContain('Someone');
+      expect(push.mock.calls[0][2]).not.toContain('Spoofed');
+    });
+
+    it('titles an actor the server cannot name with nothing, not their user id', async () => {
+      seats.set('unnamed', { awaitingAdmission: false });
+      await controller.notifyReaction('unnamed', reaction(GROUP));
+      expect(push.mock.calls[0][1]).toBe('');
     });
 
     it("carries the reaction's own instant AND its collapse id, so the author's device makes one notification of push and frame", async () => {

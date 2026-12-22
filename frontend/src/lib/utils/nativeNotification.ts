@@ -165,6 +165,15 @@ export type NativeReactionNotification = {
   actorName: string;
   emoji: string;
   /**
+   * WHETHER THE CONVERSATION IS A PRIVATE GROUP - the push's `isGroup`, so the frame and the push
+   * of ONE reaction draw one shape. `false` for a direct message AND for a salon (a community
+   * channel is no conversation between people, exactly as the iPhone and the push treat it); `null`
+   * when the row carries no type (not said). See {@link reactionConversationKind}.
+   */
+  isGroup?: boolean | null;
+  /** The group's title as this device holds it, EMPTY unless {@link isGroup}. */
+  groupName?: string;
+  /**
    * The reaction's own instant (`ReactionMsg.at`), the stamp of its line: the push carries the same
    * one (`at`), so whichever trigger arrives second is recognised and adds no line (`alreadyPosted`).
    */
@@ -187,15 +196,16 @@ export async function postNativeReactionNotification(
       groupId: reaction.conversationId,
       senderId: reaction.actorId,
       senderName: reaction.actorName,
-      // A reaction is drawn as the push draws it: no conversation title, no group shape.
-      groupName: '',
+      // The kind and the held title the push declares (`isGroup`), so both triggers of one
+      // reaction draw ONE shape: a group under its title, a direct one under the actor.
+      groupName: reaction.groupName ?? '',
       body: reaction.emoji,
       mentionsMe: false,
       sentAt: reaction.at,
       serverAt: 0,
       covers: 1,
       authorProven: false,
-      isGroup: null,
+      isGroup: reaction.isGroup ?? null,
       reaction: true,
       announced: [],
     });
@@ -396,6 +406,22 @@ export function notificationGroupName(
   // "Mes notes" is titled with the reader's own name and a localized suffix.
   if (conversationType === 'self') return selfConversationTitle('', selfUserId);
   return groupTitle || contactName || name;
+}
+
+/**
+ * The kind and the title of the conversation a REACTION was placed in, for the native builder - the
+ * push's `isGroup` and the name this device holds. A SALON is NOT a group here (unlike
+ * {@link notificationIsGroup}, a message's): a salon reaction stays plain, as the push and the
+ * iPhone draw it, so the frame cannot give it a shape the push never gives.
+ */
+export function reactionConversationKind(
+  isSalon: boolean,
+  conversationType: ConversationType | undefined,
+  groupName: string
+): { isGroup: boolean | null; groupName: string } {
+  if (isSalon) return { isGroup: false, groupName: '' };
+  const isGroup = notificationIsGroup(conversationType);
+  return { isGroup, groupName: isGroup ? groupName : '' };
 }
 
 /**

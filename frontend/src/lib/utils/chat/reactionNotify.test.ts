@@ -18,7 +18,6 @@ describe('notifyReaction', () => {
       targetSenderId: 'u',
       emoji: 'x',
       messageId: 'm',
-      actorName: 'a',
       at: 1,
     });
 

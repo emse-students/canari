@@ -5686,8 +5686,8 @@ export class MessagingService {
    * Refuses unless `userId` is an admitted member of `groupId`: {@link assertCallerActsOnGroup} over
    * this service's repositories, for the doors that hold none of their own (the add-lock's two).
    */
-  async assertCallerActsOnGroup(route: string, groupId: string, userId: string): Promise<void> {
-    await assertCallerActsOnGroup(
+  async assertCallerActsOnGroup(route: string, groupId: string, userId: string) {
+    return assertCallerActsOnGroup(
       { groups: this.groupRepo, seats: this.groupMemberRepo, devices: this.deviceGroupRepo },
       this.logger,
       route,
@@ -5706,15 +5706,44 @@ export class MessagingService {
    * question goes to social-service ({@link isSalonReader}), and a refusal there is the same 403
    * `NOT_A_MEMBER`. Social-service unreachable is the retryable 503, never a refusal.
    */
-  async assertCallerReactsIn(groupId: string, userId: string): Promise<void> {
+  async assertCallerReactsIn(groupId: string, userId: string): Promise<boolean | undefined> {
     const salon = salonIdOf(groupId);
     if (salon === null) {
       // Any other id - a uuid or not - is the shared gate's: it refuses a non-uuid before any query.
-      await this.assertCallerActsOnGroup('NOTIFY_REACTION', groupId, userId);
-      return;
+      // The row it reads is the one that says whether this is a group (see below).
+      const group = await this.assertCallerActsOnGroup('NOTIFY_REACTION', groupId, userId);
+      return this.reactionKindOf(groupId, group.isGroup);
     }
-    if (await isSalonReader(salon, userId, this.makeTraceId('reaction'))) return;
+    if (await isSalonReader(salon, userId, this.makeTraceId('reaction'))) {
+      this.logger.debug('[REACTION_KIND] a salon - no kind declared');
+      return undefined;
+    }
     throw refuseNotAMember(this.logger, 'NOTIFY_REACTION', groupId, userId, ' salon=true');
+  }
+
+  /**
+   * The conversation kind a reaction's push declares (`isGroup`), as a message push does
+   * (`PushMessageInput.isGroup`): read off the row the membership gate already loaded, so there is
+   * no second query. `undefined` when the row carries none - and then the push declares none.
+   *
+   * A KIND, NEVER A NAME: the server holds no group name (sealed names) and this is one boolean the
+   * message push already reads, so nothing new reaches FCM or APNs.
+   */
+  private reactionKindOf(groupId: string, isGroup: unknown): boolean | undefined {
+    if (typeof isGroup === 'boolean') return isGroup;
+    this.logger.warn(
+      `[REACTION_KIND] group=${groupId} has no readable kind - the reaction push declares none`
+    );
+    return undefined;
+  }
+
+  /**
+   * The reacting person's name, resolved HERE from the shared `users` table as the message push does
+   * for its sender - never taken from the reacting client's word. '' when unknown: a title then
+   * falls back to the app name, never to a raw id.
+   */
+  async reactionActorName(actorId: string): Promise<string> {
+    return resolveUserDisplayName(this.groupRepo.manager, actorId);
   }
 
   /**
