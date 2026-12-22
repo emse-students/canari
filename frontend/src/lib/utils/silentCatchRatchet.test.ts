@@ -25,7 +25,7 @@ const ALLOWED: Record<string, number> = {
   'lib/mail/tauriSocketTransport.ts': 1,
   'lib/mail/tlsConnection.ts': 1,
   'lib/mls-client/initializeConnection.ts': 2,
-  'lib/mls-client/mlsDeliveryApi.ts': 6,
+  'lib/mls-client/mlsDeliveryApi.ts': 3,
   'lib/mls-client/mlsStatePersister.ts': 3,
   'lib/mls-client/progressDeadline.ts': 1,
   'lib/mobile/quickReplyDrain.ts': 1,

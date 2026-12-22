@@ -27,6 +27,7 @@ import { toBase64, fromBase64 } from '$lib/utils/hex';
 import { trackedFetch } from '$lib/utils/trackedFetch';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
 import { routineFailure, swallowed } from '$lib/utils/swallowed';
+import { readJsonBody } from '$lib/utils/readJsonBody';
 import {
   isTransportFailure,
   TransportFailureError,
@@ -2687,11 +2688,11 @@ export class MlsDeliveryApi {
     // facts the caller decides on, and never logged as a failure - it is the expected answer of a
     // second device. A 409 without them is a server this build cannot read, and fails below.
     if (res.status === 409 && kind === 'self') {
-      const body = (await res.json().catch(() => null)) as {
+      const body = await readJsonBody<{
         code?: unknown;
         groupId?: unknown;
         otherHolders?: unknown;
-      } | null;
+      }>(res, '[MLS] createRemoteGroup');
       if (
         body?.code === 'SELF_CONVERSATION_EXISTS' &&
         typeof body.groupId === 'string' &&
@@ -2705,10 +2706,10 @@ export class MlsDeliveryApi {
     // A 1:1 the caller already holds live with this peer: an ANSWER, typed at the throw and never
     // logged as a failure (a racing second creation's expected outcome).
     if (res.status === 409 && kind === 'conversation') {
-      const body = (await res.json().catch(() => null)) as {
-        code?: unknown;
-        groupId?: unknown;
-      } | null;
+      const body = await readJsonBody<{ code?: unknown; groupId?: unknown }>(
+        res,
+        '[MLS] createRemoteGroup'
+      );
       if (body?.code === 'DIRECT_CONVERSATION_EXISTS' && typeof body.groupId === 'string') {
         throw new DirectConversationExistsError(body.groupId);
       }
@@ -4346,7 +4347,7 @@ export class MlsDeliveryApi {
         // The server refuses, as a typed answer, to ban the device the calling session is bound to
         // (`OWN_DEVICE`): classified here, at the throw, so the panel never reads it as a retry.
         if (res.status === 409) {
-          const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+          const body = await readJsonBody<{ code?: unknown }>(res, '[deleteDevice]');
           if (body?.code === 'OWN_DEVICE') {
             console.warn(`[deleteDevice] refused: ${deviceId} is this session's own device`);
             return {
