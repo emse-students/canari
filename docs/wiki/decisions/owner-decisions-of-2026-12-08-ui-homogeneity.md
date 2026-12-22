@@ -67,10 +67,10 @@ backlog.
 Every entry targets `1.10.2` (1.10.0 shipped on 2026-12-10 without them; owner, 2026-12-12, brought the dormant drafts to 1.10.2) ([plan](../plan.md)):
 
 - eight zone entries, `backlog.d/p2-controls-drain-<n>-of-8-*.md` (787 raw controls in 251 files in all);
-- [the empty state](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---one-empty-state-with-its-own-icons-for-payment-success-and-cancel);
+- [the empty state](../frontend/controls.md#one-empty-state-sharedemptystatesvelte-emptystateguardtestts);
 - [the desktop layout shell](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---one-desktop-grid-navigation-on-the-left-a-centred-column-of-limited-width);
 - the legal-page shell (shipped in 1.10.2; the tab bar and the sidebar stay hidden on `/legal` by design, `+layout.svelte` `isLoginPage`, line 155, which the deleted p2-ui-legal-pages-shell entry had asked to show);
 - [dark-mode contrast](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---a-dedicated-dark-mode-pass-contrast-shadows-glass);
 - the native "Nouvelle discussion" sheet: built 2026-12-17 ([chat](../frontend/modules/chat-new-conversations.md));
-- [the rest of the back-pattern stock](../backlog.d/ui-layout-shell-empty-state-back-pattern-and-copy.md#p2---one-back-pattern-migrate-the-remaining-hand-made-backs);
+- [the rest of the back-pattern stock](../frontend/design-reference.md#back-one-arrow-no-text-the-title-beside-it);
 - the raw-controls ratchet reaches zero (done 2026-12-21: the file is deleted and the guard is absolute).
