@@ -151,7 +151,7 @@ describe('downloadKit', () => {
       }
     );
     await downloadKit({}, second.env);
-    expect(second.fetched).toEqual(['/transcription/v1/m/b.onnx']);
+    expect(second.fetched).toEqual(['/transcription/v2/m/b.onnx']);
   });
 
   it('does nothing when the kit is complete', async () => {

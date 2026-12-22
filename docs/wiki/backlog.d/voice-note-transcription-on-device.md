@@ -16,7 +16,7 @@ serves `/transcription/` unlogged). The kit ships DARK (266 MB in the image, one
 
 **What is left**
 
-- **Flip the switch** (`features.ts`, one line) once an alpha is on dev, `/transcription/v1/` answers
+- **Flip the switch** (`features.ts`, one line) once an alpha is on dev, `/transcription/v2/` answers
   200 for each manifest file, and the reading below has passed.
 - **Readings owed on a phone browser** (Chrome Android, Safari iOS): the 266 MB download, a short and
   a long note, memory, a spontaneous note's accuracy, cancel, offline after the download, removing the

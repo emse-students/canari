@@ -170,6 +170,15 @@ VoiceTranscript.svelte (under the note)        lib/transcription/
      three times, a short or long body counting as a failed attempt too.
    - **Not in the 7-day `frontend-build` artifact**, so the SSR image and the artifact store never
      carry it.
+   - **The runtime pin is asserted at the pull request, not discovered at the release (2026-12-22).**
+     The WebAssembly is copied from the installed `onnxruntime-web` and checked only in this image
+     build, so a dependency bump that left the manifest alone passed every PR gate and failed the
+     release of `1.12.2-alpha.2` (`1.31.0-dev` to `1.31.1`, 14264838 bytes pinned, 14848852 shipped).
+     `tools/transcription-assets/lib.test.mjs` now asserts `ortPackageVersion` equals the exact pin in
+     `frontend/package.json`, and runs in `make test-ci-scripts` (it ran nowhere before), so such a
+     bump fails its own pull request: re-measure the wasm (`wc -c`, `sha256sum` of
+     `node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm`), update the entry and bump the
+     kit `version` (a new directory, never an overwrite of the old URL).
    - nginx serves `/transcription/` (`location ^~`, so the `.mjs` regex cannot win) with
      `access_log off` (who downloads the model is who transcribes). `make local-frontend` stages it
      too. The native apps are other builds that do not run the step. Nothing is installed on the host.
