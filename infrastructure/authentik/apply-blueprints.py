@@ -267,20 +267,29 @@ def exact_instance_settings():
     (owner, 2026-10-23), so an administrator cannot open a session as another person.
 
     Two homes, one meaning: authentik 2026.11 keeps the settings in a singleton `SystemSettings`
-    row; 2026.8 - which production runs until the stable that upgrades it - keeps them on the default
-    tenant. The pre-release's dry run and the drift check read 2026.8 with this file."""
+    row (pk 1); 2026.8 keeps them on the tenant row whose `schema_name` is `public` (2026.11's own
+    first migration copies from it; its `Tenant` has no `default` field, probed on 2026.8.7). Production
+    runs 2026.11; the 2026.8 branch stays for the documented way back (the pre-upgrade dump restore)
+    and for the CI upgrade leg, whose previous tree can run on 2026.8.
+
+    A failure is a RuntimeError naming the cause, so the public log says why and the whole transaction
+    rolls back (fail closed). authentik caches the settings per process for about 30 s, so the
+    switch takes effect that long after the commit."""
     try:
-        from authentik.admin.models import SystemSettings
+        try:
+            from authentik.admin.models import SystemSettings
 
-        row, where = SystemSettings.objects.get(pk=True), "system settings"
-    except ImportError:
-        from authentik.tenants.models import Tenant
+            row, where = SystemSettings.objects.get(pk=True), "system settings"
+        except ImportError:
+            from authentik.tenants.models import Tenant
 
-        row, where = Tenant.objects.get(default=True), "default tenant"
-    if not row.impersonation:
-        return []
-    row.impersonation = False
-    row.save(update_fields=["impersonation"])
+            row, where = Tenant.objects.get(schema_name="public"), "public tenant"
+        if not row.impersonation:
+            return []
+        row.impersonation = False
+        row.save(update_fields=["impersonation"])
+    except Exception as exc:  # noqa: BLE001 - re-raised below with the cause named, never swallowed
+        raise RuntimeError(f"instance settings could not be written: {type(exc).__name__}: {exc}") from exc
     return [f"CHANGED  {where} .impersonation: true -> false"]
 
 
@@ -352,9 +361,8 @@ def run():
 
 
 # NO TENANT IS ENTERED: `ak shell` already runs on the one schema authentik uses. authentik 2026.11
-# removed multi-tenancy (its `Tenant` model is gone), and on 2026.8 - which production runs until the
-# stable that upgrades it, while the pre-release's dry run and the daily drift check read it with this
-# file - the instance never enabled it, so the only tenant is the public schema `ak shell` starts in.
+# removed multi-tenancy (its `Tenant` model is gone), and on 2026.8 - which the restore of the pre-upgrade
+# dump and the CI upgrade leg can still run - the instance never enabled it, so the only tenant is the public schema `ak shell` starts in.
 try:
     sys.exit(run())
 except RuntimeError as exc:

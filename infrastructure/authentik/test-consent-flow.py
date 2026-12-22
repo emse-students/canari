@@ -402,11 +402,13 @@ try:
     # The instance has impersonation OFF (apply-blueprints.py, exact_instance_settings); the policies
     # below are the second wall, kept if it is ever turned back on, so it is switched on for this step
     # only and put back at once.
-    SystemSettings.objects.filter(pk=True).update(impersonation=True)
-    started = admin_client.post(f"/api/v3/core/users/{target.pk}/impersonate/", data=json.dumps({"reason": "consent-e2e"}), content_type="application/json")
-    check(started.status_code in (200, 201, 204), f"the administrator impersonates the person (got {started.status_code})")
-    target_redirect, seen, _ = authorize(admin_client, canari)
-    SystemSettings.objects.filter(pk=True).update(impersonation=False)
+    try:
+        SystemSettings.objects.filter(pk=True).update(impersonation=True)
+        started = admin_client.post(f"/api/v3/core/users/{target.pk}/impersonate/", data=json.dumps({"reason": "consent-e2e"}), content_type="application/json")
+        check(started.status_code in (200, 201, 204), f"the administrator impersonates the person (got {started.status_code})")
+        target_redirect, seen, _ = authorize(admin_client, canari)
+    finally:
+        SystemSettings.objects.filter(pk=True).update(impersonation=False)
     check(ended_on_code(seen, target_redirect), f"an impersonated authorization is not shown the terms ({seen.get('external') or seen.get('component')})")
     target.refresh_from_db()
     check("cgu_version" not in target.attributes and "cgu_accepted_at" not in target.attributes, f"nothing is written on the impersonated person ({sorted(target.attributes)})")

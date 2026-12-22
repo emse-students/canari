@@ -7,4 +7,4 @@ administrator cannot open a session as another person (owner, 2026-10-23).
 from authentik.admin.utils import get_system_settings
 
 assert get_system_settings().impersonation is False, "the system settings have impersonation disabled"
-print("SYSTEM-SETTINGS-OK")
+ak_marker("SYSTEM-SETTINGS-OK")

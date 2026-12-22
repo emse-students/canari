@@ -825,6 +825,29 @@ if [ "$(grep -E '^\[miconnect-blueprints\] [0-9]+ change\(s\)$' <<<"$after")" !=
 fi
 echo "the drift dry run sees the reseau gate deleted or disabled, and an apply puts it back"
 
+# A DRY RUN SEES IT SWITCHED BACK ON, AND WRITES NOTHING: impersonation turned on by hand is reported as
+# exactly one change (the instance is at 0 here), the row is still true afterwards (rolled back), and an apply puts it off again.
+sql_settings() { docker exec -i "${project}-postgresql-1" sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -v ON_ERROR_STOP=1' <<<"$1" | tr -d '[:space:]'; }
+sql_settings "UPDATE authentik_admin_systemsettings SET impersonation = true" >/dev/null
+dry="$(bash "$here/apply-blueprints.sh" dry-run "$worker" 2>&1 || true)"
+if [ "$(grep -cE '^\[miconnect-blueprints\] (CREATED|CHANGED|DELETED) ' <<<"$dry")" != 1 ] ||
+  ! grep -Fq '[miconnect-blueprints] CHANGED  system settings .impersonation: true -> false' <<<"$dry" ||
+  ! grep -Fqx '[miconnect-blueprints] 1 change(s)' <<<"$dry"; then
+  grep -E '^\[miconnect-blueprints\] (CREATED|CHANGED|DELETED|[0-9]+ change)' <<<"$dry" || true
+  echo "::error::the dry run does not report impersonation switched back on by hand as its one change"
+  exit 1
+fi
+if [ "$(sql_settings "SELECT impersonation FROM authentik_admin_systemsettings")" != t ]; then
+  echo "::error::the dry run wrote the impersonation setting - it must roll back"
+  exit 1
+fi
+bash "$here/apply-blueprints.sh" apply "$worker" >/dev/null 2>&1
+if [ "$(sql_settings "SELECT impersonation FROM authentik_admin_systemsettings")" != f ]; then
+  echo "::error::an apply did not put impersonation off again"
+  exit 1
+fi
+echo "impersonation switched on by hand: the dry run reports it and writes nothing, an apply reverts it"
+
 # THE GATE IN FRONT OF EVERY PAGE, DRIVEN (owner decision of 2026-11-25). The real nginx, with the
 # generated configuration, in front of this real authentik: every user agent of the shared fixtures
 # gets the interstitial for a page request when it is a Meta in-app browser and authentik's own

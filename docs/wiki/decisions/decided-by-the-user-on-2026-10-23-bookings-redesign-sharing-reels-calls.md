@@ -1,8 +1,8 @@
 ## Decided by the user on 2026-10-23 - what is still open, and the rules not written elsewhere (trimmed 2026-11-19)
 
-**Still open from that day:** the Debian trixie base for the two Rust runtimes (DONE 2026-12-20); the non-root half of the containers lot is done but for nginx, [backlog](../backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---nginx-root-and-the-two-dev-checks-the-media-service-the-trixie-base-and-the-miconnect-impersonation-shipped);
+**Still open from that day:** the Debian trixie base for the two Rust runtimes (DONE 2026-12-20); the non-root half of the containers lot is done but for nginx, [backlog](../backlog.d/infrastructure-images-pins-and-dated-drift.md#p3---nginx-root-and-the-two-dev-checks-the-media-service-the-trixie-base-shipped-miconnect-impersonation-merged-and-applied-by-the-1122-stable);
 and the profile-editor token restricted to non-admin accounts, not visible in `infrastructure/authentik/`
-(impersonation is disabled since 2026-12-22, [blueprints](../infrastructure/authentik-blueprints.md)). The Pixel 6a is the user's personal phone,
+(impersonation: merged 2026-12-22, written to production by the 1.12.2 stable's apply, [blueprints](../infrastructure/authentik-blueprints.md)). The Pixel 6a is the user's personal phone,
 looked at only when the user asks.
 
 **Sharing (#2311).** A shared reel card opens the reels viewer; the post page header Share opens the same sheet; no warning to the sender; no dedicated MLS message type (link plus card); the external link preview stays as is.
