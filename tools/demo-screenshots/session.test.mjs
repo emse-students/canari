@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeChrome, launchChrome } from '../headless-chrome/chrome.mjs';
+import { launchChrome } from '../headless-chrome/chrome.mjs';
 import { VIEWPORTS, captureScreenshot, configurePage, emulateFocusedWindow, stallProbes, tailOf, unlockIfGated } from './session.mjs';
 
 test('the shooter forces the page to answer as a focused window', async () => {
