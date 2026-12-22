@@ -949,15 +949,22 @@ an empty sheet.
 
 ### Where the button sits
 
-`PublishedMonthDownloads.svelte`, first in the agenda page's `exportActions` snippet - so in the
-desktop rail under the filters, and on a phone in the card above the list, where `focusDate` follows
-the month scrolled to. It renders NOTHING until `GET published` answers a sheet for that month (no
-disabled button, no placeholder); one label per sheet, which ALWAYS names the spaces it covers: a
+The controller `publishedMonthSheets.svelte.ts` asks `GET published` for the month the agenda shows
+(`focusDate` follows the month scrolled to); `calendarMenuSections.ts` turns the answer into
+`MenuList` sections. On a wide window (any shape but `phone`) "S'abonner" and "Telecharger" are
+compact toolbar buttons beside the association filter and there is no "..."; on a phone the "..."
+menu holds the association filter, then the same rows. The page closes both menus when the
+viewport crosses phone/wide, and shows a spinner on the Download (or "...") button while a file
+downloads.
+
+It offers NOTHING until a sheet is published for that month (no disabled entry, no placeholder).
+One section per sheet, titled with the month and the spaces it covers, which ALWAYS names them: a
 platform admin is listed every space's sheet, and one published for the wrong space looked like
-everybody's (2026-12-17). **A signed-out reader asks nothing** (no saved user id): the route has no anonymous answer,
-and an anonymous `/calendar` would only collect a 401 per month. The download goes through
-`downloadDecryptedFile`, so a phone app gets the OS save dialog. The officers' own ad-hoc export link
-stays beside it.
+everybody's (2026-12-17). The officers' generator ("Generer un PDF de l'agenda", the live agenda
+at `/calendar/export`, NOT the frozen sheet) sits in its own titled section of the same menu.
+**A signed-out reader asks nothing** (no saved user id): the route has no anonymous answer, and an
+anonymous `/calendar` would only collect a 401 per month. The download goes through
+`downloadDecryptedFile`, so a phone app gets the OS save dialog.
 
 ### Decisions taken without asking (reversible, owner's absence rule)
 

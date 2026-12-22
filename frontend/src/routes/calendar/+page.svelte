@@ -80,7 +80,13 @@
   import { onViewportChange } from '$lib/utils/viewport';
   import CalendarEventDetailModal from '$lib/components/calendar/CalendarEventDetailModal.svelte';
   import CalendarSubscribeModal from '$lib/components/calendar/CalendarSubscribeModal.svelte';
-  import PublishedMonthDownloads from '$lib/components/calendar/PublishedMonthDownloads.svelte';
+  import MenuList from '$lib/components/ui/MenuList.svelte';
+  import { PublishedMonthSheets } from '$lib/calendar/publishedMonthSheets.svelte';
+  import {
+    downloadSections,
+    parseActionKey,
+    subscribeSection,
+  } from '$lib/calendar/calendarMenuSections';
   import Picker from '$lib/components/ui/Picker.svelte';
   import type { PickerOption } from '$lib/components/ui/picker';
   import { guideAnchor } from '$lib/guidance/guideAnchors.svelte';
@@ -102,7 +108,7 @@
     ChevronRight,
     CalendarCheck,
     CalendarPlus,
-    FileDown,
+    Download,
     Filter,
     Ellipsis,
     ListTodo,
@@ -141,6 +147,8 @@
   let drawerOpen = $state(false);
   const assocMenu = new OverflowMenuState();
   const moreMenu = new OverflowMenuState();
+  const downloadMenu = new OverflowMenuState();
+  const published = new PublishedMonthSheets(() => agenda.focusDate);
 
   /** Empty - and the filter not drawn - unless the reader's agenda reaches several spaces. */
   const spaceOptions = $derived<PickerOption[]>(agendaSpaceOptions(reachedSpaces));
@@ -339,8 +347,16 @@
     shape = agendaShape();
     const stops = AGENDA_SHAPE_QUERIES.map((query) =>
       onViewportChange(query, () => {
+        const before = shape;
         shape = agendaShape();
         Log.d(`calendar.shape: ${shape}`);
+        // A menu hangs from a toolbar anchor that exists in one shape only: crossing phone/wide
+        // would leave its surface floating on a detached element.
+        if ((before === 'phone') !== (shape === 'phone')) {
+          Log.d('calendar.shape: crossed phone/wide, the action menus close');
+          moreMenu.close();
+          downloadMenu.close();
+        }
       })
     );
     onDestroy(() => stops.forEach((stop) => stop()));
@@ -763,6 +779,35 @@
     await agenda.reload();
   }
 
+  const downloadItems = $derived(
+    downloadSections(
+      published.sheets,
+      new Intl.DateTimeFormat(intlLocale(), { month: 'long', year: 'numeric' }).format(
+        agenda.focusDate
+      ),
+      canExportPdf
+    )
+  );
+
+  /** One entry of either menu: closes it, then acts. */
+  function onActionSelect(key: string) {
+    Log.d('calendar.menu: select', { key });
+    moreMenu.close();
+    downloadMenu.close();
+    const action = parseActionKey(key);
+    if (action.kind === 'subscribe') {
+      showSubscribeModal = true;
+    } else if (action.kind === 'export') {
+      void goto(resolve(internalPath(exportHref)));
+    } else if (action.kind === 'download') {
+      const sheet = published.sheets.find((x) => x.id === action.sheetId);
+      if (sheet) void published.download(sheet, action.format);
+      else Log.w('calendar.menu: the sheet is gone', { key });
+    } else {
+      Log.w('calendar.menu: unknown entry', { key });
+    }
+  }
+
   const exportHref = $derived.by(() => {
     const monthKey = `${agenda.focusDate.getFullYear()}-${String(agenda.focusDate.getMonth() + 1).padStart(2, '0')}`;
     const parts = [`month=${encodeURIComponent(monthKey)}`];
@@ -864,35 +909,37 @@
       />
     {/snippet}
 
-    <!-- THE "..." MENU holds what is not needed every minute: the subscription, the month's sheet
-         and the PDF tool - and, on a phone, the association filter too (owner, 2026-12-18). -->
+    <!-- THE ACTIONS OF THE CALENDAR (owner, 2026-12-22): "Subscribe" and "Download" sit in the
+         toolbar when there is room, drawn like the association filter beside them; only a phone,
+         which has no room, folds them behind the "..." (with the association filter). Both
+         surfaces draw ONE MenuList, so an entry is the same row everywhere. -->
     {#snippet moreMenuBody()}
-      <div class="flex w-72 max-w-full flex-col gap-3">
-        <Button
-          variant="ghost"
-          class="w-full justify-start"
-          data-calendar-subscribe
-          onclick={() => {
-            moreMenu.close();
-            showSubscribeModal = true;
-          }}
-        >
-          <CalendarCheck size={18} />
-          {m.calendar_subscribe()}
-        </Button>
+      <div class="flex w-72 max-w-full flex-col gap-2">
         {#if shape === 'phone' && !filterAssociationId && associations.length > 0}
-          {@render associationList()}
-        {/if}
-        <PublishedMonthDownloads focusDate={agenda.focusDate} />
-        {#if canExportPdf}
-          <a
-            href={resolve(internalPath(exportHref))}
-            class="hover:bg-cn-bg text-text-main flex items-center gap-3 rounded-xl px-2 py-2.5 text-sm font-semibold transition-colors"
+          <!-- Aligned on the MenuList rows below (12px text inset): the list keeps its own padding
+               on the standalone filter, so the sheet insets it here instead. -->
+          <div
+            class="px-1 [&_[data-agenda-association-list]>div:first-child]:px-2"
+            data-calendar-sheet-associations
           >
-            <FileDown size={18} />
-            {m.calendar_export_pdf()}
-          </a>
+            {@render associationList()}
+          </div>
         {/if}
+        <MenuList
+          sections={[subscribeSection(), ...downloadItems]}
+          label={m.calendar_more_options()}
+          onSelect={onActionSelect}
+        />
+      </div>
+    {/snippet}
+
+    {#snippet downloadMenuBody()}
+      <div class="w-72 max-w-full">
+        <MenuList
+          sections={downloadItems}
+          label={m.calendar_download_button()}
+          onSelect={onActionSelect}
+        />
       </div>
     {/snippet}
 
@@ -903,6 +950,7 @@
           icon
           onclick={() => moreMenu.toggle()}
           aria-expanded={moreMenu.open}
+          loading={published.downloading !== null}
           aria-label={m.calendar_more_options()}
         >
           <Ellipsis size={20} />
@@ -930,6 +978,32 @@
           </Button>
         </div>
       {/if}
+      {#if shape !== 'phone'}
+        <Button
+          variant="ghost"
+          size="compact"
+          onclick={() => (showSubscribeModal = true)}
+          data-calendar-subscribe
+        >
+          <CalendarCheck size={16} />
+          {m.calendar_subscribe_short()}
+        </Button>
+        {#if downloadItems.length > 0}
+          <div bind:this={downloadMenu.anchor} class="relative">
+            <Button
+              variant="ghost"
+              size="compact"
+              onclick={() => downloadMenu.toggle()}
+              aria-expanded={downloadMenu.open}
+              loading={published.downloading !== null}
+              data-calendar-download
+            >
+              <Download size={16} />
+              {m.calendar_download_button()}
+            </Button>
+          </div>
+        {/if}
+      {/if}
       {#if shape === 'drawer'}
         <Button
           variant="ghost"
@@ -942,7 +1016,6 @@
         </Button>
       {/if}
       {@render moderateButton()}
-      {@render moreButton()}
     {/snippet}
 
     {#snippet loadErrorBox()}
@@ -1111,6 +1184,17 @@
       onClose={(refocus) => assocMenu.close(refocus)}
     >
       {@render associationList()}
+    </FloatingSurface>
+
+    <FloatingSurface
+      open={downloadMenu.open}
+      asSheet={downloadMenu.asSheet}
+      anchor={downloadMenu.anchor}
+      label={m.calendar_download_button()}
+      popoverWidth="content"
+      onClose={(refocus) => downloadMenu.close(refocus)}
+    >
+      {@render downloadMenuBody()}
     </FloatingSurface>
 
     <FloatingSurface
