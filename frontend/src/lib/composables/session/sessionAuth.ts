@@ -2775,6 +2775,7 @@ export async function loginImpl(
       onRolePermissionsChanged: cb.onRolePermissionsChanged,
       onChannelDeleted: cb.onChannelDeleted,
       onWorkspaceUpdated: cb.onWorkspaceUpdated,
+      onStateRecordWritten: cb.onStateRecordWritten,
       onSalonUnreadCleared: cb.onSalonUnreadCleared,
       onSalonArrivalUncounted: cb.onSalonArrivalUncounted,
       onWorkspaceRoleChanged: cb.onWorkspaceRoleChanged,

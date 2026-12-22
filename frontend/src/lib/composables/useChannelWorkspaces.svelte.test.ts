@@ -438,17 +438,64 @@ describe('useChannelWorkspaces - loadChannelWorkspacesFromBackend', () => {
       expect(openedStateCalls - before).toBe(3);
     });
 
-    it('the record is written AFTER the event: the rename draws the row at once and the next read applies the record', async () => {
+    it('the record is written AFTER the event: the rename draws the row at once, and the RECORD event triggers exactly one read that names it', async () => {
       const { store, ctx } = await listed();
       const before = openedStateCalls;
       // The real order: the rename event first (it publishes inside the rename request) ...
       store.handleChannelUpdated({ channelId: 'ch1', name: 'renamed' });
       expect(openedStateCalls).toBe(before);
       expect(store.channelWorkspaces[0].channels[0].name).toBe('renamed');
-      // ... the record lands later; the next read (a listing, or a record event) names the row.
+      // ... the record lands later and its event (`workspace.state.written`, ids only) arrives: the
+      // shell calls `refreshOpenedNames` with the community id, once.
       openedStateFor = salonRecord('sealed renamed', 2);
-      await store.refreshOpenedNames(ctx, { workspaceDbId: 'ws1' }, 'test');
+      await store.refreshOpenedNames(
+        ctx,
+        { workspaceDbId: 'ws1' },
+        'a salon state record was written'
+      );
+      expect(openedStateCalls - before).toBe(1);
       expect(store.channelWorkspaces[0].channels[0].name).toBe('sealed renamed');
+    });
+
+    it('a record event met while a read of the PREVIOUS record is in flight queues one more read that names the row', async () => {
+      const { store, ctx } = await listed();
+      const before = openedStateCalls;
+      // A read (a listing, a join) started before the record was written: it holds the old record.
+      openedStateFor = salonRecord('sealed old', 1);
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      openedStateGate = (call) => (call === before + 1 ? held : Promise.resolve());
+      const first = store.refreshOpenedNames(ctx, { workspaceDbId: 'ws1' }, 'a join');
+      store.handleChannelUpdated({ channelId: 'ch1', name: 'renamed' });
+      openedStateFor = salonRecord('sealed renamed', 2);
+      void store.refreshOpenedNames(
+        ctx,
+        { workspaceDbId: 'ws1' },
+        'a salon state record was written'
+      );
+      release();
+      await first;
+      await tick();
+      expect(openedStateCalls - before).toBe(2);
+      expect(store.channelWorkspaces[0].channels[0].name).toBe('sealed renamed');
+    });
+
+    it('a burst of record events is never a read storm: one read in flight and one queued', async () => {
+      // MUTATION: calling the read once per event (no coalescing) makes this 51 reads.
+      const { store, ctx } = await listed();
+      openedStateFor = salonRecord('sealed general', 1);
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const before = openedStateCalls;
+      openedStateGate = (call) => (call === before + 1 ? held : Promise.resolve());
+      const first = store.refreshOpenedNames(ctx, { workspaceDbId: 'ws1' }, 'a record was written');
+      for (let i = 0; i < 50; i++) {
+        void store.refreshOpenedNames(ctx, { workspaceDbId: 'ws1' }, 'a record was written');
+      }
+      release();
+      await first;
+      await tick();
+      expect(openedStateCalls - before).toBe(2);
     });
 
     it("a join event into a salon this device already holds renames nothing (the event's plaintext is no newer)", async () => {

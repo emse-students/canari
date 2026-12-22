@@ -42,6 +42,7 @@ export interface ChatSessionCallbacks extends Pick<
   | 'onChannelUpdated'
   | 'onChannelDeleted'
   | 'onWorkspaceUpdated'
+  | 'onStateRecordWritten'
   | 'onSalonUnreadCleared'
   | 'onSalonArrivalUncounted'
   | 'onWorkspaceRoleChanged'

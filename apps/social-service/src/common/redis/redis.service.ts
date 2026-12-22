@@ -88,8 +88,11 @@ export class RedisService implements OnModuleDestroy {
     await this.client.quit();
   }
 
-  /** Publishes a JSON message to a Redis Pub/Sub channel. Logs errors but does not throw. */
-  async publish(channel: string, message: Record<string, unknown>): Promise<void> {
+  /**
+   * Publishes a JSON message to a Redis Pub/Sub channel. Logs errors but does not throw; the answer
+   * is whether it went out, for the caller that must report the real outcome.
+   */
+  async publish(channel: string, message: Record<string, unknown>): Promise<boolean> {
     try {
       const payload = JSON.stringify(message);
       await this.client.publish(channel, payload);
@@ -98,10 +101,12 @@ export class RedisService implements OnModuleDestroy {
       // session: it says nothing a size does not, and it puts payloads in a log read by people
       // who are not entitled to them.
       this.logger.debug(`Published to ${channel}: ${payload.length} bytes`);
+      return true;
     } catch (err) {
       const trace =
         err instanceof Error ? (err.stack ?? err.message) : inspect(err, { depth: null });
       this.logger.error(`Failed to publish to ${channel}`, trace);
+      return false;
     }
   }
 
@@ -278,18 +283,19 @@ export class RedisService implements OnModuleDestroy {
   /**
    * Wraps publish for channel events: emits to `chat:channel_events` with the target userIds so the
    * gateway delivers only to matching WebSocket connections.
+   * Answers whether the publish went out (`publish` itself never throws).
    */
   async publishChannelEvent(
     eventType: string,
     data: Record<string, unknown>,
     userIds: string[]
-  ): Promise<void> {
+  ): Promise<boolean> {
     const event = {
       type: eventType,
       data,
       userIds,
       timestamp: new Date().toISOString(),
     };
-    await this.publish('chat:channel_events', event);
+    return this.publish('chat:channel_events', event);
   }
 }

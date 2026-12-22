@@ -847,14 +847,15 @@ export function useChannelWorkspaces() {
   const refreshRuns = new SvelteMap<string, { queued: boolean }>();
 
   /**
-   * Re-reads the opened state records of ONE community after a live event DREW a row on this device
-   * (a salon heard of live, sealed-names slice E2b): the row came from the event's plaintext and the
-   * device's own record says what it is called, through the same generation-guarded
-   * {@link applyOpenedNames} a listing uses.
+   * Re-reads the opened state records of ONE community when a live event says they may have moved:
+   * a salon this device drew from a join event (sealed-names slice E2b), or a state record someone
+   * WROTE (`workspace.state.written`, E2). The row came from the event's plaintext (or the previous
+   * record) and the device's own record says what it is called, through the same
+   * generation-guarded {@link applyOpenedNames} a listing uses.
    *
-   * NOT a rename trigger: a rename's `channel.updated` is published inside the rename request,
-   * BEFORE the renamer's device seals and writes the record (which publishes nothing), so a read
-   * on it would meet the previous record. The next listing applies a rename.
+   * A rename's `channel.updated` is NOT a trigger: it is published inside the rename request,
+   * BEFORE the renamer's device seals and writes the record, so a read on it would meet the
+   * previous record. The record's own event (published once the record is servable) is.
    *
    * COALESCED, never debounced: one read in flight per community and at most one queued (joined on
    * the same promise, like a listing), each judging the rows as they show when it STARTS. Never

@@ -60,6 +60,7 @@ maybe('the sealed state writer against PostgreSQL', () => {
   let ds: DataSource;
   let writer: SealedStateWriterService;
   const q = (sql: string, params: unknown[] = []) => ds.query(sql, params);
+  const publish = jest.fn().mockResolvedValue(true);
 
   let ws: string;
   let publicSalon: string;
@@ -123,12 +124,15 @@ maybe('the sealed state writer against PostgreSQL', () => {
     // The status check that allows the `erased` tombstone: dropped and added again, so idempotent.
     await q(migration('242_sealed_state_erased_status.sql'));
     await q(migration('242_sealed_state_erased_status.sql'));
-    writer = new SealedStateWriterService(ds.getRepository(SealedStateRecord));
+    writer = new SealedStateWriterService(ds.getRepository(SealedStateRecord), {
+      publishChannelEvent: publish,
+    } as never);
   });
 
   afterAll(async () => {
     jest.restoreAllMocks();
     delete process.env.SEALED_STATE_WRITER_ENABLED;
+    delete process.env.SEALED_STATE_EVENT_ENABLED;
     if (ds?.isInitialized) await ds.destroy();
     if (!admin) return;
     await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
@@ -137,6 +141,8 @@ maybe('the sealed state writer against PostgreSQL', () => {
 
   beforeEach(async () => {
     process.env.SEALED_STATE_WRITER_ENABLED = 'true';
+    process.env.SEALED_STATE_EVENT_ENABLED = 'true';
+    publish.mockClear();
     await q(`DELETE FROM sealed_state_records`);
     await q(`DELETE FROM channel_members`);
     await q(`DELETE FROM channels`);
@@ -186,6 +192,7 @@ maybe('the sealed state writer against PostgreSQL', () => {
 
   it('is off by default: the PUT and the confirm answer 503 sealed_state_writer_off', async () => {
     delete process.env.SEALED_STATE_WRITER_ENABLED;
+    delete process.env.SEALED_STATE_EVENT_ENABLED;
     expect(await outcome(writer.put(ws, 'adm', body()))).toMatchObject({
       status: 503,
       code: 'sealed_state_writer_off',
@@ -306,6 +313,111 @@ maybe('the sealed state writer against PostgreSQL', () => {
       await outcome(writer.put(ws, 'sneak', salonBody(publicSalon, { sessionId: 'y' })))
     ).toMatchObject({ status: 403 });
     warned(2);
+  });
+  describe('the record write announces itself (sealed-names E2, ids only)', () => {
+    const confirmed = async (dto: ReturnType<typeof body>, who = 'adm') => {
+      await writer.put(ws, who, dto);
+      await writer.confirm(ws, who, {
+        kind: dto.kind,
+        channelId: (dto as { channelId?: string }).channelId,
+        sessionId: dto.sessionId as string,
+      });
+    };
+
+    it('tells every member of the community of a community record, ids only, after the confirm', async () => {
+      // MUTATION: dropping the announce call in confirm leaves publish uncalled.
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'sA' }));
+      expect(publish).not.toHaveBeenCalled(); // a pending record is not served, so not announced
+      await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'sA' });
+      expect(publish).toHaveBeenCalledTimes(1);
+      const [type, data, audience] = publish.mock.calls[0];
+      expect(type).toBe('workspace.state.written');
+      expect(data).toEqual({ workspaceId: ws, kind: 'community' });
+      expect([...audience].sort((a: string, b: string) => a.localeCompare(b))).toEqual([
+        'adm',
+        'chm',
+        'insider',
+        'plain',
+      ]);
+    });
+
+    it('tells a public salon of the community, a private salon only of who it is listed to', async () => {
+      await confirmed(salonBody(publicSalon, { sessionId: 'sP' }));
+      expect(publish.mock.calls[0][1]).toEqual({
+        workspaceId: ws,
+        kind: 'salon',
+        channelId: publicSalon,
+      });
+      expect(
+        [...publish.mock.calls[0][2]].sort((a: string, b: string) => a.localeCompare(b))
+      ).toEqual(['adm', 'chm', 'insider', 'plain']);
+      publish.mockClear();
+      await confirmed(salonBody(privateSalon, { sessionId: 'sQ' }));
+      // the reader (insider) and the community manager (adm: workspace.manage), never `plain`
+      expect(
+        [...publish.mock.calls[0][2]].sort((a: string, b: string) => a.localeCompare(b))
+      ).toEqual(['adm', 'insider']);
+    });
+
+    it('announces nothing while the event switch is off', async () => {
+      // MUTATION: dropping the switch check publishes to apps that cannot route the frame.
+      delete process.env.SEALED_STATE_EVENT_ENABLED;
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'sA' }));
+      await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'sA' });
+      expect(publish).not.toHaveBeenCalled();
+    });
+
+    it('a stale or not-pending confirm publishes nothing', async () => {
+      await confirmed(body({ counter: 5, sessionId: 'sA' }));
+      publish.mockClear();
+      // not pending: no PUT for this session
+      expect(
+        (await outcome(writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'nope' }))).status
+      ).toBe(409);
+      // stale: a pending row whose counter was passed meanwhile is dropped, then refused
+      await writer.put(ws, 'adm', body({ counter: 6, sessionId: 'sB' }));
+      await q(`UPDATE sealed_state_records SET counter = 9 WHERE status = 'current'`);
+      expect(
+        (await outcome(writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'sB' }))).status
+      ).toBe(409);
+      expect(publish).not.toHaveBeenCalled();
+      warned({ min: 1, max: 5 });
+    });
+
+    it('announces AFTER the commit: the record is already current when the publish runs', async () => {
+      let statusAtPublish: string | undefined;
+      publish.mockImplementationOnce(async () => {
+        statusAtPublish = (await rows("kind = 'community'"))[0]?.status;
+        return true;
+      });
+      await confirmed(body({ counter: 1, sessionId: 'sA' }));
+      expect(statusAtPublish).toBe('current');
+    });
+
+    it('an audience read that throws after the commit never fails the confirm', async () => {
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'sA' }));
+      const real = ds.manager.getRepository.bind(ds.manager);
+      const spy = jest.spyOn(ds.manager, 'getRepository').mockImplementation(((target: unknown) => {
+        if (target === ChannelMember) throw new Error('audience read failed');
+        return real(target as never);
+      }) as never);
+      try {
+        await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'sA' });
+      } finally {
+        spy.mockRestore();
+      }
+      expect((await rows("status = 'current'")).length).toBe(1);
+      expect(publish).not.toHaveBeenCalled();
+      warned(1);
+    });
+
+    it('a failing publish never fails the confirm (the record is already current)', async () => {
+      publish.mockResolvedValueOnce(false); // RedisService swallows its own failure and says so
+      await writer.put(ws, 'adm', body({ counter: 1, sessionId: 'sA' }));
+      await writer.confirm(ws, 'adm', { kind: 'community', sessionId: 'sA' });
+      expect((await rows("status = 'current'")).length).toBe(1);
+      warned(1);
+    });
   });
 
   describe('the counter', () => {

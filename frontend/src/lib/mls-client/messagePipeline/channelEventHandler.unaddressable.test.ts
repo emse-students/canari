@@ -122,6 +122,39 @@ describe('an event whose address is missing', () => {
     expect(said()).toContain('roleId');
   });
 
+  it('hands on the ids of a written state record and nothing else; accuses one that names no community', async () => {
+    const onStateRecordWritten = vi.fn();
+    await handleChannelEvent(
+      {
+        type: 'workspace.state.written',
+        data: { workspaceId: 'w1', kind: 'salon', channelId: 'c1' },
+      },
+      ctx({ onStateRecordWritten })
+    );
+    await handleChannelEvent(
+      { type: 'workspace.state.written', data: { workspaceId: 'w1', kind: 'community' } },
+      ctx({ onStateRecordWritten })
+    );
+    expect(onStateRecordWritten.mock.calls.map((c) => c[0])).toEqual([
+      { workspaceId: 'w1', kind: 'salon', channelId: 'c1' },
+      { workspaceId: 'w1', kind: 'community', channelId: undefined },
+    ]);
+    onStateRecordWritten.mockClear();
+    await handleChannelEvent(
+      { type: 'workspace.state.written', data: { kind: 'roles' } },
+      ctx({ onStateRecordWritten })
+    );
+    expect(onStateRecordWritten).not.toHaveBeenCalled();
+    expect(said()).toContain('workspaceId');
+    onStateRecordWritten.mockClear();
+    await handleChannelEvent(
+      { type: 'workspace.state.written', data: { workspaceId: 'w1', kind: 'future' } },
+      ctx({ onStateRecordWritten })
+    );
+    expect(onStateRecordWritten).not.toHaveBeenCalled();
+    expect(said()).toContain('unknown kind');
+  });
+
   it('hands on the role name the announcement carries: a string, null for the default, absent as unchanged', async () => {
     const onRolePermissionsChanged = vi.fn();
     const send = (data: Record<string, unknown>) =>

@@ -35,6 +35,7 @@ describe('isChannelEventFrame', () => {
       'workspace.deleted',
       'workspace.role.changed',
       'workspace.role.permissions',
+      'workspace.state.written',
     ]) {
       expect(isChannelEventFrame(type)).toBe(true);
     }

@@ -2005,6 +2005,16 @@
           `[WORKSPACE] my role in ${event.workspaceId.slice(0, 8)} is now "${event.roleName}" (canManage=${event.canManage} canManageChannels=${event.canManageChannels ?? 'unchanged'} canModerate=${event.canModerate ?? 'unchanged'} canWrite=${writes ? `admins_moderators:${writes.admins_moderators},admins:${writes.admins}` : 'unchanged'})`
         );
       },
+      // THE RECORD WRITE IS THE TRIGGER of the re-read of the sealed names (sealed-names E2): a
+      // rename's `channel.updated` precedes its record, this frame follows it. Coalesced inside
+      // `refreshOpenedNames` (one read in flight, one queued), so a burst of writes is never a storm.
+      onStateRecordWritten: (event: { workspaceId: string; kind: string }) => {
+        void globalChannels.refreshOpenedNames(
+          channelsCtx(),
+          { workspaceDbId: event.workspaceId },
+          `a ${event.kind} state record was written`
+        );
+      },
       onWorkspaceDeleted: (event: { workspaceId: string }) => {
         if (!event.workspaceId) return;
         void dropCommunityLocally(event.workspaceId, (ctx) =>
