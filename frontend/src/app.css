@@ -4328,7 +4328,6 @@ input:not(
   overflow: hidden;
   pointer-events: none;
   --bd-blob-color: color-mix(in srgb, var(--bd-tint) var(--bd-blob), transparent);
-  --bd-ink-color: color-mix(in srgb, var(--bd-ink) var(--backdrop-pattern-pct), transparent);
 }
 .section-backdrop[data-section='feed'] {
   --bd-tint: var(--backdrop-feed-tint);
@@ -4397,7 +4396,10 @@ input:not(
   height: var(--backdrop-motif-size);
   transform: rotate(calc(var(--dr) * 1deg));
   fill: none;
-  stroke: var(--bd-ink-color);
+  /* OPAQUE strokes, the transparency applied ONCE to the whole figure: the svg is composited as one
+     layer, so where two strokes cross (the users glyph, the gear) the overlap does not show darker. */
+  stroke: var(--bd-ink);
+  opacity: var(--backdrop-pattern-pct);
   stroke-width: var(--backdrop-motif-stroke);
   stroke-linecap: round;
   stroke-linejoin: round;

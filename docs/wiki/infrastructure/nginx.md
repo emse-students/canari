@@ -86,7 +86,7 @@ Docker strips `#` comment lines inside a backslash-continued `RUN`, so comments 
 
 ## Auth subrequest
 
-**IT IDENTIFIES. IT NEVER REFUSES.** `/api/auth/verify` answers 200 for a logged-out caller too (`x-logged-in: false`, so signed-out pages render), and nginx treats any 2xx as permission. A location with `auth_request` tells the upstream who the caller is and passes an anonymous one through the same way: **every route behind it is as open as its own guard makes it.** The block is `auth_request /internal/auth/verify;` plus `auth_request_set` for `x-user-id`, `x-logged-in`, `x-global-admin` and the matching `proxy_set_header` lines.
+**IT IDENTIFIES. IT REFUSES ONE THING: A SUSPENDED ACCOUNT.** `/api/auth/verify` answers 200 for a logged-out caller too (`x-logged-in: false`, so signed-out pages render), and nginx treats any 2xx as permission. **The one exception (2026-12-22)**: for an account a platform admin suspended, verify answers a 403 (before it reads the session, and for a WebSocket upgrade it reads the socket credential from the cookie or the query), and `error_page 403 @api_error_403` writes the body `{ code: 'ACCOUNT_SUSPENDED' }` that the client branches on ([account-suspension](../services/account-suspension.md); `suspension-coverage.test.mjs` asserts that no proxied location escapes verify without a declared reason). A location with `auth_request` tells the upstream who the caller is and passes an anonymous one through the same way: **every route behind it is as open as its own guard makes it.** The block is `auth_request /internal/auth/verify;` plus `auth_request_set` for `x-user-id`, `x-logged-in`, `x-global-admin` and the matching `proxy_set_header` lines.
 
 ### What refuses, and what asserts that something does
 

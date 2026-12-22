@@ -207,6 +207,21 @@ export const LYDIA_BUSINESS_NOT_VALIDATED = 'LYDIA_BUSINESS_NOT_VALIDATED';
 /** The `code` (400) of a `request/do` Lydia answered with error 2701, a blocked Business. */
 export const LYDIA_BUSINESS_BLOCKED = 'LYDIA_BUSINESS_BLOCKED';
 
+/**
+ * The `code` (400) of a `request/do` Lydia answered with error 104, "Provider inconnu": OUR Provider
+ * token (`provider_token`) is refused, so EVERY payment of the platform fails, whatever the
+ * association. Measured 2026-12-21/22: after Lydia rotated every token, a `business/create` probe
+ * carrying only the Provider token answered 104 where it had answered error 1 before. It names the
+ * platform, never a Business, so it reverts NO readiness and switches NO bridge. Mirrored in
+ * `libs/contracts/lydia-refusal-codes.json`.
+ */
+export const LYDIA_PROVIDER_UNKNOWN = 'LYDIA_PROVIDER_UNKNOWN';
+
+/** Whether a refusal is error 104 on `request/do`: our Provider token (`LYDIA_PROVIDER_UNKNOWN`). */
+function isProviderTokenRefusal(path: string, errorCode: unknown): boolean {
+  return path === '/api/request/do' && String(errorCode) === '104';
+}
+
 /** Lydia's `request/do` error codes that name the BUSINESS, not the request, and their typed code. */
 const LYDIA_BUSINESS_STATE_ERRORS: Readonly<Record<string, string>> = {
   '5': LYDIA_BUSINESS_NOT_VALIDATED,
@@ -513,7 +528,7 @@ export function redactForLog(data: Record<string, unknown>): Record<string, unkn
  *   webhook event once, it does not expose a "retrieve current status" call. The webhook is
  *   received (`lydia-business-webhook`): an UNSIGNED `BUSINESS_VALIDATED` marks the holder ready
  *   (risk accepted by the owner, 2026-10-30), `BUSINESS_UNVALIDATED` changes nothing; Lydia's
- *   error 5 / 2701 on a real `request/do` reverts it (`typedBusinessStateRefusal`).
+ *   error 5 / 2701 on a real `request/do` reverts it (`typedRequestDoRefusal`).
  * - There are no saved payment methods: every purchase is its own `request/do` with payer
  *   interaction, there is no server-side vaulted instrument.
  * - `createCheckoutSession` requires `payerRecipient`: the payment controller builds it from the
@@ -692,7 +707,10 @@ export class LydiaPaymentProvider implements PaymentProvider {
       return res.data;
     }
     if (errorCode) {
-      this.logger.warn(`${path} refused by Lydia: error ${errorCode}: ${res.data.message ?? ''}`);
+      // Error 104 on `request/do` is accused once, at ERROR, by `typedRequestDoRefusal`: no WARN.
+      if (!isProviderTokenRefusal(path, errorCode)) {
+        this.logger.warn(`${path} refused by Lydia: error ${errorCode}: ${res.data.message ?? ''}`);
+      }
       throw new BadRequestException({
         code: PAYMENT_PROVIDER_REFUSED,
         provider: 'lydia',
@@ -776,7 +794,7 @@ export class LydiaPaymentProvider implements PaymentProvider {
         mobile_url: string;
       }>('/api/request/do', fields);
     } catch (err: unknown) {
-      throw this.typedBusinessStateRefusal(err);
+      throw this.typedRequestDoRefusal(err);
     }
     // `request_id` (numeric) is the id Lydia's callbacks and its cancel call carry; `request_uuid`
     // is the one `request/state` reads. Both are kept, because neither replaces the other.
@@ -789,15 +807,32 @@ export class LydiaPaymentProvider implements PaymentProvider {
   }
 
   /**
-   * A `request/do` refusal that names the BUSINESS (error 5, not validated; 2701, blocked) becomes
+   * Types the `request/do` refusals that say something about the platform or a Business.
+   * Error 104 names OUR PROVIDER token: it becomes `LYDIA_PROVIDER_UNKNOWN`, logged here at ERROR as
+   * the one accusing line (`postForm` writes no WARN for it), and it carries no Business state.
+   * A refusal that names the BUSINESS (error 5, not validated; 2701, blocked) becomes
    * its own typed 400 - `LYDIA_BUSINESS_NOT_VALIDATED` / `LYDIA_BUSINESS_BLOCKED`, `providerCode`
    * kept - so social-service reverts the holder's readiness on a CODE, never Lydia's sentence. Every
    * other failure is returned unchanged.
    */
-  private typedBusinessStateRefusal(err: unknown): unknown {
+  private typedRequestDoRefusal(err: unknown): unknown {
     if (!(err instanceof BadRequestException)) return err;
     const body = err.getResponse() as { code?: unknown; providerCode?: unknown; message?: unknown };
     const providerCode = typeof body?.providerCode === 'string' ? body.providerCode : '';
+    if (
+      body?.code === PAYMENT_PROVIDER_REFUSED &&
+      isProviderTokenRefusal('/api/request/do', providerCode)
+    ) {
+      this.logger.error(
+        'our Lydia Provider token is refused by Lydia (104) - every payment is down until it is replaced'
+      );
+      return new BadRequestException({
+        code: LYDIA_PROVIDER_UNKNOWN,
+        provider: 'lydia',
+        providerCode,
+        message: typeof body.message === 'string' ? body.message : 'Lydia error 104',
+      });
+    }
     if (
       body?.code !== PAYMENT_PROVIDER_REFUSED ||
       !Object.hasOwn(LYDIA_BUSINESS_STATE_ERRORS, providerCode)

@@ -711,7 +711,10 @@ const ROWS: GridRow[] = [
   {
     grid: 'people',
     action: 'Suspend an account',
-    // A gap, not a rule: decided 2026-11-19 and not built, so the `[SUSPEND]` todo below stands for it.
+    delegated: {
+      file: 'apps/core-service/src/users/account-suspension.controller.spec.ts',
+      needle: 'is a global-admin route (the platform admin alone, never a BDE)',
+    },
   },
   // ---- Reports ----------------------------------------------------------------------------
   {

@@ -77,6 +77,7 @@
     extractFirstUrl,
     getBubbleShapeClass,
     stackedQuotePosition,
+    isPictureQuote,
     isGifUrl,
   } from '$lib/utils/chat/messageDisplay';
   import { isEmojiOnlyText } from '$lib/utils/emoji';
@@ -1444,7 +1445,9 @@
               : ''} {isMediaOnly || isLinkOnly || isGifOnly || isPollOnly || isEmojiOnly
               ? ''
               : getBubbleShapeClass(
-                  effectiveReplyTo ? stackedQuotePosition(groupPosition) : groupPosition,
+                  effectiveReplyTo && !isPictureQuote(effectiveReplyTo.content, !!replyToMedia)
+                    ? stackedQuotePosition(groupPosition)
+                    : groupPosition,
                   isOwn
                 )} {isMediaOnly || isLinkOnly || isGifOnly || isPollOnly || isEmojiOnly
               ? ''

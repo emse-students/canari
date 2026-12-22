@@ -163,3 +163,9 @@ The two runs overlap, so the cost is within the noise. No seam was seen between 
 own cost on the same scroll (the bar glass in both): "Fonds decores" on gave 13.8 % janky, p90 36 ms, p99 46 ms. Off
 gave 8.5 %, p90 34 ms, p99 40 ms. That is a visible but modest cost, and it does not change the default.
 The p50 of 24 to 30 ms in every run is the WebView's own cost on this phone, not the bar's. The iPhone reading is still owed.
+
+## Transparency is applied once, to the figure (2026-12-22)
+
+A pattern's strokes are fully opaque (`stroke: var(--bd-ink)`) and the fade is `opacity` on the `svg` root, which composites the figure as one layer: where two strokes cross, the overlap no longer shows darker. The same holds for the learning-path scenery (`PathScenery.svelte`). Spinner and progress rings keep a translucent track under an opaque arc on purpose (the contrast is the point, there is no crossing of equal strokes). `backdropGroupOpacity.test.ts` pins the rule. Motif paths are Lucide shapes: a hand-drawn one (the old `users`) rendered as a clipped circle.
+
+Per-motif compositing layers (an `opacity` below 1 makes each motif svg its own layer) were NOT re-measured for jank: the motifs are desktop-only, five per page, static. Depth in the learning-path scenery is carried by SHADE (an opaque `color-mix` of the ink toward `--cn-bg`), never by a per-shape alpha. Credits: this repo has no third-party credits page (only `LICENSE`), so the Lucide paths (ISC) are credited in the header of `backdropMotifs.ts`.

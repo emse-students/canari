@@ -52,7 +52,8 @@ function build(opts: { key?: boolean; live?: boolean } = {}) {
       confirmAfterSignIn: jest.fn().mockResolvedValue('none'),
     } as never,
     {} as never, // RestoreCredentialsService: no restore route here
-    handoff
+    handoff,
+    { suspensionOf: jest.fn().mockResolvedValue(null) } as never // AccountSuspensionService: nobody is suspended here
   );
   return { controller, sessions };
 }

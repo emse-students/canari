@@ -64,3 +64,15 @@ export class SignOutInProgressError extends Error {
     this.name = 'SignOutInProgressError';
   }
 }
+
+/**
+ * A refresh or sign-in the server refused because the ACCOUNT IS SUSPENDED (`403 ACCOUNT_SUSPENDED`).
+ * Typed, and deliberately NOT a {@link SessionExpiredError}: the answer is about the account, not the
+ * credential, so nothing is latched dead and the stored identity stays (a lift needs no re-enrolment).
+ */
+export class AccountSuspendedError extends Error {
+  constructor() {
+    super('Account suspended');
+    this.name = 'AccountSuspendedError';
+  }
+}

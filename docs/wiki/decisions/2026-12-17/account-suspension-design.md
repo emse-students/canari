@@ -1,6 +1,6 @@
 # Account suspension, in Canari only: the design, and what is still open (2026-12-17)
 
-**Status: DESIGN ONLY, not built.** The 2026-11-19 decision ([decisions](../owner-decisions-of-2026-11-19.md))
+**Status: BUILT 2026-12-22, see [account-suspension](../../services/account-suspension.md) (what was built, the inventory its gate asserts, and two corrections: an already-open WebSocket is closed by the client, not by a push; and a suspension is typed at one client seam so no 403 reader takes it for a membership verdict).** Written as a design on 2026-12-17: The 2026-11-19 decision ([decisions](../owner-decisions-of-2026-11-19.md))
 fixes the policy: a suspension, stronger than the mute, in Canari only (MiConnect and the sites untouched), by
 the platform admin alone (never a BDE, [moderation-authority](../../moderation-authority.md#sanctions)),
 reversible and journaled. The backlog entry listed five things "to build" and left two open (what the person
@@ -32,6 +32,16 @@ than none; so this slice is not built in the same pull request as the people pag
    the model); GDPR register row and the privacy policy's moderation section updated in the same pull request.
 7. **UI**: the person page's Moderation tab gains "Suspendre le compte" (a confirmation naming the consequence,
    buttons labelled by outcome) and "Fermer les sessions" (the S8 end-sessions action, no sessions tab).
+
+## GDPR rights during a suspension
+
+Decided 2026-12-22 (charter principle 1, *tes messages sont a toi*: what is yours stays reachable). A suspension
+refuses the sign-in and ends every session, so a suspended person holds no credential that could reach
+`DELETE /api/users/me`; exempting that route at verify would be dead code. The rights (access, portability, erasure)
+are answered by hand within 30 days ([data-subject-requests](../../compliance/data-subject-requests.md)), the admin
+performing the same erasure fan-out, and nothing in a suspension delays them. A self-service export does not exist
+(owner, 2026-10-16). If a self-service path for suspended people is ever wanted, it needs a narrow credential, which
+is a new design, not an exemption.
 
 ## Still to do before it is built
 

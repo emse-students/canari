@@ -17,6 +17,7 @@ import {
   PAYMENTS_PROXY_READ_TIMEOUT_MS,
   PAYMENT_PROVIDER_REFUSED,
   LYDIA_BUSINESS_BLOCKED,
+  LYDIA_PROVIDER_UNKNOWN,
   LYDIA_BUSINESS_NOT_VALIDATED,
   LYDIA_BUSINESS_TOKEN_REJECTED,
   LYDIA_CASHIER_NOT_CONFIGURED,
@@ -764,13 +765,13 @@ describe('LydiaPaymentProvider - refusals and logs', () => {
 
   it('throws a TYPED refusal carrying Lydia readable message, not a bare string', async () => {
     mockedAxios.post.mockResolvedValue({
-      data: { error: '104', message: "Ce lieu d'activite est temporairement bloque" },
+      data: { error: '3', message: "Ce lieu d'activite est temporairement bloque" },
     });
     await expect(makeProvider().createCheckoutSession(request)).rejects.toMatchObject({
       status: 400,
       response: {
         code: PAYMENT_PROVIDER_REFUSED,
-        providerCode: '104',
+        providerCode: '3',
         message: "Ce lieu d'activite est temporairement bloque",
       },
     });
@@ -879,10 +880,27 @@ describe('LydiaPaymentProvider - a request/do refused on the Business itself (lo
 
   it('any other code keeps the generic typed refusal, unchanged', async () => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    mockedAxios.post.mockResolvedValue({ data: { error: '104', message: 'Provider inconnu' } });
+    mockedAxios.post.mockResolvedValue({ data: { error: '3', message: 'order_ref deja utilise' } });
     await expect(makeProvider().createCheckoutSession(request)).rejects.toMatchObject({
-      response: { code: PAYMENT_PROVIDER_REFUSED, providerCode: '104' },
+      response: { code: PAYMENT_PROVIDER_REFUSED, providerCode: '3' },
     });
+  });
+
+  it('error 104 names OUR Provider token: typed LYDIA_PROVIDER_UNKNOWN, logged at ERROR, no Business state', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    mockedAxios.post.mockResolvedValue({ data: { error: '104', message: 'Provider inconnu' } });
+    const outcome = makeProvider().createCheckoutSession(request);
+    await expect(outcome).rejects.toMatchObject({
+      status: 400,
+      response: { code: LYDIA_PROVIDER_UNKNOWN, providerCode: '104' },
+    });
+    expect(error).toHaveBeenCalledWith(
+      'our Lydia Provider token is refused by Lydia (104) - every payment is down until it is replaced'
+    );
+    // ONE accusing line: no WARN from postForm for this code on request/do.
+    expect(warn.mock.calls.filter(([m]) => String(m).includes('refused by Lydia'))).toEqual([]);
+    expect(mockedAxios.post.mock.calls).toHaveLength(1);
   });
 });
 

@@ -201,7 +201,7 @@ export async function apiFetch(url: string, options: ApiFetchOptions = {}): Prom
   // `SessionExpiredError` here, and a failed renewal is rethrown AS IT CAME (`refresh()` separates a dead
   // cookie, a non-verdict answer and a transport failure at its own throw) - the one rule, in
   // `renewOn401.ts`, shared with the media upload and the MLS delivery API.
-  return sendRenewingOn401(
+  const answered = await sendRenewingOn401(
     async (bearer) => {
       headers['Authorization'] = `Bearer ${bearer}`;
       const answer = await attempt(url, { ...init, headers }, deadlineMs);
@@ -219,4 +219,5 @@ export async function apiFetch(url: string, options: ApiFetchOptions = {}): Prom
       signal: init.signal,
     }
   );
+  return answered;
 }

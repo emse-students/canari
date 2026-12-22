@@ -200,12 +200,16 @@
         </p>
       </div>
       <div class="border-cn-border rounded-xl border bg-(--cn-surface) p-4">
-        <p class="text-text-muted text-sm">{m.admin_usage_accounts_active_month()}</p>
+        <p class="text-text-muted text-sm">{m.admin_usage_accounts_active_30d()}</p>
         <p
           class="text-text-main mt-1 text-4xl font-semibold tabular-nums"
           data-testid="usage-accounts-active"
         >
-          {loading ? m.common_loading_label() : thisMonth ? thisMonth.people.all : notMeasured}
+          {loading
+            ? m.common_loading_label()
+            : view?.active30d
+              ? view.active30d.people
+              : notMeasured}
         </p>
       </div>
     </div>

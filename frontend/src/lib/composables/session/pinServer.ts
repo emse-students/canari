@@ -1,5 +1,6 @@
 import { m } from '$lib/paraglide/messages';
 import { fetchOrUnreachable } from '$lib/utils/fetchOrUnreachable';
+import { raiseIfSuspended } from '$lib/utils/suspensionRefusal';
 
 /**
  * THE ONE PLACE THE APP REACHES THE SERVER'S PIN ROUTES.
@@ -63,7 +64,17 @@ function pinRouteUrl({ baseUrl, route, userId }: PinRequest): string {
  *
  * @param transport a test double; the real path is always `fetchOrUnreachable`.
  */
-export function pinServerRequest(request: PinRequest, transport?: PinTransport): Promise<Response> {
+export async function pinServerRequest(
+  request: PinRequest,
+  transport?: PinTransport
+): Promise<Response> {
+  // A `403 ACCOUNT_SUSPENDED` is the account's, never "the session is over" (`pinStatus`) or a wrong
+  // PIN: it leaves as `AccountSuspendedError` before any PIN reader sees a 403 (`suspensionRefusal.ts`).
+  return raiseIfSuspended(await sendPinRequest(request, transport));
+}
+
+/** The request itself, under the deadline (or the test's transport); see {@link pinServerRequest}. */
+function sendPinRequest(request: PinRequest, transport?: PinTransport): Promise<Response> {
   const url = pinRouteUrl(request);
   const init = request.init ?? {};
   if (transport) return transport(url, init);

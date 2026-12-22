@@ -8,7 +8,7 @@
  * knows it. Codes are additive - the old `message` text stays beside the code, so a client that
  * predates it reads what it always read.
  *
- * `MAINTENANCE`, `ACCOUNT_ERASURE_PENDING` and `ACCOUNT_ERASURE_BLOCKED` are coded in
+ * `MAINTENANCE`, `ACCOUNT_SUSPENDED`, `ACCOUNT_ERASURE_PENDING` and `ACCOUNT_ERASURE_BLOCKED` are coded in
  * `auth.controller.ts`, and `USER_ID_INVALID` in `users/user-id.ts`; the sign-in flow words them
  * (`frontend/src/lib/stores/auth.ts`), so they are not repeated here.
  */
@@ -27,6 +27,14 @@ export const RefusalCode = {
   ADMIN_SELF_DEMOTE: 'ADMIN_SELF_DEMOTE',
   /** 403 - an administrator may not change their own administrator right, granting included. */
   ADMIN_SELF_CHANGE: 'ADMIN_SELF_CHANGE',
+  /** 403 - an administrator may not suspend their own account (another administrator must). */
+  SUSPENSION_SELF: 'SUSPENSION_SELF',
+  /** 403 - a platform administrator's account is not suspended: the flag is removed first. */
+  SUSPENSION_OF_ADMIN: 'SUSPENSION_OF_ADMIN',
+  /** 403 - another platform administrator's sessions are not ended from the people panel (the flag goes first). */
+  SESSIONS_END_OF_ADMIN: 'SESSIONS_END_OF_ADMIN',
+  /** 403 - the administrator right is not granted to a suspended account (lift the suspension first). */
+  ADMIN_OF_SUSPENDED: 'ADMIN_OF_SUSPENDED',
   /** 400 - a people search with no filter at all. */
   USER_SEARCH_FILTER_REQUIRED: 'USER_SEARCH_FILTER_REQUIRED',
   /** 400 - a people search longer than the cap (`max` carries it). */

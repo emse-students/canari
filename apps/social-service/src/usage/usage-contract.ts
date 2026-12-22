@@ -51,6 +51,13 @@ export const USAGE_HOUR_KEY_TTL_SECS = 30 * 24 * 60 * 60;
  * and every key it reads still lives (40 days).
  */
 export const USAGE_FOLD_DAYS = 38;
+/**
+ * The rolling window of the "active in the last 30 days" figure: today and the 29 Paris days before
+ * it. It is ANSWERED FROM THE DAILY KEYS ALONE - a union (`PFCOUNT` over several keys) of the days'
+ * people sets, which a HyperLogLog supports exactly - so no new state is kept, and the window must stay
+ * under {@link USAGE_DAY_KEY_TTL_SECS} (40 days) or a day's key would be gone before it is read.
+ */
+export const USAGE_ACTIVE_WINDOW_DAYS = 30;
 /** Days the week-by-hour map averages: four whole weeks. */
 export const USAGE_HOUR_MAP_DAYS = 28;
 

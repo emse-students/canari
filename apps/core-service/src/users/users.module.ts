@@ -14,6 +14,10 @@ import { User } from './entities/user.entity';
 import { UserBlock } from './entities/user-block.entity';
 import { ProfileChange } from './entities/profile-change.entity';
 import { AdminFlagChange } from './entities/admin-flag-change.entity';
+import { AccountSuspensionService } from './account-suspension.service';
+import { ServiceHealthController } from './service-health.controller';
+import { AccountSuspensionController } from './account-suspension.controller';
+import { AccountSuspension } from './entities/account-suspension.entity';
 import { ProfileEditService } from './profile-edit.service';
 import { ProfileCorrectionService } from './profile-correction.service';
 import { ProfileCorrectionRequest } from './entities/profile-correction-request.entity';
@@ -40,6 +44,7 @@ import { PlatformModule } from '../platform/platform.module';
       UserBlock,
       ProfileChange,
       AdminFlagChange,
+      AccountSuspension,
       ProfileCorrectionRequest,
       AvatarChoice,
       CanaquizCharacterRow,
@@ -50,6 +55,7 @@ import { PlatformModule } from '../platform/platform.module';
   ],
   providers: [
     UsersService,
+    AccountSuspensionService,
     AvatarService,
     AvatarChoiceStore,
     CanaquizCharacterStore,
@@ -71,9 +77,17 @@ import { PlatformModule } from '../platform/platform.module';
     AvatarChoiceController,
     CanaquizCharacterController,
     UsersController,
+    AccountSuspensionController,
+    ServiceHealthController,
     AlumniMergeHookController,
     BioErasureController,
   ],
-  exports: [UsersService, AvatarService, UserBlocksService, ProfileEditService],
+  exports: [
+    UsersService,
+    AccountSuspensionService,
+    AvatarService,
+    UserBlocksService,
+    ProfileEditService,
+  ],
 })
 export class UsersModule {}
