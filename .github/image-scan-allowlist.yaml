@@ -251,7 +251,7 @@ vulnerabilities:
       - "pkg:apk/alpine/libxml2@2.13.9-r3"
     statement: "libxml2 2.13.9-r3 in nginx:1.31.10-alpine (the edge and MiConnect's gate): nginx reaches libxml2 only through libxslt, i.e. the optional xslt module no configuration loads. Fixed in Alpine 2.13.9-r5, not in an upstream build of this tag; remove when the pin is rebuilt."
 
-  # --- the identity provider, ghcr.io/goauthentik/server:2026.11.0 ------------------------------
+  # --- the identity provider, ghcr.io/goauthentik/server:2026.11.1 ------------------------------
   # An upstream image this repository cannot rebuild. Which one RUNS is the pin of
   # infrastructure/authentik/compose.yml since 2026-11-13: the release deploys it (deploy-stack.sh),
   # and the daily `drift` job reports a host that runs another. Measured on 2026.8.0, two kinds of entry:
@@ -261,7 +261,10 @@ vulnerabilities:
   #   - 2026.11.0 (2026-12-05) retired the Debian krb5 (14 advisories, deb13u1) and libzstd1 entries:
   #     the image carries neither package version any more (the CI rescan named them dead), deleted
   #     with the bump;
-  #   - still in 2026.11.0, read in the image on 2026-12-05: NOT authentik's own setuptools (84.2.1, in
+  #   - 2026.11.1 (2026-12-22, Debian 13.8) retired the OpenSSL, glibc and shadow entries (CVE-2026-107494 and
+  #     CVE-2026-124709 on 3.5.7/3.5.9, CVE-2026-136270, CVE-2026-150246): the image carries fixed builds, so
+  #     the CI rescan named them dead and they were deleted with the bump;
+  #   - still in 2026.11.1, read by the scan of that bump: NOT authentik's own setuptools (84.2.1, in
   #     /ak-root/.venv), but the copy the image's SYSTEM pip vendors - pip/_vendor/vendor.txt pins
   #     `setuptools==70.3.0` and its bom.cdx.json declares it, which is what the scanner reads.
   - id: CVE-2025-47273
@@ -306,47 +309,6 @@ vulnerabilities:
       - "pkg:apk/alpine/libcrypto3@3.5.9-r1"
       - "pkg:apk/alpine/libssl3@3.5.9-r1"
     statement: "OpenSSL 3.5.9-r0 in postgres:18-alpine (production, dev, identity provider), nginx:1.31.9-alpine, node:24-alpine and oven/bun:1.4.5-alpine, and 3.5.9-r1 in nginx:1.31.10-alpine (MiConnect's gate, read 2026-12-05): a denial of service through unbounded QUIC frame queueing. None of them serves QUIC (postgres and nginx speak TCP TLS only, the nginx build is not asked for `listen ... quic`, node and bun services sit behind nginx and open no QUIC listener). Fixed in Alpine's 3.5.10-r0, not yet in any upstream image of these tags (read 2026-12-02); remove when the pins and bases are rebuilt - the rescan retires the entry itself."
-
-  # --- OpenSSL 3.5.7-1~deb13u3 in the authentik image (CVE-2026-107494, CVE-2026-124709, 2026-12-04) ---
-  # The Trivy DB of 2026-12-04 reported both (HIGH) on openssl, openssl-provider-legacy, libssl3t64 and
-  # libssl-dev, fixed by Debian 3.5.10-1~deb13u1, in `goauthentik/server:2026.8.6`; it turned every pull
-  # request red (8 findings). Read the same day after `docker pull`: `2026.8.7` (2026-11-25) and
-  # `2026.11.0` (2026-12-03) both still carry 3.5.7-1~deb13u3 (the packages are held by the base image),
-  # so no authentik release is a digest to bump to. Both advisories are QUIC code paths of OpenSSL's own
-  # QUIC stack, which authentik neither serves nor dials: its TLS is Python `ssl`, Go `crypto/tls` and
-  # libpq over TCP.
-  - id: CVE-2026-107494
-    purls:
-      - "pkg:deb/debian/openssl@3.5.7-1~deb13u3"
-      - "pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1"
-      - "pkg:deb/debian/libssl3t64@3.5.7-1~deb13u3"
-      - "pkg:deb/debian/libssl-dev@3.5.7-1~deb13u3"
-    statement: "OpenSSL 3.5.7-1~deb13u3 in authentik 2026.11.0's Debian base (and 2026.8.6's before it), its openssl-provider-legacy at 3.5.9-1~deb13u1 in 2026.11.0 (read 2026-12-05): a denial of service through unbounded QUIC frame queueing. The image opens no QUIC listener and dials no QUIC peer (authentik's TLS is Python ssl, Go crypto/tls and libpq, all over TCP). Fixed in Debian 3.5.10-1~deb13u1, which neither 2026.8.7 nor 2026.11.0 carries (read 2026-12-04); remove when an authentik release ships it - the rescan retires the entry itself."
-  - id: CVE-2026-124709
-    purls:
-      - "pkg:deb/debian/openssl@3.5.7-1~deb13u3"
-      - "pkg:deb/debian/openssl-provider-legacy@3.5.9-1~deb13u1"
-      - "pkg:deb/debian/libssl3t64@3.5.7-1~deb13u3"
-      - "pkg:deb/debian/libssl-dev@3.5.7-1~deb13u3"
-    statement: "OpenSSL 3.5.7-1~deb13u3 in authentik 2026.11.0's Debian base (and 2026.8.6's before it), its openssl-provider-legacy at 3.5.9-1~deb13u1 in 2026.11.0 (read 2026-12-05): a denial of service through a memory leak in QUIC stream handling. The image opens no QUIC listener and dials no QUIC peer (authentik's TLS is Python ssl, Go crypto/tls and libpq, all over TCP). Fixed in Debian 3.5.10-1~deb13u1, which neither 2026.8.7 nor 2026.11.0 carries (read 2026-12-04); remove when an authentik release ships it - the rescan retires the entry itself."
-
-  # --- glibc 2.41-12+deb13u5 in the authentik image (CVE-2026-136270, 2026-12-09) ------------------
-  # Fixed by Debian 2.41-12+deb13u6. No authentik release ships it: 2026.11.0 (2026-12-03) is the
-  # latest and carries deb13u5, so there is no digest to bump to.
-  - id: CVE-2026-136270
-    purls:
-      - "pkg:deb/debian/libc-bin@2.41-12+deb13u5"
-      - "pkg:deb/debian/libc6@2.41-12+deb13u5"
-    statement: "glibc 2.41-12+deb13u5 (libc-bin, libc6) in authentik 2026.11.0's Debian base: exploiting it needs control of a process's environment. Not reachable: the container environment comes only from the compose file of infrastructure/authentik, which we write, and nothing in the image runs setuid, so no caller hands a process a hostile environment. Fixed in Debian 2.41-12+deb13u6, which no authentik release carries (2026.11.0 is the latest, read 2026-12-09); lifted when authentik ships an image on deb13u6 - the rescan retires the entry itself."
-
-  # --- shadow 1:4.17.4-2+deb13u1 in the authentik image (CVE-2026-150246, 2026-12-16) --------------
-  # `login.defs` and `passwd`, fixed by Debian 1:4.17.5-0+deb13u1. `2026.11.0` (2026-12-03) is the
-  # latest authentik release (2026.5.10 and 2026.8.7 are older branches), so there is no digest to bump to.
-  - id: CVE-2026-150246
-    purls:
-      - "pkg:deb/debian/login.defs@4.17.4-2+deb13u1"
-      - "pkg:deb/debian/passwd@4.17.4-2+deb13u1"
-    statement: "shadow 4.17.4-2+deb13u1 (login.defs, passwd) in authentik 2026.11.0's Debian base: a local privilege escalation through AccountsService and a symlink race in the prefix handling of the shadow tools. Not reachable: the container has no AccountsService, no interactive user and nobody who can run passwd or useradd inside it (no shell access, no setuid use by authentik)."
 
   # --- sqlite-libs in adminer (2026-12-16) ------------------------------------------------------
   # adminer's newest digest (95472ae7..., pushed that morning) still carries sqlite-libs 3.54.1-r0.
