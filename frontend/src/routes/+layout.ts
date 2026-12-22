@@ -6,7 +6,11 @@ import { swallowed } from '$lib/utils/swallowed';
 import type { LoadEvent } from '@sveltejs/kit';
 import { currentUserId } from '$lib/stores/user';
 import { checkSessionUserInBackground } from '$lib/utils/sessionProfileCheck';
-import { leaveAfterPassingEnding, recoverSessionWithoutSavedUser } from '$lib/stores/auth';
+import {
+  leaveAfterPassingEnding,
+  recoverSessionWithoutSavedUser,
+  startPendingRevocationRetry,
+} from '$lib/stores/auth';
 import { settleBootSession, startBootSession } from '$lib/stores/bootSession.svelte';
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
@@ -47,6 +51,9 @@ export const load = async (event: LoadEvent) => {
   const isAuthRoute = isSignedOutPath(event.url.pathname);
 
   if (typeof window === 'undefined') return;
+  // A SIGN-OUT THE SERVER NEVER ANSWERED stays owed until it does (idempotent; before the auth-route
+  // return, since the login screen is where a signed-out phone starts).
+  startPendingRevocationRetry();
   if (isAuthRoute) return;
 
   // MLS session already active - no need to re-verify the profile on every navigation.

@@ -1,0 +1,123 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+/**
+ * A sign-out the server never answered keeps the refresh credential, in the protected store file,
+ * until a status answers its revocation (owner, 2026-12-21; docs/wiki/account-restore.md). The file
+ * is faked as ONE stateful object so the cases read the outcome on "disk", not the calls.
+ *
+ * Each case imports a FRESH `auth` module: a sign-out is permanent for the module's process.
+ */
+
+vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true, invoke: vi.fn() }));
+vi.mock('$lib/services/PushNotificationService', () => ({
+  endPushRegistration: () => Promise.resolve(),
+}));
+vi.mock('$lib/stores/user', () => ({
+  currentUserId: () => null,
+  saveUserLocally: vi.fn(),
+  clearUserLocally: vi.fn(),
+}));
+
+/** The credential file: the live credential and the revocations still owed. */
+const disk = { live: null as string | null, pending: [] as string[] };
+
+vi.mock('$lib/stores/nativeRefreshToken', async (orig) => ({
+  ...(await orig<typeof import('$lib/stores/nativeRefreshToken')>()),
+  usesBodyRefreshTransport: () => true,
+  onlyCarriedCredentialCanExist: () => true,
+  readNativeRefreshToken: async () => disk.live,
+  parkNativeRefreshTokenForRevocation: async () => {
+    const t = disk.live;
+    if (t === null) return null;
+    disk.pending.push(t);
+    disk.live = null;
+    return t;
+  },
+  readPendingRevocations: async () => [...disk.pending],
+  settlePendingRevocation: async (t: string) => {
+    disk.pending = disk.pending.filter((x) => x !== t);
+  },
+}));
+
+const fetchMock = vi.fn<(...args: unknown[]) => Promise<Response>>();
+
+const freshAuth = async () => {
+  vi.resetModules();
+  return import('$lib/stores/auth');
+};
+
+const headerOf = (call: unknown[]): string | null =>
+  ((call[1] as RequestInit).headers as Record<string, string> | undefined)?.['X-Canari-Refresh'] ??
+  null;
+
+beforeEach(() => {
+  disk.live = 'rt-1';
+  disk.pending = [];
+  fetchMock.mockReset();
+  vi.stubGlobal('fetch', fetchMock);
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+});
+
+describe('a sign-out whose revocation is answered', () => {
+  it('erases the credential from the file when the server answers 200', async () => {
+    const { clearAuth } = await freshAuth();
+    fetchMock.mockResolvedValue(new Response('', { status: 200 }));
+    await clearAuth('chosen');
+    expect(headerOf(fetchMock.mock.calls[0])).toBe('rt-1');
+    expect(disk).toEqual({ live: null, pending: [] });
+  });
+
+  it.each([401, 403, 500])('erases it on a %i too: a status is an answer', async (status) => {
+    const { clearAuth } = await freshAuth();
+    fetchMock.mockResolvedValue(new Response('', { status }));
+    await clearAuth('chosen');
+    expect(disk.pending).toEqual([]);
+  });
+});
+
+describe('a sign-out the server never answered', () => {
+  it('keeps the credential on disk when the request fails at the transport', async () => {
+    const { clearAuth } = await freshAuth();
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    await clearAuth('chosen');
+    expect(disk.live).toBeNull();
+    expect(disk.pending).toEqual(['rt-1']);
+  });
+
+  it('retries it at the next start, presenting ONLY the parked credential, then erases it', async () => {
+    const first = await freshAuth();
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    await first.clearAuth('chosen');
+    // A new sign-in on the device in between: its own live credential, never confused with the parked one.
+    disk.live = 'rt-2';
+
+    const next = await freshAuth();
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(new Response('', { status: 200 }));
+    await next.retryPendingRevocations('start');
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(headerOf(fetchMock.mock.calls[0])).toBe('rt-1');
+    expect(disk).toEqual({ live: 'rt-2', pending: [] });
+  });
+
+  it('keeps it through a retry that still gets no answer, and does not loop', async () => {
+    disk.pending = ['rt-1', 'rt-0'];
+    disk.live = null;
+    const { retryPendingRevocations } = await freshAuth();
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    await retryPendingRevocations('online');
+    expect(fetchMock).toHaveBeenCalledTimes(1); // the pass ends at the first silence
+    expect(disk.pending).toEqual(['rt-1', 'rt-0']);
+  });
+
+  it('erases an owed revocation the server answers with a status on retry', async () => {
+    disk.pending = ['rt-1'];
+    disk.live = null;
+    const { retryPendingRevocations } = await freshAuth();
+    fetchMock.mockResolvedValue(new Response('', { status: 401 }));
+    await retryPendingRevocations('start');
+    expect(disk.pending).toEqual([]);
+  });
+});

@@ -94,9 +94,11 @@ import {
 import {
   REFRESH_HEADER,
   NativeCredentialUnreadableError,
-  clearNativeRefreshToken,
   onlyCarriedCredentialCanExist,
+  parkNativeRefreshTokenForRevocation,
   readNativeRefreshToken,
+  readPendingRevocations,
+  settlePendingRevocation,
   usesBodyRefreshTransport,
   whyNoNativeRefreshToken,
   writeNativeRefreshToken,
@@ -2198,17 +2200,56 @@ async function clearAuthUnderway(
   // the engine tolerates. Past the deadline the local sign-out goes on - that is what signing out
   // IS - and the line says the server did not revoke, because the session row then lives on.
   // An unreadable store must not stop the sign-out: it goes on without a header, accused by name.
+  //
+  // THE CREDENTIAL IS PARKED, NOT ERASED, until the server answers (owner, 2026-12-21): a revocation
+  // that never arrived leaves the session row alive for its idle life, and with it any restore key
+  // a Google backup holds. The token moves into its own pending record in the same protected file;
+  // only a status erases it, a transport failure keeps it for a retry (`retryPendingRevocations`).
   let carried: string | null = null;
-  if (usesBodyRefreshTransport()) {
+  const bodyTransport = usesBodyRefreshTransport();
+  if (bodyTransport) {
     try {
-      carried = await readNativeRefreshToken();
+      carried = await parkNativeRefreshTokenForRevocation();
     } catch (e) {
       console.error(
-        `[A] logout: the carried credential could not be read (${String(e)}) - the revocation is sent without it`
+        `[A] logout: the carried credential could not be parked (${String(e)}) - the revocation is sent without it`
       );
     }
   }
   const t0 = Date.now();
+  const outcome = await sendLogout(carried);
+  if (outcome.kind === 'answered') {
+    // A status is an answer, but only a 2xx says the row was revoked: a 5xx is the server saying it
+    // could not, and the session then lives on exactly as after a deadline.
+    if (outcome.ok) alog(`logout✓${outcome.status} ${Date.now() - t0}ms`);
+    else
+      awarn(
+        `logout✗${outcome.status} ${Date.now() - t0}ms - signed out locally, the server did NOT revoke the session`
+      );
+  } else {
+    awarn(
+      `logout✗ ${Date.now() - t0}ms: ${outcome.detail} - signed out locally, the server did NOT revoke the session${carried ? '; the credential is kept and the revocation retried' : ''}`
+    );
+  }
+  // Same reasoning as the rotation: the cookie DELETION must reach disk too, or a process death
+  // resurrects a revoked cookie at the next launch.
+  await flushAndroidCookies('logout');
+  // And the copy we carry ourselves, which no `Set-Cookie` can clear: erased ONLY once answered.
+  if (carried && outcome.kind === 'answered') await settleParked(carried);
+}
+
+/** What one `POST /api/auth/logout` came to: the server ANSWERED with a status, or nothing came back. */
+export type LogoutOutcome =
+  | { kind: 'answered'; status: number; ok: boolean }
+  | { kind: 'transport'; detail: string };
+
+/**
+ * Sends one logout, presenting `carried` as the credential when there is one. The classification is
+ * made HERE, at the throw, by what the call IS and never by a message: a resolved fetch carries a
+ * status (an ANSWER, whatever the status), a rejected one (network, abort, the deadline) never
+ * reached an answer. Never throws.
+ */
+export async function sendLogout(carried: string | null): Promise<LogoutOutcome> {
   try {
     const res = await trackedFetch(
       fetch,
@@ -2220,32 +2261,66 @@ async function clearAuthUnderway(
       },
       { requestClass: 'write', deadlineMs: LOGOUT_DEADLINE_MS }
     );
-    // A status is an answer, but only a 2xx says the row was revoked: a 5xx is the server saying it
-    // could not, and the session then lives on exactly as after a deadline.
-    if (res.ok) alog(`logout✓${res.status} ${Date.now() - t0}ms`);
-    else
-      awarn(
-        `logout✗${res.status} ${Date.now() - t0}ms - signed out locally, the server did NOT revoke the session`
-      );
+    return { kind: 'answered', status: res.status, ok: res.ok };
   } catch (e) {
-    awarn(
-      `logout✗ ${Date.now() - t0}ms: ${String(e)} - signed out locally, the server did NOT revoke the session`
+    return { kind: 'transport', detail: String(e) };
+  }
+}
+
+/** Erases an answered revocation's parked credential; a refusal is accused and the entry stays. */
+async function settleParked(token: string): Promise<void> {
+  try {
+    await settlePendingRevocation(token);
+  } catch (e) {
+    console.error(
+      `[A] logout: the answered revocation's credential was NOT erased (${String(e)}) - retried at the next start`
     );
   }
-  // Same reasoning as the rotation: the cookie DELETION must reach disk too, or a process death
-  // resurrects a revoked cookie at the next launch.
-  await flushAndroidCookies('logout');
-  // And the copy we carry ourselves, which no `Set-Cookie` can clear.
-  if (usesBodyRefreshTransport()) {
+}
+
+/** A retry pass under way, so `online` and a start never run two at once. */
+let _revocationRetry: Promise<void> | null = null;
+
+/**
+ * Retries every owed revocation once: a status (any) erases the entry, a transport failure keeps it
+ * and ends the pass (the link is down, the rest would fail the same). Called at the start and at each
+ * `online` event - never from a timer. Never throws.
+ */
+export function retryPendingRevocations(reason: string): Promise<void> {
+  if (_revocationRetry) return _revocationRetry;
+  _revocationRetry = (async () => {
     try {
-      await clearNativeRefreshToken();
+      if (!usesBodyRefreshTransport()) return;
+      const pending = await readPendingRevocations();
+      alog(`revocation retry (${reason}): ${pending.length} owed`);
+      for (const token of pending) {
+        const outcome = await sendLogout(token);
+        if (outcome.kind === 'transport') {
+          awarn(`revocation retry (${reason}): no answer (${outcome.detail}) - kept for the next`);
+          return;
+        }
+        alog(`revocation retry (${reason}): answered ${outcome.status} - erased`);
+        await settlePendingRevocation(token);
+      }
     } catch (e) {
-      // REFUSED when the store is not proven loaded (`NativeCredentialUnreadableError`): writing it
-      // would replace a valid file with an empty one. The sign-out stands; the copy stays on disk
-      // and the server has revoked (or will expire) the session it names.
-      console.error(`[A] logout: the carried credential was NOT cleared: ${String(e)}`);
+      console.error(`[A] revocation retry (${reason}) failed: ${String(e)}`);
+    } finally {
+      _revocationRetry = null;
     }
+  })();
+  return _revocationRetry;
+}
+
+let _revocationRetryArmed = false;
+
+/** Arms the owed-revocation retry: one pass now, one at each `online`. Idempotent. */
+export function startPendingRevocationRetry(): void {
+  if (typeof window === 'undefined' || !isTauri()) return;
+  if (!_revocationRetryArmed) {
+    _revocationRetryArmed = true;
+    window.addEventListener('online', () => void retryPendingRevocations('online'));
   }
+  void retryPendingRevocations('start');
 }
 
 /** The recorded cause of an empty credential store (`whyNoNativeRefreshToken`), never throwing. */

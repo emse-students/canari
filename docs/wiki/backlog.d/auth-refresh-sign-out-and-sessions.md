@@ -55,10 +55,16 @@ A restore key dies with the session that registered it (`ON DELETE CASCADE`), an
 session under a deadline (`clearAuthUnderway`). Past the deadline the row lives on for its 7-day idle life, and so
 does the key's copy in a Google backup taken before the sign-out: a new phone restored from it would restore a
 session its owner signed out of (the phone that signed out cannot: `canari_restore_attempted` is written at every
-sign-out). **Decided (owner, 2026-12-21):** keep the refresh token on disk after sign-out, in the same protected store file, ONLY until the server answers the revocation, then erase it. A transport failure keeps it and retries; a status answers it. Planned for 1.12.2, not built in #5095 (it must use the typed probe and the proven-loaded store of #5095, never an unloaded map).
+sign-out). **Built (owner decision 2026-12-21):** where the app carries its own credential (iOS, a desktop
+`tauri://` build, a plain-HTTP estate) the sign-out parks the token in the protected store file until
+a status answers its revocation, retried at start and on `online`
+([account-restore](../account-restore.md#threat-model)).
 
-**Remedy, not built:** a durable sign-out - the revocation kept and retried until a status answers it -
-a sessions change ([account-restore](../account-restore.md#threat-model)).
+**Still open - Android, the platform that holds restore keys:** its session is an HttpOnly cookie the
+page cannot read, so there is no token to park, and re-sending logout later would present whatever
+cookie the jar then holds (possibly a new sign-in's). Needs a native read of the cookie at sign-out
+(parked the same way), or a server route revoking by session id for the signed-out device. Decide
+which before building.
 
 ### P3 - a success-page poll during a retry is a second trigger of the self-caused cancel (review of #2210, 2026-10-21)
 
