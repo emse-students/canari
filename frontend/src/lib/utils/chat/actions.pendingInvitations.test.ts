@@ -508,7 +508,7 @@ describe('processPendingInvitations - the group is absent from THIS device', () 
 
   // ONE LIST FOR THE WHOLE PASS: the loop asked the server's whole group list once per absent group
   // (serial, so nothing merged them); production read it 6 times per distinct client a day.
-  it('reads the server group list once however many groups are absent here', async () => {
+  it('reads the server group list once for the pass, plus one fresh read before a delete', async () => {
     const mlsService = makeMls({
       getLocalGroups: vi.fn().mockReturnValue([]),
       getPendingInvitations: vi.fn().mockResolvedValue(
@@ -539,9 +539,85 @@ describe('processPendingInvitations - the group is absent from THIS device', () 
       log: vi.fn(),
     });
 
-    expect(mlsService.getUserGroups).toHaveBeenCalledTimes(1);
+    // One read for the pass, plus ONE fresh read confirming the only destructive answer (g3).
+    expect(mlsService.getUserGroups).toHaveBeenCalledTimes(2);
     expect(requestReAdd).toHaveBeenCalledTimes(2);
     expect(mlsService.deleteDeviceMembership).toHaveBeenCalledWith('peer', 'peer-dev', 'g3');
+  });
+
+  // A list read at the start of a long pass must not decide a DELETE: a membership added since is
+  // active on the fresh read, and nothing is deleted.
+  it('does not delete when the fresh read says the group is active (stale snapshot)', async () => {
+    const getUserGroups = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ groupId: 'g1', deletedAt: null }]);
+    const mlsService = makeMls({
+      getLocalGroups: vi.fn().mockReturnValue([]),
+      getPendingInvitations: vi
+        .fn()
+        .mockResolvedValue([
+          { id: 'i1', userId: 'peer', deviceId: 'peer-dev', groupId: 'g1', status: 'pending' },
+        ]),
+      getUserGroups,
+      deleteDeviceMembership: vi.fn().mockResolvedValue(undefined),
+    });
+    const requestReAdd = vi.fn().mockResolvedValue(undefined);
+    const log = vi.fn();
+
+    await processPendingInvitations({
+      mlsService,
+      userId: 'self',
+      deviceKeyB64: 'pin',
+      conversations: new Map<string, Conversation>(),
+      requestReAdd,
+      log,
+    });
+
+    expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalled();
+    expect(requestReAdd).toHaveBeenCalledWith('g1');
+    expect(log.mock.calls.map((c) => String(c[0])).some((l) => l.includes('STALE SNAPSHOT'))).toBe(
+      true
+    );
+  });
+
+  // A failed list read answers `null` (never a delete), is not kept, and the next group asks again.
+  it('keeps nothing of a failed list read: the next absent group reads again', async () => {
+    const getUserGroups = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue([
+        { groupId: 'g1', deletedAt: null },
+        { groupId: 'g2', deletedAt: null },
+      ]);
+    const mlsService = makeMls({
+      getLocalGroups: vi.fn().mockReturnValue([]),
+      getPendingInvitations: vi.fn().mockResolvedValue(
+        ['g1', 'g2'].map((groupId) => ({
+          id: `i-${groupId}`,
+          userId: 'peer',
+          deviceId: 'peer-dev',
+          groupId,
+          status: 'pending',
+        }))
+      ),
+      getUserGroups,
+      deleteDeviceMembership: vi.fn().mockResolvedValue(undefined),
+    });
+    const requestReAdd = vi.fn().mockResolvedValue(undefined);
+
+    await processPendingInvitations({
+      mlsService,
+      userId: 'self',
+      deviceKeyB64: 'pin',
+      conversations: new Map<string, Conversation>(),
+      requestReAdd,
+      log: vi.fn(),
+    });
+
+    expect(getUserGroups).toHaveBeenCalledTimes(2);
+    expect(requestReAdd).toHaveBeenCalledTimes(2);
+    expect(mlsService.deleteDeviceMembership).not.toHaveBeenCalled();
   });
 
   // A rejected recovery must not take the invitation pass down with it: the remaining groups still

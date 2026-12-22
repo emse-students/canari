@@ -99,7 +99,7 @@ invitation row per other device of the creator, while the conversation row does 
   (the Add is best-effort) waits for the next sweep.
 - `processPendingInvitations` asks "is this absent group still on the server" through ONE
   `makeGroupActivityReader` per pass: the user's group list is read once, however many groups are absent
-  (it was read once per group, 6 reads per client a day). The reader dies with the pass; no TTL.
+  (it was read once per group, 6 reads per client a day). The reader dies with the pass; no TTL. Its answer is as old as the first absent group, so a `false` that leads to a delete is confirmed by one fresh read.
 - `initializeConnection` filters `getLocalGroups()` through `isGroupInCreation` in the same turn,
   before choosing between a full sweep and the history audit (`groupsOwingAudit`).
 

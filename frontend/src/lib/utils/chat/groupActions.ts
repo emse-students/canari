@@ -1084,6 +1084,8 @@ export async function purgeOrphanGroup(params: {
  * join merged them, and the same whole list (the heaviest answer of the delivery service) crossed the
  * wire once per absent group. The reader is built per pass and dropped with it, so it is the pass's
  * own answer and never a cache across time; a failed read is not kept (the next question asks again).
+ * THE ANSWER IS AS OLD AS THE PASS'S FIRST ABSENT GROUP: fine for every non-destructive branch, which
+ * is why a `false` that leads to a delete must be confirmed by a fresh {@link isGroupActiveOnServer}.
  */
 export function makeGroupActivityReader(
   mlsService: Pick<IMlsService, 'getUserGroups'>,
