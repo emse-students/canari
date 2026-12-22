@@ -31,6 +31,8 @@
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
   import { QUICK_REACTION_EMOJIS } from '$lib/utils/chat/messageActions';
+  import { REACTION_BAR_ATTR, registerReactionBar } from '$lib/utils/chat/reactionBar';
+  import { FaceSlightlySmilingPlus } from '@lucide/svelte';
 
   interface Props {
     /** In navigation order: index - 1 is "previous" (the arrow on the left). */
@@ -51,6 +53,17 @@
 
   let { items, startKey, onClose, known = null, onReact, reactedEmojis = [] }: Props = $props();
 
+  /**
+   * Whether the reaction bar is drawn over the picture. It opens with the viewer and closes on any
+   * touch outside it (`utils/chat/reactionBar`, the one owner of that rule), so the picture is
+   * never covered for good; the smiley button brings it back.
+   */
+  let barOpen = $state(true);
+  $effect(() => {
+    if (!onReact || !barOpen) return;
+    return registerReactionBar('viewer', () => (barOpen = false));
+  });
+
   function react(emoji: string) {
     if (!onReact) return;
     Log.d(
@@ -58,6 +71,7 @@
       `react ${emoji} on the whole send (item ${current?.messageId.slice(0, 8) ?? '-'} on screen)`
     );
     onReact(emoji);
+    barOpen = false;
   }
 
   // svelte-ignore state_referenced_locally
@@ -186,9 +200,27 @@
         class="h-10 w-10 animate-spin rounded-full border-4 border-white/70 border-t-transparent"
       ></div>
     {/if}
-    {#if onReact}
+    {#if onReact && !barOpen}
+      <Button
+        variant="bare"
+        type="button"
+        data-viewer-reactions-open
+        aria-label={m.msg_react_label()}
+        title={m.msg_react_label()}
+        onclick={(e) => {
+          e.stopPropagation();
+          Log.d('ConversationMediaViewer', 'reaction bar reopened');
+          barOpen = true;
+        }}
+        class="absolute bottom-16 left-1/2 z-20 -translate-x-1/2 rounded-full bg-black/60 p-2 text-white"
+      >
+        <FaceSlightlySmilingPlus size={22} />
+      </Button>
+    {/if}
+    {#if onReact && barOpen}
       <div
         data-viewer-reactions
+        {...{ [REACTION_BAR_ATTR]: '' }}
         class="absolute bottom-16 left-1/2 z-20 flex -translate-x-1/2 gap-1 rounded-full bg-black/60 px-2 py-1"
       >
         {#each QUICK_REACTION_EMOJIS as emoji (emoji)}

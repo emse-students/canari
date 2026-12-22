@@ -29,6 +29,7 @@ import { collapseMediaBatches } from '$lib/utils/chat/mediaBatchGrouping';
 import { mkMediaEnvelope, serializeEnvelope } from '$lib/envelope';
 import { adoptTransitionAnimations } from '../../../test/adoptTransitionAnimations';
 import { m } from '$lib/paraglide/messages';
+import { registerReactionBar } from '$lib/utils/chat/reactionBar';
 
 const BLOB = 'blob:https://canari.emse.fr/9af53ef2-55f1-45a1-ae36-fcd0e84318d8';
 
@@ -479,5 +480,25 @@ describe('reacting inside the viewer of a stack', () => {
     const { lead, stack } = stackOf(2, { batchCount: 4 });
     render({ mediaRef: lead, mediaStack: stack });
     expect(document.querySelector('[data-media-stack-count]')?.textContent?.trim()).toBe('4');
+  });
+});
+
+describe('an open reaction bar and a stack media', () => {
+  it('a touch on a media of the stack closes the bar, and opening the viewer leaves only one', () => {
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack, onReactSend: () => {} });
+    const closed: string[] = [];
+    const release = registerReactionBar('message-sheet', () => closed.push('message-sheet'));
+    const media = document.querySelector<HTMLButtonElement>('button:has(> img)')!;
+    media.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    expect(closed).toEqual(['message-sheet']);
+    // Opening the viewer registers its own bar, which closes any other still open.
+    const release2 = registerReactionBar('message-sheet', () => closed.push('message-sheet-2'));
+    media.click();
+    flushSync();
+    expect(closed).toEqual(['message-sheet', 'message-sheet-2']);
+    expect(document.querySelectorAll('[data-viewer-reactions]')).toHaveLength(1);
+    release();
+    release2();
   });
 });
