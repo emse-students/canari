@@ -388,7 +388,14 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
     const data = event.data || {};
     const workspaceId = String(data.workspaceId || '');
     if (!workspaceId) return unaddressable(log, event.type, 'workspaceId');
-    const kind = data.kind === 'roles' || data.kind === 'salon' ? data.kind : 'community';
+    const kind = data.kind;
+    if (kind !== 'community' && kind !== 'roles' && kind !== 'salon') {
+      // Accused, not guessed: a kind this client does not know is a server speaking a newer protocol.
+      log(
+        `[ERROR] workspace.state.written arrived with an unknown kind "${String(kind)}" - the event is dropped`
+      );
+      return;
+    }
     onStateRecordWritten?.({
       workspaceId,
       kind,

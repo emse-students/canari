@@ -61,6 +61,13 @@ import { refusalBody } from '../common/refusal-body';
  */
 export const REMOVAL_RELEASES_PER_MINUTE = 60;
 
+/**
+ * State record writes (PUT and confirm) one user may make per minute. An honest writer makes one
+ * pair per rename, role edit or salon creation; the bound keeps a loop from fanning the record event
+ * out to every member (sealed-names E2).
+ */
+export const STATE_RECORD_WRITES_PER_MINUTE = 30;
+
 /** Manages workspace and channel resources including membership and messages. */
 @RouteParams({
   channelId: 'uuid',
@@ -1016,7 +1023,8 @@ export class ChannelsController {
    * 503 `sealed_state_writer_off`, 403 on a missing permission, 409 `sealed_state_counter_stale` /
    * `sealed_state_counter_jump`. Not served until confirmed.
    */
-  @UseGuards(NginxAuthGuard)
+  @UseGuards(NginxAuthGuard, UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: STATE_RECORD_WRITES_PER_MINUTE, ttl: 60_000 } })
   @Put('workspace/:workspaceId/state-records')
   putStateRecord(
     @Headers('x-user-id') xUserId: string,
@@ -1027,7 +1035,8 @@ export class ChannelsController {
   }
 
   /** Promotes the caller's pending record, named by its session, to current (E1b). */
-  @UseGuards(NginxAuthGuard)
+  @UseGuards(NginxAuthGuard, UserResourceThrottlerGuard)
+  @Throttle({ default: { limit: STATE_RECORD_WRITES_PER_MINUTE, ttl: 60_000 } })
   @Post('workspace/:workspaceId/state-records/confirm')
   confirmStateRecord(
     @Headers('x-user-id') xUserId: string,

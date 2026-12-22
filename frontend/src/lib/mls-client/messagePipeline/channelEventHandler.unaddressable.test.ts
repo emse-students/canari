@@ -146,6 +146,13 @@ describe('an event whose address is missing', () => {
     );
     expect(onStateRecordWritten).not.toHaveBeenCalled();
     expect(said()).toContain('workspaceId');
+    onStateRecordWritten.mockClear();
+    await handleChannelEvent(
+      { type: 'workspace.state.written', data: { workspaceId: 'w1', kind: 'future' } },
+      ctx({ onStateRecordWritten })
+    );
+    expect(onStateRecordWritten).not.toHaveBeenCalled();
+    expect(said()).toContain('unknown kind');
   });
 
   it('hands on the role name the announcement carries: a string, null for the default, absent as unchanged', async () => {

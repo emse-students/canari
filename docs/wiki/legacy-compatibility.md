@@ -466,6 +466,11 @@ no behaviour. **A NEW client on an OLD server** (a client built before the serve
 **Removal:** nothing to delete on the server (the frames are the design); the old polls leave with
 the client that carries them, at the floor raise past the release shipping the signal.
 
+### `workspace.state.written` is gated behind a server switch (2026-12-22)
+
+**What:** social-service publishes `workspace.state.written` (ids only) when a sealed state record is confirmed, so a peer re-reads its opened names ([E2](protocols/sealed-names-slice-e2.md)). **What an old app does:** `workspace.` is routed, but a client older than the first build that handles this type ends at `channelEventHandler`'s last branch and prints `[ERROR] Unhandled channel event type` plus a `console.error` on EVERY member device at every rename, role edit and salon creation, and the unknown type stays accusing on purpose. So the publish is OFF unless `SEALED_STATE_EVENT_ENABLED=true`, which ships unset. An old app loses nothing while it is off (it re-reads at its next listing, as before).
+**Removal:** the lead sets `SEALED_STATE_EVENT_ENABLED=true` once `minClientVersion` is at or above the first build that routes the frame (the one carrying `onStateRecordWritten`, `1.12.2` if it ships there); then the switch itself is deleted (the frame becomes the design) at the next floor raise.
+
 ### Media batch fields 19 and 20 (2026-12-09)
 
 **Site:** `MediaMsg.batch_id` and `batch_count` (`libs/proto/canari.proto`), read by `mediaBatchFromProto`.

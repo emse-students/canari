@@ -52,20 +52,39 @@ export async function loadStateRecordAudience(
   return stateRecordAudience(kind, members, roles, salon);
 }
 
+/**
+ * THE SWITCH OF THE ANNOUNCEMENT: `SEALED_STATE_EVENT_ENABLED=true`, and nothing else, opens it. It
+ * ships OFF because a client older than the first build that routes `workspace.state.written` ends
+ * at the handler's unhandled-type branch and prints an ERROR (and a console.error) on every member
+ * device at every rename, role edit and salon creation. The lead turns it on once `minClientVersion`
+ * is at or above that build ([legacy-compatibility](docs/wiki/legacy-compatibility.md)). Read on
+ * every call so a test can flip it.
+ */
+export function isStateEventEnabled(): boolean {
+  return process.env.SEALED_STATE_EVENT_ENABLED === 'true';
+}
+
 /** The publisher the writer needs: the one method of `RedisService` it calls. */
 export interface StateEventPublisher {
   publishChannelEvent(
     eventType: string,
     data: Record<string, unknown>,
     userIds: string[]
-  ): Promise<void>;
+  ): Promise<boolean>;
 }
+
+/** What an announcement did, so the caller and the log say the truth. */
+export type AnnounceOutcome = 'off' | 'nobody' | 'published' | 'failed';
 
 /**
  * Announces that a state record was written, to the record's audience and with IDS ONLY (the
  * community, the kind, the salon): the name is never on the wire, a device re-reads its own opened
- * records on it. BEST EFFORT after the commit: a failure is logged and never reaches the writer, the
- * record is already current and the next listing names it anyway.
+ * records on it. OFF unless {@link isStateEventEnabled}. BEST EFFORT after the commit: a failure
+ * (the audience read, or a publish `RedisService` reports as not sent) is logged and never reaches
+ * the writer, the record is already current and the next listing names it anyway - which is also
+ * what a crash between the commit and the publish leaves.
+ *
+ * @returns what happened, the one source of the log line saying so
  */
 export async function announceStateRecordWritten(
   logger: Logger,
@@ -74,29 +93,34 @@ export async function announceStateRecordWritten(
   workspaceId: string,
   kind: SealedStateKind,
   channelId: string | null
-): Promise<void> {
-  logger.debug(
-    `[STATE] announce written workspace=${workspaceId.slice(0, 8)} kind=${kind} salon=${channelId?.slice(0, 8) ?? 'none'}`
-  );
+): Promise<AnnounceOutcome> {
+  const where = `workspace=${workspaceId.slice(0, 8)} kind=${kind}`;
+  if (!isStateEventEnabled()) {
+    logger.debug(`[STATE] announce written skipped: the event switch is off ${where}`);
+    return 'off';
+  }
+  logger.debug(`[STATE] announce written ${where} salon=${channelId?.slice(0, 8) ?? 'none'}`);
   try {
     const audience = await loadStateRecordAudience(em, workspaceId, kind, channelId);
     if (audience.length === 0) {
-      logger.warn(
-        `[STATE] announce written: nobody to tell workspace=${workspaceId.slice(0, 8)} kind=${kind}`
-      );
-      return;
+      logger.warn(`[STATE] announce written: nobody to tell ${where}`);
+      return 'nobody';
     }
-    await redis.publishChannelEvent(
+    const sent = await redis.publishChannelEvent(
       STATE_WRITTEN_EVENT,
       { workspaceId, kind, ...(channelId ? { channelId } : {}) },
       audience
     );
-    logger.log(
-      `[STATE] announced kind=${kind} workspace=${workspaceId.slice(0, 8)} to ${audience.length} member(s)`
-    );
+    if (!sent) {
+      logger.warn(
+        `[STATE] announce written NOT SENT ${where}: the publish failed, peers converge at their next listing`
+      );
+      return 'failed';
+    }
+    logger.log(`[STATE] announced ${where} to ${audience.length} member(s)`);
+    return 'published';
   } catch (e) {
-    logger.warn(
-      `[STATE] announce written FAILED workspace=${workspaceId.slice(0, 8)} kind=${kind}: ${String(e)}`
-    );
+    logger.warn(`[STATE] announce written FAILED ${where}: ${String(e)}`);
+    return 'failed';
   }
 }
