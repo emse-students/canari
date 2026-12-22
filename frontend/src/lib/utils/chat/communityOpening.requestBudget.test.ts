@@ -10,7 +10,7 @@
  * and a return to that fails here. NOT guarded: the panel's rendering, which is not mounted
  * (it needs the MLS session).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { distinctDynamicSegments, OPENING_CEILING } from '$lib/utils/crawlBudget';
 
 const requests = vi.hoisted(() => ({ list: [] as Array<{ method?: string; url: string }> }));
@@ -19,6 +19,16 @@ const ROLES = 15;
 vi.mock('$lib/utils/apiFetch', () => ({
   apiFetch: vi.fn(async (url: string, init?: { method?: string }) => {
     requests.list.push({ method: init?.method, url });
+    if (url.includes('/state-records')) {
+      return new Response(
+        JSON.stringify({
+          writerEnabled: true,
+          records: [],
+          plainRevs: { community: 0, roles: 0, salons: {} },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
     return new Response(
       JSON.stringify({
         workspace: { id: 'w1', slug: 'club' },
@@ -36,11 +46,21 @@ vi.mock('$lib/utils/apiFetch', () => ({
   }),
 }));
 
+import { setGraineRuntime } from '$lib/utils/graine/runtime';
 import { readCommunityRoles } from './communityRolesRead';
 
 beforeEach(() => {
   requests.list = [];
+  // GRAINE READY, so the role labels' opened-record read really runs and its request is counted.
+  setGraineRuntime({
+    storage: { getGraineSession: async () => null } as never,
+    deviceKey: () => 'key',
+    userId: 'dave',
+    mlsService: { graineSignatureEngine: () => ({}) } as never,
+  });
 });
+
+afterEach(() => setGraineRuntime(null));
 
 describe('the community role grid read - request budget', () => {
   it('15 roles cost one distinct address and no per-role route', async () => {
@@ -49,7 +69,8 @@ describe('the community role grid read - request budget', () => {
     expect(Object.keys(permissions)).toHaveLength(ROLES);
     const distinct = distinctDynamicSegments(requests.list);
     expect(distinct.length).toBeLessThanOrEqual(OPENING_CEILING);
-    expect(distinct).toEqual(['club']);
+    // The workspace read, and the state-records read behind the role labels: 2 addresses.
+    expect(distinct).toEqual(['club', 'state-records']);
     expect(requests.list.some((r) => r.url.includes('/roles/'))).toBe(false);
   });
 });

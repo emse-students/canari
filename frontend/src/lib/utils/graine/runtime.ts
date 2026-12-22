@@ -5,6 +5,7 @@ import type { IStorage, StoredGraineSession } from '$lib/db/types';
 import type { GraineHistoryVisibility } from '$lib/crypto/graineConstants';
 import { resetChannelReadSignals } from '$lib/utils/chat/channelReadSignal';
 import { forgetSalonSendGates, resetSalonSendGate } from './salonSendGate';
+import { resetStateAsks } from './stateReadLedger';
 import { resetOwedLiveDecisions } from '$lib/utils/chat/owedLiveFrames';
 import {
   channelScope,
@@ -73,7 +74,11 @@ const scopeByChannel = new Map<string, DistributionScope>();
  * community.
  */
 export function setGraineRuntime(next: GraineRuntime | null): void {
+  const previousUser = runtime?.userId ?? null;
   runtime = next ? { ...next, userId: next.userId.toLowerCase() } : null;
+  // What the state reader asked for belongs to the account that asked: a sign-out or an account
+  // switch forgets it, so the next account's first read asks for its own missing records.
+  if (!next || (previousUser !== null && previousUser !== runtime?.userId)) resetStateAsks();
   if (!next) {
     scopeByChannel.clear();
     listedCommunities.clear();
