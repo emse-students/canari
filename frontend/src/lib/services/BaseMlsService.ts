@@ -15,6 +15,7 @@ import { CommitBatchQueue, type QueuedCommit } from '$lib/mls-client/commitBatch
 import type {
   IMlsService,
   DismissedGroupsRead,
+  EndedGroupsRead,
   GroupMeta,
   UserGroupRow,
   MlsInitOptions,
@@ -6747,6 +6748,14 @@ export abstract class BaseMlsService implements IMlsService {
 
   async getDismissedGroups(): Promise<DismissedGroupsRead> {
     return this.delivery.getDismissedGroups();
+  }
+
+  async getEndedGroups(): Promise<EndedGroupsRead> {
+    return this.delivery.getEndedGroups();
+  }
+
+  async acknowledgeEndedGroups(through: string): Promise<void> {
+    return this.delivery.acknowledgeEndedGroups(through);
   }
 
   async dismissGroup(groupId: string): Promise<void> {

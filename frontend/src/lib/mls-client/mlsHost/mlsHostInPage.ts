@@ -200,6 +200,8 @@ export const MLS_HOST_MEMBERS: MlsHostMemberKinds = {
   getGroupMeta: 'async',
   getGroupServerStatus: 'async',
   getDismissedGroups: 'async',
+  getEndedGroups: 'async',
+  acknowledgeEndedGroups: 'async',
   dismissGroup: 'async',
   undismissGroup: 'async',
   getPendingInvitations: 'async',

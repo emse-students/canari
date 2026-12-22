@@ -37,6 +37,7 @@ import {
   stateOurCoverage,
   stateWeCannotRepair,
 } from '$lib/utils/chat/historyDiffAnswer';
+import { consumeEndedGroupsFeed } from '$lib/utils/chat/endedGroupsFeed';
 import { pendingGroupExitIds } from '$lib/utils/chat/pendingGroupExits';
 import { welcomeSentAt } from '$lib/utils/chat/welcomeSent';
 import {
@@ -1333,7 +1334,11 @@ export async function discoverMissingGroups(params: {
   // CONSULTED when the group list may be believed, exactly as before, and a failure is said there -
   // never on a dead-link boot whose group list failed too, where nothing reads it.
   const dismissedRead = mlsService.getDismissedGroups();
+  // THE ENDINGS FEED, once per catch-up and independent of the list: the server's positive word that
+  // conversations were deleted or excluded this person while the app was closed (it never rejects).
+  const endedFeed = consumeEndedGroupsFeed(mlsService, log);
   const snapshot = await readGroupSweepSnapshot(mlsService, userId, log);
+  void endedFeed; // settles when the banners are down; never rejects, never blocks discovery
   const uniqueServerGroups = snapshot.serverGroups;
 
   // Active groups only: exclude soft-deleted tombstones (kept server-side for the 90-day

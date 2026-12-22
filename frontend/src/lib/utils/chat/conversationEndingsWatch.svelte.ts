@@ -1,7 +1,10 @@
 import { untrack } from 'svelte';
 import {
   currentEndingFacts,
+  markServerEndingsTaken,
+  serverEndingCount,
   settleEndingFacts,
+  takeServerEndings,
   snapshotConversations,
   watchEndings,
   type KnownConversations,
@@ -31,9 +34,16 @@ export function watchConversationEndings(
     const { signedIn, rows } = read();
     const next = snapshotConversations(rows);
     const facts = currentEndingFacts();
+    // Tracked on purpose: a feed consumed after the last list change must still wake this effect.
+    serverEndingCount();
     const watched = untrack(() => watchEndings(signedIn, known, next, facts));
     known = watched.known;
     untrack(() => settleEndingFacts(signedIn, next));
-    for (const id of watched.ended) onEnded(id);
+    // The server's own word that a conversation ended (the feed), on top of what the list showed.
+    const reported = untrack(() => takeServerEndings(signedIn, facts.rekeyed));
+    for (const id of [...watched.ended, ...reported.filter((r) => !watched.ended.includes(r))]) {
+      onEnded(id);
+    }
+    markServerEndingsTaken();
   });
 }

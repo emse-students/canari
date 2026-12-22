@@ -5,6 +5,7 @@
 export type {
   IMlsService,
   DismissedGroupsRead,
+  EndedGroupsRead,
   GroupMeta,
   UserGroupRow,
   MlsInitOptions,

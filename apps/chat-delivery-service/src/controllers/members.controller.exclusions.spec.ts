@@ -519,6 +519,7 @@ describe('MembersController - membership intervals and the exclusions read', () 
     expect(order).toEqual([
       'parting-recorded',
       'seat-lock:seat:g-1',
+      'seat-lock:ended-feed:bob',
       'interval-closed',
       'devices-deleted',
       'eviction-recorded',

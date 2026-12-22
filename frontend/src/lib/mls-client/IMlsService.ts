@@ -1104,6 +1104,23 @@ export type DismissedGroupsRead =
   | { kind: 'failed'; transport: boolean; error: unknown };
 
 /**
+ * The endings feed read (`GET mls/users/:id/ended-groups`), CLASSIFIED WHERE IT IS MADE like
+ * {@link DismissedGroupsRead}: never rejects, never logs - the one consumer
+ * (`consumeEndedGroupsFeed`) says the failure. `through` is what to acknowledge once the entries
+ * are consumed; `pending` is how many server rows the answer covers (0 owes no acknowledgement).
+ */
+export type EndedGroupsRead =
+  | {
+      kind: 'listed';
+      entries: { groupId: string; reason: 'deleted' | 'excluded' }[];
+      through: string;
+      more: boolean;
+      pending: number;
+    }
+  | { kind: 'refused'; status: number }
+  | { kind: 'failed'; transport: boolean; error: unknown };
+
+/**
  * What publishing this device's external-join base came to ({@link IMlsService.refreshGroupInfo}):
  * whether the server took it, the epoch it was offered under, and - when the server refused it with
  * a cause - that cause, typed. `base-ahead-of-group`: the epoch is above the group's, and the stored
@@ -2281,6 +2298,14 @@ export interface IMlsService {
    * only where the list is actually used.
    */
   getDismissedGroups(): Promise<DismissedGroupsRead>;
+  /**
+   * The conversations that ENDED for this person (deleted, or their seat removed) since this device
+   * last acknowledged the feed: a positive server signal, read at the catch-up
+   * (`consumeEndedGroupsFeed`).
+   */
+  getEndedGroups(): Promise<EndedGroupsRead>;
+  /** Moves this device's endings cursor to `through`; THROWS on a refusal (the caller logs it). */
+  acknowledgeEndedGroups(through: string): Promise<void>;
   /** Marks a group as dismissed (manual deletion/leave) - propagates the purge to the other devices. */
   dismissGroup(groupId: string): Promise<void>;
   /** Lifts a group's dismiss (re-add via Welcome). */

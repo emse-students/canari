@@ -72,6 +72,8 @@ it in their frames ([sealed-names](../protocols/sealed-names.md)).
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/mls/users/:userId/groups` | the user's groups |
+| GET | `/api/mls/users/:userId/ended-groups` | the conversations that ended since this device's cursor ([endings feed](notification-banners-read-elsewhere.md#a-conversation-that-ended-while-the-app-was-closed-the-endings-feed)) |
+| POST | `/api/mls/users/:userId/ended-groups/ack` | moves this device's endings cursor |
 | GET, POST | `/api/mls/users/:userId/dismissed-groups` | list, mark dismissed |
 | DELETE | `/api/mls/users/:userId/dismissed-groups/:dismissedGroupId` | un-dismiss |
 | POST | `/api/mls/groups/:groupId/members` | write an admitted person's device rows (`409 MEMBER_NOT_ADMITTED` otherwise); enrols only the group's recorded creator, into an empty roster |

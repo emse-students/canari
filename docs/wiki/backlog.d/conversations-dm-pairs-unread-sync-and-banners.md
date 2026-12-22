@@ -19,7 +19,7 @@ Taken read-only by the lead on 2026-12-20, over live `dm_groups` (`isGroup = fal
 ### What no code closes
 
 - **One rig reading on dev**, after the first thread slice: a crossed pair, both peers rebooted with opposite recencies, ends with the lower group alive, one thread on each side and no `absent-conversation` refusal (the design page lists the full reading).
-- **The server feed of the groups ended since the last session** is its own entry now: [conversations-ended-groups-feed-for-banners](conversations-ended-groups-feed-for-banners.md).
+- The server feed of the groups ended since the last session shipped: [banners](../services/notification-banners-read-elsewhere.md#a-conversation-that-ended-while-the-app-was-closed-the-endings-feed).
 
 ### P2 - One 1:1 per person: the one locked-out pair, the unseated-creator rows and the duplicates
 
