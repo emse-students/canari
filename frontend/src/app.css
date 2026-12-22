@@ -1485,12 +1485,15 @@ img[src^='/emoji/'] {
   will-change: transform;
 }
 
-/* A page whose list changes length under a filter (Notifications) reserves the classic desktop
-   scrollbar's width up front: the bar appearing on a longer list and vanishing on a shorter one moved
-   every line of text by half its width (measured 3px on a 1280px window, 2026-12-04). Opt-in through
-   `data-scrollbar-gutter-stable`, never every page: a page that does not scroll (the chat shell
-   scrolls inside itself) would carry a blank 6px strip. An overlay scrollbar reserves nothing. */
-.page-scroll-wrap:has([data-scrollbar-gutter-stable]) {
+/* EVERY PAGE COLUMN RESERVES THE CLASSIC DESKTOP SCROLLBAR'S WIDTH UP FRONT. The bar appearing on a
+   longer page and vanishing on a shorter one moved every line of text by half its width (measured 3px
+   on a 1280px window, 2026-12-04, on Notifications; reported again on Réglages and the Agenda,
+   2026-12-23). It was opt-in per page until then, so each page that changed length had to be found by
+   eye. It now follows the one page column (`PageContainer`, `data-page-column`): a page drawn in it
+   scrolls in this wrapper, so the gutter is constant across every tab and no text moves between them.
+   A shell that scrolls inside itself (the chat) has no page column and carries no blank strip. An
+   overlay scrollbar reserves nothing. */
+.page-scroll-wrap:has([data-page-column]) {
   scrollbar-gutter: stable;
 }
 
