@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
@@ -19,7 +20,7 @@ vi.mock('$lib/stores/user', () => ({
 }));
 
 /** The credential file: the live credential and the revocations still owed. */
-const disk = { live: null as string | null, pending: [] as string[] };
+const disk = { live: null as string | null, pending: [] as string[], reads: 0 };
 
 vi.mock('$lib/stores/nativeRefreshToken', async (orig) => ({
   ...(await orig<typeof import('$lib/stores/nativeRefreshToken')>()),
@@ -33,7 +34,10 @@ vi.mock('$lib/stores/nativeRefreshToken', async (orig) => ({
     disk.live = null;
     return t;
   },
-  readPendingRevocations: async () => [...disk.pending],
+  readPendingRevocations: async () => {
+    disk.reads++;
+    return [...disk.pending];
+  },
   settlePendingRevocation: async (t: string) => {
     disk.pending = disk.pending.filter((x) => x !== t);
   },
@@ -72,10 +76,10 @@ beforeEach(() => {
 describe('a sign-out whose revocation is answered', () => {
   it('erases the credential from the file when the server answers 200', async () => {
     const { clearAuth } = await freshAuth();
-    fetchMock.mockResolvedValue(new Response('', { status: 200 }));
+    fetchMock.mockResolvedValue(gatewayAnswer(200));
     await clearAuth('chosen');
     expect(headerOf(fetchMock.mock.calls[0])).toBe('rt-1');
-    expect(disk).toEqual({ live: null, pending: [] });
+    expect({ live: disk.live, pending: disk.pending }).toEqual({ live: null, pending: [] });
   });
 
   it.each([401, 403])('erases it on a gateway-origin %i: the server answered', async (status) => {
@@ -89,6 +93,8 @@ describe('a sign-out whose revocation is answered', () => {
     ['an edge-origin 403 (a ban page)', () => edgeAnswer(403)],
     ['an edge-origin 401', () => edgeAnswer(401)],
     ['a 502 from the proxy', () => edgeAnswer(502)],
+    ['a 200 HTML page (captive portal, SPA fallback)', () => edgeAnswer(200)],
+    ['a gateway-origin 404 (no such route)', () => gatewayAnswer(404)],
     ['a gateway-origin 500', () => gatewayAnswer(500)],
     ['a gateway-origin 503', () => gatewayAnswer(503)],
   ])('KEEPS it on %s: no verdict of the server', async (_n, make) => {
@@ -96,6 +102,20 @@ describe('a sign-out whose revocation is answered', () => {
     fetchMock.mockResolvedValue(make());
     await clearAuth('chosen');
     expect(disk.pending).toEqual(['rt-1']);
+  });
+});
+
+describe('the retry is armed once per process', () => {
+  it('reads the pending revocations once when started twice', async () => {
+    disk.pending = ['rt-1'];
+    disk.live = null;
+    disk.reads = 0;
+    const { startPendingRevocationRetry } = await freshAuth();
+    fetchMock.mockResolvedValue(gatewayAnswer(200));
+    startPendingRevocationRetry();
+    startPendingRevocationRetry();
+    await vi.waitFor(() => expect(disk.pending).toEqual([]));
+    expect(disk.reads).toBe(1);
   });
 });
 
@@ -117,12 +137,12 @@ describe('a sign-out the server never answered', () => {
 
     const next = await freshAuth();
     fetchMock.mockReset();
-    fetchMock.mockResolvedValue(new Response('', { status: 200 }));
+    fetchMock.mockResolvedValue(gatewayAnswer(200));
     await next.retryPendingRevocations('start');
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(headerOf(fetchMock.mock.calls[0])).toBe('rt-1');
-    expect(disk).toEqual({ live: 'rt-2', pending: [] });
+    expect({ live: disk.live, pending: disk.pending }).toEqual({ live: 'rt-2', pending: [] });
   });
 
   it('keeps it through a retry that still gets no answer, and does not loop', async () => {

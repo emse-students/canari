@@ -2276,7 +2276,13 @@ export async function sendLogout(carried: string | null): Promise<LogoutOutcome>
       },
       { requestClass: 'write', deadlineMs: LOGOUT_DEADLINE_MS }
     );
-    if (res.ok) return { kind: 'answered', status: res.status, ok: true };
+    if (res.ok) {
+      // A 2xx is the server's only if it is the gateway's: a captive portal or an SPA fallback
+      // answers 200 HTML. The real logout returns JSON `{ ok: true }`.
+      if (responseOrigin(res) === 'gateway')
+        return { kind: 'answered', status: res.status, ok: true };
+      return { kind: 'unanswered', status: res.status, detail: "a 2xx that is not the gateway's" };
+    }
     if (res.status >= 500) {
       return {
         kind: 'unanswered',
@@ -2284,7 +2290,9 @@ export async function sendLogout(carried: string | null): Promise<LogoutOutcome>
         detail: `the server could not revoke`,
       };
     }
-    if ((await refusalOrigin(res)) === 'gateway') {
+    // ONLY 401/403 are a verdict on the session: a gateway 404 is Nest's "no such route", not
+    // "session gone". The branch exists for future guards on this route.
+    if ((res.status === 401 || res.status === 403) && (await refusalOrigin(res)) === 'gateway') {
       return { kind: 'answered', status: res.status, ok: false };
     }
     return {

@@ -5,9 +5,12 @@ the server answers the revocation, then erase it; a transport failure keeps it a
 answers it".
 
 **Decision (lead, reversible; narrows the wording, not the intent).** A status answers the revocation
-only when it is FROM THE SERVER: a 2xx, or a 4xx whose origin is our gateway (`refusalOrigin`,
-`frontend/src/lib/utils/apiJson.ts`). An edge-origin status (an HTML or non-gateway body) and ANY 5xx
-keep the record and are retried.
+only when it is FROM THE SERVER: a 2xx whose origin is the gateway (`responseOrigin`: the real
+logout returns JSON `{ ok: true }`, while a captive portal or SPA fallback answers 200 HTML), or a
+gateway-origin 401/403 (`refusalOrigin`, `frontend/src/lib/utils/apiJson.ts`). The 401/403 branch exists
+for FUTURE guards on the route: today the endpoint answers only 200 or 5xx. A gateway 404 is Nest's
+"no such route", not "session gone", so it KEEPS. An edge-origin status, a non-gateway 2xx and ANY
+5xx keep the record and are retried.
 
 **Why.** `POST /api/auth/logout` (`auth.controller.ts`) answers 200 or a 5xx and nothing else, so a
 401, 403, 429, 502, 503 or 52x seen by the client comes from the edge (nginx, CDN, WAF, CrowdSec): a

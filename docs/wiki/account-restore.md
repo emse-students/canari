@@ -143,7 +143,7 @@ is alive, only this phone forgot it); the restore makes it reachable from a rest
 runtime that carries the refresh credential itself (`usesBodyRefreshTransport`: iOS, a desktop
 `tauri://` build, a plain-HTTP estate), the sign-out MOVES the credential, in one save, from the
 live key into its own record in the same protected store file (`pending_revocations`, a list), and
-sends the logout with that token. An answer FROM THE SERVER erases the record: a 2xx, or a 4xx whose origin is our gateway
+sends the logout with that token. An answer FROM THE SERVER erases the record: a 2xx from the gateway, or a gateway 401/403
 (`refusalOrigin`). An edge-origin status (nginx, CDN, WAF) or any 5xx keeps it, as does a transport
 failure (the request rejected: network, abort, the deadline); the endpoint only ever answers 200 or
 a 5xx, so any other status is the edge's ([decision](decisions/2026-12-22/durable-sign-out-server-answer.md)). A kept record
