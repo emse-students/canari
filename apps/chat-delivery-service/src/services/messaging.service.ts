@@ -426,6 +426,12 @@ export interface ValidateCommitResult {
    */
   userIds?: string[];
   /**
+   * On a refusal `admit_refused` from a KEY GROUP only: why each person is refused, so a client can
+   * tell a person who is not entitled (`not_entitled`) from one whose departure may yet be cancelled
+   * (`departure_in_progress`). `userIds` stays, for clients that read only it.
+   */
+  refused?: Array<{ userId: string; reason: AdmitRefusalReason }>;
+  /**
    * On a refusal `admit_redundant` only: the devices whose seat already holds the answer the commit
    * would give them, each with why ({@link redundantAdmissions}). Nothing advanced, and the ask that
    * led to the commit is ANSWERED - the client drops it, never rebuilds or retries it.
@@ -439,7 +445,9 @@ export interface ValidateCommitResult {
  * is a device with no KeyPackage row (revoked, erased, never registered); `already_active` is no
  * longer answered: an admit of a routed device refuses the whole commit (`admit_redundant`, read
  * under the seat lock), since dropping only the admit accepted a commit that replaced a leaf its
- * device holds; `not_entitled` / `departure_in_progress` are a key group's seat claim refusing it;
+ * device holds; `not_entitled` / `departure_in_progress` are NO LONGER answered as a dropped admit
+ * either (since 2026-12-22 a key group's seat claim refuses the whole commit, `admit_refused` with
+ * `refused: [{userId, reason}]`); they remain here for the refusal's reasons;
  * `not_enrolled` is no longer answered: a person the roster refuses
  * ({@link MessagingService.enrolAdmittedPeople}) refuses the whole commit instead.
  */
@@ -569,7 +577,9 @@ class SeatClaimOvertaken extends Error {
 class AdmitRefused extends Error {
   constructor(
     readonly userIds: string[],
-    readonly committerNotOnRoster: boolean
+    readonly committerNotOnRoster: boolean,
+    /** A key group's refusals carry why, per person; a conversation's carry none. */
+    readonly reasons: Array<{ userId: string; reason: AdmitRefusalReason }> | null = null
   ) {
     super(`admit refused: ${userIds.length} person(s)`);
     this.name = 'AdmitRefused';
@@ -3419,7 +3429,8 @@ export class MessagingService {
           // transaction and an eviction always take their locks in the same order. In a key group
           // each admitted person was asked of social-service before any lock, against a claim
           // (`claimKeyGroupAdmits`); here the claim is re-read, a database read only, and a person
-          // not entitled, evicted since, or departing is not admitted.
+          // not entitled or departing refuses the WHOLE commit, one overtaken by an eviction
+          // refuses it retryably.
           await takeSeatLock(m, groupId);
           // THE COMMITTER'S SEAT IS WRITTEN IN THIS TRANSACTION, against its claim re-read here. An
           // external commit's leaf enters the tree with this advance, and so does a pending device's
@@ -3461,6 +3472,7 @@ export class MessagingService {
           }
           if (admitClaims) {
             const kept: typeof declaredAdmits = [];
+            const refusedPeople = new Map<string, AdmitRefusalReason>();
             for (const a of declaredAdmits) {
               const claim = admitClaims.get(a.userId);
               const refusal = claim ? await seatClaimHolds(m, claim) : 'not_entitled';
@@ -3478,10 +3490,26 @@ export class MessagingService {
                 );
                 throw new SeatClaimOvertaken('admit');
               }
+              // A PERSON NOT ENTITLED (or departing) REFUSES THE WHOLE COMMIT, as in a conversation
+              // ({@link AdmitRefused}): accepting it with the admit dropped merged a leaf no seat
+              // holds into every member's tree. Decided for every declared admit before the throw,
+              // so the answer names everyone at once and the client rebuilds once.
               this.logger.warn(
                 `[COMMIT][${traceId}] ADMIT_REFUSED group=${groupId} device=${a.userId}:${a.deviceId} reason=${refusal}`
               );
-              admitRefusalsInTx.push({ userId: a.userId, deviceId: a.deviceId, reason: refusal });
+              if (!refusedPeople.has(a.userId)) refusedPeople.set(a.userId, refusal);
+            }
+            if (refusedPeople.size > 0) {
+              this.logger.warn(
+                `[COMMIT][${traceId}] REJECT admit_refused group=${groupId} baseEpoch=${baseEpoch} ` +
+                  `users=${[...refusedPeople.keys()].map(cutUserId).join(',')} - key group: the commit would give ` +
+                  `them a leaf no seat holds; nothing advanced`
+              );
+              throw new AdmitRefused(
+                [...refusedPeople.keys()],
+                false,
+                [...refusedPeople].map(([userId, reason]) => ({ userId, reason }))
+              );
             }
             admitted = kept;
           }
@@ -3928,6 +3956,7 @@ export class MessagingService {
                 currentEpoch: group.activeEpoch,
                 reason: 'admit_refused',
                 userIds: e.userIds,
+                ...(e.reasons ? { refused: e.reasons } : {}),
               };
         }
         // The seat already holds what the commit would give: nothing was written, and the ask that

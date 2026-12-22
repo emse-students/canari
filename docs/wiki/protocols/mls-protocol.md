@@ -2868,16 +2868,15 @@ people, logged `REJECT admit_refused` - the shape `WelcomeSeatGone` already answ
 any version clears its staged commit on it): nothing advances, nobody gets a leaf, no device row is
 written. A commit accepted with its admits dropped would still have given those people a leaf in
 every member's tree - a leaf no seat holds - so the gate refuses it rather than accept it in part,
-the reasoning `SEAT_CLAIM_OVERTAKEN` already follows. **Key groups are to follow the same whole-commit rule -
-decided by the lead on 2026-11-12, under the owner's delegation, NOT BUILT YET**: a key group's gate
-still accepts a commit and drops an admit it may not record (`not_entitled`, the RM-5 grant that
-raced a kick), which leaves exactly that seatless leaf in the tree. The build is one change on each
-side, landed together: the gate refuses with `admit_refused` and the refused `userIds` in a key
-group too (the `admitClaims` loop of `MessagingService`), and the key-group Add
-(`graine/distributionGroup.ts`) rebuilds without the named people the way `addDevicesRebuildingOnRace`
-does - it reads no `admit_refused` today, so the server half alone would stall every grant that
-races a kick. The `no_key_package` drop keeps its own reasoning (below) in both kinds of group.
-([backlog](../backlog.d/mls-commits-settlement-refusals-and-audit.md#p3---key-groups-still-accept-a-commit-with-a-refused-admit-dropped-adm-3-review-2026-10-26)) **Every candidate is decided before anything
+the reasoning `SEAT_CLAIM_OVERTAKEN` already follows. **Key groups follow the same whole-commit rule (built 2026-12-22, decided by the lead on
+2026-11-12 under the owner's delegation)**: in the `admitClaims` loop of `MessagingService` a person
+who is `not_entitled` or whose departure is in progress refuses the commit with `admit_refused` and
+every such person named, as in a conversation; before, the gate accepted the commit and dropped the
+admit, which left a leaf no seat holds in every member's tree. The key-group Add
+(`utils/graine/admitNewcomer.ts`) offers ONE person, so "rebuild without them" leaves nothing: it
+reads the refusal by type (`refusedAdmits`, with the per-person `refused: [{userId, reason}]` the answer carries beside `userIds`), decides it BEFORE any drain wait (the add-lock is not held for a refusal that moved nothing), returns `not-admitted` and logs it truthfully per reason (no retry, no warn): `not_entitled`, or `departure_in_progress`, which may yet be cancelled - and nothing re-offers the Add then (the person's own load, or a new invitation, does). An eviction that overtakes an ENTITLED person's claim stays
+`SEAT_CLAIM_OVERTAKEN`. The `no_key_package` drop (a revoked or erased device) keeps its own
+reasoning (below) in both kinds of group. **Every candidate is decided before anything
 is written**: a single refusal enrols nobody and logs no `ENROLLED` / `ADMITTED_UNDATED` line for the
 rolled-back advance. The client rebuilds the Add WITHOUT the named people (`addDevicesRebuildingOnRace`, below):
 

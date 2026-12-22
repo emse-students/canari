@@ -331,6 +331,58 @@ describe('admitNewcomerToDistributionGroup', () => {
     warn.mockRestore();
   });
 
+  it('abandons the admission, with nothing committed, when the gate refuses to admit the newcomer', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mls.addMembersBulk.mockRejectedValue(
+      new CommitRefusedError('admit_refused', 5, 5, null, ['Bob'], null, [
+        { userId: 'Bob', reason: 'not_entitled' },
+      ])
+    );
+
+    const out = await admitNewcomerToDistributionGroup(workspaceScope('ws-1'), 'bob', log);
+
+    // Not a retry (the refusal moved nothing and rebuilding without the one person offered leaves
+    // nothing), not a failure to report: the person is not entitled.
+    expect(out).toEqual({ kind: 'not-admitted' });
+    expect(mls.addMembersBulk).toHaveBeenCalledTimes(1);
+    expect(mls.sendWelcome).not.toHaveBeenCalled();
+    expect(persisted).toBe(0);
+    expect(mls.releaseAddLock).toHaveBeenCalled();
+    expect(lines.some((l) => l.includes('admit_refused') && l.includes('not entitled'))).toBe(true);
+    // Decided BEFORE the drain wait: the refusal moved nothing, the add-lock is not held for it.
+    expect(mls.whenGroupDrained).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it('says a departure in progress may be cancelled, and that nothing re-offers the admit', async () => {
+    mls.addMembersBulk.mockRejectedValue(
+      new CommitRefusedError('admit_refused', 5, 5, null, ['bob'], null, [
+        { userId: 'bob', reason: 'departure_in_progress' },
+      ])
+    );
+
+    const out = await admitNewcomerToDistributionGroup(workspaceScope('ws-1'), 'bob', log);
+
+    expect(out).toEqual({ kind: 'not-admitted' });
+    const line = lines.find((l) => l.includes('admit_refused')) ?? '';
+    expect(line).toContain('may still be cancelled');
+    expect(line).toContain('nothing here re-offers it');
+    expect(line).not.toContain('not entitled');
+  });
+
+  it('guards existing behaviour: an admit_refused naming somebody else is a failed commit, not the newcomer refused', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mls.addMembersBulk.mockRejectedValue(
+      new CommitRefusedError('admit_refused', 5, 5, null, ['carol'])
+    );
+
+    const out = await admitNewcomerToDistributionGroup(workspaceScope('ws-1'), 'bob', log);
+
+    expect(out).toEqual({ kind: 'failed', stage: 'commit' });
+    warn.mockRestore();
+  });
+
   it('sends no Welcome and persists nothing when the Add fails for any other cause', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     mls.addMembersBulk.mockRejectedValue(new Error('network down'));
