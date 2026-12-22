@@ -129,7 +129,7 @@ dependencies {
     // The root view of `app.tauri.biometric`'s `auth_activity.xml`, and the ONLY class the biometric
     // plugin needs out of the `material` graph excluded above. A layout is a reference no source
     // grep sees, which is why this is an explicit dependency and not a transitive one.
-    implementation("androidx.coordinatorlayout:coordinatorlayout:1.3.0")
+    implementation("androidx.coordinatorlayout:coordinatorlayout:1.4.0")
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.activity:activity-ktx:1.10.1")
