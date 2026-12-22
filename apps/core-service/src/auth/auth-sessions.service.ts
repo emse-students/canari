@@ -60,7 +60,10 @@ export const LEGACY_ROTATION_GRACE_SECONDS = 60;
  * rotating keeps the credential the client already holds valid, so it cannot fall two generations
  * behind inside it. Equal to the previous-token floor on purpose: the two windows then describe one
  * period in which the session's token is not changing under its holder.
- * It only SKIPS issuing a new token: a token that is not the current one is judged exactly as before.
+ * It only SKIPS issuing a new token: a token that is not the current one is judged exactly as before,
+ * PER REQUEST. Across a sequence the window does change one thing: a token that a second owner refresh
+ * inside the window would have made "older" (a replay) stays "previous" (answerable) until 60 s after
+ * `rotatedAt`, bounded by this same window.
  */
 export const MIN_ROTATION_INTERVAL_SECONDS = 60;
 
@@ -421,7 +424,7 @@ export class AuthSessionsService implements OnModuleInit, OnModuleDestroy {
       now.getTime() - row.rotatedAt.getTime() < MIN_ROTATION_INTERVAL_SECONDS * 1000
     ) {
       this.logger.log(
-        `Refresh answered without rotating sid=${sessionId} protocol=${protocol} rotatedAgo=${secondsSince(row.rotatedAt, now)} - the current token was presented inside ${MIN_ROTATION_INTERVAL_SECONDS} s of the last rotation`
+        `Refresh answered without rotating sid=${sessionId} protocol=${protocol} ip=${client.ip ?? 'unknown'} rotatedAgo=${secondsSince(row.rotatedAt, now)} - the current token was presented inside ${MIN_ROTATION_INTERVAL_SECONDS} s of the last rotation`
       );
       return {
         status: 'reissued',

@@ -329,7 +329,6 @@ class FakeQueryBuilder {
   }
 }
 
-/** Records every push ending the service queued, and every drain it started after a commit. */
 /** Pretends the last rotation happened past the minimum interval, so the next refresh rotates. */
 function ageRotation(repo: { rows: AuthSession[] }): void {
   for (const r of repo.rows) {
@@ -337,6 +336,7 @@ function ageRotation(repo: { rows: AuthSession[] }): void {
   }
 }
 
+/** Records every push ending the service queued, and every drain it started after a commit. */
 function makeService(): {
   service: AuthSessionsService;
   repo: FakeRepo;
