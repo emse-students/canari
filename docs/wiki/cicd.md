@@ -3952,6 +3952,8 @@ no ignore at all; call-service keeps `-0387` on its webrtc dtls edge alone.
 
 `RUSTSEC-2026-0441` (pin-utils, an "unmaintained" status warning only, 2026-11-09) is ignored in call-service on the same webrtc 0.17 edge (webrtc-util -> nix 0.26.4 -> pin-utils): no lockfile bump drops it, the webrtc 0.21 port does; re-examine by then or 2027-01-31.
 
+**Both lifted 2026-12-22 by a lockfile bump** (webrtc 0.17.2 -> 0.17.4, Dependabot): webrtc-util left `nix 0.26` (so `pin-utils`, `RUSTSEC-2026-0441`, is gone) and dtls left p256/p384 0.13 (so `crypto-bigint 0.5.5`, `RUSTSEC-2026-0387`, is gone from call-service). The retirement step of the `cargo audit` job failed on the two dead ignores, as designed, and their entries were deleted from `apps/call-service/.cargo/audit.toml`. The mls-wasm and src-tauri trees keep `RUSTSEC-2026-0387` (still reported there).
+
 `RUSTSEC-2026-0459` (bundled SQLite before 3.54 returns uninitialised page-cache memory for a crafted
 database and `-wal` pair; fix only in libsqlite3-sys 0.39) turned the `cargo audit` job red in
 `frontend/src-tauri` on 2026-11-09. No lockfile change could take it then - no released sqlx accepted

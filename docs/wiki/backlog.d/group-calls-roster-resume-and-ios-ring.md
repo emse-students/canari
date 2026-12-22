@@ -78,8 +78,8 @@ has crossed). **The webrtc 0.21 port** (PR #2619, branch `deps/webrtc-0.21`, clo
 `apps/call-service/src/main.rs` since the group-call SFU rewrite: redo it on top, do not rebase. It is a
 sans-I/O rewrite (per-peer event-handler trait object, one local track per subscriber with rewritten
 SSRC/payload type/extensions in a new `src/forward.rs`, PLI/FIR through `RtcpForwarderInterceptor`,
-TURN stays UDP only, `tests/relay_path.rs` rewritten, `time` pin removed, `RUSTSEC-2026-0387` loses its
-reachable edge). Never verified on a real Tier A call (a browser's SDP, renegotiation with several tracks,
+TURN stays UDP only, `tests/relay_path.rs` rewritten, `time` pin removed (`RUSTSEC-2026-0387` already left
+call-service with the 0.17.4 bump). Never verified on a real Tier A call (a browser's SDP, renegotiation with several tracks,
 differing header-extension ids between legs, H264 fmtp, Cloudflare TURN as production configures it).
 Re-check against the group-call SFU: a dead track is never removed from `Room.tracks`; a Join racing
 `publish_track` can subscribe the same peer twice (peer inserted in `room.peers` before the `tracks` lock);
