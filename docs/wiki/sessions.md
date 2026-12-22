@@ -64,6 +64,21 @@ to life by the request that was already in flight.
 signing then fails, the browser still holds the `jti` just recorded as previous, so the next request
 is reissued instead of being read as a replay.
 
+**No rotation inside 60 s of the last one (KILL-2, owner decision 2026-12-21).** A refresh that
+presents the CURRENT token while `rotatedAt` is under `MIN_ROTATION_INTERVAL_SECONDS` (60,
+`auth-sessions.service.ts`) is answered with the same token (`reissued`, a fresh access token and the
+same refresh credential, nothing written). The condition is in the rotating `UPDATE`'s `WHERE`
+(`ROTATE_WHERE`), so two refreshes racing inside the window cannot both rotate. Why: a browser killed
+without a clean shutdown right after a rotation lost its cookie commit and relaunched with a token one
+or two generations behind, which read as a replay; if nothing rotates in the window the client cannot
+fall two generations behind in it. **What replay detection keeps:** only the CURRENT token skips the
+rotation. Any other token - the previous one, or one rotated out earlier - goes through the same
+classification as before, so a reuse of a rotated-out token is still a replay (an `older` token still
+revokes the session, inside the window too). **What it widens:** a stolen CURRENT cookie, used inside
+the window, gets an access token without invalidating the owner's copy (before, its rotation made the
+owner's copy the previous token). Bounded by the window, and the first use of the access token it mints
+records the receipt as ever. Log line: `Refresh answered without rotating`.
+
 **Every refusal of a refresh LOGS WHICH ONE IT WAS, at `warn`, because every one ends in a
 sign-out** - the token does not verify (with the error's class), the wrong token type, no session in
 the token, a replay, and the session row missing or expired. Until 2026-09-28 three of them were

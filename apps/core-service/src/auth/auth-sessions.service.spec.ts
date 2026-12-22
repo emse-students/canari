@@ -10,6 +10,8 @@ import {
   isPreviousTokenAnswerable,
   LEGACY_ROTATION_GRACE_SECONDS,
   RECEIPT_WHERE,
+  ROTATE_WHERE,
+  MIN_ROTATION_INTERVAL_SECONDS,
   SESSION_TTL_SECONDS,
   SWEEP_INTERVAL_MS,
   VISITOR_SESSION_TTL_SECONDS,
@@ -185,7 +187,7 @@ class FakeRepo {
   }
 }
 
-const UPDATE_WHERE = 'id = :id AND "tokenId" = :presented AND "expiresAt" > :now';
+const UPDATE_WHERE = ROTATE_WHERE;
 const DELETE_WHERE = '"userId" = :userId';
 const DELETE_DEVICE_WHERE = '"userId" = :userId AND "deviceId" = :deviceId';
 const DELETE_EXPIRED_VISITORS_WHERE = '"expiresAt" < :now AND visitor = true';
@@ -265,13 +267,18 @@ class FakeQueryBuilder {
       return Promise.resolve({ affected: 1 });
     }
     if (this.mode === 'update') {
-      const { id, presented, now } = this.params as {
+      const { id, presented, now, rotatedBefore } = this.params as {
         id: string;
         presented: string;
         now: Date;
+        rotatedBefore: Date;
       };
       const row = this.repo.rows.find(
-        (r) => r.id === id && r.tokenId === presented && r.expiresAt.getTime() > now.getTime()
+        (r) =>
+          r.id === id &&
+          r.tokenId === presented &&
+          r.expiresAt.getTime() > now.getTime() &&
+          (!r.rotatedAt || r.rotatedAt.getTime() <= rotatedBefore.getTime())
       );
       if (!row) return Promise.resolve({ affected: 0 });
       const { expiresAt, ...rest } = this.patch as Partial<AuthSession> & {
@@ -323,6 +330,13 @@ class FakeQueryBuilder {
 }
 
 /** Records every push ending the service queued, and every drain it started after a commit. */
+/** Pretends the last rotation happened past the minimum interval, so the next refresh rotates. */
+function ageRotation(repo: { rows: AuthSession[] }): void {
+  for (const r of repo.rows) {
+    if (r.rotatedAt) r.rotatedAt = new Date(r.rotatedAt.getTime() - 61_000);
+  }
+}
+
 function makeService(): {
   service: AuthSessionsService;
   repo: FakeRepo;
@@ -524,6 +538,7 @@ describe('AuthSessionsService', () => {
       const opened = await service.create('user-1');
       const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('setup');
+      ageRotation(repo);
       await service.rotate(opened.sessionId, first.tokenId, 'receipt');
       expect(repo.rows[0].tokenReceivedAt).toBeNull();
 
@@ -538,6 +553,7 @@ describe('AuthSessionsService', () => {
       const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('setup');
       await service.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
+      ageRotation(repo);
       const second = await service.rotate(opened.sessionId, first.tokenId, 'receipt');
       if (second.status !== 'rotated') throw new Error('setup');
 
@@ -569,12 +585,65 @@ describe('AuthSessionsService', () => {
       const again = await service.create('user-1');
       const r1 = await service.rotate(again.sessionId, again.tokenId, 'receipt');
       if (r1.status !== 'rotated') throw new Error('setup');
+      ageRotation(repo);
       await service.rotate(again.sessionId, r1.tokenId, 'receipt');
       await service.rotate(again.sessionId, again.tokenId, 'receipt');
       const olderLine = String(warn.mock.calls.at(-1)?.[0]);
       expect(olderLine).toContain('presented=older');
       expect(olderLine).toContain('currentReceivedAgo=never');
       warn.mockRestore();
+    });
+
+    describe('minimum interval between rotations (KILL-2)', () => {
+      it('does not rotate inside the interval: the same token answers and the same cookie keeps working', async () => {
+        const { service, repo } = makeService();
+        const opened = await service.create('user-1');
+        const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+        if (first.status !== 'rotated') throw new Error('setup');
+
+        // The relaunch after an unclean kill: it presents the token the last rotation issued.
+        const again = await service.rotate(opened.sessionId, first.tokenId, 'receipt');
+        expect(again.status).toBe('reissued');
+        if (again.status !== 'reissued') return;
+        expect(again.tokenId).toBe(first.tokenId);
+        expect(repo.rows[0].tokenId).toBe(first.tokenId);
+        expect(repo.rows[0].previousTokenId).toBe(opened.tokenId);
+
+        // And again: still the same credential, never two generations behind.
+        const third = await service.rotate(opened.sessionId, first.tokenId, 'receipt');
+        expect(third.status === 'reissued' && third.tokenId).toBe(first.tokenId);
+        expect(MIN_ROTATION_INTERVAL_SECONDS).toBe(60);
+      });
+
+      it('rotates as before once the interval has passed', async () => {
+        const { service, repo } = makeService();
+        const opened = await service.create('user-1');
+        const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+        if (first.status !== 'rotated') throw new Error('setup');
+        ageRotation(repo);
+
+        const second = await service.rotate(opened.sessionId, first.tokenId, 'receipt');
+        expect(second.status).toBe('rotated');
+        if (second.status !== 'rotated') return;
+        expect(second.tokenId).not.toBe(first.tokenId);
+        expect(repo.rows[0].previousTokenId).toBe(first.tokenId);
+      });
+
+      it('still detects the reuse of a token rotated out earlier, inside the interval too', async () => {
+        const { service, repo } = makeService();
+        const opened = await service.create('user-1');
+        const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
+        if (first.status !== 'rotated') throw new Error('setup');
+        ageRotation(repo);
+        const second = await service.rotate(opened.sessionId, first.tokenId, 'receipt');
+        if (second.status !== 'rotated') throw new Error('setup');
+
+        // The original token is two generations old: a replay, even though the last rotation is fresh.
+        expect((await service.rotate(opened.sessionId, opened.tokenId, 'receipt')).status).toBe(
+          'replayed'
+        );
+        expect(repo.rows).toHaveLength(0);
+      });
     });
 
     it('accepts the replaced token while the current one is unused and hands back the current one', async () => {
@@ -1102,6 +1171,7 @@ describe('AuthSessionsService', () => {
       // Two rotations: the original token is now neither current nor the one the last rotation replaced.
       const first = await service.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('expected a rotation');
+      ageRotation(repo);
       await service.rotate(opened.sessionId, first.tokenId, 'receipt');
 
       await expect(service.rotate(opened.sessionId, opened.tokenId, 'receipt')).resolves.toEqual({

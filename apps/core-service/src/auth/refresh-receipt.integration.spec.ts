@@ -259,6 +259,11 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
     const first = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
     if (first.status !== 'rotated') throw new Error('setup');
     await sessions.isLive(opened.sessionId, 'user-1', new Date(), first.tokenId);
+    // Past the minimum interval (MIN_ROTATION_INTERVAL_SECONDS), or the refresh would not rotate.
+    await ds.query(
+      `UPDATE auth_sessions SET "rotatedAt" = now() - interval '61 seconds' WHERE id = $1`,
+      [opened.sessionId]
+    );
     const second = await sessions.rotate(opened.sessionId, first.tokenId, 'receipt');
     if (second.status !== 'rotated') throw new Error('setup');
 
@@ -277,6 +282,10 @@ maybe('refresh rotation and its proof of receipt against PostgreSQL', () => {
       const first = await sessions.rotate(opened.sessionId, opened.tokenId, 'receipt');
       if (first.status !== 'rotated') throw new Error('setup');
 
+      await ds.query(
+        `UPDATE auth_sessions SET "rotatedAt" = now() - interval '61 seconds' WHERE id = $1`,
+        [opened.sessionId]
+      );
       const [, second] = await Promise.all([
         sessions.isLive(opened.sessionId, `racer-${i}`, new Date(), first.tokenId),
         sessions.rotate(opened.sessionId, first.tokenId, 'receipt'),

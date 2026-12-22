@@ -20,11 +20,12 @@ presents a token two generations old (`presented=older`) and signs out, at will.
 multi-tab desktop browser presented the token from BEFORE a rotation 85 minutes later (`presented=previous
 rotatedAgo=5095s`), so the hole bites without a kill too (which tab held the stale copy is unread).
 
-**Decided (owner, 2026-12-21):** do not rotate when the last rotation is under 60 s old. An Opus deep review judges it against replay detection before it merges, and it ships with a stable. Planned for 1.12.2, not built in #5095.
-
-**Candidate fix (the item to build, needs an Opus security review, ships with a stable):** do not rotate when the
-last rotation is younger than the grace window, so a client cannot fall two generations behind; weigh it against
-how strict replay detection is, since the window then also widens what a stolen cookie gets. The 2026-12-02
+**Decided (owner, 2026-12-21) and BUILT (this chantier, ships with a stable after an Opus security review):** the
+server does not rotate when the last rotation is under 60 s old (`MIN_ROTATION_INTERVAL_SECONDS`, the condition
+in the rotating `UPDATE`; [sessions](../sessions.md#rotation-replay-and-the-race)). Only the CURRENT token skips
+the rotation; reuse of any rotated-out token is classified as before. What is left: the rig's KILL-2 row on dev
+against the build, and the two cases below. For the record, the weighing: the window also widens what a stolen
+CURRENT cookie gets, by at most 60 s. The 2026-12-02
 receipt rule ([proof of receipt](../sessions.md#the-previous-token-is-answered-until-the-current-one-is-proven-received-2026-12-02))
 does not close it (a browser that used the new token and then lost the cookie commit still presents a previous
 one). Check: a core-service test where a refresh inside the window returns the current token unchanged, and the
