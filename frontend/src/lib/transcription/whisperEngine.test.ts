@@ -71,7 +71,7 @@ describe('runWhisper', () => {
     expect(env.useBrowserCache).toBe(false);
     const cache = env.customCache as { match: (k: string) => Promise<Response | undefined> };
     expect(
-      await cache.match('https://app.example/transcription/v1/whisper-small/config.json')
+      await cache.match('https://app.example/transcription/v2/whisper-small/config.json')
     ).toBeDefined();
     expect(await cache.match('https://huggingface.co/x/config.json')).toBeUndefined();
     const wasm = lib.env.backends.onnx.wasm as Record<string, unknown>;

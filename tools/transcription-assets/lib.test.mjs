@@ -44,3 +44,18 @@ describe('the manifest', () => {
     }
   });
 });
+
+describe('the manifest follows the onnxruntime-web the lockfile installs', () => {
+  // The runtime wasm is COPIED from the installed package and checked against the manifest's
+  // size and hash only at release time, in the image build. A dependency bump that forgets the
+  // manifest therefore passed every pull-request gate and failed the release (1.12.2-alpha.2,
+  // onnxruntime-web 1.31.0-dev to 1.31.1). This reads the exact pin, so that bump fails HERE.
+  const frontendPackage = JSON.parse(
+    readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../frontend/package.json'), 'utf8')
+  );
+  it('names the exact version package.json pins', () => {
+    const pin = frontendPackage.dependencies['onnxruntime-web'];
+    expect(pin).toMatch(/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/);
+    expect(manifest.ortPackageVersion).toBe(pin);
+  });
+});
