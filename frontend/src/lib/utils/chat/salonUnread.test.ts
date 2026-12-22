@@ -852,3 +852,132 @@ describe('a salon at mentions', () => {
     expect(parseSalonUnreadAnswer({ asOf: 1, counts: {} })?.mentionsOnly).toEqual([]);
   });
 });
+
+/**
+ * 2026-12-22: a live frame that names a salon re-reads THAT salon (`only`), through a request of
+ * its own; the batch stays for a cold start and a stream-back. A per-salon answer speaks for one
+ * salon, so nothing it does not name may move.
+ */
+describe('reconcileSalonUnreadFromServer - one salon (only)', () => {
+  beforeEach(() => resetSalonUnread());
+  const rawA = SALON.replace('channel_', '');
+  const rawB = OTHER.replace('channel_', '');
+
+  function scopedAsk(
+    map: Map<string, Conversation>,
+    fetchCounts: () => Promise<unknown>,
+    only: string | undefined
+  ) {
+    return reconcileSalonUnreadFromServer({
+      conversations: map,
+      selectedId: null,
+      userId: ME,
+      reason: 'test',
+      log: () => {},
+      fetchCounts,
+      ...(only ? { only } : {}),
+    });
+  }
+
+  it('applies the one salon and leaves every other count, level and proof alone', async () => {
+    const map = new Map([
+      [SALON, convo({ unreadCount: 0 })],
+      [OTHER, convo({ id: OTHER, unreadCount: 5, serverLastMessageId: 'keep' } as never)],
+    ]);
+    noteSalonStreamState(true);
+    await scopedAsk(map, async () => ({ asOf: 10, counts: { [rawA]: 2 } }), SALON);
+    expect(map.get(SALON)?.unreadCount).toBe(2);
+    // The batch would have zeroed OTHER (absent from counts) and cleared its proof.
+    expect(map.get(OTHER)?.unreadCount).toBe(5);
+    expect((map.get(OTHER) as { serverLastMessageId?: string }).serverLastMessageId).toBe('keep');
+  });
+
+  it('does not touch the muted set of the salons it does not name', async () => {
+    noteSalonNotificationLevel(OTHER, 'none');
+    const map = new Map([[SALON, convo()]]);
+    await scopedAsk(map, async () => ({ asOf: 10, counts: {}, muted: [rawA] }), SALON);
+    expect(isSalonMuted(SALON)).toBe(true);
+    // The batch answer would have unmuted OTHER (not in its muted list); a salon answer cannot.
+    expect(isSalonMuted(OTHER)).toBe(true);
+    await scopedAsk(map, async () => ({ asOf: 11, counts: {}, muted: [] }), SALON);
+    expect(isSalonMuted(SALON)).toBe(false);
+    expect(isSalonMuted(OTHER)).toBe(true);
+  });
+
+  it('never joins the batch on the wire, nor offers itself to one', async () => {
+    const map = new Map([[SALON, convo()]]);
+    let batchCalls = 0;
+    let salonCalls = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const batch = scopedAsk(
+      map,
+      async () => {
+        batchCalls++;
+        await gate;
+        return { asOf: 1, counts: {} };
+      },
+      undefined
+    );
+    await Promise.resolve();
+    const one = scopedAsk(
+      map,
+      async () => {
+        salonCalls++;
+        return { asOf: 2, counts: { [rawA]: 1 } };
+      },
+      SALON
+    );
+    await one;
+    expect(salonCalls).toBe(1);
+    // A batch asked while only the per-salon one ran would find nothing to join; asked now it joins
+    // the REAL batch still waiting.
+    let batchJoins = 0;
+    const joiner = scopedAsk(
+      map,
+      async () => {
+        batchJoins++;
+        return { asOf: 3, counts: {} };
+      },
+      undefined
+    );
+    release();
+    await Promise.all([batch, joiner]);
+    expect(batchCalls).toBe(1);
+    expect(batchJoins).toBe(0);
+  });
+
+  it('bounds the clear of its own salon without raising the bound of every salon', async () => {
+    const map = new Map([
+      [SALON, convo()],
+      [OTHER, convo({ id: OTHER })],
+    ]);
+    await scopedAsk(map, async () => ({ asOf: 7000, counts: {} }), SALON);
+    expect(communityUnreadUpTo(map, [SALON])).toBe(7000);
+    expect(communityUnreadUpTo(map, [OTHER])).toBe(0);
+  });
+
+  it('keeps an arrival ledger per salon: another salon never borrows a running answer', async () => {
+    const asked: string[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const first = noteUncountedSalonArrival(
+      rawA,
+      async () => {
+        asked.push(rawA);
+        await gate;
+      },
+      () => {}
+    );
+    const second = noteUncountedSalonArrival(
+      rawB,
+      async () => {
+        asked.push(rawB);
+      },
+      () => {}
+    );
+    release();
+    await Promise.all([first, second]);
+    expect(asked.sort()).toEqual([rawA, rawB].sort());
+  });
+});

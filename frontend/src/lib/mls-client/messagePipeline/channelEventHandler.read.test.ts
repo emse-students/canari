@@ -188,7 +188,10 @@ describe('channelEventHandler - channel.read', () => {
       },
       { ...ctx(conversations), onSalonUnreadCleared }
     );
-    expect(onSalonUnreadCleared).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'ws' });
+    expect(onSalonUnreadCleared).toHaveBeenCalledExactlyOnceWith({
+      workspaceId: 'ws',
+      channelIds: ['c1'],
+    });
     expect(conversations.get('channel_c1')).toEqual({
       id: 'channel_c1',
       unreadCount: 2,

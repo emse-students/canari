@@ -906,6 +906,20 @@ export class ChannelsController {
     return { at: moved?.at ?? null };
   }
 
+  /**
+   * ONE salon's unread count, in the batch's own answer shape (`{ asOf, counts, muted, ... }`
+   * restricted to `:channelId`): what a live frame naming a salon re-reads instead of every salon.
+   * A salon the caller may not read is absent from `counts`, exactly as in the batch.
+   */
+  @UseGuards(NginxAuthGuard)
+  @Get(':channelId/unread-count')
+  getSalonUnreadCount(
+    @Headers('x-user-id') xUserId: string,
+    @Param('channelId') channelId: string
+  ) {
+    return this.service.listUnreadCounts(xUserId.trim().toLowerCase(), channelId.toLowerCase());
+  }
+
   /** Every current reader's read mark on the salon, `{ [userId]: epochMs }`. */
   @UseGuards(NginxAuthGuard)
   @Get(':channelId/read-marks')

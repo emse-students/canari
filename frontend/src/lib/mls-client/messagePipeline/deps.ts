@@ -129,7 +129,7 @@ export interface MessageHandlerDeps {
    * (one request), because the server's own count is the only one that knows what the clear covered
    * on a device that holds different messages.
    */
-  onSalonUnreadCleared?: (event: { workspaceId: string }) => void;
+  onSalonUnreadCleared?: (event: { workspaceId: string; channelIds: string[] }) => void;
   /**
    * A live salon message this device could not OPEN (its seed has not landed, most often: a salon
    * granted or a community joined a moment ago), from another member and not silent. Its row is not

@@ -1487,11 +1487,7 @@ export function useChannelWorkspaces() {
    * this account cleared a community on another device (`channel.unread.cleared`), and to put the
    * truth back when a clear from here was refused. One request whatever the number of salons.
    */
-  function refreshSalonUnread(
-    ctx: ChannelWorkspaceContext,
-    reason: string,
-    opts: { joinInFlight?: boolean } = {}
-  ): Promise<void> {
+  function refreshSalonUnread(ctx: ChannelWorkspaceContext, reason: string): Promise<void> {
     return reconcileSalonUnreadFromServer({
       conversations: ctx.conversations,
       // The salon being READ, not the bare selection (`conversationBeingRead`).
@@ -1504,13 +1500,39 @@ export function useChannelWorkspaces() {
         ),
       log: ctx.log,
       reason,
-      ...opts,
+    });
+  }
+
+  /**
+   * Asks the server for ONE salon's unread count and applies it: what a live frame naming the salon
+   * raises (an arrival not opened here, a clear made on another device that moved only this salon).
+   * The batch (`refreshSalonUnread`) stays for a cold start and a stream-back, where no salon is named.
+   */
+  function refreshSalonUnreadFor(
+    ctx: ChannelWorkspaceContext,
+    channelId: string,
+    reason: string
+  ): Promise<void> {
+    const raw = channelId.replace(/^channel_/, '');
+    return reconcileSalonUnreadFromServer({
+      conversations: ctx.conversations,
+      selectedId: conversationBeingRead(ctx.getSelectedConversationId?.()),
+      userId: currentUserId() ?? '',
+      fetchCounts: () => service.getSalonUnreadCount(raw),
+      settleOwedMarks: () =>
+        flushSalonReadMarks(currentUserId() ?? '', (id, at, serverAt) =>
+          service.advanceReadMark(id, at, serverAt)
+        ),
+      log: ctx.log,
+      reason,
+      only: `channel_${raw.toLowerCase()}`,
     });
   }
 
   /**
    * A live message of salon `channelId` could not be opened here, so nothing counted it: its badge
-   * is the server's count, asked by a request sent AFTER it arrived (`noteUncountedSalonArrival`).
+   * is the server's count of THAT salon, asked by a request sent AFTER it arrived
+   * (`noteUncountedSalonArrival`).
    */
   function refreshSalonUnreadForUncountedArrival(
     ctx: ChannelWorkspaceContext,
@@ -1519,9 +1541,11 @@ export function useChannelWorkspaces() {
     return noteUncountedSalonArrival(
       channelId,
       () =>
-        refreshSalonUnread(ctx, `salon ${channelId.slice(0, 8)} arrival not opened here`, {
-          joinInFlight: false,
-        }),
+        refreshSalonUnreadFor(
+          ctx,
+          channelId,
+          `salon ${channelId.slice(0, 8)} arrival not opened here`
+        ),
       ctx.log
     );
   }
@@ -3311,6 +3335,7 @@ export function useChannelWorkspaces() {
     retryFailedListing,
     /** Re-reads every salon's unread count from the server (one request). */
     refreshSalonUnread,
+    refreshSalonUnreadFor,
     refreshSalonUnreadForUncountedArrival,
     /** "Marquer tout comme lu" on a community: every salon's badge, one request, no receipt. */
     markCommunityRead,

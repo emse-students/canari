@@ -29,7 +29,9 @@ A DM, group or self thread counts locally: foreign rows newer than the read poin
 
 `GET /api/channels/unread-counts` (`listUnreadCounts`) answers `{ asOf, counts, muted, mentionsOnly, lastAt, lastId }`. For each salon the caller may read, it counts the rows that are not `silent`, not the caller's own, and newer than the latest of: the caller's read mark, the caller's private `clearedMarks` entry, the caller's membership date and `UNREAD_TRACKED_SINCE_MS` (a floor, so history older than read marks is not called unread). Comparisons are on whole milliseconds. `asOf` is taken right before the count, on the server clock.
 
-The client asks (`reconcileSalonUnreadFromServer`) after every community load and every return of the socket. `reconcileSalonUnread` then sets each salon's count to:
+The client asks (`reconcileSalonUnreadFromServer`) after every community load and every return of the socket.
+
+**An event that names a salon re-reads that salon alone (2026-12-22).** `GET /api/channels/:channelId/unread-count` answers the same shape for one salon, and `reconcileSalonUnreadFromServer({ only })` applies it: only that salon's count, level (`muted`/`mentionsOnly`), activity time and last-message proof move, never another salon's (the batch zeroes every salon it does not name; a one-salon answer must not). The per-salon request never joins the batch on the wire nor offers itself to one, and its `asOf` bounds only its own salon in `communityUnreadUpTo` (`salonAppliedAsOf`), never the account-wide `lastAppliedAsOf`. Callers, enumerated: the community load, the stream coming back and a refused clear read the BATCH (no salon is named, or many); an arrival that could not be opened, and a `channel.unread.cleared` frame whose `cleared` map names exactly one salon, read ONE salon (`refreshSalonUnreadFor`); a frame naming several salons (the usual community clear) is one batch, cheaper than a request each. No TTL, no clock. Tests: `salonUnread.test.ts` ("one salon"), `useChannelWorkspaces.svelte.test.ts` ("which unread read an event asks"). `reconcileSalonUnread` then sets each salon's count to:
 
 `server count + live rows with serverTimestamp > asOf that are unread and would count`
 
@@ -72,11 +74,11 @@ The "member added" row is an encrypted row, so the server cannot tell it from a 
 
 ### A message that arrives before its seed
 
-A salon granted, or a community joined, a moment ago may not yet hold the key seed of the messages sent right after: the frame cannot be opened, is reported unreadable and is dropped, and the repair's history load never touches `unreadCount`. So the frame states in the clear what the count needs (`senderId`, `silent`); an unopened frame from another member that is not silent calls `onSalonArrivalUncounted` (`mls-client/messagePipeline/channelEventHandler.ts`), which runs `noteUncountedSalonArrival` and asks the server for the count (`refreshSalonUnreadForUncountedArrival`).
+A salon granted, or a community joined, a moment ago may not yet hold the key seed of the messages sent right after: the frame cannot be opened, is reported unreadable and is dropped, and the repair's history load never touches `unreadCount`. So the frame states in the clear what the count needs (`senderId`, `silent`); an unopened frame from another member that is not silent calls `onSalonArrivalUncounted` (`mls-client/messagePipeline/channelEventHandler.ts`), which runs `noteUncountedSalonArrival` and asks the server for THAT salon's count (`refreshSalonUnreadForUncountedArrival`, one request to `GET /api/channels/:id/unread-count`, not the batch).
 
 - It is not a local `+1`: a tally of rows nobody can show yet would need its own ledger against a re-delivered frame and the repair's load, and the server's count already is that ledger.
-- The request never joins one already on the wire (`joinInFlight: false`), because that one may have been counted before the row existed.
-- A burst costs at most two requests: the one running, and one more if an arrival came during it (a flag and a loop).
+- The request never joins one already on the wire (a per-salon request is always its own), because that one may have been counted before the row existed.
+- A burst costs at most two requests PER SALON: the one running, and one more if an arrival came during it (a flag and a loop, one ledger per salon in `uncountedAsks`).
 
 ### A community joined in-session is listed whole
 
@@ -138,7 +140,7 @@ Clearing a badge is not reading, so no receipt moves. The clear writes a private
 |---|---|
 | Local clear | `markCommunityRead`: `communityUnreadUpTo` then `clearSalonUnreadLocally` (the count only falls, the watermark is untouched) |
 | Request | `POST /api/channels/workspaces/:workspaceId/unread/clear { upTo }` -> `clearWorkspaceUnread`: one `UPDATE` for every salon the caller may read (`canAccessChannel`) |
-| Other devices | event `channel.unread.cleared` to the caller alone; each device re-reads `unread-counts`, plus one silent `channel_read` push per salon that moved to dismiss banners |
+| Other devices | event `channel.unread.cleared` to the caller alone; each device re-reads the counts (the one salon if the frame names one, else `unread-counts`), plus one silent `channel_read` push per salon that moved to dismiss banners |
 | Refusal | a toast and a re-read of the server's counts |
 
 `upTo` is the later of the last applied server count's `asOf` and the newest message held in those salons, both on the server clock. On the server:

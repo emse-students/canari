@@ -119,6 +119,13 @@ history pages fill with non-silent rows first. Clients merge frames last-write-w
 - `POST /workspaces/:workspaceId/unread/clear { upTo }` raises `channel_members."clearedMarks"`
   (migration 082, raw SQL only) to `LEAST(upTo, newest createdAt)`; it never touches `readMarks` and
   publishes only `channel.unread.cleared` to the caller.
+- `GET /api/channels/:channelId/unread-count` (2026-12-22) is the same read for ONE salon: `listUnreadCounts(userId, channelId)`, the same
+  rules and the same answer shape restricted to that salon (so `muted`, `mentionsOnly`, `lastAt`, `lastId` name it
+  or are empty). A salon the caller may not read, one outside their communities, or an unknown id is simply
+  absent (`counts: {}`), exactly what the batch says of it: the route confirms nothing about a salon the
+  caller cannot see. Two reads at most (the channel row, the caller's membership of its community), never the
+  community's whole salon list. What a live frame naming a salon re-reads; the batch stays for a cold start and a
+  stream-back. Test: `channel-unread-counts.spec.ts` ("one salon").
 - `GET /api/channels/unread-counts` answers `{ asOf, counts, muted, mentionsOnly, lastAt, lastId }`: per
   readable salon (`canAccessChannel`) the non-`silent`, non-own rows newer than the later of the
   caller's read mark, cleared mark, membership date and `UNREAD_TRACKED_SINCE_MS`. A salon at level

@@ -492,7 +492,9 @@ export async function handleChannelEvent(event: any, ctx: ChannelEventContext): 
     log(
       `[CHANNEL_CLEAR] community ${workspaceId.slice(0, 8)} cleared on a device of this account (${Object.keys(data.cleared || {}).length} salon(s)) - re-reading counts`
     );
-    onSalonUnreadCleared?.({ workspaceId });
+    // The salons whose mark moved, as the clearing device named them: the receiver re-reads those
+    // alone when it is one, the batch otherwise (an older server names none).
+    onSalonUnreadCleared?.({ workspaceId, channelIds: Object.keys(data.cleared || {}) });
     return;
   }
 
