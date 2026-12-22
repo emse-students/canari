@@ -368,16 +368,6 @@ export async function getForm(id: string): Promise<Form> {
   return JSON.parse(text) as Form;
 }
 
-/** Updates a form's metadata and questions. Requires owner, co-owner, or MANAGE_FORMS flag. */
-export async function updateForm(id: string, payload: CreateFormPayload): Promise<Form> {
-  const res = await apiFetch(`${socialUrl()}/api/forms/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify(packWhenOverBudget(payload, 'updateForm')),
-  });
-  if (!res.ok) throw await refusal(res, 'Failed to update form');
-  return res.json();
-}
-
 /** Reads the unpublished revision of a form (managers only). */
 export async function getFormDraft(id: string): Promise<FormDraft> {
   const res = await apiFetch(`${socialUrl()}/api/forms/${id}/draft`);

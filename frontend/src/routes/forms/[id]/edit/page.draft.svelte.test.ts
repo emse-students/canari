@@ -37,7 +37,6 @@ const api = vi.hoisted(() => ({
     saveId: null as string | null,
   },
   getFormDraft: vi.fn(),
-  updateForm: vi.fn(async (_id: string, _payload: unknown) => ({ id: 'f1' })),
   saveFormDraft: vi.fn(async (_id: string, base: number, _doc: unknown) => ({
     revision: base + 1,
     savedAt: 'now',
@@ -63,7 +62,6 @@ vi.mock('$lib/forms/api', async (orig) => ({
     closedAt: api.closedAt,
   }),
   getFormDraft: api.getFormDraft.mockImplementation(async () => api.revision),
-  updateForm: api.updateForm,
   getSubmissions: async () => [],
   saveFormDraft: api.saveFormDraft,
   publishFormDraft: api.publishFormDraft,

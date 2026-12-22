@@ -1756,8 +1756,8 @@ const FORGIVE_CASES = [
     { clean: false, unmatched: 20 },
   ],
   [
-    'a login that skipped PKCE is not forgiven by the fresh-client needle',
-    [['log', '[10:01:02] [A] login returnTo=/ uri=https://dev.example/callback flow=code pkce=none']],
+    'a login line naming a method other than S256 is not forgiven by the fresh-client needle',
+    [['log', '[10:01:02] [A] login returnTo=/ uri=https://dev.example/callback flow=code pkce=plain']],
     FRESH_CLIENT_NARRATION,
     { clean: false, unmatched: 6 },
   ],
