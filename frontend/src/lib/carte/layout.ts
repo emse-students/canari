@@ -609,7 +609,7 @@ export function findUnitOverlaps(units: { assoId: string; shapes: InkShape[] }[]
 /**
  * Picks the members a unit actually shows: the first one is drawn as the president card at the
  * blob's bottom, the next {@link MAX_BUREAU} fan out over its top arc. An explicit
- * {@link PositionedBubble.selectedBureau} wins; otherwise the association's admins are used.
+ * {@link PositionedBubble.selectedBureau} wins; otherwise the board (members holding MANAGE_MEMBERS, `isAdmin`) is used.
  *
  * Shared with the publisher so the showcase shows the same faces in the same slots as the poster.
  */

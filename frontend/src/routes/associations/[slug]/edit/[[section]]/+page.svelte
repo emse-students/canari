@@ -196,7 +196,7 @@
     mayEnterEditArea({
       isGlobalAdmin: isGlobalAdminUser,
       isSuperAdmin: isSuperAdminUser,
-      isMemberAdmin: !!myMembership?.isAdmin,
+      memberPermissions: myMembership?.permissions,
     })
   );
   $effect(() => {
@@ -266,7 +266,7 @@
       const canEdit = mayEnterEditArea({
         isGlobalAdmin: isGlobalAdmin(),
         isSuperAdmin: isSuperAdminUser,
-        isMemberAdmin: !!mine?.isAdmin,
+        memberPermissions: mine?.permissions,
       });
       if (!canEdit) {
         await goto(resolve(`associations/${encodeURIComponent(slug)}`));

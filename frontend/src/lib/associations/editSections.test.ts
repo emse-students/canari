@@ -320,11 +320,15 @@ describe('which sections a reader may open', () => {
   // F2: a BDE governing a list (its super-admin) enters the area without being a member - it may
   // delete its lists (owner, 2026-11-02); a member with no right and a stranger may not.
   it('admits a global admin, the BDE governing the entity and its own officers, nobody else', () => {
-    const base = { isGlobalAdmin: false, isSuperAdmin: false, isMemberAdmin: false };
+    const base = { isGlobalAdmin: false, isSuperAdmin: false, memberPermissions: null };
     expect(mayEnterEditArea(base)).toBe(false);
     expect(mayEnterEditArea({ ...base, isSuperAdmin: true })).toBe(true);
     expect(mayEnterEditArea({ ...base, isGlobalAdmin: true })).toBe(true);
-    expect(mayEnterEditArea({ ...base, isMemberAdmin: true })).toBe(true);
+    expect(mayEnterEditArea({ ...base, memberPermissions: 0 })).toBe(false);
+    // A member holding only a non-board right enters: the roster `isAdmin` (MANAGE_MEMBERS) is not the gate.
+    expect(
+      mayEnterEditArea({ ...base, memberPermissions: AssociationPermissionFlag.PROPOSE_EVENT })
+    ).toBe(true);
   });
 
   it('gives a global admin every section', () => {

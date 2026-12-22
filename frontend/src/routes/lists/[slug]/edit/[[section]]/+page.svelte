@@ -138,7 +138,7 @@
     mayEnterEditArea({
       isGlobalAdmin: isGlobalAdminUser,
       isSuperAdmin: isSuperAdminUser,
-      isMemberAdmin: !!myMembership?.isAdmin,
+      memberPermissions: myMembership?.permissions,
     })
   );
   $effect(() => {
@@ -188,7 +188,7 @@
       const canEdit = mayEnterEditArea({
         isGlobalAdmin: isGlobalAdmin(),
         isSuperAdmin: superAdminOf.includes(a.id),
-        isMemberAdmin: !!mine?.isAdmin,
+        memberPermissions: mine?.permissions,
       });
       if (!canEdit) {
         console.warn('[lists/edit] not admitted to the edit area, to the public page', a.id);

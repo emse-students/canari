@@ -41,8 +41,7 @@
             <div class="min-w-0 flex-1">
               <p class="text-text-main truncate text-sm font-bold">{mb.name}</p>
               <p class="text-text-muted mt-0.5 text-xs">
-                {mb.role}{#if mb.isAdmin}
-                  · Admin{/if}
+                {mb.role}
               </p>
             </div>
             <Building2 size={16} class="text-text-muted shrink-0" />

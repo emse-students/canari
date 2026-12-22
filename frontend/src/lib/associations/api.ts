@@ -85,6 +85,16 @@ export function hasPermissionFlag(permissions: number, flag: AssociationPermissi
 }
 
 /**
+ * Whether a member holds ANY right on an association: the "may open its management area" test,
+ * shared by the association page's Manage link and both edit pages' redirect. NOT the board
+ * (`AssociationMember.isAdmin`, MANAGE_MEMBERS only): a member holding just PROPOSE_EVENT manages
+ * something and must get in.
+ */
+export function holdsAnyRight(permissions: number | null | undefined): boolean {
+  return (permissions ?? 0) > 0;
+}
+
+/**
  * Flags a cross-association super-admin (a BDE member holding `MANAGE_ASSO`) does NOT inherit on
  * an association they are not a member of. Mirrors the backend `SUPER_ADMIN_EXCLUDED_FLAGS`, which
  * carries the reasoning: `MANAGE_ASSO` grants administration, and neither an association's bank
@@ -264,7 +274,7 @@ export interface AssociationMember {
   /** Family name from the users mirror - the key any roster ordered like a directory sorts on. */
   lastName: string | null;
   role: string;
-  /** True if the member has at least one permission flag set. */
+  /** True if the member is on the board: holds MANAGE_MEMBERS (the bureau). NOT "holds any right" - read `permissions` for that. */
   isAdmin: boolean;
   /** Full bitmask - only present when the caller holds MANAGE_MEMBERS. */
   permissions?: number;

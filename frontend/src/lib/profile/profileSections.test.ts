@@ -21,7 +21,6 @@ const row = (
   slug: id,
   logoUrl: null,
   role: 'Membre',
-  isAdmin: false,
   type,
   promo,
 });

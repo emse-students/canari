@@ -195,7 +195,7 @@ export function buildPosterModel(
   const bubbleOf = (a: Association): PosterBubble => {
     const roster = membersByAsso[a.id] ?? [];
     const president = findPresident(roster);
-    // Bureau = admins other than the president (keeps roster order, after the first row).
+    // Bureau = board members (MANAGE_MEMBERS, `isAdmin`) other than the president (keeps roster order, after the first row).
     const bureau = roster
       .slice(1)
       .filter((mem) => mem.isAdmin)

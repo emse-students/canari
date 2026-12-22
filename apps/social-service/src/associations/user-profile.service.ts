@@ -23,7 +23,6 @@ export interface UserMembershipRow {
   slug: string;
   logoUrl: string | null;
   role: string;
-  isAdmin: boolean;
   /** 'association' or 'list' - lets the client hide finished campaign lists. */
   type: 'association' | 'list' | 'institution';
   /** Lists only: campaign year; null for associations. */
@@ -84,7 +83,6 @@ export class UserProfileService {
           slug: a.slug,
           logoUrl: a.logoUrl ?? null,
           role: m.role,
-          isAdmin: (m.permissions ?? 0) > 0,
           type: a.type,
           promo: a.promo ?? null,
         };

@@ -140,6 +140,7 @@ import {
   ANY_TYPE_EXCLUDED_FLAGS,
   AssociationMember,
   AssociationPermissionFlag,
+  isBoardMember,
   SUPER_ADMIN_EXCLUDED_FLAGS,
   typeExcludedFlags,
 } from './entities/association-member.entity';
@@ -2002,7 +2003,7 @@ export class AssociationsService {
 
   /**
    * Lists all members of an association.
-   * Returns `isAdmin` (permissions > 0) for public callers; the raw `permissions`
+   * Returns `isAdmin` (the board: holds MANAGE_MEMBERS, {@link isBoardMember}) for every caller; the raw `permissions`
    * bitmask is included for every member when `includePermissions` is true (caller has
    * MANAGE_MEMBERS), and always for the caller's own row so the client can gate UI correctly.
    */
@@ -2029,7 +2030,7 @@ export class AssociationsService {
         associationId: r.m_associationId,
         userId: r.m_userId,
         role: r.m_role,
-        isAdmin: permissions > 0,
+        isAdmin: isBoardMember(permissions),
         createdAt: r.m_createdAt,
         displayName: r.displayName || null,
         // The name PARTS, alongside the joined-up one. A caller that has to order a roster the way
@@ -2079,7 +2080,7 @@ export class AssociationsService {
       .map((r) => ({
         id: r.m_id,
         role: r.m_role,
-        isAdmin: Number(r.m_permissions ?? 0) > 0,
+        isAdmin: isBoardMember(Number(r.m_permissions ?? 0)),
         // The same precedence every other surface uses - this line built its own, preferring
         // `displayName`, so the vitrine could name a member differently from the app.
         displayName: formatUserDisplayNameFromRaw(r as Record<string, unknown>) || null,

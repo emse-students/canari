@@ -16,6 +16,7 @@ import {
   AssociationPermissionFlag,
   TYPE_EXCLUDED_FLAGS,
   grantableFlags,
+  holdsAnyRight,
   INSTITUTION_PLATFORM_ADMIN_FLAGS,
   mayActOnAssociation,
   PUBLISHER_PRESET,
@@ -188,9 +189,10 @@ export function editRights(
 export function mayEnterEditArea(ctx: {
   isGlobalAdmin: boolean;
   isSuperAdmin: boolean;
-  isMemberAdmin: boolean;
+  /** The caller's own roster bitmask (null when not a member) - never the board flag. */
+  memberPermissions: number | null | undefined;
 }): boolean {
-  return ctx.isGlobalAdmin || ctx.isSuperAdmin || ctx.isMemberAdmin;
+  return ctx.isGlobalAdmin || ctx.isSuperAdmin || holdsAnyRight(ctx.memberPermissions);
 }
 
 /**

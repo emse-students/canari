@@ -183,3 +183,14 @@ export class AssociationMember {
   @CreateDateColumn()
   createdAt: Date;
 }
+
+/**
+ * Whether a permission bitmask makes its holder part of the "bureau" (the board): the members who
+ * MANAGE THE ROSTER (`MANAGE_MEMBERS`). Owner, 2026-12-22: holding ANY right (a lone PROPOSE_EVENT)
+ * said nothing about who runs the association now that rights are fine-grained. The ONE predicate
+ * behind the roster `isAdmin` field - the cartography's default bureau and the public showcase's
+ * board badge; never an `> 0` test per call site. It is a display notion: no server check reads it.
+ */
+export function isBoardMember(permissions: number | null | undefined): boolean {
+  return ((permissions ?? 0) & AssociationPermissionFlag.MANAGE_MEMBERS) !== 0;
+}

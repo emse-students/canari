@@ -702,7 +702,7 @@ export class AssociationsController {
 
   /**
    * Lists members of an association.
-   * Returns `permissions` bitmask only when the caller holds `MANAGE_MEMBERS`; otherwise only `isAdmin` (boolean).
+   * Returns `permissions` bitmask only when the caller holds `MANAGE_MEMBERS`; otherwise only `isAdmin` (boolean: holds MANAGE_MEMBERS, the board).
    */
   @UseGuards(NginxAuthGuard)
   @Get(':id/members')

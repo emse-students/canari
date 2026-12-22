@@ -11,6 +11,7 @@
     getAssociationBySlug,
     listMembers,
     hasPermissionFlag,
+    holdsAnyRight,
     getMyBdeReach,
     leaveAssociation,
     type BdeReach,
@@ -130,7 +131,7 @@
   let canManage = $derived(
     isGlobalAdmin() ||
       (!!asso && bdeReach.manageAsso.includes(asso.id)) ||
-      (!!myMembership && myMembership.isAdmin)
+      holdsAnyRight(myMembership?.permissions)
   );
   /** Whether the current user holds PROPOSE_EVENT as a MEMBER of this association. */
   let holdsProposeEvent = $derived(

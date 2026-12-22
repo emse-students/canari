@@ -12,7 +12,10 @@ export interface PublicMember {
   /** The roster row's own random id: one line of one public roster, the showcase's list key. */
   id: string;
   role: string | null;
-  /** Whether the member holds any permission on the association - the showcase's "board". */
+  /**
+   * Whether the member is on the board: holds MANAGE_MEMBERS (`isBoardMember`). The wire name is
+   * kept for the showcase; it meant "holds any permission" until 2026-12-22.
+   */
   isAdmin: boolean;
   displayName: string | null;
   firstName: string | null;
