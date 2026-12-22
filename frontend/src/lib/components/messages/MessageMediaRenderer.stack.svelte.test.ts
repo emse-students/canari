@@ -433,6 +433,11 @@ describe('the download left the thumbnail', () => {
   });
 });
 
+function openViewerBar(): void {
+  document.querySelector<HTMLButtonElement>('[data-viewer-reactions-open]')!.click();
+  flushSync();
+}
+
 describe('reacting inside the viewer of a stack', () => {
   it('reacts to the WHOLE send, whichever photo is on screen', () => {
     const { lead, stack } = stackOf(3);
@@ -444,6 +449,9 @@ describe('reacting inside the viewer of a stack', () => {
     });
     document.querySelector<HTMLButtonElement>('button:has(> img)')!.click();
     flushSync();
+    // The bar is closed on entry (owner, 2026-12-22): the smiley opens it.
+    expect(document.querySelector('[data-viewer-reactions]')).toBeNull();
+    openViewerBar();
     expect(document.querySelector('[data-viewer-reactions]')).not.toBeNull();
     document
       .querySelector<HTMLButtonElement>(`button[aria-label="${m.media_lightbox_next_aria()}"]`)!
@@ -459,6 +467,7 @@ describe('reacting inside the viewer of a stack', () => {
     render({ mediaRef: lead, mediaStack: stack, onReactSend: () => {}, reactedByMe: ['❤️'] });
     document.querySelector<HTMLButtonElement>('button:has(> img)')!.click();
     flushSync();
+    openViewerBar();
     const pressed = [...document.querySelectorAll('[data-viewer-reactions] button')].filter(
       (b) => b.getAttribute('aria-pressed') === 'true'
     );
@@ -479,5 +488,59 @@ describe('reacting inside the viewer of a stack', () => {
     const { lead, stack } = stackOf(2, { batchCount: 4 });
     render({ mediaRef: lead, mediaStack: stack });
     expect(document.querySelector('[data-media-stack-count]')?.textContent?.trim()).toBe('4');
+  });
+});
+
+describe('an open reaction bar and a stack media', () => {
+  const barsOnScreen = () =>
+    document.querySelectorAll('[data-viewer-reactions], [data-quick-reactions]').length;
+
+  /** A REAL sheet whose owner follows its close, as the bubble does. */
+  function openSheet(onClosed: () => void): void {
+    const props = $state({
+      visible: true,
+      onClose: () => {
+        props.visible = false;
+        onClosed();
+      },
+      isOwn: false,
+    });
+    const sheet = mount(MessageMobileActions, { target: document.body, props });
+    mounted.push(() => unmount(sheet, { outro: false }));
+    flushSync();
+  }
+
+  it('a touch on a media of the stack closes the real sheet, and opening the viewer closes none twice', () => {
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack, onReactSend: () => {} });
+    let closed = 0;
+    openSheet(() => closed++);
+    const media = document.querySelector<HTMLButtonElement>('button:has(> img)')!;
+    media.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    flushSync();
+    expect(closed).toBe(1);
+    media.click();
+    flushSync();
+    expect(closed).toBe(1);
+    expect(document.querySelector('[data-viewer-reactions]')).toBeNull();
+  });
+
+  it('the sheet and the viewer bar never coexist, whichever opens second', () => {
+    const { lead, stack } = stackOf(3);
+    render({ mediaRef: lead, mediaStack: stack, onReactSend: () => {} });
+    document.querySelector<HTMLButtonElement>('button:has(> img)')!.click();
+    flushSync();
+    let closed = 0;
+    openSheet(() => closed++);
+    expect(barsOnScreen()).toBe(1);
+    // The viewer's bar opens second: the sheet is closed by it (click only, no pointer).
+    openViewerBar();
+    expect(closed).toBe(1);
+    expect(document.querySelector('[data-viewer-reactions]')).not.toBeNull();
+    // A sheet opens second: the viewer's bar is closed by it.
+    openSheet(() => closed++);
+    expect(document.querySelector('[data-viewer-reactions]')).toBeNull();
+    expect(document.querySelector('[data-quick-reactions]')).not.toBeNull();
+    expect(closed).toBe(1);
   });
 });
