@@ -1,6 +1,9 @@
-# The base production's frontend image is built on (infrastructure/local/Dockerfile.frontend, held
-# equal by deploy-replace.test.sh), so the fixture's frontend is the nginx production runs.
-FROM nginx:stable-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+# The base production's frontend image is built on: NOT written here. deploy-rolling.test.sh reads the
+# FROM line of infrastructure/local/Dockerfile.frontend and passes it as NGINX_IMAGE, so a Dependabot
+# digest bump of that file is the only edit (deploy-replace.test.sh asserts this line stays a bare
+# ${NGINX_IMAGE}). No default on purpose: a build without the argument fails instead of drifting.
+ARG NGINX_IMAGE
+FROM ${NGINX_IMAGE}
 ARG VERSION
 # frontend.conf reads the target lists; frontend-upstream-lists.conf is an image of 1.6.2 (its
 # `upstream` lists), frontend-pre-rotation.conf one from before any list.
