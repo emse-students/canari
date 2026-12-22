@@ -1,4 +1,7 @@
 /**
+ * Lucide paths (ISC licence, lucide.dev), except `mine` and the plain shapes (`bubble`, `calendar`, `send` and
+ * the like), which are drawn here on the same grid.
+ *
  * THE SMALL PATTERNS OF THE DECORATED BACKDROPS: five per section, drawn as outlines on a 24 x 24
  * grid (stroke widths and colours come from CSS tokens, never from here).
  *
