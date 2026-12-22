@@ -253,8 +253,9 @@
               class="text-text-muted mb-1 px-1 text-xs font-bold {today ? 'text-accent-text' : ''}"
             >
               {dayHeadingLabel(group.date, localeTag)}{#if today}
-                <span class="ml-1 font-semibold normal-case">· {m.calendar_upcoming_today()}</span
-                >{/if}
+                <span class="ml-1 font-semibold normal-case">
+                  · {m.calendar_upcoming_today()}
+                </span>{/if}
             </h3>
             {#if group.events.length === 0}
               <EmptyState layout="inline" titleLevel="p" title={m.calendar_phone_today_empty()} />

@@ -227,9 +227,9 @@
       <span class="w-28 shrink-0 px-1 font-bold">{m.form_criterion_others()}</span>
       <span class="min-w-0 flex-1 text-xs">{m.form_criterion_others_hint()}</span>
       {#if oneGroupOnly && dimension.buckets.length >= 1}
-        <span class="shrink-0 text-xs" data-testid="one-group-only"
-          >{m.form_criterion_multiple_choice_one_group()}</span
-        >
+        <span class="shrink-0 text-xs" data-testid="one-group-only">
+          {m.form_criterion_multiple_choice_one_group()}
+        </span>
       {:else}
         <Button variant="secondary" size="compact" onclick={addGroup}>
           <Plus size={13} />

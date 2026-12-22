@@ -97,8 +97,9 @@
       class="pointer-events-auto absolute origin-top-left whitespace-pre text-transparent"
       data-run={index}
       style="left: {run.left * 100}%; top: {run.top * 100}%; font-size: {run.fontHeight}em;"
-      >{run.text}</span
     >
+      {run.text}
+    </span>
     <!-- The line end a copy keeps: without it the spans' text is joined with nothing between. -->
     {#if run.eol}<br role="presentation" />{/if}
   {/each}

@@ -534,8 +534,9 @@
               role="timer"
               aria-label={m.live_elapsed_label()}
               class="bg-cn-scrim/40 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums"
-              >{clock(elapsedMs)}</span
             >
+              {clock(elapsedMs)}
+            </span>
             <LiveViewerCount count={viewers} />
           </span>
           {#if titleMax}
@@ -571,30 +572,32 @@
                   data-live-title-input
                 />
                 <span class="flex items-center justify-between gap-2 text-xs">
-                  <span class="text-white/70 tabular-nums"
-                    >{m.live_title_counter({
+                  <span class="text-white/70 tabular-nums">
+                    {m.live_title_counter({
                       count: liveTitleLength(titleDraft),
                       max: titleMax,
-                    })}</span
-                  >
+                    })}
+                  </span>
                   <span class="flex gap-1.5">
-                    <Button variant="secondary" size="compact" onclick={() => (titleDraft = null)}
-                      >{m.common_cancel_button()}</Button
-                    >
+                    <Button variant="secondary" size="compact" onclick={() => (titleDraft = null)}>
+                      {m.common_cancel_button()}
+                    </Button>
                     <Button
                       type="submit"
                       size="compact"
                       disabled={broadcast.titleSaving}
-                      data-live-title-save>{m.common_save_button()}</Button
+                      data-live-title-save
                     >
+                      {m.common_save_button()}
+                    </Button>
                   </span>
                 </span>
               </form>
             {/if}
             {#if broadcast.titleProblem}
-              <span class="max-w-full text-xs text-white/80 sm:max-w-72" data-live-title-problem
-                >{TITLE_TEXT[broadcast.titleProblem]()}</span
-              >
+              <span class="max-w-full text-xs text-white/80 sm:max-w-72" data-live-title-problem>
+                {TITLE_TEXT[broadcast.titleProblem]()}
+              </span>
             {/if}
           {/if}
           {#if broadcast.keepsReplay}
@@ -611,9 +614,9 @@
             </Button>
           {/if}
           {#if broadcast.replayOffProblem}
-            <span class="max-w-full text-xs text-white/80 sm:max-w-72" data-live-replay-off-problem
-              >{REPLAY_OFF_TEXT[broadcast.replayOffProblem]()}</span
-            >
+            <span class="max-w-full text-xs text-white/80 sm:max-w-72" data-live-replay-off-problem>
+              {REPLAY_OFF_TEXT[broadcast.replayOffProblem]()}
+            </span>
           {/if}
         {/if}
         {#if onAir && broadcast.health === 'retrying'}
@@ -740,9 +743,9 @@
         <label class="flex flex-col gap-1 text-sm" data-live-title-field>
           <span class="flex items-center justify-between gap-2">
             <span class="font-semibold">{m.live_title_label()}</span>
-            <span class="text-xs text-white/70 tabular-nums"
-              >{m.live_title_counter({ count: liveTitleLength(broadcast.title), max })}</span
-            >
+            <span class="text-xs text-white/70 tabular-nums">
+              {m.live_title_counter({ count: liveTitleLength(broadcast.title), max })}
+            </span>
           </span>
           <Input
             placeholder={m.live_title_placeholder()}
@@ -1091,9 +1094,9 @@
             {m.live_replay_off_button()}
           </Button>
           {#if broadcast.replayOffProblem}
-            <span class="text-xs text-white/80" data-live-replay-off-problem
-              >{REPLAY_OFF_TEXT[broadcast.replayOffProblem]()}</span
-            >
+            <span class="text-xs text-white/80" data-live-replay-off-problem>
+              {REPLAY_OFF_TEXT[broadcast.replayOffProblem]()}
+            </span>
           {/if}
         {/if}
       {/if}

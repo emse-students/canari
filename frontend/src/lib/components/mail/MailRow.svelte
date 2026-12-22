@@ -234,12 +234,14 @@
             class="text-text-main text-fade min-w-0 text-sm {unread
               ? 'font-bold'
               : 'font-semibold'}"
-            data-mail-row-senders>{senders}</span
+            data-mail-row-senders
           >
+            {senders}
+          </span>
           {#if draft}
-            <span class="text-red-err shrink-0 text-xs font-semibold" data-mail-row-draft
-              >{m.mail_draft_label()}</span
-            >
+            <span class="text-red-err shrink-0 text-xs font-semibold" data-mail-row-draft>
+              {m.mail_draft_label()}
+            </span>
           {/if}
           <!-- THE THREAD COUNT: its own pill after the names, never part of the subject string
                (owner, 2026-12-10: "Re: Gala XYZ3" read as one subject). -->
@@ -247,13 +249,15 @@
             <span
               class="bg-cn-surface-alt text-text-muted shrink-0 rounded-full px-1.5 text-xs font-semibold"
               aria-label={m.mail_thread_count({ count: conversation.messageCount })}
-              data-mail-row-count>{conversation.messageCount}</span
+              data-mail-row-count
             >
+              {conversation.messageCount}
+            </span>
           {/if}
         </span>
-        <span class="shrink-0 text-xs {unread ? 'text-accent-text font-bold' : 'text-text-muted'}"
-          >{mailListDate(conversation.date, now)}</span
-        >
+        <span class="shrink-0 text-xs {unread ? 'text-accent-text font-bold' : 'text-text-muted'}">
+          {mailListDate(conversation.date, now)}
+        </span>
       </span>
       <!-- LINE 2, AS A DISCUSSIONS ROW'S PREVIEW: the subject (main colour, heavier than the
            fragment even when read) then " · " and the fragment (muted, regular), ONE line with one
@@ -264,12 +268,14 @@
           data-mail-row-line2
           data-preview-lines={previewLines}
         >
-          <span class="text-text-main {unread ? 'font-bold' : 'font-medium'}" data-mail-row-subject
-            >{subject}</span
-          >{#if conversation.fragment}<span
+          <span class="text-text-main {unread ? 'font-bold' : 'font-medium'}" data-mail-row-subject>
+            {subject}
+          </span>{#if conversation.fragment}<span
               class="text-text-muted font-normal"
-              data-mail-row-fragment>&nbsp;·&nbsp;{conversation.fragment}</span
-            >{/if}
+              data-mail-row-fragment
+            >
+              &nbsp;·&nbsp;{conversation.fragment}
+            </span>{/if}
         </span>
         {#if conversation.flags.attachment}
           <Paperclip

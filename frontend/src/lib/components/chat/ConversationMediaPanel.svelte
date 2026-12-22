@@ -219,13 +219,13 @@
                 aria-label={m.chat_show_message_label()}
                 class="flex min-w-0 flex-1 flex-col items-start gap-0.5 px-3 py-2 text-left"
               >
-                <span class="text-accent-text text-fade w-full text-sm font-semibold"
-                  >{hostOf(link.url)}</span
-                >
+                <span class="text-accent-text text-fade w-full text-sm font-semibold">
+                  {hostOf(link.url)}
+                </span>
                 <span class="text-text-muted text-fade w-full text-xs">{link.url}</span>
-                <span class="text-text-muted text-2xs"
-                  >{senderName(link.senderId)} · {dateFmt.format(link.timestamp)}</span
-                >
+                <span class="text-text-muted text-2xs">
+                  {senderName(link.senderId)} · {dateFmt.format(link.timestamp)}
+                </span>
               </Button>
               <Button
                 variant="bare"
@@ -261,14 +261,14 @@
                 <FileText size={18} />
               </span>
               <span class="min-w-0 flex-1">
-                <span class="text-text-main text-fade block text-sm font-medium"
-                  >{file.media.fileName ?? m.chat_file_label()}</span
-                >
-                <span class="text-text-muted block text-xs"
-                  >{formatFileSize(file.media.size)} · {senderName(file.senderId)} · {dateFmt.format(
+                <span class="text-text-main text-fade block text-sm font-medium">
+                  {file.media.fileName ?? m.chat_file_label()}
+                </span>
+                <span class="text-text-muted block text-xs">
+                  {formatFileSize(file.media.size)} · {senderName(file.senderId)} · {dateFmt.format(
                     file.timestamp
-                  )}</span
-                >
+                  )}
+                </span>
               </span>
             </Button>
             <Button

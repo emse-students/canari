@@ -71,8 +71,9 @@
   >
     <div class="text-text-muted space-y-4 text-sm leading-relaxed">
       <p>
-        {m.platform_gate_version_prefix()}<strong class="text-cn-dark">{info.clientVersion}</strong
-        >{m.platform_gate_version_middle()}
+        {m.platform_gate_version_prefix()}<strong class="text-cn-dark">
+          {info.clientVersion}
+        </strong>{m.platform_gate_version_middle()}
         <strong class="text-cn-dark">{info.minClientVersion}</strong>
         {m.platform_gate_version_suffix()}
       </p>

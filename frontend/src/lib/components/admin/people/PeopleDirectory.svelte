@@ -280,9 +280,9 @@
               >
                 {user.displayName ?? user.id}
                 {#if own}
-                  <span class="text-text-muted text-xs font-medium"
-                    >({m.admin_users_you_label()})</span
-                  >
+                  <span class="text-text-muted text-xs font-medium">
+                    ({m.admin_users_you_label()})
+                  </span>
                 {/if}
               </a>
               <!--

@@ -148,9 +148,9 @@
           {m.form_success_back_to_form()}
         </Button>
       {:else if status === 'handed' && submissionId}
-        <Button href={formPaymentReturnDeepLink(submissionId)}
-          >{m.form_payment_open_canari()}</Button
-        >
+        <Button href={formPaymentReturnDeepLink(submissionId)}>
+          {m.form_payment_open_canari()}
+        </Button>
       {:else if status === 'error'}
         <Button variant="secondary" href="/forms">{m.form_success_back_to_forms()}</Button>
       {/if}

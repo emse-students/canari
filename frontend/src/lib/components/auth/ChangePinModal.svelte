@@ -157,19 +157,19 @@
         <p class="text-text-muted text-sm leading-relaxed">{m.auth_pin_reseal_explain()}</p>
       {:else if isRecover}
         <p class="text-text-muted text-sm leading-relaxed">
-          {m.auth_changepin_recover_p1()}<strong class="text-text-main"
-            >{m.auth_changepin_recover_old()}</strong
-          >{m.auth_changepin_recover_p2()}<strong class="text-text-main"
-            >{m.auth_changepin_recover_new()}</strong
-          >{m.auth_changepin_recover_p3()}
+          {m.auth_changepin_recover_p1()}<strong class="text-text-main">
+            {m.auth_changepin_recover_old()}
+          </strong>{m.auth_changepin_recover_p2()}<strong class="text-text-main">
+            {m.auth_changepin_recover_new()}
+          </strong>{m.auth_changepin_recover_p3()}
         </p>
       {:else}
         <p class="text-text-muted text-sm leading-relaxed">
-          {m.auth_changepin_change_p1()}<strong class="text-text-main"
-            >{m.auth_pin_never_sent()}</strong
-          >{m.auth_changepin_change_p2()}<strong class="text-text-main"
-            >{m.auth_changepin_change_reconnect()}</strong
-          >{m.auth_changepin_change_p3()}
+          {m.auth_changepin_change_p1()}<strong class="text-text-main">
+            {m.auth_pin_never_sent()}
+          </strong>{m.auth_changepin_change_p2()}<strong class="text-text-main">
+            {m.auth_changepin_change_reconnect()}
+          </strong>{m.auth_changepin_change_p3()}
         </p>
       {/if}
     </div>

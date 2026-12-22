@@ -33,8 +33,10 @@
       onclick={() => {
         open = !open;
         Log.d('CANAQUIZ', `host roster ${open ? 'opened' : 'closed'}`);
-      }}>{m.canaquiz_game_roster_toggle({ n: players.length })}</Button
+      }}
     >
+      {m.canaquiz_game_roster_toggle({ n: players.length })}
+    </Button>
     {#if open}
       <ul class="list" aria-label={m.canaquiz_game_roster_title()}>
         {#each players as p (p.playerId)}
@@ -49,8 +51,10 @@
               onclick={() => {
                 Log.d('CANAQUIZ', 'host asks to remove a player mid-game');
                 onRemove(p.playerId, nameOf(p));
-              }}>{m.canaquiz_game_roster_remove()}</Button
+              }}
             >
+              {m.canaquiz_game_roster_remove()}
+            </Button>
           </li>
         {/each}
       </ul>

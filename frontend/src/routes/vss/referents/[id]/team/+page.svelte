@@ -250,9 +250,9 @@
                   {m.vss_ref_add_sign()}
                 </Button>
               {/if}
-              <Button variant="ghost" onclick={() => (scanned = null)}
-                >{m.common_cancel_button()}</Button
-              >
+              <Button variant="ghost" onclick={() => (scanned = null)}>
+                {m.common_cancel_button()}
+              </Button>
             {:else}
               <p class="text-text-main text-sm">{m.vss_ref_invite_show()}</p>
               <ShownCode
@@ -265,9 +265,9 @@
               />
               <p class="text-text-main text-sm">{m.vss_ref_invite_scan()}</p>
               <CodeScanner {accept} />
-              <Button variant="ghost" onclick={() => (adding = false)}
-                >{m.common_cancel_button()}</Button
-              >
+              <Button variant="ghost" onclick={() => (adding = false)}>
+                {m.common_cancel_button()}
+              </Button>
             {/if}
           </div>
         {:else}

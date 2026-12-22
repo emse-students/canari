@@ -193,8 +193,9 @@
     </div>
   {/if}
   <div class={hidden ? 'border-cn-border bg-cn-surface rounded-2xl border p-3 sm:p-4' : ''}>
-    <label class={CONTROL_LABEL_CLASS} for={fieldId('linked')}>{m.bookings_resource_linked()}</label
-    >
+    <label class={CONTROL_LABEL_CLASS} for={fieldId('linked')}>
+      {m.bookings_resource_linked()}
+    </label>
     <UserAutocomplete
       inputId={fieldId('linked')}
       value={linkedUserId}

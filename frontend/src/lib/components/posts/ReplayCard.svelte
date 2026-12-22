@@ -76,24 +76,28 @@
       <History size={13} strokeWidth={2.5} aria-hidden="true" />
       {m.replay_badge()}
       {#if timeLeft}
-        <span class="font-medium opacity-80" data-replay-card-time-left
-          >&middot; {replayTimeLeftText(timeLeft)}</span
-        >
+        <span class="font-medium opacity-80" data-replay-card-time-left>
+          &middot; {replayTimeLeftText(timeLeft)}
+        </span>
       {/if}
     </span>
     <VideoRestingPlay size={64} class="relative" />
     {#if fallbackTitle}
       <span
         class="absolute inset-x-0 bottom-0 truncate bg-linear-to-t from-black/70 to-transparent px-3 pt-6 pr-16 pb-2 text-left text-sm font-semibold"
-        data-replay-card-title>{fallbackTitle}</span
+        data-replay-card-title
       >
+        {fallbackTitle}
+      </span>
     {/if}
     {#if duration}
       <span
         class="absolute right-2 bottom-2 rounded-md bg-black/60 px-1.5 py-0.5 text-xs font-semibold tabular-nums"
         aria-label={m.replay_card_duration_label()}
-        data-replay-card-duration>{duration}</span
+        data-replay-card-duration
       >
+        {duration}
+      </span>
     {/if}
   </Button>
 </div>

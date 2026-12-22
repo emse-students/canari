@@ -1011,8 +1011,9 @@
                     </span>
                     <span
                       class="text-fade min-w-0 flex-1 font-medium {unjoined ? 'opacity-60' : ''}"
-                      ><EmojiText text={channel.name} /></span
                     >
+                      <EmojiText text={channel.name} />
+                    </span>
                     <!-- The admin sees the salon EXISTS and can enter it in one click. Nothing else is
                      served until they do: no message, no roster, no seed - all three go through
                      `canAccessChannel`, which says no while this row is showing. -->

@@ -78,12 +78,12 @@
     >
       {#snippet stripHead()}
         <span>{m.minesweeper_ach_strip_title()}</span>
-        <span
-          >{m.minesweeper_ach_strip_of({
+        <span>
+          {m.minesweeper_ach_strip_of({
             earned: String(earnedCards?.length ?? 0),
             total: String(earnedTotal),
-          })}</span
-        >
+          })}
+        </span>
       {/snippet}
       {#if currentUserId()}
         <a

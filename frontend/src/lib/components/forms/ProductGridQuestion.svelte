@@ -159,8 +159,9 @@
       role="img"
       aria-label={m.form_grid_cell_closed_aria({ name })}
       class="border-text-muted/60 bg-cn-border/30 text-text-muted text-2xs mx-auto flex h-8 w-11 items-center justify-center rounded-lg border border-dashed line-through"
-      >{col.label}</span
     >
+      {col.label}
+    </span>
   {:else if checkbox}
     <label class="mx-auto flex h-11 w-11 cursor-pointer items-center justify-center">
       <input
@@ -227,8 +228,9 @@
       role="img"
       aria-label={m.form_grid_cell_closed_aria({ name })}
       class="border-text-muted/60 text-text-muted flex h-11 min-w-12 items-center justify-center rounded-full border border-dashed px-3 text-xs line-through"
-      >{col.label}</span
     >
+      {col.label}
+    </span>
   {:else if checkbox || qty === 0}
     <Button
       variant="bare"
@@ -264,9 +266,9 @@
       >
         <Minus size={14} strokeWidth={2.5} />
       </Button>
-      <span aria-live="polite" class="font-bold whitespace-nowrap tabular-nums"
-        >{m.form_grid_pill_quantity({ size: col.label, quantity: qty })}</span
-      >
+      <span aria-live="polite" class="font-bold whitespace-nowrap tabular-nums">
+        {m.form_grid_pill_quantity({ size: col.label, quantity: qty })}
+      </span>
       <Button
         variant="bare"
         class="flex h-11 w-11 shrink-0 items-center justify-center disabled:opacity-35"
@@ -311,9 +313,9 @@
         {#if item.required}<span class="text-red-err ml-0.5" aria-hidden="true">*</span>{/if}
       </h2>
       {#if headerPrice}
-        <span class="text-text-main text-sm font-bold sm:text-base" data-grid-price
-          >{headerPrice}</span
-        >
+        <span class="text-text-main text-sm font-bold sm:text-base" data-grid-price>
+          {headerPrice}
+        </span>
       {/if}
     </div>
     {#if item.description}
@@ -332,9 +334,9 @@
               <th scope="col" class="text-text-main w-20 px-1 py-1.5 text-center text-xs font-bold">
                 {col.label}
                 {#if axisPrice('column', col)}
-                  <span class="text-text-muted text-2xs block font-semibold"
-                    >{axisPrice('column', col)}</span
-                  >
+                  <span class="text-text-muted text-2xs block font-semibold">
+                    {axisPrice('column', col)}
+                  </span>
                 {/if}
               </th>
             {/each}
@@ -351,9 +353,9 @@
                 >
                   {row.label}
                   {#if axisPrice('row', row)}
-                    <span class="text-text-muted block text-xs font-normal"
-                      >{axisPrice('row', row)}</span
-                    >
+                    <span class="text-text-muted block text-xs font-normal">
+                      {axisPrice('row', row)}
+                    </span>
                   {/if}
                 </th>
               {/if}

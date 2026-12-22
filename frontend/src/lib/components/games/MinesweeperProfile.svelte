@@ -318,9 +318,9 @@
                     <td class="py-1 pr-2">{label(metric.key)}</td>
                     <td class="px-2 py-1 font-mono">{format(metric.key, metric.value)}</td>
                     <td class="px-2 py-1 font-mono">{spreadText(metric.key, metric.others)}</td>
-                    <td class="px-2 py-1 font-mono"
-                      >{format(metric.key, metric.own?.p50 ?? null)}</td
-                    >
+                    <td class="px-2 py-1 font-mono">
+                      {format(metric.key, metric.own?.p50 ?? null)}
+                    </td>
                     <td
                       class="px-2 py-1 font-mono {extreme(metric.rank)
                         ? 'text-red-err font-bold'

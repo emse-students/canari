@@ -45,9 +45,9 @@
       <Avatar {userId} size="xs" shape="circle" />
     {/each}
     {#if readers.length > MAX_HEADS}
-      <span class="text-2xs font-bold opacity-70" title={foldedNames}
-        >+{readers.length - MAX_HEADS}</span
-      >
+      <span class="text-2xs font-bold opacity-70" title={foldedNames}>
+        +{readers.length - MAX_HEADS}
+      </span>
     {/if}
     {#if withCheck}
       <CheckCheck

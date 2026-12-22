@@ -176,8 +176,10 @@
     <span
       class="text-accent-text line-clamp-2 min-w-0 text-xs leading-tight font-bold"
       title={m.form_grid_guest_free()}
-      data-testid="guest-free">{m.form_grid_guest_free()}</span
+      data-testid="guest-free"
     >
+      {m.form_grid_guest_free()}
+    </span>
   {:else if matrix.cells[key] === 0}
     <span class="price-free-chip">{m.form_grid_free()}</span>
   {/if}
@@ -376,13 +378,13 @@
               data-testid="price-pill"
             >
               <span class="text-text-muted text-xs">{columnLabel(column)}</span>
-              <b
-                >{value === null
+              <b>
+                {value === null
                   ? m.form_grid_cell_unavailable()
                   : value === 0
                     ? m.form_grid_free()
-                    : formatAmount(Math.round(value * 100))}</b
-              >
+                    : formatAmount(Math.round(value * 100))}
+              </b>
             </Button>
           {/each}
         </div>

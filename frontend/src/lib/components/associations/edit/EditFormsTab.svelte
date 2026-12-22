@@ -74,18 +74,20 @@
           <span>
             {#if delegationHref}
               {m.list_delegate_required_banner()}
-              <a href={delegationHref} class="font-semibold underline hover:no-underline"
-                >{m.list_delegate_required_link()}</a
-              >
+              <a href={delegationHref} class="font-semibold underline hover:no-underline">
+                {m.list_delegate_required_link()}
+              </a>
             {:else if canManagePayoutAccount}
-              {m.asso_forms_payments_missing_can_manage_prefix()}<strong
-                >{m.asso_forms_payments_missing_strong()}</strong
-              >{m.asso_forms_payments_missing_suffix()}<Button
+              {m.asso_forms_payments_missing_can_manage_prefix()}<strong>
+                {m.asso_forms_payments_missing_strong()}
+              </strong>{m.asso_forms_payments_missing_suffix()}<Button
                 variant="bare"
                 data-testid="payments-link"
                 class="inline p-0 text-start font-semibold underline hover:no-underline"
-                onclick={onGoToPayments}>{m.asso_forms_payments_configure_link()}</Button
-              >.
+                onclick={onGoToPayments}
+              >
+                {m.asso_forms_payments_configure_link()}
+              </Button>.
             {:else}
               {m.asso_forms_payments_missing_no_manage()}
             {/if}

@@ -613,9 +613,9 @@
       <span class="w-full min-w-0 flex-1">
         <span class="block truncate font-semibold">{r.text}</span>
         {#if r.invited}
-          <span class="text-text-muted text-2xs block truncate" data-invited
-            >{m.bookings_cell_invited()}</span
-          >
+          <span class="text-text-muted text-2xs block truncate" data-invited>
+            {m.bookings_cell_invited()}
+          </span>
         {/if}
         <!-- One line of hours, or two (start, end) where the block is under 5rem wide. -->
         <span
@@ -623,8 +623,10 @@
             ? '@max-[5rem]:hidden'
             : stacked === 2
               ? ''
-              : '@max-[7rem]:hidden'}">{r.time}</span
+              : '@max-[7rem]:hidden'}"
         >
+          {r.time}
+        </span>
         {#if stacked >= 3}
           <span class="text-text-muted text-2xs hidden @max-[5rem]:block" data-time-split>
             <span class="block truncate">{r.timeParts.start}</span>

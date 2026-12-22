@@ -166,9 +166,9 @@
       >
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="sm:col-span-2">
-            <label for="rh-asso" class="text-text-muted mb-1 block text-xs font-semibold"
-              >{m.asso_select_group_assos()}</label
-            >
+            <label for="rh-asso" class="text-text-muted mb-1 block text-xs font-semibold">
+              {m.asso_select_group_assos()}
+            </label>
             <Picker
               id="rh-asso"
               label={m.asso_select_group_assos()}

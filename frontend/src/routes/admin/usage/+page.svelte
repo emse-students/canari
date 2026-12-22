@@ -400,9 +400,9 @@
             data-testid="usage-version"
           >
             <span class="text-text-main font-mono">{v.version}</span>
-            <span class="text-text-muted tabular-nums"
-              >{m.admin_usage_people_count({ count: v.people })}</span
-            >
+            <span class="text-text-muted tabular-nums">
+              {m.admin_usage_people_count({ count: v.people })}
+            </span>
           </li>
         {/each}
       </ul>
@@ -499,9 +499,9 @@
             data-testid="usage-month"
           >
             <span class="text-text-main">{monthFmt.format(asDate(mo.start))}</span>
-            <span class="text-text-muted tabular-nums"
-              >{m.admin_usage_people_count({ count: mo.people.all })}</span
-            >
+            <span class="text-text-muted tabular-nums">
+              {m.admin_usage_people_count({ count: mo.people.all })}
+            </span>
           </li>
         {/each}
       </ul>

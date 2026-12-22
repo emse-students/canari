@@ -588,11 +588,11 @@
       <p class={CONTROL_HINT_CLASS}>
         {m.bookings_field_max_minutes_hint({ step: draft.stepMinutes.trim() })}
         {#if longestBooking !== null}
-          <strong
-            >{m.bookings_field_max_minutes_result({
+          <strong>
+            {m.bookings_field_max_minutes_result({
               duration: durationLabel(longestBooking),
-            })}</strong
-          >
+            })}
+          </strong>
         {/if}
       </p>
     </div>

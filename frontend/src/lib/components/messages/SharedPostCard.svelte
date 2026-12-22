@@ -193,14 +193,15 @@
         <span class="h-7 w-7 shrink-0 overflow-hidden rounded-full">
           <PostAuthorAvatar post={ready?.post ?? NO_AUTHOR} fill />
         </span>
-        <span class="text-text-main min-w-0 flex-1 truncate text-sm font-semibold"
-          >{ready.authorName}</span
-        >
+        <span class="text-text-main min-w-0 flex-1 truncate text-sm font-semibold">
+          {ready.authorName}
+        </span>
         {#if ready.isReel}
           <span
             class="text-2xs bg-accent/20 text-text-main shrink-0 rounded-full px-2 py-0.5 font-bold"
-            >{m.shared_post_reel_chip()}</span
           >
+            {m.shared_post_reel_chip()}
+          </span>
         {/if}
       {:else if failed}
         <CloudOff

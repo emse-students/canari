@@ -695,9 +695,9 @@
         </div>
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="space-y-1">
-            <label for="activate-mode" class="text-text-muted text-xs font-semibold"
-              >{m.asso_cotisations_mode_label()}</label
-            >
+            <label for="activate-mode" class="text-text-muted text-xs font-semibold">
+              {m.asso_cotisations_mode_label()}
+            </label>
             <Picker
               id="activate-mode"
               value={activateMode}
@@ -744,9 +744,9 @@
       {#if editingConfig}
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="space-y-1">
-            <label for="config-mode" class="text-text-muted text-xs font-semibold"
-              >{m.asso_cotisations_mode_label()}</label
-            >
+            <label for="config-mode" class="text-text-muted text-xs font-semibold">
+              {m.asso_cotisations_mode_label()}
+            </label>
             <Picker
               id="config-mode"
               value={configMode}
@@ -935,8 +935,9 @@
                           <label
                             for="tier-name-{product.id}"
                             class="text-text-muted text-xs font-semibold"
-                            >{m.asso_cotisations_price_name_label()}</label
                           >
+                            {m.asso_cotisations_price_name_label()}
+                          </label>
                           <Input
                             id="tier-name-{product.id}"
                             bind:value={editingName}
@@ -954,8 +955,9 @@
                             <label
                               for="tier-price-{product.id}"
                               class="text-text-muted text-xs font-semibold"
-                              >{m.asso_cotisations_price_amount_label()}</label
                             >
+                              {m.asso_cotisations_price_amount_label()}
+                            </label>
                             <Input
                               id="tier-price-{product.id}"
                               type="number"
@@ -1051,9 +1053,9 @@
               </p>
               <div class="grid gap-3 sm:grid-cols-2">
                 <div class="space-y-1">
-                  <label for="new-tier-name" class="text-text-muted text-xs font-semibold"
-                    >{m.asso_cotisations_price_name_label()}</label
-                  >
+                  <label for="new-tier-name" class="text-text-muted text-xs font-semibold">
+                    {m.asso_cotisations_price_name_label()}
+                  </label>
                   <Input
                     id="new-tier-name"
                     bind:value={newTierName}
@@ -1063,9 +1065,9 @@
                   />
                 </div>
                 <div class="space-y-1">
-                  <label for="new-tier-price" class="text-text-muted text-xs font-semibold"
-                    >{m.asso_cotisations_price_amount_label()}</label
-                  >
+                  <label for="new-tier-price" class="text-text-muted text-xs font-semibold">
+                    {m.asso_cotisations_price_amount_label()}
+                  </label>
                   <Input
                     id="new-tier-price"
                     type="number"
@@ -1090,9 +1092,9 @@
                 <Button type="submit" disabled={addingTier || !newTierName.trim()}>
                   {addingTier ? m.common_saving_label() : m.asso_cotisations_tier_create_button()}
                 </Button>
-                <Button variant="ghost" onclick={resetAddTierForm}
-                  >{m.common_cancel_button()}</Button
-                >
+                <Button variant="ghost" onclick={resetAddTierForm}>
+                  {m.common_cancel_button()}
+                </Button>
               </div>
             </form>
           {:else if tierProducts.length === 1 && !tiersLoading}
@@ -1239,9 +1241,9 @@
         >
           <div class="min-w-0 flex-1">
             <label for="add-cotisant-user" class="text-text-muted mb-1 block text-xs font-semibold">
-              <span class="inline-flex items-center gap-1.5"
-                ><UserPlus size={14} />{m.asso_cotisations_add_title()}</span
-              >
+              <span class="inline-flex items-center gap-1.5">
+                <UserPlus size={14} />{m.asso_cotisations_add_title()}
+              </span>
             </label>
             <UserAutocomplete
               value={addUserId}

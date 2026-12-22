@@ -362,9 +362,9 @@
     <History size={13} strokeWidth={2.5} aria-hidden="true" />
     <span>{m.replay_badge()}</span>
     {#if timeLeft}
-      <span class="font-medium opacity-80" data-replay-time-left
-        >&middot; {replayTimeLeftText(timeLeft)}</span
-      >
+      <span class="font-medium opacity-80" data-replay-time-left>
+        &middot; {replayTimeLeftText(timeLeft)}
+      </span>
     {/if}
   </div>
 </div>

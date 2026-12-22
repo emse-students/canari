@@ -104,9 +104,9 @@
       data-reel-tombstone={tombstone}
     >
       <VideoOff size={28} class="opacity-60" />
-      <span class="text-sm font-semibold"
-        >{tombstone === 'deleted' ? m.reel_chat_deleted() : m.reel_chat_expired()}</span
-      >
+      <span class="text-sm font-semibold">
+        {tombstone === 'deleted' ? m.reel_chat_deleted() : m.reel_chat_expired()}
+      </span>
       <span class="text-xs opacity-70">{m.reel_chat_expired_age({ age })}</span>
     </div>
   {:else if unsent}

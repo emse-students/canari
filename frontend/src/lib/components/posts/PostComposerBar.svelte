@@ -374,8 +374,9 @@
         ? 'text-accent-text'
         : 'text-text-muted'}"
       data-attachment-counter={!captionOnly && attachmentCount > 0 ? '' : undefined}
-      >{statusLine}</span
     >
+      {statusLine}
+    </span>
     {@render action()}
   </div>
 </div>

@@ -7,6 +7,6 @@
   let { onOpen }: { onOpen: (live: { id: string }) => void } = $props();
 </script>
 
-<Button variant="bare" type="button" data-stub="live-card" onclick={() => onOpen({ id: 'live-1' })}
-  >live</Button
->
+<Button variant="bare" type="button" data-stub="live-card" onclick={() => onOpen({ id: 'live-1' })}>
+  live
+</Button>

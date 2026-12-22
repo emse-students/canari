@@ -187,9 +187,9 @@
                   <p class="text-text-main truncate text-sm">
                     {booking.holderName ?? ''}
                     {#if booking.bookedOnBehalf}
-                      <span class="text-text-muted text-xs"
-                        >· {m.bookings_upcoming_on_behalf()}</span
-                      >
+                      <span class="text-text-muted text-xs">
+                        · {m.bookings_upcoming_on_behalf()}
+                      </span>
                     {/if}
                   </p>
                   {#if booking.participantNames?.length}

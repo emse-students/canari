@@ -239,9 +239,9 @@
 
         {#if capabilities.canTargetAnotherAssociation && !editing}
           <div>
-            <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-asso"
-              >{m.calendar_deposit_on_behalf()}</label
-            >
+            <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-asso">
+              {m.calendar_deposit_on_behalf()}
+            </label>
             <Picker
               id="event-form-asso"
               label={m.calendar_deposit_on_behalf()}
@@ -280,9 +280,9 @@
         -->
         {#if capabilities.canSetKind}
           <div>
-            <span class="text-text-main mb-1 ml-1 block text-sm font-bold"
-              >{m.asso_calendar_event_kind_label()}</span
-            >
+            <span class="text-text-main mb-1 ml-1 block text-sm font-bold">
+              {m.asso_calendar_event_kind_label()}
+            </span>
             <div class="grid grid-cols-2 gap-2">
               <Button
                 variant="bare"
@@ -323,9 +323,12 @@
         {#if values.writeSide === 'organiser'}
           <div class="grid gap-4 sm:grid-cols-2">
             <div>
-              <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-start"
-                >{m.asso_calendar_event_start_label()}</label
+              <label
+                class="text-text-main mb-1 ml-1 block text-sm font-bold"
+                for="event-form-start"
               >
+                {m.asso_calendar_event_start_label()}
+              </label>
               <DateTimeField
                 id="event-form-start"
                 value={values.start}
@@ -334,9 +337,9 @@
               />
             </div>
             <div>
-              <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-end"
-                >{m.asso_calendar_event_end_label()}</label
-              >
+              <label class="text-text-main mb-1 ml-1 block text-sm font-bold" for="event-form-end">
+                {m.asso_calendar_event_end_label()}
+              </label>
               <DateTimeField
                 id="event-form-end"
                 value={values.end}
@@ -462,9 +465,9 @@
               {m.asso_calendar_link_form_label()}
             </p>
             <div>
-              <label class="text-text-main mb-1 block text-xs font-semibold" for="event-form-link"
-                >{m.asso_calendar_form_label()}</label
-              >
+              <label class="text-text-main mb-1 block text-xs font-semibold" for="event-form-link">
+                {m.asso_calendar_form_label()}
+              </label>
               <Picker
                 id="event-form-link"
                 label={m.asso_calendar_form_label()}

@@ -12,5 +12,7 @@
   variant="bare"
   type="button"
   data-stub="composer-go-live"
-  onclick={() => onGoLive({ associationId: null, associationName: null })}>go live</Button
+  onclick={() => onGoLive({ associationId: null, associationName: null })}
 >
+  go live
+</Button>

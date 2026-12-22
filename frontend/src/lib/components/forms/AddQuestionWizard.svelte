@@ -155,8 +155,10 @@
           aria-label={m.form_add_wizard_back()}
           title={m.form_add_wizard_back()}
           data-testid="wizard-back"
-          class="-ml-2"><ArrowLeft size={18} /></Button
+          class="-ml-2"
         >
+          <ArrowLeft size={18} />
+        </Button>
         {@const Icon = kind.Icon}
         <Icon size={18} aria-hidden="true" class="text-text-muted shrink-0" />
       {/if}
@@ -166,8 +168,10 @@
         icon
         onclick={onCancel}
         aria-label={m.common_close_label()}
-        class="-mr-2"><X size={18} /></Button
+        class="-mr-2"
       >
+        <X size={18} />
+      </Button>
     </div>
 
     {#if !draft}
@@ -175,9 +179,9 @@
     {:else}
       <div class="space-y-4">
         <div>
-          <label for="wizard-title-{draft.id}" class={CONTROL_LABEL_CLASS}
-            >{m.form_add_wizard_label()}</label
-          >
+          <label for="wizard-title-{draft.id}" class={CONTROL_LABEL_CLASS}>
+            {m.form_add_wizard_label()}
+          </label>
           <Input
             id="wizard-title-{draft.id}"
             data-wizard-title

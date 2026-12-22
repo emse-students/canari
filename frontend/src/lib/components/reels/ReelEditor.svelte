@@ -585,8 +585,9 @@
                 ? ''
                 : 'drop-shadow-[0_1px_3px_rgb(0_0_0/0.6)]'}"
               style={`color:${paint.fill};font-family:${fontStack(overlay.font, 'inherit')};font-size:calc(${TEXT_BASE_SIZE * overlay.scale * 100}cqmin / var(--text-zoom, 1));line-height:${TEXT_LINE_HEIGHT};${paint.pill ? `background:${paint.pill};padding:${PILL_PAD_Y_EM}em ${PILL_PAD_X_EM}em;border-radius:${PILL_RADIUS_EM}em` : ''}`}
-              >{overlay.text}</span
             >
+              {overlay.text}
+            </span>
           {:else if overlay.kind === 'stroke'}
             {@const box = strokeBox(overlay)}
             <!-- The stroke is drawn in short-side units: the viewBox is its padded box, the size the
@@ -752,8 +753,10 @@
             aria-pressed={font === face}
             title={fontLabels[face]()}
             onclick={() => pickStyle({ font: face })}
-            data-reel-font={face}>Aa</Button
+            data-reel-font={face}
           >
+            Aa
+          </Button>
         {/each}
         <Button
           variant="bare"

@@ -363,8 +363,10 @@
           variant={(search?.focus ?? null) === null ? 'primary' : 'secondary'}
           class="shrink-0 rounded-full"
           aria-pressed={(search?.focus ?? null) === null}
-          onclick={() => scopeTo(null)}>{m.search_chip_all()}</Button
+          onclick={() => scopeTo(null)}
         >
+          {m.search_chip_all()}
+        </Button>
         {#each SEARCH_CHIP_SECTIONS as id (id)}
           <Button
             size="compact"
@@ -372,8 +374,10 @@
             class="shrink-0 rounded-full"
             aria-pressed={search?.focus === id}
             data-search-chip={id}
-            onclick={() => scopeTo(id)}>{TITLES[id]()}</Button
+            onclick={() => scopeTo(id)}
           >
+            {TITLES[id]()}
+          </Button>
         {/each}
       </div>
     {:else if search && words.trim().length > 0}
@@ -399,8 +403,10 @@
               Log.d('SEARCH', 'recent searches cleared by the member');
               clearRecentSearches(userId);
               recents = [];
-            }}>{m.search_recent_clear_all()}</Button
+            }}
           >
+            {m.search_recent_clear_all()}
+          </Button>
         </header>
         <ul>
           {#each recents as asked (asked)}
@@ -535,9 +541,12 @@
                 class="text-text-muted flex items-center gap-2 px-2 py-1 text-xs"
                 data-search-partial
               >
-                <span class="inline-flex animate-spin motion-reduce:animate-none" aria-hidden="true"
-                  ><LoaderCircle size={12} /></span
+                <span
+                  class="inline-flex animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
                 >
+                  <LoaderCircle size={12} />
+                </span>
                 {m.search_discussions_reading()}
               </p>
             {/if}

@@ -931,9 +931,9 @@
               >
                 <ChevronLeft size={18} />
               </Button>
-              <span class="text-text-main flex-1 text-center text-sm font-bold capitalize"
-                >{titleMonth}</span
-              >
+              <span class="text-text-main flex-1 text-center text-sm font-bold capitalize">
+                {titleMonth}
+              </span>
               <Button
                 variant="bare"
                 type="button"
@@ -1008,9 +1008,9 @@
             <!-- Every control below acts on the photograph, so none has anything to do without one. -->
             {#if opts.bgDataUrl}
               <label class="flex items-center justify-between gap-2">
-                <span class="text-text-muted text-xs"
-                  >{m.calendar_export_image_intensity({ value: opts.bgOpacity })}</span
-                >
+                <span class="text-text-muted text-xs">
+                  {m.calendar_export_image_intensity({ value: opts.bgOpacity })}
+                </span>
                 <input
                   type="range"
                   min="0"
@@ -1020,9 +1020,9 @@
                 />
               </label>
               <label class="flex items-center justify-between gap-2">
-                <span class="text-text-muted text-xs"
-                  >{m.calendar_export_scrim({ value: opts.scrimOpacity })}</span
-                >
+                <span class="text-text-muted text-xs">
+                  {m.calendar_export_scrim({ value: opts.scrimOpacity })}
+                </span>
                 <input
                   type="range"
                   min="0"
@@ -1032,9 +1032,9 @@
                 />
               </label>
               <label class="flex items-center justify-between gap-2">
-                <span class="text-text-muted text-xs"
-                  >{m.calendar_export_vignette({ value: opts.vignetteOpacity })}</span
-                >
+                <span class="text-text-muted text-xs">
+                  {m.calendar_export_vignette({ value: opts.vignetteOpacity })}
+                </span>
                 <input
                   type="range"
                   min="0"
@@ -1044,9 +1044,9 @@
                 />
               </label>
               <label class="flex items-center justify-between gap-2">
-                <span class="text-text-muted text-xs"
-                  >{m.calendar_export_blur({ value: opts.bgBlur })}</span
-                >
+                <span class="text-text-muted text-xs">
+                  {m.calendar_export_blur({ value: opts.bgBlur })}
+                </span>
                 <input
                   type="range"
                   min="0"
@@ -1063,9 +1063,9 @@
           <!-- The two dosages that decide how much of the photograph survives the grid over it. -->
           <div class="space-y-2">
             <label class="flex items-center justify-between gap-2">
-              <span class="text-text-muted text-xs"
-                >{m.calendar_export_cell_opacity({ value: opts.cellBgOpacity })}</span
-              >
+              <span class="text-text-muted text-xs">
+                {m.calendar_export_cell_opacity({ value: opts.cellBgOpacity })}
+              </span>
               <input
                 type="range"
                 min="0"
@@ -1078,9 +1078,9 @@
                  2026-10-18: *"les bords noirs des cases sont reglables ?"*). Page state like every
                  other control here, so Reset brings back the 2px dark default. -->
             <div role="radiogroup" aria-labelledby="cell-border-label" class="space-y-1">
-              <span id="cell-border-label" class="text-text-muted text-xs"
-                >{m.calendar_export_border_label()}</span
-              >
+              <span id="cell-border-label" class="text-text-muted text-xs">
+                {m.calendar_export_border_label()}
+              </span>
               <div class="flex flex-wrap gap-1">
                 {#each CELL_BORDER_WIDTHS as width (width)}
                   <Button
@@ -1099,9 +1099,9 @@
             </div>
             {#if opts.cellBorderWidth > 0}
               <div role="radiogroup" aria-labelledby="cell-border-color-label" class="space-y-1">
-                <span id="cell-border-color-label" class="text-text-muted text-xs"
-                  >{m.calendar_export_border_color_label()}</span
-                >
+                <span id="cell-border-color-label" class="text-text-muted text-xs">
+                  {m.calendar_export_border_color_label()}
+                </span>
                 <div class="flex flex-wrap gap-1">
                   {#each CELL_BORDER_COLORS as color (color)}
                     <Button
@@ -1120,9 +1120,9 @@
               </div>
             {/if}
             <label class="flex items-center justify-between gap-2">
-              <span class="text-text-muted text-xs"
-                >{m.calendar_export_logo_strength({ value: opts.logoOpacity })}</span
-              >
+              <span class="text-text-muted text-xs">
+                {m.calendar_export_logo_strength({ value: opts.logoOpacity })}
+              </span>
               <input
                 type="range"
                 min="0"

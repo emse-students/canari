@@ -533,8 +533,9 @@
           class="text-2xs font-semibold text-white tabular-nums drop-shadow-sm"
           aria-hidden="true"
           data-reel-carousel-counter
-          >{m.reels_carousel_counter({ index: visibleIndex + 1, total: panes.length })}</span
         >
+          {m.reels_carousel_counter({ index: visibleIndex + 1, total: panes.length })}
+        </span>
       </div>
     {/if}
     <div class="flex min-w-0 shrink-0 items-center gap-2">
@@ -567,9 +568,9 @@
            time leave, and truncate to nothing first. The name shrinks only when it alone and the
            time overflow the row. -->
       <span class="contents text-xs font-medium" data-reel-time-line>
-        <span class="shrink-0 opacity-70" title={exactDate(post.publishedAt)}
-          >{timeAgo(post.publishedAt)}</span
-        >
+        <span class="shrink-0 opacity-70" title={exactDate(post.publishedAt)}>
+          {timeAgo(post.publishedAt)}
+        </span>
         {#if post.studentsOnly}
           <StudentsOnlyChip onMedia />
         {/if}
@@ -579,9 +580,9 @@
         {#if republished}
           <span class="shrink-0 opacity-70" aria-hidden="true">&middot;</span>
           <Repeat2 size={12} strokeWidth={2.5} class="shrink-0 opacity-70" aria-hidden="true" />
-          <span class="text-fade min-w-0 flex-1 basis-0 opacity-70" data-reel-republished-by
-            ><EmojiText text={republished} /></span
-          >
+          <span class="text-fade min-w-0 flex-1 basis-0 opacity-70" data-reel-republished-by>
+            <EmojiText text={republished} />
+          </span>
         {/if}
       </span>
     </div>

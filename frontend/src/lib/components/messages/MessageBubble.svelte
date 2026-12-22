@@ -1247,9 +1247,9 @@
         </div>
         <span class="text-fade text-xs font-bold">{channelInvite.channelName}</span>
         {#if channelInvite.workspaceName && channelInvite.workspaceName !== channelInvite.channelName}
-          <span class="text-text-muted text-fade text-xs font-medium"
-            >· {channelInvite.workspaceName}</span
-          >
+          <span class="text-text-muted text-fade text-xs font-medium">
+            · {channelInvite.workspaceName}
+          </span>
         {/if}
       </div>
       <p class="text-text-muted text-xs leading-relaxed">

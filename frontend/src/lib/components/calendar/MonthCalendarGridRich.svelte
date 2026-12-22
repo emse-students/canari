@@ -306,8 +306,10 @@
               >
                 <span
                   class="flex h-5 min-w-5 items-center justify-center rounded-full text-xs leading-none font-bold
- {today ? 'bg-accent text-on-accent' : 'text-text-muted'}">{day}</span
+ {today ? 'bg-accent text-on-accent' : 'text-text-muted'}"
                 >
+                  {day}
+                </span>
               </div>
               {#if dayEvents.length === 0}
                 <!-- A BREAK IS A WORD WRITTEN ACROSS THE DAY, the sheet's rendering and the Canva's
@@ -321,8 +323,10 @@
                     style="font-size:var(--text-lg);color:{eventColors(
                       dayBreaks[0]
                     )[0]};transform:rotate({BREAK_LABEL_ANGLE}deg);"
-                    title={dayBreaks[0].title}>{dayBreaks[0].title}</span
+                    title={dayBreaks[0].title}
                   >
+                    {dayBreaks[0].title}
+                  </span>
                 {/if}
               {:else}
                 <!-- Events fill the entire cell, split equally - except a lone event, which takes
@@ -370,8 +374,9 @@
                           <span
                             class="text-2xs absolute flex items-center justify-center rounded-full font-bold opacity-15"
                             style="height:62%;aspect-ratio:1;max-height:52px;background:rgba(255,255,255,0.2);color:{fg};left:50%;top:50%;transform:translate(-50%,-50%);"
-                            >{getInitials(logos[0].name)}</span
                           >
+                            {getInitials(logos[0].name)}
+                          </span>
                         {/if}
                       {:else if logos.length > 1}
                         {@const bands = splitLogoBands(logos.length)}
@@ -408,8 +413,9 @@
                                 <span
                                   class="text-2xs flex h-full w-full items-center justify-center font-bold"
                                   style="background:rgba(255,255,255,0.3);color:{fg};"
-                                  >{getInitials(lg.name)}</span
                                 >
+                                  {getInitials(lg.name)}
+                                </span>
                               {/if}
                             </div>
                           {/each}
@@ -432,8 +438,10 @@
                           title={eventTooltip(ev)}
                           style="color:{fg};font-size:{fontToken(
                             fit.fontSize
-                          )};line-height:{EVENT_TITLE_LINE_HEIGHT};{fit.clampCss}">{ev.title}</span
+                          )};line-height:{EVENT_TITLE_LINE_HEIGHT};{fit.clampCss}"
                         >
+                          {ev.title}
+                        </span>
                       </div>
                     {/snippet}
                     {@const blockStyle = `${eventBgStyle(ev)} color:${fg};`}

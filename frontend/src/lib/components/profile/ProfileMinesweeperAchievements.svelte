@@ -189,9 +189,9 @@
     title={m.minesweeper_ach_locked_hint()}
   >
     <MinesweeperAchievementBadge mystery size={64} />
-    <span class="text-text-muted text-2xs text-center font-bold"
-      >{m.minesweeper_ach_locked_title()}</span
-    >
+    <span class="text-text-muted text-2xs text-center font-bold">
+      {m.minesweeper_ach_locked_title()}
+    </span>
     <span class="sr-only">{m.minesweeper_ach_locked_hint()}</span>
   </li>
 {/snippet}

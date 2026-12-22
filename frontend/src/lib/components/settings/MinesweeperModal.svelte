@@ -1208,18 +1208,18 @@
           >
             <Bomb size={16} class="text-cn-dark" />
             <!-- Reserved for three digits: the pill must not widen or narrow while the count falls (D7). -->
-            <span class="inline-block min-w-[3ch] text-right tabular-nums"
-              >{remainingMines(board)}</span
-            >
+            <span class="inline-block min-w-[3ch] text-right tabular-nums">
+              {remainingMines(board)}
+            </span>
             {#if hint?.kind === 'counter'}
               <span class="sr-only">{m.minesweeper_hint_counter_cue()}</span>
             {/if}
           </span>
           <span class="text-text-muted flex items-center gap-1 font-mono leading-none tabular-nums">
             <Timer size={15} />
-            <span class="inline-block min-w-[7ch]"
-              >{m.minesweeper_time({ time: formatDurationMs(elapsedMs) })}</span
-            >
+            <span class="inline-block min-w-[7ch]">
+              {m.minesweeper_time({ time: formatDurationMs(elapsedMs) })}
+            </span>
           </span>
           {#if rankedMode}
             <span title={m.minesweeper_ranked()} role="img" aria-label={m.minesweeper_ranked()}>

@@ -925,11 +925,11 @@
       >
         <span class="text-2xs text-accent-text font-semibold">
           {m.post_create_draft_restored_label()}
-          <span class="font-medium opacity-70"
-            >{draftRestoredMedia
+          <span class="font-medium opacity-70">
+            {draftRestoredMedia
               ? m.post_create_draft_restored_detail_with_media()
-              : m.post_create_draft_restored_detail()}</span
-          >
+              : m.post_create_draft_restored_detail()}
+          </span>
         </span>
         <Button
           variant="bare"

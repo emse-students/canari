@@ -53,8 +53,10 @@
         <a
           href={crumb.href}
           aria-current={last ? 'page' : undefined}
-          class="hover:text-text-main block truncate transition-colors">{crumb.label}</a
+          class="hover:text-text-main block truncate transition-colors"
         >
+          {crumb.label}
+        </a>
       </li>
     {/each}
   </ol>

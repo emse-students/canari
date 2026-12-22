@@ -281,14 +281,14 @@
         data-reel-publish-composer-notice
       >
         <Clock size={16} strokeWidth={2.5} class="mt-0.5 shrink-0" />
-        <span
-          >{rule
+        <span>
+          {rule
             ? reelRuleNotice(rule, limits.retentionDays)
             : m.reels_publish_from_composer_notice({
                 seconds: Math.round(limits.maxDurationMs / 1000),
                 lifetime: reelLifetimeLabel(limits.retentionDays),
-              })}</span
-        >
+              })}
+        </span>
       </p>
     {/if}
     <PostIdentityPicker id="reel-identity-select" {associations} bind:value={identity} />

@@ -148,9 +148,9 @@
           maxlength="8"
         />
         {#if failure}<p class="err" role="alert">{failure}</p>{/if}
-        <Button variant="bare" class="jf-btn big" type="submit" disabled={busy}
-          >{m.canaquiz_game_enter()}</Button
-        >
+        <Button variant="bare" class="jf-btn big" type="submit" disabled={busy}>
+          {m.canaquiz_game_enter()}
+        </Button>
       </form>
       <p class="hint">{m.canaquiz_game_scan_hint()}</p>
     </div>
@@ -174,26 +174,29 @@
               class="jf-ghost"
               aria-label={m.canaquiz_game_prev_aria({ slot: slot.label() })}
               onclick={() => (edited = stepGameCharacter(draft, slot.field, -1))}
-              ><ChevronLeft size={18} /></Button
             >
-            <span class="nm"
-              ><b>{slot.names[draft[slot.field]]?.() ?? ''}</b><small>{slot.label()}</small></span
-            >
+              <ChevronLeft size={18} />
+            </Button>
+            <span class="nm">
+              <b>{slot.names[draft[slot.field]]?.() ?? ''}</b><small>{slot.label()}</small>
+            </span>
             <Button
               variant="bare"
               class="jf-ghost"
               aria-label={m.canaquiz_game_next_aria({ slot: slot.label() })}
               onclick={() => (edited = stepGameCharacter(draft, slot.field, 1))}
-              ><ChevronRight size={18} /></Button
             >
+              <ChevronRight size={18} />
+            </Button>
           </li>
         {/each}
       </ul>
       {#if failure}<p class="err" role="alert">{failure}</p>{/if}
       <div class="row">
-        <Button variant="bare" class="jf-btn ghostb" onclick={randomise}
-          ><Dices size={16} /> {m.canaquiz_game_random()}</Button
-        >
+        <Button variant="bare" class="jf-btn ghostb" onclick={randomise}>
+          <Dices size={16} />
+          {m.canaquiz_game_random()}
+        </Button>
         <Button variant="bare" class="jf-btn" onclick={pickDone}>{m.canaquiz_game_next()}</Button>
       </div>
     </div>
@@ -216,13 +219,13 @@
           placeholder={m.canaquiz_game_pseudo_placeholder()}
         />
         {#if failure}<p class="err" role="alert">{failure}</p>{/if}
-        <Button variant="bare" class="jf-btn big" type="submit" disabled={busy}
-          >{m.canaquiz_game_go()}</Button
-        >
+        <Button variant="bare" class="jf-btn big" type="submit" disabled={busy}>
+          {m.canaquiz_game_go()}
+        </Button>
       </form>
-      <Button variant="bare" class="jf-link" onclick={() => (step = 'pick')}
-        >{m.canaquiz_game_change_char()}</Button
-      >
+      <Button variant="bare" class="jf-link" onclick={() => (step = 'pick')}>
+        {m.canaquiz_game_change_char()}
+      </Button>
     </div>
   {/if}
 </PlayStage>

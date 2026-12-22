@@ -33,5 +33,7 @@
   onclick={() => {
     onpublished?.(composerStart?.identity ?? '');
     onclose();
-  }}>publish</Button
+  }}
 >
+  publish
+</Button>

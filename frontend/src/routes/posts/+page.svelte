@@ -858,9 +858,9 @@
         role="alert"
       >
         <span>{m.posts_card_render_failed()}</span>
-        <Button variant="bare" class="tap-target ml-auto font-bold underline" onclick={reset}
-          >{m.common_retry_button()}</Button
-        >
+        <Button variant="bare" class="tap-target ml-auto font-bold underline" onclick={reset}>
+          {m.common_retry_button()}
+        </Button>
       </div>
     {/snippet}
   </svelte:boundary>
@@ -1041,9 +1041,9 @@
         class="bg-red-err/10 text-red-err border-red-err/20 mb-6 flex items-center gap-3 rounded-2xl border p-4 text-sm"
       >
         <span>{errorMessage}</span>
-        <Button variant="bare" class="ml-auto text-xs font-bold underline" onclick={refreshPosts}
-          >{m.common_retry_button()}</Button
-        >
+        <Button variant="bare" class="ml-auto text-xs font-bold underline" onclick={refreshPosts}>
+          {m.common_retry_button()}
+        </Button>
       </div>
     {/if}
 
@@ -1057,8 +1057,10 @@
           <Button
             variant="bare"
             class="tap-target ml-auto font-bold underline"
-            onclick={refreshPosts}>{m.common_retry_button()}</Button
+            onclick={refreshPosts}
           >
+            {m.common_retry_button()}
+          </Button>
         {:else}
           <RefreshCw size={14} class="animate-spin opacity-60" />
           <span>{m.posts_stored_refreshing()}</span>
@@ -1111,8 +1113,10 @@
               <Button
                 variant="bare"
                 class="text-text-muted mt-1 text-sm underline"
-                onclick={refreshPosts}>{m.common_retry_button()}</Button
+                onclick={refreshPosts}
               >
+                {m.common_retry_button()}
+              </Button>
             </div>
           {/if}
         {/await}
@@ -1146,8 +1150,10 @@
               <Button
                 variant="bare"
                 class="tap-target font-medium underline"
-                onclick={() => navigateFeed('all')}>{m.posts_tab_campus()}</Button
-              >.
+                onclick={() => navigateFeed('all')}
+              >
+                {m.posts_tab_campus()}
+              </Button>.
             </p>
           {:else}
             <p class="text-text-muted text-sm">
@@ -1203,8 +1209,10 @@
             <Button
               variant="secondary"
               size="compact"
-              onclick={() => void loadMorePosts(resolvedPosts)}>{m.posts_load_more_retry()}</Button
+              onclick={() => void loadMorePosts(resolvedPosts)}
             >
+              {m.posts_load_more_retry()}
+            </Button>
           </div>
         {:else if !hasMore && !fromStore && resolvedPosts.length >= FEED_PAGE_SIZE}
           <p class="text-text-muted text-2xs py-4 text-center opacity-50">

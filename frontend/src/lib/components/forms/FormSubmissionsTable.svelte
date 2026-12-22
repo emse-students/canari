@@ -239,8 +239,10 @@
       {#if sub.reference}<span class="font-mono text-xs">{sub.reference}</span>{/if}
       <span
         class="bg-control-fill text-text-main rounded-full px-2 py-0.5 text-xs font-bold"
-        data-testid="guest-badge">{m.form_submitter_guest()}</span
+        data-testid="guest-badge"
       >
+        {m.form_submitter_guest()}
+      </span>
     </span>
   {:else}
     {submitterName(sub)}
@@ -345,9 +347,9 @@
     <thead>
       <tr class="text-text-muted border-cn-border border-b text-left text-xs font-bold">
         <th class="w-10 pb-2"><span class="sr-only">{m.form_list_answers_show()}</span></th>
-        <th class="pr-4 pb-2 whitespace-nowrap"
-          >{anonymous ? m.form_list_col_week() : m.form_list_col_date()}</th
-        >
+        <th class="pr-4 pb-2 whitespace-nowrap">
+          {anonymous ? m.form_list_col_week() : m.form_list_col_date()}
+        </th>
         {#if !anonymous}
           <th class="pr-4 pb-2 whitespace-nowrap">{m.form_list_col_name()}</th>
         {/if}
@@ -381,9 +383,9 @@
         {@const answered = answersById.get(sub.id) ?? []}
         <tr class="text-text-main">
           <td class="py-2">{@render expandControl(sub, answered, columns)}</td>
-          <td class="text-text-muted py-2 pr-4 font-mono text-xs whitespace-nowrap"
-            >{formatDate(sub.createdAt)}{@render editedMark(sub)}</td
-          >
+          <td class="text-text-muted py-2 pr-4 font-mono text-xs whitespace-nowrap">
+            {formatDate(sub.createdAt)}{@render editedMark(sub)}
+          </td>
           {#if !anonymous}
             <td class="py-2 pr-4 whitespace-nowrap">{@render submitter(sub)}</td>
           {/if}
@@ -421,8 +423,10 @@
             <td
               class="py-2 pr-4 text-xs font-medium {sub.paymentStatus === 'refunded'
                 ? 'line-through'
-                : ''}">{formatAmount(sub.totalPaid)}</td
+                : ''}"
             >
+              {formatAmount(sub.totalPaid)}
+            </td>
           {/if}
           <td class="py-2">
             <div class="flex items-center justify-end gap-1">{@render deleteControl(sub)}</div>

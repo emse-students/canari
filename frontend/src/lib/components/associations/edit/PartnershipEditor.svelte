@@ -232,9 +232,9 @@
   {/if}
 
   <div class="space-y-1">
-    <label for="partnership-title" class="text-text-muted text-xs font-semibold"
-      >{m.asso_partnership_title_label()}</label
-    >
+    <label for="partnership-title" class="text-text-muted text-xs font-semibold">
+      {m.asso_partnership_title_label()}
+    </label>
     <Input id="partnership-title" bind:value={title} required class="w-full" />
   </div>
 
@@ -249,9 +249,9 @@
     was the one field of this form with no length at all while title had 200 and link 500.
   -->
   <div class="space-y-1">
-    <span class="text-text-muted block text-xs font-semibold"
-      >{m.asso_partnership_description_label()}</span
-    >
+    <span class="text-text-muted block text-xs font-semibold">
+      {m.asso_partnership_description_label()}
+    </span>
     <MarkdownComposerField
       bind:value={description}
       maxlength={2000}
@@ -263,9 +263,9 @@
   </div>
 
   <div class="space-y-1">
-    <label for="partnership-link" class="text-text-muted text-xs font-semibold"
-      >{m.asso_partnership_link_label()}</label
-    >
+    <label for="partnership-link" class="text-text-muted text-xs font-semibold">
+      {m.asso_partnership_link_label()}
+    </label>
     <Input
       id="partnership-link"
       type="url"
@@ -276,9 +276,9 @@
   </div>
 
   <div class="space-y-1">
-    <label for="partnership-badge" class="text-text-muted text-xs font-semibold"
-      >{m.asso_card_badge_label()}</label
-    >
+    <label for="partnership-badge" class="text-text-muted text-xs font-semibold">
+      {m.asso_card_badge_label()}
+    </label>
     <Input
       id="partnership-badge"
       maxlength="30"
@@ -314,9 +314,9 @@
 
   {#if claimMode === 'shared_code'}
     <div class="space-y-1">
-      <label for="partnership-shared-code" class="text-text-muted text-xs font-semibold"
-        >{m.asso_partnership_shared_code_label()}</label
-      >
+      <label for="partnership-shared-code" class="text-text-muted text-xs font-semibold">
+        {m.asso_partnership_shared_code_label()}
+      </label>
       <Input id="partnership-shared-code" bind:value={sharedCode} required class="w-full" />
     </div>
   {:else if claimMode === 'text'}

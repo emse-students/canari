@@ -68,9 +68,9 @@
       {:else}
         {#each splitWithHighlight(segment.value, normalizedSearchTerm) as part, pIndex (`${pIndex}-${part.text}`)}
           {#if part.hit}
-            <mark class="bg-accent/20 rounded px-0.5 text-inherit"
-              ><EmojiText text={part.text} /></mark
-            >
+            <mark class="bg-accent/20 rounded px-0.5 text-inherit">
+              <EmojiText text={part.text} />
+            </mark>
           {:else}
             <MessageInlineText text={part.text} {onOwnBubble} {everyoneHonoured} />
           {/if}

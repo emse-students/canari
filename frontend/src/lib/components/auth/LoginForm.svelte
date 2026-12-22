@@ -129,8 +129,9 @@
             <a
               href={openInAppHref}
               class="text-accent-text mt-3 inline-block text-sm font-semibold underline"
-              >{m.auth_open_in_app()}</a
             >
+              {m.auth_open_in_app()}
+            </a>
           {/if}
         </section>
       {/if}
@@ -202,9 +203,9 @@
       </div>
 
       <div class="text-text-muted mt-6 flex justify-center gap-4 text-xs">
-        <a href="/legal/privacy" class="hover:text-accent-text transition-colors"
-          >{m.auth_privacy()}</a
-        >
+        <a href="/legal/privacy" class="hover:text-accent-text transition-colors">
+          {m.auth_privacy()}
+        </a>
         <span>·</span>
         <a href="/legal/cgu" class="hover:text-accent-text transition-colors">{m.auth_terms()}</a>
       </div>

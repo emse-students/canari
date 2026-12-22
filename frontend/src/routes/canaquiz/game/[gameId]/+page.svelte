@@ -144,24 +144,27 @@
           variant="secondary"
           disabled={busy}
           onclick={() => command(() => setJoinsOpen(gameId, game.access.joinsClosed))}
-          >{game.access.joinsClosed
-            ? m.canaquiz_game_host_open_joins()
-            : m.canaquiz_game_host_close_joins()}</Button
         >
+          {game.access.joinsClosed
+            ? m.canaquiz_game_host_open_joins()
+            : m.canaquiz_game_host_close_joins()}
+        </Button>
       {/if}
       {#if game.status !== 'finished'}
         <Button disabled={busy} onclick={advance}>{label}</Button>
-        <Button variant="secondary" disabled={busy} onclick={stop}
-          >{m.canaquiz_game_host_stop()}</Button
-        >
+        <Button variant="secondary" disabled={busy} onclick={stop}>
+          {m.canaquiz_game_host_stop()}
+        </Button>
       {:else}
         <Button
           variant="secondary"
           onclick={() => goto(resolve('/canaquiz/game/[gameId]/results', { gameId }))}
-          >{m.canaquiz_results_open()}</Button
         >
-        <Button onclick={() => goto(resolve('/canaquiz'))}>{m.canaquiz_game_host_continue()}</Button
-        >
+          {m.canaquiz_results_open()}
+        </Button>
+        <Button onclick={() => goto(resolve('/canaquiz'))}>
+          {m.canaquiz_game_host_continue()}
+        </Button>
       {/if}
     </div>
   {:else if session?.failed}

@@ -50,10 +50,10 @@
     <h2>2. Âge minimum et accès</h2>
     <p>
       L'accès au Service est réservé aux membres de la communauté EMSE titulaires d'un compte
-      institutionnel valide. <strong
-        >L'utilisation du Service est interdite aux personnes de moins de 15 ans.</strong
-      > L'accès s'effectue exclusivement via MiConnect, le service de connexion des associations (relié
-      au CAS de l'École) ; Canari ne traite ni ne stocke aucun mot de passe.
+      institutionnel valide. <strong>
+        L'utilisation du Service est interdite aux personnes de moins de 15 ans.
+      </strong> L'accès s'effectue exclusivement via MiConnect, le service de connexion des associations
+      (relié au CAS de l'École) ; Canari ne traite ni ne stocke aucun mot de passe.
     </p>
     <p>
       En accédant au Service, vous déclarez avoir l'âge minimum requis et être autorisé à accepter
@@ -124,9 +124,9 @@
       <li>Ne pas tenter de déchiffrer les communications d'autres utilisateurs</li>
       <li>Ne pas diffuser de logiciels malveillants ou de liens frauduleux</li>
       <li>
-        Signaler toute faille de sécurité découverte à <a href="mailto:bureau@rootz-emse.fr"
-          >bureau@rootz-emse.fr</a
-        > plutôt que de l'exploiter
+        Signaler toute faille de sécurité découverte à <a href="mailto:bureau@rootz-emse.fr">
+          bureau@rootz-emse.fr
+        </a> plutôt que de l'exploiter
       </li>
     </ul>
     <p>
@@ -293,9 +293,9 @@
         <dt>Sanctions</dt>
         <dd>
           Une coupure reste inscrite 90 jours. La première vaut avertissement. La deuxième dans ce
-          délai, et chacune des suivantes, <strong
-            >suspend votre droit de lancer un direct pendant 30 jours à compter de la coupure</strong
-          >. À partir de la troisième, la modération peut aussi vous
+          délai, et chacune des suivantes, <strong>
+            suspend votre droit de lancer un direct pendant 30 jours à compter de la coupure
+          </strong>. À partir de la troisième, la modération peut aussi vous
           <strong>retirer ce droit</strong>
           jusqu'à ce qu'elle vous le rende. Une coupure d'un direct diffusé au nom d'une association compte
           pour vous. Ces mesures ne concernent que les directs ; les mesures de la section 5 restent possibles,
@@ -362,9 +362,9 @@
       <div>
         <dt>Formulaires payants</dt>
         <dd>
-          Remboursement possible sur demande à <a href="mailto:bureau@rootz-emse.fr"
-            >bureau@rootz-emse.fr</a
-          > dans les 14 jours suivant le paiement, sous réserve que la prestation n'ait pas débuté.
+          Remboursement possible sur demande à <a href="mailto:bureau@rootz-emse.fr">
+            bureau@rootz-emse.fr
+          </a> dans les 14 jours suivant le paiement, sous réserve que la prestation n'ait pas débuté.
         </dd>
       </div>
       <div>

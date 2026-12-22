@@ -822,9 +822,9 @@
               {#if imageUploadError}
                 <p class="text-red-err text-xs">{imageUploadError}</p>
               {/if}
-              <label class="text-text-muted text-xs font-bold" for="server-name"
-                >{m.chat_community_name_label()}</label
-              >
+              <label class="text-text-muted text-xs font-bold" for="server-name">
+                {m.chat_community_name_label()}
+              </label>
               <Input
                 id="server-name"
                 class="w-full"
@@ -913,9 +913,9 @@
 
           <div class="border-cn-border bg-cn-surface overflow-hidden rounded-xl border text-sm">
             <div class="border-cn-border bg-cn-bg flex items-center justify-between border-b p-4">
-              <span class="text-text-main font-semibold"
-                >{m.chat_community_member_count_label({ count: communityMembers.length })}</span
-              >
+              <span class="text-text-main font-semibold">
+                {m.chat_community_member_count_label({ count: communityMembers.length })}
+              </span>
             </div>
             {#if canManage}
               <div class="border-cn-border bg-cn-bg space-y-2.5 border-b px-4 py-3">
@@ -1053,9 +1053,9 @@
 
               <div class="flex flex-wrap gap-3">
                 <div class="text-text-muted flex flex-col gap-1 text-xs font-semibold">
-                  <label for="community-share-expiry"
-                    >{m.chat_community_invite_expiry_label()}</label
-                  >
+                  <label for="community-share-expiry">
+                    {m.chat_community_invite_expiry_label()}
+                  </label>
                   <Picker
                     id="community-share-expiry"
                     value={String(shareExpiryDays)}
@@ -1066,9 +1066,9 @@
                   />
                 </div>
                 <div class="text-text-muted flex flex-col gap-1 text-xs font-semibold">
-                  <label for="community-share-max-uses"
-                    >{m.chat_community_invite_max_uses_label()}</label
-                  >
+                  <label for="community-share-max-uses">
+                    {m.chat_community_invite_max_uses_label()}
+                  </label>
                   <Picker
                     id="community-share-max-uses"
                     value={String(shareMaxUses)}

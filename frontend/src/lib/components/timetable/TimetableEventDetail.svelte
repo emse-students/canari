@@ -114,19 +114,17 @@
     {#if event.description && !compact}
       <li class="flex items-start gap-2" data-detail-description>
         <AlignLeft size={16} class="text-text-muted mt-0.5 shrink-0" />
-        <span class="whitespace-pre-line"
-          ><span class="sr-only"
-            >{m.timetable_detail_description()} :
-          </span>{event.description}</span
-        >
+        <span class="whitespace-pre-line">
+          <span class="sr-only">{m.timetable_detail_description()} : </span>{event.description}
+        </span>
       </li>
     {/if}
     {#if note && compact}
       <li class="flex items-start gap-2" data-detail-note>
         <StickyNote size={16} class="text-text-muted mt-0.5 shrink-0" />
-        <span class="whitespace-pre-line"
-          ><span class="sr-only">{m.timetable_layer_note_label()} : </span>{note}</span
-        >
+        <span class="whitespace-pre-line">
+          <span class="sr-only">{m.timetable_layer_note_label()} : </span>{note}
+        </span>
       </li>
     {/if}
   </ul>

@@ -1101,9 +1101,9 @@
                 <ExternalLink size={11} />
               </a>
             {/if}
-            <span class="text-text-muted text-2xs ml-auto shrink-0"
-              >{formatDate(report.createdAt)}</span
-            >
+            <span class="text-text-muted text-2xs ml-auto shrink-0">
+              {formatDate(report.createdAt)}
+            </span>
           </div>
         {/each}
       </div>
@@ -1163,9 +1163,9 @@
                   />
                   <span class="text-text-main text-xs font-semibold">{post.associationName}</span>
                 {:else}
-                  <span class="text-text-muted text-xs italic"
-                    >{m.moderation_association_post_label()}</span
-                  >
+                  <span class="text-text-muted text-xs italic">
+                    {m.moderation_association_post_label()}
+                  </span>
                 {/if}
               </div>
             {/if}
@@ -1181,9 +1181,9 @@
                 </span>
               </div>
             {:else if !post.associationId}
-              <span class="text-text-muted text-xs italic"
-                >{m.moderation_association_post_label()}</span
-              >
+              <span class="text-text-muted text-xs italic">
+                {m.moderation_association_post_label()}
+              </span>
             {/if}
             <span class="text-text-muted text-2xs ml-auto">{formatDate(post.createdAt)}</span>
           </div>

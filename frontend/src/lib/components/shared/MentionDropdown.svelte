@@ -89,13 +89,19 @@
           }}
         >
           <span class="text-accent-text mr-0.5 font-bold">@</span><span
-            class="text-text-main font-medium">{user.displayName || user.id}</span
-          >{#if user.id === MENTION_EVERYONE_ROW_ID}<span class="text-text-muted ml-2 text-xs"
-              >{m.mention_everyone_hint()}</span
-            >{:else if homonymDetails.get(user.id)}<span
+            class="text-text-main font-medium"
+          >
+            {user.displayName || user.id}
+          </span>{#if user.id === MENTION_EVERYONE_ROW_ID}<span
               class="text-text-muted ml-2 text-xs"
-              data-homonym-detail>{homonymDetails.get(user.id)}</span
-            >{/if}
+            >
+              {m.mention_everyone_hint()}
+            </span>{:else if homonymDetails.get(user.id)}<span
+              class="text-text-muted ml-2 text-xs"
+              data-homonym-detail
+            >
+              {homonymDetails.get(user.id)}
+            </span>{/if}
         </Button>
       </li>
     {/each}

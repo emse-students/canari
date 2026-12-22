@@ -1546,9 +1546,9 @@
 
                 {#if selectedTextDeco}
                   <label class="block space-y-1">
-                    <span class="text-text-muted block text-xs font-semibold"
-                      >{m.carte_deco_content()}</span
-                    >
+                    <span class="text-text-muted block text-xs font-semibold">
+                      {m.carte_deco_content()}
+                    </span>
                     <textarea
                       value={selectedTextDeco.content}
                       oninput={(e) =>
@@ -1669,9 +1669,9 @@
                 </div>
 
                 <div class="space-y-1.5">
-                  <span class="text-text-muted block text-xs font-semibold"
-                    >{m.carte_shape_label()}</span
-                  >
+                  <span class="text-text-muted block text-xs font-semibold">
+                    {m.carte_shape_label()}
+                  </span>
                   <div class="flex flex-wrap gap-1.5">
                     {#each CARTE_SHAPES as sh, i (sh.key)}
                       <Button
@@ -1693,9 +1693,9 @@
                 </div>
 
                 <div class="space-y-1.5">
-                  <span class="text-text-muted block text-xs font-semibold"
-                    >{m.carte_logo_shape_label()}</span
-                  >
+                  <span class="text-text-muted block text-xs font-semibold">
+                    {m.carte_logo_shape_label()}
+                  </span>
                   <div class="flex flex-wrap gap-1.5">
                     {#each LOGO_SHAPES as ls, i (ls.key)}
                       {@const max = Math.max(ls.w, ls.h)}
@@ -1724,9 +1724,9 @@
                 </div>
 
                 <div class="border-cn-border space-y-1.5 border-t pt-2">
-                  <span class="text-text-muted block text-xs font-semibold"
-                    >{m.carte_members_shown_label()}</span
-                  >
+                  <span class="text-text-muted block text-xs font-semibold">
+                    {m.carte_members_shown_label()}
+                  </span>
                   <div class="space-y-1">
                     {#if selectedContent}
                       {@const defaultSelected = selectedContent.members
@@ -1870,9 +1870,9 @@
               <section class="space-y-2 p-3">
                 <div class="flex items-center justify-between gap-2">
                   <h3 class="text-text-main text-sm font-bold">{m.carte_assos_heading()}</h3>
-                  <span class="text-text-muted text-xs"
-                    >{classified.on.size}/{spaceAssociations.length}</span
-                  >
+                  <span class="text-text-muted text-xs">
+                    {classified.on.size}/{spaceAssociations.length}
+                  </span>
                 </div>
                 <div class="flex items-center gap-2">
                   <Search size={14} class="text-text-muted shrink-0" />
@@ -2118,9 +2118,9 @@
               <h3 class="text-text-main text-sm font-bold">{m.carte_settings_heading()}</h3>
 
               <div class="flex flex-wrap items-center gap-3">
-                <span class="text-text-muted block text-xs font-semibold"
-                  >{m.carte_background_label()}</span
-                >
+                <span class="text-text-muted block text-xs font-semibold">
+                  {m.carte_background_label()}
+                </span>
                 <label
                   class="border-cn-border text-text-main hover:bg-cn-bg inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-sm font-semibold"
                 >

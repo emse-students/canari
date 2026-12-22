@@ -40,8 +40,9 @@
       <dt>
         <kbd
           class="border-cn-border bg-cn-surface-alt text-text-main rounded-md border px-2 py-0.5 font-mono text-xs"
-          >{row.keys}</kbd
         >
+          {row.keys}
+        </kbd>
       </dt>
       <dd class="text-text-main">{LABELS[row.action]()}</dd>
     {/each}

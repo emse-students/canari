@@ -51,12 +51,12 @@
       {#each lines as line (`${line.itemId}:${line.rowId}:${line.colId}`)}
         <li class="text-text-main flex gap-3">
           <span class="min-w-0 flex-1">{orderLineLabel(line, items)}</span>
-          <span class="text-text-muted tabular-nums"
-            >{m.form_grid_line_quantity({ quantity: line.quantity })}</span
-          >
-          <span class="w-16 text-right font-bold tabular-nums"
-            >{formatAmount(line.lineCents, currency)}</span
-          >
+          <span class="text-text-muted tabular-nums">
+            {m.form_grid_line_quantity({ quantity: line.quantity })}
+          </span>
+          <span class="w-16 text-right font-bold tabular-nums">
+            {formatAmount(line.lineCents, currency)}
+          </span>
         </li>
       {:else}
         <li class="text-text-muted">{m.form_grid_order_empty()}</li>
@@ -74,11 +74,12 @@
       <span
         class="text-text-main text-lg font-bold whitespace-nowrap tabular-nums"
         aria-live="polite"
-        >{m.form_grid_order_total({ amount: formatAmount(totalCents, currency) })}</span
       >
-      <span class="text-text-muted min-w-0 flex-1 text-xs sm:flex-none"
-        >{m.form_grid_order_count({ count: units })} &middot; {m.form_grid_order_detail()}</span
-      >
+        {m.form_grid_order_total({ amount: formatAmount(totalCents, currency) })}
+      </span>
+      <span class="text-text-muted min-w-0 flex-1 text-xs sm:flex-none">
+        {m.form_grid_order_count({ count: units })} &middot; {m.form_grid_order_detail()}
+      </span>
       <ChevronUp
         size={16}
         class="text-text-muted shrink-0 transition-transform {open ? 'rotate-180' : ''}"
