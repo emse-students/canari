@@ -603,18 +603,24 @@ class NotificationService: UNNotificationServiceExtension {
     // for the conversation (the device's copy lists groups only). A salon (`channel_<id>`) is neither.
     let isSalon = groupId.hasPrefix("channel_")
     let declared: Bool? = Self.string(userInfo["isGroup"]).map { $0 == "true" }
-    let cacheKey = Self.retrieveNativeCacheKey()
+    // The install's cache key is read LAZILY (keychain): `heldGroupName` reads its own, and the
+    // title call below reads it only for a group - a direct message touches the keychain not at all.
     let heldName: String? =
       (declared == nil && !isSalon && !groupId.isEmpty)
-      ? heldGroupName(groupId, tag: "[GROUP_KIND]", cacheKey: cacheKey) : nil
+      ? heldGroupName(groupId, tag: "[GROUP_KIND]") : nil
     let isGroup: Bool = declared ?? (heldName != nil)
+    // WHICH SOURCE DECIDED THE KIND, said once: a banner drawn as a DM that should be a group is
+    // found from this line (declared by the push, a name the device holds, or neither).
+    let kindSource = declared != nil ? "declared" : (heldName != nil ? "held-name" : "none")
+    NseLog.log.notice(
+      "[CanariNSE] reaction kind isGroup=\(isGroup, privacy: .public) source=\(kindSource, privacy: .public) salon=\(isSalon, privacy: .public)")  // log-safe: a fixed source label (declared, held-name, none) and two booleans
     var groupTitleText: String?
     if isGroup, let ctx = ctx {
       groupTitleText =
         heldName
         ?? Self.groupTitle(
-          groupId: groupId, decrypted: nil, ctx: ctx, serverName: "", cacheKey: cacheKey,
-          serverAtMs: 0, declaredGroup: declared)
+          groupId: groupId, decrypted: nil, ctx: ctx, serverName: "",
+          cacheKey: Self.retrieveNativeCacheKey(), serverAtMs: 0, declaredGroup: declared)
     }
     if isGroup {
       // A group reaction reads as a group message does: the group is the title, the actor the

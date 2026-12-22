@@ -3845,7 +3845,8 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
                     try {
                         context.showReactionNotification(
                             groupId, senderId, senderName, body, sentAt, suppressInForeground = false,
-                            groupName = if (isGroup == true) groupName else "", declaredGroup = isGroup
+                            groupName = if (isGroup == true && !groupId.startsWith("channel_")) groupName else "",
+                            declaredGroup = if (groupId.startsWith("channel_")) false else isGroup,
                         )
                     } catch (e: Exception) {
                         // EVERY SWALLOWED BRANCH LOGS: in the foreground this lane is the only path.
@@ -9653,7 +9654,7 @@ class CanariFirebaseMessagingService : FirebaseMessagingService() {
         val groupName = if (declaredGroup == true) heldGroupName(groupId, "[REACTION_GROUP]") ?: "" else ""
         Log.d(TAG, "reaction: declaredGroup=$declaredGroup groupNamed=${groupName.isNotEmpty()}")
         showReactionNotification(
-            groupId, actorId, data["title"] ?: getString(R.string.app_name), emoji, reactionAt,
+            groupId, actorId, data["title"]?.takeIf { it.isNotBlank() } ?: getString(R.string.app_name), emoji, reactionAt,
             groupName = groupName, declaredGroup = declaredGroup,
         )
     }

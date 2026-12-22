@@ -92,6 +92,7 @@ import {
 import {
   notificationGroupName,
   notificationIsGroup,
+  reactionConversationKind,
   type NativeMessageNotification,
   type NativeReactionNotification,
 } from '$lib/utils/nativeNotification';
@@ -2195,6 +2196,19 @@ export function useMessaging() {
             actorId: reaction.reactorId,
             actorName,
             emoji: reaction.emoji,
+            ...reactionConversationKind(
+              isSalon,
+              convo?.conversationType,
+              convo
+                ? notificationGroupName(
+                    convo.conversationType,
+                    convo.contactName,
+                    convo.name,
+                    notificationGroupTitle(convo, ctx.userId),
+                    ctx.userId
+                  )
+                : ''
+            ),
             at: reaction.at,
           },
           // The live re-ask, as for a message (`notifyInbound`).

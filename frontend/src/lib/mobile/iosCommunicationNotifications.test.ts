@@ -420,10 +420,19 @@ describe('a reaction banner is a communication notification like the messages (o
     );
   });
 
+  it('reads the keychain key only when a group title is needed, and says which source decided the kind', () => {
+    expect(reactionStep).not.toMatch(/let cacheKey = /);
+    expect(reactionStep).toMatch(/source=\\\(kindSource/);
+  });
+
   it('Android draws a group reaction under the group, from the declared kind', () => {
     expect(androidService).toMatch(
       /val declaredGroup = data\["isGroup"\]\?\.let \{ it == "true" \}/
     );
     expect(androidService).toMatch(/groupName = groupName, declaredGroup = declaredGroup,/);
+    // The frame route keeps a salon plain, whatever the WebView said.
+    expect(androidService).toMatch(
+      /declaredGroup = if \(groupId\.startsWith\("channel_"\)\) false else isGroup/
+    );
   });
 });

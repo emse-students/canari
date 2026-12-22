@@ -103,6 +103,52 @@ function foreground(value: boolean | undefined) {
   delete w.__canariActive;
 }
 
+describe('the frame trigger of a reaction carries the conversation kind the push declares (review of #5199)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    window.history.pushState({}, '', '/posts');
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    MOBILE = true;
+    NARROW = true;
+  });
+
+  async function sentFor(type: string, key: string, name: string) {
+    const messaging = useMessaging();
+    const { ctx, sendReactionNotification } = makeContext();
+    foreground(true);
+    ctx.conversations.set(key, {
+      id: key,
+      name,
+      contactName: name,
+      conversationType: type,
+      messages: [],
+      unreadCount: 0,
+      lastMessageAt: 0,
+    } as never);
+    messaging.notifyInboundReaction({ ...REACTION, conversationKey: key }, ctx);
+    await vi.waitFor(() => expect(sendReactionNotification).toHaveBeenCalledTimes(1));
+    const arg = sendReactionNotification.mock.calls[0][0] as {
+      isGroup: boolean | null;
+      groupName: string;
+    };
+    return { isGroup: arg.isGroup, groupName: arg.groupName };
+  }
+
+  it('a group is sent as a group with its held title', async () => {
+    expect(await sentFor('group', 'grp-1', 'Les gourmands')).toEqual({
+      isGroup: true,
+      groupName: 'Les gourmands',
+    });
+  });
+
+  it('a salon is sent as NOT a group, whatever its name', async () => {
+    expect(await sentFor('channel', 'channel_c1', 'general')).toEqual({
+      isGroup: false,
+      groupName: '',
+    });
+  });
+});
+
 describe('the frame trigger of a reaction to my message', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -127,6 +173,9 @@ describe('the frame trigger of a reaction to my message', () => {
         actorId: PEER,
         actorName: 'Peer',
         emoji: '❤️',
+        // A direct message: the kind the push declares as \`isGroup=false\`, no title.
+        isGroup: false,
+        groupName: '',
         at: 1_700_000_000_123,
       },
       // The live re-ask the poster runs last (`useMessaging.latePost.svelte.test.ts`).

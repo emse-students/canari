@@ -782,7 +782,8 @@ export class MessagingController {
       emoji: string;
       /** The reacted-to message, so the device can find its own copy. Never its content. */
       messageId?: string;
-      actorName: string;
+      /** Ignored: the name is resolved server-side from the caller's own account. */
+      actorName?: string;
       /**
        * The reaction's own instant (`ReactionMsg.at`, the reactor's clock), so the author's device
        * recognises a push and a WebSocket frame for the SAME reaction (Android's `alreadyPosted`; on
@@ -794,7 +795,11 @@ export class MessagingController {
   ): Promise<{ sent: number; failed: number }> {
     if (!callerId) throw new BadRequestException('x-user-id header required');
     const groupId = sanitizeQueryValue(body?.groupId, 'groupId');
-    await this.messagingService.assertCallerReactsIn(groupId, canonicalUserId(callerId));
+    // The gate also answers the conversation's KIND, off the row it already read.
+    const isGroup = await this.messagingService.assertCallerReactsIn(
+      groupId,
+      canonicalUserId(callerId)
+    );
 
     // Never notify if actor == message author (cross-device own-reaction)
     if (!body.targetSenderId || callerId === body.targetSenderId) {
@@ -802,7 +807,13 @@ export class MessagingController {
     }
 
     const emoji = String(body.emoji ?? '').slice(0, 20);
-    const actor = String(body.actorName ?? callerId).slice(0, 100);
+    // RESOLVED HERE, never taken from the reacting client's word (it becomes the person's name on the
+    // banner, next to their real face). Empty when unknown: the title is then the app name and the
+    // device names the actor itself - a raw user id is never a title.
+    const actor = (await this.messagingService.reactionActorName(canonicalUserId(callerId))).slice(
+      0,
+      100
+    );
     // Forwarded only as a plausible instant: a positive integer of ms no later than a day ahead of
     // this server (a reactor's clock may run fast, never by days). Anything else is a client's bug,
     // never a stamp - and a stamp is an identity on the author's devices, so a wild one is refused
@@ -838,10 +849,7 @@ export class MessagingController {
 
     // Legacy body only - carries the emoji and the actor, never the message. Clients that
     // understand `reaction` compose their own from `strings.xml` / `Localizable.strings`.
-    const legacyBody = `${actor} a réagi ${emoji} à votre message`;
-    // THE KIND TRAVELS, NEVER THE NAME (as on a message push): the device draws a group reaction
-    // under the group's title with the actor as the speaker, from its own copy of the name.
-    const isGroup = await this.messagingService.conversationIsGroup(groupId);
+    const legacyBody = `${actor || "Quelqu'un"} a réagi ${emoji} à votre message`;
 
     return this.messagingService.sendPushToUser(body.targetSenderId, actor, legacyBody, {
       type: 'social',

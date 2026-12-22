@@ -1937,8 +1937,17 @@ group REACTION used to declare no kind and be titled with the actor, as if a DM;
 now sends `isGroup` (`conversationIsGroup`: the one boolean column a message push already reads - a
 KIND, never a name, nothing new for FCM or APNs; absent for a salon or an unreadable row) and the
 extension gives it the group rendering above, the actor as speaker. Android reads the same field in
-`handleReactionNotification` (and the WebSocket frame's `isGroup`) and titles the post with the
-group (`ConversationShape`) instead of the actor.
+`handleReactionNotification`, and the WebSocket frame sends the same kind and held title
+(`reactionConversationKind` in `nativeNotification.ts`, called by `notifyInboundReaction`), so the
+frame and the push of ONE reaction draw one shape whichever arrives first; a salon is sent as NOT a
+group and Kotlin keeps `channel_` ids plain too. The post is titled with the group
+(`ConversationShape`) instead of the actor. The actor's name is resolved on the SERVER
+(`reactionActorName`), never taken from the reacting client; unknown, the title is the app name and
+the device names the actor (iOS: nickname, else the alert title). **The `?` fix is iOS-only**: an
+Android large icon cannot be absent, so a nameless actor still gets the app-name initial disc there.
+
+**A reaction is now also donated as an incoming `INSendMessageIntent`**, exactly like a message: it
+can break through a Focus for a person the member allowed, and it enters Siri's conversation history.
 
 **What was verified, and how.** The server payload (`isGroup` group, DM, absent for a salon) and the
 Swift and Kotlin sources by `iosCommunicationNotifications.test.ts` (source-reading, as for the
