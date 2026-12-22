@@ -27,12 +27,16 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS "suspendedAt" TIMESTAMPTZ NULL;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS "suspensionReason" TEXT NULL;
 
 CREATE TABLE IF NOT EXISTS account_suspensions (
-    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id         UUID NOT NULL DEFAULT gen_random_uuid(),
     "actorId"  VARCHAR(255) NOT NULL,
     "targetId" VARCHAR(255) NOT NULL,
     "action"   VARCHAR(16) NOT NULL,
     "reason"   TEXT NULL,
-    "at"       TIMESTAMPTZ NOT NULL DEFAULT now()
+    "at"       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- TypeORM's own name for the entity's key (and the index below without DESC, as the entity
+    -- declares it; a backward scan serves the journal's newest-first read): a table created after the
+    -- baseline cut must match the entity exactly, or the baseline equivalence test sees two schemas.
+    CONSTRAINT "PK_7d3610fe9d54e8d75688f7ae618" PRIMARY KEY (id)
 );
 
 ALTER TABLE account_suspensions DROP CONSTRAINT IF EXISTS "CHK_account_suspensions_action";
@@ -40,6 +44,6 @@ ALTER TABLE account_suspensions
   ADD CONSTRAINT "CHK_account_suspensions_action" CHECK ("action" IN ('suspended', 'lifted'));
 
 CREATE INDEX IF NOT EXISTS "IDX_account_suspensions_target" ON account_suspensions ("targetId");
-CREATE INDEX IF NOT EXISTS "IDX_account_suspensions_at" ON account_suspensions ("at" DESC, id DESC);
+CREATE INDEX IF NOT EXISTS "IDX_account_suspensions_at" ON account_suspensions ("at", id);
 
 COMMIT;
