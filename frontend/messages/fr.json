@@ -9594,5 +9594,10 @@
   "admin_status_service_media": "Médias",
   "admin_status_service_ok": "En ligne ({ms} ms)",
   "admin_status_service_down": "Ne répond pas",
-  "admin_status_services_not_measured": "Non mesuré : la lecture de l'état des services a échoué."
+  "admin_status_services_not_measured": "Non mesuré : la lecture de l'état des services a échoué.",
+  "gallery_invite_title": "Des photos de toi t'attendent sur MiGallery",
+  "gallery_invite_body": "Veux-tu être prévenu·e quand MiGallery a de nouvelles photos de toi ? La notification ne dit rien des photos. Tu peux la couper à tout moment dans Réglages, Notifications. Nous ne te le proposons qu'une seule fois.",
+  "gallery_invite_accept": "Activer",
+  "gallery_invite_decline": "Non merci",
+  "gallery_invite_error": "Ton choix n'a pas pu être enregistré. Réessaie."
 }

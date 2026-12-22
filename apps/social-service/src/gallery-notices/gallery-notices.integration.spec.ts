@@ -20,6 +20,7 @@ import { DataSource } from 'typeorm';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 import { ERASURE_STATEMENTS } from '../internal/account-erasure';
 import { parseGalleryNoticeBody } from './gallery-notice-body';
+import { GalleryInvitationService } from './gallery-invitation.service';
 import { NOTIFICATIONS_TARGET } from '../push/push-target';
 import { WAKE_ONLY_DATA_KEY } from '../push/push.service';
 import {
@@ -83,9 +84,21 @@ maybe('the MiGallery notice receipt and outbox against PostgreSQL (migration 240
     await q(
       readFileSync(join(__dirname, '..', 'migrations', '240_external_notice_receipts.sql'), 'utf8')
     );
+    await q(
+      readFileSync(
+        join(__dirname, '..', 'migrations', '243_gallery_notice_invitations.sql'),
+        'utf8'
+      )
+    );
     // The migration is idempotent for CD: a second run must be a no-op.
     await q(
       readFileSync(join(__dirname, '..', 'migrations', '240_external_notice_receipts.sql'), 'utf8')
+    );
+    await q(
+      readFileSync(
+        join(__dirname, '..', 'migrations', '243_gallery_notice_invitations.sql'),
+        'utf8'
+      )
     );
   });
 
@@ -99,7 +112,7 @@ maybe('the MiGallery notice receipt and outbox against PostgreSQL (migration 240
 
   beforeEach(async () => {
     await q(
-      'TRUNCATE external_notice_receipts, external_notice_outbox, users, notification_preference'
+      'TRUNCATE external_notice_receipts, external_notice_outbox, gallery_notice_invitations, users, notification_preference'
     );
     await q(`INSERT INTO users (id) VALUES ('u-a'), ('u-b'), ('u-c')`);
     await q(
@@ -408,6 +421,90 @@ maybe('the MiGallery notice receipt and outbox against PostgreSQL (migration 240
     expect(statement).toBeDefined();
     await q(statement!.sql, ['u-a']);
     expect((await outbox()).map((r) => r.userId)).toEqual(['u-b']);
+  });
+
+  describe('the one-time invitation (migration 243)', () => {
+    const flags = async () =>
+      (await q(
+        `SELECT "userId", "answeredAt" FROM gallery_notice_invitations ORDER BY "userId"`
+      )) as {
+        userId: string;
+        answeredAt: Date | null;
+      }[];
+    const invitation = () => new GalleryInvitationService(ds as never);
+
+    it('flags only the known accounts named while opted out: not the opted in, not the unknown', async () => {
+      await service.accept(batchOf(KEY_A, ['u-a', 'u-b', 'u-c', 'ghost']));
+      await service.settle();
+      takeLogged(
+        'warn',
+        '[GALLERY_NOTICE] batch 3b1c7f0e: 1 of 4 sub(s) unknown to Canari, no notice'
+      );
+      expect((await flags()).map((f) => f.userId)).toEqual(['u-c']);
+    });
+
+    it('a replayed batch sets nothing new, and a later batch never reopens an answered flag', async () => {
+      await service.accept(batchOf(KEY_A, ['u-c']));
+      await service.settle();
+      await invitation().answer('u-c');
+      const answered = (await flags())[0].answeredAt;
+      expect(answered).not.toBeNull();
+      // The same key again: a duplicate, nothing written.
+      expect((await service.accept(batchOf(KEY_A, ['u-c']))).status).toBe('duplicate');
+      // A NEW key naming the same opted-out account: the flag stays answered.
+      await service.accept(batchOf(KEY_B, ['u-c']));
+      await service.settle();
+      const after = await flags();
+      expect(after).toHaveLength(1);
+      expect(after[0].answeredAt).toEqual(answered);
+      expect(await invitation().shouldInvite('u-c')).toBe(false);
+    });
+
+    it('invites once: shown while open, gone after the answer', async () => {
+      await service.accept(batchOf(KEY_A, ['u-c']));
+      await service.settle();
+      expect(await invitation().shouldInvite('u-c')).toBe(true);
+      expect(await invitation().shouldInvite('u-c')).toBe(true);
+      await invitation().answer('u-c');
+      expect(await invitation().shouldInvite('u-c')).toBe(false);
+      await invitation().answer('u-c');
+      expect(await invitation().shouldInvite('u-c')).toBe(false);
+    });
+
+    it('accepting enables the category: an account that turned it on is no longer invited', async () => {
+      await service.accept(batchOf(KEY_A, ['u-c']));
+      await service.settle();
+      expect(await invitation().shouldInvite('u-c')).toBe(true);
+      // What the app does on "Activer": the category on through the preference save.
+      await q(
+        `INSERT INTO notification_preference ("userId", "enabledCategories") VALUES ('u-c', '["gallery"]')`
+      );
+      expect(await invitation().shouldInvite('u-c')).toBe(false);
+    });
+
+    it('an account never flagged is never invited, and answering creates nothing', async () => {
+      expect(await invitation().shouldInvite('u-c')).toBe(false);
+      await invitation().answer('u-c');
+      expect(await flags()).toEqual([]);
+    });
+
+    it('a failing receipt rolls the flag back with it', async () => {
+      await q(
+        `ALTER TABLE external_notice_outbox ADD CONSTRAINT it_poison CHECK ("userId" <> 'u-b')`
+      );
+      await expect(service.accept(batchOf(KEY_A, ['u-b', 'u-c']))).rejects.toThrow(/it_poison/);
+      takeLogged('error', /^\[GALLERY_NOTICE\] batch 3b1c7f0e: not recorded/);
+      expect(await flags()).toEqual([]);
+    });
+
+    it('the erasure deletes the flag', async () => {
+      await service.accept(batchOf(KEY_A, ['u-c']));
+      await service.settle();
+      const statement = ERASURE_STATEMENTS.find((x) => x.label === 'gallery_notice_invitations');
+      expect(statement).toBeDefined();
+      await q(statement!.sql, ['u-c']);
+      expect(await flags()).toEqual([]);
+    });
   });
 
   it('logs a purge that fails, and answers 0', async () => {

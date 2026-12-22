@@ -480,9 +480,13 @@
           nombre, sans photo et sans nom : Google et Apple n'en voient rien d'autre. Elle n'est
           envoyée qu'à un téléphone en notifications sans contenu. Elle est désactivée par défaut ;
           vous la coupez en un geste, dans les mêmes réglages, et Canari ne vous envoie alors plus
-          rien. De son côté, MiGallery garde la liste des couples (membre, photo) déjà annoncés,
-          pour ne pas annoncer deux fois la même photo ; cette liste est effacée au retrait de votre
-          accord de reconnaissance faciale et à la suppression de votre compte MiGallery.
+          rien. Si un envoi de MiGallery vous concerne alors que la notification est désactivée,
+          Canari retient seulement un indicateur (l'identifiant de votre compte, rien sur les
+          photos, les albums ou leur nombre) pour vous proposer UNE seule fois, dans la liste des
+          notifications, de l'activer ; que vous acceptiez ou refusiez, il n'est jamais reproposé.
+          De son côté, MiGallery garde la liste des couples (membre, photo) déjà annoncés, pour ne
+          pas annoncer deux fois la même photo ; cette liste est effacée au retrait de votre accord
+          de reconnaissance faciale et à la suppression de votre compte MiGallery.
         </dd>
       </div>
       <div>
@@ -948,7 +952,8 @@
               désactivé par défaut, retirable en un geste dans Paramètres &gt; Notifications.
               Intérêt légitime (6.1.f) pour la transmission par MiGallery et la vérification par
               Canari des deux nombres (des nombres seuls, jetés dès leur réception, sans profil
-              constitué)
+              constitué). Intérêt légitime (6.1.f) aussi pour l'indicateur qui permet de vous
+              proposer une seule fois d'activer la notification (l'identifiant du compte seul)
             </td>
           </tr>
           <tr>
@@ -1516,7 +1521,9 @@
               Les nombres reçus de MiGallery ne sont pas conservés. Reçu d'envoi (sans personne) :
               90 jours. Ligne d'attente (identifiant du compte, uniquement si vous avez activé la
               notification) : supprimée une fois la notification remise, ou, à défaut, au bout de 90
-              jours, et à l'effacement du compte
+              jours, et à l'effacement du compte. Indicateur de l'invitation (identifiant du compte,
+              date de votre réponse, rien d'autre) : conservé jusqu'à l'effacement du compte, pour
+              ne jamais vous reproposer l'activation
             </td>
           </tr>
           <tr>

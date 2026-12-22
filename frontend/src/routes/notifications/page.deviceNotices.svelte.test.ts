@@ -36,6 +36,11 @@ vi.mock('$lib/proposals/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/proposals/api')>()),
   countMyRepublicationRequests: vi.fn(() => Promise.resolve(0)),
 }));
+vi.mock('$lib/notifications/galleryInvitation', () => ({
+  fetchGalleryInvitation: vi.fn(() => Promise.resolve(false)),
+  acceptGalleryInvitation: vi.fn(),
+  declineGalleryInvitation: vi.fn(),
+}));
 vi.mock('$lib/follows/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/follows/api')>()),
   countFollowRequests: vi.fn(() => Promise.resolve(0)),

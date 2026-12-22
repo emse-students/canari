@@ -147,6 +147,11 @@ export const ACCOUNT_ERASURE_COVERAGE: Record<string, ErasureDisposition> = {
   // The MiGallery notice's outbox (migration 240): one row per person owed a push, deleted once sent.
   // An account erased in between is owed nothing: the row goes with it.
   'external_notice_outbox.userId': { action: 'delete' },
+  // Migration 243: the one-time MiGallery invitation flag, one row per account named while opted out.
+  'gallery_notice_invitations.userId': { action: 'delete' },
+  'gallery_notice_invitations.answeredAt': NO_ACCOUNT(
+    'the date the person answered the invitation, deleted with the row of its account'
+  ),
   'external_notice_receipts.recipientCount': NO_ACCOUNT(
     'how many recipients the batch held: a count that names nobody; the row is purged at 90 days'
   ),
@@ -891,6 +896,10 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   {
     label: 'external_notice_outbox',
     sql: `DELETE FROM external_notice_outbox WHERE "userId" = $1`,
+  },
+  {
+    label: 'gallery_notice_invitations',
+    sql: `DELETE FROM gallery_notice_invitations WHERE "userId" = $1`,
   },
   {
     label: 'minesweeper_medal_prefs',
