@@ -432,13 +432,6 @@ if [ -n "${CHANGELOG_FRAGMENTS_FROM:-}" ]; then
   exit 0
 fi
 
-# THE NEWS IS CHECKED BEFORE ANYTHING IS WRITTEN (and earlier still by release.yml, right after the
-# preflight): a new base version no what's-new names turns main red once package.json moves, so the
-# bump refuses it while the tree is still untouched. Skipped for a tree with no frontend to read.
-if [ -f "$ROOT/frontend/package.json" ] && [ -f "$ROOT/.github/scripts/news-gate.mjs" ]; then
-  bun "$ROOT/.github/scripts/news-gate.mjs" "$VERSION" "$ROOT" || { echo "Refusing to bump to $VERSION: see the news-gate error above" >&2; exit 1; }
-fi
-
 echo "Bumping Canari app version to ${VERSION}"
 echo "  manifests ${VERSION} | stores: short ${CORE}, build/versionCode ${VERSION_CODE} (rank ${RANK})"
 

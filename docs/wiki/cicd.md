@@ -2518,19 +2518,25 @@ at upload.
 The first pre-release of a new `X.Y.Z` wrote it into `frontend/package.json`, and `guideNews.test.ts`
 then failed on `main` and on every open pull request until a what's-new named it (#5044, #5066, 1.12.2;
 about thirty Dependabot pull requests stopped at once on 2026-12-21). The test was right and the
-moment was wrong. Two places now refuse, BEFORE anything is written, with what to write:
+moment was wrong. The gate is ONE step of the release run: `release.yml`, preflight job, "A what's-new
+names this version", right after `release-preflight.sh` (owner-only, untouched) and before any build or
+bump. It is deliberately NOT in `bump-app-version.sh`: the landing (`land-release.sh`) runs that script on
+`main` for a version the release already judged, in a job with no bun, and a second copy there would
+fail the landing (127) or hide behind a silent skip.
 
-- `release.yml`, preflight job, step "A what's-new names this version", right after
-  `release-preflight.sh` (which is owner-only and untouched) and before any build;
-- `scripts/bump-app-version.sh`, before its first write (not on a landing, which moves no manifest).
+`.github/scripts/news-gate.mjs` judges only a NEW base: a version strictly above the base of the tree's
+`frontend/package.json` (numeric compare). A later alpha, the stable of the tree's own base and a hotfix
+on an older base are not new and pass untouched. A new base needs a `whats-new-X-Y-Z` guide id (or its
+`-mail` twin) or `NO_NEWS_FOR = 'X.Y.Z'`, AND `store/whats-new.txt` starting `version: X.Y.Z`; the
+refusal names each line to write.
 
-Both run `.github/scripts/news-gate.mjs`, which judges a version whose base differs from the tree's
-`frontend/package.json` (a later alpha or the stable of the tree's own base is main's test's business):
-a `whats-new-X-Y-Z` guide id (or `-mail` twin) or `NO_NEWS_FOR = 'X.Y.Z'`, AND `store/whats-new.txt`
-starting `version: X.Y.Z`. The reading lives once, in `frontend/src/lib/guidance/newsDeclaration.ts`,
-imported by the gate and by `guideNews.test.ts` (which also asserts the gate's source scan agrees with
-the runtime `GUIDES`). `.github/scripts/tests/news-gate.test.mjs` (in `make test-ci-scripts`) covers
-the refusal, the bump leaving the tree untouched, and a mutation (the check removed lets an undeclared
+The reading lives once, in `frontend/src/lib/guidance/newsDeclaration.ts`, imported by the gate and by
+`guideNews.test.ts`. The gate cannot import the guides (they pull svelte and the message catalogue), so it
+scans their source: every `id: 'whats-new-...'` in `guides/*.ts` (tests excluded) and the
+`export const NO_NEWS_FOR` line of `guides/index.ts`. A vitest case in `guideNews.test.ts` asserts that
+scan equals the runtime `GUIDES` news ids and `NO_NEWS_FOR`, so the two cannot drift.
+`.github/scripts/tests/news-gate.test.mjs` (in `make test-ci-scripts`) covers the refusals, the
+not-a-new-base cases, the wiring in `release.yml` and a mutation (the check removed lets an undeclared
 version through).
 
 **`bump-version.yml` used to stage an explicit `git add` list, and that was a standing hazard this

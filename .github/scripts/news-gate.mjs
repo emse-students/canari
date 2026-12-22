@@ -7,11 +7,11 @@
  * request first, and this refuses the cut until it is.
  *
  * Judged with the SAME functions as the test (`frontend/src/lib/guidance/newsDeclaration.ts`).
- * A release of the base version the tree already carries (a later alpha, the stable) is not judged
- * here: main already is, by the test.
+ * A release whose base is not ABOVE the tree's (a later alpha, the stable, a hotfix on an older base) is
+ * not judged here: it is not a new base.
  *
  * Usage: bun .github/scripts/news-gate.mjs <version> [repo-root]   exit 0 go, 1 refused, 2 usage
- * Called by release.yml right after the preflight and by scripts/bump-app-version.sh before it writes.
+ * Called ONLY by release.yml, right after the preflight (the bump and the landing do not run it).
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -22,6 +22,14 @@ import {
   declaredNewsFromSource,
   newsGateProblems,
 } from '../../frontend/src/lib/guidance/newsDeclaration.ts';
+
+/** True when semver core `a` is strictly above `b` (numeric, part by part). */
+export function isHigher(a, b) {
+  const pa = a.split('.').map(Number);
+  const pb = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] > pb[i];
+  return false;
+}
 
 /**
  * The problems that refuse `version` in the tree at `root`: [] when it may be cut. Logs each branch.
@@ -35,8 +43,8 @@ export function gateProblems(version, root) {
     return [`news-gate: ${root} has no frontend/package.json or guides/index.ts to read`];
   }
   const current = baseVersion(JSON.parse(readFileSync(pkgPath, 'utf8')).version);
-  if (current === base) {
-    console.log(`news-gate: ${base} is already the tree's base version, main's test judges it`);
+  if (!isHigher(base, current)) {
+    console.log(`news-gate: ${base} is not above the tree's base ${current} (same base or a hotfix on an older one): not a new base`);
     return [];
   }
   const sources = readdirSync(guidesDir)

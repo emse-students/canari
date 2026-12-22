@@ -3,8 +3,7 @@
  * THE RELEASE'S WHAT'S-NEW GATE REFUSES A NEW BASE VERSION NO NEWS NAMES, BEFORE THE BUMP WRITES.
  *
  * Fixture trees (a package.json, guides/index.ts, one guide, store/whats-new.txt) judged by the real
- * `news-gate.mjs` and, end to end, by the real `scripts/bump-app-version.sh` (a refused bump must
- * leave the manifests untouched). The MUTATION: the same gate run on a copy whose
+ * `news-gate.mjs` and its wiring is asserted in release.yml. The MUTATION: the same gate run on a copy whose
  * `newsDeclaration.ts` no longer reports a missing news must let the undeclared version through -
  * so the refusal is proved to come from that function and not from the fixture.
  *
@@ -82,15 +81,18 @@ try {
   check(gate(same, '1.2.0-alpha.2').status === 0, 'a later alpha of the tree\'s own base is left to main\'s test');
   check(gate(same, '1.2.0').status === 0, 'so is the stable of it');
 
-  console.log('\nthe bump refuses before it writes');
-  const bump = fixture('bump', { current: '1.1.0', ids: [], notes: '1.2.0' });
-  cpSync(join(REPO, 'scripts/bump-app-version.sh'), join(bump, 'scripts/bump-app-version.sh'));
-  const before = readFileSync(join(bump, 'frontend/package.json'), 'utf8');
-  const b = spawnSync('bash', [join(bump, 'scripts/bump-app-version.sh'), '1.2.0-alpha.1'], {
-    encoding: 'utf8',
-  });
-  check(b.status === 1 && b.stderr.includes('Refusing to bump'), 'bump-app-version.sh exits 1 on an undeclared news');
-  check(readFileSync(join(bump, 'frontend/package.json'), 'utf8') === before, 'and wrote nothing');
+  const hotfix = fixture('hotfix', { current: '1.3.0-alpha.1', ids: [], notes: '1.3.0' });
+  check(gate(hotfix, '1.2.1-alpha.1').status === 0, 'a hotfix on an older base is not a new base');
+  check(gate(hotfix, '1.2.1').status === 0, 'nor is the stable of it');
+  check(gate(hotfix, '1.3.1-alpha.1').status === 1, 'a patch above the tree\'s base is a new base');
+  check(gate(hotfix, '1.10.0-alpha.1').status === 1, 'versions compare numerically, not as text');
+
+  console.log('\nwhere it runs');
+  const wf = readFileSync(join(REPO, '.github/workflows/release.yml'), 'utf8');
+  const pre = wf.slice(wf.indexOf('release-preflight.sh\n'), wf.indexOf('  bump:\n'));
+  check(pre.includes('news-gate.mjs'), 'release.yml runs the gate in the preflight job, after the preflight');
+  const bumpSh = readFileSync(join(REPO, 'scripts/bump-app-version.sh'), 'utf8');
+  check(!bumpSh.includes('news-gate'), 'the bump (and so the landing) does not run it: a landing re-applies a judged version, with no bun');
 
   console.log('\nmutation: the refusal comes from newsMismatch');
   const mut = fixture('mut', { current: '1.1.0', ids: [], notes: '1.2.0' });
