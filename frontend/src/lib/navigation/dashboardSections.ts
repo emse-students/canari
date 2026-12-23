@@ -40,7 +40,7 @@ import {
   Users,
 } from '@lucide/svelte';
 import { m } from '$lib/paraglide/messages';
-import type { Association } from '$lib/associations/api';
+import type { MenuOrg } from './menuFacts.svelte';
 import { groupAssociationsForSelect } from '$lib/associations/selectGroups';
 import { editSectionHref } from '$lib/associations/editSections';
 import type { AdminScopeLabels } from '$lib/admin/access';
@@ -102,7 +102,7 @@ export interface DashboardFacts {
   /** `getReviewerAccess()`: may read every association's public documents. */
   isReviewer: boolean;
   /** The reader's memberships (`ensureMyAssociations`), `[]` until they arrive. */
-  memberships: readonly Association[];
+  memberships: readonly MenuOrg[];
   /**
    * `isCanaquizAvailable()`: the server's CanaQuiz switch is on for this estate (a 404 means off, so
    * production shows nothing). `false` until the probe answers, and when it fails.
@@ -118,6 +118,12 @@ export interface DashboardFacts {
   referentSeat?: boolean;
   /** Every probe above has answered (or failed, logged); until then only the free groups draw. */
   probesSettled: boolean;
+  /**
+   * `menuFacts`: the memberships, the CanaQuiz switch and the referent seat are known (kept from the
+   * last session or answered), so the rows they decide are drawn on the first frame without waiting
+   * for the other probes.
+   */
+  menuFactsKnown?: boolean;
   /** A sign-out is in flight; the sign-out row is disabled meanwhile. */
   signingOut?: boolean;
 }
@@ -244,7 +250,7 @@ const ENTRIES: readonly DashboardEntry[] = [
     label: () => m.nav_canaquiz_label(),
     summary: () => m.nav_canaquiz_desc(),
     icon: Trophy,
-    may: (f) => f.probesSettled && f.canaquizAvailable,
+    may: (f) => (f.probesSettled || f.menuFactsKnown === true) && f.canaquizAvailable,
   },
   {
     // The referents' space (VSS): the only in-app door to it besides the activity push link. Drawn
@@ -255,7 +261,7 @@ const ENTRIES: readonly DashboardEntry[] = [
     target: '/vss/referents',
     label: () => m.vss_ref_title(),
     icon: ShieldCheck,
-    may: (f) => f.probesSettled && f.referentSeat === true,
+    may: (f) => (f.probesSettled || f.menuFactsKnown === true) && f.referentSeat === true,
   },
   {
     key: 'admin',
@@ -306,7 +312,7 @@ const ENTRIES: readonly DashboardEntry[] = [
 ];
 
 /** One managed organisation as a row: its logo when it has one, its kind's glyph otherwise. */
-function managedRow(a: Association): HubRow {
+function managedRow(a: MenuOrg): HubRow {
   return {
     key: `managed-${a.id}`,
     href: editSectionHref(a.slug, null, a.type === 'list' ? '/lists' : '/associations'),
@@ -325,7 +331,7 @@ function managedRow(a: Association): HubRow {
  * group under its own heading: "Mes associations" holds associations only (user, 2026-10-18). A
  * list's management area lives under `/lists`.
  */
-function managedRows(memberships: readonly Association[], key: ManagedKey): HubRow[] {
+function managedRows(memberships: readonly MenuOrg[], key: ManagedKey): HubRow[] {
   const { assos, lists, institutions } = groupAssociationsForSelect(
     memberships.filter((a) => a.isAdmin)
   );
@@ -397,7 +403,11 @@ export function dashboardHubGroups(
   facts: DashboardFacts,
   actions: DashboardActions
 ): DashboardGroup[] {
-  return GROUP_ORDER.filter((key) => facts.probesSettled || SETTLED_FREE.includes(key))
+  const drawn = (key: DashboardGroupKey) =>
+    facts.probesSettled ||
+    SETTLED_FREE.includes(key) ||
+    (facts.menuFactsKnown === true && MANAGED_KEYS.includes(key));
+  return GROUP_ORDER.filter(drawn)
     .map((key) => {
       const rows = MANAGED_KEYS.includes(key)
         ? managedRows(facts.memberships, key as ManagedKey)

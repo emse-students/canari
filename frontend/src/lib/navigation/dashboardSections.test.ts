@@ -152,6 +152,14 @@ describe('the Menu grid (owner, 2026-12-09)', () => {
     expect(tiles[1].rows.map((r) => r.key)).toEqual(['shop', 'forms', 'bookings', 'games']);
   });
 
+  it('draws the managed groups and CanaQuiz from the facts alone, before every probe settled', () => {
+    const facts = { probesSettled: false, menuFactsKnown: true, canaquizAvailable: true };
+    const g = groups([org({ slug: 'bde' })], facts);
+    expect(g.map((x) => x.key)).toContain('managed');
+    expect(g.find((x) => x.key === 'services')!.rows.map((r) => r.key)).toContain('canaquiz');
+    expect(g.map((x) => x.key)).not.toContain('admin');
+  });
+
   it('shows CanaQuiz in Services, beside Games, only when the server switch is on and probed', () => {
     const services = (over: Partial<DashboardFacts>) =>
       groups([], over)

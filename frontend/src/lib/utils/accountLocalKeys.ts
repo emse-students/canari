@@ -78,6 +78,12 @@ export const ACCOUNT_KEY = {
    */
   timetableSnapshot: (userId: string) => `canari_timetable_snapshot:v1:${userId}`,
   /**
+   * `navigation/menuFacts.svelte.ts`: what the Menu last knew of the account - the organisations it
+   * manages, the CanaQuiz switch and the referent seat - so the page draws complete on its first
+   * frame instead of inserting those rows when their requests answer.
+   */
+  menuSnapshot: (userId: string) => `canari_menu_snapshot:v1:${userId}`,
+  /**
    * `calendar/agendaAssociationFilter.ts`: the associations the account hid from its agenda view - a
    * JSON array of association ids (what is hidden, so a new association shows by default).
    */
@@ -482,6 +488,7 @@ function exactKeys(userId: string): string[] {
     ACCOUNT_KEY.seenCipherIndex(userId),
     ACCOUNT_KEY.agendaSpaceFilter(userId),
     ACCOUNT_KEY.timetableSnapshot(userId),
+    ACCOUNT_KEY.menuSnapshot(userId),
     ACCOUNT_KEY.timetablePersonalLost(userId),
     ACCOUNT_KEY.agendaAssociationFilter(userId),
     ACCOUNT_KEY.directoryView(userId),

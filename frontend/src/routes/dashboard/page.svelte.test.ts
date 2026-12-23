@@ -79,6 +79,8 @@ vi.mock('$lib/admin/access', async (importOriginal) => ({
 }));
 
 import Page from './+page.svelte';
+import { resetMenuFacts } from '$lib/navigation/menuFacts.svelte';
+import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 
 const mounted: (() => void)[] = [];
 
@@ -108,6 +110,8 @@ beforeEach(() => {
     schemes: [],
   });
   signOutByChoice.mockReset().mockResolvedValue(undefined);
+  resetMenuFacts();
+  localStorage.clear();
   vi.spyOn(console, 'debug').mockImplementation(() => {});
 });
 afterEach(() => {
@@ -136,6 +140,36 @@ function rows(): [string, string | null][] {
 const keys = () => rows().map(([k]) => k);
 const groupHeadings = () =>
   [...document.querySelectorAll('section h2')].map((h) => h.id.replace('group-', ''));
+
+describe('dashboard hub, first frame', () => {
+  it('draws the kept managed groups and the CanaQuiz tile on the FIRST frame, before any request answers', async () => {
+    localStorage.setItem(
+      ACCOUNT_KEY.menuSnapshot('u-1'),
+      JSON.stringify({
+        managed: [asso({ id: 'b', name: 'BDE', slug: 'bde', isAdmin: true })],
+        canaquizAvailable: true,
+        referentSeat: false,
+      })
+    );
+    // Nothing answers: the probes hang, so only what was kept can be on screen.
+    state.hold = new Promise<void>(() => {});
+    state.adminHangs = true;
+    const app = mount(Page, { target: document.body });
+    mounted.push(() => unmount(app));
+    flushSync();
+    expect(keys()).toContain('canaquiz');
+    expect(keys()).toContain('managed-b');
+  });
+
+  it('with nothing kept, one slow unrelated probe does not hold the facts back', async () => {
+    state.memberships = [asso({ id: 'b', name: 'BDE', slug: 'bde', isAdmin: true })];
+    state.canaquiz = true;
+    state.adminHangs = true;
+    await render();
+    expect(keys()).toContain('canaquiz');
+    expect(keys()).toContain('managed-b');
+  });
+});
 
 describe('dashboard hub', () => {
   it('offers no CanaQuiz where the server switch is off (production: nothing)', async () => {
@@ -170,10 +204,7 @@ describe('dashboard hub', () => {
     state.schemes = null;
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await render();
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('referent seat probe failed'),
-      expect.anything()
-    );
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('referent seat could not be read'));
     expect(keys()).not.toContain('referents');
     expect(keys()).toContain('games');
   });

@@ -1337,6 +1337,19 @@ export async function getMyBdeReach(): Promise<BdeReach> {
   }
 }
 
+/** Who wants to know each time a membership probe ends in an ANSWER (not a failure). */
+const probeAnsweredListeners = new Set<() => void>();
+
+/**
+ * Calls `listener` (no payload: it re-reads {@link ensureMyAssociations}, which is the CURRENT
+ * reader's) whenever a membership probe is answered, including the retry of a failed one. Returns
+ * the unsubscribe.
+ */
+export function onMyAssociationsAnswered(listener: () => void): () => void {
+  probeAnsweredListeners.add(listener);
+  return () => probeAnsweredListeners.delete(listener);
+}
+
 /** Session cache for the membership probe; deduplicates concurrent callers. */
 let myAssociationsProbe: Promise<Association[]> | null = null;
 /** Whether the probe above ended in a failure (its list is then `[]`, which is NOT "belongs to nothing"). */
@@ -1414,6 +1427,13 @@ export async function ensureMyAssociations(force = false): Promise<Association[]
         setAssociationSuperAdmin(holdsBdeFlag(assos, AssociationPermissionFlag.MANAGE_ASSO));
         setContentModerator(holdsModerationDoor(assos));
         setEventValidator(holdsBdeFlag(assos, AssociationPermissionFlag.VALIDATE_EVENTS));
+        for (const listener of probeAnsweredListeners) {
+          try {
+            listener();
+          } catch (err) {
+            console.error('[associations] a membership listener threw', err);
+          }
+        }
         return assos;
       })
       .catch((err) => {
