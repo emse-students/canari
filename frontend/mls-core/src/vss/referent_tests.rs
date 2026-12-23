@@ -322,3 +322,28 @@ fn the_notes_screen_writes_reads_and_asks_for_a_new_key_after_an_exclusion() {
         false
     );
 }
+
+/// The vector both builds read: `tests/fixtures/vss-referent-device.json`.
+const DEVICE_VECTOR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/vss-referent-device.json"
+);
+
+#[test]
+fn one_device_secret_gives_the_frozen_ids_and_card_on_every_build() {
+    let vector: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(DEVICE_VECTOR).unwrap()).unwrap();
+    let text = |name: &str| vector[name].as_str().unwrap().to_string();
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let secret: [u8; 32] = super::referent::unhex(&text("secret")).unwrap();
+    let dispositif: [u8; 16] = super::referent::unhex(&text("dispositif")).unwrap();
+    let keys = device_keys(&secret).unwrap();
+    assert_eq!(hex(&keys.id()), text("id"));
+    assert_eq!(hex(&keys.hpke_public()), text("hpke"));
+    let platform = u8::try_from(vector["platform"].as_u64().unwrap()).unwrap();
+    assert_eq!(platform, super::chain::PLATFORM_WEB);
+    let card = card_bytes(&dispositif, &text("account"), &keys, platform);
+    assert_eq!(hex(&card), text("card"));
+    // The card is a real one: it reads back, consenting to this account in this scheme.
+    assert!(read_card(&dispositif, &card).is_ok());
+}
