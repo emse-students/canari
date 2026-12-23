@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import { drainOnSigterm } from '../drain-on-sigterm';
 import {
   avatarAccessTally,
   type AvatarAccessCount,
@@ -14,6 +15,8 @@ export const AVATAR_ACCESS_FLUSH_MS = 60_000;
  * {@link AVATAR_ACCESS_FLUSH_MS} and at shutdown (`drainOnSigterm`'s `beforeExit`). CORRECTNESS IS
  * THE ADDITIVE ROW, NOT THE TIMER: the timer only bounds how much a killed process can lose (at most
  * one interval of one replica); a flush that fails puts its rows back and the next one retries them.
+ * A write that committed but whose acknowledgement was lost would be retried and counted twice:
+ * negligible against a 1 % gate, and not claimed away.
  */
 @Injectable()
 export class AvatarAccessDailyService implements OnModuleInit, OnModuleDestroy {
@@ -37,8 +40,21 @@ export class AvatarAccessDailyService implements OnModuleInit, OnModuleDestroy {
     this.timer = null;
   }
 
-  /** Writes the tally; answers how many classes were written. Never throws; one flush at a time. */
-  flush(): Promise<number> {
+  /**
+   * Writes the tally; answers how many classes were written. Never throws; one write at a time. A
+   * caller arriving while a write is in flight waits for it, then writes what was recorded after
+   * that write's drain (once: a failing database must not make this loop), so the shutdown flush
+   * leaves nothing behind that the last requests added.
+   */
+  async flush(): Promise<number> {
+    let written = 0;
+    if (this.flushing) written += await this.flushing;
+    if (this.tally.pending > 0 || !written) written += await this.start();
+    return written;
+  }
+
+  /** Starts a write unless one is in flight (then joins it). */
+  private start(): Promise<number> {
     if (this.flushing) return this.flushing;
     this.flushing = this.run().finally(() => {
       this.flushing = null;
@@ -54,7 +70,7 @@ export class AvatarAccessDailyService implements OnModuleInit, OnModuleDestroy {
       this.logger.debug(`[AVATAR_COUNT] flushed ${rows.length} class(es)`);
       return rows.length;
     } catch (e) {
-      // Not lost: back into the tally for the next flush.
+      // Back into the tally for the next flush (see the class note on a lost acknowledgement).
       this.tally.restore(rows);
       this.logger.error(
         `[AVATAR_COUNT] flush failed, ${rows.length} class(es) kept for the next one: ` +
@@ -81,4 +97,20 @@ export class AvatarAccessDailyService implements OnModuleInit, OnModuleDestroy {
       params
     );
   }
+}
+
+/**
+ * The shutdown wiring of `main.ts`: on SIGTERM, once the last request is answered
+ * (`drainOnSigterm`'s `beforeExit`), the avatar tally is written. Its own function so a spec can
+ * prove the wiring: without it the last interval of every deploy is lost.
+ */
+export function flushAvatarCountOnSigterm(
+  server: Parameters<typeof drainOnSigterm>[0],
+  service: () => Pick<AvatarAccessDailyService, 'flush'>,
+  exit?: Parameters<typeof drainOnSigterm>[1],
+  signals?: Parameters<typeof drainOnSigterm>[2]
+): void {
+  drainOnSigterm(server, exit, signals, async () => {
+    await service().flush();
+  });
 }

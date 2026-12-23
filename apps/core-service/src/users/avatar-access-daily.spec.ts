@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import type { DataSource } from 'typeorm';
 import { AvatarAccessTally, utcDay } from './avatar-access-tally';
 import { recordAvatarAccess, unsignedProvenanceOf } from './avatar-access';
-import { AvatarAccessDailyService } from './avatar-access-daily.service';
+import { AvatarAccessDailyService, flushAvatarCountOnSigterm } from './avatar-access-daily.service';
 
 const key = (access: string, via = '-', origin = '-', day = '2026-12-23') => ({
   day,
@@ -111,7 +113,7 @@ describe('avatar access daily count', () => {
       expect(query).not.toHaveBeenCalled();
     });
 
-    it('a failed write loses nothing: the rows go back and the next flush writes them', async () => {
+    it('a failed write keeps its rows: they go back and the next flush writes them', async () => {
       const query = jest
         .fn()
         .mockRejectedValueOnce(new Error('db down'))
@@ -123,6 +125,40 @@ describe('avatar access daily count', () => {
       expect(tally.pending).toBe(1);
       expect(await svc.flush()).toBe(1);
       expect((query.mock.calls[1] as unknown[][])[1]).toContain(5);
+    });
+
+    it('a flush joining one in flight also writes what arrived after its drain', async () => {
+      const releases: (() => void)[] = [];
+      const query = jest.fn(() => new Promise<void>((r) => releases.push(r)));
+      const { tally, svc } = make(query);
+      tally.record(key('signed'));
+      const first = svc.flush();
+      tally.record(key('signed', '-', '-', '2026-12-24')); // after the first drain
+      const second = svc.flush(); // SIGTERM's flush
+      releases[0]();
+      await new Promise((r) => setImmediate(r));
+      releases[1]();
+      await Promise.all([first, second]);
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(tally.pending).toBe(0);
+    });
+
+    it('SHUTDOWN WIRING: SIGTERM flushes the tally once the listener has drained', async () => {
+      const flush = jest.fn(async () => 1);
+      const handlers: Record<string, () => void> = {};
+      const signals = { once: (e: string, h: () => void) => ((handlers[e] = h), signals) };
+      const exit = jest.fn();
+      const server = { close: (cb: (e?: Error) => void) => cb() };
+      flushAvatarCountOnSigterm(server as never, () => ({ flush }), exit, signals as never);
+      handlers.SIGTERM();
+      await new Promise((r) => setImmediate(r));
+      expect(flush).toHaveBeenCalledTimes(1);
+      expect(exit).toHaveBeenCalledWith(0);
+    });
+
+    it('main.ts bootstraps the shutdown wiring (source read: bootstrap needs a database)', () => {
+      const main = readFileSync(join(__dirname, '..', 'main.ts'), 'utf8');
+      expect(main).toMatch(/flushAvatarCountOnSigterm\(\s*app\.getHttpServer\(\)/);
     });
 
     it('two flushes at once share one write', async () => {
