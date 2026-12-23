@@ -159,7 +159,10 @@ describe('one post the reader may not see', () => {
     await service.assertVisible('p1', VIEWER, 'VOTE');
     const audience = calls.filter((c) => c.sql.includes('AS visible'));
     expect(audience[0].sql).toContain('read_grants');
-    expect(audience[1].sql).not.toContain('read_grants');
+    // The vote's NATIVE doors name no grant. What follows the link door's marker is its own term -
+    // "and no native door at all", grants included - which must name them to leave a grant's limits alone.
+    const [nativeHalf] = audience[1].sql.split("kind IS DISTINCT FROM 'replay'");
+    expect(nativeHalf).not.toContain('read_grants');
   });
 
   it("asks the comments' predicate for COMMENT, and only for COMMENT (owner, 2026-11-04)", async () => {
