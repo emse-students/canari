@@ -66,8 +66,7 @@ can be replayed as another, nor into MLS
   `hpke-ikm` (`referent::device_keys`). Frozen like the rest: another derivation is another device. The secret is sealed under a random key held by the phone's secure hardware, which
   releases it only behind the user (no unattended copy, [vss-referents-space](../vss-referents-space.md#the-screens)), never
   one derived from a short code. **Referent keys exist only in the phone apps, and the referents'
-  space refuses to open in a browser (planned: a PC joins as a reading, non-governing `web` device,
-  [vss-referent-pc](vss-referent-pc.md); this sentence changes with its slice 4)**: the web app's JavaScript is served by the very server this
+  space refuses to open in a browser**: the web app's JavaScript is served by the very server this
   design distrusts, and one trapped page would export the keys to every dossier.
 - **Follow-up code**: 130 random bits as 26 Crockford base32 characters and one Crockford check
   symbol (the value mod 37). Input is uppercased, `O` read as 0, `I` and `L` as 1, separators dropped. The
@@ -117,10 +116,7 @@ bringing one is void. `vss-dead-keys.txt` holds both copies to it.
   removed: it hands over first. If the root is gone and fewer than two confirmed referents remain, the
   chain cannot be repaired from inside, and a new pin is the recovery.
 - Removing a referent shows whom they coopted and can remove them in the same act.
-- Every device entry carries its platform, so a key claimed outside an app is visible to all.
-- **Planned ([vss-referent-pc](vss-referent-pc.md))**: a new entry type 12 `add-own-web-device` is the only way a
-  `web` device is admitted; every chain entry signed by a `web` device is void, and type 4, `add-referent` or
-  `genesis` carrying a `web` card is void. Old cores answer update-required at type 12.
+- Every device entry carries its platform, so a key claimed outside an app is visible to all. A PC (`web`) is planned: [vss-referent-pc](vss-referent-pc.md).
 
 **Pins.** Each app release compiles, per dispositif open to real deposits, the genesis hash and a
 **checkpoint**: the length and hash of the chain at that date. A chain that does not contain both is
