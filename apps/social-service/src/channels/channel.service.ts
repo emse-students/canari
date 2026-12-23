@@ -2284,7 +2284,7 @@ export class ChannelService implements OnApplicationBootstrap {
     token: string,
     userId: string,
     rawVoucher?: unknown
-  ): Promise<{ workspaceSlug: string; alreadyMember: boolean }> {
+  ): Promise<{ workspaceSlug: string; workspaceId: string; alreadyMember: boolean }> {
     const admissionVoucher = narrowAdmissionVoucher(rawVoucher);
     const invite = await this.inviteRepo.findOne({ where: { token } });
     if (!invite || !this.inviteIsValid(invite)) {
@@ -2326,7 +2326,7 @@ export class ChannelService implements OnApplicationBootstrap {
           `[INVITE] admission voucher stored for an existing member workspace=${ws.id} user=${userId.slice(0, 8)}`
         );
       }
-      return { workspaceSlug: ws.slug, alreadyMember: true };
+      return { workspaceSlug: ws.slug, workspaceId: ws.id, alreadyMember: true };
     }
     // A link never seats a review account among members, nor a member among review accounts.
     if (await this.communityCrossesCohortLogged(ws.id, userId)) {
@@ -2401,7 +2401,7 @@ export class ChannelService implements OnApplicationBootstrap {
     this.logger.log(
       `[INVITE] accepted workspace=${ws.id} user=${userId.slice(0, 8)} voucher=${admissionVoucher ? 'yes' : 'no'}`
     );
-    return { workspaceSlug: ws.slug, alreadyMember: false };
+    return { workspaceSlug: ws.slug, workspaceId: ws.id, alreadyMember: false };
   }
 
   /**
@@ -3416,12 +3416,31 @@ export class ChannelService implements OnApplicationBootstrap {
    * so it must not be enough to read a community's roster or channel list from the outside.
    */
   async getWorkspaceBySlug(slug: string, userId: string) {
+    this.logger.debug(`[WORKSPACE] detail by slug user=${(userId ?? '').slice(0, 8)}`);
     // A deleted community is a 404 on its own slug because there is no row, not because a
     // filter hides one. It was the other way round until deletion became real.
     const ws = await this.workspaceRepo.findOne({ where: { slug } });
     if (!ws)
       throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
+    return this.workspaceDetailFor(ws, userId);
+  }
 
+  /**
+   * The same answer as {@link getWorkspaceBySlug}, looked up by the community's ID (sealed names,
+   * slice E2d, principle 1 of docs/principes.md): a client that reaches a community by an id it
+   * already holds no longer needs the plaintext slug, which E3 stops serving. The refusals are the
+   * slug route's, word for word.
+   */
+  async getWorkspaceDetailById(workspaceId: string, userId: string) {
+    this.logger.debug(`[WORKSPACE] detail by id user=${(userId ?? '').slice(0, 8)}`);
+    const ws = await this.workspaceRepo.findOne({ where: { id: workspaceId } });
+    if (!ws)
+      throw new NotFoundException(communityRefusal(WORKSPACE_NOT_FOUND, 'Workspace not found'));
+    return this.workspaceDetailFor(ws, userId);
+  }
+
+  /** The member-only projection both detail routes share: channels, members and roles of `ws`. */
+  private async workspaceDetailFor(ws: Workspace, userId: string) {
     const normalizedUserId = (userId ?? '').trim().toLowerCase();
     const members = await this.memberRepo.find({ where: { workspaceId: ws.id } });
     const viewerMember = members.find((m) => m.userId.trim().toLowerCase() === normalizedUserId);

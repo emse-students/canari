@@ -2,7 +2,7 @@ import { Log } from '$lib/utils/Log';
 
 /**
  * The base permissions of every role, read from the roles the WORKSPACE read already carries
- * (`GET /api/channels/workspaces/by-slug/:slug` returns each role with its `permissions`), so the
+ * (`GET /api/channels/workspaces/:id/detail` returns each role with its `permissions`), so the
  * permission grid costs no request of its own: it used to ask `GET /api/channels/roles/:id/permissions`
  * once per role (5 to 15 distinct addresses in a row, which the host's crawl protection counts).
  *

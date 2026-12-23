@@ -74,11 +74,11 @@
     joining = true;
     error = '';
     try {
-      const { workspaceSlug } = await channelService.acceptInvite(token, await admissionVoucher());
+      const { workspaceId } = await channelService.acceptInvite(token, await admissionVoucher());
       // Land IN the community that was just joined, not on a bare /communities where the sidebar
       // falls back to whichever community sorts first. Resolving the slug gives its first channel,
       // which is the deep-link target the notification machinery already knows how to open.
-      const firstChannelId = await firstChannelOf(workspaceSlug);
+      const firstChannelId = await firstChannelOf(workspaceId);
       if (firstChannelId) {
         await openInvitedChannel(firstChannelId);
         return;
@@ -123,10 +123,13 @@
    * fresh joiner belongs in the community's open room rather than in whichever private channel
    * happens to sort first.
    */
-  async function firstChannelOf(slug: string): Promise<string | null> {
-    if (!slug) return null;
+  async function firstChannelOf(workspaceId: string | undefined): Promise<string | null> {
+    if (!workspaceId) {
+      console.warn('[JOIN] the accept answer carries no community id: no landing channel resolved');
+      return null;
+    }
     try {
-      const detail = await channelService.getWorkspaceBySlug(slug);
+      const detail = await channelService.getWorkspaceDetailById(workspaceId);
       const channels = detail?.channels ?? [];
       const target = channels.find((ch) => ch.visibility !== 'private') ?? channels[0];
       const channelId = target?.id ?? target?._id;

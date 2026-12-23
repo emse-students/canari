@@ -64,13 +64,13 @@ afterEach(() => setGraineRuntime(null));
 
 describe('the community role grid read - request budget', () => {
   it('15 roles cost one distinct address and no per-role route', async () => {
-    const { roles, permissions } = await readCommunityRoles('club');
+    const { roles, permissions } = await readCommunityRoles('w1');
     expect(roles).toHaveLength(ROLES);
     expect(Object.keys(permissions)).toHaveLength(ROLES);
     const distinct = distinctDynamicSegments(requests.list);
     expect(distinct.length).toBeLessThanOrEqual(OPENING_CEILING);
     // The workspace read, and the state-records read behind the role labels: 2 addresses.
-    expect(distinct).toEqual(['club', 'state-records']);
+    expect(distinct).toEqual(['detail', 'state-records']);
     expect(requests.list.some((r) => r.url.includes('/roles/'))).toBe(false);
   });
 });

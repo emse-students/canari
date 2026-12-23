@@ -2843,6 +2843,34 @@ describe('ChannelService security hardening', () => {
     ]);
   });
 
+  it('getWorkspaceDetailById answers exactly what the slug read answers (slice E2d)', async () => {
+    const repos = makeService();
+    arrangeWorkspaceBySlug(
+      repos,
+      [{ userId: 'u1', roleIds: [] }],
+      [{ id: 'ch1', workspaceId: 'ws1', name: 'general', isPrivate: false, allowedUsers: ['u1'] }]
+    );
+
+    const bySlug = await repos.service.getWorkspaceBySlug('team', 'u1');
+    const byId = await repos.service.getWorkspaceDetailById('ws1', 'u1');
+
+    expect(byId).toEqual(bySlug);
+    expect(repos.workspaceRepo.findOne).toHaveBeenLastCalledWith({ where: { id: 'ws1' } });
+  });
+
+  it('getWorkspaceDetailById refuses a non-member and an unknown id like the slug read', async () => {
+    const repos = makeService();
+    arrangeWorkspaceBySlug(repos, [{ userId: 'u1', roleIds: [] }], []);
+    await expect(repos.service.getWorkspaceDetailById('ws1', 'intruder')).rejects.toBeInstanceOf(
+      ForbiddenException
+    );
+
+    repos.workspaceRepo.findOne.mockResolvedValue(null);
+    await expect(repos.service.getWorkspaceDetailById('nope', 'u1')).rejects.toBeInstanceOf(
+      NotFoundException
+    );
+  });
+
   it('getWorkspaceBySlug refuses a caller who is not a member', async () => {
     const repos = makeService();
     arrangeWorkspaceBySlug(repos, [{ userId: 'u1' }], []);

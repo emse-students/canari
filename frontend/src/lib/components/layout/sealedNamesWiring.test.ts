@@ -62,3 +62,27 @@ describe('/c/join/[token] - the named form of a link', () => {
     expect(joinPage).not.toContain('voucherFromInviteFragment(inviteFragment');
   });
 });
+
+describe('slice E2d - a community is reached by its id, never by its slug', () => {
+  it('lands a fresh joiner through the id the accept answer carries', () => {
+    expect(joinPage).toContain('const { workspaceId } = await channelService.acceptInvite');
+    expect(joinPage).toContain('channelService.getWorkspaceDetailById(workspaceId)');
+    expect(joinPage).not.toContain('getWorkspaceBySlug');
+  });
+
+  it('the admin panel and the role grid read the detail by the community id', () => {
+    const panel = read('src/lib/components/sidebar/SidebarCommunityAdminPanel.svelte');
+    const roles = read('src/lib/utils/chat/communityRolesRead.ts');
+    expect(panel).toContain('channelService.getWorkspaceDetailById(workspaceDbId)');
+    expect(panel).toContain('readCommunityRoles(workspaceDbId)');
+    expect(panel).not.toContain('getWorkspaceBySlug');
+    expect(roles).toContain('getWorkspaceDetailById(workspaceId)');
+    expect(roles).not.toContain('getWorkspaceBySlug');
+  });
+
+  it('the delete dialog compares the typed text with the shown name on the device (row 7)', () => {
+    const panel = read('src/lib/components/sidebar/SidebarCommunityAdminPanel.svelte');
+    expect(panel).toMatch(/requireText: name,/);
+    expect(panel).toContain("onDeleteWorkspace?.(selectedWorkspace?.workspaceDbId ?? '', name);");
+  });
+});

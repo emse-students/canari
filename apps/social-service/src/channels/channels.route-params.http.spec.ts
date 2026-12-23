@@ -119,7 +119,18 @@ describe('channel path ids are declared', () => {
   it('a user id, a slug and an invite token are not uuids and pass as they came', async () => {
     expect((await signed('DELETE', `/api/channels/${ID}/members/a-user-id`)).status).toBe(200);
     expect((await signed('GET', '/api/channels/workspaces/by-slug/bde')).status).toBe(200);
+    // A slug that spells `detail` still reaches the slug route, not the by-id one.
+    expect((await signed('GET', '/api/channels/workspaces/by-slug/detail')).status).toBe(200);
+    expect(calls).toContain('getWorkspaceBySlug');
     expect((await signed('GET', '/api/channels/invites/some-token')).status).toBe(200);
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(4);
+  });
+
+  it('the by-id detail route wants a uuid and reaches its handler with one (E2d)', async () => {
+    const before = calls.length;
+    expect((await signed('GET', '/api/channels/workspaces/not-a-uuid/detail')).status).toBe(400);
+    expect(calls).toHaveLength(before);
+    expect((await signed('GET', `/api/channels/workspaces/${ID}/detail`)).status).toBe(200);
+    expect(calls[calls.length - 1]).toBe('getWorkspaceDetailById');
   });
 });

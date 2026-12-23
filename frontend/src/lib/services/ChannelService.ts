@@ -681,12 +681,14 @@ export class ChannelService {
   }
 
   /**
-   * Full detail for one community. Note the shape is NOT a bare {@link WorkspaceDto}: the endpoint
-   * nests the workspace alongside its channels, members and roles.
+   * Full detail for one community, by its ID (sealed names, slice E2d: the slug is plaintext the
+   * server stops serving at E3, an id the device already holds is not). Note the shape is NOT a
+   * bare {@link WorkspaceDto}: the endpoint nests the workspace alongside its channels, members
+   * and roles. The slug route stays on the server for clients that predate this one.
    */
-  async getWorkspaceBySlug(slug: string): Promise<WorkspaceDetailDto> {
+  async getWorkspaceDetailById(workspaceId: string): Promise<WorkspaceDetailDto> {
     const res = await this.fetchWithAuth(
-      `${this.baseUrl}/api/channels/workspaces/by-slug/${encodeURIComponent(slug)}`
+      `${this.baseUrl}/api/channels/workspaces/${encodeURIComponent(workspaceId)}/detail`
     );
     await this.handleError(res);
     return res.json() as Promise<WorkspaceDetailDto>;
@@ -887,13 +889,17 @@ export class ChannelService {
   async acceptInvite(
     token: string,
     admissionVoucher?: string
-  ): Promise<{ workspaceSlug: string; alreadyMember: boolean }> {
+  ): Promise<{ workspaceSlug: string; workspaceId?: string; alreadyMember: boolean }> {
     const res = await this.fetchWithAuth(
       `${this.baseUrl}/api/channels/invites/${encodeURIComponent(token)}/accept`,
       { method: 'POST', body: JSON.stringify(admissionVoucher ? { admissionVoucher } : {}) }
     );
     await this.handleError(res);
-    return res.json() as Promise<{ workspaceSlug: string; alreadyMember: boolean }>;
+    return res.json() as Promise<{
+      workspaceSlug: string;
+      workspaceId?: string;
+      alreadyMember: boolean;
+    }>;
   }
 
   async createChannel(dto: CreateChannelDto): Promise<CreateChannelResultDto> {
