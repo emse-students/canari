@@ -505,7 +505,7 @@ viewer, a post's its page).
 A link to `/posts/<id>` in a conversation or a channel draws `SharedPostCard` (chosen in
 `MessageTextBody`), no longer the generic `LinkPreviewCard`: author avatar and name, the first
 picture decrypted by `PostMedia` (client-side CEK, no new crypto), a video as its ThumbHash with the
-decorative glass play glyph (`VideoGlassGlyph`, no button), a reel as the 9:16 card with a
+decorative flat white play glyph (`VideoRestingPlay`, no button; the glass glyph was retired 2026-12-23), a reel as the 9:16 card with a
 "CanaReel" chip and a tap that opens the reels viewer, the caption on four lines.
 - **The caption is the feed's own rendering** (owner, 2026-11-16: it was flat text, line breaks and `#` lost). The preview kept `markdownToPlainText(post.markdown)`; it now keeps the bounded markdown SOURCE (`sharedPostCaptionSource`, 600 chars, a torn `@[uuid]` dropped) and the card draws it through `PostMarkdown`, the component of the feed and the reel viewer (hashtags, mentions, links, emphasis, line breaks, no raw HTML). A picture written in the caption (`![](https://...)`) is reduced to its alt text by `sharedPostCaptionSource`: the card is drawn in every chat showing the post, a remote image would be a tracking fetch per reader (principle 3). It is `inert` and `pointer-events-none`: the whole card is the one link, so a tap on a hashtag opens the post, not the hashtag feed (a nested link would be a second control). The card reads the live post, not a stored excerpt, so no old message needs a migration. Read on both phones for a post (S3) and a CanaReel ([S6](../device-verification.md)), 2026-11-18.
 - **Wire format unchanged**: the message is still the bare link, so an older app draws its generic card.

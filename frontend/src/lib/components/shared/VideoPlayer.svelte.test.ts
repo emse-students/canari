@@ -162,6 +162,24 @@ it('plays from the keyboard and from its play button', () => {
   expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
 });
 
+it('a keyboard activation of the big glyph moves focus to the Pause chip once playback starts', () => {
+  const { root, video } = mountPlayer();
+  let paused = true;
+  Object.defineProperty(video, 'paused', { configurable: true, get: () => paused });
+  video.dispatchEvent(new Event('loadeddata'));
+  flushSync();
+  const glyph = root.querySelector<HTMLElement>('button[data-video-play-glyph]')!;
+  glyph.focus();
+  glyph.click(); // detail 0: what Enter and Space send
+
+  paused = false;
+  video.dispatchEvent(new Event('play'));
+  flushSync();
+
+  expect(root.querySelector('button[data-video-play-glyph]'), 'the glyph left').toBeNull();
+  expect(document.activeElement?.getAttribute('aria-label')).toBe(m.video_pause_label());
+});
+
 it('while paused the bar offers no Play chip: the big glyph is the only play affordance', () => {
   const { root, video } = mountPlayer();
   video.dispatchEvent(new Event('loadeddata'));

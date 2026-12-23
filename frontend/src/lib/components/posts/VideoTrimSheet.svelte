@@ -60,7 +60,9 @@
 
   $effect(() => {
     const url = URL.createObjectURL(file);
-    src = url;
+    // `#t=0.1`: an engine that stops at `loadedmetadata` (iOS in Low Power) decodes no frame without a
+    // seek, and the preview is transparent until its first frame.
+    src = `${url}#t=0.1`;
     return () => URL.revokeObjectURL(url);
   });
 

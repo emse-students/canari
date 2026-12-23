@@ -461,6 +461,18 @@
   /** What the reader's last gesture did, for the glyph (`VideoFeedbackGlyph`). */
   let feedback = $state<{ kind: VideoFeedbackKind; n: number } | null>(null);
   let feedbackCount = 0;
+  /**
+   * The big glyph was activated from the keyboard: it unmounts as playback starts, so focus would drop
+   * to the body. Once the player plays, focus moves to the bar's Pause chip (the glyph's successor).
+   */
+  let refocusPauseChip = $state(false);
+  $effect(() => {
+    if (!refocusPauseChip || paused) return;
+    refocusPauseChip = false;
+    const chip = root?.querySelector<HTMLElement>('[data-video-bar] span:not([inert]) button');
+    Log.d('VideoPlayer', `keyboard play: focus moves to ${chip ? 'the Pause chip' : 'the player'}`);
+    (chip ?? root)?.focus();
+  });
   /** The gesture whose pop has ended (`VideoFeedbackGlyph`'s `animationend`, bound). */
   let feedbackDoneN = $state<number | null>(null);
   /**
@@ -1097,7 +1109,10 @@
            centre tap opens the viewer like the rest of the picture, which plays it; Space still plays
            inline from the keyboard. -->
       <VideoPlayGlyph
-        onclick={togglePlay}
+        onclick={(viaKeyboard) => {
+          if (viaKeyboard) refocusPauseChip = true;
+          togglePlay();
+        }}
         size={minimal ? 'lg' : 'md'}
         tabindex={minimal || inline ? -1 : 0}
         decorative={variant === 'chat' && !!onOpen}

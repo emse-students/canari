@@ -15,7 +15,8 @@
    * so the 44 px minimum holds whatever the glyph draws. Centred.
    */
   interface Props {
-    onclick: () => void;
+    /** `viaKeyboard`: an Enter or Space activation (`click.detail === 0`), whose focus must survive the unmount. */
+    onclick: (viaKeyboard: boolean) => void;
     /** `lg` on a whole-screen reel. */
     size?: 'md' | 'lg';
     /** Out of the tab order where the bar repeats it for the keyboard. */
@@ -53,7 +54,7 @@
     onpointerdown={(e) => e.stopPropagation()}
     onclick={(e) => {
       e.stopPropagation();
-      onclick();
+      onclick(e.detail === 0);
     }}
   >
     <VideoRestingPlay size={side} />
