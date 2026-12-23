@@ -1,6 +1,6 @@
 # VSS dossiers - the cryptographic design (v3, 2026-12-17)
 
-**Status: the core, the server, the depositor's side and the referents' space are built (slices 1, 2 and 3a).** What the scheme is for, and every product decision:
+**Status: built, all four slices (core and server, the depositor's side, the referents' space with files, notes and the bound key, the life cycle).** What the scheme is for, and every product decision:
 [vss-reporting](../vss-reporting.md). This page is the only copy of HOW a dossier is sealed, who can
 open it, and what the server still learns. v3 answers three deep reviews, the last one of the code.
 

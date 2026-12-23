@@ -2,7 +2,7 @@
 
 **Status: designed with the owner on 2026-12-15; slices 1 (core and server), 2 (the
 depositor's pages), 3a and 3b (the referents' space) built; `VSS_ENABLED` is ON in production from 1.12.1,
-with no scheme ([decision](decisions/2026-12-19/vss-switched-on-in-production-without-a-scheme.md)). How it is sealed:
+with no real scheme ([decision](decisions/2026-12-19/vss-switched-on-in-production-without-a-scheme.md)). How it is sealed:
 [vss-dossiers](protocols/vss-dossiers.md) (2026-12-17), which replaced "one MLS group per dossier".** Entry
 [vss-reporting-scheme](backlog.d/vss-reporting-scheme.md); decisions
 [2026-12-15](decisions/2026-12-15/the-vss-reporting-scheme-framing.md); 2026-12-19, the depositor's
@@ -212,10 +212,10 @@ there. Without an account: the depositor comes back with the code.
 ## Entry point, and the demonstration
 
 - Once open: one entry in the main menu only.
-- The demonstration runs in production, unadvertised: reachable by direct URL only, a
-  "demonstration, do not deposit a real testimony" banner, and fictional test accounts as referents.
+- A demonstration scheme (an administrator may create one in production) is reached by direct URL, behind a
+  "demonstration, do not deposit a real testimony" banner, and never takes a real report.
 - Behind a deploy switch (modelled on `CANAQUIZ_ENABLED`: an env-manifest row and compose, every route
-  404 when off) named `VSS_ENABLED`, ON on both estates since 1.12.1, with no scheme in production until
+  404 when off) named `VSS_ENABLED`, ON on both estates since 1.12.1, with no real scheme in production until
   an administrator creates one ([decision](decisions/2026-12-19/vss-switched-on-in-production-without-a-scheme.md)).
   The same guard (`VssEnabledGuard`) answers a 404 on any name but `FRONTEND_URL`'s host.
 - MLS and crypto slices get the deep review before they are marked ready.
@@ -250,7 +250,7 @@ with the code). By address only: no menu entry leads there yet.
 ## The referents' space
 
 The screens, the door, joining face to face, the handover walk, and how an act is written and settled:
-[vss-referents-space](vss-referents-space.md).
+[vss-referents-space](vss-referents-space.md); audit view: [vss-security-model](vss-security-model.md).
 
 ## Open
 
@@ -258,16 +258,15 @@ The screens, the door, joining face to face, the handover walk, and how an act i
   questions, the emergency resources list. None blocks the demo. (Retention and erase delay are decided
   and changeable per scheme: 5 years, 14 days.)
 
-## Slices (planned)
+## Slices (all built)
 
 1. Core and server: the sealing and chain rules, dispositifs, the unauthenticated routes,
    proof-of-work, the switch.
 2. Depositor: the form, the deposit, the follow-up code, the chat.
 3. Referents, in two parts. **3a (built)**: the locked space, the team and its acts, cooptation face to
    face, reading and answering, the handover walk, the signed document, the administrator's creation.
-   **3b**: the private tags (the notes log), the CHECK of a signed report, the neutral notifications,
+   **3b (built, 2026-12-19)**: the private tags (the notes log), the CHECK of a signed report, the neutral notifications,
    attachments, no preview in the app switcher, the deleted colleague's notice, and handing back the
    entries a restored server lost.
 4. (BUILT, 2026-12-19) Life cycle: the states (received, taken in charge, closed, withdrawn) and the one reminder they
-   decide, retention, deferred erase, consented export. The states moved here from 3 (2026-12-18): the
-   protocol already carried them with the life cycle, and the reminder is read from them.
+   decide, retention, deferred erase, consented export.
