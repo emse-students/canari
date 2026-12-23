@@ -22,9 +22,9 @@ On the CAS: `cas.authn.oauth.session-replication.cookie.pin-to-session=false` (t
 - The measurement is now a tool, [`tools/cas-pin-probe/`](../../../tools/cas-pin-probe/README.md): a series in a real Chrome, one variable per run, beside a control and a deliberate refusal (`drop`, which deletes the pending request and must end bare); a series with no passing control or no failing `drop` gives no verdict.
 - **Only the login-page path can be measured.** With a CAS session already open, the CAS answers `oidcAuthorize` with a code at once and never reads the pending request back, so a run that starts signed in proves nothing; each run forgets the CAS session and signs in again. For the MiConnect client the production CAS asks its second factor at the first sign-in of a browser and then trusts the device (`MFATRUSTED`). A run with no browser at all is not possible either: the CAS shows its login form to a TGC sent without the same browser's `XSRF-TOKEN` cookie.
 
-## Measured again on 2026-12-23: the setting is in force
+## Measured again on 2026-12-23: the pending request is no longer pinned
 
-The school reported `pin-to-session=false` on both production nodes, and the probe confirmed it on the production CAS, every run counted only when the change was seen at the return hop (the user-agent in the request headers; the address by the egress proxy routing the CAS's connections through a tunnel to another network):
+The school reported `pin-to-session=false` on both production nodes, and the probe confirmed it for the pending request's cookie (the one this page is about; the single-sign-on cookie is pinned separately and still is, below), every run counted only when the change was seen at the return hop (the user-agent in the request headers; the address by the egress proxy routing the CAS's connections through a tunnel to another network):
 
 | Variant | Runs | Code | Bare |
 | --- | --- | --- | --- |
@@ -33,15 +33,25 @@ The school reported `pin-to-session=false` on both production nodes, and the pro
 | address changed | 3 | 3 | 0 |
 | `drop` (must end bare) | 3 | 0 | 3 |
 
-Before the setting the same two changes failed 15 of 15 and 8 of 8. Some phones still fail, on another error at the CAS: after the CAS's major version upgrade the school saw `Invalid cookie TGC. Required fields are missing` for them, and reads it as a single-sign-on cookie of the old version left in the browser (its advice: clear the site data of the CAS in that browser; not confirmed when this was written). On MiConnect's side such a browser is sent to the CAS and never comes back, or comes back bare; the bare share stayed near 8 % on the two days before the setting.
+Before the setting the same two changes failed 15 of 15 and 8 of 8. Some phones still fail, on another error at the CAS (`Invalid cookie TGC. Required fields are missing`): its cause is below. On MiConnect's side such a browser is sent to the CAS and never comes back, or comes back bare; the bare share stayed near 8 % on the two days before the setting.
 
 ### Closed: PKCE is not the cause (tested 2026-12-23)
 
 The school's CAS logs show the failing browsers authenticating (password, second factor, single-sign-on session) and then sent back to the login page at `oidcAuthorize` instead of being answered; the school noted MiConnect sends PKCE S256 and no nonce where its own portal sends a nonce and no PKCE, and asked for a test with PKCE off. Production's `cas-emse` source ran with `pkce: none`, set by hand, from 15:20:38 to 21:37:26 UTC on 2026-12-23, then went back to `S256` as this blueprint says (the scheduled blueprint dry-run was red in between, by design). Sign-ins without PKCE completed, and the outcome did not move: one failing account signed in through Firefox and, a minute later on the same phone and network, failed through Ecosia (the default browser, also the one the Android app opens). The difference is the browser, not the request. A nonce is not sent by authentik's OAuth source (`get_redirect_args`, 2026.11.1); only a fixed one written into `authorization_url` would be, which proves nothing. The source stores the refresh token the CAS returns but never uses it, so the client needs `authorization_code` only.
 
-### Found: a browser whose user-agent holds an "@" can never keep a pinned CAS session (2026-12-23)
+### Found: two cookies, one still pinned, and an "@" in the user-agent (2026-12-23)
 
-The Ecosia browser on Android sends `... Mobile Safari/537.36 (Ecosia android@158.0.0.0)`. With session pinning on, Apereo CAS writes the single-sign-on cookie as `ticket@address@user-agent` and reads it back by splitting on `@`, demanding exactly three parts (`DefaultCasCookieValueManager`, `COOKIE_FIELD_SEPARATOR = '@'`, `COOKIE_FIELDS_LENGTH = 3`); an "@" inside the user-agent makes four, so every read throws `Invalid cookie TGC. Required fields are missing`, the error the school saw, and `oidcAuthorize` sends the browser back to the login page. With pinning off the reader keeps the first part and cannot throw. Measured on the bench phone with Ecosia 158 and a real account, nothing changed but the user-agent (DevTools override): real user-agent 2 of 2 back on the login page after a successful sign-in; the "@" replaced by "-" 2 of 2 back at MiConnect with a code. The afternoon probe (user-agent changed between sign-in and return, 3 of 3 passed) says pinning was off on the node it reached; this result says it was on for these runs: which nodes pin is the school's to check. Nothing on our side can fix it. An app could open its sign-in in a browser other than the default, but the web would still fail; the fix is pinning off on every node, or the CAS encoding the user-agent before it joins the fields (an upstream defect).
+Apereo CAS pins several cookies, each under its own setting: the pending request's (`DISSESSIONOauthOidcServerSupport`, `cas.session-replication.cookie.pin-to-session`) and the single-sign-on cookie (`TGC`, `cas.tgc.pin-to-session`), among others. The probe above changes the browser at the login page, so the TGC is written and read under the same browser: it measured the pending-request cookie only. Measured on the bench phone (Ecosia 158 driven over DevTools, a real account, the second factor trusted, the address moved through the egress proxy), each step against a control that passed:
+
+| Change | Cookie it reaches | Result |
+| --- | --- | --- |
+| user-agent or address changed between leaving MiConnect and signing in | pending request | 3 of 3 back with a code: not pinned |
+| user-agent changed after signing in, session reused | TGC | 4 of 4 sent to the login page, TGC dropped: pinned |
+| address changed after signing in, session reused | TGC | 3 of 3 sent to the login page: pinned |
+| an "@" anywhere in the user-agent (Chrome's string plus `probe@1`, or Ecosia's real one) | TGC | 3 of 3 sent to the login page right after a successful sign-in |
+| Ecosia's string with its "@" replaced by "-" | TGC | 3 of 3 back with a code |
+
+So the pending-request cookie is no longer pinned (the school's change) and the TGC still is. With pinning on, CAS writes the TGC as `ticket@address@user-agent` and reads it back by splitting on `@`, demanding exactly three parts (`DefaultCasCookieValueManager`, the same in 8.0.5): Ecosia sends `... Mobile Safari/537.36 (Ecosia android@158.0.0.0)`, four parts, so every read throws `Invalid cookie TGC. Required fields are missing` and `oidcAuthorize` sends the browser back to the login page, which is the loop; clearing cookies cannot help. With pinning off the reader keeps the first part and cannot throw. The fix is the school's: `cas.tgc.pin-to-session=false` on every node. Nothing on our side fixes it: an app could open its sign-in in another browser, but the web would still fail.
 
 ## Closed: no change on our side
 
