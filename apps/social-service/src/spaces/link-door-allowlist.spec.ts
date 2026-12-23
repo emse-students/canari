@@ -45,6 +45,17 @@ const METHOD = /^ {2}(?:private |public |protected )?(?:async )?([A-Za-z_]\w*)\s
 const KEYWORDS = new Set(['if', 'for', 'while', 'switch', 'catch', 'return']);
 const FUNCTION = /^(?:export )?(?:async )?function (\w+)/;
 
+/**
+ * Whether a line PASSES the option, whatever its value spelling (`linkDoor: true`, `linkDoor: allow`,
+ * `linkDoor:` with the value on the next line, the shorthand `linkDoor,` / `{ linkDoor }`). Not a
+ * pass: a declaration (`linkDoor?:`, `linkDoor: boolean`), a read (`opts.linkDoor`), an explicit off
+ * (`linkDoor: false` / `undefined`).
+ */
+function passesLinkDoor(line: string): boolean {
+  const named = /(?<![.\w])linkDoor\b(?!\?)\s*(?:[:,}]|$)/.test(line);
+  return named && !/(?<![.\w])linkDoor\s*:\s*(?:false|undefined|boolean)\b/.test(line);
+}
+
 /** `file::function` of every line that passes the option. */
 function callSites(): Map<string, number> {
   const found = new Map<string, number>();
@@ -58,10 +69,7 @@ function callSites(): Map<string, number> {
       if (m && !KEYWORDS.has(m[1])) current = m[1];
       const code = line.trim();
       if (code.startsWith('*') || code.startsWith('//') || code.startsWith('/*')) return;
-      if (!/\blinkDoor\b(?!\?)\s*[:,}]|\.\.\.\w*[Oo]pts/.test(line)) return;
-      if (!/\blinkDoor\b\s*:\s*(true|opened|opts\.linkDoor === true)\b|\blinkDoor,/.test(line)) {
-        return;
-      }
+      if (!passesLinkDoor(line)) return;
       const key = `${rel}::${current}`;
       found.set(key, (found.get(key) ?? 0) + 1);
     });
@@ -78,6 +86,27 @@ describe('the link door allowlist', () => {
       );
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('recognises every spelling of a pass, and nothing else', () => {
+    const passes = [
+      '    linkDoor: true,',
+      '    linkDoor: allow,',
+      '    linkDoor:',
+      '  { linkDoor }',
+      '    linkDoor,',
+      '    linkDoor: opts.linkDoor === true,',
+    ];
+    const notPasses = [
+      '  linkDoor?: boolean;',
+      '  linkDoor: boolean;',
+      '    if (opts.linkDoor) {',
+      '    linkDoor: false,',
+      '    linkDoor: undefined,',
+      '    const linkDoorSql = x;',
+    ];
+    expect(passes.filter((l) => !passesLinkDoor(l))).toEqual([]);
+    expect(notPasses.filter((l) => passesLinkDoor(l))).toEqual([]);
   });
 
   it('every allowlisted call site still passes it (the list stays honest)', () => {
