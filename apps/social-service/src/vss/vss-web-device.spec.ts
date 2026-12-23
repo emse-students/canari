@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HttpException, Logger } from '@nestjs/common';
-import { VssChain } from './vss-chain';
+import { PLATFORM_WEB, VssChain } from './vss-chain';
 import { VssRefusal } from './vss-codec';
 import { VssService } from './vss.service';
 
@@ -35,13 +35,39 @@ function verdict(push: () => unknown): string {
 }
 
 describe('the web device vectors shared with mls-core', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
   it('gives every entry its verdict: a PC is admitted by type 12 alone and signs nothing', () => {
     const chain = new VssChain(dispositif);
     const got = entries.map((entry) => verdict(() => chain.push(entry)));
     expect(got).toEqual(chainRows.map(([, v]) => v));
-    expect(got.filter((v) => v.startsWith('void:'))).toHaveLength(17);
+    expect(got.filter((v) => v.startsWith('void:'))).toHaveLength(18);
     // Three PCs were admitted, and the colleague a phone removed at the end is gone with hers.
     expect(chain.accountsInPost()).toEqual(['bob', 'root']);
+  });
+
+  it('ties the platform byte of a PC to the one the core writes', () => {
+    expect(PLATFORM_WEB).toBe(Number(rows.find(([kind]) => kind === 'const')?.[2]));
+  });
+
+  it('voids a genesis carrying a web card, and a web card proposed then approved', () => {
+    const genesis = rows.find(([kind]) => kind === 'genesis');
+    expect(genesis).toBeDefined();
+    expect(verdict(() => new VssChain(dispositif).push(Buffer.from(genesis![2], 'hex')))).toBe(
+      genesis![1]
+    );
+    // The proposal of the card stands (a phone proposes it) and its approval is void:Device, in the chain.
+    expect(chainRows.slice(-3).map(([, v]) => v)).toEqual(['applied', 'void:Device', 'applied']);
+  });
+
+  it('counts phones and PCs apart, whatever their departures', () => {
+    const chain = new VssChain(dispositif);
+    entries.forEach((entry) => verdict(() => chain.push(entry)));
+    const [, , phones, pcs] = rows.find(([kind]) => kind === 'active')!;
+    expect([chain.phonesOf('root'), chain.pcsOf('root')]).toEqual([Number(phones), Number(pcs)]);
   });
 });
 

@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import {
   type Hex,
   Reader,
@@ -24,6 +25,8 @@ const MAX_NAME_BYTES = 200;
 
 /** The `platform` byte of a PC (`PLATFORM_WEB` in Rust): a rule, not a name. Admitted by type 12 alone. */
 export const PLATFORM_WEB = 3;
+
+const logger = new Logger('VssChain');
 
 export interface DeviceCard {
   id: Hex;
@@ -275,7 +278,10 @@ export class VssChain {
     const isRoot = this.rootAt(seq) === account;
     const me: Voucher = { device, seq };
     // A PC reads and works and never governs: whatever it signs in the chain is void.
-    if (this.devices[device].card.platform === PLATFORM_WEB) throw voided('Authority');
+    if (this.devices[device].card.platform === PLATFORM_WEB) {
+      logger.warn(`entry ${seq}: a web device signed a chain entry - void`);
+      throw voided('Authority');
+    }
     switch (action.kind) {
       case 'add-referent': {
         if (this.tenureAt(action.account, seq) !== null) throw voided('Subject');
@@ -472,9 +478,18 @@ export class VssChain {
     return last?.from === this.length - 1 ? this.tenures[last.tenure].account : null;
   }
 
-  /** How many phones ever acted for an account, whoever added them, its departures included. */
+  /** How many phones ever acted for an account, whoever added them, its departures included. A PC is no phone. */
   phonesOf(account: string): number {
-    return this.devices.filter((d) => this.tenures[d.tenure].account === account).length;
+    return this.devices.filter(
+      (d) => this.tenures[d.tenure].account === account && d.card.platform !== PLATFORM_WEB
+    ).length;
+  }
+
+  /** How many PCs ever acted for an account, its departures included: its own small cap, apart from the phones. */
+  pcsOf(account: string): number {
+    return this.devices.filter(
+      (d) => this.tenures[d.tenure].account === account && d.card.platform === PLATFORM_WEB
+    ).length;
   }
 
   /** The referent devices a dossier is owed to at `length`, sorted. */

@@ -20,7 +20,7 @@ import { type Hex, VssRefusal, sha256 } from './vss-codec';
 import { type DossierAction, type LifeKind, VssDossier, dossierIdOf, isLife } from './vss-dossier';
 import { FORGET_PAGE, type ForgottenRef } from './vss-forget';
 import { destroyWeek, eraseDueWeek, SchemeNumbersError, schemeNumbers } from './vss-life';
-import { chainTakes, dossierTakes, notesTakes, takesPhone } from './vss-room';
+import { chainTakes, dossierTakes, notesTakes, takesPc, takesPhone } from './vss-room';
 import { BLOB_BYTES_CAP, BLOB_CHUNK_STORED_BYTES, chunkProblem, chunkVerdict } from './vss-blobs';
 import { bitsFor, isPaid, isPriceOf, mintChallenge } from './vss-work';
 import type {
@@ -243,6 +243,9 @@ export class VssService {
     }
     const { joined } = chain;
     if (joined !== null && !byRoot && !takesPhone(chain.phonesOf(joined))) {
+      throw this.refused('phones');
+    }
+    if (joined !== null && !byRoot && !takesPc(chain.pcsOf(joined))) {
       throw this.refused('phones');
     }
     return { action, writer };

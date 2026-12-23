@@ -9259,7 +9259,7 @@
   "vss_ref_remove_propose": "Propose removing {names} from the team? A second confirmed referent will have to approve.",
   "vss_ref_journal": "Team history",
   "vss_ref_web_notice": "{who} added a computer. It reads every report of this scheme until a phone removes it.",
-  "vss_ref_web_notice_hint": "A computer reads and works, but never manages the team: it can neither add nor remove anybody. If you do not recognise it, remove it from a phone.",
+  "vss_ref_web_notice_hint": "A computer reads and works, but never manages the team: it can neither add nor remove anybody. If you do not recognise it: if it is yours, remove it from your own phone; if it is a colleague's, contact that referent or, if the account looks compromised, remove the referent.",
   "vss_ref_journal_unreadable": "Unreadable action, no effect",
   "vss_ref_act_nobody": "A phone outside the team",
   "vss_ref_act_genesis": "{who} opened the scheme",

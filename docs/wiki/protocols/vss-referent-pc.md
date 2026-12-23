@@ -52,7 +52,7 @@ carrying the PC's device card, whose platform must be `web`. Never by type 4.
 - **No new chain label** (it would fork every signed chain), **and no global floor**: the first design raised
   the login floor (`minClientVersion`), which a subverted server could stop sending, which released cores
   would not enforce for a platform byte, and which would lock out everybody for a rule of one feature.
-- **Slice 0 is type 12 plus the void rules, and it is built** (`chain.rs`, `PLATFORM_WEB = 3`, the server's copy `vss-chain.ts`, the shared vectors `vss-web-device-vectors.txt`; what was decided on the way is in the [decision](../decisions/2026-12-23/vss-referents-on-a-pc.md#slice-0-built-2026-12-23)). Nothing creates a type-12 entry yet. The web opens only once slice 0's stable has served dev and
+- **Slice 0 is type 12 plus the void rules, and it is built** (`chain.rs`, `PLATFORM_WEB = 3`, the server's copy `vss-chain.ts`, the shared vectors `vss-web-device-vectors.txt`; the file also carries `const platform_web`, a genesis with a web card, and the phones and PCs of `root` in post, so each copy of the byte and of the count is asserted against Rust; what was decided on the way is in the [decision](../decisions/2026-12-23/vss-referents-on-a-pc.md#slice-0-built-2026-12-23)). Nothing creates a type-12 entry yet. The web opens only once slice 0's stable has served dev and
   both stores. A test holds a released core's frozen vector: type 12 returns update-required.
 
 ## The flow (what the referent sees)
@@ -191,6 +191,14 @@ server-served code on the web** ([pins](vss-dossiers.md#the-referent-chain)), so
 a chain the pin would have refused on a phone; the web's anchor is only the phone's mailbox head. What
 holds: nothing leaves a locked PC; a web device cannot govern; the exposure of a trapped page on an open
 PC is the time it is open (plus a copied PC key and the fake QR, both lasting until the device is removed).
+
+## Lifetime caps: phones and PCs count apart (lead, 2026-12-23, reversible)
+
+The server's lifetime cap of 20 phones per account (`vss-room.ts`, `PHONES`) counts PHONES ONLY: a PC is no
+phone and never spends that room. PCs have their own small lifetime cap, `PCS = 5` per account, root exempt like
+the phones (each one come and gone still costs every dossier entries). The Rust core enforces neither cap (room is
+server policy); what both agree on is what counts as a phone and what as a PC, asserted through the `active` line
+of the shared vectors. Raising or dropping the PC cap is a one-line change.
 
 ## Accepted risks (owner, 2026-12-23)
 

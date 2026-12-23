@@ -468,7 +468,7 @@ impl Chain {
         Ok(chain)
     }
 
-    fn empty(dispositif: DispositifId) -> Self {
+    pub(super) fn empty(dispositif: DispositifId) -> Self {
         Self {
             dispositif,
             name: String::new(),
@@ -594,7 +594,6 @@ impl Chain {
         // A PC reads and works, and never governs: whatever it signs in the chain is void, so a trapped page
         // on an open PC cannot add a device or remove the referent's phone (dossier logs are judged elsewhere).
         if self.devices[device].card.platform == PLATFORM_WEB {
-            log::warn!("[VSS] entry {seq}: a web device signed a chain entry - void");
             return Err(VoidReason::Authority);
         }
         match action {

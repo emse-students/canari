@@ -1,4 +1,4 @@
-import { Shares, chainTakes, dossierTakes, takesPhone } from './vss-room';
+import { Shares, chainTakes, dossierTakes, takesPc, takesPhone } from './vss-room';
 
 const MIB = 1024 * 1024;
 
@@ -17,6 +17,8 @@ describe('the room of a chain', () => {
   it('bounds the bytes too, and the phones of one account', () => {
     expect(chainTakes('paired', false, 9, { entries: 9, bytes: MIB / 4 + 1 })).toBe(false);
     expect([20, 21].map(takesPhone)).toEqual([true, false]);
+    // A PC has its own, smaller cap: it never spends a phone's room.
+    expect([5, 6].map(takesPc)).toEqual([true, false]);
   });
 
   it('keeps its end for two-person acts, then for the root', () => {

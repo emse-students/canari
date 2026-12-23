@@ -411,9 +411,57 @@ fn scenario() -> World {
         assert!(matches!(w.chain.push(&entry).unwrap(), Verdict::Void(_)));
         w.entries.push(entry);
     }
+    // The same through a proposal (which stands) and its approval (which is void).
+    let proposal = w.act(
+        &s.root,
+        ChainAction::Propose(StrongAction::AddDevice {
+            account: "bob".into(),
+            device: pc_card("bob", &keys()),
+        }),
+    );
+    let entry = w
+        .chain
+        .sign_entry(&s.ana, &ChainAction::Approve { proposal });
+    assert_eq!(
+        w.chain.push(&entry).unwrap(),
+        Verdict::Void(VoidReason::Device)
+    );
+    w.entries.push(entry);
     // The phone of a referent still governs after all that.
     w.act(&s.root, ChainAction::Strong(remove(&["ana"])));
     w
+}
+
+/// The lines the file holds besides the chain: the platform byte every copy of the rules must share, a
+/// genesis carrying a web card (the server judges it alone, it opens no chain), and the devices of
+/// `root` still in post by kind.
+fn extra_lines(chain: &Chain) -> String {
+    let web = keys();
+    let genesis = Chain::empty(DISPOSITIF).sign_entry(
+        &web,
+        &ChainAction::Genesis {
+            name: "T".into(),
+            demonstration: true,
+            creator: "admin".into(),
+            root: "root".into(),
+            device: pc_card("root", &web),
+        },
+    );
+    let root = chain
+        .referents()
+        .into_iter()
+        .find(|r| r.account == "root")
+        .unwrap();
+    let pcs = root.devices.iter().filter(|d| is_web(d)).count();
+    format!(
+        "const platform_web {PLATFORM_WEB}\ngenesis void:Device {}\nactive root {} {pcs}\n",
+        hex(&genesis),
+        root.devices.len() - pcs
+    )
+}
+
+fn is_web(card: &DeviceCard) -> bool {
+    card.platform == PLATFORM_WEB
 }
 
 /// A PC was admitted and a phone's own removal still reads: the verdicts the file holds are the rules'.
@@ -426,7 +474,35 @@ fn the_shared_web_device_vectors_still_get_their_verdicts() {
         .map(|l| unhex(l.split(' ').nth(2).unwrap()))
         .collect();
     let (again, chain) = chain_lines(&entries);
-    assert_eq!(again, text, "a rule changed without a new label");
+    let (base, extra) = text.split_at(text.find("const ").unwrap());
+    assert_eq!(again, base, "a rule changed without a new label");
+    // The platform byte is one number in three places (here, the server, the frontend wording): the file
+    // carries it, and each copy asserts its own against it.
+    assert!(extra.contains(&format!("const platform_web {PLATFORM_WEB}\n")));
+    // A genesis carrying a web card opens nothing: void, whoever judges it.
+    let genesis = extra
+        .lines()
+        .find_map(|l| l.strip_prefix("genesis void:Device "))
+        .map(unhex)
+        .unwrap();
+    assert_eq!(
+        Chain::empty(DISPOSITIF).push(&genesis).unwrap(),
+        Verdict::Void(VoidReason::Device)
+    );
+    // The phones and the PCs in post count apart (the server's lifetime caps count them apart too).
+    let root = chain
+        .referents()
+        .into_iter()
+        .find(|r| r.account == "root")
+        .unwrap();
+    let pcs = root.devices.iter().filter(|d| is_web(d)).count();
+    assert_eq!(
+        extra
+            .lines()
+            .find(|l| l.starts_with("active root "))
+            .unwrap(),
+        format!("active root {} {pcs}", root.devices.len() - pcs)
+    );
     assert!(
         text.lines()
             .any(|l| l.starts_with("chain applied ") && is_type_12(l)),
@@ -436,7 +512,7 @@ fn the_shared_web_device_vectors_still_get_their_verdicts() {
         text.lines()
             .filter(|l| l.starts_with("chain void:"))
             .count(),
-        17
+        18
     );
     assert!(chain.referents().iter().all(|r| r.account != "ana"));
 }
@@ -453,6 +529,7 @@ fn is_type_12(line: &str) -> bool {
 #[ignore = "rewrites the shared web device vectors"]
 fn write() {
     let w = scenario();
-    let (text, _) = chain_lines(&w.entries);
+    let (mut text, chain) = chain_lines(&w.entries);
+    text.push_str(&extra_lines(&chain));
     std::fs::write(FILE, text).unwrap();
 }

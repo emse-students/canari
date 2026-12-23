@@ -1,4 +1,6 @@
 /** The words for a PC in the team: its label, its journal line and the notice every phone shows. */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { m } from '$lib/paraglide/messages';
 import type { JournalAction, TeamView } from './native';
@@ -76,5 +78,15 @@ describe('a PC in the team', () => {
       ]
     );
     expect(webDeviceNotices(voided, nameOf)).toEqual([]);
+  });
+});
+
+describe('the platform byte of a PC', () => {
+  it('is the one the core writes into the shared vectors', () => {
+    const file = join(process.cwd(), 'mls-core/tests/fixtures/vss-web-device-vectors.txt');
+    const line = readFileSync(file, 'utf8')
+      .split(/\r?\n/)
+      .find((l) => l.startsWith('const platform_web '));
+    expect(PLATFORM_WEB).toBe(Number(line?.split(' ')[2]));
   });
 });
