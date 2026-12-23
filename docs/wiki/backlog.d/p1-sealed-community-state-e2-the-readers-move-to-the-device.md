@@ -1,6 +1,6 @@
 ## P1 - sealed community state, slice E2: the readers move to the device
 
-target: 1.12.2
+target: 1.12.3
 
 _2026-12-14: split per step from [slice E1](../protocols/sealed-names.md#the-remaining-steps-in-order---the-slicing-2026-12-01) (owner, E2 follows E1 by a stable)._
 

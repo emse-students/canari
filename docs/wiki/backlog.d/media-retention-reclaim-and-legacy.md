@@ -1,6 +1,6 @@
 ## P2 - Media service: reclaim, retention, re-upload and the legacy volumes
 
-target: 1.12.2
+target: 1.12.3
 
 ### P2 - a media reopened after its retention expiry is re-uploaded from the device
 

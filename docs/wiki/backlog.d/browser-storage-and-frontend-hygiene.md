@@ -1,6 +1,6 @@
 ## Frontend hygiene: storage failures, silent catches, noise, residuals and SvelteKit 3
 
-target: 1.12.2
+target: 1.12.3
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area. Readings that carry the `Reading owed - ` title stay separate entries._
 

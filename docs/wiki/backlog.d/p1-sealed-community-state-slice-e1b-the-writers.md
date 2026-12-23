@@ -1,6 +1,6 @@
 ## P1 - sealed community state, slice E1b: the writers, behind the floor carrying E1a
 
-target: 1.12.2
+target: 1.12.3
 
 _2026-12-20: BUILT in its pull request, writers OFF (`SEALED_STATE_WRITER_ENABLED`, social-service, off by default; the client asks the records answer's `writerEnabled` first). What is left is the ACTIVATION, in the order the owner decided ([decision](../decisions/2026-12-20/the-sealed-state-writer-switches-on-after-the-floor-1-12-0.md)): the floor `1.12.0` on dev, the switch on dev, the floor on production, then the switch on production with the privacy policy. The entry is deleted the day the switch is on in production._
 
