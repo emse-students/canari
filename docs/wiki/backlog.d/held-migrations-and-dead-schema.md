@@ -159,3 +159,14 @@ enumerate every reader of the table outside the entity (raw SQL, other services,
 
 **Proof.** The migration's pass on dev, `migrations.lock-timeout.spec.ts`, and the grid spec todo
 (`members.controller.grid.spec.ts`) turned into nothing once the column is gone.
+
+### P3 - drop `association_push_mutes` and `canari_push_mute_to_bell()`, whose routes went on 2026-12-23
+
+The association push-mute routes are removed ([legacy-compatibility](../legacy-compatibility.md)), so
+nothing reads the table any more; `AccountBellsService.setLevel` still deletes a legacy row, only to keep
+it a subset of the bells at `none` until this drop. A social-service migration with
+`-- canari:hold-for-owner`, `SET lock_timeout`, `DROP TRIGGER`/`DROP FUNCTION IF EXISTS
+canari_push_mute_to_bell()` BEFORE `DROP TABLE IF EXISTS association_push_mutes` (dropping the table
+removes the trigger, not its function), and the account-erasure and data-subject-export statements that
+still name the table removed in the same change (`internal/account-erasure.ts` and its coverage spec).
+Classify it with `bun infrastructure/local/migration-class.mjs --write`.

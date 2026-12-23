@@ -40,6 +40,137 @@ export const CATEGORIES = {
 };
 
 export const EXCEPTIONS = [
+  // --- a sibling repository calls it ---
+  {
+    route: 'GET /api/auth/handoff/jwks',
+    category: 'public-api',
+    callerRepo: 'MiGallery, Sky, Le Cercle, Portail-etu',
+    reason:
+      'the public keys a sibling site verifies a sign-in handoff with (`createRemoteJWKSet` in libs/handoff), fetched by the site, never by the app',
+  },
+  {
+    route: 'GET /api/public/cotisant-status',
+    category: 'public-api',
+    callerRepo: 'Le Cercle',
+    reason: 'the inbound cotisant-status check, X-Api-Key gated (docs/wiki/cercle-link.md)',
+  },
+  {
+    route: 'GET /api/public/carte',
+    category: 'public-api',
+    callerRepo: 'Portail-etu',
+    reason:
+      'the public showcase reads the published map (`?space=`); the no-space branch is a legacy shim with its own removal entry in docs/wiki/legacy-compatibility.md',
+  },
+  {
+    route: 'GET /api/public/associations/:id/members',
+    category: 'public-api',
+    callerRepo: 'Portail-etu',
+    reason: 'the showcase roster (docs/wiki/anonymous-surface.md)',
+  },
+  {
+    route: 'GET /api/public/members/:memberId/avatar',
+    category: 'public-api',
+    callerRepo: 'Portail-etu',
+    reason:
+      'the roster photo, an URL the server itself puts in the roster rows (public-member.ts); a browser of the showcase fetches it',
+  },
+  // --- a third party or a client outside the app calls it ---
+  {
+    route: 'POST /api/external/gallery/notices',
+    category: 'external-callback',
+    reason: 'MiGallery announces new photos here, x-api-key gated (docs/wiki/migallery-notices.md)',
+  },
+  {
+    route: 'POST /api/payments/lydia-request-callback',
+    category: 'external-callback',
+    evidence: {
+      file: 'apps/core-service/src/payment/lydia-payment-provider.ts',
+      includes: '/api/payments/lydia-request-callback',
+    },
+    reason: 'Lydia answers a payment request here; the server builds the URL it hands to Lydia',
+  },
+  {
+    route: 'POST /api/payments/lydia-business-webhook',
+    category: 'external-callback',
+    evidence: {
+      file: 'apps/core-service/src/payment/lydia-payment-provider.ts',
+      includes: 'lydia-business-webhook',
+    },
+    reason:
+      'Lydia notifies a Business account event (BUSINESS_VALIDATED) at the URL given as `webhook`',
+  },
+  {
+    route: 'GET /api/bookings/:bookingId/calendar.ics',
+    category: 'external-callback',
+    evidence: {
+      file: 'apps/social-service/src/bookings/booking-calendar.ts',
+      includes: 'calendar.ics?u=',
+    },
+    reason:
+      'a calendar app fetches the signed link the booking shows; the app only displays the link',
+  },
+  // --- an operator or a script reaches it ---
+  {
+    route: 'POST /api/internal/media/classify-unclassified',
+    category: 'operations-tool',
+    reason:
+      'the one-off classification pass an operator runs with the internal secret (docs/wiki/runbooks/media-reclaim-switch-on.md)',
+  },
+  {
+    route: 'POST /api/media/internal/reclaim-orphans',
+    category: 'operations-tool',
+    reason:
+      'the manual run of the orphan reconciler the hourly sweep also runs (docs/wiki/runbooks/media-reclaim-switch-on.md)',
+  },
+  {
+    route: 'GET /api/internal/account-erasure/journal',
+    category: 'operations-tool',
+    evidence: {
+      file: 'apps/core-service/src/account-erasure/restore-replay.ts',
+      includes: '/api/internal/account-erasure',
+    },
+    reason:
+      'infrastructure/backup/restore.sh reads the erasure journal through restore-replay.ts before a restore',
+  },
+  // --- the edge rewrites a public name onto it ---
+  {
+    route: 'GET /ws',
+    category: 'edge-alias',
+    reason:
+      'call-service answers it, the client opens it as `/api/call` and the edge location of that name rewrites it (Dockerfile.frontend `location /api/call`)',
+  },
+  // --- kept for older apps, each with its removal condition ---
+  {
+    route: 'POST /api/associations/calendar/feed-signature',
+    category: 'legacy-shim',
+    removal:
+      'fewer than 10 distinct pair links over 7 days AND floor at the token release (docs/wiki/legacy-compatibility.md, the `sig` agenda link entry)',
+    reason: 'signs the subscription URL a store build older than the token link still asks for',
+  },
+  {
+    route: 'PUT /api/associations/read-grants/comments',
+    category: 'legacy-shim',
+    removal:
+      'the floor passes the stable that carries the retirement (docs/wiki/backlog.d/withheld-client-branches-removal.md)',
+    reason:
+      'answers 204 and ignores the retired "voit les commentaires" switch for admin sheets of builds before 2026-12-23',
+  },
+  {
+    route: 'GET /api/posts/my-scheduled',
+    category: 'legacy-shim',
+    removal:
+      'floor past the release carrying scheduled-to-edit AND a week with no [LEGACY] line on production (docs/wiki/legacy-compatibility.md)',
+    reason: 'builds before the new editors strip read it',
+  },
+  {
+    route: 'GET /api/channels/workspaces/by-slug/:slug',
+    category: 'legacy-shim',
+    removal:
+      'floor past the stable carrying "a community is read by its id" (#5222, 2026-12-23; docs/wiki/legacy-compatibility.md, the community-by-slug entry)',
+    reason:
+      'builds up to the release before #5222 open a community by slug; the client now asks by id',
+  },
+  // --- a caller exists, but assembles the path where a text scan cannot join it ---
   {
     route: 'PUT /api/media/upload/session/:id/parts/:index',
     category: 'built-indirectly',
@@ -53,6 +184,24 @@ export const EXCEPTIONS = [
     evidence: { file: 'frontend/src/lib/utils/resumableUpload.ts', includes: '/complete`' },
     reason:
       'the resumable upload completes its session through the same port, base and path joined in two files',
+  },
+  {
+    route: 'POST /api/forms/:id/close',
+    category: 'built-indirectly',
+    evidence: { file: 'frontend/src/lib/forms/api.ts', includes: "closed ? 'close' : 'reopen'" },
+    reason: 'one client function picks the last segment with a ternary',
+  },
+  {
+    route: 'POST /api/forms/:id/reopen',
+    category: 'built-indirectly',
+    evidence: { file: 'frontend/src/lib/forms/api.ts', includes: "closed ? 'close' : 'reopen'" },
+    reason: 'one client function picks the last segment with a ternary',
+  },
+  {
+    route: 'GET /api/public/vss/dispositifs',
+    category: 'built-indirectly',
+    evidence: { file: 'frontend/src/lib/vss/anonymousApi.ts', includes: '/api/public/vss/${path}' },
+    reason: 'the depositor client joins the base and the word in one helper (`call(path)`)',
   },
   {
     route: 'DELETE /api/internal/mls/distribution-groups/:scope/:scopeId/members/:userId',
@@ -96,82 +245,63 @@ export const EXCEPTIONS = [
       'core-service cancels a pending payment; the last segment is the `suffix` of internalSubmissionUrl',
   },
   {
-    route: 'GET /api/auth/handoff/jwks',
-    category: 'public-api',
-    callerRepo: 'MiGallery, Sky, Le Cercle, Portail-etu',
-    reason:
-      'the public keys a sibling site verifies a sign-in handoff with (`createRemoteJWKSet` in libs/handoff), fetched by the site, never by the app',
-  },
-  {
-    route: 'GET /api/public/cotisant-status',
-    category: 'public-api',
-    callerRepo: 'Le Cercle',
-    reason: 'the inbound cotisant-status check, X-Api-Key gated (docs/wiki/cercle-link.md)',
-  },
-  {
-    route: 'GET /api/public/carte',
-    category: 'public-api',
-    callerRepo: 'Portail-etu',
-    reason:
-      'the public showcase reads the published map (`?space=`); the no-space branch is a legacy shim with its own removal entry in docs/wiki/legacy-compatibility.md',
-  },
-  {
-    route: 'POST /api/external/gallery/notices',
-    category: 'external-callback',
-    reason: 'MiGallery announces new photos here, x-api-key gated (docs/wiki/migallery-notices.md)',
-  },
-  {
-    route: 'POST /api/internal/media/classify-unclassified',
-    category: 'operations-tool',
-    reason:
-      'the one-off classification pass an operator runs with the internal secret (docs/wiki/runbooks/media-reclaim-switch-on.md)',
-  },
-  {
-    route: 'GET /ws',
-    category: 'edge-alias',
-    reason:
-      'call-service answers it, the client opens it as `/api/call` and the edge location of that name rewrites it (Dockerfile.frontend `location /api/call`)',
-  },
-  {
-    route: 'POST /api/associations/calendar/feed-signature',
-    category: 'legacy-shim',
-    removal:
-      'fewer than 10 distinct pair links over 7 days AND floor at the token release (docs/wiki/legacy-compatibility.md, "the `sig` agenda link")',
-    reason: 'signs the subscription URL a store build older than the token link still asks for',
-  },
-  {
-    route: 'PUT /api/associations/read-grants/comments',
-    category: 'legacy-shim',
-    removal:
-      'the floor passes the stable that carries the retirement (docs/wiki/backlog.d/withheld-client-branches-removal.md)',
-    reason:
-      'answers 204 and ignores the retired "voit les commentaires" switch for admin sheets of builds before 2026-12-23',
+    route: 'GET /api/internal/payments/may-edit-a-price',
+    category: 'internal-service',
+    evidence: {
+      file: 'apps/core-service/src/payment/social-internal-client.ts',
+      includes: 'internal/payments/may-edit-a-price',
+    },
+    reason: 'core-service asks it with a query string whose quotes a text scan cannot read past',
   },
 ];
 
 /** The date the owner asked for the list below to be decided. */
 export const ORPHANS_DECIDED_ON = '2026-12-23';
 
+/**
+ * Nobody calls these and nobody has said they may stay. REMOVED on 2026-12-23 (owner: "Si certaines
+ * choses sont utiles garde, sinon non"), so they are no longer here: `PUT calls/sfu/tracks/close`,
+ * `GET associations/me/push-mutes` and the three `associations/:id/push-mute`,
+ * `GET posts/me/suggested-posts`, `GET posts/my-reels`, `GET users/canaquiz-characters` and
+ * `GET posts/health`.
+ */
 export const ORPHANS_TO_DECIDE = [
   {
-    route: 'PUT /api/calls/sfu/tracks/close',
+    route: 'POST /api/mls/kick-stale-user',
     found:
-      'chat-delivery proxies Cloudflare `tracks/close` for the caller own session (cloudflare-sfu.controller.ts); the client proxy `callCloudflareApi.ts` exposes session, tracks and renegotiate only, and has since the leg landed (#4598, 2026-12-08): no screen ever closed a track by hand',
-    recommendation:
-      'remove, or wire the leg to close a track when a camera or microphone is switched off mid-call; decide with the group-call chantier',
+      'resets every device of a user to pending; no client, service or tool calls it (its sibling `kick-stale-device` is called); an MLS membership route, so left to a reviewed change',
+    recommendation: 'remove, with its tests, in a change reviewed as MLS membership code',
   },
   {
-    route: 'GET /api/associations/me/push-mutes',
+    route: 'POST /api/channels/roles',
     found:
-      'last client caller removed with the bell control (#3156, 2026-11-08); documented in docs/wiki/legacy-compatibility.md ("an association mute set by a build older than the bell", no date); the floor is 1.12.0, past the first stable that carries the bell',
+      'creates a custom community role; the client stopped offering it on 2026-08-20 (d3690a88bb, "the role nobody could make"); its service method carries the role-grant bound and its security specs',
     recommendation:
-      'remove now (legacy condition met), together with `:id/push-mute` GET/PUT/DELETE if they too have no caller, and plan the held drop of `association_push_mutes`',
+      'remove with `ChannelService.createRole`, keeping the specs that still pin the bound through the other role routes',
   },
   {
-    route: 'GET /api/posts/me/suggested-posts',
+    route: 'GET /api/posts/space-pins/:spaceId',
     found:
-      'the client-placed suggested posts of Mon espace; last caller removed 2026-11-10 (#3299, Pour toi replaces it); legacy entry "Suivis and the client-placed suggested posts" asks a floor of 1.6.9, the floor is 1.12.0',
+      "the governor's list of a space's pins; the pin and unpin routes have a screen (#2984, #3115), the list never had a caller in the app",
+    recommendation: 'add the list to the space moderation screen (a missing interface) or remove',
+  },
+  {
+    route: 'POST /api/media/internal/promote-public',
+    found:
+      'a one-off repair of group avatars stored behind the JWT route (2026-10-02); no service or runbook calls it any more',
+    recommendation: 'remove: the repair is done',
+  },
+  {
+    route: 'GET /api/forms/:id/submission',
+    found:
+      'the `myAnswers` fallback of builds before 1.8.0 (docs/wiki/legacy-compatibility.md says it stays for older apps); no client of the current floor (1.12.0) calls it',
     recommendation:
-      'remove now (legacy condition met), with `PostsService.listSuggestedPosts` and its spec cases',
+      'remove, with `getSubmission` of the service, and close the row of the legacy table',
+  },
+  {
+    route: 'GET /api/associations/categories',
+    found:
+      'answers [] for a build older than the per-map carte zones (legacy entry "No date yet", 2026-11-08); the floor 1.12.0 is past that release',
+    recommendation: 'remove, with the held drop of `association_categories`',
   },
 ];

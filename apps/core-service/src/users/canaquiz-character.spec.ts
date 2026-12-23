@@ -17,7 +17,6 @@ import { CanaquizCharacterController } from './canaquiz-character.controller';
 import { CanaquizCharacterStore } from './canaquiz-character.store';
 import type { CanaquizCharacterRow } from './entities/canaquiz-character.entity';
 import type { Repository } from 'typeorm';
-import type { UsersService } from './users.service';
 
 const contractDir = join(__dirname, '..', '..', '..', '..', 'libs', 'contracts');
 const read = (name: string) => JSON.parse(readFileSync(join(contractDir, name), 'utf8'));
@@ -73,14 +72,10 @@ function fakeStore() {
   };
 }
 
-function controller(open: (ids: string[]) => string[] = (ids) => ids) {
+function controller() {
   const store = fakeStore();
-  const users = { profilesOpenTo: jest.fn(async (_r: string, ids: string[]) => open(ids)) };
-  const ctl = new CanaquizCharacterController(
-    store as unknown as CanaquizCharacterStore,
-    users as unknown as UsersService
-  );
-  return { ctl, store, users };
+  const ctl = new CanaquizCharacterController(store as unknown as CanaquizCharacterStore);
+  return { ctl, store };
 }
 
 describe('CanaquizCharacterController', () => {
@@ -112,23 +107,6 @@ describe('CanaquizCharacterController', () => {
     expect(store.rows.size).toBe(0);
   });
 
-  it('reads other members characters where their profile may be read, and only those', async () => {
-    const { ctl, store, users } = controller((ids) => ids.filter((id) => id !== OTHER));
-    store.rows.set(ME, ZERO);
-    store.rows.set(OTHER, { ...ZERO, skin: 3 });
-    const answer = await ctl.many(`${ME},${OTHER},${'c'.repeat(64)}`, ME);
-    expect(users.profilesOpenTo).toHaveBeenCalledTimes(1);
-    expect(answer).toEqual({ characters: { [ME]: ZERO } });
-  });
-
-  it('drops a malformed id before asking the boundary, and refuses a batch past the cap', async () => {
-    const { ctl, users } = controller();
-    await ctl.many(`${ME}, not an id`, ME);
-    expect(users.profilesOpenTo).toHaveBeenCalledWith(ME, [ME]);
-    const many = Array.from({ length: 101 }, (_, i) => `u${i}`).join(',');
-    await expect(ctl.many(many, ME)).rejects.toBeInstanceOf(BadRequestException);
-  });
-
   it('sits behind the nginx guard, which refuses a request without x-user-id', () => {
     const guards: unknown[] = Reflect.getMetadata('__guards__', CanaquizCharacterController);
     expect(guards).toContain(NginxAuthGuard);
@@ -147,12 +125,7 @@ describe('CanaquizCharacterController', () => {
 
   it('declares no route that takes an id to write', () => {
     const proto = CanaquizCharacterController.prototype as unknown as Record<string, unknown>;
-    expect(Object.getOwnPropertyNames(proto).sort()).toEqual([
-      'constructor',
-      'many',
-      'mine',
-      'save',
-    ]);
+    expect(Object.getOwnPropertyNames(proto).sort()).toEqual(['constructor', 'mine', 'save']);
   });
 });
 

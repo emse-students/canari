@@ -182,7 +182,7 @@ maybe('one agenda event by id against PostgreSQL', () => {
       none,
       { enabled: () => false, tell: async () => 0 } as never
     );
-    controller = new AssociationsController(service, none, none, none, none, none, none, none);
+    controller = new AssociationsController(service, none, none, none, none, none, none);
   });
 
   afterAll(async () => {

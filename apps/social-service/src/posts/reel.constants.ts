@@ -62,7 +62,7 @@ export const REEL_RETENTION_DAYS = 365;
  */
 export const REEL_MAX_ASPECT_RATIO = 4 / 5;
 
-/** How far ahead of `expiresAt` `my-reels` says a reel is about to expire (save-to-gallery offer). */
+/** How far ahead of `expiresAt` a reel counts as about to expire (served as `warningWindowDays`). */
 export const REEL_EXPIRY_WARNING_DAYS = 7;
 
 /** The two kinds a client may publish or filter a list by. */

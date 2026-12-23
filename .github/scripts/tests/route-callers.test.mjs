@@ -20,6 +20,9 @@ import {
   ROOT,
   SCAN_FLOORS,
   candidateCovers,
+  countNestControllers,
+  matchRoutes,
+  stripCodeComments,
   checkRouteCallers,
   collectCallers,
   parseAxumRouter,
@@ -87,9 +90,29 @@ expect(
   !covers('`${u()}/api/things/${id}/stop`', ['things', ':', 'go'])
 );
 expect(
+  "a caller's wildcard never meets a route LITERAL (the review of #5230: `associations/slug/${slug}` must not cover `:id/push-mute`)",
+  !covers('`${u()}/api/associations/slug/${slug}`', ['associations', ':', 'push-mute'])
+);
+expect(
+  'a route parameter still takes a literal word',
+  covers('`${u()}/api/associations/abc/push-mute`', ['associations', ':', 'push-mute'])
+);
+expect(
+  'a controller with an argument shape the parser cannot read is counted as unread',
+  countNestControllers('@Controller(PREFIX) class A {}') === 0 &&
+    (stripCodeComments('@Controller(PREFIX) class A {}').match(/@Controller\(/g) ?? []).length === 1
+);
+expect('a service in its own tree is not its own caller', !callsItself());
+expect(
   'a service helper literal',
   covers("deliveryUrl('internal/push/notify')", ['internal', 'push', 'notify'])
 );
+
+function callsItself() {
+  const route = { service: 'core-service', method: 'GET', path: '/api/x/y' };
+  const own = { segs: ['x', 'y'], api: true, after: false, file: 'apps/core-service/src/a.ts' };
+  return matchRoutes([route], [own])[0].callers.length > 0;
+}
 
 // --- The judge fails on each thing it is there to fail on. ---
 const fakeRoute = { service: 'core-service', method: 'GET', path: '/api/lonely' };

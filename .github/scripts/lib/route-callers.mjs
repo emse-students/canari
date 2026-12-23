@@ -26,6 +26,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+const CONTROLLER = /@Controller\(\s*(?:(['"`])([^'"`]*)\1)?\s*\)/g;
 const METHOD_DECORATORS = ['Get', 'Post', 'Put', 'Patch', 'Delete', 'All'];
 
 /** Repository root, from this file (`.github/scripts/lib`). */
@@ -100,7 +101,7 @@ export function joinPath(...parts) {
 export function parseNestController(source) {
   const src = stripCodeComments(source);
   const routes = [];
-  const controllers = [...src.matchAll(/@Controller\(\s*(?:(['"`])([^'"`]*)\1)?\s*\)/g)];
+  const controllers = [...src.matchAll(CONTROLLER)];
   controllers.forEach((match, index) => {
     const prefix = match[2] ?? '';
     const end = index + 1 < controllers.length ? controllers[index + 1].index : src.length;
@@ -114,6 +115,11 @@ export function parseNestController(source) {
     }
   });
   return routes;
+}
+
+/** How many `@Controller(...)` the parser understands in a file. */
+export function countNestControllers(source) {
+  return [...stripCodeComments(source).matchAll(CONTROLLER)].length;
 }
 
 /** The routes of an Axum `main.rs`: the first router, up to its `.with_state(`. */
@@ -149,6 +155,14 @@ export function servedRoutes(root = ROOT) {
     for (const file of files) {
       const text = readFileSync(join(root, file), 'utf8');
       if (!text.includes('@Controller(')) continue;
+      // Every `@Controller(` of the file (comments aside) must be one the parser read: an argument
+      // shape it does not know would silently drop the whole controller.
+      const declared = (stripCodeComments(text).match(/@Controller\(/g) ?? []).length;
+      if (declared !== countNestControllers(text)) {
+        throw new Error(
+          `${file}: ${declared} @Controller( but the parser read ${countNestControllers(text)} - an argument shape it does not know`
+        );
+      }
       for (const r of parseNestController(text)) {
         routes.push({ service, method: r.method, path: joinPath('api', r.path) });
       }
@@ -189,7 +203,7 @@ export const CALLER_PATHSPECS = [
 const CALLER_EXT =
   /\.(ts|js|mjs|cjs|svelte|kt|java|swift|rs|sh|py|conf|ya?ml|json|toml|env|template|example|html)$|(^|\/)Dockerfile[^/]*$/;
 const NOT_A_CALLER =
-  /(\.(spec|test|e2e-spec|boot-spec|snap)\.[a-z]+$|\.test\.sh$|\/(tests?|__tests__|e2e|android-tests|node_modules|target|dist|fixtures?|mocks?)\/|\.d\.ts$|\/migrations?\/|bun\.lock|package-lock|Cargo\.lock|\.github\/scripts\/lib\/route-callers|\/archive\/|\/_archived\/|\.test\.|-test\.|tests\.rs$|\/gen\/(android|apple)\/.*\/(build|\.gradle|Pods)\/)/;
+  /(\.(spec|test|e2e-spec|boot-spec|snap)\.[a-z]+$|\.test\.sh$|\/(tests?|__tests__|e2e|demo|android-tests|node_modules|target|dist|fixtures?|mocks?)\/|\.d\.ts$|\/migrations?\/|bun\.lock|package-lock|Cargo\.lock|\.github\/scripts\/lib\/route-callers|\/archive\/|\/_archived\/|\.test\.|-test\.|tests\.rs$|\/gen\/(android|apple)\/.*\/(build|\.gradle|Pods)\/)/;
 
 /** Drops comment-only lines (`//`, `*`, `#`) and nginx `location` lines; a trailing comment may still leak a path. */
 function dropCommentLines(text) {
@@ -220,6 +234,30 @@ const RELATIVE_LITERAL =
   /(['"`])([A-Za-z][A-Za-z0-9_-]*(?:\/(?:[A-Za-z0-9_.-]+|\$\{[^}\n]*\}))+)(?:\?[^'"`\n]*)?\1/g;
 
 const SINGLE_WORD_LITERAL = /(['"`])([a-z][a-z0-9-]{2,})(?:\?[^'"`\n]*)?\1/g;
+
+/**
+ * Helpers whose base lives in ANOTHER file and whose call site names only the tail: the base each
+ * one joins is written here, once, and checked by hand when a helper is added. A route reached
+ * through any other helper is an exception of category `built-indirectly`, with evidence.
+ */
+const BASED_HELPERS = [
+  // core-service: `this.socialStep(associationId, 'lydia-cashier-release', ...)` -> internal/associations/:id/<step>
+  {
+    re: /\(\s*associationId\s*,\s*'(lydia-[a-z-]+)'/g,
+    base: ['internal', 'associations', ':'],
+    group: 1,
+  },
+  // frontend: `restoreUrl('registration/options')` -> `/api/auth/restore/<path>`
+  { re: /\brestoreUrl\(\s*'([^']+)'/g, base: ['auth', 'restore'], group: 1 },
+  // frontend: `this.delivery.deliveryPost('row-health', body)` -> `<chat-delivery>/api/mls/row-health`
+  { re: /\bdelivery(?:Post|Get|Put|Delete)\(\s*(['"`])([^'"`]+)\1/g, base: ['mls'] },
+  // Android: `postPushSecretJson(ctx, secret, "key-group-base", ...)` -> `/api/mls/push/<route>`
+  { re: /\bpostPushSecretJson\([^,\n]+,[^,\n]+,\s*"([^"$]+)"/g, base: ['mls', 'push'], group: 1 },
+  // frontend PIN client: `route: 'pin-reset'` -> `/api/mls/security/<route>`
+  { re: /\broute:\s*'(pin-[a-z-]+)'/g, base: ['mls', 'security'], group: 1 },
+  // frontend Cloudflare proxy: `call('PUT', 'renegotiate', ...)` -> `/api/calls/sfu/<path>`
+  { re: /\bcall\(\s*'(?:GET|POST|PUT|DELETE)'\s*,\s*'([^']+)'/g, base: ['calls', 'sfu'], group: 1 },
+];
 
 /**
  * Every path candidate in a text: `{ segs, api, after }`. `api` - starts with `/api/` (full
@@ -274,7 +312,12 @@ export function pathCandidates(rawText, { loose = true } = {}) {
   // The services reach each other through `deliveryUrl('internal/push/notify')`-style helpers,
   // whose argument is the route as its controller declares it, without the `/api`.
   for (const m of text.matchAll(SERVICE_URL_CALL)) {
-    out.push({ segs: segmentsOf(`/${m[2]}`), api: true, after: false });
+    out.push({ segs: segmentsOf(`/${m[2].split('?')[0]}`), api: true, after: false });
+  }
+  for (const { re, base, group } of loose ? BASED_HELPERS : []) {
+    for (const m of text.matchAll(re)) {
+      out.push({ segs: [...base, ...segmentsOf(`/${m[group ?? 2]}`)], api: true, after: false });
+    }
   }
   // A relative path handed to a helper that owns the base (`call('tracks/close')`,
   // `\`dispositifs/\${id}/dossiers\``): at least two segments, matched as a suffix of the route.
@@ -297,8 +340,9 @@ export function pathCandidates(rawText, { loose = true } = {}) {
   return out;
 }
 
-function segMatch(a, b) {
-  return a === ':' || b === ':' || a === b;
+/** A route parameter takes any word; a caller's wildcard may ONLY meet a route parameter, never a literal. */
+function segMatch(candidateSeg, routeSeg) {
+  return routeSeg === ':' || (candidateSeg !== ':' && candidateSeg === routeSeg);
 }
 
 /** True when a candidate covers the route (whole path, or a literal-led suffix after `${...}`). */
@@ -342,6 +386,9 @@ export function matchRoutes(routes, candidates) {
     for (const c of candidates) {
       const target = c.api || route.path.startsWith('/api') ? routeSegs : routeSegsFull;
       if (route.path.startsWith('/api') === false && c.api) continue;
+      // A service does not call its own HTTP routes: a path string in its own tree is a log line, a
+      // comment in a string or a self-check, and counting it hid routes nobody calls.
+      if (c.file.startsWith(`apps/${route.service}/`)) continue;
       if (candidateCovers(c, target)) callers.add(c.file);
     }
     return { route, callers: [...callers] };
@@ -353,17 +400,17 @@ export const routeKey = (r) => `${r.method} ${r.path}`;
 
 /** The floors of the scan: a scan below them found a fraction of the surface, and a fraction passes anything. */
 export const SCAN_FLOORS = {
-  routes: 700,
+  routes: 800,
   perService: {
-    'chat-delivery-service': 100,
-    'core-service': 90,
-    'media-service': 30,
-    'social-service': 400,
-    'chat-gateway': 5,
+    'chat-delivery-service': 128,
+    'core-service': 112,
+    'media-service': 47,
+    'social-service': 503,
+    'chat-gateway': 6,
     'call-service': 2,
   },
-  callerFiles: 2000,
-  candidates: 1000,
+  callerFiles: 4300,
+  candidates: 11900,
 };
 
 /**

@@ -876,9 +876,8 @@ per-reader state), `components/suggestions/` (`SuggestionCard`, `SuggestionCarou
 
 ### WP-7 - suggested posts (BUILT)
 
-Built 2026-11-09 to decision 8 and L13. The server is `GET /api/posts/me/suggested-posts`
-(`posts/suggested-posts.ts`, `PostsService.listSuggestedPosts`), the client
-`lib/posts/suggestedPosts.svelte.ts`, drawn by the feed route.
+Built 2026-11-09 to decision 8 and L13. The server is `posts/suggested-posts.ts` (the route `GET /api/posts/me/suggested-posts` and
+`PostsService.listSuggestedPosts` were removed 2026-12-23, no client of the `1.12.0` floor calls them).
 
 - **What is suggested.** A post (`kind = 'post'`, scheduled, not hidden, not anonymous, not the
   viewer's own) published in the last 7 days, that reaches one of the viewer's spaces
@@ -899,8 +898,7 @@ Built 2026-11-09 to decision 8 and L13. The server is `GET /api/posts/me/suggest
   The client's `placeSuggestedPosts` and its per-reader read are DELETED, and so is Campus's slot.
   Marked "Suggestion" as plain small muted text on the post header's meta line
   (`suggestion_post_badge`, `PostHeader`), no longer a yellow corner badge (owner, 2026-11-10).
-- **`GET /posts/me/suggested-posts` stays** for the installed clients (1.6.8 and older), which still
-  interleave it in their Mon espace ([legacy-compatibility](legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
+- **`GET /posts/me/suggested-posts` was removed 2026-12-23**: it served the clients 1.6.8 and older, which the `1.12.0` floor retired ([legacy-compatibility](legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
 - **Proof**: `posts/suggested-posts.integration.spec.ts` on PostgreSQL (visible by the space rule;
   never through a read grant nor through the follower door; never an author blocked either way;
   not the viewer's own, not followed or requested, not an entity they follow or belong to; the

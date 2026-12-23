@@ -9,7 +9,6 @@
     "CallsController.reportPresence",
     "CallsController.ringGroup",
     "CloudflareSfuController.addTracks",
-    "CloudflareSfuController.closeTracks",
     "CloudflareSfuController.leave",
     "CloudflareSfuController.openSession",
     "CloudflareSfuController.renegotiate",

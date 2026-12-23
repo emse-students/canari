@@ -1232,16 +1232,15 @@ contract file (`refund.notificationTypes`).
 ### No date yet - Suivis (`feed=followed`) and the client-placed suggested posts, for installed clients older than 1.6.9 (2026-11-10)
 
 **Site:** the `followed` arm of `PostsService.listPostRows` (`followedFeedSql` in
-`apps/social-service/src/posts/republished-feed-sql.ts`) and `GET /posts/me/suggested-posts`
-(`PostsController.listSuggestedPosts`), both UNCHANGED.
+`apps/social-service/src/posts/republished-feed-sql.ts`), UNCHANGED. `GET /posts/me/suggested-posts`
+was REMOVED 2026-12-23 (floor `1.12.0` is past `1.6.9`).
 **What it humours.** Up to 1.6.8 the client draws a Suivis tab (`feed=followed`: followed associations
 AND people, chronological, pins on top) and interleaves `me/suggested-posts` in its Mon espace
 (`feed=all`) one in eight. The 1.6.9 client asks neither: Pour toi is `feed=foryou`, Campus is the
 unchanged `all`, and a remembered `followed` or a `?feed=followed` link opens Pour toi
 (`parsePostFeed`). Nothing in either answer changed (`for-you-feed.integration.spec.ts` pins both).
 **Removal** (once `minClientVersion` is 1.6.9 or later on both estates): delete the `followed` value
-of `LIST_POST_FEEDS`, its arm and `followedFeedSql`, the `me/suggested-posts` route and
-`PostsService.listSuggestedPosts`; the client's `RETIRED_FOLLOWED_FEED` mapping may go one floor later
+of `LIST_POST_FEEDS`, its arm and `followedFeedSql`; the client's `RETIRED_FOLLOWED_FEED` mapping may go one floor later
 (a preference stored before 1.6.9 then falls back to the default tab).
 **Cost while it stands:** none - one arm nobody new asks, one route.
 
@@ -1312,25 +1311,15 @@ WAS the create's then - that build shut the picker once a create was sent; read 
 may go one stable after this change; nothing to remove server side
 ([forms](frontend/modules/forms.md#a-drafts-association-may-change-a-published-forms-may-not-owner-2026-11-09)).
 
-### No date yet - an association mute set by a build older than the bell (designed 2026-11-07)
+### REMOVED 2026-12-23 - an association mute set by a build older than the bell
 
-**BUILT 2026-11-08 with WP-3 of [engagement](engagement.md) (L8).**
-**Site:** the association push-mute routes (`associations.controller.ts`, `push-mute` and
-`me/push-mutes`) and the four legacy methods of `follows/account-bells.service.ts` (`mute`, `unmute`,
-`isMuted`, `listMuted`). WP-3 moved an association mute into `account_bells` (level `none`) by a held
-copy (migration 143), and the bell control replaced the mute toggle on the client.
-**What an older build does.** It still calls the mute and unmute endpoints. Without a shim, a mute it
-set after the copy would land in `association_push_mutes`, which nothing reads any more: lost.
-**The shim.** The old endpoints stay and write `account_bells` (mute = level `none`, unmute = delete
-the row); their reads answer from `account_bells` too (`isMuted` is true at `none` only: a bell at
-`lives` reads as not muted to an old build). Each site carries a comment pointing here. **And for an
-older SERVER image during the deploy**, migration 143 installs a trigger mirroring every write on
-`association_push_mutes` into `account_bells`, so a mute an old image writes while the new one rolls
-out is not lost; it goes with the table's held drop, which MUST also `DROP FUNCTION canari_push_mute_to_bell()` (dropping the table removes the trigger, not its function). Since the review of #3156 the new code keeps the old table a SUBSET of the bells at `none`: any write moving an association bell off `none` (a level, the legacy unmute, a new follow) deletes the matching `association_push_mutes` row in the same transaction or statement, so a rollback and the data-subject export read a table that never contradicts the bells.
-**Removal condition:** the floor (`minClientVersion`) at or above the first stable carrying the bell
-control, raised once BOTH stores serve it. Then the old endpoints go, and the held drop of
-`association_push_mutes` follows. Measure before: the endpoints' own debug lines counted per week
-name how many older builds still mute that way.
+The routes (`GET me/push-mutes`, `GET|PUT|DELETE :id/push-mute`) and the four legacy methods of
+`follows/account-bells.service.ts` are gone: the floor is `1.12.0`, past the first stable carrying the
+bell control, and the route-callers gate ([route-callers](route-callers.md)) showed no client calling them.
+**Still owed, a HELD migration:** drop `association_push_mutes` together with
+`canari_push_mute_to_bell()` (dropping the table removes the trigger, not its function); until then
+`AccountBellsService.setLevel` keeps deleting a legacy row so the table stays a subset of the bells at
+`none` ([backlog](backlog.d/held-migrations-and-dead-schema.md)).
 
 ### No date yet - a form reminder written by a server image older than the openings (2026-11-09)
 
@@ -2175,3 +2164,10 @@ The unpaged admin list was replaced by the keyset page `GET /api/users/admin/peo
 `packWhenOverBudget` (`frontend/src/lib/utils/jsonLeafBudget.ts`) sends a JSON body as the one-leaf envelope `{ "packedJson": "<body text>" }` only when the body exceeds the edge WAF's leaf budget; `unpackJsonBody` in social-service and chat-delivery unwraps it ([json-body-leaf-budget](frontend/json-body-leaf-budget.md#the-packed-envelope)). The plain body is kept whenever it fits, because a stable reaches the stores before production deploys and a server without the middleware answers 400 to the envelope (such a body was refused by the edge with a 403 before, so no body that worked stops working). - **What.** The dual shape of `packWhenOverBudget`: a build before the one carrying it sends an over-budget body plain, which the edge refuses with a 403 as before; a build carrying it packs above the budget. The envelope itself, its allowlist (`packed-routes.ts`) and its caps stay: they are the mechanism, not a shim.
 - **Removal condition.** `minClientVersion` on both estates passes the stable carrying `packWhenOverBudget`, and no sooner than 2027-02-01. Then delete the "a server without the middleware answers 400" caveat from this section and the wiki page, and fold the four `over` reasons of the `request-body-leaves.baseline.json` files that name the envelope into plain "carried by the envelope" wording.
 - **Measured by.** The `[PACKED] ... refused` warn lines (a refusal means a client packed a body the server does not accept) stay at zero in the social-service and chat-delivery logs for 30 days.
+
+### A community read by its slug, for builds before 2026-12-23 (floor past the stable carrying #5222)
+
+**Site:** `GET /api/channels/workspaces/by-slug/:slug` (`channels.controller.ts`). Sealed names E2d
+(#5222) made the client read a community by its id; builds before it still ask by slug.
+**Removal condition:** `minClientVersion` at or above the first stable carrying #5222, raised once BOTH
+stores serve it; then delete the route and its method, with its specs, and this entry.
