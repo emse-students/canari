@@ -114,7 +114,7 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
   /**
    * First start: moves the env pair into the vault when the vault holds none (a row is never
    * replaced), then starts the daily check. After the seed the env values are read by nothing: the
-   * lines are removed in the follow-up (docs/wiki/backlog.d/lydia-provider-env-lines-removed.md).
+   * lines are removed in the follow-up (docs/wiki/backlog.d/lydia-credentials-follow-up.md).
    */
   onApplicationBootstrap(): void {
     if (process.env.JEST_WORKER_ID !== undefined) return;
