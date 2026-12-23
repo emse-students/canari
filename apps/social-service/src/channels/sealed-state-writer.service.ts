@@ -129,7 +129,10 @@ export class SealedStateWriterService {
     const current = `(SELECT MAX("counter") FROM sealed_state_records WHERE ${shape.scope} AND "status" IN ('current', 'erased'))`;
     // A `mirrored` record (the heal's: the server's plaintext re-sealed by a holder) NEVER takes the
     // place of an `authored` one, current or pending, by REFUSAL: it would bring an older name back
-    // at E3. Decided in the same statement as the insert, so no authored write can slip between.
+    // at E3. Decided in the SAME statement, twice: the NOT EXISTS below refuses it against what the
+    // statement's snapshot sees, and the guard of the DO UPDATE refuses it against a row an
+    // authored PUT inserted and committed while this one waited on the unique index (READ COMMITTED:
+    // the NOT EXISTS cannot see an uncommitted insert, the conflict re-reads the row once it commits).
     const authoredHolding = `SELECT 1 FROM sealed_state_records WHERE ${shape.scope} AND "status" IN ('current', 'pending') AND "originHint" = 'authored'`;
     const rows: { id: string }[] = await this.records.manager.query(
       `INSERT INTO sealed_state_records
@@ -146,6 +149,7 @@ export class SealedStateWriterService {
          "originHint" = EXCLUDED."originHint", "nonce" = EXCLUDED."nonce",
          "ciphertext" = EXCLUDED."ciphertext", "signature" = EXCLUDED."signature",
          "minterErasedAt" = NULL, "updatedAt" = now()
+       WHERE NOT (EXCLUDED."originHint" = 'mirrored' AND sealed_state_records."originHint" = 'authored')
        RETURNING "id"`,
       [
         workspaceId,
@@ -639,7 +643,12 @@ export class SealedStateWriterService {
     }
   }
 
-  /** Whether an `authored` record, current or pending, holds the scope a PUT names (why a mirrored one was refused). */
+  /**
+   * Whether an `authored` record, current or pending, holds the scope a PUT names, read AFTER the
+   * statement returned no row: it classifies that refusal (mirrored over authored, against a stale or
+   * jumping counter) and decides nothing, so the log never claims more than this read saw. An
+   * authored row that vanished in between falls through to the counter answer.
+   */
   private async authoredHolds(
     workspaceId: string,
     body: { kind: SealedStateKind; channelId: string | null }

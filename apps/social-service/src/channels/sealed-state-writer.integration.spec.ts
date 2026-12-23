@@ -353,7 +353,7 @@ maybe('the sealed state writer against PostgreSQL', () => {
     });
 
     it('a mirrored confirm finds an authored current row: refused, never promoted (defence in depth)', async () => {
-      // The PUT guard cannot be raced into this state, so the row is planted as the race would leave it.
+      // The PUT guards leave no way to this state, so the row is planted as an unguarded path would.
       // MUTATION: removing the confirm check promotes the mirrored row over the authored one.
       await put({ sessionId: 'a1' });
       await confirm('a1');
@@ -368,6 +368,44 @@ maybe('the sealed state writer against PostgreSQL', () => {
         code: 'sealed_state_mirrored_over_authored',
       });
       expect(await rows("status = 'current'")).toMatchObject([{ sessionId: 'a1' }]);
+      warned(1);
+    });
+
+    it('a mirrored PUT racing an UNCOMMITTED authored PUT waits, then is refused: the authored row survives', async () => {
+      // READ COMMITTED: the NOT EXISTS cannot see the uncommitted row, the insert waits on the unique
+      // index, and the DO UPDATE then meets the committed authored row.
+      // MUTATION: dropping the WHERE of the DO UPDATE rewrites the authored pending row as mirrored.
+      const tx = new Client({ connectionString: URL, options: `-c search_path=${schema},public` });
+      await tx.connect();
+      try {
+        await tx.query('BEGIN');
+        await tx.query(
+          `INSERT INTO sealed_state_records ("kind", "workspaceId", "counter", "sessionId", "minterUserId",
+             "basedOnPlainRev", "originHint", "nonce", "ciphertext", "signature", "status", "updatedAt")
+           VALUES ('community', $1, 1, 'a-race', 'adm', 0, 'authored', $2, $3, $4, 'pending', now())`,
+          [ws, Buffer.alloc(12, 1), Buffer.alloc(40, 1), Buffer.alloc(64, 1)]
+        );
+        const racing = outcome(put({ originHint: 'mirrored', sessionId: 'm-race' }));
+        // The PUT is parked on the uncommitted insert: wait until the database says it is waiting.
+        let parked = false;
+        for (let i = 0; i < 400 && !parked; i++) {
+          const waiting = await admin.query(
+            `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND application_name = $1`,
+            [schema]
+          );
+          parked = (waiting.rowCount ?? 0) > 0;
+          if (!parked) await new Promise((r) => setImmediate(r));
+        }
+        expect(parked).toBe(true);
+        await tx.query('COMMIT');
+        expect(await racing).toMatchObject({
+          status: 409,
+          code: 'sealed_state_mirrored_over_authored',
+        });
+      } finally {
+        await tx.end();
+      }
+      expect(await rows()).toMatchObject([{ sessionId: 'a-race', status: 'pending' }]);
       warned(1);
     });
 

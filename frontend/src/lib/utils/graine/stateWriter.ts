@@ -164,7 +164,23 @@ export function writeStateRecord(
   const key = recordKey(request.workspaceId, request.scope);
   return serialize(key, async () => {
     try {
-      return await writeOne(request, deps ?? defaultStateWriterDeps());
+      const d = deps ?? defaultStateWriterDeps();
+      const first = await writeOne(request, d, 0);
+      // A TOMBSTONE'S COUNTER FLOOR: a record erased with its minter keeps a counter no row shows, so
+      // the first counter is refused as stale and the 409 names the floor. ONE more attempt above it,
+      // never a loop: the floor was named by the server and a second refusal is a real one.
+      const floor = counterFloors.get(key);
+      if (first === 'lost' && floor !== undefined) {
+        counterFloors.delete(key);
+        console.info(
+          `[STATE] ${key.slice(0, 48)}: the record's counter floor is ${floor}, written again above it`
+        );
+        const second = await writeOne(request, d, floor);
+        counterFloors.delete(key);
+        return second;
+      }
+      counterFloors.delete(key);
+      return first;
     } catch (e) {
       console.error(`[STATE] write of ${key.slice(0, 48)} failed: ${String(e)}`);
       return 'retry-later';
@@ -172,9 +188,13 @@ export function writeStateRecord(
   });
 }
 
+/** The floors the server named for a record with no current row (an erased tombstone), by record key. */
+const counterFloors = new Map<string, number>();
+
 async function writeOne(
   request: StateWriteRequest,
-  deps: StateWriterDeps
+  deps: StateWriterDeps,
+  counterFloor: number
 ): Promise<StateWriteOutcome> {
   const { workspaceId, scope, content, basedOnPlainRev } = request;
   const origin = request.origin ?? 'authored';
@@ -214,8 +234,11 @@ async function writeOne(
     return 'already-sealed';
   }
   const counter =
-    Math.max(current?.counter ?? 0, notedStateCounter(deps.userId, workspaceId, stateChannelId)) +
-    1;
+    Math.max(
+      current?.counter ?? 0,
+      notedStateCounter(deps.userId, workspaceId, stateChannelId),
+      counterFloor
+    ) + 1;
   const body: StateRecordBody = {
     content,
     origin,
@@ -351,6 +374,14 @@ async function resumeIntent(
               intent,
               'won-by-a-lost-response'
             );
+          }
+          if (
+            !currentRowOf(answer, scope) &&
+            e instanceof StateRecordRefusal &&
+            e.currentCounter !== null
+          ) {
+            // No current row yet the counter is stale: an erased tombstone holds the floor.
+            counterFloors.set(recordKey(workspaceId, scope), e.currentCounter);
           }
           return await end('lost', 'the record moved past this counter');
         }

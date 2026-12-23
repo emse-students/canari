@@ -59,6 +59,8 @@ let confirmFails: (() => unknown) | null;
 let distributeFails: boolean;
 let deleteFails: boolean;
 let onDistribute: (() => void) | null;
+/** An erased tombstone's counter: a PUT at or below it is refused as stale, with the floor named. */
+let tombstoneFloor: number | null;
 
 function deps(): StateWriterDeps {
   return {
@@ -84,6 +86,15 @@ function deps(): StateWriterDeps {
       getStateRecords: async () => answer,
       putStateRecord: async (_ws, body) => {
         calls.push('put');
+        if (tombstoneFloor !== null && body.counter <= tombstoneFloor) {
+          throw new StateRecordRefusal(
+            409,
+            'sealed_state_counter_stale',
+            '{}',
+            null,
+            tombstoneFloor
+          );
+        }
         putBodies.push(body);
         answer.myPending?.push({
           kind: body.kind,
@@ -112,6 +123,7 @@ beforeEach(async () => {
   distributeFails = false;
   deleteFails = false;
   onDistribute = null;
+  tombstoneFloor = null;
   answer = {
     writerEnabled: true,
     records: [],
@@ -247,6 +259,30 @@ describe('a mirrored write (the heal)', () => {
     answer.records = [{ kind: 'community', counter: 3, sessionId: 'x' } as never];
     expect(await writeStateRecord(request, deps())).toBe('confirmed');
     expect(putBodies[0]).toMatchObject({ originHint: 'authored', counter: 4 });
+  });
+});
+
+describe('a record erased to a tombstone', () => {
+  it('is written again ABOVE the floor the 409 names, once, and then confirmed', async () => {
+    // MUTATION: without the floor the write ends lost at counter 1 for ever.
+    tombstoneFloor = 7;
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('confirmed');
+    expect(calls.filter((c) => c === 'put')).toHaveLength(2);
+    expect(putBodies.map((b) => b.counter)).toEqual([8]);
+    expect(pendingStateIntents('carol')).toEqual([]);
+  });
+
+  it('a second refusal is a real one: no loop', async () => {
+    tombstoneFloor = 1_000_000;
+    // The floor named is above what the retry sends only if the server moved again: here it is named
+    // once and the retry (floor + 1) clears it, so force the refusal to repeat.
+    const repeating = deps();
+    repeating.api.putStateRecord = async (_ws, body) => {
+      putBodies.push(body);
+      throw new StateRecordRefusal(409, 'sealed_state_counter_stale', '{}', null, 5);
+    };
+    expect(await writeStateRecord(request, repeating)).toBe('lost');
+    expect(putBodies).toHaveLength(2); // the first attempt and ONE retry above the floor
   });
 });
 

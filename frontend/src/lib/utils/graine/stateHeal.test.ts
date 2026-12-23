@@ -1,11 +1,22 @@
 import type { StateRecordsAnswer, WorkspaceDetailDto } from '$lib/services/ChannelService';
 import {
+  autoHealCommunityState,
   healCommunityState,
   missingStateScopes,
-  planStateHeal,
   type StateHealDeps,
 } from './stateHeal';
 import type { StateWriteOutcome, StateWriteRequest } from './stateWriter';
+
+let graineReady = true;
+vi.mock('./runtime', () => ({
+  isGraineReady: () => graineReady,
+  requireGraineRuntime: () => ({ userId: 'carol' }),
+}));
+
+/** Lets every already-resolved promise run: the tests drive the writes by hand, never by a clock. */
+const flush = async () => {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+};
 
 /**
  * The mirrored heal: which scopes it seals, in which order, from which tab, and what it refuses to
@@ -104,26 +115,6 @@ describe('which scopes are missing', () => {
   });
 });
 
-describe('planning the step (read only)', () => {
-  it('reports the count while the writer is on, and nothing while it is off', async () => {
-    expect(await planStateHeal(WS, deps())).toEqual({ writerEnabled: true, missing: 4 });
-    answer.writerEnabled = false;
-    expect(await planStateHeal(WS, deps())).toEqual({ writerEnabled: false, missing: 0 });
-    expect(written).toEqual([]);
-  });
-
-  it('a failed read offers nothing and says so in the log', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const failing = deps();
-    failing.api.getStateRecords = async () => {
-      throw new Error('offline');
-    };
-    expect(await planStateHeal(WS, failing)).toEqual({ writerEnabled: false, missing: 0 });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not be read'));
-    warn.mockRestore();
-  });
-});
-
 describe('the heal', () => {
   it('seals every missing scope as MIRRORED, against the revision read, with the served plaintext', async () => {
     const report = await healCommunityState(WS, deps());
@@ -138,13 +129,20 @@ describe('the heal', () => {
   });
 
   it('is SEQUENTIAL: the next write starts only after the previous one ended', async () => {
-    // MUTATION: a Promise.all over the scopes makes maxInFlight 4.
+    // MUTATION: a Promise.all over the scopes starts all four before the first is resolved.
+    const gates: (() => void)[] = [];
     outcomes = Array.from(
       { length: 4 },
-      () => () => new Promise<StateWriteOutcome>((r) => setTimeout(() => r('confirmed'), 1))
+      () => () => new Promise<StateWriteOutcome>((r) => gates.push(() => r('confirmed')))
     );
-    await healCommunityState(WS, deps());
-    expect(written).toHaveLength(4);
+    const run = healCommunityState(WS, deps());
+    for (let i = 0; i < 4; i++) {
+      await flush();
+      expect(gates).toHaveLength(i + 1);
+      expect(written).toHaveLength(i + 1);
+      gates[i]();
+    }
+    await run;
     expect(maxInFlight).toBe(1);
   });
 
@@ -225,11 +223,13 @@ describe('the heal', () => {
   });
 
   it('is one flight per community: a second call joins the running one', async () => {
-    outcomes = [() => new Promise<StateWriteOutcome>((r) => setTimeout(() => r('confirmed'), 5))];
-    const [a, b] = await Promise.all([
-      healCommunityState(WS, deps()),
-      healCommunityState(WS, deps()),
-    ]);
+    let release: () => void = () => undefined;
+    outcomes = [() => new Promise<StateWriteOutcome>((r) => (release = () => r('confirmed')))];
+    const first = healCommunityState(WS, deps());
+    const second = healCommunityState(WS, deps());
+    await flush();
+    release();
+    const [a, b] = await Promise.all([first, second]);
     expect(a).toBe(b);
     expect(written).toHaveLength(4);
   });
@@ -243,5 +243,46 @@ describe('the heal', () => {
     expect(await healCommunityState(WS, failing)).toMatchObject({ stoppedBecause: 'retry-later' });
     expect(error).toHaveBeenCalledWith(expect.stringContaining('the heal failed'));
     error.mockRestore();
+  });
+});
+
+describe('the automatic trigger', () => {
+  it('runs the heal once per account and community, then answers null', async () => {
+    // MUTATION: without the walked set every listing of the community runs the heal again.
+    graineReady = true;
+    const first = await autoHealCommunityState('11111111-0000-4000-8000-000000000001', deps());
+    expect(first).toMatchObject({ sealed: 4 });
+    reads = 0;
+    expect(await autoHealCommunityState('11111111-0000-4000-8000-000000000001', deps())).toBeNull();
+    expect(reads).toBe(0);
+  });
+
+  it('waits for the Graine runtime and does not count that as a run', async () => {
+    graineReady = false;
+    const ws = '11111111-0000-4000-8000-000000000002';
+    expect(await autoHealCommunityState(ws, deps())).toBeNull();
+    expect(reads).toBe(0);
+    graineReady = true;
+    expect(await autoHealCommunityState(ws, deps())).toMatchObject({ sealed: 4 });
+  });
+
+  it('is retried by a later listing when it stopped for a reason that may pass', async () => {
+    const ws = '11111111-0000-4000-8000-000000000003';
+    leader = false;
+    expect(await autoHealCommunityState(ws, deps())).toMatchObject({
+      stoppedBecause: 'not-leader',
+    });
+    leader = true;
+    expect(await autoHealCommunityState(ws, deps())).toMatchObject({ sealed: 4 });
+  });
+
+  it('is not retried this session when the server switch is off', async () => {
+    const ws = '11111111-0000-4000-8000-000000000004';
+    answer.writerEnabled = false;
+    expect(await autoHealCommunityState(ws, deps())).toMatchObject({
+      stoppedBecause: 'writer-off',
+    });
+    answer.writerEnabled = true;
+    expect(await autoHealCommunityState(ws, deps())).toBeNull();
   });
 });

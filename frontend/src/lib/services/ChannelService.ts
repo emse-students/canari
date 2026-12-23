@@ -487,7 +487,9 @@ export class StateRecordRefusal extends ChannelApiError {
     status: number,
     code: string | null,
     message: string,
-    readonly currentSessionId: string | null
+    readonly currentSessionId: string | null,
+    /** The counter the server names as the record's floor (its current row's, or an erased tombstone's). */
+    readonly currentCounter: number | null = null
   ) {
     super(status, code, message);
     this.name = 'StateRecordRefusal';
@@ -1201,10 +1203,14 @@ export class ChannelService {
     if (res.ok) return;
     const text = await res.text();
     let currentSessionId: string | null = null;
+    let currentCounter: number | null = null;
     try {
       const parsed: unknown = JSON.parse(text);
       const named = (parsed as { currentSessionId?: unknown } | null)?.currentSessionId;
       if (typeof named === 'string') currentSessionId = named;
+      const floor = (parsed as { currentCounter?: unknown } | null)?.currentCounter;
+      if (typeof floor === 'number' && Number.isSafeInteger(floor) && floor >= 0)
+        currentCounter = floor;
     } catch {
       // Not JSON (an edge page): no code and no session id, which is a valid answer.
       console.debug(`[STATE] refusal ${res.status} with a body that is not JSON`);
@@ -1213,7 +1219,8 @@ export class ChannelService {
       res.status,
       readErrorCode(text),
       text || `API Error ${res.status}`,
-      currentSessionId
+      currentSessionId,
+      currentCounter
     );
   }
 

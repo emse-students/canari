@@ -98,3 +98,13 @@ describe('slice E2d - a community is reached by its id, never by its slug', () =
     expect(panel).toContain("onDeleteWorkspace?.(selectedWorkspace?.workspaceDbId ?? '', name);");
   });
 });
+
+describe('useChannelWorkspaces - the automatic heal of the sealed names', () => {
+  it('starts only for a viewer who MANAGES the community, never awaited', () => {
+    // MUTATION: dropping the viewerCanManage condition makes every member's device try the heal.
+    const composable = read('src/lib/composables/useChannelWorkspaces.svelte.ts');
+    expect(composable).toMatch(
+      /if \(sidebarWorkspace\.viewerCanManage\) \{\s*void autoHealCommunityState\(workspaceId\)/
+    );
+  });
+});

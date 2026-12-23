@@ -3,11 +3,13 @@
  * ALREADY exists, so a community nobody renames still has a record when the server stops serving the
  * plaintext (E3) and stops holding it (E4).
  *
- * Why it is its own, explicit step (protocol section 6): the writer of E1b seals only what a holder
- * changes on purpose (`authored`). Sealing "whatever plaintext the server serves" makes the holder
- * SIGN a name the server could have changed, so the record is labelled `mirrored`, an `authored`
- * record always outranks it (the server refuses a mirrored one over it), and it runs ONLY when a
- * permission holder asks (the admin panel's button), never from a boot, a listing or a timer.
+ * Why it is its own step (protocol section 6): the writer of E1b seals only what a holder changes on
+ * purpose (`authored`). Sealing "whatever plaintext the server serves" makes the holder SIGN a name
+ * the server could have changed, so the record is labelled `mirrored` and an `authored` record
+ * always outranks it (the server refuses a mirrored one over it). IT IS AUTOMATIC (owner, 2026-12-23:
+ * nothing for an administrator to understand or tap): {@link autoHealCommunityState} runs it ONCE per
+ * community per signed-in account per app session, from the listing of a community the viewer
+ * MANAGES, logged at every step; never from a timer.
  *
  * Rules, each pinned by `stateHeal.test.ts`:
  *  - LEADER TAB ONLY: a seal mints and distributes with the leader's MLS state, and parallel tabs
@@ -31,6 +33,7 @@ import {
   type StateRecordsAnswer,
   type WorkspaceDetailDto,
 } from '$lib/services/ChannelService';
+import { isGraineReady, requireGraineRuntime } from './runtime';
 import { stateChannelIdOf, type StateScope } from './stateScope';
 import { writeStateRecord, type StateWriteOutcome, type StateWriteRequest } from './stateWriter';
 
@@ -136,31 +139,6 @@ function plaintextOf(
   return salon && typeof salon.name === 'string' ? { kind: 'salon', name: salon.name } : null;
 }
 
-/**
- * Read-only: how many scopes of this community have no record, and whether the server accepts a
- * write at all. What the admin panel asks to decide whether to offer the step. Never throws: a read
- * that fails answers "nothing to offer" and is logged.
- */
-export async function planStateHeal(
-  workspaceId: string,
-  deps: Pick<StateHealDeps, 'api'> = defaultStateHealDeps()
-): Promise<{ writerEnabled: boolean; missing: number }> {
-  console.debug(`[STATE_HEAL] plan for ${workspaceId.slice(0, 8)}`);
-  try {
-    const answer = await deps.api.getStateRecords(workspaceId);
-    const missing = answer.writerEnabled ? missingStateScopes(workspaceId, answer).length : 0;
-    console.debug(
-      `[STATE_HEAL] plan ${workspaceId.slice(0, 8)}: writer ${answer.writerEnabled ? 'on' : 'off'}, ${missing} missing`
-    );
-    return { writerEnabled: answer.writerEnabled, missing };
-  } catch (e) {
-    console.warn(
-      `[STATE_HEAL] the plan of ${workspaceId.slice(0, 8)} could not be read: ${String(e)}`
-    );
-    return { writerEnabled: false, missing: 0 };
-  }
-}
-
 const flights = new Map<string, Promise<StateHealReport>>();
 
 /**
@@ -191,7 +169,7 @@ export function healCommunityState(
 }
 
 async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<StateHealReport> {
-  console.info(`[STATE_HEAL] ${workspaceId.slice(0, 8)}: explicit heal started`);
+  console.info(`[STATE_HEAL] ${workspaceId.slice(0, 8)}: heal started`);
   if (!deps.isLeader()) {
     console.info('[STATE_HEAL] this tab is not the leader: nothing is sealed from here');
     return { ...EMPTY_REPORT, stoppedBecause: 'not-leader' };
@@ -244,7 +222,7 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
       outcome === 'key-group-unavailable' ||
       outcome === 'retry-later'
     ) {
-      // None of these changes on the next scope: stop, and let a later explicit run resume.
+      // None of these changes on the next scope: stop, and the next listing of the community retries.
       console.warn(`[STATE_HEAL] stopped at ${label}: ${outcome}`);
       report.stoppedBecause = outcome;
       report.skipped = missing.length - report.sealed;
@@ -256,5 +234,37 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
   console.info(
     `[STATE_HEAL] ${workspaceId.slice(0, 8)}: done, ${report.sealed} sealed, ${report.skipped} skipped`
   );
+  return report;
+}
+
+/** Communities this account already walked this app session, by `userId|workspaceId`. */
+const walked = new Set<string>();
+
+/**
+ * THE AUTOMATIC TRIGGER: called from the listing of a community the viewer manages. Runs
+ * {@link healCommunityState} ONCE per account and community per app session; the durable guard is
+ * the server's own answer (a scope with a record is never reported missing), so a restart that runs
+ * it again finds nothing to do and costs one read. A run that stopped for a reason a later listing
+ * may not share (not the leader tab, a key group not ready, a transport failure) is forgotten so the
+ * next listing retries it; a switch that is off is not retried this session. Never throws.
+ */
+export async function autoHealCommunityState(
+  workspaceId: string,
+  deps: StateHealDeps = defaultStateHealDeps()
+): Promise<StateHealReport | null> {
+  if (!isGraineReady()) {
+    console.debug(
+      '[STATE_HEAL] no Graine runtime yet: the automatic heal waits for the next listing'
+    );
+    return null;
+  }
+  const key = `${requireGraineRuntime('heal the sealed state').userId}|${workspaceId.toLowerCase()}`;
+  if (walked.has(key)) return null;
+  walked.add(key);
+  const report = await healCommunityState(workspaceId, deps);
+  const retry = report.stoppedBecause;
+  if (retry === 'not-leader' || retry === 'key-group-unavailable' || retry === 'retry-later') {
+    walked.delete(key);
+  }
   return report;
 }
