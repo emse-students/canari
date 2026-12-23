@@ -245,8 +245,8 @@ export class VssService {
     if (joined !== null && !byRoot && !takesPhone(chain.phonesOf(joined))) {
       throw this.refused('phones');
     }
-    if (joined !== null && !byRoot && !takesPc(chain.pcsOf(joined))) {
-      throw this.refused('phones');
+    if (joined !== null && !takesPc(chain.pcsOf(joined))) {
+      throw this.refused('pcs');
     }
     return { action, writer };
   }

@@ -195,8 +195,9 @@ PC is the time it is open (plus a copied PC key and the fake QR, both lasting un
 ## Lifetime caps: phones and PCs count apart (lead, 2026-12-23, reversible)
 
 The server's lifetime cap of 20 phones per account (`vss-room.ts`, `PHONES`) counts PHONES ONLY: a PC is no
-phone and never spends that room. PCs have their own small lifetime cap, `PCS = 5` per account, root exempt like
-the phones (each one come and gone still costs every dossier entries). The Rust core enforces neither cap (room is
+phone and never spends that room. PCs have their own small lifetime cap, `PCS = 5` per account, the root
+included (a PC is only ever self-added by type 12, so an exemption would protect nothing; each one come and gone
+still costs every dossier entries). Refused with its own code, `pcs`. The Rust core enforces neither cap (room is
 server policy); what both agree on is what counts as a phone and what as a PC, asserted through the `active` line
 of the shared vectors. Raising or dropping the PC cap is a one-line change.
 
