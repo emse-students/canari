@@ -85,6 +85,8 @@ function makeReadiness(
   const saved: Array<Record<string, unknown>> = [];
   const manager = {
     query: jest.fn(async (sql: string, params: unknown[]) => {
+      // The account's journal (migration 244): asserted from the calls.
+      if (sql.startsWith('INSERT INTO lydia_account_events')) return [];
       // No bridge here (lydia-account-bridge.ts): its own spec covers the switch on PostgreSQL.
       if (sql.includes('FROM lydia_account_bridges')) return [];
       if (sql.includes('FOR UPDATE')) {
@@ -363,6 +365,37 @@ describe('AssociationsService.setLydiaReadiness - one writer, the UPDATE decides
       expect(notifier.tell).not.toHaveBeenCalled();
     }
   );
+
+  it('journals a refusal with Lydia code and sentence, and a manual validation with its actor', async () => {
+    captureLogs();
+    const row: Holder = { id: HOLDER, ready: true, cause: 'webhook-validated' };
+    const { service, manager } = makeReadiness(row);
+    const journaled = () =>
+      manager.query.mock.calls
+        .filter(([sql]) => String(sql).startsWith('INSERT INTO lydia_account_events'))
+        .map(([, params]) => params as unknown[]);
+    await service.setLydiaReadiness(
+      VENDOR,
+      false,
+      'request-refused',
+      { path: 'shop' },
+      'Pas de provider'
+    );
+    expect(journaled()).toEqual([
+      [VENDOR, HOLDER, 'readiness-refused', 'request-refused', '5', 'Pas de provider', null, null],
+    ]);
+    await service.setLydiaReadiness(VENDOR, true, 'admin', { path: 'admin', actor: 'admin-7' });
+    expect(journaled()[1]).toEqual([
+      VENDOR,
+      HOLDER,
+      'manual-validation',
+      'admin',
+      null,
+      null,
+      'admin-7',
+      null,
+    ]);
+  });
 
   it('a forged VALIDATED and a real refusal cycle tells the managers and the admins nothing the second time', async () => {
     captureLogs();

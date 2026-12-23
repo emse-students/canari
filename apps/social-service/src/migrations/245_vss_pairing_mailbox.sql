@@ -1,4 +1,4 @@
--- Migration 244: the PAIRING MAILBOX of the VSS referents' PC (docs/wiki/protocols/vss-referent-pc.md, "What
+-- Migration 245: the PAIRING MAILBOX of the VSS referents' PC (docs/wiki/protocols/vss-referent-pc.md, "What
 -- happens under the QR" and "What the server learns"; slice 3 of vss-referent-pc-slices.md; charter principle 1).
 --
 -- `vss_pairing_messages`: the few opaque messages a referent's phone leaves for the referent's own PC while a PC is

@@ -58,7 +58,7 @@ nothing here is built except where a dated paragraph below says so.
 Server only, in social-service, behind `VssEnabledGuard`, then `NginxAuthGuard`, then `UserResourceThrottlerGuard`.
 **No screen calls it yet** (slice 4 does), so the routes are listed as built ahead of slice 4 for the route-callers gate.
 
-- **Table** `vss_pairing_messages` (migration 244, additive, rollback line, classified with `migration-class.mjs --write`):
+- **Table** `vss_pairing_messages` (migration 245, additive, rollback line, classified with `migration-class.mjs --write`):
   `address` (32 bytes derived from `s`), `seq` (0 to 3), `userId`, `body` (1 to 256 bytes; the real one is 64) and
   `expiresAt`. It joins to no dispositif, dossier or device. `userId` is classified `delete` in
   `account-erasure.ts`; it also goes with its row on the acknowledgement and at expiry.

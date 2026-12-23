@@ -6,7 +6,7 @@
 
 /** The message of a pairing is `nonce(12) || ciphertext(36 + 16)`: 64 bytes. A margin, not a channel. */
 export const PAIRING_MESSAGE_MAX_BYTES = 256;
-/** Messages one address holds: the anchor, and room for a retry that differs. Matches the `seq` CHECK of migration 244. */
+/** Messages one address holds: the anchor, and room for a retry that differs. Matches the `seq` CHECK of migration 245. */
 export const PAIRING_MESSAGES_PER_ADDRESS = 4;
 /** Open pairings (addresses with a live message) one account may have at once: a referent has a few PCs. */
 export const PAIRING_LIVE_PER_ACCOUNT = 5;

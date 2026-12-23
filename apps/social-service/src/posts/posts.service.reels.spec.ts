@@ -9,7 +9,6 @@
  * that no longer exists.
  */
 import type { UsageActivity } from '../usage/usage-activity';
-import { authorDoorHoldsSql } from '../spaces/reader-spaces';
 import { pinnedForViewerSql } from './space-pins';
 import {
   BadRequestException,
@@ -835,25 +834,5 @@ describe('deletePost - a reel deleted by hand', () => {
     await service.deletePost('p1', 'alice', false);
     expect(retention.purgeReelBlobs).not.toHaveBeenCalled();
     expect(retention.release).toHaveBeenCalledWith([BLOB]);
-  });
-});
-
-describe('getMyReels - the expiry signal', () => {
-  it('asks the DATABASE clock for both the filter and the flag, and serves its instant', async () => {
-    const { service, queries } = makeService({});
-
-    const out = await service.getMyReels('alice');
-
-    expect(out.serverNow).toBe(new Date(NOW).toISOString());
-    expect(out.warningWindowDays).toBe(7);
-    const reels = queries.find((q) => /FROM posts/.test(q.sql));
-    // The author's door (`authorDoorHoldsSql`, proven in `entity-author-door.integration.spec.ts`):
-    // the caller's own reels, an entity's only while they are a member of it.
-    expect(reels?.sql).toContain(authorDoorHoldsSql('posts', '$1'));
-    expect(reels?.sql).toContain(`AND kind = 'reel' AND "expiresAt" > $3`);
-    expect(reels?.sql).toContain('"expiringSoon"');
-    // The author's id is the only identity in the query: nobody else's reels, and the same instant
-    // for the filter and the flag.
-    expect(reels?.params).toEqual(['alice', 7, new Date(NOW)]);
   });
 });

@@ -7,12 +7,14 @@
   import FeaturesSection from '$lib/components/admin/platform/FeaturesSection.svelte';
   import MaintenanceSection from '$lib/components/admin/platform/MaintenanceSection.svelte';
   import ProviderSection from '$lib/components/admin/platform/ProviderSection.svelte';
+  import CredentialsSection from '$lib/components/admin/platform/CredentialsSection.svelte';
   import LydiaContractPanel from '$lib/components/admin/LydiaContractPanel.svelte';
   import VssSchemePanel from '$lib/components/admin/VssSchemePanel.svelte';
   import PlatformConfigJournal from '$lib/components/admin/PlatformConfigJournal.svelte';
   import SectionHub from '$lib/components/navigation/SectionHub.svelte';
   import { isGlobalAdmin } from '$lib/stores/user';
   import { platformChildRows, platformSectionLabel } from '$lib/admin/platformSections';
+  import { loadLydiaCredentialsState } from '$lib/admin/lydiaCredentialsState.svelte';
   import { loadPlatformConfig, platformConfigState } from '$lib/admin/platformConfig.svelte';
 
   /** One section of the platform page: the route names it, the table of `platformSections.ts` guards it. */
@@ -28,7 +30,10 @@
     }
     // The hub of a section (Paiements) reads the config for its lines; the settings sections load
     // it themselves, a second load is a no-op answer from the same route.
-    if (section === 'payments') void loadPlatformConfig();
+    if (section === 'payments') {
+      void loadPlatformConfig();
+      void loadLydiaCredentialsState();
+    }
   });
 </script>
 
@@ -45,6 +50,8 @@
   <section class="space-y-4">
     <LydiaContractPanel />
   </section>
+{:else if section === 'payments/credentials'}
+  <CredentialsSection />
 {:else if section === 'features'}
   <FeaturesSection {title} />
 {:else if section === 'data'}

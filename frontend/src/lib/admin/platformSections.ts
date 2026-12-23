@@ -7,8 +7,8 @@
  * The platform-admin tier itself is decided one level up (`adminSections.ts`, entry `platform`); the
  * server stays the authority on every write.
  *
- * ROOM FOR THE LYDIA CREDENTIALS SCREEN: its branch adds ONE entry under `payments` here (a key, a
- * label, a summary, a route), and nothing else on this page changes.
+ * The Lydia credentials screen is the `payments/credentials` entry under `payments`; its hub line
+ * reads the shared `lydiaCredentialsState`, loaded by the Paiements sub-hub.
  */
 import type { Component } from 'svelte';
 import {
@@ -16,6 +16,7 @@ import {
   Database,
   FileClock,
   Handshake,
+  KeyRound,
   Megaphone,
   Power,
   ShieldAlert,
@@ -25,6 +26,8 @@ import {
 import { m } from '$lib/paraglide/messages';
 import type { Crumb, HubLinkRow } from '$lib/components/navigation/breadcrumb';
 import type { PlatformConfig } from '$lib/admin/platformConfig';
+import { lydiaCredentialsState } from '$lib/admin/lydiaCredentialsState.svelte';
+import { lydiaRefusedCount } from '$lib/admin/lydiaCredentials';
 
 export type PlatformGroupKey = 'urgent' | 'features' | 'communication' | 'history';
 
@@ -33,6 +36,7 @@ export type PlatformSection =
   | 'payments'
   | 'payments/provider'
   | 'payments/contract'
+  | 'payments/credentials'
   | 'features'
   | 'data'
   | 'announcement'
@@ -106,6 +110,20 @@ const ENTRIES: readonly PlatformEntry[] = [
     label: () => m.admin_platform_section_contract(),
     summary: () => m.admin_platform_section_contract_desc(),
     icon: Handshake,
+  },
+  {
+    key: 'payments/credentials',
+    parent: 'payments',
+    label: () => m.admin_platform_section_credentials(),
+    summary: () => {
+      const overview = lydiaCredentialsState.overview;
+      if (!overview) return m.admin_platform_section_credentials_desc();
+      const refused = lydiaRefusedCount(overview);
+      return refused > 0
+        ? m.admin_platform_state_credentials_refused({ count: refused })
+        : m.admin_platform_state_credentials_ok();
+    },
+    icon: KeyRound,
   },
   {
     key: 'features',

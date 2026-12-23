@@ -189,3 +189,37 @@ describe('LydiaBusinessOnboardingForm - the steps come from the server read', ()
     expect(target.textContent).not.toContain(m.asso_lydia_bridge_title());
   });
 });
+
+describe('LydiaBusinessOnboardingForm - a key Lydia refuses', () => {
+  async function mountRefused(lydiaKeyRefused: boolean | undefined) {
+    state.reads = [{ ...linked, lydiaOnboardingComplete: true, lydiaKeyRefused }];
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const component = mount(LydiaBusinessOnboardingForm, {
+      target,
+      props: { asso, onDisconnected: () => undefined, onValidated: () => undefined },
+    });
+    mounted.push(() => unmount(component));
+    await settleUntilStable(() => target.textContent);
+    return target;
+  }
+
+  it('shows an alert saying the platform admin handles it, with no field to paste', async () => {
+    const target = await mountRefused(true);
+    const alert = target.querySelector('[data-testid="lydia-key-refused"]');
+    expect(alert?.getAttribute('role')).toBe('alert');
+    expect(alert?.textContent).toContain(m.payments_lydia_key_refused());
+    expect(target.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  it('shows nothing when the key is not refused, or the server does not say', async () => {
+    expect(
+      (await mountRefused(false)).querySelector('[data-testid="lydia-key-refused"]')
+    ).toBeNull();
+    document.body.innerHTML = '';
+    expect(
+      (await mountRefused(undefined)).querySelector('[data-testid="lydia-key-refused"]')
+    ).toBeNull();
+  });
+});

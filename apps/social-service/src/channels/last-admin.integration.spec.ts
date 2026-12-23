@@ -799,26 +799,6 @@ maybe('the last admin against PostgreSQL', () => {
     expect(String((role as { permissions: string }).permissions)).not.toContain('member.invite');
   });
 
-  it('a role creation whose actor lost the right to make it meanwhile is refused, and no role is written', async () => {
-    const { ws } = await community();
-    const ran = afterActorRead(ws, 'a1', () =>
-      service.updateWorkspaceMemberRole(ws, 'a1', 'Membre', 'a2')
-    );
-    const outcome = await settle(
-      service.createRole({
-        workspaceId: ws,
-        name: 'Accueil',
-        permissions: ['member.invite'],
-        actorUserId: 'a1',
-      } as Parameters<ChannelService['createRole']>[0])
-    );
-    expect(ran()).toBe(true);
-    expect(outcome).toBe(COMMUNITY_PERMISSION_MISSING);
-    expect(
-      await q(`SELECT 1 FROM channel_roles WHERE "workspaceId" = $1 AND name = 'Accueil'`, [ws])
-    ).toHaveLength(0);
-  });
-
   it('an invite link asked before an erasure closed the community is refused after it, and the deletion completes', async () => {
     // The link's early check passes while the erased account is still the community's admin; the
     // erasure's closing step commits before the link is written, and the deletion follows.

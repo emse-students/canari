@@ -354,4 +354,5 @@ replay apps/social-service/src/migrations/240_external_notice_receipts.sql SET t
 replay apps/social-service/src/migrations/241_sealed_state_revisions_and_erasure_stamp.sql SET timeout, ADD COLUMN IF NOT EXISTS
 replay apps/social-service/src/migrations/242_sealed_state_erased_status.sql SET timeout, transaction wrapper, DROP CONSTRAINT IF EXISTS, DROP + ADD CHECK in a transaction
 replay apps/social-service/src/migrations/243_gallery_notice_invitations.sql SET timeout, transaction wrapper, CREATE TABLE
-replay apps/social-service/src/migrations/244_vss_pairing_mailbox.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
+replay apps/social-service/src/migrations/244_lydia_credentials_vault.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX
+replay apps/social-service/src/migrations/245_vss_pairing_mailbox.sql SET timeout, transaction wrapper, CREATE TABLE, CREATE INDEX

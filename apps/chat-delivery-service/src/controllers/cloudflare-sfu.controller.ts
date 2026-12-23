@@ -72,22 +72,6 @@ export class CloudflareSfuController {
     );
   }
 
-  /** Closes tracks of the caller's own session (`tracks/close`). */
-  @UseGuards(HeaderAuthGuard)
-  @Put('calls/sfu/tracks/close')
-  closeTracks(
-    @Body() body: { roomId?: unknown; sessionId?: unknown },
-    @Headers('x-user-id') userId?: string
-  ) {
-    if (!userId) throw new BadRequestException('Missing X-User-Id header');
-    return this.sfu.closeTracks(
-      userId,
-      sanitizeQueryValue(body?.roomId, 'roomId'),
-      sanitizeQueryValue(body?.sessionId, 'sessionId'),
-      body
-    );
-  }
-
   /** The other seated participants and the tracks each pushed. */
   @UseGuards(HeaderAuthGuard)
   @Get('calls/sfu/roster')

@@ -27,8 +27,8 @@ describe('the pairing mailbox (what needs no database)', () => {
     expect(Reflect.getMetadata('path', VssPairingController)).toBe('vss/pairing');
   });
 
-  it('matches the CHECKs of migration 244 in its bounds', () => {
-    const sql = readFileSync(join(__dirname, '../migrations/244_vss_pairing_mailbox.sql'), 'utf8');
+  it('matches the CHECKs of migration 245 in its bounds', () => {
+    const sql = readFileSync(join(__dirname, '../migrations/245_vss_pairing_mailbox.sql'), 'utf8');
     expect(sql).toContain(`BETWEEN 1 AND ${PAIRING_MESSAGE_MAX_BYTES}`);
     expect(sql).toContain(`"seq" < ${PAIRING_MESSAGES_PER_ADDRESS}`);
   });

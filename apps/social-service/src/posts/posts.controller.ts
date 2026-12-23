@@ -83,12 +83,6 @@ export class PostsController {
     if (muted) throw new ForbiddenException(mutedRefusalBody());
   }
 
-  /** Returns the health status of the post service. */
-  @Get('health')
-  health() {
-    return { service: 'post-service', status: 'ok', timestamp: new Date().toISOString() };
-  }
-
   /**
    * Returns the notification list for the calling user - only the types the caller's build can draw,
    * read from the build it names in `X-Canari-Client-Version` (`notification-client-floor.ts`).
@@ -172,13 +166,6 @@ export class PostsController {
     return { inAudience: await this.service.isInFeedAudience(xUserId) };
   }
 
-  /** The caller's own live reels, soonest expiry first, flagged when they are about to expire. */
-  @UseGuards(NginxAuthGuard)
-  @Get('my-reels')
-  getMyReels(@Headers('x-user-id') xUserId: string) {
-    return this.service.getMyReels(xUserId);
-  }
-
   /** Returns all posts currently hidden by moderation, with their pending report count. Content moderators. */
   @UseGuards(NginxAuthGuard)
   @Get('hidden')
@@ -229,21 +216,6 @@ export class PostsController {
       query.offset ?? 0,
       { viewerUserId: xUserId, isAdmin: xGlobalAdmin === 'true' }
     );
-  }
-
-  /**
-   * The caller's SUGGESTED POSTS (engagement WP-7, decision 8): popular posts they already see by the
-   * space rule, from accounts they do not follow - feed rows, which the client places in Mon espace
-   * marked "Suggestion" (at most one in every 8 items, never two in a row: L13). `me/...` is a
-   * literal no post id is.
-   */
-  @UseGuards(NginxAuthGuard, FeedAudienceGuard)
-  @Get('me/suggested-posts')
-  listSuggestedPosts(
-    @Headers('x-user-id') xUserId: string,
-    @Headers('x-global-admin') xGlobalAdmin?: string
-  ) {
-    return this.service.listSuggestedPosts(xUserId, xGlobalAdmin === 'true');
   }
 
   /**

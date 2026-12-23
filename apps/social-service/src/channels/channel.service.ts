@@ -109,7 +109,6 @@ import { ChatReelMediaClient } from './chat-reel-media.client';
 
 import {
   CreateChannelDto,
-  CreateRoleDto,
   CreateWorkspaceDto,
   ChannelLeaveDto,
   ChannelInviteDto,
@@ -2010,7 +2009,7 @@ export class ChannelService implements OnApplicationBootstrap {
     }
 
     // RANK FIRST, then what the roles grant, then the user id. Priority keeps a Moderateur above a
-    // custom role; `createRole` places every custom role just above the base role, so among those
+    // custom role; every custom role ranks just above the base role, so among those
     // ties the number of distinct permissions held decides, and the user id leaves nothing to chance.
     const byId = new Map(roles.map((r) => [r.id, r]));
     const powerOf = (row: ChannelMember): number =>
@@ -3733,51 +3732,6 @@ export class ChannelService implements OnApplicationBootstrap {
       workspaceMemberIds
     );
     return { success: true, workspaceId, orderedIds };
-  }
-
-  // ================= ROLES =================
-
-  /**
-   * Creates a new workspace role. The actor manages roles, and the role grants nothing the actor
-   * does not hold (`actorMayGrantRole`): creating a role is granting what it carries.
-   */
-  async createRole(input: CreateRoleDto & { actorUserId: string }) {
-    const actorPermissions = await this.assertActorManagesRoles(
-      input.workspaceId,
-      input.actorUserId
-    );
-    if (!actorMayGrantRole(actorPermissions, input.permissions ?? [])) {
-      this.refuseRoleChangeBeyondActor('create', input.workspaceId, input.actorUserId);
-    }
-
-    // THE RANK IS THE SERVER'S, and the body's `priority` is not read: the lowest role is what
-    // joining grants (`baseMemberRole`) and the highest decides who is promoted when a community
-    // loses its last administrator, so neither end is a caller's to choose. A new role ranks just
-    // above the base role. The column has no default, so it is always set here.
-    const base = this.baseMemberRole(
-      await this.roleRepo.find({ where: { workspaceId: input.workspaceId } })
-    );
-    const priority = (base?.priority ?? 0) + 1;
-
-    const role = this.roleRepo.create({
-      workspaceId: input.workspaceId,
-      name: input.name,
-      priority,
-      permissions: input.permissions,
-    });
-    // SAVED UNDER THE COMMUNITY REMOVAL LOCK, after the actor's right and bound are asked again
-    // there: a role change or a departure of the actor may have committed since the reads above.
-    const saved = await this.withCommunityRemovalLock(input.workspaceId, async (m) => {
-      const actorNow = await this.assertActorManagesRoles(input.workspaceId, input.actorUserId, m);
-      if (!actorMayGrantRole(actorNow, input.permissions ?? [])) {
-        this.refuseRoleChangeBeyondActor('create', input.workspaceId, input.actorUserId);
-      }
-      return m.getRepository(ChannelRole).save(role);
-    });
-    this.logger.log(
-      `[ROLE] created workspace=${input.workspaceId} priority=${priority} perms=${(input.permissions ?? []).length} by=${input.actorUserId.slice(0, 8)}`
-    );
-    return saved;
   }
 
   // ================= CHANNELS =================

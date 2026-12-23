@@ -239,7 +239,7 @@ maybe('the agenda subscription link against PostgreSQL (migration 173)', () => {
       none,
       { enabled: () => false, tell: async () => 0 } as never
     );
-    controller = new AssociationsController(service, none, none, none, none, none, none, none);
+    controller = new AssociationsController(service, none, none, none, none, none, none);
   });
 
   afterAll(async () => {

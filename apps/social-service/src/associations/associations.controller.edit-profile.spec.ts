@@ -80,7 +80,6 @@ describe('AssociationsController - every PATCH field asks its own right', () => 
       {} as FollowsService,
       {} as UserTagService,
       {} as UserProfileService,
-      {} as never,
       spaces as unknown as SpacesService
     );
     return { guard, context, controller, service, spaces };

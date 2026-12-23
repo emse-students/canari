@@ -458,13 +458,6 @@ export class FormsController {
     return this.service.clearImage(id, xUserId, ga === 'true');
   }
 
-  /** Returns the calling user's submission for a specific form. */
-  @UseGuards(NginxAuthGuard)
-  @Get(':id/submission')
-  async getSubmission(@Param('id') id: string, @Headers('x-user-id') xUserId: string) {
-    return this.service.getSubmission(id, xUserId);
-  }
-
   /**
    * Formation values in use, with counts, for the "filtrer par formation" criterion editor.
    *

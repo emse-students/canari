@@ -1,5 +1,5 @@
 /**
- * THE PAIRING MAILBOX AGAINST A REAL POSTGRESQL - migration 244, the service and the routes' controller.
+ * THE PAIRING MAILBOX AGAINST A REAL POSTGRESQL - migration 245, the service and the routes' controller.
  *
  * Test 8 of docs/wiki/protocols/vss-referent-pc-slices.md: only the account that opened an address may post or
  * read it; a read is idempotent until the acknowledgement or the expiry; the account column goes with the row, on
@@ -34,7 +34,7 @@ let counter = 0;
 const freshAddress = () => (++counter).toString(16).padStart(64, '0');
 const message = (text: string) => Buffer.from(text).toString('base64');
 
-maybe('the pairing mailbox against PostgreSQL (migration 244)', () => {
+maybe('the pairing mailbox against PostgreSQL (migration 245)', () => {
   const schema = `vss_pairing_it_${Math.random().toString(36).slice(2, 10)}`;
   let admin: Client;
   let db: DataSource;
@@ -74,7 +74,7 @@ maybe('the pairing mailbox against PostgreSQL (migration 244)', () => {
     });
     await db.initialize();
     const migration = readFileSync(
-      join(__dirname, '../migrations', '244_vss_pairing_mailbox.sql'),
+      join(__dirname, '../migrations', '245_vss_pairing_mailbox.sql'),
       'utf8'
     );
     await db.query(migration);
