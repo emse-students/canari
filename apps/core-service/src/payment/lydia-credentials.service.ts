@@ -56,8 +56,26 @@ export interface BusinessKeyView extends Omit<VaultBusinessStatus, 'changedBy' |
   events: AccountEventView[];
 }
 
+/**
+ * What a check of one credential concluded: Lydia's answer, or `superseded` when the vault
+ * discarded the verdict because the key it ran on is no longer the held key (replaced meanwhile).
+ */
+export type LydiaCheckOutcome = LydiaProbeResult | 'superseded';
+
+/** The counts of a "check everything" run, shown after the button. */
+export interface LydiaCheckTally {
+  ok: number;
+  refused: number;
+  /** Lydia gave no answer to conclude on. */
+  skipped: number;
+  /** Verdicts discarded because the key changed while Lydia was asked. */
+  superseded: number;
+}
+
 /** The whole screen. */
 export interface LydiaCredentialsOverview {
+  /** Present on the answer of "check everything" only. */
+  checkTally?: LydiaCheckTally;
   environment: 'production' | 'homologation';
   provider: { public: ProviderCredentialView; private: ProviderCredentialView };
   businesses: BusinessKeyView[];
@@ -267,12 +285,13 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
    * unreachable Lydia concludes nothing and records nothing. Returns the counts, for the log and the
    * screen's button.
    */
-  async checkAll(): Promise<{ ok: number; refused: number; skipped: number }> {
+  async checkAll(): Promise<LydiaCheckTally> {
     this.logger.log(`${TAG} checking every stored Lydia credential`);
-    const tally = { ok: 0, refused: 0, skipped: 0 };
-    const count = (r: LydiaProbeResult) => {
+    const tally: LydiaCheckTally = { ok: 0, refused: 0, skipped: 0, superseded: 0 };
+    const count = (r: LydiaCheckOutcome) => {
       if (r === 'ok') tally.ok++;
       else if (r === 'refused') tally.refused++;
+      else if (r === 'superseded') tally.superseded++;
       else tally.skipped++;
     };
     try {
@@ -298,14 +317,14 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
     for (const vendorToken of tokens) {
       count(await this.checkBusiness(vendorToken));
     }
-    const line = `${TAG} check done: ${tally.ok} ok, ${tally.refused} refused, ${tally.skipped} not concluded`;
+    const line = `${TAG} check done: ${tally.ok} ok, ${tally.refused} refused, ${tally.skipped} not concluded, ${tally.superseded} superseded`;
     if (tally.refused > 0) this.logger.error(`${line} - see Admin > Plateforme`);
     else this.logger.log(line);
     return tally;
   }
 
   /** One Business's key against Lydia, the result recorded; never throws. */
-  async checkBusiness(vendorToken: string): Promise<LydiaProbeResult> {
+  async checkBusiness(vendorToken: string): Promise<LydiaCheckOutcome> {
     try {
       const found = await this.payments.vault.businessKeyForCheck(vendorToken);
       if (!found) {
@@ -321,7 +340,7 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
           result,
           found.keyHash
         );
-        if (!recorded) return 'unreachable';
+        if (!recorded) return 'superseded';
       }
       return result;
     } catch (err: unknown) {
@@ -365,11 +384,8 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
         this.logger.warn(`${TAG} the daily check concluded nothing - it will be claimed again`);
         return;
       }
-      if (!(await this.payments.vault.completeDailyCheck(claim))) {
-        this.logger.error(
-          `${TAG} the daily check outlived its lease and another instance took the claim over`
-        );
-      }
+      // A completion refused because the claim was taken over is logged by the vault (ONE line).
+      await this.payments.vault.completeDailyCheck(claim);
     } catch (err: unknown) {
       this.logger.error(
         `${TAG} the daily check failed - credentials unwatched today: ${describe(err)}`

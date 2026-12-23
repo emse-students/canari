@@ -228,7 +228,7 @@ export class LydiaCredentialsService {
    * Claims the daily check of the credentials: a claim token for ONE caller per period, else null.
    * Idempotence comes from the durable row, never a clock in a process: a check completed less than
    * a day ago, or one claimed less than a lease ago and not yet completed, refuses the claim. The
-   * token (the claim's own timestamp) is handed back at the completion, which only counts when the
+   * token (a uuid minted with the claim) is handed back at the completion, which only counts when the
    * claim is still the caller's.
    */
   async claimDailyCheck(): Promise<string | null> {
@@ -238,12 +238,12 @@ export class LydiaCredentialsService {
     const rows: Array<{ claim: string }> = await this.assoRepo.query(
       // A CTE: an UPDATE's own result is not a plain row list through the driver.
       `WITH claimed AS (
-         UPDATE lydia_check_runs SET "claimedAt" = now()
+         UPDATE lydia_check_runs SET "claimedAt" = now(), "claimToken" = gen_random_uuid()
           WHERE id = 1
             AND ("completedAt" IS NULL OR "completedAt" < now() - make_interval(hours => $1))
             AND ("claimedAt" IS NULL OR "claimedAt" <= "completedAt"
                  OR "claimedAt" < now() - make_interval(hours => $2))
-          RETURNING "claimedAt"::text AS claim)
+          RETURNING "claimToken"::text AS claim)
        SELECT claim FROM claimed`,
       [LYDIA_DAILY_CHECK_PERIOD_HOURS, LYDIA_DAILY_CHECK_LEASE_HOURS]
     );
@@ -262,7 +262,7 @@ export class LydiaCredentialsService {
     const rows: unknown[] = await this.assoRepo.query(
       `WITH done AS (
          UPDATE lydia_check_runs SET "completedAt" = now()
-          WHERE id = 1 AND "claimedAt"::text = $1 RETURNING id)
+          WHERE id = 1 AND "claimToken" = $1::uuid RETURNING id)
        SELECT id FROM done`,
       [claim]
     );
@@ -507,8 +507,8 @@ export class LydiaCredentialsService {
   /**
    * Records the result of a check of a Business key, bound to the key that was CHECKED: it is
    * written only while the current sealed key still has the hash `keyHash` the check ran on. A key
-   * replaced meanwhile makes the verdict stale: it is discarded with an ERROR line naming the cause
-   * (the next check speaks for the new key), and nothing of the new key's status changes.
+   * replaced meanwhile makes the verdict stale: it is discarded with an ERROR line (the next check
+   * speaks for the new key), and nothing of the new key's status changes.
    * Returns whether it was recorded. A refusal is an ERROR line.
    */
   async recordBusinessCheck(
@@ -516,20 +516,36 @@ export class LydiaCredentialsService {
     result: LydiaCheckResult,
     keyHash: string
   ): Promise<boolean> {
-    const rows: unknown[] = await this.assoRepo.query(
-      `WITH written AS (
-         INSERT INTO lydia_business_key_status ("vendorToken", "lastCheckAt", "lastCheckResult", "checkedKeyHash")
-         SELECT $1::varchar, now(), $2::varchar, $3::varchar FROM ${HELD_BUSINESSES_SQL} h
-          WHERE h."vendorToken" = $1 AND h.sealed IS NOT NULL AND ${HELD_KEY_HASH_SQL} = $3 LIMIT 1
-         ON CONFLICT ("vendorToken") DO UPDATE SET "lastCheckAt" = now(),
-           "lastCheckResult" = EXCLUDED."lastCheckResult", "checkedKeyHash" = EXCLUDED."checkedKeyHash"
-         RETURNING "vendorToken")
-       SELECT "vendorToken" FROM written`,
-      [vendorToken, result, keyHash]
-    );
-    if (rows.length === 0) {
+    // Under the association row's lock, FOR SHARE: a key replace (`setBusinessKey`, which holds it
+    // FOR UPDATE until it commits, then writes the key and its status) is either fully before this
+    // write - the hash below is re-read after it, and the stale verdict is refused - or fully after
+    // it. Without the lock a READ COMMITTED snapshot would still show the old key while the write
+    // waited on the replace's status row, and would then overwrite it.
+    const recorded = await this.assoRepo.manager.transaction(async (manager) => {
+      const holders: Array<{ id: string }> = await manager.query(
+        `SELECT h."associationId" AS id FROM ${HELD_BUSINESSES_SQL} h WHERE h."vendorToken" = $1 LIMIT 1`,
+        [vendorToken]
+      );
+      if (holders.length === 0) return false;
+      await manager.query(`SELECT id FROM associations WHERE id = $1 FOR SHARE`, [holders[0].id]);
+      const rows: unknown[] = await manager.query(
+        `WITH written AS (
+           INSERT INTO lydia_business_key_status ("vendorToken", "lastCheckAt", "lastCheckResult", "checkedKeyHash")
+           SELECT $1::varchar, now(), $2::varchar, $3::varchar FROM ${HELD_BUSINESSES_SQL} h
+            WHERE h."vendorToken" = $1 AND h.sealed IS NOT NULL AND ${HELD_KEY_HASH_SQL} = $3 LIMIT 1
+           ON CONFLICT ("vendorToken") DO UPDATE SET "lastCheckAt" = now(),
+             "lastCheckResult" = EXCLUDED."lastCheckResult", "checkedKeyHash" = EXCLUDED."checkedKeyHash"
+           RETURNING "vendorToken")
+         SELECT "vendorToken" FROM written`,
+        [vendorToken, result, keyHash]
+      );
+      if (rows.length === 0) return false;
+      await appendLydiaAccountEvent(manager, { vendorToken, kind: 'check', result });
+      return true;
+    });
+    if (!recorded) {
       this.logger.error(
-        `${LYDIA_CREDENTIALS_LOG_TAG} a check verdict is stale: the key was replaced while Lydia was asked - discarded`
+        `${LYDIA_CREDENTIALS_LOG_TAG} a check verdict was discarded: the key it ran on is no longer the key held for that Business (replaced, removed or moved)`
       );
       return false;
     }
@@ -540,7 +556,6 @@ export class LydiaCredentialsService {
     } else {
       this.logger.debug(`${LYDIA_CREDENTIALS_LOG_TAG} a Business key checked: ok`);
     }
-    await appendLydiaAccountEvent(this.assoRepo.manager, { vendorToken, kind: 'check', result });
     return true;
   }
 

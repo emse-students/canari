@@ -70,6 +70,8 @@ CREATE INDEX IF NOT EXISTS lydia_account_events_token_kind_at ON lydia_account_e
 CREATE TABLE IF NOT EXISTS lydia_check_runs (
   id smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),
   "claimedAt" timestamptz NULL,
+  -- The token of the current claim: its completion counts only while it is still this one.
+  "claimToken" uuid NULL,
   "completedAt" timestamptz NULL
 );
 

@@ -5269,6 +5269,7 @@
   "admin_lydia_cred_no_key": "Pas de clé",
   "admin_lydia_cred_check_all": "Tout vérifier maintenant",
   "admin_lydia_cred_checking": "Vérification...",
+  "admin_lydia_cred_check_tally": "Vérification : acceptées {ok}, refusées {refused}, sans réponse de Lydia {skipped}, clé changée pendant la vérification {superseded}.",
   "admin_lydia_cred_check_failed": "La vérification a échoué.",
   "admin_lydia_cred_err_wrong_environment": "Ce jeton est celui de l'autre environnement de Lydia. Rien n'est enregistré : l'ancienne valeur reste en place.",
   "admin_lydia_cred_err_unknown": "Lydia ne connaît pas cette valeur. Rien n'est enregistré : l'ancienne valeur reste en place.",

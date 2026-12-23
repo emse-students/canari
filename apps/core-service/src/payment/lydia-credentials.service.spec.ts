@@ -191,13 +191,15 @@ describe('LydiaCredentialsService - the daily check covers every Business key', 
       expect.anything(),
       expect.anything()
     );
-    expect(tally).toEqual({ ok: 2, refused: 1, skipped: 1 });
+    expect(tally).toEqual({ ok: 2, refused: 1, skipped: 1, superseded: 0 });
   });
 
   it('a verdict the vault discards as stale (the key was replaced meanwhile) is not counted', async () => {
     const { service, vault } = make();
     vault.recordBusinessCheck.mockResolvedValue(false);
-    await expect(service.checkBusiness('v-active')).resolves.toBe('unreachable');
+    await expect(service.checkBusiness('v-active')).resolves.toBe('superseded');
+    // Counted on its own: it is not Lydia being unreachable.
+    await expect(service.checkAll()).resolves.toMatchObject({ skipped: 1, superseded: 2 });
   });
 
   it('an unreachable Lydia records nothing, so a refusal is never erased by an outage', async () => {
@@ -261,14 +263,15 @@ describe('LydiaCredentialsService - the daily check is claimed from durable stat
     expect(vault.completeDailyCheck).toHaveBeenCalledTimes(1);
   });
 
-  it('completes with its own claim, and says so loudly when the claim was taken over', async () => {
+  it('completes with its own claim, and adds no second error when it was taken over', async () => {
     const { service, vault } = make();
     const err = jest.spyOn(Logger.prototype, 'error');
     await service.dailyCheck();
     expect(vault.completeDailyCheck).toHaveBeenCalledWith('claim-1');
     vault.completeDailyCheck.mockResolvedValue(false);
     await service.dailyCheck();
-    expect(err.mock.calls.map((c) => String(c[0])).join('\n')).toContain('took the claim over');
+    // The vault logs the takeover once; core adds no second ERROR line for the same fact.
+    expect(err.mock.calls.map((c) => String(c[0])).join('\n')).not.toContain('took the claim over');
   });
 
   it('does nothing when a check ran in the last day (the claim is refused)', async () => {

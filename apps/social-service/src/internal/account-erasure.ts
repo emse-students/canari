@@ -1194,7 +1194,7 @@ export const ERASURE_ROW_STATEMENTS: readonly ErasureStatement[] = [
   },
   {
     label: 'lydia_platform_credentials_changed_by',
-    sql: `UPDATE lydia_platform_credentials SET "changedBy" = '[deleted]' WHERE "changedBy" = $1`,
+    sql: `UPDATE lydia_platform_credentials SET "changedBy" = $2 WHERE "changedBy" = $1`,
   },
   {
     label: 'lydia_business_key_status_changed_by',

@@ -10,12 +10,13 @@ import { m } from '$lib/paraglide/messages';
 import { settleUntilStable } from '../../../test/flush';
 import type { LydiaCredentialsOverview } from '$lib/admin/lydiaCredentials';
 
-const state = vi.hoisted(() => ({ fetch: vi.fn(), save: vi.fn() }));
+const state = vi.hoisted(() => ({ fetch: vi.fn(), save: vi.fn(), check: vi.fn() }));
 
 vi.mock('$lib/admin/lydiaCredentials', async (importOriginal) => ({
   ...(await importOriginal<typeof import('$lib/admin/lydiaCredentials')>()),
   fetchLydiaCredentials: state.fetch,
   saveLydiaBusinessKey: state.save,
+  checkLydiaCredentials: state.check,
 }));
 
 import { LydiaCredentialRefused } from '$lib/admin/lydiaCredentials';
@@ -153,6 +154,22 @@ describe('LydiaCredentialsPanel', () => {
       expect(input.value).toBe('');
       expect(input.getAttribute('autocomplete')).toBe('off');
     }
+  });
+
+  it('after "check everything" counts a verdict discarded for a changed key on its own', async () => {
+    const target = await render();
+    state.check.mockResolvedValue({
+      ...structuredClone(overview),
+      checkTally: { ok: 3, refused: 1, skipped: 0, superseded: 2 },
+    });
+    const button = [...target.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes(m.admin_lydia_cred_check_all())
+    ) as HTMLButtonElement;
+    button.click();
+    await settleUntilStable(() => target.textContent);
+    expect(target.querySelector('[data-testid="lydia-cred-tally"]')?.textContent).toContain(
+      m.admin_lydia_cred_check_tally({ ok: 3, refused: 1, skipped: 0, superseded: 2 })
+    );
   });
 
   it('filters the associations by name', async () => {

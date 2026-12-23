@@ -277,6 +277,16 @@
         <RefreshCw size={16} />
         {checking ? m.admin_lydia_cred_checking() : m.admin_lydia_cred_check_all()}
       </Button>
+      {#if overview.checkTally}
+        <span class="text-text-muted text-xs" data-testid="lydia-cred-tally">
+          {m.admin_lydia_cred_check_tally({
+            ok: overview.checkTally.ok,
+            refused: overview.checkTally.refused,
+            skipped: overview.checkTally.skipped,
+            superseded: overview.checkTally.superseded,
+          })}
+        </span>
+      {/if}
       {#if checkError}
         <span class="text-xs text-red-500" role="alert">{m.admin_lydia_cred_check_failed()}</span>
       {/if}

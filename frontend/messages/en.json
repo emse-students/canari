@@ -5241,6 +5241,7 @@
   "admin_lydia_cred_no_key": "No key",
   "admin_lydia_cred_check_all": "Check everything now",
   "admin_lydia_cred_checking": "Checking...",
+  "admin_lydia_cred_check_tally": "Check: accepted {ok}, refused {refused}, no answer from Lydia {skipped}, key changed during the check {superseded}.",
   "admin_lydia_cred_check_failed": "The check failed.",
   "admin_lydia_cred_err_wrong_environment": "This token belongs to the other Lydia environment. Nothing was saved: the previous value stays.",
   "admin_lydia_cred_err_unknown": "Lydia does not know this value. Nothing was saved: the previous value stays.",

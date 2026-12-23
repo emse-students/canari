@@ -101,7 +101,19 @@ export interface LydiaBusinessKeyStatus {
   events: LydiaAccountEvent[];
 }
 
+/** The counts of a "check everything" run (core-service `LydiaCheckTally`). */
+export interface LydiaCheckTally {
+  ok: number;
+  refused: number;
+  /** Lydia gave no answer to conclude on. */
+  skipped: number;
+  /** Verdicts discarded because the key was replaced while Lydia was asked. */
+  superseded: number;
+}
+
 export interface LydiaCredentialsOverview {
+  /** Present on the answer of "check everything" only. */
+  checkTally?: LydiaCheckTally;
   environment: 'production' | 'homologation';
   provider: { public: LydiaProviderCredentialStatus; private: LydiaProviderCredentialStatus };
   businesses: LydiaBusinessKeyStatus[];

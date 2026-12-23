@@ -77,7 +77,7 @@ export class LydiaCredentialsAdminController {
   @Post('check')
   @HttpCode(200)
   async check(): Promise<LydiaCredentialsOverview> {
-    await this.credentials.checkAll();
-    return this.credentials.overview();
+    const checkTally = await this.credentials.checkAll();
+    return { ...(await this.credentials.overview()), checkTally };
   }
 }

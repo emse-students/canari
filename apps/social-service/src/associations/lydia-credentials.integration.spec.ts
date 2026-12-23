@@ -12,6 +12,7 @@
  *
  *   SOCIAL_IT_DATABASE_URL=postgres://user:pass@localhost:5432/scratch bun run test -- lydia-credentials.integration
  */
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Logger } from '@nestjs/common';
@@ -20,7 +21,8 @@ import { DataSource } from 'typeorm';
 import { Association } from './entities/association.entity';
 import { LydiaCredentialsService } from './lydia-credentials.service';
 import { appendLydiaAccountEvent } from './lydia-account-events';
-import { SECRET_BOX_ENV } from '../common/secret-box';
+import { SECRET_BOX_ENV, sealSecret } from '../common/secret-box';
+import { LYDIA_BUSINESS_KEY_PURPOSE, lydiaBusinessKeyContext } from './associations.service';
 import { takeLogged } from '../common/testing/integration-log-guard.it-fixture';
 
 const URL = process.env.SOCIAL_IT_DATABASE_URL;
@@ -183,7 +185,7 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
     const before = await status();
     expect(before.lastCheckResult).toBe('ok');
     await expect(vault.recordBusinessCheck(VENDOR, 'refused', k1!.keyHash)).resolves.toBe(false);
-    takeLogged('error', /^\[LYDIA-CREDENTIALS\] a check verdict is stale: the key was replaced/);
+    takeLogged('error', /^\[LYDIA-CREDENTIALS\] a check verdict was discarded/);
     // K2's status is untouched: not refused, same check time, no journal row added.
     expect(await status()).toMatchObject({
       lastCheckResult: 'ok',
@@ -191,11 +193,68 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
     });
     // The reverse order cannot hide a refusal either: a K1 'ok' never marks K2 checked.
     await expect(vault.recordBusinessCheck(VENDOR, 'ok', k1!.keyHash)).resolves.toBe(false);
-    takeLogged('error', /^\[LYDIA-CREDENTIALS\] a check verdict is stale: the key was replaced/);
+    takeLogged('error', /^\[LYDIA-CREDENTIALS\] a check verdict was discarded/);
     // The verdict of the key that is there is taken.
     await expect(check('refused')).resolves.toBe(true);
     takeLogged('error', /^\[LYDIA-CREDENTIALS\] Lydia REFUSES the key of a Business/);
     expect((await status()).lastCheckResult).toBe('refused');
+  });
+
+  it('a verdict is not written over a key replace that has not committed yet', async () => {
+    await vault.setBusinessKey(VENDOR, 'key-one', 'admin-1');
+    const k1 = await vault.businessKeyForCheck(VENDOR);
+    await ds.query(`DELETE FROM lydia_account_events WHERE kind = 'check'`);
+    const sealed2 = sealSecret(
+      LYDIA_BUSINESS_KEY_PURPOSE,
+      lydiaBusinessKeyContext(ASSO, VENDOR),
+      'key-two'
+    );
+    const hash2 = createHash('sha256').update(sealed2, 'utf8').digest('hex');
+    // Connection A: an admin's key replace in flight, in setBusinessKey's order (association row
+    // first, then the key, then its status), and NOT committed.
+    const a = new Client({ connectionString: URL });
+    await a.connect();
+    try {
+      await a.query(`SET search_path TO ${schema},public`);
+      await a.query('BEGIN');
+      await a.query(`SELECT id FROM associations WHERE id = $1 FOR UPDATE`, [ASSO]);
+      await a.query(`UPDATE associations SET "lydiaBusinessKeyCiphertext" = $2 WHERE id = $1`, [
+        ASSO,
+        sealed2,
+      ]);
+      await a.query(
+        `INSERT INTO lydia_business_key_status ("vendorToken", "changedAt", "changedBy", "lastCheckAt", "lastCheckResult", "checkedKeyHash")
+         VALUES ($1, now(), 'admin-2', now(), 'ok', $2)
+         ON CONFLICT ("vendorToken") DO UPDATE SET "lastCheckResult" = 'ok', "checkedKeyHash" = EXCLUDED."checkedKeyHash"`,
+        [VENDOR, hash2]
+      );
+      // Connection B: the verdict of the check that ran on K1 arrives while A holds.
+      const late = vault.recordBusinessCheck(VENDOR, 'refused', k1!.keyHash);
+      // Wait until B is really queued behind A (a lock wait), never a clock.
+      for (let i = 0; i < 200; i++) {
+        const waiting = await admin.query(
+          `SELECT 1 FROM pg_stat_activity WHERE application_name = $1 AND wait_event_type = 'Lock'`,
+          [schema]
+        );
+        if (waiting.rowCount) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      await a.query('COMMIT');
+      await expect(late).resolves.toBe(false);
+    } finally {
+      await a.end();
+    }
+    takeLogged('error', /^\[LYDIA-CREDENTIALS\] a check verdict was discarded/);
+    const row = (
+      await ds.query(
+        `SELECT "lastCheckResult", "checkedKeyHash" FROM lydia_business_key_status WHERE "vendorToken" = $1`,
+        [VENDOR]
+      )
+    )[0];
+    expect(row).toEqual({ lastCheckResult: 'ok', checkedKeyHash: hash2 });
+    expect(await count(`SELECT count(*) AS n FROM lydia_account_events WHERE kind = 'check'`)).toBe(
+      0
+    );
   });
 
   it('the daily check is claimed once per period, from the durable row', async () => {

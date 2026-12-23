@@ -9,7 +9,7 @@ import {
   Post,
   Put,
 } from '@nestjs/common';
-import { IsIn, IsNotEmpty, IsOptional, IsString, Length, MaxLength } from 'class-validator';
+import { IsIn, IsNotEmpty, IsUUID, IsOptional, IsString, Length, MaxLength } from 'class-validator';
 import {
   LYDIA_PROVIDER_KINDS,
   LydiaCredentialsService,
@@ -61,9 +61,7 @@ export class SeedProviderPairDto {
 
 /** Body of the completion of a claimed daily check. */
 export class DailyCheckClaimDto {
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(64)
+  @IsUUID()
   claim!: string;
 }
 

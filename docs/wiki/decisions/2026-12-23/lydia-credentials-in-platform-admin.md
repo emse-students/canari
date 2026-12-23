@@ -86,8 +86,12 @@ refused paste keeps the previous value.
    checked:** core reads a Business key together with the hash of the sealed key (`business-check-key`),
    and sends that hash back with the verdict; the vault records it only while the current sealed key still
    has that hash, and otherwise discards it with an ERROR line - a key an admin pastes while a check is
-   in flight is never marked by the old key's verdict, in either direction. The daily claim is a token
-   (the claim's own timestamp); its completion counts only while the claim is still the caller's, and a
+   in flight is never marked by the old key's verdict, in either direction. The write runs in a transaction that first takes the
+   association row `FOR SHARE` (a key replace holds it `FOR UPDATE` until it commits), so a replace
+   that has not committed yet is waited for and the hash is re-read after it, never overwritten. A
+   discarded verdict is its own outcome on the screen ("key changed during the check"), counted apart from
+   an unreachable Lydia. The daily claim is a token
+   (a uuid minted with the claim); its completion counts only while the claim is still the caller's, and a
    run that outlived its one-hour lease says so loudly on both sides. `changedBy` of both vault tables
    is anonymised with the account, like `actor`. The `actor` column is
    anonymised with the account (`account-erasure.ts`).
