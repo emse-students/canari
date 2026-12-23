@@ -96,7 +96,7 @@ device act, or ring its owner, on the caller's word, so each asks the group, not
 | GET | `/api/mls/device-memberships/:userId/:deviceId` | a device's memberships |
 | POST | `/api/mls/invitations/status` | report a device's seat `active` or `pending`: promotes or demotes an existing row, never creates one |
 | POST | `/api/mls/invitations/skipped` | an inviter reports WHY key packages were skipped (closed allowlist of typed reasons, at most 200 devices); only `pending` rows are written |
-| POST | `/api/mls/kick-stale-user`, `kick-stale-device` | reset a user's or one device's seats to pending |
+| POST   | `/api/mls/kick-stale-device`                             | reset one device's seats to pending                                                                                                        |
 | DELETE | `/api/mls/device-memberships/:userId/:deviceId/:groupId` | end one membership (own device; a member may end another user's row only while it is not `active`) |
 | DELETE | `/api/mls/device-memberships/:userId/:deviceId` | end all memberships of an own device |
 | POST | `/api/mls/groups/:groupId/force_leave` | force a device out of a group |

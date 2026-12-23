@@ -82,7 +82,7 @@ Canari implements end-to-end encryption using **MLS (Messaging Layer Security, R
 
 ```
 pending --(Welcome queued | commit accepted | activation confirmed)--> active
-active  --(kick-stale-device / kick-stale-user)--> pending, kickedAt := now
+active  --(kick-stale-device)--> pending, kickedAt := now
 active  --(detectStaleDevices: no KeyPackage newer than 90 d)--> pending
 either  --(device deleted | member removed | group purged | 14 d stale)--> ROW DELETED
 ```

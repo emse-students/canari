@@ -267,7 +267,7 @@ about the row - only what a refusal owes its caller, and what to answer for `rem
 | Transition | The one writer | Doors that reach it |
 | --- | --- | --- |
 | `pending -> active` | `activateDeviceMembership`, `messaging.service.ts` | the commit fan-out; `POST mls/invitations/status`; `POST mls/push/membership-active`; `createGroup`; the external-joiner promotion (`internal.controller.ts`) |
-| `-> pending` | `deactivateDeviceMembership`, `messaging.service.ts` | `mls/kick-stale-user`; `mls/kick-stale-device`; `POST mls/invitations/status` demotion; `detectStaleDevices` (cron) |
+| `-> pending`        | `deactivateDeviceMembership`, `messaging.service.ts` | `mls/kick-stale-device`; `POST mls/invitations/status` demotion; `detectStaleDevices` (cron)                                                                  |
 
 ### Seat writes check membership (2026-10-25)
 

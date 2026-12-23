@@ -943,7 +943,6 @@ earlier reversible "decision 3" of the students-only switch.
 | `readPostOpenVerdict` term 4 (scheduled later) | "unless the reader wrote it" is the author's door, asked of a scheduled post only |
 | a comment and a reaction notice to the author (push and bell row) | `PostNotificationsService.postAuthorIsTold`, one statement; a departed writer stays reachable as a parent comment's writer or by a mention, under those rules |
 | the bell rows already written to the author (`comment`, `reaction`) | `bellRowShownSql` re-asks the door at every read, so they leave the departed writer's bell (nothing deleted; a rejoin shows them again) |
-| the author's own live reels, with their keys (`GET /api/posts/my-reels`, `getMyReels`) | an entity's reel is listed only while the door holds: a member who left gets neither its row nor its key |
 | editing and deleting the post | unchanged: already permission-gated - `isPublisherOf` asks `POST_AS_ASSO` in the entity, never `authorId` |
 
 **Decided by the lead, 2026-11-14, reversible (owner's absence delegation)**: a platform admin who

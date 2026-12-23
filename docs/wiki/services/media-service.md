@@ -65,7 +65,7 @@ path parameter is declared `opaque` for `route-params.coverage.spec.ts` (the gua
 | POST/GET | `internal/reel-claim`, `reel-purge`, `chat-reel-purge`, `own-archive-delete` | secret | reel and archive lifecycle ([retention](media-retention.md)) |
 | POST/GET | `internal/poster-claim`, `poster-release`, `poster-list`, `calendar-sheet-claim`, `calendar-sheet-release`, `calendar-sheet-list` | secret | the two claim families |
 | POST/GET | `internal/form-file`, `form-file-purge`, `form-file/:id` | secret | form files ([retention](media-retention.md#the-form-file-class)) |
-| POST | `internal/public-asset-delete`, `public-asset-reservation`, `owned`, `owned-public`, `promote-public`, `reclaim-orphans`; GET `internal/unclassified`, `internal/public-images` | secret | reclaim and classification ([reclaim](media-reclaim-and-erasure.md)) |
+| POST                | `internal/public-asset-delete`, `public-asset-reservation`, `owned`, `owned-public`, `reclaim-orphans`; GET `internal/unclassified`, `internal/public-images` | secret        | reclaim and classification ([reclaim](media-reclaim-and-erasure.md))                                                                                                                                                                                                 |
 | GET | `internal/storage-stats` | secret | counts and bytes per class for `/admin/storage` |
 | POST | `internal/live/:liveId/:name`, `live-purge`, `live-segments-delete`, `live-list`; GET `public/live/:liveId/:name` | secret / none | live segments ([lives](lives.md)) |
 | GET | `/health` | none | liveness |
@@ -133,8 +133,8 @@ because the account is already being destroyed. Both are declared before the cat
   count its citations.
 - Public images (group avatars, community images, logos) are uploaded through `upload/public`, because
   the invite card, link preview and SEO head read the unauthenticated `public/:id` route, which refuses
-  anything not flagged public; a stored blob is promoted by `internal/promote-public` only when it
-  decodes as JPEG, PNG or WebP.
+  anything not flagged public; a stored blob is made public only by the upload route that says so
+  (the one-off `internal/promote-public` repair was removed 2026-12-23).
 - Each test file runs in its own temporary working directory (`jest.temp-cwd.cjs`), because the service
   resolves its runtime directories from `process.cwd()`.
 

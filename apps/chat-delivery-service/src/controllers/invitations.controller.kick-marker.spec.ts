@@ -126,20 +126,6 @@ describe('InvitationsController - the kick marker', () => {
     expect((demotion().removedFromTreeAt as Date).getTime()).toBeGreaterThanOrEqual(before);
   });
 
-  it('stamps every device of a user with ONE instant, because one Remove reset them all', async () => {
-    deviceGroupRepo.find.mockResolvedValue([
-      membership({ id: 'm-1', deviceId: 'web-1' }),
-      membership({ id: 'm-2', deviceId: 'web-2' }),
-      membership({ id: 'm-3', deviceId: 'tauri-3' }),
-    ]);
-
-    await controller.kickStaleUser({ userId: TARGET, groupId: GROUP }, CALLER);
-
-    expect(messaging.deactivateDeviceMembership).toHaveBeenCalledTimes(3);
-    const instants = [0, 1, 2].map((n) => (demotion(n).removedFromTreeAt as Date).getTime());
-    expect(new Set(instants).size).toBe(1);
-  });
-
   it('hands the promotion to the ONE writer, which is what clears the marker', async () => {
     // This case used to assert the cleared marker on this controller's own `save`. The clearing
     // did not change - the WRITER did: `activateDeviceMembership` upserts `kickedAt: null` and is

@@ -1442,7 +1442,7 @@ dev holds a fictional seed with no reel ([dev-environment](../../infrastructure/
 **The "my reels" list is gone from the client (2026-10-09).** The save used to need it: only the author
 had the key, so a reel was the member's own when `GET /api/posts/my-reels` said so. The save is now for
 EVERY reel (below), and it reads the ref the viewer's own player already holds, so `reels/myReels.svelte.ts`
-and `getMyReels` were deleted; the server route stays ([reels (server)](../../services/reels.md)).
+and `getMyReels` were deleted; the server route followed on 2026-12-23 ([reels (server)](../../services/reels.md)).
 
 **There is no "deleted in N days" chip, and that is a decision** (user, 2026-10-02: *"ce n'est pas
 discret"*; the 30 days are known). #1340 had put one on the member's own reels, amber once the server
@@ -1451,8 +1451,8 @@ said `expiringSoon`; it is gone from the feed card and the viewer, with its two 
 2026-10-09, `myReels` itself). What a reel shows
 instead is its AGE, discreetly and from the one helper (`timeAgo`, with `exactDate` as its title): the
 feed card has it in the post header, and the viewer - which has no header - carries it beside the
-author's name. `expiresAt`, `expiringSoon` and `serverNow` stay on the server's `my-reels` answer
-([reels (server)](../../services/reels.md)), which no client reads any more.
+author's name. `expiresAt`, `expiringSoon` and `serverNow` were on the server's `my-reels` answer, removed 2026-12-23 with no client reading it
+([reels (server)](../../services/reels.md)).
 The publish step's own note reads "Visible 1 an..." since the owner's year of 2026-11-09 (`reelLifetimeLabel`).
 
 **The save** (`ReelSaveButton`) is **for EVERY reel, public or not** (user, 2026-10-09: *"un bouton pour

@@ -3427,6 +3427,14 @@ normalised lines. The threshold is four rather than five on purpose: the only id
 acknowledged by name, and a threshold chosen to clear the awkward case silences it without anybody
 reading it, plus every future case that happens to be the same length.
 
+### Every served route has a caller, or a declared reason (owner, 2026-12-23)
+
+`route-callers.test.mjs` (run by `make test-ci-scripts`) enumerates every route the four NestJS and the
+two Axum services serve, statically, and every caller in the app, the native shells, the services, the
+tools and the edge; it fails on a route with neither a caller nor an entry in
+`lib/route-callers-exceptions.mjs`, and on a stale or redundant entry. How both sides are read, what the
+scan cannot see and the dated list of orphans to decide: [route-callers](route-callers.md).
+
 ### A value reaches a workflow script through `env:`, never written into its text (2026-11-12)
 
 Every value a `run:` script uses - an input, an event field, a secret, a job output, a matrix
