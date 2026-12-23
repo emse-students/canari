@@ -47,6 +47,8 @@
   });
 
   let video = $state<HTMLVideoElement | null>(null);
+  /** The preview holds its first frame; until then it is transparent (no engine play glyph). */
+  let videoReady = $state(false);
   let track = $state<HTMLDivElement | null>(null);
   let total = $state(0);
   let width = $state<number | null>(null);
@@ -191,7 +193,11 @@
       playsinline
       preload="metadata"
       aria-label={m.video_trim_preview_alt()}
-      class="bg-cn-surface-alt max-h-64 w-full rounded-lg object-contain"
+      class="bg-cn-surface-alt max-h-64 w-full rounded-lg object-contain {videoReady
+        ? ''
+        : 'opacity-0'}"
+      onloadstart={() => (videoReady = false)}
+      onloadeddata={() => (videoReady = true)}
       onloadedmetadata={onMetadata}
       onerror={() => {
         console.warn(`[VIDEO-TRIM] ${file.name}: the preview cannot read it`);

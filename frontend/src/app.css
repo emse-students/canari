@@ -1076,6 +1076,16 @@
    In `base` the rule still gives every element a theme crossfade it did not ask for, and loses to
    any element that asked for something else - which is the only ordering in which both statements
    can be true at once. */
+/* ONE PLAY AFFORDANCE: the app draws its own (`VideoRestingPlay`, `VideoPlayGlyph`), so the engine's
+   start button and overlay play glyph never show. The Android WebView's default poster is not
+   CSS-reachable: each `<video>` carries a transparent poster or stays transparent until its first
+   frame instead. */
+video::-webkit-media-controls-start-playback-button,
+video::-webkit-media-controls-overlay-play-button {
+  display: none !important;
+  -webkit-appearance: none;
+}
+
 @layer base {
   :root,
   body,

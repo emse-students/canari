@@ -27,6 +27,11 @@
 
   const isVideo = $derived(resolveMediaType({ mimeType: file.type }) === 'video');
   const poster = $derived(isVideo ? capturePosterOf(file) : undefined);
+  /**
+   * The `<video>` holds its first frame. Until then it is transparent: the Android WebView draws its
+   * own grey play button inside an element with no frame, and this tile has no glyph of its own.
+   */
+  let videoReady = $state(false);
   /** The poster's object URL, made and revoked with the poster it shows. */
   let posterUrl = $state<string | null>(null);
 
@@ -57,7 +62,9 @@
     muted
     playsinline
     preload="metadata"
-    class="h-full w-full object-cover {className}"
+    class="h-full w-full object-cover {videoReady ? '' : 'opacity-0'} {className}"
+    onloadstart={() => (videoReady = false)}
+    onloadeddata={() => (videoReady = true)}
   ></video>
 {:else}
   <img {src} {alt} class="h-full w-full object-cover {className}" />

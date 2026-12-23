@@ -50,4 +50,15 @@ describe('PickedMediaPreview', () => {
     expect(target.querySelector('video')?.getAttribute('src')).toBe('blob:file#t=0.1');
     expect(target.querySelector('[data-picked-media-poster]')).toBeNull();
   });
+
+  it('keeps the video transparent until its first frame, so no engine play glyph shows', () => {
+    const target = render(new File(['clip'], 'clip.mp4', { type: 'video/mp4' }));
+    const video = target.querySelector('video')!;
+    expect(video.classList.contains('opacity-0')).toBe(true);
+
+    video.dispatchEvent(new Event('loadeddata'));
+    flushSync();
+
+    expect(video.classList.contains('opacity-0')).toBe(false);
+  });
 });
