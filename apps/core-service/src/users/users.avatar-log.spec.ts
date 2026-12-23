@@ -8,6 +8,7 @@ import type { ProfileCorrectionService } from './profile-correction.service';
 import type { AlumniMergeService } from './alumni-merge.service';
 import type { AccountErasureService } from '../account-erasure/account-erasure.service';
 import { mintAvatarToken } from '../auth/avatar-token';
+import { avatarAccessTally } from './avatar-access-tally';
 
 /**
  * `GET /users/:id/avatar` - ONE `[AVATAR]` line per request, whatever the outcome. Status codes are
@@ -23,6 +24,7 @@ describe('GET /users/:id/avatar logging', () => {
   let savedEnv: NodeJS.ProcessEnv;
 
   beforeEach(() => {
+    avatarAccessTally.drain();
     info = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {});
     warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     savedEnv = { ...process.env };
@@ -120,6 +122,17 @@ describe('GET /users/:id/avatar logging', () => {
       expect(String(info.mock.calls[0][0])).toMatch(
         /^\[AVATAR\] outcome=served status=200 ms=\d+ target=abcdef01 access=unsigned via=nginx origin=native$/
       );
+    });
+
+    it('every [AVATAR] line is also counted in the per-day tally, by the same classification', async () => {
+      await run(IMAGE_OUTCOME, undefined, { headers: { 'x-real-ip': '203.0.113.7' } });
+      await run(IMAGE_OUTCOME, undefined, { token: mintAvatarToken(SID)! });
+      await run(IMAGE_OUTCOME, undefined, {});
+      const rows = avatarAccessTally
+        .drain()
+        .map((r) => `${r.access}/${r.via}/${r.origin}=${r.count}`)
+        .sort();
+      expect(rows).toEqual(['signed/-/-=1', 'unsigned/direct/none=1', 'unsigned/nginx/none=1']);
     });
 
     it('an unsigned request from inside the network names itself via=direct origin=none', async () => {
