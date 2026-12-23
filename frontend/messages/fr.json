@@ -9193,7 +9193,7 @@
   "admin_vss_name": "Nom du dispositif",
   "admin_vss_root": "Référent salarié",
   "admin_vss_demonstration": "Démonstration",
-  "admin_vss_demonstration_hint": "Une démonstration sert à essayer l'outil : elle affiche un bandeau et n'est pas faite pour de vrais témoignages. Laissez désactivé pour un vrai dispositif, qui s'ouvrira avec une prochaine mise à jour de l'application.",
+  "admin_vss_demonstration_hint": "Une démonstration sert à essayer l'outil : elle affiche un bandeau et n'est pas faite pour de vrais témoignages. Laisse désactivé pour un vrai dispositif, qui s'ouvrira avec une prochaine mise à jour de l'application.",
   "admin_vss_create": "Créer le dispositif",
   "admin_vss_confirm": "Créer « {name} » avec {root} comme référent salarié ? Ce choix est public et définitif.",
   "admin_vss_created": "Dispositif créé. {root} doit maintenant l'ouvrir depuis son téléphone.",
