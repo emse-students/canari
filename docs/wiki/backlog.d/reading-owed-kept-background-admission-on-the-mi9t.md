@@ -1,6 +1,8 @@
-## P2 - Reading owed - Android: a background admission that cannot run is kept and replayed once, never dropped
+## P2 - Android reading, remaining: the kept admission ends admitted, and a clean 3-push herd
 
-target: 1.12.3
+target: 1.12.4
+
+Kept/replayed half PASSED on 2026-12-23 (evidence in [chat-delivery-mls-background-welcome.md](../services/chat-delivery-mls-background-welcome.md#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19)); the admission end waits on the stale-base slice ([entry](mls-background-admission-of-a-stranded-new-device.md)); not a regression.
 
 _2026-12-21: retargeted from `1.12.1` by the lead (not a regression: the mechanism is new in 1.12.1 and its unit tests pass). The reading needs the API withheld from ONE device while its push channel stays up; the Mi 9T cannot do that without root, and the rig has no per-device proxy yet. The missing gate is that proxy in `tools/cross-client-harness` (answers held for one device id), planned with this entry._
 
