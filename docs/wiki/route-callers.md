@@ -25,7 +25,7 @@ two lists below through `.github/scripts/lib/route-callers.mjs` and fails on:
 | `core-service`, `social-service`, `chat-delivery-service`, `media-service` (NestJS) | each non-spec file with `@Controller(prefix)`, its `@Get/Post/Put/Patch/Delete/All(path)` decorators, comments stripped, under the global prefix `api` that each `main.ts` sets (asserted: a service that drops it fails) | 118 + 529 + 135 + 50    |
 | `chat-gateway`, `call-service` (Axum)                                               | the production router of `main.rs`, from the first `Router::new()` to its `.with_state(` (the later routers are tests')                                                                                                   | 7 + 2                   |
 
-841 routes in all (after the removals below). The enumerator also asserts that every `@Controller(` of a file is one the parser read, so an argument shape it does not know fails loudly instead of dropping a controller. The decision NOT to boot the Nest module graph (the way `route-params.coverage.spec.ts`
+836 routes in all (after the removals below). The enumerator also asserts that every `@Controller(` of a file is one the parser read, so an argument shape it does not know fails loudly instead of dropping a controller. The decision NOT to boot the Nest module graph (the way `route-params.coverage.spec.ts`
 does) is speed: the scan takes about two seconds and needs no database. The cost is that a route
 registered by a means other than a decorator is invisible; none exists today, and `grep` for
 `httpAdapter` or `app.get(` in a `main.ts` is the check when one is added.
@@ -63,7 +63,7 @@ HTTP path.
 - **Loose on purpose in one direction.** Rules 2 to 4 can call a route "called" because of a
   coincidence of words, never the other way round except for concatenation. So a green run is a
   floor, not a proof, and every ORPHAN is read by hand before it is believed: the 33 the scan reported after the review of #5230 were
-  each checked against `git log -S` and the code, and 27 of them are declared below with evidence.
+  each checked against `git log -S` and the code: 27 are declared below, 5 were removed after it, 1 awaits a screen.
 - **Callers outside this repository.** MiGallery, Sky, Le Cercle and Portail-etu call some routes;
   their repositories are not scanned, so those routes are exceptions of category `public-api` that name
   the caller repository.
@@ -74,7 +74,7 @@ Category is one of `external-callback`, `internal-service`, `operations-tool`, `
 its removal condition from [legacy compatibility](legacy-compatibility.md)), `public-api` (carries
 `callerRepo`), `edge-alias`, `built-indirectly` (carries `evidence`). The list is
 `.github/scripts/lib/route-callers-exceptions.mjs`; an entry may carry `evidence: { file, includes }`, which
-the test re-reads.
+the test re-reads. The public-api entries cite what this repository holds of the caller (the `createRemoteJWKSet` call in `libs/handoff`, the wiki page of the showcase or of the Cercle link), and the edge alias cites the nginx `location /api/call`; the sibling repositories themselves are not scanned.
 
 | Route                                                                                                                                                                                   | Category                                           | Why                                                                                                |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -103,24 +103,24 @@ deleted in the pull request that added this gate, with its service code, its tes
 | `GET /api/users/canaquiz-characters`                                                          | never called                                                                   | can return with a caller (the in-game drawing of other players)                                                               |
 | `PUT /api/calls/sfu/tracks/close`                                                             | never called                                                                   | the Cloudflare leg never built the client side                                                                                |
 | `GET /api/posts/health`                                                                       | nothing probes it (the services' `/api/health` is what compose and nginx read) |                                                                                                                               |
+| `POST /api/mls/kick-stale-user`                                                               | never called (`kick-stale-device` is)                                          | the shared `deactivateDeviceMembership` stays, `kick-stale-device` uses it                                                    |
+| `POST /api/channels/roles`                                                                    | the client stopped offering it 2026-08-20                                      | `ChannelService.createRole` went; the grant bound stays pinned through `setRoleBasePermission` and the assignment specs       |
+| `POST /api/media/internal/promote-public`                                                     | a one-off repair of group avatars (2026-10-02)                                 | the repair is done                                                                                                            |
+| `GET /api/forms/:id/submission`                                                               | builds before `1.8.0`                                                          | `getSubmission` went; the legacy row is closed                                                                                |
+| `GET /api/associations/categories`                                                            | builds older than the per-map carte zones                                      | dropping `association_categories` is a held migration, planned in `held-migrations-and-dead-schema`                           |
 
 `PUT /api/associations/:id/lydia-business-key` is **not served** on `main` (the paste routes left with
 #4256): the Lydia admin-token chantier adds its own route and its own caller, and the gate holds it to one.
 
 ## Orphans to decide (owner, 2026-12-23)
 
-Left in the file as `ORPHANS_TO_DECIDE` so the gate lands green, NOT decided; the backlog entry
-[route-callers-orphans](backlog.d/route-callers-orphans.md) empties the list. **Never add a new one:** a new
+One route stays in `ORPHANS_TO_DECIDE`: the lead keeps it because it gets a screen (the space moderation list); the backlog entry
+[route-callers-orphans](backlog.d/route-callers-orphans.md) is the screen or the removal. **Never add a new one:** a new
 route needs its caller, or an exception with a reason, in the pull request that adds it.
 
-| Route                                     | Service       | What was found                                                                                                                          | Recommendation                                                          |
-| ----------------------------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `POST /api/mls/kick-stale-user`           | chat-delivery | resets every device of a user to pending; no caller (`kick-stale-device` is called); MLS membership code                                | remove, in a change reviewed as MLS code                                |
-| `POST /api/channels/roles`                | social        | creates a custom role; the client stopped offering it on 2026-08-20; its service method carries the role-grant bound and security specs | remove with `createRole`, keeping the specs the other routes still need |
-| `GET /api/posts/space-pins/:spaceId`      | social        | the governor's list of a space's pins; the pin and unpin routes have a screen, the list never did                                       | add it to the space moderation screen, or remove                        |
-| `POST /api/media/internal/promote-public` | media         | a one-off repair of group avatars (2026-10-02); nothing calls it                                                                        | remove: the repair is done                                              |
-| `GET /api/forms/:id/submission`           | social        | the `myAnswers` fallback of builds before `1.8.0`; the floor is `1.12.0`                                                                | remove with `getSubmission`, close its row of the legacy table          |
-| `GET /api/associations/categories`        | social        | answers `[]` for builds older than the per-map carte zones; the floor is past them                                                      | remove, with the held drop of `association_categories`                  |
+| Route                                | Service | What was found                                                                                    | Recommendation                                   |
+| ------------------------------------ | ------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| `GET /api/posts/space-pins/:spaceId` | social  | the governor's list of a space's pins; the pin and unpin routes have a screen, the list never did | add it to the space moderation screen, or remove |
 
 ## Adding a route
 

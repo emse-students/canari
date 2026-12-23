@@ -19,7 +19,7 @@ import {
 /**
  * ROLE CHANGES ARE BOUNDED BY THE ACTOR'S OWN PERMISSIONS.
  *
- * Role management (`role.manage`) lets a member assign roles, create them and edit what they grant.
+ * Role management (`role.manage`) lets a member assign roles and edit what they grant.
  * Each of those is a grant, so each asks `actorMayGrantRole`, the definition an invitation asks:
  *
  *  - an assignment may hand out only a role within the actor's permissions, and may not touch a
@@ -27,7 +27,6 @@ import {
  *  - the permission editor may not add a permission the actor does not hold, nor edit a role that
  *    grants more than the actor holds - their OWN role included, which is how a bound with a hole
  *    for oneself would be walked round;
- *  - a new role may grant only what its creator holds.
  *
  * `workspace.manage` holds every permission, so an administrator keeps all of it.
  */
@@ -219,52 +218,6 @@ describe('role changes bounded by the actor', () => {
         await outcome(service.setRoleBasePermission('r-mod', 'u-admin', P.MANAGE_WORKSPACE, true))
       ).toBe('allowed');
       expect(permsOf('r-mod')).toContain(P.MANAGE_WORKSPACE);
-    });
-  });
-
-  describe('creating a role', () => {
-    it('ranks a new role just above the base role, whatever the body says', async () => {
-      // The column has no default, so a role saved without one could not be stored at all; and the
-      // rank is the server's, because the lowest role is what joining grants and the highest one
-      // decides who is promoted when a community loses its last administrator.
-      const { service, roleRepo } = makeService();
-      await service.createRole({
-        workspaceId: WS,
-        name: 'Aide',
-        priority: 1000,
-        permissions: [P.INVITE_MEMBERS],
-        actorUserId: 'u-mgr',
-      } as never);
-      expect(roleRepo.save).toHaveBeenCalledWith(expect.objectContaining({ priority: 11 }));
-    });
-
-    it('refuses a role granting what its creator lacks', async () => {
-      const { service, roleRepo } = makeService();
-      expect(
-        await outcome(
-          service.createRole({
-            workspaceId: WS,
-            name: 'Sous-admin',
-            permissions: [P.MANAGE_WORKSPACE],
-            actorUserId: 'u-mgr',
-          } as never)
-        )
-      ).toBe(BOUND);
-      expect(roleRepo.save).not.toHaveBeenCalled();
-    });
-
-    it('lets a role manager create a role within their permissions', async () => {
-      const { service } = makeService();
-      expect(
-        await outcome(
-          service.createRole({
-            workspaceId: WS,
-            name: 'Aide',
-            permissions: [P.INVITE_MEMBERS],
-            actorUserId: 'u-mgr',
-          } as never)
-        )
-      ).toBe('allowed');
     });
   });
 });

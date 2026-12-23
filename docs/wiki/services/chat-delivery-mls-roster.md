@@ -8,12 +8,12 @@ is not the MLS commit protocol ([mls-protocol](../protocols/mls-protocol.md)).
 
 ## Where it lives
 
-| What | Where |
-| --- | --- |
-| Roster and seats | `dm_group_members`, `dm_device_group_memberships` (`status`, `kickedAt`, `skippedReason`, `admittedAtEpoch`, `awaitingAdmission`), `controllers/members.controller.ts`, `controllers/invitations.controller.ts`, `utils/group-membership.ts` |
-| Creator bootstrap | `dm_groups."createdBy"` (migration `042_group_created_by.sql`), `isCreationBootstrap`, `writePendingSeats` |
-| Skipped reasons | `utils/skipped-key-package-reason.ts`, migration `063_device_group_membership_skipped_reason.sql` |
-| Link asks | `utils/join-ask-announce.ts`, `services/addressing.ts` (`publishIfAddressable`, `JOIN_ASK_CAPABILITY`) |
+| What              | Where                                                                                                                                                                                                                                        |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Roster and seats  | `dm_group_members`, `dm_device_group_memberships` (`status`, `kickedAt`, `skippedReason`, `admittedAtEpoch`, `awaitingAdmission`), `controllers/members.controller.ts`, `controllers/invitations.controller.ts`, `utils/group-membership.ts` |
+| Creator bootstrap | `dm_groups."createdBy"` (migration `042_group_created_by.sql`), `isCreationBootstrap`, `writePendingSeats`                                                                                                                                   |
+| Skipped reasons   | `utils/skipped-key-package-reason.ts`, migration `063_device_group_membership_skipped_reason.sql`                                                                                                                                            |
+| Link asks         | `utils/join-ask-announce.ts`, `services/addressing.ts` (`publishIfAddressable`, `JOIN_ASK_CAPABILITY`)                                                                                                                                       |
 
 ## How it works today
 
@@ -30,7 +30,7 @@ row records no inviter, so any admitted member may write a reason on any pending
 [The hourly stranded report](chat-delivery-mls-reports.md#stranded-seats) reads it.
 
 **`kickedAt`** answers one question: was this device's leaf removed with a promise to add it back? It
-is set by `kick-stale-device` and `kick-stale-user` (one instant per batch) and cleared by
+is set by `kick-stale-device` and cleared by
 `queueWelcome`, `activateDeviceMembership` and `updateInvitationStatus('active')`. A demotion to
 `pending` does not clear it. Rows older than the column read as never kicked.
 

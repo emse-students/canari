@@ -26,7 +26,6 @@
     "InvitationsController.createGroupInvite",
     "InvitationsController.forceLeave",
     "InvitationsController.kickStaleDevice",
-    "InvitationsController.kickStaleUser",
     "InvitationsController.reportSkippedKeyPackages",
     "InvitationsController.updateInvitationStatus",
     "LocksController.acquireAddLock",

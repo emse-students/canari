@@ -8,15 +8,15 @@ nothing afterwards. Retention classes themselves are on [media-retention](media-
 
 ## Where it lives
 
-| What | Where |
-| --- | --- |
-| Erased-owner record and refusal | `apps/media-service/src/media/erased-owners.ts`, `user-id.ts`; `media.service.ts` (`removeAllOwnedBy`, `admitUploader`, `registerUnlessErased`, `forgetLapsedErasedOwners`, `reapplyErasures`) |
-| Member-token dating of a form file | `access-token.ts` (`datingAccessToken`), `media.controller.ts` |
-| Orphan reconciler | `orphan-reclaim.ts`, `media.service.ts` `reclaimOrphans` |
-| Public-asset delete, reservation, ownership | `media.service.ts` (`removePublicAssets`, `reserveAssetDeletes`, `promoteToPublicAssets`, `retryPendingDeletes`), routes `internal/public-asset-delete`, `public-asset-reservation`, `owned`, `owned-public`, `promote-public` |
-| Delete outbox, daily public-image reclaim | `apps/social-service/src/internal/media-delete-outbox.ts` (`queueMediaDeletes`, `MediaDeleteOutbox.drain`, `@Cron('41 * * * *')` and `@Cron('27 3 * * *')`) |
-| Classification pass | `apps/social-service/src/internal/unclassified-media-pass.{controller,service}.ts` |
-| Ownership of public uploads | `apps/social-service/src/internal/public-media-ownership.ts` |
+| What                                        | Where                                                                                                                                                                                          |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Erased-owner record and refusal             | `apps/media-service/src/media/erased-owners.ts`, `user-id.ts`; `media.service.ts` (`removeAllOwnedBy`, `admitUploader`, `registerUnlessErased`, `forgetLapsedErasedOwners`, `reapplyErasures`) |
+| Member-token dating of a form file          | `access-token.ts` (`datingAccessToken`), `media.controller.ts`                                                                                                                                 |
+| Orphan reconciler                           | `orphan-reclaim.ts`, `media.service.ts` `reclaimOrphans`                                                                                                                                       |
+| Public-asset delete, reservation, ownership | `media.service.ts` (`removePublicAssets`, `reserveAssetDeletes`, `retryPendingDeletes`), routes `internal/public-asset-delete`, `public-asset-reservation`, `owned`, `owned-public`            |
+| Delete outbox, daily public-image reclaim   | `apps/social-service/src/internal/media-delete-outbox.ts` (`queueMediaDeletes`, `MediaDeleteOutbox.drain`, `@Cron('41 * * * *')` and `@Cron('27 3 * * *')`)                                    |
+| Classification pass                         | `apps/social-service/src/internal/unclassified-media-pass.{controller,service}.ts`                                                                                                             |
+| Ownership of public uploads                 | `apps/social-service/src/internal/public-media-ownership.ts`                                                                                                                                   |
 
 ## How it works today
 
@@ -94,8 +94,7 @@ object survives and a failed delete is retried.
 - **Vault documents** are created only from an object the caller uploaded, checked before `association` is applied.
 - **Daily public-image reclaim** (03:27): lists `GET internal/public-images`, keeps what a row cites, skips images
   under 7 days, queues the rest; dry run unless `MEDIA_RECLAIM_APPLY=1`.
-- **Promotion** (`internal/promote-public`): promotes only blobs that decode as JPEG, PNG or WebP, under the content
-  type the decoder reports; refused ids are returned and logged.
+- **Promotion** (`internal/promote-public`) was a one-off repair of avatars stored behind the JWT route; removed 2026-12-23.
 
 ### The orphan reconciler
 

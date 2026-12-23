@@ -28,7 +28,7 @@ import { RevokedDevice } from '../entities/revoked-device.entity';
  * | Path | Redis SREM | `kickedAt` | Inserts if absent |
  * | --- | --- | --- | --- |
  * | `kickStaleDevice` | written | set | no |
- * | `kickStaleUser` | **never written** | set | no |
+ * | `kickStaleUser` (route removed 2026-12-23) | **never written** | set | no |
  * | `detectStaleDevices` (cron) | written | left as is | no |
  * | `updateInvitationStatus` demotion | **never written** | left as is | yes - none of the four since 2026-10-25 |
  *
@@ -281,26 +281,6 @@ describe('the KICK and INVITATION_STATUS doors', () => {
     controller = module.get(InvitationsController);
   });
 
-  it('kick-stale-user delegates EVERY device, which is how the missing SREM disappears', async () => {
-    deviceGroupRepo.find.mockResolvedValue([
-      { userId: 'u1', deviceId: 'd1', groupId: 'g1' },
-      { userId: 'u1', deviceId: 'd2', groupId: 'g1' },
-    ]);
-
-    const answer = await controller.kickStaleUser({ userId: 'u1', groupId: 'g1' }, 'u1');
-
-    expect(messaging.deactivateDeviceMembership).toHaveBeenCalledTimes(2);
-    expect(messaging.deactivateDeviceMembership).toHaveBeenCalledWith(
-      'u1',
-      'd1',
-      'g1',
-      expect.objectContaining({ tag: 'KICK_USER' })
-    );
-    // The local batch save is what left both devices in the routing set; it must be gone.
-    expect(deviceGroupRepo.save).not.toHaveBeenCalled();
-    expect(answer.affected).toBe(2);
-  });
-
   it('kick-stale-device delegates, and stops writing the routing set itself', async () => {
     deviceGroupRepo.findOne.mockResolvedValue({ userId: 'u1', deviceId: 'd1', groupId: 'g1' });
 
@@ -318,26 +298,9 @@ describe('the KICK and INVITATION_STATUS doors', () => {
     expect(deviceGroupRepo.save).not.toHaveBeenCalled();
   });
 
-  it('the kicks name the row they read, and count only what was demoted', async () => {
-    deviceGroupRepo.find.mockResolvedValue([
-      { id: 's1', userId: 'u1', deviceId: 'd1', groupId: 'g1' },
-      { id: 's2', userId: 'u1', deviceId: 'd2', groupId: 'g1' },
-    ]);
+  it('the kick names the row it read, and counts nothing for one deleted since', async () => {
     // d2's row was deleted between the read and the write.
-    messaging.deactivateDeviceMembership.mockImplementation(
-      async (_u: string, d: string) => d === 'd1'
-    );
-
-    const user = await controller.kickStaleUser({ userId: 'u1', groupId: 'g1' }, 'u1');
-
-    expect(user).toMatchObject({ affected: 1, devices: [{ deviceId: 'd1', groupId: 'g1' }] });
-    expect(messaging.deactivateDeviceMembership).toHaveBeenCalledWith(
-      'u1',
-      'd2',
-      'g1',
-      expect.objectContaining({ seatId: 's2' })
-    );
-
+    messaging.deactivateDeviceMembership.mockResolvedValue(false);
     deviceGroupRepo.findOne.mockResolvedValue({
       id: 's2',
       userId: 'u1',

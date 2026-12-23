@@ -75,8 +75,8 @@ one space, else left with no space and offline; an ambiguous live map is taken o
 
 ## Editing is desktop-only, and viewing is not
 
-Asked for on 2026-08-27: *"j'aimerais rendre l'edition impossible sur mobile, trop complexe, il faut
-ne la rendre possible que sur le PC."* Arranging bubbles means dragging and resizing objects a finger
+Asked for on 2026-08-27: _"j'aimerais rendre l'edition impossible sur mobile, trop complexe, il faut
+ne la rendre possible que sur le PC."_ Arranging bubbles means dragging and resizing objects a finger
 covers while it moves them, on a poster wider than any phone.
 
 **The predicate is the POINTER, never the viewport** (`isCoarsePointerDevice`, `(pointer: coarse)`):
@@ -92,8 +92,8 @@ which otherwise leads straight into an editor that cannot be used.
 
 ## The editor fills the window (owner, 2026-11-11)
 
-The owner's verdict on the old editor: *"des boutons partout, de gros toggles, et en meme temps ca
-ne prend qu'une petite partie de l'ecran"*. It was reworked in depth (`routes/admin/carte/[id]`):
+The owner's verdict on the old editor: _"des boutons partout, de gros toggles, et en meme temps ca
+ne prend qu'une petite partie de l'ecran"_. It was reworked in depth (`routes/admin/carte/[id]`):
 
 - **Full window.** The page is portalled to the body at `--z-page-overlay` (the old "full page"
   mode, now the only mode; a portal because `.page-scroll-wrap` is a containing block, so a
@@ -161,16 +161,16 @@ the map's author, not a property of the association.
 
 What each former reader became:
 
-| Reader | Now |
-| --- | --- |
-| The category manager on `/admin/carte` | Removed; the Zones panel of each editor |
-| The category picker in an association's settings | Removed; the zone is chosen in the map's Associations panel |
+| Reader                                                            | Now                                                                                        |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| The category manager on `/admin/carte`                            | Removed; the Zones panel of each editor                                                    |
+| The category picker in an association's settings                  | Removed; the zone is chosen in the map's Associations panel                                |
 | `Association.categoryId` (entity, projection, update rights, DTO) | Removed from the code; an old build's `categoryId` in a PATCH is stripped by the whitelist |
-| `GET /api/associations/categories` | A shim answering `[]`, logged `[LEGACY]` ([legacy-compatibility](legacy-compatibility.md)) |
-| The poster model (`buildPosterModel`) and the directory groups | The map's zones and entries |
-| The per-bubble `categoryOverride` in the layout | Folded into the entry's zone by 147; still parsed, never written |
-| The dev seed (`tools/dev-seed`) | Writes neither the table nor the column any more |
-| The public API, search, the exports, the portail | Never read it - nothing to change |
+| `GET /api/associations/categories`                                | REMOVED 2026-12-23 (it was a shim answering `[]`)                                          |
+| The poster model (`buildPosterModel`) and the directory groups    | The map's zones and entries                                                                |
+| The per-bubble `categoryOverride` in the layout                   | Folded into the entry's zone by 147; still parsed, never written                           |
+| The dev seed (`tools/dev-seed`)                                   | Writes neither the table nor the column any more                                           |
+| The public API, search, the exports, the portail                  | Never read it - nothing to change                                                          |
 
 The table and the column stay in the schema until a later migration drops them, once a stable that no
 longer reads them is the oldest one served ([backlog](backlog.d/held-migrations-and-dead-schema.md#p3---drop-association_categories-and-associationscategoryid-left-in-the-schema-by-migration-147)).
@@ -248,26 +248,26 @@ PDF was exported from the prod editor (31 associations) in a SEPARATE Chrome (ow
 resolved geometry the poster draws. **Export with the tab in the FOREGROUND** - see "A capture cannot
 wait for an animation frame" below.
 
-| # | Decision (user, 2026-09-27) |
-| --- | --- |
-| D1 | The poster is printed on A0, and only A0; no format picker. |
-| D2 | Autosave stays; a badge says when the live map differs from the saved one, and only an explicit "Mettre à jour la version en ligne" republishes. |
-| D3 | Unpublishing is its own confirmed action ("Retirer du portail"); being live is a status. |
-| D4 | Member text leaves the unit's scale - superseded by D12/D13. |
-| D5 | The directory lists every member, without "(Membre)". |
-| D6 | The blob email stays, raised to the A0 floor. |
-| D7 | Overlaps are WARNED, never moved. |
-| D8 | The raster goes to ~150 dpi on A0 whatever the cost; the cost is measured, not re-decided. |
-| D9 | The PDF line-break fix shipped first, in its own PR, re-verified on all three exports. |
-| D10 | An association with no member stays on the poster, and the editor says so. |
-| D11 | One PR per group, a dev pre-release measured by the agent, then the user's look. |
-| D12 | Card text grows only as far as the crown clears; the smallest units reach ~7-8 pt, accepted. |
-| D13 | ONE name size per UNIT, not per poster and not per card. |
-| D14 | The published fingerprint covers the layout AND the content; the badge lighting up on a roster change is accepted. |
-| D15 | "Membre" is dropped in the directory and KEPT on a bureau card. |
-| D16 | The generic roles are exactly four: Membre, Member, Adherent, Adherente (case and accents ignored). |
-| D17 | An overlap is never raised at publish time. |
-| D18 | The dev pre-release was canari-64's to cut; the chantier cut none of its own. |
+| #   | Decision (user, 2026-09-27)                                                                                                                      |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| D1  | The poster is printed on A0, and only A0; no format picker.                                                                                      |
+| D2  | Autosave stays; a badge says when the live map differs from the saved one, and only an explicit "Mettre à jour la version en ligne" republishes. |
+| D3  | Unpublishing is its own confirmed action ("Retirer du portail"); being live is a status.                                                         |
+| D4  | Member text leaves the unit's scale - superseded by D12/D13.                                                                                     |
+| D5  | The directory lists every member, without "(Membre)".                                                                                            |
+| D6  | The blob email stays, raised to the A0 floor.                                                                                                    |
+| D7  | Overlaps are WARNED, never moved.                                                                                                                |
+| D8  | The raster goes to ~150 dpi on A0 whatever the cost; the cost is measured, not re-decided.                                                       |
+| D9  | The PDF line-break fix shipped first, in its own PR, re-verified on all three exports.                                                           |
+| D10 | An association with no member stays on the poster, and the editor says so.                                                                       |
+| D11 | One PR per group, a dev pre-release measured by the agent, then the user's look.                                                                 |
+| D12 | Card text grows only as far as the crown clears; the smallest units reach ~7-8 pt, accepted.                                                     |
+| D13 | ONE name size per UNIT, not per poster and not per card.                                                                                         |
+| D14 | The published fingerprint covers the layout AND the content; the badge lighting up on a roster change is accepted.                               |
+| D15 | "Membre" is dropped in the directory and KEPT on a bureau card.                                                                                  |
+| D16 | The generic roles are exactly four: Membre, Member, Adherent, Adherente (case and accents ignored).                                              |
+| D17 | An overlap is never raised at publish time.                                                                                                      |
+| D18 | The dev pre-release was canari-64's to cut; the chantier cut none of its own.                                                                    |
 
 **D8's cost, measured 2026-11-14** (dev `1.6.12-alpha.2`, desktop Chrome at 1440 px, the tab in the
 foreground, the one carte dev holds): "Export to PDF" to a finished download in **2.9 s**, the tab's
@@ -318,18 +318,18 @@ editor.
   auto-populates one bubble per asso pre-grouped by category; renders bubbles + president
   polaroids + a themed text directory; theme picker + background image/scrim; PDF export via
   snapdom. Files: `frontend/src/lib/carte/theme.ts` (3 `CarteTheme` presets colorful/dark/minimal
-  + `resolveCarteTheme`), `frontend/src/lib/carte/generator.ts` (`PosterLayout` persisted shape +
-  `buildPosterModel` grouping + president detection by role containing "presid"),
-  `frontend/src/lib/carte/export.ts` (`exportPosterPdf` = rasterize + jsPDF landscape/paginate),
-  `frontend/src/lib/components/carte/PosterCanvas.svelte` (the fixed-1600px DOM that is BOTH the
-  preview and the snapdom capture target; initials-behind fallback for broken logo/avatar imgs,
-  whose `<img>` is REMOVED rather than hidden on `error`),
-  and the rewritten `/admin/carte/[id]/+page.svelte` (loads project + categories + associations +
-  rosters, scaled preview via `transform: scale`, Save persists `{version,theme,background}` into
-  `project.layout`, Export PDF). Removed the `carte_editor_coming_soon` i18n key; added the
-  `carte_poster_subtitle`/`carte_directory_heading`/`carte_theme_*`/`carte_background_*`/
-  `carte_scrim_label`/`carte_save_*`/`carte_export_*`/`carte_zone_uncategorized`/`carte_empty`/
-  `carte_settings_heading`/`carte_generated_note` keys (FR+EN). No editing/drag yet (that is P2).
+  - `resolveCarteTheme`), `frontend/src/lib/carte/generator.ts` (`PosterLayout` persisted shape +
+    `buildPosterModel` grouping + president detection by role containing "presid"),
+    `frontend/src/lib/carte/export.ts` (`exportPosterPdf` = rasterize + jsPDF landscape/paginate),
+    `frontend/src/lib/components/carte/PosterCanvas.svelte` (the fixed-1600px DOM that is BOTH the
+    preview and the snapdom capture target; initials-behind fallback for broken logo/avatar imgs,
+    whose `<img>` is REMOVED rather than hidden on `error`),
+    and the rewritten `/admin/carte/[id]/+page.svelte` (loads project + categories + associations +
+    rosters, scaled preview via `transform: scale`, Save persists `{version,theme,background}` into
+    `project.layout`, Export PDF). Removed the `carte_editor_coming_soon` i18n key; added the
+    `carte_poster_subtitle`/`carte_directory_heading`/`carte_theme_*`/`carte_background_*`/
+    `carte_scrim_label`/`carte_save_*`/`carte_export_*`/`carte_zone_uncategorized`/`carte_empty`/
+    `carte_settings_heading`/`carte_generated_note` keys (FR+EN). No editing/drag yet (that is P2).
 - **P2 - Editor** (DONE, gates green; browser-verify pending): the poster is now a freeform
   absolute canvas. `frontend/src/lib/carte/layout.ts` adds `PositionedBubble` (x/y/scale/z +
   colorOverride/showPresident), `seedBubbleLayout` (auto-grid from the P1 zones), `mergeBubbleLayout`
@@ -398,14 +398,14 @@ editor.
     Removed the "N associations" subtitle. Removed the doodle + background-blob decoration kinds (deleted
     `doodles.ts` + `blobs.ts`; `Decoration` is now just `TextDecoration` - free text is kept). Fixed the drag
     bug where a component only dropped on the next click: native image drag is suppressed (`draggable=false`
-    + `-webkit-user-drag:none` on every img) and `beginMove`/`beginResize` call `preventDefault()` +
-    `setPointerCapture()`. No migration (layout stays an opaque JSON blob; `layout.theme` is now ignored).
-    **CORRECTION PENDING (user 2026-07-17):** the editor "fullscreen" toggle currently uses the Fullscreen
-    API (hides the whole browser). **DONE:** replaced with an in-app **"pleine page"** overlay - an
-    `isFullPage` `$state` boolean toggling `fixed inset-0 z-50 overflow-auto bg-cn-bg p-5` on the editor grid
-    (browser chrome stays); dropped `requestFullscreen`/`exitFullscreen`, the `fullscreenchange` `$effect` and
-    the `editorEl` bind; renamed i18n `carte_fullscreen_*` -> `carte_fullpage_*` (FR "Pleine page"/"Quitter la
-    pleine page", EN "Full page"/"Exit full page"). Everything else in Step 1 verified good by the user.
+    - `-webkit-user-drag:none` on every img) and `beginMove`/`beginResize` call `preventDefault()` +
+      `setPointerCapture()`. No migration (layout stays an opaque JSON blob; `layout.theme` is now ignored).
+      **CORRECTION PENDING (user 2026-07-17):** the editor "fullscreen" toggle currently uses the Fullscreen
+      API (hides the whole browser). **DONE:** replaced with an in-app **"pleine page"** overlay - an
+      `isFullPage` `$state` boolean toggling `fixed inset-0 z-50 overflow-auto bg-cn-bg p-5` on the editor grid
+      (browser chrome stays); dropped `requestFullscreen`/`exitFullscreen`, the `fullscreenchange` `$effect` and
+      the `editorEl` bind; renamed i18n `carte_fullscreen_*` -> `carte_fullpage_*` (FR "Pleine page"/"Quitter la
+      pleine page", EN "Full page"/"Exit full page"). Everything else in Step 1 verified good by the user.
   - **Step 2 - Export (agenda DONE; carte deferred to Step 3):** GOAL: keep a STANDARD page format (so it
     prints on real A4/A2 with no added borders) AND make the CONTENT the exact right ratio so it fills the
     page with NO distortion and NO white bar.
@@ -430,18 +430,18 @@ editor.
     stop at `bubbleLimitX = STAGE_WIDTH - DIRECTORY_WIDTH` (free text still roams the whole frame), and the
     move clamp gained a `maxY = STAGE_HEIGHT - h0` so units stay in-frame. Each asso is a large
     shape-configurable **blob**: new `carte/shapes.ts` (`CARTE_SHAPES` border-radius catalog of 8 silhouettes
-    + `shapeRadius`/`isShapeKey`/`DEFAULT_SHAPE`), `PositionedBubble` gained `shape` (merged defensively),
-    and the bubble property panel has an 8-swatch shape picker. The blob holds the logo + name + president
-    inside (`showPresident`), and the **bureau** (`PosterBubble.bureau` = asso board members other than the
-    president, from `isAdmin`; since 2026-12-22 that is "holds MANAGE_MEMBERS" (`isBoardMember`), no longer "holds any right") fans out as auto-radial polaroids around it (`RING_RADIUS`, evenly spaced,
-    capped at `MAX_BUREAU`). Seed units start at `SEED_SCALE = 0.6` so a full roster fits as a starting grid;
-    the frame is fixed-height so the editor preview wrapper height is deterministic (`STAGE_HEIGHT * scale`,
-    `stageHeight()`/`canvasHeight` dropped). New i18n `carte_shape_label` + parametrized `carte_shape_option`
-    ({n}). No migration (layout stays an opaque JSON blob; legacy projects reseed shape/scale on open).
-    **BROWSER-VERIFY (snapdom can't run on host):** open a project -> blobs on the left with radial bureau +
-    president inside, directory column lists all members on the right; pick a shape per asso; drag stops
-    before the directory; export -> single STANDARD A2 landscape PDF, content fills the page, no white bar,
-    no distortion, bg to every edge.
+    - `shapeRadius`/`isShapeKey`/`DEFAULT_SHAPE`), `PositionedBubble` gained `shape` (merged defensively),
+      and the bubble property panel has an 8-swatch shape picker. The blob holds the logo + name + president
+      inside (`showPresident`), and the **bureau** (`PosterBubble.bureau` = asso board members other than the
+      president, from `isAdmin`; since 2026-12-22 that is "holds MANAGE_MEMBERS" (`isBoardMember`), no longer "holds any right") fans out as auto-radial polaroids around it (`RING_RADIUS`, evenly spaced,
+      capped at `MAX_BUREAU`). Seed units start at `SEED_SCALE = 0.6` so a full roster fits as a starting grid;
+      the frame is fixed-height so the editor preview wrapper height is deterministic (`STAGE_HEIGHT * scale`,
+      `stageHeight()`/`canvasHeight` dropped). New i18n `carte_shape_label` + parametrized `carte_shape_option`
+      ({n}). No migration (layout stays an opaque JSON blob; legacy projects reseed shape/scale on open).
+      **BROWSER-VERIFY (snapdom can't run on host):** open a project -> blobs on the left with radial bureau +
+      president inside, directory column lists all members on the right; pick a shape per asso; drag stops
+      before the directory; export -> single STANDARD A2 landscape PDF, content fills the page, no white bar,
+      no distortion, bg to every edge.
 
 ## Publishing to the Portail (WP-CARTO-1)
 
@@ -457,14 +457,14 @@ poster draws is computed at publish time**: box positions, font sizes, the burea
 the length-based name shrinking, the per-card widening. The showcase draws those numbers and
 decides nothing.
 
-| | `layout` (editor) | `publication` v2 (showcase) |
-|---|---|---|
-| Coordinates | poster px, 1600 px stage | poster px + the `stage` dims, so the consumer scales once |
-| Silhouettes | shape KEYS into `shapes.ts` | resolved CSS `border-radius` values |
-| Unit | blob + bureau crown + president card + name band | the same, every sub-box resolved |
-| Members | re-resolved live on every open | frozen: `cards[]` per unit + the directory rosters and lines |
-| Palette | `CARTE_STYLE` | a resolved `style` block |
-| Directory | rendered from the model | a resolved panel: rect, heading, zones, rosters |
+|             | `layout` (editor)                                | `publication` v2 (showcase)                                  |
+| ----------- | ------------------------------------------------ | ------------------------------------------------------------ |
+| Coordinates | poster px, 1600 px stage                         | poster px + the `stage` dims, so the consumer scales once    |
+| Silhouettes | shape KEYS into `shapes.ts`                      | resolved CSS `border-radius` values                          |
+| Unit        | blob + bureau crown + president card + name band | the same, every sub-box resolved                             |
+| Members     | re-resolved live on every open                   | frozen: `cards[]` per unit + the directory rosters and lines |
+| Palette     | `CARTE_STYLE`                                    | a resolved `style` block                                     |
+| Directory   | rendered from the model                          | a resolved panel: rect, heading, zones, rosters              |
 
 **Why v1 was replaced.** v1 published fractions of the frame and the blob box alone - so the
 showcase had to invent everything it was not given (where the logo sits inside a blob, how big a
@@ -563,7 +563,7 @@ would put half-arranged layouts online.
 ### Opening a project is not editing it, and being live is not a button
 
 Three things the editor got wrong about its own saving, all reported by the user on 2026-09-27
-(*"le bouton Enregistrer ne publie pas la nouvelle version En ligne"*).
+(_"le bouton Enregistrer ne publie pas la nouvelle version En ligne"_).
 
 **An open used to write the project back.** The debounced autosave was armed by a `hydrated` flag
 set at the end of the load - which is itself a state change, so the timer was scheduled 4 s later
@@ -764,8 +764,8 @@ produce an oversized polaroid.
 `aspect-ratio: 1`.
 
 **Never hand a positional layout a compacted array.** If entry 3 is missing and the array is
-compacted, everything after it renumbers, and the output looks like a correct render of *different
-data* instead of showing the gap - which is the version nobody notices.
+compacted, everything after it renumbers, and the output looks like a correct render of _different
+data_ instead of showing the gap - which is the version nobody notices.
 
 ### One name size per UNIT, grown until the crown stops it
 
@@ -788,10 +788,10 @@ drag; it is valid because the predicate is monotonic - a larger size only ever g
 
 **Measured on the 107 cards of the published map (2026-09-28)**, old rule against new:
 
-| | min | median | max | under 9 pt |
-| --- | --- | --- | --- | --- |
-| published | 4.42 pt | 6.97 pt | 13.71 pt | 91 of 107 |
-| new fit | 5.73 pt | 9.47 pt | 12.81 pt | 46 of 107 |
+|           | min     | median  | max      | under 9 pt |
+| --------- | ------- | ------- | -------- | ---------- |
+| published | 4.42 pt | 6.97 pt | 13.71 pt | 91 of 107  |
+| new fit   | 5.73 pt | 9.47 pt | 12.81 pt | 46 of 107  |
 
 95 cards grew, 3 held, **9 shrank - worst loss 2.11 pt**: a president whose crown is full now shares
 its size with the crowd around it, and the crowd is what the collision stops. Three units stay under
@@ -811,7 +811,7 @@ floor therefore takes the unit scale and divides by it, so the floor is held **o
 
 ### An overlap is reported against the INK, and never repaired
 
-`CARD_WIDTH` x `CARD_HEIGHT` is the seed grid's *cell*, and it is mostly empty: two cells cross long
+`CARD_WIDTH` x `CARD_HEIGHT` is the seed grid's _cell_, and it is mostly empty: two cells cross long
 before anything a reader sees does, so a warning drawn on cells is a warning nobody keeps reading.
 `unitInkShapes()` returns what is drawn instead - the blob, the crown of member cards, the
 president's card - and `findUnitOverlaps()` reports the crossing pairs worst first.

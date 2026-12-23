@@ -93,24 +93,24 @@ Three rules from the user, and they are one design:
 
 ## The three transports - read this before reading any phase
 
-| World | What travels | Who can read it |
-| --- | --- | --- |
-| DM and group | MLS `AppMessage` protobuf, `POST /api/mls/send`. Every MUTATION too - edit, delete, read receipt, pin, reaction removal - as a `SystemMsg{event, data}` sent `silent=true` | members only; the server stores ciphertext |
-| Community channel | REST on social-service + a Redis broadcast relayed by the gateway. Server-held `masterSecret` per epoch, NOT MLS | **the server, in cleartext, INCLUDING message bodies** - every epoch key is `HKDF(masterSecret, ...)` and the secret is a plain Postgres column |
-| Ephemeral | WebSocket JSON: `ping`, `disconnect`, `typing` (`welcome_request` retired 2026-11-01, now HTTP). Nothing else | online peers, now, or never |
+| World             | What travels                                                                                                                                                               | Who can read it                                                                                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| DM and group      | MLS `AppMessage` protobuf, `POST /api/mls/send`. Every MUTATION too - edit, delete, read receipt, pin, reaction removal - as a `SystemMsg{event, data}` sent `silent=true` | members only; the server stores ciphertext                                                                                                      |
+| Community channel | REST on social-service + a Redis broadcast relayed by the gateway. Server-held `masterSecret` per epoch, NOT MLS                                                           | **the server, in cleartext, INCLUDING message bodies** - every epoch key is `HKDF(masterSecret, ...)` and the secret is a plain Postgres column |
+| Ephemeral         | WebSocket JSON: `ping`, `disconnect`, `typing` (`welcome_request` retired 2026-11-01, now HTTP). Nothing else                                                              | online peers, now, or never                                                                                                                     |
 
 ## The ladder
 
-| Token | Meaning |
-| --- | --- |
-| `W1 W2` | the two browsers, both online, nothing else |
-| `+A1` | the phone as a third client |
-| `+push` | FCM, so the phone AND a background, doze or killed state |
-| `+snapshot` | an MLS or app-data snapshot taken **before** the check, because the check breaks something |
-| `+user` | a step no tool here can perform: the owner account's 2FA, the lock-screen pattern, a biometric prompt |
+| Token       | Meaning                                                                                               |
+| ----------- | ----------------------------------------------------------------------------------------------------- |
+| `W1 W2`     | the two browsers, both online, nothing else                                                           |
+| `+A1`       | the phone as a third client                                                                           |
+| `+push`     | FCM, so the phone AND a background, doze or killed state                                              |
+| `+snapshot` | an MLS or app-data snapshot taken **before** the check, because the check breaks something            |
+| `+user`     | a step no tool here can perform: the owner account's 2FA, the lock-screen pattern, a biometric prompt |
 
 **`+user` IS A COST, NOT A BLOCKER - and the user said so in as many words on 2026-08-27:**
-*"je suis la, donc la 2FA, me login, redemarrer le telephone etc est possible."* So a row may not
+_"je suis la, donc la 2FA, me login, redemarrer le telephone etc est possible."_ So a row may not
 be recorded `SKIPPED` on the mere PRICE of a 2FA, a re-login or a phone reboot while a human is at
 the keyboard - ASK for it. That retires the only reason MULTI-3 and MULTI-4 were skipped on
 `0c31be5d`, and it is what makes the eleven `HEAL-NEW-*` rows affordable at all. What `+user` still
@@ -124,22 +124,22 @@ PIN-3 probes the lockout, CORRUPT last because it destroys state. **A second cop
 kept elsewhere and drifted**, sending a run to FWD straight after READ on 2026-08-15. Two orders in
 two places IS the fault; if the order changes, it changes here.
 
-| Tier | What it establishes | Rungs |
-| --- | --- | --- |
-| A - the floor | nothing higher can be interpreted until these hold, and they are re-proved in the SAME session, never cited from a previous one | 0 SETUP, 1 MSG, 2 TYPE |
-| B - a message that already arrived | one delivered message and the states hung off it; each rung adds one mechanism to a path rung 1 proved | 3 READ, 4 MUT, 5 SEARCH, 6 MENTION, 7 FWD |
-| C - the container | the conversation itself changes: members, epochs, existence. Everything here can break a path tier B just proved | 8 GRP, 9 COMM, 10 DEL |
+| Tier                                    | What it establishes                                                                                                                                                      | Rungs                                        |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
+| A - the floor                           | nothing higher can be interpreted until these hold, and they are re-proved in the SAME session, never cited from a previous one                                          | 0 SETUP, 1 MSG, 2 TYPE                       |
+| B - a message that already arrived      | one delivered message and the states hung off it; each rung adds one mechanism to a path rung 1 proved                                                                   | 3 READ, 4 MUT, 5 SEARCH, 6 MENTION, 7 FWD    |
+| C - the container                       | the conversation itself changes: members, epochs, existence. Everything here can break a path tier B just proved                                                         | 8 GRP, 9 COMM, 10 DEL                        |
 | D - several clients, several lifecycles | more than one context of one identity, then the phone, then the phone asleep. A failure here is attributable because A-C fixed what a single online client can get wrong | 11 TAB, 12 MULTI, 13 LIFE, 14 NOTIF, 15 CALL |
-| E - deliberate damage | destructive, ordered by how expensive the way back is. Nothing after a rung here is trusted until its teardown restored the invariant | 16 HEAL, 17 PIN, 18 CORRUPT |
+| E - deliberate damage                   | destructive, ordered by how expensive the way back is. Nothing after a rung here is trusted until its teardown restored the invariant                                    | 16 HEAL, 17 PIN, 18 CORRUPT                  |
 
 ### What the ladder is allowed to contain
 
 Two standing instructions from the user govern the scope, and they are why the ladder covers the
-feature surface rather than the incident history: *"Vraiment je veux que cross-client-testing soit une
-matrice parfaite de tout ce qui est possible de faire avec les messageries/communautes"*, *"Tester les
-appels audios et video aussi"*, and *"J'ai dit que je voulais tous les tests possibles, qu'ils soient
+feature surface rather than the incident history: _"Vraiment je veux que cross-client-testing soit une
+matrice parfaite de tout ce qui est possible de faire avec les messageries/communautes"_, _"Tester les
+appels audios et video aussi"_, and _"J'ai dit que je voulais tous les tests possibles, qu'ils soient
 plus ou moins absurdes, plus ou moins courant. Un test absurde qui provoque une incoherence peut
-servir dans d'autres contextes que celui de ce test absurde"*.
+servir dans d'autres contextes que celui de ce test absurde"_.
 
 So a hole is visible as an empty cell rather than as the absence of a memory, and the absurd
 crossings get rows. That is not a hypothesis: the first question ever asked of the DEL phase - which
@@ -181,9 +181,9 @@ Decided with the user, not to be re-litigated.
   evidence for the question it was written to answer.**
 
 - **Six rungs ARE the target, and the other four come after them.** The campaign runs in autonomy
-  by the user's decision of 2026-08-21 (*"C'est parti pour la campagne"*), top of the ladder down,
-  and their priority of 2026-08-27 is verbatim: *"PASS ou PASS-DIRTY sur COMM, DEL, MULTI, LIFE,
-  NOTIF, HEAL."* TAB, CALL, PIN and CORRUPT are reached only once those six read one of the two.
+  by the user's decision of 2026-08-21 (_"C'est parti pour la campagne"_), top of the ladder down,
+  and their priority of 2026-08-27 is verbatim: _"PASS ou PASS-DIRTY sur COMM, DEL, MULTI, LIFE,
+  NOTIF, HEAL."_ TAB, CALL, PIN and CORRUPT are reached only once those six read one of the two.
 - **A `PASS-DIRTY` does not stop a rung by itself** (user, 2026-08-25). The x5 sweep of the whole
   ladder accepting nothing short of `PASS` comes AFTER the ladder is finished (user, 2026-08-26) -
   so a dirty verdict is a row on the second pass, never a blocker on the first.
@@ -206,12 +206,12 @@ Decided with the user, not to be re-litigated.
   invalidates the loaded bundle now is a rebuild or a `bun run dev` save, and `bundle.mjs` is what
   measures which one the clients are holding; `reload.mjs` still follows it. Pushing is still owed -
   a merged fix is not a shipped fix - but it is no longer the step that makes the fix measurable.
-- **Then EVERY check the fix could touch, however remotely, is re-run - err wide.** Verbatim: *"quand
+- **Then EVERY check the fix could touch, however remotely, is re-run - err wide.** Verbatim: _"quand
   tu fixes quelque chose, il faut refaire tous les tests qui peuvent etre touches de pres ou de loin
-  par ce que tu as fait, vois large"*. A narrow re-run is a guess about a blast radius nobody
+  par ce que tu as fait, vois large"_. A narrow re-run is a guess about a blast radius nobody
   measured, and this campaign has been wrong about exactly that twice.
-- **Every fix also pays down the cost of the NEXT check.** Verbatim: *"si tu dois faire un fix,
-  profite pour rendre les tests suivants plus rapides et plus faciles"*. An `aria-label`, a
+- **Every fix also pays down the cost of the NEXT check.** Verbatim: _"si tu dois faire un fix,
+  profite pour rendre les tests suivants plus rapides et plus faciles"_. An `aria-label`, a
   `role="option"`, a stable `id` is simultaneously what a screen reader announces and what a harness
   selects on, and both outlive a Tailwind class or a portal's screen position.
 - **`recon.mjs` starts from a known baseline, and `LOSS` on the W1/W2 pair is the EXPECTED verdict
@@ -229,7 +229,7 @@ Decided with the user, not to be re-litigated.
 - **The `+user` rows are BATCHED to the end**, not asked for as they arise. **The phone otherwise is
   free** - reboots, radio cycles, forced doze and `install -r` need no warning.
 - **NOTHING NAVIGATES THE PHONE ANY MORE, AND THE ONE EXCEPTION SAYS SO.** `goto` refuses A1 unless
-  the caller passes `{ relaunch: 'why' }`, because replacing the document re-locks the PIN *and*
+  the caller passes `{ relaunch: 'why' }`, because replacing the document re-locks the PIN _and_
   breaks Tauri's in-flight IPC callbacks - which is what MUT-18's `runCallback` dirt was
   (methodology rule 21). **THE CHANNEL CLICK PATH IS WRITTEN, 2026-09-07, and the sentence this
   bullet used to carry was never true.** It said "there is no click path to `/communities` on the
@@ -276,11 +276,11 @@ worth. They hold for the whole campaign and are not re-litigated inside it.
 
 ### What stops the ladder, and what only gets recorded - decided 2026-08-25
 
-**The user's decision, taken with three quarters of the ladder still owed:** *"on peut se contenter des
-pass dirty et passer a la suite"*, then the criterion that makes it usable: *"Rien ne t'empeche de
+**The user's decision, taken with three quarters of the ladder still owed:** _"on peut se contenter des
+pass dirty et passer a la suite"_, then the criterion that makes it usable: _"Rien ne t'empeche de
 corriger les causes des dirty en parallele, mais si c'est du cosmetique et pas du fonctionnement, ca ne
-doit pas etre bloquant"* - and, asked what functional means, *"une ligne de fallback ou de heal non
-voulue par exemple"*.
+doit pas etre bloquant"_ - and, asked what functional means, _"une ligne de fallback ou de heal non
+voulue par exemple"_.
 
 So a `PASS-DIRTY` is no longer a stop by itself. What decides is the CLASS of the dirt:
 
@@ -302,12 +302,13 @@ the user's call rather than the rig's.
 **The first application of it is GRP-3**, accepted the day the rule was written: one live
 `Network.webSocketClosed` on W1 that no navigation explains, all six assertions held, cause open as a
 P2. It sits close to the stopping side - a socket that dies makes the client reconnect, which is a heal
+
 - which is why it is being probed in parallel rather than merely filed.
 
 ### What the rest of the ladder costs, measured 2026-08-24
 
 > **`bun archive/run.mjs` WITH NO ARGUMENT IS THE AUTHORITY FOR THESE COUNTS, AND IT HAS CONTRADICTED
-> THIS TABLE.** On 2026-09-07 the MULTI row below still read *"zero coverage by declaration"* while
+> THIS TABLE.** On 2026-09-07 the MULTI row below still read _"zero coverage by declaration"_ while
 > the phase had TEN scripts and ten unanswered rows - a fully armed phase nobody ran, because the
 > design page said there was nothing to run. The three phases that really carry no instrument are
 > **CALL, CORRUPT and PIN**, and the tool prints `<< NO COVERAGE` beside exactly those. Read it
@@ -321,18 +322,18 @@ three runners and DEL was found to have had nine all along), which means 71 rows
 instrument at all and the remaining campaign is dominated by WRITING runners, not by running them.
 Whoever plans a session on this should read the third column, not the first.
 
-| Rung | Rows | With a runner | Owed | What the gap is |
-| --- | --- | --- | --- | --- |
-| 9 COMM | 25 | 25 | 0 | fully armed, and armed for the first time only now the phone answers: 4 of the 25 need A1 (`PHONE_SCRIPTS`) |
-| 10 DEL | 10 | 10 | 0 | fully armed, and this row claimed one runner of ten until 2026-08-25 - a count left behind by its own phase. `del1.mjs` covers DEL-1 and `del.mjs --only N` covers the other nine, DEL-8 last because it rewinds a ratchet. Eight of the ten are already `PASS 1/1` on the board; what DEL owes is RE-RUNS (DEL-1 on its rewrite, DEL-10 on the deployed fix, DEL-8 never run), not runners |
-| 11 TAB | 8 | 8 | 0 | fully armed 2026-08-25. TAB-1 was RE-SCOPED to write it: half its stated subject (title/badge) does not exist in the product, and the signal that does exist is a web `Notification` no DOM probe can see. TAB-3b decomposes the cold start into launch/render/unlock/queue, because the 77.7 s the board records is unattributable as a single total - and has no row behind it in `results.ndjson` |
-| 12 MULTI | 10 | 10 | 0 | **fully armed, and the 2026-08-24 count said the opposite** - `multi.mjs --only 1..6` plus `roster.mjs --row 10/7/8/9`, the four membership-table rows added 2026-08-28. Ten rows, ten scripts, and not one verdict until 2026-09-07: the phase was skipped on this page's own word |
-| 13 LIFE | 8 | 6 | 2 | LIFE-1, and LIFE-5 which is a HUMAN check by design - it needs the unlock pattern after a reboot, so it belongs on [device-verification](device-verification.md) and will never have a runner |
-| 14 NOTIF | 21 | 5 | 16 | `notif.mjs` answers 4/9/10 and `notif7.mjs` answers 7/7b; the other sixteen have nothing. **AND A ROW HERE MUST SAY WHICH BUILDER IT MEASURES** (2026-09-07): a KILLED app is notified by `CanariFirebaseMessagingService`, a BACKGROUNDED one by `tauri-plugin-notification` from the WebView, because a backgrounded app keeps its socket and ACKs the frame so no push is ever sent. They differ in style, quick actions and tap target, which makes NOTIF-6c unsatisfiable as written (no quick-reply button exists on the plugin's notification), NOTIF-7/-7c a FAIL, and NOTIF-11/-12 silent about the backgrounded path - the whole table is in [backlog](backlog.md) |
-| 15 CALL | 20 | 0 | 20 | the largest single hole on the ladder, and the only rung whose subject (WebRTC media) no existing runner touches at all |
-| 16 HEAL | 22 | 4 | 18 | HEAL-W1/W3/W4, the four `HEAL-REVOKE-*`, and the ELEVEN `HEAL-NEW-*` added 2026-08-27. The rung doubled because the eleven original rows all break a device that ALREADY HELD the group, and the user reports the sensitive path is the one where a device has never held anything - see section 16 of the [board](cross-client-testing.md). All eleven are `+user`, so the rung now needs a human present |
-| 17 PIN | 10 | 0 | 10 | zero coverage; SETUP-7 is owed before it |
-| 18 CORRUPT | 10 | 0 | 10 | zero coverage; SETUP-8 is owed before it |
+| Rung       | Rows | With a runner | Owed | What the gap is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ---------- | ---- | ------------- | ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 9 COMM     | 25   | 25            | 0    | fully armed, and armed for the first time only now the phone answers: 4 of the 25 need A1 (`PHONE_SCRIPTS`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| 10 DEL     | 10   | 10            | 0    | fully armed, and this row claimed one runner of ten until 2026-08-25 - a count left behind by its own phase. `del1.mjs` covers DEL-1 and `del.mjs --only N` covers the other nine, DEL-8 last because it rewinds a ratchet. Eight of the ten are already `PASS 1/1` on the board; what DEL owes is RE-RUNS (DEL-1 on its rewrite, DEL-10 on the deployed fix, DEL-8 never run), not runners                                                                                                                                                                                                                                                                                  |
+| 11 TAB     | 8    | 8             | 0    | fully armed 2026-08-25. TAB-1 was RE-SCOPED to write it: half its stated subject (title/badge) does not exist in the product, and the signal that does exist is a web `Notification` no DOM probe can see. TAB-3b decomposes the cold start into launch/render/unlock/queue, because the 77.7 s the board records is unattributable as a single total - and has no row behind it in `results.ndjson`                                                                                                                                                                                                                                                                         |
+| 12 MULTI   | 10   | 10            | 0    | **fully armed, and the 2026-08-24 count said the opposite** - `multi.mjs --only 1..6` plus `roster.mjs --row 10/7/8/9`, the four membership-table rows added 2026-08-28. Ten rows, ten scripts, and not one verdict until 2026-09-07: the phase was skipped on this page's own word                                                                                                                                                                                                                                                                                                                                                                                          |
+| 13 LIFE    | 8    | 6             | 2    | LIFE-1, and LIFE-5 which is a HUMAN check by design - it needs the unlock pattern after a reboot, so it belongs on [device-verification](device-verification.md) and will never have a runner                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| 14 NOTIF   | 21   | 5             | 16   | `notif.mjs` answers 4/9/10 and `notif7.mjs` answers 7/7b; the other sixteen have nothing. **AND A ROW HERE MUST SAY WHICH BUILDER IT MEASURES** (2026-09-07): a KILLED app is notified by `CanariFirebaseMessagingService`, a BACKGROUNDED one by `tauri-plugin-notification` from the WebView, because a backgrounded app keeps its socket and ACKs the frame so no push is ever sent. They differ in style, quick actions and tap target, which makes NOTIF-6c unsatisfiable as written (no quick-reply button exists on the plugin's notification), NOTIF-7/-7c a FAIL, and NOTIF-11/-12 silent about the backgrounded path - the whole table is in [backlog](backlog.md) |
+| 15 CALL    | 20   | 0             | 20   | the largest single hole on the ladder, and the only rung whose subject (WebRTC media) no existing runner touches at all                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| 16 HEAL    | 22   | 4             | 18   | HEAL-W1/W3/W4, the four `HEAL-REVOKE-*`, and the ELEVEN `HEAL-NEW-*` added 2026-08-27. The rung doubled because the eleven original rows all break a device that ALREADY HELD the group, and the user reports the sensitive path is the one where a device has never held anything - see section 16 of the [board](cross-client-testing.md). All eleven are `+user`, so the rung now needs a human present                                                                                                                                                                                                                                                                   |
+| 17 PIN     | 10   | 0             | 10   | zero coverage; SETUP-7 is owed before it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| 18 CORRUPT | 10   | 0             | 10   | zero coverage; SETUP-8 is owed before it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Two consequences worth stating once. **SETUP-7 and SETUP-8 both need A1 and both gate a rung**, so
 they are owed before 17 and 18 and not at the end. And **LIFE-5 is the one row on the whole ladder
@@ -343,17 +344,17 @@ human, which is exactly the distinction `device-verification.md` exists to hold.
 
 A run that skips this measures the previous build.
 
-| Gate | Why it is a gate |
-| --- | --- |
-| Prod version + `minClientVersion` | a client below the floor is bounced, and the run would be measuring the bounce |
-| `git fetch` | another contributor pushes to `main`; the local tree is not the deployed truth |
-| One app tab per browser | a second tab is a second MLS client on that profile, and every probe resolves a client by position among the tabs. `run.mjs` closes extras before every job; `onetab.mjs` is the manual repair |
-| `reload.mjs` on W1 and W2 | a browser left open across a deploy runs yesterday's code and its log is read as if it did not. It detects staleness, repairs it, then RE-ASSERTS the build id |
-| `unlock.mjs` | a launch, kill, reboot, radio cycle or `install -r` re-locks the PIN, and a locked client reads as healthy on every screen that is not the gate |
-| A1 present and DEBUGGABLE | `run-as` is how every at-rest assertion reads the phone; a release build refuses outright |
-| The two profiles hold their identity | `chrome-w1` / `chrome-w2` ARE the devices - fingerprint them (device id, MLS blob size, conversation and message counts) |
-| `recon.mjs` W1 vs W2 | the campaign starts from a reconciled fleet or it cannot attribute what it finds |
-| `[HISTORY_RECONCILE]` quiet on all three | a client still asking for history is state the run would otherwise blame itself for |
+| Gate                                     | Why it is a gate                                                                                                                                                                               |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Prod version + `minClientVersion`        | a client below the floor is bounced, and the run would be measuring the bounce                                                                                                                 |
+| `git fetch`                              | another contributor pushes to `main`; the local tree is not the deployed truth                                                                                                                 |
+| One app tab per browser                  | a second tab is a second MLS client on that profile, and every probe resolves a client by position among the tabs. `run.mjs` closes extras before every job; `onetab.mjs` is the manual repair |
+| `reload.mjs` on W1 and W2                | a browser left open across a deploy runs yesterday's code and its log is read as if it did not. It detects staleness, repairs it, then RE-ASSERTS the build id                                 |
+| `unlock.mjs`                             | a launch, kill, reboot, radio cycle or `install -r` re-locks the PIN, and a locked client reads as healthy on every screen that is not the gate                                                |
+| A1 present and DEBUGGABLE                | `run-as` is how every at-rest assertion reads the phone; a release build refuses outright                                                                                                      |
+| The two profiles hold their identity     | `chrome-w1` / `chrome-w2` ARE the devices - fingerprint them (device id, MLS blob size, conversation and message counts)                                                                       |
+| `recon.mjs` W1 vs W2                     | the campaign starts from a reconciled fleet or it cannot attribute what it finds                                                                                                               |
+| `[HISTORY_RECONCILE]` quiet on all three | a client still asking for history is state the run would otherwise blame itself for                                                                                                            |
 
 ## A row handed to another session - the delegation contract
 
@@ -459,7 +460,7 @@ Each was confirmed absent in the code on 2026-08-11, not merely unremembered.
 a hard row delete). Disappearing, expiring or view-once messages of any kind. Chat drafts - the
 composer is plain component state, so switching conversation loses it. Global or cross-conversation
 search, any server-side index, and any search filter. A mention notification in a DM or group. A
-read-receipt privacy toggle. An edit time window or edit history. A per-recipient *delivered* ACK -
+read-receipt privacy toggle. An edit time window or edit history. A per-recipient _delivered_ ACK -
 `sent` means the server accepted the POST and nothing more. Any "forwarded from" attribution.
 
 **Calls.** Screen share. Camera flip. A busy signal. Any signal back to the caller when the callee
@@ -488,12 +489,12 @@ what the product was believed to do is a claim about the product, and it expires
 
 Four rows were rewritten, each for the same reason:
 
-| Row | What it named | What is there |
-| --- | --- | --- |
-| COMM-6 | a CUSTOM role, created through the panel | `POST /api/channels/roles` is served and **no client calls it**. The panel renders the three roles a community is created with and a grid over them, and offers no way to make a fourth. The row now asserts the grid, the three defaults and a toggle that reaches the column; the unreachable endpoint is RECORDED by the runner, not asserted - a check cannot demand a feature, and only its owner can say whether an endpoint no client reaches is dead weight or an unbuilt one. |
-| COMM-9 | a per-member key the server "revokes" | there is no such object. What the server does is drop the member's **routing rows** on the salon's distribution group, so the next Graine session never reaches them; the row asks for that, plus the previous session still opening. |
-| COMM-13 | an admin being "granted" a private salon | joining one is an action the admin performs, not a grant. The row asks what a join changes - `distribution-group` 403 before and 200 after, the member list, the transcript unchanged, the row ceasing to offer the join. |
-| COMM-22 | a function that had been deleted | it timed a code path that no longer exists. The row now times the FIRST RENDER of a salon carrying many Graine sessions, and the repair when one seed is missing - both observable from outside. |
+| Row     | What it named                            | What is there                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| COMM-6  | a CUSTOM role, created through the panel | `POST /api/channels/roles` WAS served and no client called it (REMOVED 2026-12-23). The panel renders the three roles a community is created with and a grid over them, and offers no way to make a fourth. The row now asserts the grid, the three defaults and a toggle that reaches the column; the unreachable endpoint is RECORDED by the runner, not asserted - a check cannot demand a feature, and only its owner can say whether an endpoint no client reaches is dead weight or an unbuilt one. |
+| COMM-9  | a per-member key the server "revokes"    | there is no such object. What the server does is drop the member's **routing rows** on the salon's distribution group, so the next Graine session never reaches them; the row asks for that, plus the previous session still opening.                                                                                                                                                                                                                                                                     |
+| COMM-13 | an admin being "granted" a private salon | joining one is an action the admin performs, not a grant. The row asks what a join changes - `distribution-group` 403 before and 200 after, the member list, the transcript unchanged, the row ceasing to offer the join.                                                                                                                                                                                                                                                                                 |
+| COMM-22 | a function that had been deleted         | it timed a code path that no longer exists. The row now times the FIRST RENDER of a salon carrying many Graine sessions, and the repair when one seed is missing - both observable from outside.                                                                                                                                                                                                                                                                                                          |
 
 Three rows were ADDED at the same time, for the per-salon distribution groups that shipped 2026-08-20
 (COMM-23, COMM-24, COMM-25), which is what takes the phase to twenty-five.
@@ -516,23 +517,24 @@ both databases - and worse than the wrong answer is what producing it cost: `ind
 CREATES when the name is absent, so the guess did not fail, it manufactured two empty databases
 inside each profile under test and then declared the real ones missing.
 
-| Client | Artefact | Path / key |
-| --- | --- | --- |
-| Web | MLS state | IndexedDB `CanariDBMls_<userId>` v1, store `state` |
-| Web | message store | IndexedDB `CanariDB_<userId>` v6: `conversations`, `messages`, `outbox` |
-| Web | device key vault | `sessionStorage.canari_device_key_vault:v2:<userId>` (one slot per account since 2026-10-14) + `canari_device_key_vault_key`; an older build's unlabelled `canari_device_key_vault` until its owner signs in |
-| Web | vault persistence flag | `localStorage.canari_device_key_persist` |
-| Web | device id, last active, saved user | `localStorage.mls_device_id_<userId>`, `canari_last_active:<userId>`, `canari_saved_user` |
-| Web | WS auth | cookie `canari_ws_token` - the only cookie readable from JS |
-| Android | MLS state | `mls.bin`, at the app data **ROOT**, not under `files/`. ChaCha20-Poly1305, `[nonce 12 \|\| ct]`, **no version field** |
-| Android | message store | `canari_<dev>.db` + `-wal` + `-shm`. **WAL mode, and the WAL is where the data is** - corrupting the `.db` alone tests nothing |
-| Android | pending MLS, channel keys, push context | `mls_pending.db`, `channel_keys.json`, `push_context.json` |
-| Android | device key | `shared_prefs/keystore_aliases.xml`, `<alias>_ct` / `_iv` |
-| Android | push secret, native flags, app log | `pending_push_secret.txt`, `fcm_token.txt`, `native_flags.json`, `logs/Canari.log` |
-| Android | WorkManager | `no_backup/androidx.work.workdb*` |
+| Client  | Artefact                                | Path / key                                                                                                                                                                                                   |
+| ------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Web     | MLS state                               | IndexedDB `CanariDBMls_<userId>` v1, store `state`                                                                                                                                                           |
+| Web     | message store                           | IndexedDB `CanariDB_<userId>` v6: `conversations`, `messages`, `outbox`                                                                                                                                      |
+| Web     | device key vault                        | `sessionStorage.canari_device_key_vault:v2:<userId>` (one slot per account since 2026-10-14) + `canari_device_key_vault_key`; an older build's unlabelled `canari_device_key_vault` until its owner signs in |
+| Web     | vault persistence flag                  | `localStorage.canari_device_key_persist`                                                                                                                                                                     |
+| Web     | device id, last active, saved user      | `localStorage.mls_device_id_<userId>`, `canari_last_active:<userId>`, `canari_saved_user`                                                                                                                    |
+| Web     | WS auth                                 | cookie `canari_ws_token` - the only cookie readable from JS                                                                                                                                                  |
+| Android | MLS state                               | `mls.bin`, at the app data **ROOT**, not under `files/`. ChaCha20-Poly1305, `[nonce 12 \|\| ct]`, **no version field**                                                                                       |
+| Android | message store                           | `canari_<dev>.db` + `-wal` + `-shm`. **WAL mode, and the WAL is where the data is** - corrupting the `.db` alone tests nothing                                                                               |
+| Android | pending MLS, channel keys, push context | `mls_pending.db`, `channel_keys.json`, `push_context.json`                                                                                                                                                   |
+| Android | device key                              | `shared_prefs/keystore_aliases.xml`, `<alias>_ct` / `_iv`                                                                                                                                                    |
+| Android | push secret, native flags, app log      | `pending_push_secret.txt`, `fcm_token.txt`, `native_flags.json`, `logs/Canari.log`                                                                                                                           |
+| Android | WorkManager                             | `no_backup/androidx.work.workdb*`                                                                                                                                                                            |
 
 `run-as` reaches all of it **only because the installed build is debuggable**; a release build refuses
 outright. Worth recording what is NOT there: **no access token in any web storage**, on either client
+
 - the "access tokens in memory ONLY" rule holding in production.
 
 ## The campaign owns its own debris, and clearing it is a check in itself
@@ -553,7 +555,7 @@ owns BOTH estates now, salons first, and it runs before the ladder as well as af
 
 **AND THE VENUE ITSELF IS NOT PERMANENT - it is a FIXTURE, so it is asserted rather than assumed.**
 It went missing twice on 2026-08-25, and both times the estate had been cleared by hand by the user
-(*"Ah oui, j'ai tout supprime"*) - a legitimate action on their own production data, and one no
+(_"Ah oui, j'ai tout supprime"_) - a legitimate action on their own production data, and one no
 runner can be made to survive by being more careful. What made the two occasions different is all
 that matters here:
 
@@ -608,7 +610,7 @@ the runners mint (`grep -n renameGroup *.mjs` is the whole enumeration), never b
 until it fits.
 
 **Delete test groups through the UI, never by SQL.** `DELETE /api/mls/groups/:groupId` emits nothing
-to clients: the notice is an E2EE MLS `groupDeleted` system message the CLIENT sends *before* calling
+to clients: the notice is an E2EE MLS `groupDeleted` system message the CLIENT sends _before_ calling
 the server, precisely because the server call hard-deletes `dm_group_members` and strips the routing a
 later message would need ([groupActions.ts](../../frontend/src/lib/utils/chat/groupActions.ts)). An
 `UPDATE` straight into Postgres leaves the peer holding a live MLS group for a conversation that no
@@ -634,13 +636,13 @@ in the same sidebar.
 2026-08-22, 805 rows since 2026-08-19, growing with every pass of every phase. That is the one large
 realistic corpus this campaign owns, and two things depend on it. SEARCH-4 times a channel search
 over what is actually there, so a swept channel would measure an empty one. And `searchChannelHistory`
-asks the server for at most 2000 rows, a cap SEARCH-2 can currently only reach through the *throwing*
+asks the server for at most 2000 rows, a cap SEARCH-2 can currently only reach through the _throwing_
 branch because manufacturing 2000 messages inside a check is impractical - at this rate the campaign
 manufactures them itself, and the capped branch becomes reachable for real rather than by proxy.
 
 So the count is a MEASUREMENT to be watched, not a mess to be cleared. What it does owe is attention
 when a latency changes: a send or an open that slows as this channel grows is the user's standing
-requirement failing (*"doit marcher avec une conversation de toute les tailles"*), and it will show up
+requirement failing (_"doit marcher avec une conversation de toute les tailles"_), and it will show up
 here first, on the venue with the most history, before it shows up for any real user.
 
 **Which also means a channel timing is only comparable to another taken at the same size.** The venue
@@ -652,8 +654,8 @@ timing the DM path are unaffected, since those conversations are built per check
 ## Measurements the board deliberately no longer carries
 
 **The board is a state table, and a `PASS` cell says `PASS X/X` and a time.** That was decided on
-2026-08-22 (the user: *"rien de verbeux quand c'est pass, je veux juste PASS X/X avec le temps si
-pertinent"*), and it is not only a formatting preference - a cell that grows a paragraph every time a
+2026-08-22 (the user: _"rien de verbeux quand c'est pass, je veux juste PASS X/X avec le temps si
+pertinent"_), and it is not only a formatting preference - a cell that grows a paragraph every time a
 check is hard-won stops being readable as state at all, and the paragraph is never about the pass. It
 is about what the run cost to get. That belongs here, or in `CHANGELOG.md` if it was a defect.
 
@@ -733,6 +735,7 @@ again:
   the longest hole in each client's OWN timeline - to any non-PASS verdict, and a hole appearing in
   EVERY client at once is this host freezing while a hole in only the sender's is the product. See
   [testing-methodology](testing-methodology.md) 34.
+
 - **Channel search DOES cover the whole history - a verified negative, not an assumption.** After the
   loop was fixed, SEARCH-4 settled at two `/messages` pages, which looked like a walk stopping early
   against a 1057-row channel. It is not: the server's `limit` counts NON-SILENT rows and then carries
@@ -744,6 +747,7 @@ again:
   on ROWS, and 85% of the rows here are reactions - so a heavily-reacted channel reaches the cap at a
   small fraction of 2000 actual messages, and the truncation it then hides is correspondingly closer
   than the number suggests.
+
 - **One SEARCH `FAIL` was the harness, not the product**, kept because the distinction is the phase's
   whole value. SEARCH-3 reported a deleted message still findable by its original text.
   `button:last-of-type` is "last button among ITS OWN siblings", so `Modal.svelte`'s lone header
@@ -837,18 +841,18 @@ What was removed on 2026-08-25, when the board was swept a second time:
   taken by` a community TILE of an earlier COMM run. `stableCentreOf` had cleared that point 120 ms
   earlier and the recorder named who took it, so the campaign's OWN debris - 8 communities on the rail
   - was overflowing the control. Six debris communities and 26 debris salons later the same runner
-  passes unchanged, which is the cleanest possible proof that nothing about the product was ever at
-  fault: **an inherited state, not a defect**, and queue item 4's per-step starting point is what stops
-  it recurring. Its residual dirt is 9 social-service lines the classifier has no rule for - a
-  workspace create, an invite pair, the distribution-group commits, and six
-  `No message queued after validation - recipients=0` WARNs that are correct for a key-distribution
-  group whose only member is its creator. Noise to teach `srvclassify` about, not a signal.
+    passes unchanged, which is the cleanest possible proof that nothing about the product was ever at
+    fault: **an inherited state, not a defect**, and queue item 4's per-step starting point is what stops
+    it recurring. Its residual dirt is 9 social-service lines the classifier has no rule for - a
+    workspace create, an invite pair, the distribution-group commits, and six
+    `No message queued after validation - recipients=0` WARNs that are correct for a key-distribution
+    group whose only member is its creator. Noise to teach `srvclassify` about, not a signal.
 
 ### The evidence the cells carried before 2026-08-28
 
 The board's State column is a verdict, a number and a time - the rule above, applied to every cell on
 2026-08-28 when the user read the file as a session state rather than a state table
-(*"s'il y a plus de 4-5 mots c'est probablement que c'est verbeux"*). What each of those cells said,
+(_"s'il y a plus de 4-5 mots c'est probablement que c'est verbeux"_). What each of those cells said,
 kept because it was measured once and is expensive to measure again. Where a row's EXPECTATION was
 living in this column it moved into the board's own "What it asks", which is where it belongs, and is
 not repeated here.
@@ -966,9 +970,9 @@ What each of the four is for:
   online at the time of the reading and **not one of them carried a single pending row**. A row
   asserting "no pending membership past the budget, for a device that is present" would therefore
   have recorded a `PASS` about nothing at all, on a table holding 73 rows of exactly the shape it
-  exists to find. That is the rule this campaign already carries - *a predicate that named the last
+  exists to find. That is the rule this campaign already carries - _a predicate that named the last
   incident is not the predicate that names the next one; re-measure it against the population it
-  will actually run on* - and one `GROUP BY` settled it.
+  will actually run on_ - and one `GROUP BY` settled it.
 
   **What the row must do instead, in three parts.** The **placeholder half is unconditional and
   needs no discriminator**: `userId` or `deviceId` equal to a non-identity literal is a finding
@@ -1005,11 +1009,11 @@ healing 1 of 10; HEAL-NEW-11's `wentAmberBeforeTheResponderArrived` note was
 `never went amber alone within 90s: {"panel":false}`.
 
 **AND FOUR MORE, ON THE USER'S ASK OF 2026-08-27: a revoked device that missed a LOT.** Verbatim:
-*"un appareil qui a ete revoque, qui a manque plein de messages/changements MLS (nouveaux groupes,
+_"un appareil qui a ete revoque, qui a manque plein de messages/changements MLS (nouveaux groupes,
 suppressions de groupes etc) et de bien voir si tout est rattrape correctement a la fin (l'appareil
 revoque devrait agir comme un appareil neuf puisque la revocation lui demande de tout supprimer, mais
 il faut le tester). Ce cas est la porte vers beaucoup d'autres, toujours avec les histoires d'ordre,
-et de device mobile ou web."*
+et de device mobile ou web."_
 
 **The expectation is an EQUALITY, and that is what makes it testable at all:** if revocation really
 wipes, then a revoked device returning is a NEW device, and its final state must be the state a fresh
@@ -1063,8 +1067,8 @@ without a credential prompt. **That is a claim, not a plan, and nine rows may no
 unmeasured one** - it is HEAL-NEW-0 and it runs first.
 
 **ORDER IS AN AXIS, NOT A DETAIL, and equality across it is the assertion** (user, 2026-08-27:
-*"W3 actif avant W1, w1 actif avant W3, etc. Toutes les configurations sont a tester et finir, pour
-que tout pass, de la meme facon (tout l'interet de la reconciliation)"*). A responder that is
+_"W3 actif avant W1, w1 actif avant W3, etc. Toutes les configurations sont a tester et finir, pour
+que tout pass, de la meme facon (tout l'interet de la reconciliation)"_). A responder that is
 ALREADY online when the fresh device first enumerates, and the same responder arriving AFTER every
 row has gone amber, are two different mechanisms wearing one sidebar: the first can be answered
 inside the initial `discoverMissingGroups`, the second needs something to notice later and ask
@@ -1078,13 +1082,13 @@ is dirt carrying a number.** Reconciliation that depends on who booted first is 
 Both halves ran adjacently on `0f06a4b3`, one fleet, one bundle, after the world was swept clean of
 the orphan the FIRST attempt had left in it. **The comparison the pair exists for:**
 
-| | `--order first`, back before the others are online | `--order last`, back after |
-| --- | --- | --- |
-| verdict | `PASS-DIRTY`, `unmet: []` | `FAIL`, on an assertion that is not the pair's |
-| returned device | 11 rows, 11 ready, 0 syncing | 12 rows, 11 ready, 1 syncing |
-| reference, minted minutes later | 11 rows, 11 ready, 0 syncing | 12 rows, 11 ready, 1 syncing |
-| `equalityGap` | `[]` | `[]` |
-| time to settle | 22 150 ms | never settled, 601 356 ms |
+|                                 | `--order first`, back before the others are online | `--order last`, back after                     |
+| ------------------------------- | -------------------------------------------------- | ---------------------------------------------- |
+| verdict                         | `PASS-DIRTY`, `unmet: []`                          | `FAIL`, on an assertion that is not the pair's |
+| returned device                 | 11 rows, 11 ready, 0 syncing                       | 12 rows, 11 ready, 1 syncing                   |
+| reference, minted minutes later | 11 rows, 11 ready, 0 syncing                       | 12 rows, 11 ready, 1 syncing                   |
+| `equalityGap`                   | `[]`                                               | `[]`                                           |
+| time to settle                  | 22 150 ms                                          | never settled, 601 356 ms                      |
 
 **In BOTH orders the returning device ends exactly where a freshly minted device ends. The pair
 PASSES its own question**: the order of the return does not change the final state. The difference
@@ -1136,12 +1140,12 @@ throughout. `run.mjs` prints that window per pass and `gate()` never sees it.
 Both rows ran adjacently on `038c7e8d`, under one fleet and one bundle, and both came back
 `PASS-DIRTY` with `unmet: []`. **The comparison the pair exists for:**
 
-| | HEAL-NEW-2, peer online from the start | HEAL-NEW-12, peer arriving late |
-| --- | --- | --- |
-| `servable.rowsInTheSubset` | `642f389a`, 1 of 10 | `642f389a`, 1 of 10 |
-| `servable.finalStateOfTheSubset` | `[{642f389a, ready: true}]` | `[{642f389a, ready: true}]` |
-| the nine outside | amber, unasserted | amber, unasserted |
-| time to the Welcome | 552 ms after the `welcome_request` | 2 589 ms after the responder was READY |
+|                                  | HEAL-NEW-2, peer online from the start | HEAL-NEW-12, peer arriving late        |
+| -------------------------------- | -------------------------------------- | -------------------------------------- |
+| `servable.rowsInTheSubset`       | `642f389a`, 1 of 10                    | `642f389a`, 1 of 10                    |
+| `servable.finalStateOfTheSubset` | `[{642f389a, ready: true}]`            | `[{642f389a, ready: true}]`            |
+| the nine outside                 | amber, unasserted                      | amber, unasserted                      |
+| time to the Welcome              | 552 ms after the `welcome_request`     | 2 589 ms after the responder was READY |
 
 **Equal final state, so the pair PASSES; the difference is time, which is dirt carrying a number.**
 Reconciliation here does not depend on who booted first.
@@ -1184,8 +1188,8 @@ correlation with the stale-distribution-group rejoin are in
 [campaign-measured-defects](protocols/campaign-measured-defects.md#a-new-devices-join-reaches-the-commit-gate-before-its-keypackage-2026-10-09);
 neither was acted on here, both leave these rows' subject.
 
-**EVERY ROW HERE IS A TIMELINE, NOT A SNAPSHOT** (user, 2026-08-27: *"Est-ce-que tout finit bien par
-HEAL, et est-ce que le temps gene la navigation/UX"*). Two questions, and a readiness count answers
+**EVERY ROW HERE IS A TIMELINE, NOT A SNAPSHOT** (user, 2026-08-27: _"Est-ce-que tout finit bien par
+HEAL, et est-ce que le temps gene la navigation/UX"_). Two questions, and a readiness count answers
 neither: does it EVENTUALLY heal, and is the app usable while it does not. So every row records, per
 sample, an elapsed offset and a wall-clock stamp - the offset is what an assertion may use, the
 stamp is what makes a sample correlatable with a console, logcat or server line when the cause turns
@@ -1229,7 +1233,7 @@ The cells carried these as prose; they are design, and the board is a state tabl
   only two are visible to a new device at all: a server tombstone (`deletedAt`, filtered by
   `activeServerGroups`), a per-user dismissal (`getDismissedGroups`), and an **owed exit**, which
   lives in the DELETING device's own IndexedDB (`pendingGroupExits.ts`). While the first device still
-  owes the server that exit, a new device is *entitled* to re-create the group, and the user sees a
+  owes the server that exit, a new device is _entitled_ to re-create the group, and the user sees a
   deleted conversation wearing a Sync badge.
 - **HEAL-REVOKE-9 takes THREE samples of one disk, and it took two until 2026-08-30.** While
   `cutHard` has the device really unreachable the state must still be PRESENT (`isDeviceRevoked`
@@ -1245,6 +1249,7 @@ The cells carried these as prose; they are design, and the board is a state tabl
   `noStoreSurvivedTheWipe` - and that last one is what caught the P1, two `getStorage()` connections
   where the wipe closed one. It still ends before the return equality, which is HEAL-REVOKE-5/7/8's
   subject; this row is the DEFERRAL and what ends it.
+
 - **HEAL-NEW-8's assertion is a count because the throttles are the question.**
   `RECOVERY_TIMEOUT_MS` allows one attempt per period and `PROBE_COALESCE_MS` collapses a 30 s burst,
   so whether recovery is per-GROUP or per-DEVICE is exactly what a 13-conversation account measures
@@ -1310,8 +1315,8 @@ writes `CanariDB_<userId>` back under the same name within seconds of the wipe, 
 separates a store that survived from one that was rebuilt. Whether a returning device ENDS where a
 fresh one ends is a different claim, and it belongs to HEAL-REVOKE-2 and -3.
 
-**AND THE FIRST RUN WAS `INVALID` FOR A REASON THAT WAS NOT THE PRODUCT'S.** It wrote *"the victim
-could not be brought to an enrolled starting point, so there is nothing to revoke"* - a sentence that
+**AND THE FIRST RUN WAS `INVALID` FOR A REASON THAT WAS NOT THE PRODUCT'S.** It wrote _"the victim
+could not be brought to an enrolled starting point, so there is nothing to revoke"_ - a sentence that
 reads exactly like a product fault. `newdevice.mjs` spawned `login.mjs` by BARE NAME with no `cwd`,
 so the name resolved against the CALLER'S working directory. **That is what kept it invisible for as
 long as it did**: `bun archive/healnew.mjs` started from the harness root works, `cd archive && bun
@@ -1321,7 +1326,7 @@ fails it exits 1 with `Module not found "login.mjs"` on a stderr the helper disc
 `login ok=false`.
 
 **NINTH SIGHTING, AND THE FIRST ONE THE GATE HAD BEEN GREEN FOR.** `spawn-selftest.mjs` exists for
-exactly this defect and forbade *a bare string literal in argv*; this site spawns `[script, ...args]`
+exactly this defect and forbade _a bare string literal in argv_; this site spawns `[script, ...args]`
 out of a two-line helper whose callers write `run("login.mjs", ...)`. **A literal at the call site
 and a variable at the spawn is invisible to a rule about argv.** The gate is now an allowlist of the
 property it was always claiming - the path handed to the runtime must be ABSOLUTE, so
@@ -1464,8 +1469,8 @@ recorded since 2026-08-28 and which the sequence then spent twenty seconds re-le
 
 Three decisions follow, and the first is the one that matters:
 
-- **HEAL-NEW-15 moves to `at: "late"`.** Its own words are *N rows amber, and the user navigates and
-  sends*, and on `at: "start"` there are no N rows amber: W1 is a member of all eleven groups and the
+- **HEAL-NEW-15 moves to `at: "late"`.** Its own words are _N rows amber, and the user navigates and
+  sends_, and on `at: "start"` there are no N rows amber: W1 is a member of all eleven groups and the
   heal is over in about two seconds. That is not a slow instrument, it is a topology with no window
   in it, and no amount of earlier observation manufactures one. A late responder gives `ALONE_MS` of
   amber alone and then a STAGGERED heal, which is the only shape in which a ready row and a syncing
@@ -1482,9 +1487,9 @@ Three decisions follow, and the first is the one that matters:
   behaviour.
 
 **AND THE ROW GAINS THE PROBE IT WAS ALWAYS DESIGNED AROUND AND HAS NEVER HAD** (branch, 2026-08-29).
-This row's design has said since it was written that *an amber sidebar that cannot be clicked fails
-the row*, and every instrument built for it clicked a `data-ready="true"` tile - which measures the
-opposite half, *a healed conversation opens*. The amber half was unmeasurable for a plain reason:
+This row's design has said since it was written that _an amber sidebar that cannot be clicked fails
+the row_, and every instrument built for it clicked a `data-ready="true"` tile - which measures the
+opposite half, _a healed conversation opens_. The amber half was unmeasurable for a plain reason:
 until the late topology there was no amber row alive long enough to click. `amberListCost` clicks a
 SYNCING tile during the alone window, which this topology guarantees for `ALONE_MS`, and times the
 app's acknowledgement.

@@ -1776,69 +1776,6 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Promotes objects uploaded through the authenticated route (group avatars and community images,
-   * before they went through `upload/public`) to public assets, so `GET /media/public/:id` serves
-   * them to the invite card, the link preview and the SEO head.
-   *
-   * THE ALLOWLIST IS THE CONTENT, NOT THE CALLER'S WORD: every blob is decoded as an image and only
-   * JPEG, PNG and WebP are promoted, under the content type the decoder reports. Ciphertext does not
-   * decode, so a wrong id in the list cannot publish a private object - the failure the removed
-   * lazy fallback in {@link downloadPublic} had.
-   *
-   * @returns the ids promoted and the ids refused, so the caller can log what it could not repair.
-   */
-  async promoteToPublicAssets(
-    mediaIds: string[]
-  ): Promise<{ promoted: string[]; refused: string[] }> {
-    const promoted: string[] = [];
-    const refused: string[] = [];
-
-    for (const mediaId of mediaIds) {
-      if (!UUID_REGEX.test(mediaId)) {
-        refused.push(mediaId);
-        continue;
-      }
-      const entry = await this.meta.section(() => this.meta.items[mediaId]);
-      if (!entry || entry.purgedAt || isServerReadOnly(entry)) {
-        refused.push(mediaId);
-        continue;
-      }
-      if (this.isPublicAssetEntry(entry)) continue;
-
-      const stream = await this.storage.get(mediaId);
-      if (!stream) {
-        refused.push(mediaId);
-        continue;
-      }
-      try {
-        const { format } = await sharp(await this.readStreamToBuffer(stream)).metadata();
-        if (format !== 'jpeg' && format !== 'png' && format !== 'webp') {
-          throw new Error(`format ${format ?? 'unknown'} is not a public image format`);
-        }
-        // Judged again on the entry AS IT IS NOW: the decode was awaited, and a purge or a form
-        // file's registration may have landed meanwhile.
-        const done = await this.meta.section(() => {
-          const current = this.meta.items[mediaId];
-          if (!current || current.purgedAt || isServerReadOnly(current)) return false;
-          this.meta.putItem(mediaId, {
-            ...current,
-            publicAsset: true,
-            contentType: `image/${format}`,
-          });
-          return true;
-        });
-        if (!done) throw new Error('purged or changed while it was being decoded');
-        promoted.push(mediaId);
-      } catch (err) {
-        this.logger.warn(`media ${mediaId}: not promoted to a public asset - ${String(err)}`);
-        refused.push(mediaId);
-      }
-    }
-
-    return { promoted, refused };
-  }
-
-  /**
    * Deletes PUBLIC assets a service has stopped citing - a form question's image (`form_item_images`
    * in social-service is the caller's allowlist; this is the second one).
    *

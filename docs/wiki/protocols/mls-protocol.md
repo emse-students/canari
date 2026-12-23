@@ -3,18 +3,19 @@
 Canari implements end-to-end encryption using **MLS (Messaging Layer Security, RFC 9420)**. All encryption and decryption happens inside a **Rust/OpenMLS** WASM module (browser) or a Tauri native binary (desktop/mobile). The server stores and routes only ciphertext - it never sees plaintext.
 
 **Living docs** (do not archive, actively updated):
+
 - [`mls-desync-prevention.md`](mls-desync-prevention.md) - desync root causes and countermeasures
 - [`mls-recovery-ladder.md`](mls-recovery-ladder.md) - step-by-step recovery ladder (rung-1 commit replay → rung-2 external join → welcome_request fallback)
 
 ## Key properties
 
-| Property | Value |
-|---|---|
-| Protocol | MLS RFC 9420 |
-| Cipher suite | MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 |
-| Forward secrecy | Per epoch (key ratchet on every commit) |
+| Property                 | Value                                                                                                                                                                                                       |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Protocol                 | MLS RFC 9420                                                                                                                                                                                                |
+| Cipher suite             | MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519                                                                                                                                                                |
+| Forward secrecy          | Per epoch (key ratchet on every commit)                                                                                                                                                                     |
 | Post-compromise security | Every device refreshes its own leaf at most every 7 days of activity per conversation ([periodic leaf refresh](#the-periodic-leaf-refresh)); a revoked device's leaf is removed by the stray-leaf collector |
-| Server role | Routing + persistence of encrypted blobs only |
+| Server role              | Routing + persistence of encrypted blobs only                                                                                                                                                               |
 
 ## Non-negotiable invariants (post-2026-06 rewrite)
 
@@ -29,60 +30,60 @@ Canari implements end-to-end encryption using **MLS (Messaging Layer Security, R
 
 ### Frontend (SvelteKit)
 
-| File | Role |
-|---|---|
-| `frontend/src/lib/services/WebMlsService.ts` | WASM MLS client (browser) |
-| `frontend/src/lib/services/TauriMlsService.ts` | Tauri native MLS client (desktop/mobile) |
-| `frontend/src/lib/mls-client/IMlsService.ts` | Interface shared by both |
-| `frontend/src/lib/mlsService.ts` | Factory: picks Web or Tauri at runtime |
-| `frontend/src/lib/composables/useChatSession.svelte.ts` | Login, reconnect, device sync orchestration |
-| `frontend/src/lib/utils/chat/connection.ts` | WS message handler, epoch recovery, Welcome processing |
-| `frontend/src/lib/utils/chat/actions.ts` | `processPendingInvitations`, `discoverMissingGroups`, `handleWelcomeRequest` |
-| `frontend/src/lib/utils/chat/history.ts` | History replay (Redis Stream fetch + MLS decrypt) |
-| `frontend/src/lib/utils/chat/conversations.ts` | Conversation loading, deduplication, type detection |
-| `frontend/src/lib/utils/chat/messaging.ts` | `sendChatMessage`, reactions, edits, deletes |
-| `frontend/src/lib/utils/chat/messageUtils.ts` | `appMsgToEnvelope()` - unified AppMessage -> MessageEnvelope decoder |
-| `frontend/src/lib/envelope.ts` | `MessageEnvelope` union type (text/media/system) + serialization |
-| `frontend/src/lib/proto/codec.ts` | Protobuf encode/decode + `mediaKindToType` |
-| `frontend/src/lib/types/index.ts` | Central types: `Conversation`, `ChatMessage`, `MessageReference`, `AddMessageToChatOptions` |
-| `frontend/mls-wasm/` | Rust WASM bindings (OpenMLS) |
-| `frontend/mls-core/` | Shared Rust MLS logic |
+| File                                                    | Role                                                                                        |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `frontend/src/lib/services/WebMlsService.ts`            | WASM MLS client (browser)                                                                   |
+| `frontend/src/lib/services/TauriMlsService.ts`          | Tauri native MLS client (desktop/mobile)                                                    |
+| `frontend/src/lib/mls-client/IMlsService.ts`            | Interface shared by both                                                                    |
+| `frontend/src/lib/mlsService.ts`                        | Factory: picks Web or Tauri at runtime                                                      |
+| `frontend/src/lib/composables/useChatSession.svelte.ts` | Login, reconnect, device sync orchestration                                                 |
+| `frontend/src/lib/utils/chat/connection.ts`             | WS message handler, epoch recovery, Welcome processing                                      |
+| `frontend/src/lib/utils/chat/actions.ts`                | `processPendingInvitations`, `discoverMissingGroups`, `handleWelcomeRequest`                |
+| `frontend/src/lib/utils/chat/history.ts`                | History replay (Redis Stream fetch + MLS decrypt)                                           |
+| `frontend/src/lib/utils/chat/conversations.ts`          | Conversation loading, deduplication, type detection                                         |
+| `frontend/src/lib/utils/chat/messaging.ts`              | `sendChatMessage`, reactions, edits, deletes                                                |
+| `frontend/src/lib/utils/chat/messageUtils.ts`           | `appMsgToEnvelope()` - unified AppMessage -> MessageEnvelope decoder                        |
+| `frontend/src/lib/envelope.ts`                          | `MessageEnvelope` union type (text/media/system) + serialization                            |
+| `frontend/src/lib/proto/codec.ts`                       | Protobuf encode/decode + `mediaKindToType`                                                  |
+| `frontend/src/lib/types/index.ts`                       | Central types: `Conversation`, `ChatMessage`, `MessageReference`, `AddMessageToChatOptions` |
+| `frontend/mls-wasm/`                                    | Rust WASM bindings (OpenMLS)                                                                |
+| `frontend/mls-core/`                                    | Shared Rust MLS logic                                                                       |
 
 ### Backend (NestJS - chat-delivery-service, port 3010)
 
-| File | Role |
-|---|---|
-| `apps/chat-delivery-service/src/controllers/` | The MLS HTTP surface, split by concern: `devices`, `groups`, `members`, `messaging`, `invitations`, `locks`, `security`, `push`, `calls`, `internal`, `admin-storage`, `health` |
-| `apps/chat-delivery-service/src/app.controller.ts` | What predates the split - still live, no longer the whole surface |
-| `apps/chat-delivery-service/src/entities/` | TypeORM entities |
+| File                                               | Role                                                                                                                                                                            |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/chat-delivery-service/src/controllers/`      | The MLS HTTP surface, split by concern: `devices`, `groups`, `members`, `messaging`, `invitations`, `locks`, `security`, `push`, `calls`, `internal`, `admin-storage`, `health` |
+| `apps/chat-delivery-service/src/app.controller.ts` | What predates the split - still live, no longer the whole surface                                                                                                               |
+| `apps/chat-delivery-service/src/entities/`         | TypeORM entities                                                                                                                                                                |
 
 ### Gateway (Rust/Axum - chat-gateway, port 3000)
 
-| File | Role |
-|---|---|
+| File                            | Role                                 |
+| ------------------------------- | ------------------------------------ |
 | `apps/chat-gateway/src/main.rs` | WebSocket routing, presence, pub/sub |
 
 ## Data model
 
 ### Entities (chat-delivery-service)
 
-| Entity | Purpose |
-|---|---|
-| `KeyPackage` | Static fallback key package per device (1 per device) |
-| `OneTimeKeyPackage` | One-time prekeys (OTKP), consumed on invite |
-| `Group` | Group metadata (name, isGroup, epoch) |
-| `GroupMember` | User <-> group membership |
+| Entity                  | Purpose                                                                     |
+| ----------------------- | --------------------------------------------------------------------------- |
+| `KeyPackage`            | Static fallback key package per device (1 per device)                       |
+| `OneTimeKeyPackage`     | One-time prekeys (OTKP), consumed on invite                                 |
+| `Group`                 | Group metadata (name, isGroup, epoch)                                       |
+| `GroupMember`           | User <-> group membership                                                   |
 | `DeviceGroupMembership` | Per-device state machine (`pending` / `active`), plus the `kickedAt` marker |
-| `QueuedMessage` | Pending messages for offline devices |
-| `PinVerifier` | Argon2id verifier to detect PIN mismatch across devices |
-| `PushToken` | FCM push token per device |
-| `RevokedDevice` | Revoked device IDs (triggers resetRequired on next login) |
+| `QueuedMessage`         | Pending messages for offline devices                                        |
+| `PinVerifier`           | Argon2id verifier to detect PIN mismatch across devices                     |
+| `PushToken`             | FCM push token per device                                                   |
+| `RevokedDevice`         | Revoked device IDs (triggers resetRequired on next login)                   |
 
 ### DeviceGroupMembership state machine
 
 ```
 pending --(Welcome queued | commit accepted | activation confirmed)--> active
-active  --(kick-stale-device / kick-stale-user)--> pending, kickedAt := now
+active  --(kick-stale-device)--> pending, kickedAt := now
 active  --(detectStaleDevices: no KeyPackage newer than 90 d)--> pending
 either  --(device deleted | member removed | group purged | 14 d stale)--> ROW DELETED
 ```
@@ -91,7 +92,7 @@ either  --(device deleted | member removed | group purged | 14 d stale)--> ROW D
 `001_device_group_status_enum.sql` collapsed the retired `welcome_sent` / `welcome_received` /
 `stale`. Every removal is a hard `DELETE`: this table carries no `deletedAt` and no soft delete, so
 a row that left is ABSENT rather than in a third state. `kickedAt` is not a state either - it is a
-marker on a `pending` row answering one question, *is this row waiting on a re-add a kick promised*,
+marker on a `pending` row answering one question, _is this row waiting on a re-add a kick promised_,
 and it is the evidence `reportStrandedDeviceMemberships` partitions on.
 
 ## API endpoints (chat-delivery-service)
@@ -100,15 +101,15 @@ All routes require `X-User-Id` header (injected by Nginx `auth_request`).
 
 ### Device management
 
-| Method | Path | Description |
-|---|---|---|
-| POST | `/api/mls/register-device` | Register static key package |
-| POST | `/api/mls/register-device/prekeys` | Bulk-upload one-time prekeys |
-| GET | `/api/mls/devices/:userId` | Fetch all devices for a user |
-| DELETE | `/api/mls/devices/:userId/:deviceId` | Delete a device (all memberships + KPs) |
-| PATCH | `/api/mls/devices/:userId/:deviceId/metadata` | Update device name/OS/version |
-| GET | `/api/mls/devices/:userId/:deviceId/prekeys/count` | Count remaining OTKPs |
-| DELETE | `/api/mls/devices/:userId/:deviceId/prekeys` | Purge all OTKPs for device |
+| Method | Path                                               | Description                             |
+| ------ | -------------------------------------------------- | --------------------------------------- |
+| POST   | `/api/mls/register-device`                         | Register static key package             |
+| POST   | `/api/mls/register-device/prekeys`                 | Bulk-upload one-time prekeys            |
+| GET    | `/api/mls/devices/:userId`                         | Fetch all devices for a user            |
+| DELETE | `/api/mls/devices/:userId/:deviceId`               | Delete a device (all memberships + KPs) |
+| PATCH  | `/api/mls/devices/:userId/:deviceId/metadata`      | Update device name/OS/version           |
+| GET    | `/api/mls/devices/:userId/:deviceId/prekeys/count` | Count remaining OTKPs                   |
+| DELETE | `/api/mls/devices/:userId/:deviceId/prekeys`       | Purge all OTKPs for device              |
 
 `DELETE /devices/:userId/:deviceId` is a full purge (KeyPackages, prekeys, push tokens,
 memberships, Redis routing entry) and is irreversible for whatever that device still had in
@@ -117,62 +118,62 @@ kick gets. The current device has no delete button at all.
 
 ### Group management
 
-| Method | Path | Description |
-|---|---|---|
-| POST | `/api/mls/groups` | Create group |
-| GET | `/api/mls/groups/:groupId` | Get group metadata |
-| PATCH | `/api/mls/groups/:groupId` | Rename group |
-| DELETE | `/api/mls/groups/:groupId` | Delete group |
-| POST | `/api/mls/groups/:groupId/members` | Register user as member |
-| GET | `/api/mls/groups/:groupId/members` | List group members |
-| DELETE | `/api/mls/groups/:groupId/members/:userId` | Remove member |
-| GET | `/api/mls/users/:userId/groups` | List all groups for a user |
+| Method | Path                                       | Description                |
+| ------ | ------------------------------------------ | -------------------------- |
+| POST   | `/api/mls/groups`                          | Create group               |
+| GET    | `/api/mls/groups/:groupId`                 | Get group metadata         |
+| PATCH  | `/api/mls/groups/:groupId`                 | Rename group               |
+| DELETE | `/api/mls/groups/:groupId`                 | Delete group               |
+| POST   | `/api/mls/groups/:groupId/members`         | Register user as member    |
+| GET    | `/api/mls/groups/:groupId/members`         | List group members         |
+| DELETE | `/api/mls/groups/:groupId/members/:userId` | Remove member              |
+| GET    | `/api/mls/users/:userId/groups`            | List all groups for a user |
 
 ### Messaging
 
-| Method | Path | Description |
-|---|---|---|
-| POST | `/api/mls/send` | Send encrypted message/commit |
-| POST | `/api/mls/welcome` | Deliver Welcome to device |
-| GET | `/api/mls/messages/:userId/:deviceId` | Fetch queued messages for the device, paged by a KEYSET cursor: `?cursor=start`, then the `X-Pull-Cursor` token of each page; `X-Pull-End: 1` ends the pull. A request with no cursor is a 400 `pull_cursor_required` ([the cursor](../frontend/modules/chat-pull-keyset-cursor.md)) |
-| POST | `/api/mls/messages/ack` | Acknowledge messages |
-| POST | `/api/mls/commit` | Submit a commit: validate epoch + store in the commit-log + fan out (one atomic call) |
-| GET | `/api/mls/commits/:groupId?sinceEpoch=N` | Rung-1 replay: ordered commits `baseEpoch >= N` to catch up a lagging device |
-| GET | `/api/mls/commits/:groupId/accepted-at?baseEpoch=N` | Members only, never before the requester's admitting commit: when the commit built on epoch N was accepted (its log row `createdAt`), the date of a device notice |
-| GET | `/api/mls/groups/:groupId/own-removal` | When the requester's own seat was removed, read of their own rows - the date of a removal notice |
-| GET | `/api/mls/group-info/:groupId` | Latest GroupInfo (external-join base) - membership-gated, returns `{ groupInfo, baseEpoch }` or null |
-| POST | `/api/mls/group-info/:groupId` | Holder repair of a stale stored GroupInfo - membership-gated, monotonic write-if-newer. Commits do NOT use it: they carry their base in `POST /api/mls/commit` (see [below](#the-base-travels-inside-every-commit-submission-comm-22)) |
+| Method | Path                                                | Description                                                                                                                                                                                                                                                                          |
+| ------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| POST   | `/api/mls/send`                                     | Send encrypted message/commit                                                                                                                                                                                                                                                        |
+| POST   | `/api/mls/welcome`                                  | Deliver Welcome to device                                                                                                                                                                                                                                                            |
+| GET    | `/api/mls/messages/:userId/:deviceId`               | Fetch queued messages for the device, paged by a KEYSET cursor: `?cursor=start`, then the `X-Pull-Cursor` token of each page; `X-Pull-End: 1` ends the pull. A request with no cursor is a 400 `pull_cursor_required` ([the cursor](../frontend/modules/chat-pull-keyset-cursor.md)) |
+| POST   | `/api/mls/messages/ack`                             | Acknowledge messages                                                                                                                                                                                                                                                                 |
+| POST   | `/api/mls/commit`                                   | Submit a commit: validate epoch + store in the commit-log + fan out (one atomic call)                                                                                                                                                                                                |
+| GET    | `/api/mls/commits/:groupId?sinceEpoch=N`            | Rung-1 replay: ordered commits `baseEpoch >= N` to catch up a lagging device                                                                                                                                                                                                         |
+| GET    | `/api/mls/commits/:groupId/accepted-at?baseEpoch=N` | Members only, never before the requester's admitting commit: when the commit built on epoch N was accepted (its log row `createdAt`), the date of a device notice                                                                                                                    |
+| GET    | `/api/mls/groups/:groupId/own-removal`              | When the requester's own seat was removed, read of their own rows - the date of a removal notice                                                                                                                                                                                     |
+| GET    | `/api/mls/group-info/:groupId`                      | Latest GroupInfo (external-join base) - membership-gated, returns `{ groupInfo, baseEpoch }` or null                                                                                                                                                                                 |
+| POST   | `/api/mls/group-info/:groupId`                      | Holder repair of a stale stored GroupInfo - membership-gated, monotonic write-if-newer. Commits do NOT use it: they carry their base in `POST /api/mls/commit` (see [below](#the-base-travels-inside-every-commit-submission-comm-22))                                               |
 
 ### Device sync / invitation
 
-| Method | Path | Description |
-|---|---|---|
-| POST | `/api/mls/invitations/status` | Report a device's seat `active` or `pending`: promotes or demotes an existing row, never creates one |
-| GET | `/api/mls/invitations/pending/:userId/:deviceId` | Invitations to process |
-| GET | `/api/mls/device-memberships/:userId/:deviceId` | All memberships for device |
-| DELETE | `/api/mls/device-memberships/:userId/:deviceId/:groupId` | Delete one membership |
-| DELETE | `/api/mls/device-memberships/:userId/:deviceId` | Delete all memberships |
-| POST | `/api/mls/kick-stale-device` | Kick stale leaf from group |
-| POST | `/api/mls/welcome-request` | Broadcast welcome_request signal; any roster seat, a waiting one included, never a key-distribution group ([chat-delivery](../services/chat-delivery-api-messaging.md#the-relay-routes-ask-the-group)) |
-| POST | `/api/mls/history-request` | Ask one RANDOM online member to resend the history bundle (after a fresh join); `no_peer_online` if none. Admitted member only ([chat-delivery](../services/chat-delivery-api-messaging.md#the-relay-routes-ask-the-group)) |
-| POST | `/api/mls/add-lock` | Acquire distributed add-lock |
-| DELETE | `/api/mls/add-lock` | Release add-lock |
+| Method | Path                                                     | Description                                                                                                                                                                                                                 |
+| ------ | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/mls/invitations/status`                            | Report a device's seat `active` or `pending`: promotes or demotes an existing row, never creates one                                                                                                                        |
+| GET    | `/api/mls/invitations/pending/:userId/:deviceId`         | Invitations to process                                                                                                                                                                                                      |
+| GET    | `/api/mls/device-memberships/:userId/:deviceId`          | All memberships for device                                                                                                                                                                                                  |
+| DELETE | `/api/mls/device-memberships/:userId/:deviceId/:groupId` | Delete one membership                                                                                                                                                                                                       |
+| DELETE | `/api/mls/device-memberships/:userId/:deviceId`          | Delete all memberships                                                                                                                                                                                                      |
+| POST   | `/api/mls/kick-stale-device`                             | Kick stale leaf from group                                                                                                                                                                                                  |
+| POST   | `/api/mls/welcome-request`                               | Broadcast welcome_request signal; any roster seat, a waiting one included, never a key-distribution group ([chat-delivery](../services/chat-delivery-api-messaging.md#the-relay-routes-ask-the-group))                      |
+| POST   | `/api/mls/history-request`                               | Ask one RANDOM online member to resend the history bundle (after a fresh join); `no_peer_online` if none. Admitted member only ([chat-delivery](../services/chat-delivery-api-messaging.md#the-relay-routes-ask-the-group)) |
+| POST   | `/api/mls/add-lock`                                      | Acquire distributed add-lock                                                                                                                                                                                                |
+| DELETE | `/api/mls/add-lock`                                      | Release add-lock                                                                                                                                                                                                            |
 
 ### Auth / misc
 
-| Method | Path | Description |
-|---|---|---|
-| POST | `/api/mls/security/pin-check` | Validate/register PIN verifier |
-| POST | `/api/mls/push/register` | Register FCM push token |
-| DELETE | `/api/mls/push/unregister/:deviceId` | Deregister push token |
-| POST | `/api/mls/push/commits` | PushSecret-authed ordered commits `sinceEpoch` (background in-memory catch-up) |
-| POST | `/api/mls/push/key-group-base`, `/api/mls/push/key-group-join` | PushSecret-authed key-group base and external commit: a shut phone joining a salon's key group from the push ([channel-encryption section 26](channel-encryption.md#26-a-shut-phone-joins-a-salons-key-group-from-the-push---decided-by-the-user-2026-10-22)) |
-| GET | `/api/mls/history/:groupId` | Redis Stream history (incremental) |
+| Method | Path                                                           | Description                                                                                                                                                                                                                                                   |
+| ------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/mls/security/pin-check`                                  | Validate/register PIN verifier                                                                                                                                                                                                                                |
+| POST   | `/api/mls/push/register`                                       | Register FCM push token                                                                                                                                                                                                                                       |
+| DELETE | `/api/mls/push/unregister/:deviceId`                           | Deregister push token                                                                                                                                                                                                                                         |
+| POST   | `/api/mls/push/commits`                                        | PushSecret-authed ordered commits `sinceEpoch` (background in-memory catch-up)                                                                                                                                                                                |
+| POST   | `/api/mls/push/key-group-base`, `/api/mls/push/key-group-join` | PushSecret-authed key-group base and external commit: a shut phone joining a salon's key group from the push ([channel-encryption section 26](channel-encryption.md#26-a-shut-phone-joins-a-salons-key-group-from-the-push---decided-by-the-user-2026-10-22)) |
+| GET    | `/api/mls/history/:groupId`                                    | Redis Stream history (incremental)                                                                                                                                                                                                                            |
 
 **`sinceEpoch` IS REQUIRED ON BOTH REPLAY ROUTES, AND THEY SHARE ONE POLICY** (`sanitizeEpoch`):
 a non-negative integer, or 400. The two disagreed until then - the JWT route refused a negative
 while the PushSecret twin clamped it to **zero** and replayed the whole log - and that clamp was a
-fallback rather than a kindness: *I could not tell you where I am* is not *I am at epoch 0*, and a
+fallback rather than a kindness: _I could not tell you where I am_ is not _I am at epoch 0_, and a
 device that cannot read its own epoch has no state to apply those commits to. Every caller already
 checks `epoch >= 0` and aborts before asking. A replay from the beginning is still a request any
 caller can make, by sending `0`.
@@ -221,10 +222,7 @@ Only the bulk commit must stay unique (staged under the add-lock). Everything ar
 plain HTTP and runs in parallel (`groupCreation.ts` / `deliverWelcomes` in `groupActions.ts`):
 device fetches across invited users, Welcome deliveries across devices (same blob, order-free),
 and `registerMember` deduplicated per user. Group invites surface optimistic "pending" member
-rows in the group panel while the flow runs (`pendingGroupInvites` in `useConversations`).
-7. Peer: Welcome arrives via WS or pending queue -> `processWelcome(bytes, ratchetTree)` -> group joined in WASM
-8. Peer: `registerMember(groupId, userId)` + `updateInvitationStatus(..., 'active')`
-9. Peer: `saveState(pin)` -> persisted to IndexedDB
+rows in the group panel while the flow runs (`pendingGroupInvites` in `useConversations`). 7. Peer: Welcome arrives via WS or pending queue -> `processWelcome(bytes, ratchetTree)` -> group joined in WASM 8. Peer: `registerMember(groupId, userId)` + `updateInvitationStatus(..., 'active')` 9. Peer: `saveState(pin)` -> persisted to IndexedDB
 
 **The peer is not the only caller of step 8, and the other one claims less.** If the peer never
 reports - added while offline, or its Welcome still queued - the `pending` row outlives the Add, and
@@ -267,13 +265,13 @@ vouch proves the Add, never a decryption date, so it does NOT replay the pending
 
 Triggered when `processIncomingMessage` fails with epoch-related errors:
 
-| Error | Condition | Recovery |
-|---|---|---|
-| `TooDistantInThePast` / `CiphertextGenerationOutOfBounds` | Ratchet key consumed | ACK, then classify - see below |
-| `msg_epoch < group_epoch` | Stale message (already processed) | ACK silently |
-| `msg_epoch > group_epoch` | Local state is behind | **Rung 1 first**, `attemptCommitReplay`, non-destructive; rung 2 `forgetGroup()` + `requestReAdd()` only on `belowFloor`, a named `gapAt`, or `EPOCH_GAP_ESCALATION_MS` |
-| `SenderDataDecryption` | Sender secrets diverged | `forgetGroup()` + `requestReAdd()` |
-| `WrongEpoch` | No epoch numbers | ACK silently |
+| Error                                                     | Condition                         | Recovery                                                                                                                                                                |
+| --------------------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TooDistantInThePast` / `CiphertextGenerationOutOfBounds` | Ratchet key consumed              | ACK, then classify - see below                                                                                                                                          |
+| `msg_epoch < group_epoch`                                 | Stale message (already processed) | ACK silently                                                                                                                                                            |
+| `msg_epoch > group_epoch`                                 | Local state is behind             | **Rung 1 first**, `attemptCommitReplay`, non-destructive; rung 2 `forgetGroup()` + `requestReAdd()` only on `belowFloor`, a named `gapAt`, or `EPOCH_GAP_ESCALATION_MS` |
+| `SenderDataDecryption`                                    | Sender secrets diverged           | `forgetGroup()` + `requestReAdd()`                                                                                                                                      |
+| `WrongEpoch`                                              | No epoch numbers                  | ACK silently                                                                                                                                                            |
 
 #### Why a sender's ratchet goes backwards at all (WP-LOSS-1, 2026-08-06)
 
@@ -291,10 +289,10 @@ receiver  [MLS] Duplicate for <group> - silent ACK
 
 Forwarding was never the variable. Two experiments isolate it, neither of which forwards anything:
 
-| Experiment | Result |
-| --- | --- |
-| Reload, then send three messages | only the FIRST is lost (`out of bounds 110`); a second round immediately after loses nothing |
-| Prime the ratchet with a send, wait, reload, send | 300 ms wait: **lost** (generations 118, then 120). 20 s wait: delivered in 694 ms |
+| Experiment                                        | Result                                                                                       |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Reload, then send three messages                  | only the FIRST is lost (`out of bounds 110`); a second round immediately after loses nothing |
+| Prime the ratchet with a send, wait, reload, send | 300 ms wait: **lost** (generations 118, then 120). 20 s wait: delivered in 694 ms            |
 
 **MLS disk writes were deferred, so a reload that beat the checkpoint restored a state behind the
 ratchet the sender had already used.** The next message is then encrypted at a generation the
@@ -302,7 +300,7 @@ receiver already consumed, and the receiver drops it as a duplicate.
 
 `scheduleOutboundMlsPersist` therefore calls `persistNow()` rather than `scheduleDeferred()`:
 encrypting a message checkpoints the ratchet at the point it moved. **An unload hook cannot
-substitute** - `pagehide` / `visibilitychange` can only *start* an async save (a worker round trip,
+substitute** - `pagehide` / `visibilitychange` can only _start_ an async save (a worker round trip,
 then IndexedDB) and the document is torn down long before it lands, so it is a best-effort extra and
 never the guarantee. `persistNow` still merges same-tick calls and stays deferred during a bulk
 ingest, so a burst of sends costs one checkpoint.
@@ -348,10 +346,10 @@ it. A layer that cannot make a distinction must not make it, and the guard is
 The trigger and the repair cannot be exercised by one check, because the fix means the trigger no
 longer reaches the repair. Both were run on A1 against a browser peer:
 
-| run | what it exercises | result |
-| --- | --- | --- |
-| `check-loss-a1.mjs` (2026-08-11) | the ORIGINAL trigger: reload the sender, then send | 3/3 delivered before, **6/6 after**, **zero `LOST frame`** |
-| `heal-a1.mjs` (2026-08-11) | the REPAIR, on a deliberately rewound sender | 10 `LOST frame … SecretReuseError`, cross-session re-solicit, `HEALED 14/14` |
+| run                              | what it exercises                                  | result                                                                       |
+| -------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `check-loss-a1.mjs` (2026-08-11) | the ORIGINAL trigger: reload the sender, then send | 3/3 delivered before, **6/6 after**, **zero `LOST frame`**                   |
+| `heal-a1.mjs` (2026-08-11)       | the REPAIR, on a deliberately rewound sender       | 10 `LOST frame … SecretReuseError`, cross-session re-solicit, `HEALED 14/14` |
 
 Zero `LOST frame` in the first run is the point of it, not a gap in it: the sender half persists its
 ratchet across a reload, so nothing goes backwards and the receiver never has to detect anything.
@@ -403,12 +401,12 @@ it adds, is stated in
 
 **The verdicts** (`mls-core/src/fork_check.rs`), judged on the same-epoch refusal and on success:
 
-| Verdict | Means | Logged |
-| --- | --- | --- |
-| no claim | an older sender | nothing |
-| agrees | same fingerprint, so the frame itself is damaged, not the tree | warn |
-| `fork` | a different fingerprint, signed by the sender's key in OUR tree | ERROR, recorded |
-| `unproven` | a different fingerprint we cannot attribute | warn, recorded |
+| Verdict         | Means                                                           | Logged          |
+| --------------- | --------------------------------------------------------------- | --------------- |
+| no claim        | an older sender                                                 | nothing         |
+| agrees          | same fingerprint, so the frame itself is damaged, not the tree  | warn            |
+| `fork`          | a different fingerprint, signed by the sender's key in OUR tree | ERROR, recorded |
+| `unproven`      | a different fingerprint we cannot attribute                     | warn, recorded  |
 | `contradiction` | the frame decrypted at our epoch yet claims another fingerprint | ERROR, recorded |
 
 Findings are bounded (64) and handed over by `take_fork_findings` (WASM) / `prendre_constats_fork`
@@ -464,11 +462,11 @@ every history replay re-offers them and OpenMLS refuses them by design
 why the sender's optimistic render is its own message's only writer (WP-ECHO-1) - and it was
 nonetheless routed through the generic failure arm at all three layers:
 
-| Layer | Before | Consequence |
-|---|---|---|
-| `mls-core::process_incoming_on_group` | `log::error!("MLS decryption failed: … err={:?}")` | an ERROR on the normal path |
-| `mls-core::decrypt_kind` | no arm -> fell through `Process error:` to `SenderRatchetGap` | **native queued the frame in `pending_mls_messages`** and retried it 3x before the sweeper removed it |
-| `recevoir_message_bytes` | blanket `log::error!` above the match | a second ERROR, then a `[GAP]` WARN, per own frame |
+| Layer                                 | Before                                                        | Consequence                                                                                           |
+| ------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `mls-core::process_incoming_on_group` | `log::error!("MLS decryption failed: … err={:?}")`            | an ERROR on the normal path                                                                           |
+| `mls-core::decrypt_kind`              | no arm -> fell through `Process error:` to `SenderRatchetGap` | **native queued the frame in `pending_mls_messages`** and retried it 3x before the sweeper removed it |
+| `recevoir_message_bytes`              | blanket `log::error!` above the match                         | a second ERROR, then a `[GAP]` WARN, per own frame                                                    |
 
 Only the WEB was quiet, and for the wrong reason: **two shims re-matched the marker in the log text
 and rewrote the level** (`mls-wasm`'s `WebLogger`, then `mlsWasmLoader`'s `wasm_bindings_log`), which
@@ -549,9 +547,9 @@ for the epoch it CREATES in the `groupInfo` field of `POST /api/mls/commit`; `va
 writes it with the epoch advance in ONE transaction, so there is no instant at which the group is at
 N+1 and the published base is still N, and no follow-up that a reload or a dropped request can lose.
 
-| Commit | Where the base comes from |
-| --- | --- |
-| External join | `export_group_info` on the joiner's instance, which is applied at once (at `base + 1`) |
+| Commit              | Where the base comes from                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| External join       | `export_group_info` on the joiner's instance, which is applied at once (at `base + 1`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Staged add / remove | the GroupInfo OpenMLS builds while building the commit: the commit builder makes one whenever the group has `use_ratchet_tree_extension(true)` (every group here) and `add_members` / `remove_members` return it as their third element. `mls-core` serialises it as an `MlsMessageOut` - the wire form `export_group_info` produces - through `add_members_bulk_with_base`, `remove_members_for_users` and `remove_members_for_devices`; `mls-wasm` returns it as the 5th slot of `add_members_bulk` and the 2nd of `remove_members*`; the Tauri commands likewise |
 
 **It describes N+1 while the device is still at N** (the commit is staged, not merged), so it is
@@ -621,7 +619,7 @@ The single page for it is **[history-reconciliation](history-reconciliation.md)*
 
 **What the bundle carries.** `serializeForBundle` (`groupActions.ts`) sends, per message: `id`, `senderId`, `content`, `timestamp`, plus `reactions`, `isDeleted`, `isEdited`, `editedAt` and `serverTimestamp` when set. Replies need no field of their own - `replyTo` lives inside the serialized envelope, i.e. inside `content`, and travels verbatim. Read state is NOT per message any more: it rides the bundle as the conversation's read watermarks, next to the floor. Pins and system messages are rebuilt by the stream replay when their events are still in the window.
 
-Reception is in two steps, and the order matters. The add-path (`batchAddMessages`) takes only `{senderId, content, messageId, timestamp}` because `AddMessageToChatOptions` cannot carry mutation state; the metadata is merged **afterwards**, onto the messages just added *and* onto any already present (that second half is what makes bundle mutations land on our OWN sent messages, previously skipped as duplicates).
+Reception is in two steps, and the order matters. The add-path (`batchAddMessages`) takes only `{senderId, content, messageId, timestamp}` because `AddMessageToChatOptions` cannot carry mutation state; the metadata is merged **afterwards**, onto the messages just added _and_ onto any already present (that second half is what makes bundle mutations land on our OWN sent messages, previously skipped as duplicates).
 
 **The unread badge is recomputed, never transported**, and it is derived from the read watermark rather than from any per-message field - see [Read state becomes a watermark](history-reconciliation.md#read-state-becomes-a-watermark).
 
@@ -865,6 +863,7 @@ none. The recovery ladder's dead ends are enumerated in
 ### Orphan cleanup (reconnect / login)
 
 `discoverMissingGroups()` cross-checks local conversations against the server's group list:
+
 - Groups on server but missing locally -> create stub + send `welcome_request`
 - Groups locally but absent from server -> `forgetGroup()` + delete from DB
 - Channel conversations (`channel_*`) are never deleted (different encryption scheme)
@@ -1054,17 +1053,17 @@ sight.** The decision is Rust's (`frontend/mls-core/src/device_trust.rs`); the T
 
 ### What each legitimate flow does
 
-| Flow | Outcome |
-|---|---|
-| Last-resort or one-time package rotation | Same device signature key, so the pin matches: no change. |
-| PIN change | Re-seals the state, the signature key is unchanged: no change. |
-| Several devices on one account | Each `userId:deviceId` has its own pin. |
-| Web device ids (`web-<user>-...`) | Ordinary identities, pinned like any other. |
-| Reinstall or factory wipe (new id) | A new device: first sight, admitted. |
-| Restore (WP-RESTORE-1) | Enrols as a new device, first sight. |
-| A device that kept its id but lost its state | **It is a new device** (decided 2026-10-22): at start-up it rotates to a new id (`reenrolLostState`) and its owner's devices see a new device. Taken only when the id pre-existed this boot AND the store PROVES the state absent - no `mls.bin` or an empty one (`mls_state_absent`), no IndexedDB record - never on a decryption failure, a PIN problem or a read the store could not answer. The old id is recorded (`abandonedDevices.ts`) before its deletion is asked and leaves the record only once the server confirms it, so it is retired exactly once; the live id is never deleted. A device that did a same-id fresh start on an older build is refused re-adds by upgraded peers (remembered, so no package of it is fetched again) until it resets; meanwhile it can still re-enter a group by external commit, which pins do not gate. |
-| Downgrade to a build without pins, then upgrade | The older build drops the pins it cannot read; the upgrade re-seeds them from the trees. |
-| A Tauri resume reload | Events not yet persisted in `mls.bin` can be lost with the reload, as any unsaved state is. |
+| Flow                                            | Outcome                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Last-resort or one-time package rotation        | Same device signature key, so the pin matches: no change.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| PIN change                                      | Re-seals the state, the signature key is unchanged: no change.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Several devices on one account                  | Each `userId:deviceId` has its own pin.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Web device ids (`web-<user>-...`)               | Ordinary identities, pinned like any other.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Reinstall or factory wipe (new id)              | A new device: first sight, admitted.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Restore (WP-RESTORE-1)                          | Enrols as a new device, first sight.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| A device that kept its id but lost its state    | **It is a new device** (decided 2026-10-22): at start-up it rotates to a new id (`reenrolLostState`) and its owner's devices see a new device. Taken only when the id pre-existed this boot AND the store PROVES the state absent - no `mls.bin` or an empty one (`mls_state_absent`), no IndexedDB record - never on a decryption failure, a PIN problem or a read the store could not answer. The old id is recorded (`abandonedDevices.ts`) before its deletion is asked and leaves the record only once the server confirms it, so it is retired exactly once; the live id is never deleted. A device that did a same-id fresh start on an older build is refused re-adds by upgraded peers (remembered, so no package of it is fetched again) until it resets; meanwhile it can still re-enter a group by external commit, which pins do not gate. |
+| Downgrade to a build without pins, then upgrade | The older build drops the pins it cannot read; the upgrade re-seeds them from the trees.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| A Tauri resume reload                           | Events not yet persisted in `mls.bin` can be lost with the reload, as any unsaved state is.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ### New-device notices (decided by the user 2026-10-22, refined the same day)
 
@@ -1085,15 +1084,15 @@ message** (a server that stays silent must not silence them):
 (`DeviceEvent.memberAlreadyPresent`: the user already had a leaf before the commit) and one predicate,
 `announcesNewDevice()` / `DeviceEvent::announces_new_device`:
 
-| Event | Announced? |
-|---|---|
-| first sight, the user was already in the conversation | yes |
-| first sight, the user arrives with it (a new member, a new conversation) | no - that is the member-added line |
-| a resync, a heal, a kick and re-add under the pinned key | no - not even recorded (`pinned` is refused by the predicate as well) |
-| `key-changed` admitted by a commit | yes, wherever it is - nothing proves it |
-| `key-changed` found in a joined tree (`addedBy` null) | no - no commit admitted it |
-| the processing device itself | never |
-| an event recorded before `memberAlreadyPresent` existed | no |
+| Event                                                                    | Announced?                                                            |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| first sight, the user was already in the conversation                    | yes                                                                   |
+| first sight, the user arrives with it (a new member, a new conversation) | no - that is the member-added line                                    |
+| a resync, a heal, a kick and re-add under the pinned key                 | no - not even recorded (`pinned` is refused by the predicate as well) |
+| `key-changed` admitted by a commit                                       | yes, wherever it is - nothing proves it                               |
+| `key-changed` found in a joined tree (`addedBy` null)                    | no - no commit admitted it                                            |
+| the processing device itself                                             | never                                                                 |
+| an event recorded before `memberAlreadyPresent` existed                  | no                                                                    |
 
 Then `deviceEventAudience()` (`deviceTrust.ts`) routes it: `owner-alert` for this account, from
 any group; `contact-line` for a contact, asked once PER CONVERSATION the line could go in, so a
@@ -1110,12 +1109,12 @@ of evidence, `isNewToItsOwner()` (`deviceTrust.ts`): the server's first sight of
 It is used ONLY TO SUPPRESS, never to raise - the signed commit stays the only source of a notice,
 and the device list stays the place to audit the account:
 
-| Key first seen by the server | Owner alert | Line "X added a device" (contacts AND the account's own devices) |
-|---|---|---|
-| NOT LISTED, or no ages sent (`unknown`): the server said nothing about it | yes | yes |
-| listed with no date (`before-history`: published before the key history began) | no | no |
-| before THIS device enrolled (first sight of its own key; skipped when that is unknown) | no | no |
-| since this device enrolled | yes, however late this device learns of it | only within 7 days (`CONTACT_NEW_DEVICE_WINDOW_MS`) of learning of it |
+| Key first seen by the server                                                           | Owner alert                                | Line "X added a device" (contacts AND the account's own devices)      |
+| -------------------------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------- |
+| NOT LISTED, or no ages sent (`unknown`): the server said nothing about it              | yes                                        | yes                                                                   |
+| listed with no date (`before-history`: published before the key history began)         | no                                         | no                                                                    |
+| before THIS device enrolled (first sight of its own key; skipped when that is unknown) | no                                         | no                                                                    |
+| since this device enrolled                                                             | yes, however late this device learns of it | only within 7 days (`CONTACT_NEW_DEVICE_WINDOW_MS`) of learning of it |
 
 **A server that stays silent does not silence a notice (2026-10-31 review).** The line is the one
 visible trace of a member's device added with no tap, so a key the server leaves out of its answer
@@ -1251,13 +1250,14 @@ the history began carry that date, not their device's enrolment.
 **A new person enters a conversation by a member's own gesture, never by an automatic Add.** The
 two automatic adders - the pending-invitation sweep (`processPendingInvitations`) and the
 `welcome_request` handler, plus the Android background answer (`prepare_welcome_background_with_key`)
+
 - act on what the delivery service says: a `pending` row, a roster row, a relayed request. None of
-that is a member's decision. So before either builds an Add, it reads THIS device's tree: a requester
-whose USER already holds a leaf is a member's new or recovering device, and is added as before -
-whatever the device ([a device of a member is added](#a-device-of-a-member-is-added-never-asked-about-2026-10-31)); a
-user who holds none is a new person, and is not added (`automaticAdmission` in `actions.ts`,
-`MlsManager::user_holds_leaf` in Rust, `treeHoldsUser` in TypeScript). A tree that cannot be read
-proves no membership, so nothing is added (it used to fall through to the Add).
+  that is a member's decision. So before either builds an Add, it reads THIS device's tree: a requester
+  whose USER already holds a leaf is a member's new or recovering device, and is added as before -
+  whatever the device ([a device of a member is added](#a-device-of-a-member-is-added-never-asked-about-2026-10-31)); a
+  user who holds none is a new person, and is not added (`automaticAdmission` in `actions.ts`,
+  `MlsManager::user_holds_leaf` in Rust, `treeHoldsUser` in TypeScript). A tree that cannot be read
+  proves no membership, so nothing is added (it used to fall through to the Add).
 
 Instead, the ask is put to a member as **a discreet system line at the end of the conversation it
 concerns** (owner, 2026-10-30, replacing the app-wide banner, which is deleted): **"X veut rejoindre
@@ -1344,20 +1344,20 @@ never-admitted, and both demotions out of `active` clear the flag.
 **The admission card and its edges, friction pass (2026-11-01).** Four defects of the same flow, none
 of them touching the rule:
 
-- *The card names the person.* `JoinRequestRow` resolved the name with `getUserDisplayNameSync`, which
+- _The card names the person._ `JoinRequestRow` resolved the name with `getUserDisplayNameSync`, which
   reads a cache that notifies nobody - and a person who came by link is exactly the one no cache
   holds, so the card read "Utilisateur inconnu" for good. The card now resolves each person once
   when their ask (or decline line) appears (`resolveUserDisplayName`) and holds the answer in a
   reactive map; the name is a link to `/profile/<id>`.
-- *The list says an ask exists.* `ConversationTile` shows a small count (`data-join-asks`) of the
+- _The list says an ask exists._ `ConversationTile` shows a small count (`data-join-asks`) of the
   asks of its conversation, derived from `pendingJoinRequests()` and gated by `canAnswerJoinRequests()`
   like the card, so it leaves with the ask. Client-only; the preview stays the last message.
-- *The joiner is told.* A never-admitted row opened in `ChatArea` shows `chat_awaiting_admission_notice`
+- _The joiner is told._ A never-admitted row opened in `ChatArea` shows `chat_awaiting_admission_notice`
   in the composer's notice band (the device-key line stays for a member's own further device). When
   discovery purges that row - declined, or expired - it says once, as a toast
   (`chat_admission_ended_toast`), at the one site that removes it. `chat_send_held` no longer says
   "session".
-- *The loser of a tap race is not told it failed.* A refusal of the member's own Add carries a typed
+- _The loser of a tap race is not told it failed._ A refusal of the member's own Add carries a typed
   `JoinRefusalKind` (`joinAnswers.ts`, from `BulkAdditionRefusal`: `add-lock-busy` is `busy`,
   `removed-meanwhile` is `raced`, never read from the `reason` text). `busy` is only an ANSWERED
   refusal: `acquireAddLockAnswer` tells the server's "held" from a transport error or a non-2xx, which
@@ -1446,34 +1446,34 @@ fix-forward (below) would have stranded them. Such a person is now raised as the
 2026-11-17: "X veut rejoindre la conversation", Accepter / Refuser, no wording of its own), with no
 `askId` (the server names one only for a link ask). Two facts make it safe:
 
-- *The ask is raised only on a tree CONFIRMED at the server's epoch* (`readConfirmedTree`; the sweep's
+- _The ask is raised only on a tree CONFIRMED at the server's epoch_ (`readConfirmedTree`; the sweep's
   per-pass `pendingAddFacts`, a fresh read for a `welcome_request`). Such a seat carries no flag a
   commit lifts, so a member whose tree is behind the Add that just brought the person in would read
   "no leaf" and raise a card for someone already in. An unconfirmed tree raises nothing this pass
   ("not confirmed at the server's epoch: nobody is asked this pass"); a confirmed tree that holds the
   person says the local tree was behind. Since ADM-3 no member's invite writes a seat before its
   commit, so no Add in flight looks like such a seat.
-- *A Decline REMOVES the seat, on the member's proof* (owner, 2026-11-17). The Decline of an ask with
+- _A Decline REMOVES the seat, on the member's proof_ (owner, 2026-11-17). The Decline of an ask with
   no `askId` reads the tree confirmed at the server's epoch and sends `{ treeEpoch }`, the epoch of
   the tree the person is absent from (`declineJoinRequest` in `joinAnswers.ts`). Under the seat lock
   - which every advance takes first - the server removes the seat as a removal does (`removeSeat`:
-  seat generation moved, roster row gone and its stretch closed, queued Welcomes and device rows
-  gone, eviction recorded) ONLY while `activeEpoch` is still `treeEpoch` (`removed`); once a commit
-  landed since, nothing is touched (`epoch-moved`) - never a removal of someone who may have just
-  come back in (`declineSeat`, `utils/group-membership.ts`). The client then reads the tree again and
-  sends the Decline ONCE more; a second `epoch-moved` is `raced` (the conversation moved under the
-  tap, the card stays). A malformed epoch is a `400 tree_epoch_invalid`. A tree that cannot be
-  confirmed sends nothing, and a tree confirmed AHEAD of the server is not proof either
-  (`readConfirmedTree` answers `unconfirmed`). A tree that holds the person declines nothing (a
-  Decline is no Remove): the card leaves WITHOUT a "Vous avez refusé" line (`settled: 'already-in'`),
-  as it does when a link ask answers `already-admitted`. Other members' cards leave on the `declined`
-  settlement frame, sent under the seat's id, which clears an entry that holds no identity. A Decline
-  with no epoch (a client older than this) is answered as before, `not-awaiting` or
-  `already-admitted`, nothing touched; a Decline WITH an epoch answered that way came from a server
-  older than this, which cannot remove the seat - the client accuses it at ERROR and keeps the card
-  (`unsupported`, toast `join_request_unsupported`), never recording a decline that did not happen.
-  This gives no member a new power: any admitted member may already remove any seat
-  (`DELETE .../members/:userId`).
+    seat generation moved, roster row gone and its stretch closed, queued Welcomes and device rows
+    gone, eviction recorded) ONLY while `activeEpoch` is still `treeEpoch` (`removed`); once a commit
+    landed since, nothing is touched (`epoch-moved`) - never a removal of someone who may have just
+    come back in (`declineSeat`, `utils/group-membership.ts`). The client then reads the tree again and
+    sends the Decline ONCE more; a second `epoch-moved` is `raced` (the conversation moved under the
+    tap, the card stays). A malformed epoch is a `400 tree_epoch_invalid`. A tree that cannot be
+    confirmed sends nothing, and a tree confirmed AHEAD of the server is not proof either
+    (`readConfirmedTree` answers `unconfirmed`). A tree that holds the person declines nothing (a
+    Decline is no Remove): the card leaves WITHOUT a "Vous avez refusé" line (`settled: 'already-in'`),
+    as it does when a link ask answers `already-admitted`. Other members' cards leave on the `declined`
+    settlement frame, sent under the seat's id, which clears an entry that holds no identity. A Decline
+    with no epoch (a client older than this) is answered as before, `not-awaiting` or
+    `already-admitted`, nothing touched; a Decline WITH an epoch answered that way came from a server
+    older than this, which cannot remove the seat - the client accuses it at ERROR and keeps the card
+    (`unsupported`, toast `join_request_unsupported`), never recording a decline that did not happen.
+    This gives no member a new power: any admitted member may already remove any seat
+    (`DELETE .../members/:userId`).
 
 Accept is the member's own Add, as for a link ask; the commit gate leaves an admitted seat as it is,
 so the Add only gives the person a leaf. A client older than the emission side (slice 3, below) may
@@ -1596,12 +1596,13 @@ device honouring a server-written flag, the very trust in server rows this polic
 `DeviceEvent` whose `addedBy` IS the admitted leaf and whose `memberAlreadyPresent` is `false`
 (`entersUninvited`, pinned in Rust by
 `an_external_commit_by_a_new_user_is_recorded_as_signed_by_the_device_it_admits`). In a conversation
+
 - decided on its row, loaded or durable, never on the session-local key-group set - the client writes
-"X entered the conversation without being added by a member" (`chat_system_uninvited_entry`, owed
-durably until the row loads), logs it at ERROR and reports it once (`POST mls/uninvited-entry`,
-`[UNINVITED_ENTRY]` in the delivery log). Never in a community or salon key group, where an external
-commit is how every member enters. The shape is `sender-mismatch`'s: a measurement, read on
-production before anything is decided about such entries.
+  "X entered the conversation without being added by a member" (`chat_system_uninvited_entry`, owed
+  durably until the row loads), logs it at ERROR and reports it once (`POST mls/uninvited-entry`,
+  `[UNINVITED_ENTRY]` in the delivery log). Never in a community or salon key group, where an external
+  commit is how every member enters. The shape is `sender-mismatch`'s: a measurement, read on
+  production before anything is decided about such entries.
 
 **The admission rule is disarmed (owner, 2026-10-31): it judges, and refuses nothing.** #2815
 (2026-10-24 design, merged 2026-10-31) made a group classified `Closed` refuse, unmerged, an
@@ -1678,8 +1679,8 @@ and the dev build's `canari_admission_frozen` localStorage key is removed at ses
 (`UninvitedEntryKind`): `direct-peer` for the other person of a 1:1 conversation; `returning` for a
 member coming back; `new-person` otherwise - and only `new-person` is written and logged at ERROR.
 
-**`returning` is PROVEN ON THE DEVICE, never taken from the server** (owner, 2026-11-14: *"Preuve
-sur l'appareil. mais il faut un truc solide, robuste, et resilient"*; `decideUninvitedEntry` in
+**`returning` is PROVEN ON THE DEVICE, never taken from the server** (owner, 2026-11-14: _"Preuve
+sur l'appareil. mais il faut un truc solide, robuste, et resilient"_; `decideUninvitedEntry` in
 `deviceNotices.svelte.ts`). It first read only the departures this device merged (`removalEpochs`),
 so a device that never merged the departure read a returning member as `new-person` - the one
 production line of 2026-11-14 was a member seated for two months whose own new web device joined by
@@ -1696,14 +1697,14 @@ entry owed to the next delivery.
 
 **What it survives, by construction.**
 
-- *A member's new device, a reinstall, a new key, while one of their devices is still in the
-  tree*: the record is per USER, so any device of the member is the member. Once another member's
+- _A member's new device, a reinstall, a new key, while one of their devices is still in the
+  tree_: the record is per USER, so any device of the member is the member. Once another member's
   commit removed their last leaf - a kick, or a revoked device swept - they are retired (below).
-- *This device away, across restarts*: the sighting was written when the member was first seen
+- _This device away, across restarts_: the sighting was written when the member was first seen
   and stays in the sealed state; a restored state carries it too.
-- *A member cleaning up their own old device*: their own commit cancels nothing.
-- *An account switch*: each account has its own MLS state, and the record is in it.
-- *A conversation of any size*: one entry per distinct user ever seen in a held conversation; key
+- _A member cleaning up their own old device_: their own commit cancels nothing.
+- _An account switch_: each account has its own MLS state, and the record is in it.
+- _A conversation of any size_: one entry per distinct user ever seen in a held conversation; key
   groups record nothing.
 
 **What it cannot prove, and how that is measured.** A member whose every device was removed by
@@ -1722,21 +1723,21 @@ departures before it are known only through the departure record above.
 
 **What a malicious server can and cannot do** (adversarial review of #3519, opus).
 
-- *It cannot write a sighting into the lineage a device holds*: every tree is accepted through a
+- _It cannot write a sighting into the lineage a device holds_: every tree is accepted through a
   member's signature (a Welcome's or a GroupInfo's signer, a commit's sender) checked against the tree
   hash in the signed group context. Credentials are self-asserted (no certificate authority), so a
   server able to hand a device a FABRICATED copy of a group (a GroupInfo signed by a leaf it made)
   could plant a sighting in that copy - which is why a sighting never outlives the lineage it was
   seen in: the heal back into the real group starts an empty record.
-- *It cannot erase one by anything it sends*: the record is in the sealed local state, a key-group
+- _It cannot erase one by anything it sends_: the record is in the sealed local state, a key-group
   classification keeps it, and only this device's own `forget_group` or a fresh join drops it. It
   CAN deny evidence - keep a device out until the person left, or push it into a heal - and that
   only produces an accusation.
-- *What it still controls, unchanged by this design*: the conversation row. A row the server marks
+- _What it still controls, unchanged by this design_: the conversation row. A row the server marks
   as a key group or a channel makes the classifier return `not-a-conversation` before the evidence is
   read, and `conversationType` / `directPeerId` come from the same row. That bypass predates the
   sightings and is the same for every verdict here.
-- *Impersonation of a past member is silent*: the user half of `userId:deviceId` is self-asserted,
+- _Impersonation of a past member is silent_: the user half of `userId:deviceId` is self-asserted,
   so an outsider entering under the user id of a member whose every leaf left is read as that member
   `returning` - and then appears under that member's name. The roster verdict and the departure-only
   verdict before it had the same hole. What closes it is **cross-signing of a user's devices**,
@@ -1752,7 +1753,7 @@ the server's. Built only if the `watched_from` count shows the not-there-yet acc
 population.
 
 Cases a reader must hold. A member REMOVED by another member who re-enters by their own commit is
-NOT proven (decided by the owner on 2026-11-14, *"Retiré = non prouvé"*, closing the
+NOT proven (decided by the owner on 2026-11-14, _"Retiré = non prouvé"_, closing the
 [open question](../open-questions.md#decided-2026-11-14---a-members-removal-by-another-member-cancels-the-device-proof)).
 A member removed by another member right after their legitimate entry is retired by that commit.
 
@@ -1870,11 +1871,11 @@ population today. If one appears, record the ask's renewal on the seat and expir
 
 ### A device of a member is added, never asked about (2026-10-31)
 
-**The gate is on the USER, never on the device** (owner, 2026-10-31: *"L'ajout a un groupe MLS d'un
+**The gate is on the USER, never on the device** (owner, 2026-10-31: _"L'ajout a un groupe MLS d'un
 appareil d'un utilisateur deja present se fait automatiquement. La confirmation est demandee pour
 un utilisateur pas encore present (donc la barriere est une barriere utilisateur, pas
-appareil)."*). It applies the 2026-10-30 decision, taken on *"je ne veux pas importuner les
-utilisateurs du tout"*: a member's new device enters with no tap and no ask, receives the history
+appareil)."_). It applies the 2026-10-30 decision, taken on _"je ne veux pas importuner les
+utilisateurs du tout"_: a member's new device enters with no tap and no ask, receives the history
 its person was entitled to (rule 2 of [history-answer-addressing](history-answer-addressing.md)),
 and is made VISIBLE instead of gated - a silent "X a ajouté un appareil" line in each of X's
 conversations and the "Nouvel appareil connecté" alert with "Ce n'est pas moi" on X's other devices.
@@ -1923,17 +1924,18 @@ A device whose user holds a leaf in the tree of the GroupInfo its external commi
 but none of its own, first sends a `welcome_request` (`externalJoin(groupId, { asAFurtherDevice:
 'ask' })` answers `further_device`, `external_join_standing` in `welcome.rs`). A member
 device online adds it. A `stored` answer - the server's own verdict that no member device is online
+
 - makes it join by itself IN THE SAME PASS (`requestReAdd`, `recovery.ts`), with `welcomeOwed: 'ask'`
-so an Add already under way (the seat served with the base: `welcomeQueued`, `addInFlight`) is waited
-for. **One door per answer**: the ask carries `selfJoinIfNobody: true`, so on a current base with no
-member online the server stores, queues and wakes nothing (and withdraws an ask an earlier pass
-stored) - no member's background Add races the join. Were a member's Add and the self-join still to
-meet on the same epoch, the strict epoch gate accepts one and the loser rebuilds
-(`mls-core/tests/further_device_door.rs`). A user's first device in a group, and a device whose own
-leaf is still there, keep their own door. **The server holds the self-join shut**
-(`FURTHER_DEVICE_SELF_JOIN_OPEN = false`: no seat is served with the base, so the device reads
-`seat_unreadable` and waits) until `minClientVersion` carries D2/D3
-([the gate](mls-availability-no-holder.md#the-gate-d1-waits-for-d2-and-d3-on-every-member-client)).
+  so an Add already under way (the seat served with the base: `welcomeQueued`, `addInFlight`) is waited
+  for. **One door per answer**: the ask carries `selfJoinIfNobody: true`, so on a current base with no
+  member online the server stores, queues and wakes nothing (and withdraws an ask an earlier pass
+  stored) - no member's background Add races the join. Were a member's Add and the self-join still to
+  meet on the same epoch, the strict epoch gate accepts one and the loser rebuilds
+  (`mls-core/tests/further_device_door.rs`). A user's first device in a group, and a device whose own
+  leaf is still there, keep their own door. **The server holds the self-join shut**
+  (`FURTHER_DEVICE_SELF_JOIN_OPEN = false`: no seat is served with the base, so the device reads
+  `seat_unreadable` and waits) until `minClientVersion` carries D2/D3
+  ([the gate](mls-availability-no-holder.md#the-gate-d1-waits-for-d2-and-d3-on-every-member-client)).
 
 **Such an entry is announced as an ordinary added device (D2)**: "X a ajoute un appareil" to members,
 "Nouvel appareil connecte" with "Ce n'est pas moi" on the owner's other devices - the same
@@ -1955,8 +1957,8 @@ key group's door; a further device's D1 entry into a conversation is said at inf
 Mi 9T reading of `1.6.5-alpha.1` logged 70 ERROR lines for 7 web sign-ins, every one in a key group,
 before the line was named by the door. Only the key-changed class above stays an ERROR.
 
-**The Android background answer adds a member's device too** (owner, 2026-10-31: *"aussi en
-arriere-plan"*). `prepare_welcome_background_with_key` (`background.rs`) applies the same
+**The Android background answer adds a member's device too** (owner, 2026-10-31: _"aussi en
+arriere-plan"_). `prepare_welcome_background_with_key` (`background.rs`) applies the same
 user-level verdict to the tree it loaded from `mls.bin`: a requester whose user holds a leaf is
 staged and sent, a new person is refused (`newcomer`), an unreadable tree adds nothing
 (`group-not-held`). It holds the same server add-lock as the foreground (`acquireAddLock`), refuses
@@ -2003,12 +2005,12 @@ minted by one builder, `MlsManager::build_key_package(last_resort)`
 (`frontend/mls-core/src/state.rs`), reached through two named entry points; the TypeScript side has
 one caller for both, `mintKeyPackages()` in `frontend/src/lib/mls-client/keyPackages.ts`.
 
-| | Static fallback | One-time prekey (OTKP) |
-|---|---|---|
-| Server row | `key_package`, one per device, republished on each round; a new package from half its lifetime | `one_time_key_package`, a pool, FIFO |
-| Served when | the pool is empty - to **every** caller, unchanged | there is one left; the row is deleted with the claim |
-| MLS marking | `last_resort` extension, `LastResort` in the leaf capabilities | none |
-| After a join | private bundle **kept** | private bundle deleted by `into_group` |
+|              | Static fallback                                                                                | One-time prekey (OTKP)                               |
+| ------------ | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Server row   | `key_package`, one per device, republished on each round; a new package from half its lifetime | `one_time_key_package`, a pool, FIFO                 |
+| Served when  | the pool is empty - to **every** caller, unchanged                                             | there is one left; the row is deleted with the claim |
+| MLS marking  | `last_resort` extension, `LastResort` in the leaf capabilities                                 | none                                                 |
+| After a join | private bundle **kept**                                                                        | private bundle deleted by `into_group`               |
 
 **Why the fallback must be `last_resort`, and what it cost to find out.**
 `resolveKeyPackagePayloadForDevice` returns `otkp?.keyPackage ?? device.keyPackage`, so an empty
@@ -2062,10 +2064,10 @@ the stray-leaf collector removes the leaf of a device the server names as REVOKE
 validating leaf lifetimes when a ratchet tree is IMPORTED, and OpenMLS did so on both paths a device
 takes when it holds no state for a group:
 
-| Path | Where the tree is imported | What it used to do |
-|---|---|---|
+| Path                      | Where the tree is imported                             | What it used to do                                                        |
+| ------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------- |
 | `join_by_external_commit` | `MlsGroup::external_commit_builder().build_group(...)` | refused with `PublicGroupError(LeafNodeValidation(Lifetime(NotCurrent)))` |
-| `process_welcome` | `StagedWelcome::build_from_welcome(...)` | refused with the same error |
+| `process_welcome`         | `StagedWelcome::build_from_welcome(...)`               | refused with the same error                                               |
 
 Both are in `frontend/mls-core/src/welcome.rs`, and both now call `skip_lifetime_validation()` on
 the builder. The two paths are the ONLY two ways out of a missing group, and the Welcome is the
@@ -2217,9 +2219,10 @@ borrower, and `COMMIT_LOCK_HOLD_BUDGET_MS` keeps running: a borrowed frame that 
 inline (the rung-1 replay of a commit, for one) can leave too little budget for A's resubmission, so
 `mayStartCommitRequest` refuses it and the outcome is kept as unknown (`CommitOutcomeUnknownError`, the
 stage kept, settled later) where before the PR it would have been resubmitted at once. Nothing is lost
+
 - the unknown path is the one a second deadline already took - but the rig should watch for the line
-`the commit of <group> has its answer - waiting for the frame applied under its loan` followed by an
-unknown outcome: that pair is this cost, measured.
+  `the commit of <group> has its answer - waiting for the frame applied under its loan` followed by an
+  unknown outcome: that pair is this cost, measured.
 
 **What is left: a Welcome picked before the commit was granted.** Its handler runs a network preamble
 unlocked (`getGroupMeta`, the recovery checks) and then takes the mutex EXCLUSIVELY. A commit granted
@@ -2631,12 +2634,12 @@ like a mutation and an addressed seed is a fresh object - the service hands the 
 `refreshLeafIfDue` (`frontend/src/lib/mls-client/leafRefresh.ts`), outside the send barrier and
 single-flight per group. It refreshes only when the leaf is DUE:
 
-| Leaf age basis | Source | Due when |
-|---|---|---|
-| Admitted from a KeyPackage | `not_before + 1 h` read from the tree (`own_leaf_minted_at`), and an observation OF THAT LEAF in the ledger | the later of: older than the interval, and the observation plus the offset |
-| Replaced by an own commit | the ledger `mls_leaf_refresh:<userId>:<deviceId>` (`{groupId: {at, epoch, leaf}}`), written after EVERY merge of an own commit (`mergeAccepted`) and external join, by ONE writer (`noteOwnLeafReplaced`) | older than the interval |
-| Replaced by a commit, observed (no refresh of ours on record) | the observation `{at, epoch, observed: true, leaf}` | the observation plus the offset |
-| No entry, an entry naming ANOTHER leaf (or none), or one dated in the future | first sight: an observation is recorded | never on first sight |
+| Leaf age basis                                                               | Source                                                                                                                                                                                                    | Due when                                                                   |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Admitted from a KeyPackage                                                   | `not_before + 1 h` read from the tree (`own_leaf_minted_at`), and an observation OF THAT LEAF in the ledger                                                                                               | the later of: older than the interval, and the observation plus the offset |
+| Replaced by an own commit                                                    | the ledger `mls_leaf_refresh:<userId>:<deviceId>` (`{groupId: {at, epoch, leaf}}`), written after EVERY merge of an own commit (`mergeAccepted`) and external join, by ONE writer (`noteOwnLeafReplaced`) | older than the interval                                                    |
+| Replaced by a commit, observed (no refresh of ours on record)                | the observation `{at, epoch, observed: true, leaf}`                                                                                                                                                       | the observation plus the offset                                            |
+| No entry, an entry naming ANOTHER leaf (or none), or one dated in the future | first sight: an observation is recorded                                                                                                                                                                   | never on first sight                                                       |
 
 **Every entry names the leaf it dates** (`leaf`: the leaf's HPKE key, `own_leaf_encryption_key`,
 read after the merge), and an entry is read only for the leaf it names. The ledger is in
@@ -2707,10 +2710,10 @@ ACTIVITY, so a silent device adds nothing.
 **What it costs, on the fleet measured 2026-10-21** ([dm-vs-community-encryption](dm-vs-community-encryption.md)):
 at most one refresh per device seat per group per 7 days, and only for a seat that sent.
 
-| Scope | Seats | Ceiling (every seat sends weekly) | Today's commits |
-|---|---|---|---|
-| 236 one-to-one conversations | median 6 seats | ~200 commits/day | ~30/day (903 per 30 days) |
-| 15 group conversations | max 109, median 11 | ~15.6/day for the largest alone | ~8/day (241 per 30 days) |
+| Scope                        | Seats              | Ceiling (every seat sends weekly) | Today's commits           |
+| ---------------------------- | ------------------ | --------------------------------- | ------------------------- |
+| 236 one-to-one conversations | median 6 seats     | ~200 commits/day                  | ~30/day (903 per 30 days) |
+| 15 group conversations       | max 109, median 11 | ~15.6/day for the largest alone   | ~8/day (241 per 30 days)  |
 
 The ceiling is not the expectation: only seats that send count, and an own commit (Add, Remove)
 already resets the clock. A commit races like any other: a lost epoch race is a refusal, logged, and
@@ -2921,8 +2924,8 @@ rolled-back advance. The client rebuilds the Add WITHOUT the named people (`addD
   Add with no invitation generation** (`departed_and_undated`). Once another commit moved the epoch,
   the base epoch alone cannot order such an Add against the departure, so only a member's invitation
   - which carries when it was decided - admits that person again. And an awaiting seat admitted on the base epoch's order alone is logged at WARN
-  (`ADMITTED_UNDATED ... decidedBy=base_epoch`), so how often an undated Add answers an ask is
-  measured, not assumed.
+    (`ADMITTED_UNDATED ... decidedBy=base_epoch`), so how often an undated Add answers an ask is
+    measured, not assumed.
 
 **The client rebuilds, and never loops.** `refusedAdmits` reads the typed `CommitRefusedError`
 (reason `admit_refused` and its `userIds`), never the message; both reasons are not rebuildable as a
@@ -2957,15 +2960,15 @@ be undone by the route the same second. Now the accepted commit is the one write
 
 **Every writer that enrols or admits a person, and what it does now:**
 
-| Writer | Since ADM-3 |
-| --- | --- |
-| The accepted commit (`enrolAdmittedPeople` + `liftAwaitingAdmission`) | The ONLY one. Newcomers and awaiting seats, ordered against the invitation's generation, under the seat lock. |
-| `POST mls/groups/:id/members` (`addGroupMember`) | Enrols nobody but the group's recorded creator (`dm_groups."createdBy"`, migration 042), into an empty roster (the bootstrap) - anyone else, and anyone at all on a group with no recorded creator, is refused `403 MEMBERSHIP_NOT_ALLOWED`; creator and roster are re-read under the seat lock taken exclusive, answering `409 MEMBER_NOT_ADMITTED`, nothing written ([chat-delivery](../services/chat-delivery-mls-roster.md#how-it-works-today)). For anyone else it re-reads the seat under the seat lock (`writePendingSeats`, `requireAdmitted`): admitted -> writes their device rows, a no-op for the roster; absent or awaiting -> `409 MEMBER_NOT_ADMITTED`, nothing written. |
-| A Welcome sent apart (`sendWelcome`) | Admits nobody; refused for an awaiting seat. |
-| An inline Welcome in a commit | Admitted only if the commit's gate admits its target; otherwise the commit is refused. |
-| Link acceptance (`writePendingSeats`, `enrol`) | Writes an ASK, never an admission. After a Decline it may write a new one: a Decline is not a ban. |
-| `registerDevice` (`writePendingSeats`, no enrol) | Only for a person already on the roster. |
-| `withdrawAwaitingSeat`, `expireUnansweredAsks` | Remove, never admit. |
+| Writer                                                                | Since ADM-3                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The accepted commit (`enrolAdmittedPeople` + `liftAwaitingAdmission`) | The ONLY one. Newcomers and awaiting seats, ordered against the invitation's generation, under the seat lock.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `POST mls/groups/:id/members` (`addGroupMember`)                      | Enrols nobody but the group's recorded creator (`dm_groups."createdBy"`, migration 042), into an empty roster (the bootstrap) - anyone else, and anyone at all on a group with no recorded creator, is refused `403 MEMBERSHIP_NOT_ALLOWED`; creator and roster are re-read under the seat lock taken exclusive, answering `409 MEMBER_NOT_ADMITTED`, nothing written ([chat-delivery](../services/chat-delivery-mls-roster.md#how-it-works-today)). For anyone else it re-reads the seat under the seat lock (`writePendingSeats`, `requireAdmitted`): admitted -> writes their device rows, a no-op for the roster; absent or awaiting -> `409 MEMBER_NOT_ADMITTED`, nothing written. |
+| A Welcome sent apart (`sendWelcome`)                                  | Admits nobody; refused for an awaiting seat.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| An inline Welcome in a commit                                         | Admitted only if the commit's gate admits its target; otherwise the commit is refused.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Link acceptance (`writePendingSeats`, `enrol`)                        | Writes an ASK, never an admission. After a Decline it may write a new one: a Decline is not a ban.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `registerDevice` (`writePendingSeats`, no enrol)                      | Only for a person already on the roster.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `withdrawAwaitingSeat`, `expireUnansweredAsks`                        | Remove, never admit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 **The client keeps calling the route after an accepted Add**, because a server older than this
 change still enrols through it ([legacy-compatibility](../legacy-compatibility.md#no-date-yet---registermember-after-an-accepted-add-for-a-server-older-than-2026-10-25)).
@@ -3104,12 +3107,12 @@ the first time a legitimate field is added:
 cargo test --release --test state_weight -- --ignored --nocapture
 ```
 
-| what | bytes | how it was read |
-|---|---|---|
-| one-time prekey bundle | **1 936** | four rounds of 50, slope |
-| a group of one | 5 330 | four rounds of 10 - a FLOOR, no members, no history |
-| one member added to a group | ~2 000 | four rounds of 5, each from its OWN device |
-| **50 sends** | **~0** | flat after the first batch |
+| what                        | bytes     | how it was read                                     |
+| --------------------------- | --------- | --------------------------------------------------- |
+| one-time prekey bundle      | **1 936** | four rounds of 50, slope                            |
+| a group of one              | 5 330     | four rounds of 10 - a FLOOR, no members, no history |
+| one member added to a group | ~2 000    | four rounds of 5, each from its OWN device          |
+| **50 sends**                | **~0**    | flat after the first batch                          |
 
 Two things follow, and both were assumptions before. **Sends are flat, so message history is not
 what makes a blob heavy** - a device that has simply been used for months does not explain itself.
@@ -3151,11 +3154,11 @@ stored under - exact by construction, since `openmls_memory_storage` builds ever
 **WHAT A REAL DEVICE'S STATE IS MADE OF, READ OFF THE PHONE RATHER THAN INFERRED** (Mi 9T,
 2026-09-06, one line at load from `MlsManager::state_composition`):
 
-| part | entries | bytes | share | each |
-| --- | --- | --- | --- | --- |
-| **KeyPackage** | **2 338** | **5 523 276** | **69%** | 2 362 |
-| MessageSecrets | 5 | 1 220 171 | 15% | 244 034 |
-| Tree | 5 | 1 208 632 | 15% | 241 726 |
+| part           | entries   | bytes         | share   | each    |
+| -------------- | --------- | ------------- | ------- | ------- |
+| **KeyPackage** | **2 338** | **5 523 276** | **69%** | 2 362   |
+| MessageSecrets | 5         | 1 220 171     | 15%     | 244 034 |
+| Tree           | 5         | 1 208 632     | 15%     | 241 726 |
 
 **Accumulated key package bundles are two thirds of it** - 2 338 of them on a device whose server
 pool holds fifty. **None had expired**, because the pile accumulates in weeks and openmls dates a
@@ -3193,7 +3196,7 @@ framed is a second at-rest format with its own compatibility rule.
 
 **serde has no dedicated `Vec<u8>`.** A derived `Deserialize` routes it through the generic sequence
 path, so ciborium wrote every buffer as a **CBOR array of integers** and read it back with one CBOR
-header parse *per byte*: `Vec<u8>::deserialize` -> `deserialize_seq` -> `VecVisitor<u8>::visit_seq`
+header parse _per byte_: `Vec<u8>::deserialize` -> `deserialize_seq` -> `VecVisitor<u8>::visit_seq`
 -> `SeqAccess::next_element::<u8>` -> `Decoder::pull` -> `Header::try_from`. Every buffer in the file
 was on that path - `identity_bundle`, the whole OpenMLS keystore (`storage_values`), `group_ids`,
 and the identity `keypair`/`credential` - and `serde_bytes` appeared nowhere in the repo.
@@ -3201,10 +3204,10 @@ and the identity `keypair`/`credential` - and `serde_bytes` appeared nowhere in 
 `mls-core/src/byte_compat.rs` fixes it with `serialize_bytes` plus a visitor that accepts a byte
 string **or** the legacy sequence. Measured on a 1.59 MB fixture, release build:
 
-| | legacy | byte string |
-|---|---|---|
-| size | 1 586 917 B | 794 938 B (**x2.00** smaller) |
-| decode | 21.6 ms | 0.5 ms (**x45** faster) |
+|        | legacy      | byte string                   |
+| ------ | ----------- | ----------------------------- |
+| size   | 1 586 917 B | 794 938 B (**x2.00** smaller) |
+| decode | 21.6 ms     | 0.5 ms (**x45** faster)       |
 
 Re-run it with
 `cargo test --release --test state_cache -- --ignored --nocapture legacy_decode`. Two honest caveats
@@ -3246,12 +3249,12 @@ completely different answer.
 the variant (`MlsError::state_load_code`: the four verdicts about the bytes plus
 `KEYSTORE_KEY_UNAVAILABLE`, `None` otherwise) and hands it out as `StateLoadRefusal { code, message }`:
 
-| Boundary | Rejects with | Typed by |
-| --- | --- | --- |
-| Tauri `initialiser_mls` | the serialized `StateLoadRefusal` | `TauriMlsService.invokeInit` -> `mlsStateLoadErrorOf` |
-| WASM `WasmMlsClient` constructor (legacy and v1 blobs, and a v2 blob WebCrypto opened) | the same two fields, as a JS object | `loadAndInitWasm` -> `mlsStateLoadErrorOf` |
-| the web's v2 opener (`openMlsStateBlobV2`) | `MlsStateVerdictError` itself, decided from the header | at the throw |
-| `state_blob_verdict` (after a WebCrypto refusal) | a code string, `OPENED` or a verdict | `loadAndInitWasm` |
+| Boundary                                                                               | Rejects with                                           | Typed by                                              |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------- |
+| Tauri `initialiser_mls`                                                                | the serialized `StateLoadRefusal`                      | `TauriMlsService.invokeInit` -> `mlsStateLoadErrorOf` |
+| WASM `WasmMlsClient` constructor (legacy and v1 blobs, and a v2 blob WebCrypto opened) | the same two fields, as a JS object                    | `loadAndInitWasm` -> `mlsStateLoadErrorOf`            |
+| the web's v2 opener (`openMlsStateBlobV2`)                                             | `MlsStateVerdictError` itself, decided from the header | at the throw                                          |
+| `state_blob_verdict` (after a WebCrypto refusal)                                       | a code string, `OPENED` or a verdict                   | `loadAndInitWasm`                                     |
 
 `mlsStateLoadErrorOf` (`mls-client/mlsStateLoadError.ts`) builds `MlsStateVerdictError` for a verdict,
 `KeystoreKeyUnavailableError` for an empty keystore, and `MlsStateLoadUntypedError` for a `null` code -
@@ -3273,10 +3276,10 @@ never succeed.
 So on an `undecryptable` verdict, when the caller supplied `MlsInitOptions.legacyPin` (the PIN just
 verified server-side; absent on the biometric and vault paths), the legacy envelope is tried once:
 
-| Platform | Entry point | On success |
-|---|---|---|
-| Web | `migrateLegacyMlsStateBlob` (`mlsWasmLoader.ts`) - `decrypt_with_pin` then `encrypt_mls_state_blob_with_key` | `_initImpl` reloads from the re-sealed bytes and `saveMlsState`s them |
-| Tauri | `legacyPin` forwarded to `initialiser_mls`; `migrate_legacy_state_blob` in `commands/mls.rs` | Rust re-seals and `write_mls_state_blob`s before returning |
+| Platform | Entry point                                                                                                  | On success                                                            |
+| -------- | ------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| Web      | `migrateLegacyMlsStateBlob` (`mlsWasmLoader.ts`) - `decrypt_with_pin` then `encrypt_mls_state_blob_with_key` | `_initImpl` reloads from the re-sealed bytes and `saveMlsState`s them |
+| Tauri    | `legacyPin` forwarded to `initialiser_mls`; `migrate_legacy_state_blob` in `commands/mls.rs`                 | Rust re-seals and `write_mls_state_blob`s before returning            |
 
 Persisting is part of the migration, not a follow-up: a snapshot left in the legacy envelope
 replays the conversion at every launch, and any failure in between resurfaces as the same false
@@ -3295,14 +3298,14 @@ migration's own failure and applied by the normal path below. Doing this from in
 
 ### The `classifyStateLoadFailure` verdicts
 
-| Verdict | Typed as (code) | Meaning | Recovery |
-|---|---|---|---|
-| `undecryptable` | `MlsStateVerdictError` (`STATE_UNDECRYPTABLE`) | The AEAD tag did not verify. An OBSERVATION with two causes the legacy blob cannot separate: sealed under another device key (a PIN rotated elsewhere) or ALTERED (corruption, an interrupted flush). | Honour `MlsInitOptions.noFreshStart`: throw `SavedStateUnopenedError('undecryptable')`; the gate (`auth_local_state_unopenable`) names BOTH causes, offers the old PIN and names the reset. |
-| `rotated` | `MlsStateVerdictError` (`STATE_KEY_MISMATCH`) | A FRAMED blob's header names a key other than the one in hand - checked before the cipher. | `SavedStateUnopenedError('rotated')`; the gate (`auth_local_state_old_pin`) states it as a fact. The pre-v0.11.0 Argon2id retry must NOT fire. The native install guard records it as `SealedUnderAnotherKey`, read from the code, and logs it at debug: an expected outcome. |
-| `altered` | `MlsStateVerdictError` (`STATE_ALTERED`) | A FRAMED blob's header names THE KEY IN HAND and the tag fails: the bytes were altered. | Rotate, like `mismatch`: no PIN ever opens it, so `noFreshStart` does NOT apply (DE7). |
-| `mismatch` | `MlsStateVerdictError` (`IDENTITY_MISMATCH`) | The blob decrypted; its credential names another device (localStorage cleared, reinstall, or an interrupted fresh start). | Fresh start. `noFreshStart` does NOT apply - no PIN can repair an identity, so pausing would strand the user. |
-| `keystore_unavailable` | `KeystoreKeyUnavailableError` (`KEYSTORE_KEY_UNAVAILABLE`) | The native keystore holds no key (a refused fingerprint). | The PIN modal, nothing rotated on either platform, with or without `noFreshStart`. The native install guard records the outcome as `NoKeystoreKey` (a typed `InstallOutcome`) and logs it at debug: a cancelled sheet is expected, not a failed install. |
-| `unknown` | anything else, `MlsStateLoadUntypedError` included - even when its message names a code | Not typed by `mls-core`. | Accused once, at its boundary, and pauses as `SavedStateUnopenedError('unknown')` - NEVER rotated, whatever the caller passes. |
+| Verdict                | Typed as (code)                                                                         | Meaning                                                                                                                                                                                               | Recovery                                                                                                                                                                                                                                                                      |
+| ---------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `undecryptable`        | `MlsStateVerdictError` (`STATE_UNDECRYPTABLE`)                                          | The AEAD tag did not verify. An OBSERVATION with two causes the legacy blob cannot separate: sealed under another device key (a PIN rotated elsewhere) or ALTERED (corruption, an interrupted flush). | Honour `MlsInitOptions.noFreshStart`: throw `SavedStateUnopenedError('undecryptable')`; the gate (`auth_local_state_unopenable`) names BOTH causes, offers the old PIN and names the reset.                                                                                   |
+| `rotated`              | `MlsStateVerdictError` (`STATE_KEY_MISMATCH`)                                           | A FRAMED blob's header names a key other than the one in hand - checked before the cipher.                                                                                                            | `SavedStateUnopenedError('rotated')`; the gate (`auth_local_state_old_pin`) states it as a fact. The pre-v0.11.0 Argon2id retry must NOT fire. The native install guard records it as `SealedUnderAnotherKey`, read from the code, and logs it at debug: an expected outcome. |
+| `altered`              | `MlsStateVerdictError` (`STATE_ALTERED`)                                                | A FRAMED blob's header names THE KEY IN HAND and the tag fails: the bytes were altered.                                                                                                               | Rotate, like `mismatch`: no PIN ever opens it, so `noFreshStart` does NOT apply (DE7).                                                                                                                                                                                        |
+| `mismatch`             | `MlsStateVerdictError` (`IDENTITY_MISMATCH`)                                            | The blob decrypted; its credential names another device (localStorage cleared, reinstall, or an interrupted fresh start).                                                                             | Fresh start. `noFreshStart` does NOT apply - no PIN can repair an identity, so pausing would strand the user.                                                                                                                                                                 |
+| `keystore_unavailable` | `KeystoreKeyUnavailableError` (`KEYSTORE_KEY_UNAVAILABLE`)                              | The native keystore holds no key (a refused fingerprint).                                                                                                                                             | The PIN modal, nothing rotated on either platform, with or without `noFreshStart`. The native install guard records the outcome as `NoKeystoreKey` (a typed `InstallOutcome`) and logs it at debug: a cancelled sheet is expected, not a failed install.                      |
+| `unknown`              | anything else, `MlsStateLoadUntypedError` included - even when its message names a code | Not typed by `mls-core`.                                                                                                                                                                              | Accused once, at its boundary, and pauses as `SavedStateUnopenedError('unknown')` - NEVER rotated, whatever the caller passes.                                                                                                                                                |
 
 **ONE DECISION FOR BOTH PLATFORMS: `recoveryOfStateLoadFailure`** (`IMlsService.ts`) turns the
 verdict, whether a state exists and `noFreshStart` into `rotate`, `pause` or `rethrow`. A destructive
@@ -3312,7 +3315,7 @@ repair is gated on KNOWING the state is broken: `mismatch` and `altered` rotate 
 had not set `noFreshStart`, and the web rotated a keystore refusal with a state present.
 
 **It used to branch on prose, with a default arm of `sealed`** - so every unrecognised failure,
-corruption included, told the user *"your PIN was changed on another device"*. Measured by CORRUPT-2
+corruption included, told the user _"your PIN was changed on another device"_. Measured by CORRUPT-2
 and CORRUPT-1 on 2026-09-08 (one flipped byte; the state cut to half its length): the message sent
 the user after an old PIN that never existed, and the correct PIN left the gate `LOCKED+overlay` five
 passes running. Typed in `v0.18.18`; `state_load_failure_is_typed.rs` and the classifier tests
@@ -3348,19 +3351,20 @@ PIN-protected backup files. **The writer cannot move first**: an older build han
 reads the magic as a nonce and reports the state unopenable - this very defect, caused by a
 downgrade. So the reader shipped first (`v0.18.18`, behaviourally inert), and the writer flipped
 once `minClientVersion` (`1.0.3`) made that reader the floor everywhere: **step 2 (PK1, 2026-10-17)**
+
 - `encrypt_state_blob_with_key`, the one native and WASM writer, calls `frame_v1`. Read on the
-rig on 2026-11-14 (CORRUPT-2, local estate at `ad2053fc0`): one byte flipped inside a web state reads
-`STATE_ALTERED`, `init` rotates the device identity and the client comes up with no PIN asked.
-**Never roll a client back past `v0.18.18`.**
+  rig on 2026-11-14 (CORRUPT-2, local estate at `ad2053fc0`): one byte flipped inside a web state reads
+  `STATE_ALTERED`, `init` rotates the device identity and the client comes up with no PIN asked.
+  **Never roll a client back past `v0.18.18`.**
 
 **What each verdict does at `init`** (both platforms, `noFreshStart` set):
 
-| `mls-core` code | `StateLoadFailure` | `init` | the gate |
-| --- | --- | --- | --- |
-| `STATE_KEY_MISMATCH` | `rotated` | pauses, `SavedStateUnopenedError('rotated')` | `local_state_sealed_under_old_pin`: the old PIN opens it, said as a fact |
-| `STATE_ALTERED` | `altered` | ROTATES the device identity - no PIN ever opens it (DE7) | none: the session starts |
-| `STATE_UNDECRYPTABLE` (legacy blob, stub) | `undecryptable` | pauses, `SavedStateUnopenedError('undecryptable')` | `local_state_unopenable`: both remedies named |
-| `IDENTITY_MISMATCH` | `mismatch` | rotates, as before | none |
+| `mls-core` code                           | `StateLoadFailure` | `init`                                                   | the gate                                                                 |
+| ----------------------------------------- | ------------------ | -------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `STATE_KEY_MISMATCH`                      | `rotated`          | pauses, `SavedStateUnopenedError('rotated')`             | `local_state_sealed_under_old_pin`: the old PIN opens it, said as a fact |
+| `STATE_ALTERED`                           | `altered`          | ROTATES the device identity - no PIN ever opens it (DE7) | none: the session starts                                                 |
+| `STATE_UNDECRYPTABLE` (legacy blob, stub) | `undecryptable`    | pauses, `SavedStateUnopenedError('undecryptable')`       | `local_state_unopenable`: both remedies named                            |
+| `IDENTITY_MISMATCH`                       | `mismatch`         | rotates, as before                                       | none                                                                     |
 
 **On a phone, an owner record comes first.** `mls.bin` is one file per install, so `initialiser_mls`
 writes `mls.owner` (the account id) each time a state OPENS, and a state reset
@@ -3717,7 +3721,7 @@ Not covered, and ACCEPTED by the owner on 2026-11-19: the leader lock (`canari-t
 BROWSER, so a tab of another account is a follower its leader will not serve (`not-delegable`). Since the
 hand-over (#3321, 2026-11-14) a VISIBLE tab with a queued message takes the lead, so two accounts in one
 browser profile work in ordinary use; what remains is two accounts VISIBLE side by side, where only the
-leading one sends. *"Pour le moment, rien à faire, tout marche bien"* - a worker independent of the tabs
+leading one sends. _"Pour le moment, rien à faire, tout marche bien"_ - a worker independent of the tabs
 may come later; a lock per account (`canari-tab-leader.<userId>`, one socket per signed-in account) is
 not planned ([decisions](../decisions/owner-decisions-of-2026-11-19.md)).
 **And the second review of #3371, same day - order, the leader's own gate, the promotion window:**
@@ -3792,8 +3796,8 @@ later record waits while an earlier one runs in another document), `channelSeal.
 **held** by client `BCDAE226...` and **pending** for client `BCDAE226...` - the same client id on
 both sides, in a browser profile with exactly one page. A Web Locks `clientId` names a document, so
 that document was waiting for a lock it already held, and the only thing that releases that hold is
-its own unload. On screen: *"Messagerie chiffree active dans un autre onglet"*, a
-*Hors-ligne* header, and not one community ever listed - permanently, with no other tab in
+its own unload. On screen: _"Messagerie chiffree active dans un autre onglet"_, a
+_Hors-ligne_ header, and not one community ever listed - permanently, with no other tab in
 existence.
 
 **"Prendre la main" could not rescue it** (the button is gone since 2026-11-08, with the follower
@@ -3877,8 +3881,8 @@ the two `handOver` cases in `tabLeader.test.ts`.
 
 ### A follower pulled the leader's queue on every barrier (2026-09-28)
 
-**Found in the same console.** `settleBarrier` pulls whenever no pull has emptied the mailbox *while
-the socket was open* - right for a leader whose socket dropped, and true of a FOLLOWER at every call,
+**Found in the same console.** `settleBarrier` pulls whenever no pull has emptied the mailbox _while
+the socket was open_ - right for a leader whose socket dropped, and true of a FOLLOWER at every call,
 since a follower never opens one. Every `waitForMessageQueueIdle` therefore started a full pull: one
 follower pulled the same 64 rows **37 times in ten seconds**, one per conversation its history
 catch-up settled, and ran each through `processIncomingMessage` - decrypting, in a second tab, against
@@ -3891,33 +3895,33 @@ native client is always the leader. Guarded by `BaseMlsService.mailboxBarrier.te
 
 ## Bugs fixed by the 2026-06 rewrite
 
-| Bug ID | Description | Fix |
-|---|---|---|
-| S2 | Static fallback rotation | Rotated on every connection by `syncConnectionAfterWsOpen` |
-| S5 | Stale `lastKnownState` passed to worker | Fresh state passed at each generation |
-| C1 | Ambiguous null `ProcessResult` | Typed `ProcessResult` |
-| C2 | False positive null counting | Removed |
-| C3 | Poison Pill on transient failure | Removed |
-| C4 | Orphan group CAS race | Retry cleanup in catch |
-| C5 | `deleteAll` before generate (wrong order) | Generate first, delete after |
-| C7 | Buffer drop silently | 10s buffer + explicit ACK |
-| C8 | Migrate without dedup | Check `conversations.has(to)` |
-| R1 | Watchdog vs Welcome race | Timer cancelled on WASM ok |
-| R2 | Insufficient coalescing | `timers.has(groupId)` gate |
-| R3 | Double `welcome_request` in two-pass | Single pass with `seen` Set |
-| R4 | `addMembersBulk` without epoch | `runCommitTransaction` stage->validate->merge |
-| R5 | Silent add-lock failure | 2s retry |
+| Bug ID | Description                               | Fix                                                        |
+| ------ | ----------------------------------------- | ---------------------------------------------------------- |
+| S2     | Static fallback rotation                  | Rotated on every connection by `syncConnectionAfterWsOpen` |
+| S5     | Stale `lastKnownState` passed to worker   | Fresh state passed at each generation                      |
+| C1     | Ambiguous null `ProcessResult`            | Typed `ProcessResult`                                      |
+| C2     | False positive null counting              | Removed                                                    |
+| C3     | Poison Pill on transient failure          | Removed                                                    |
+| C4     | Orphan group CAS race                     | Retry cleanup in catch                                     |
+| C5     | `deleteAll` before generate (wrong order) | Generate first, delete after                               |
+| C7     | Buffer drop silently                      | 10s buffer + explicit ACK                                  |
+| C8     | Migrate without dedup                     | Check `conversations.has(to)`                              |
+| R1     | Watchdog vs Welcome race                  | Timer cancelled on WASM ok                                 |
+| R2     | Insufficient coalescing                   | `timers.has(groupId)` gate                                 |
+| R3     | Double `welcome_request` in two-pass      | Single pass with `seen` Set                                |
+| R4     | `addMembersBulk` without epoch            | `runCommitTransaction` stage->validate->merge              |
+| R5     | Silent add-lock failure                   | 2s retry                                                   |
 
 ## Earlier bug fixes (pre-rewrite)
 
-| Commit | Fix |
-|---|---|
-| `8cd8d94` | Orphan group cleanup: `discoverMissingGroups` deletes local groups absent from server |
-| `851f37a` | Welcome callback overwrite: removed duplicate `onWelcomeRequest` from `connection.ts` |
-| `851f37a` | Welcome buffer recovery: re-queue buffered messages when Welcome throws |
-| `851f37a` | `WebMlsService` credential mismatch recovery (mirror of TauriMlsService) |
-| `851f37a` | `WebMlsService` OTKP purge on fresh start + `DELETE /prekeys` backend endpoint |
-| `bccd872` | Remote reactions not rendering; delete/edit reactivity (Svelte 5 `conversations.set()`) |
+| Commit    | Fix                                                                                                  |
+| --------- | ---------------------------------------------------------------------------------------------------- |
+| `8cd8d94` | Orphan group cleanup: `discoverMissingGroups` deletes local groups absent from server                |
+| `851f37a` | Welcome callback overwrite: removed duplicate `onWelcomeRequest` from `connection.ts`                |
+| `851f37a` | Welcome buffer recovery: re-queue buffered messages when Welcome throws                              |
+| `851f37a` | `WebMlsService` credential mismatch recovery (mirror of TauriMlsService)                             |
+| `851f37a` | `WebMlsService` OTKP purge on fresh start + `DELETE /prekeys` backend endpoint                       |
+| `bccd872` | Remote reactions not rendering; delete/edit reactivity (Svelte 5 `conversations.set()`)              |
 | `7abba95` | `addMessageToChat` positional API -> options object (`messageId`, `replyTo` were silently discarded) |
-| `2009dd4` | Centralised `MessageReference` / `AddMessageToChatOptions`, unified `appMsgToEnvelope()` decoder |
-| `2654acb` | Remove legacy fallbacks (base64 proto, old JSON format, plain-text) |
+| `2009dd4` | Centralised `MessageReference` / `AddMessageToChatOptions`, unified `appMsgToEnvelope()` decoder     |
+| `2654acb` | Remove legacy fallbacks (base64 proto, old JSON format, plain-text)                                  |

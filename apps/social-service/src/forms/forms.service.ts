@@ -2699,18 +2699,6 @@ export class FormsService {
     await this.assertFormManager(sub.formId, callerId, isGlobalAdmin);
   }
 
-  /** Returns the most recent completed (paid or free) submission for a given user on a form. */
-  async getSubmission(formId: string, userId: string) {
-    const submission = await this.submissionRepo.findOne({
-      where: [
-        { formId, userId, paymentStatus: 'paid' },
-        { formId, userId, paymentStatus: 'free' },
-      ],
-      order: { createdAt: 'DESC' },
-    });
-    return submission ? toSubmitterView(submission) : null;
-  }
-
   /**
    * Refuses, BEFORE any payment request is opened, a paid answer to a form that grants a cotisation
    * tier the submitter could not be granted - the boutique checkout's rule, with a form's own

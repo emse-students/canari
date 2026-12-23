@@ -43,6 +43,10 @@ export const EXCEPTIONS = [
   // --- a sibling repository calls it ---
   {
     route: 'GET /api/auth/handoff/jwks',
+    evidence: {
+      file: 'libs/handoff/handoff-verify.ts',
+      includes: 'createRemoteJWKSet',
+    },
     category: 'public-api',
     callerRepo: 'MiGallery, Sky, Le Cercle, Portail-etu',
     reason:
@@ -50,12 +54,20 @@ export const EXCEPTIONS = [
   },
   {
     route: 'GET /api/public/cotisant-status',
+    evidence: {
+      file: 'docs/wiki/cercle-link.md',
+      includes: 'GET /api/public/cotisant-status',
+    },
     category: 'public-api',
     callerRepo: 'Le Cercle',
     reason: 'the inbound cotisant-status check, X-Api-Key gated (docs/wiki/cercle-link.md)',
   },
   {
     route: 'GET /api/public/carte',
+    evidence: {
+      file: 'docs/wiki/anonymous-surface.md',
+      includes: 'GET /api/public/carte?space=',
+    },
     category: 'public-api',
     callerRepo: 'Portail-etu',
     reason:
@@ -63,12 +75,20 @@ export const EXCEPTIONS = [
   },
   {
     route: 'GET /api/public/associations/:id/members',
+    evidence: {
+      file: 'docs/wiki/anonymous-surface.md',
+      includes: 'GET /api/public/associations/:id/members',
+    },
     category: 'public-api',
     callerRepo: 'Portail-etu',
     reason: 'the showcase roster (docs/wiki/anonymous-surface.md)',
   },
   {
     route: 'GET /api/public/members/:memberId/avatar',
+    evidence: {
+      file: 'docs/wiki/anonymous-surface.md',
+      includes: 'GET /api/public/members/:memberId/avatar',
+    },
     category: 'public-api',
     callerRepo: 'Portail-etu',
     reason:
@@ -135,6 +155,10 @@ export const EXCEPTIONS = [
   // --- the edge rewrites a public name onto it ---
   {
     route: 'GET /ws',
+    evidence: {
+      file: 'infrastructure/local/Dockerfile.frontend',
+      includes: 'location /api/call {',
+    },
     category: 'edge-alias',
     reason:
       'call-service answers it, the client opens it as `/api/call` and the edge location of that name rewrites it (Dockerfile.frontend `location /api/call`)',
@@ -262,46 +286,16 @@ export const ORPHANS_DECIDED_ON = '2026-12-23';
  * Nobody calls these and nobody has said they may stay. REMOVED on 2026-12-23 (owner: "Si certaines
  * choses sont utiles garde, sinon non"), so they are no longer here: `PUT calls/sfu/tracks/close`,
  * `GET associations/me/push-mutes` and the three `associations/:id/push-mute`,
- * `GET posts/me/suggested-posts`, `GET posts/my-reels`, `GET users/canaquiz-characters` and
- * `GET posts/health`.
+ * `GET posts/me/suggested-posts`, `GET posts/my-reels`, `GET users/canaquiz-characters`,
+ * `GET posts/health`, `POST mls/kick-stale-user`, `POST channels/roles`,
+ * `POST media/internal/promote-public`, `GET forms/:id/submission` and
+ * `GET associations/categories`. What stays is the one the lead keeps for a screen.
  */
 export const ORPHANS_TO_DECIDE = [
-  {
-    route: 'POST /api/mls/kick-stale-user',
-    found:
-      'resets every device of a user to pending; no client, service or tool calls it (its sibling `kick-stale-device` is called); an MLS membership route, so left to a reviewed change',
-    recommendation: 'remove, with its tests, in a change reviewed as MLS membership code',
-  },
-  {
-    route: 'POST /api/channels/roles',
-    found:
-      'creates a custom community role; the client stopped offering it on 2026-08-20 (d3690a88bb, "the role nobody could make"); its service method carries the role-grant bound and its security specs',
-    recommendation:
-      'remove with `ChannelService.createRole`, keeping the specs that still pin the bound through the other role routes',
-  },
   {
     route: 'GET /api/posts/space-pins/:spaceId',
     found:
       "the governor's list of a space's pins; the pin and unpin routes have a screen (#2984, #3115), the list never had a caller in the app",
     recommendation: 'add the list to the space moderation screen (a missing interface) or remove',
-  },
-  {
-    route: 'POST /api/media/internal/promote-public',
-    found:
-      'a one-off repair of group avatars stored behind the JWT route (2026-10-02); no service or runbook calls it any more',
-    recommendation: 'remove: the repair is done',
-  },
-  {
-    route: 'GET /api/forms/:id/submission',
-    found:
-      'the `myAnswers` fallback of builds before 1.8.0 (docs/wiki/legacy-compatibility.md says it stays for older apps); no client of the current floor (1.12.0) calls it',
-    recommendation:
-      'remove, with `getSubmission` of the service, and close the row of the legacy table',
-  },
-  {
-    route: 'GET /api/associations/categories',
-    found:
-      'answers [] for a build older than the per-map carte zones (legacy entry "No date yet", 2026-11-08); the floor 1.12.0 is past that release',
-    recommendation: 'remove, with the held drop of `association_categories`',
   },
 ];

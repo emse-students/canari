@@ -747,66 +747,6 @@ export class InvitationsController {
     return { written, unmatched: Math.max(0, named - written) };
   }
 
-  /**
-   * Reset all device-group memberships of a user in a group to `pending`.
-   * Called by a client after it has performed the MLS remove commit for a user.
-   * All devices of that user will be re-invited on the next sync cycle.
-   */
-  @UseGuards(HeaderAuthGuard)
-  @Post('mls/kick-stale-user')
-  async kickStaleUser(
-    @Body() body: { userId: string; groupId: string },
-    @Headers('x-user-id') headerUserId?: string
-  ) {
-    if (!headerUserId) throw new BadRequestException('Missing X-User-Id header');
-    const callerUserId = sanitizeQueryValue(headerUserId, 'userId');
-    const safeUserId = sanitizeQueryValue(body.userId, 'userId');
-    const safeGroupId = sanitizeQueryValue(body.groupId, 'groupId');
-    await this.assertCallerIsGroupMember(callerUserId, safeGroupId);
-
-    const memberships = await this.deviceGroupRepo.find({
-      where: { userId: safeUserId, groupId: safeGroupId },
-    });
-
-    // ONE instant for the whole batch, because ONE Remove commit is what reset all of them - which
-    // is why the shared writer takes the instant instead of reading the clock per device.
-    const kickedAt = new Date();
-    /** The rows actually demoted: one deleted since the read above is not counted (nor re-created). */
-    const demoted: typeof memberships = [];
-    for (const m of memberships) {
-      // THIS LOOP USED TO SET THE TWO COLUMNS ITSELF AND CALL NO `srem`, and its sibling
-      // `kickStaleDevice` fifty lines below did. So kicking a whole user's devices left every one
-      // of them in `group:members:{groupId}` - routable and, worse, ELECTABLE to answer a
-      // `welcome_request` for a group whose leaf the caller had just removed - for up to the
-      // fourteen days it takes `cleanupStalePendingInvitations` to delete the row. Nothing
-      // reconciles an entry AWAY, so it was permanent until then and silent throughout.
-      if (
-        await this.messagingService.deactivateDeviceMembership(m.userId, m.deviceId, m.groupId, {
-          removedFromTreeAt: kickedAt,
-          seatId: m.id,
-          tag: 'KICK_USER',
-        })
-      ) {
-        demoted.push(m);
-      }
-    }
-
-    if (demoted.length > 0) {
-      this.logger.log(
-        `[KICK] Reset ${demoted.length} device(s) of user ${safeUserId} in group ${safeGroupId} to pending`
-      );
-    }
-
-    return {
-      status: 'kicked',
-      affected: demoted.length,
-      devices: demoted.map((m) => ({
-        deviceId: m.deviceId,
-        groupId: m.groupId,
-      })),
-    };
-  }
-
   @UseGuards(HeaderAuthGuard)
   @Post('mls/kick-stale-device')
   /** Resets a single device membership in a group back to `pending` so it can be re-invited. */

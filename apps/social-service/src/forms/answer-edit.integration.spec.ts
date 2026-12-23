@@ -909,8 +909,7 @@ maybe('a respondent changes their own answer, against PostgreSQL (migration 166)
       ).toEqual({ status: 404, code: 'FORM_NOT_FOUND' });
       expect((await row(free.submissionId)).answers).toMatchObject({ 'q-name': 'Les Bleus' });
 
-      // The submitter still reads their own answer; the managers still read and export.
-      expect(await service.getSubmission(freeForm, BOB)).toMatchObject({ id: free.submissionId });
+      // The managers still read and export.
       await expect(
         service.get(paidForm, { userId: OWNER, isGlobalAdmin: false })
       ).resolves.toMatchObject({ id: paidForm });

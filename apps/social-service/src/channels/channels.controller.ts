@@ -25,7 +25,6 @@ import {
   type ChannelLeaveDto,
   type ChannelUpdateRoleDto,
   type CreateChannelDto,
-  type CreateRoleDto,
   type CreateWorkspaceDto,
   type CreateWorkspaceInviteDto,
   type GetChannelMessagesQuery,
@@ -434,13 +433,6 @@ export class ChannelsController {
       xUserId.trim().toLowerCase(),
       body?.admissionVoucher
     );
-  }
-
-  /** Creates a new role in a workspace on behalf of the calling user. */
-  @UseGuards(NginxAuthGuard)
-  @Post('roles')
-  createRole(@Headers('x-user-id') xUserId: string, @Body() body: CreateRoleDto) {
-    return this.service.createRole({ ...body, actorUserId: xUserId.trim().toLowerCase() });
   }
 
   /** Creates a new channel inside a workspace. */
