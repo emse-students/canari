@@ -22,6 +22,9 @@ const CHAIN_LABEL = Buffer.from('canari-vss-chain-v1');
 const DEVICE_LABEL = Buffer.from('canari-vss-device-v1');
 const MAX_NAME_BYTES = 200;
 
+/** The `platform` byte of a PC (`PLATFORM_WEB` in Rust): a rule, not a name. Admitted by type 12 alone. */
+export const PLATFORM_WEB = 3;
+
 export interface DeviceCard {
   id: Hex;
   hpke: Hex;
@@ -52,7 +55,8 @@ export type ChainAction =
   | { kind: 'propose'; action: StrongAction }
   | { kind: 'approve'; proposal: Hex }
   | { kind: 'withdraw-proposal'; proposal: Hex }
-  | { kind: 'strong'; action: StrongAction };
+  | { kind: 'strong'; action: StrongAction }
+  | { kind: 'add-own-web-device'; device: DeviceCard };
 
 function readCard(r: Reader): DeviceCard {
   return { id: r.hex(32), hpke: r.hex(32), platform: r.u8(), consent: r.take(64) };
@@ -117,6 +121,8 @@ function readAction(type: number, r: Reader): ChainAction {
       return { kind: 'withdraw-proposal', proposal: r.hex(32) };
     case 11:
       return { kind: 'strong', action: readStrong(r) };
+    case 12:
+      return { kind: 'add-own-web-device', device: readCard(r) };
     default:
       throw new VssRefusal('update-required');
   }
@@ -167,6 +173,16 @@ export interface ChainPush {
   account: string | null;
   byRoot: boolean;
   need: Need;
+}
+
+/**
+ * WHO IS TOLD THAT A PC WAS ADDED (docs/wiki/protocols/vss-referent-pc.md, safeguard 3): every account in
+ * post once the entry stands, the referent's own other devices and every colleague, through the neutral
+ * "new activity" push (the notice itself is read from the chain, so the push only spares waiting for the
+ * space to be opened). Nobody for any other act: an admission of a phone is the scheme's housekeeping.
+ */
+export function webDeviceNotice(action: ChainAction, chain: VssChain): string[] {
+  return action.kind === 'add-own-web-device' ? chain.accountsInPost() : [];
 }
 
 /** Whom a depositor keeps out, and the devices they vouch for themselves (`Exclusions` in Rust). */
@@ -247,7 +263,7 @@ export class VssChain {
     if (action.kind === 'genesis') {
       if (seq !== 0) throw voided('Subject');
       if (action.device.id !== author) throw voided('Author');
-      this.checkNewDevice(action.root, action.device);
+      this.checkNewDevice(action.root, action.device, false);
       this.admit(action.device, this.openTenure(action.root, seq), [], true);
       this.roots.push({ seq, account: action.root });
       return;
@@ -258,10 +274,12 @@ export class VssChain {
     const { account } = this.tenures[tenure];
     const isRoot = this.rootAt(seq) === account;
     const me: Voucher = { device, seq };
+    // A PC reads and works and never governs: whatever it signs in the chain is void.
+    if (this.devices[device].card.platform === PLATFORM_WEB) throw voided('Authority');
     switch (action.kind) {
       case 'add-referent': {
         if (this.tenureAt(action.account, seq) !== null) throw voided('Subject');
-        this.checkNewDevice(action.account, action.device);
+        this.checkNewDevice(action.account, action.device, false);
         const opened = this.openTenure(action.account, isRoot ? seq : null);
         this.admit(action.device, opened, [me], true);
         return;
@@ -278,7 +296,11 @@ export class VssChain {
         return;
       }
       case 'add-own-device':
-        this.checkNewDevice(account, action.device);
+        this.checkNewDevice(account, action.device, false);
+        this.admit(action.device, tenure, [me], this.devices[device].own);
+        return;
+      case 'add-own-web-device':
+        this.checkNewDevice(account, action.device, true);
         this.admit(action.device, tenure, [me], this.devices[device].own);
         return;
       case 'remove-own-device': {
@@ -286,6 +308,11 @@ export class VssChain {
         if (target === null) throw voided('Subject');
         if (this.devices[target].tenure !== tenure) throw voided('Authority');
         const mine = this.devices.filter((d) => d.tenure === tenure && !ended(d, seq));
+        // A PC is no spare: it cannot govern, so the last PHONE of a referent never goes while it remains.
+        const phones = mine.filter((d) => d.card.platform !== PLATFORM_WEB).length;
+        if (phones < 2 && this.devices[target].card.platform !== PLATFORM_WEB) {
+          throw voided('Subject');
+        }
         if (mine.length < 2) throw voided('Subject');
         this.devices[target].until = seq;
         return;
@@ -338,7 +365,7 @@ export class VssChain {
     switch (action.kind) {
       case 'add-device': {
         const tenure = inPost(action.account);
-        this.checkNewDevice(action.account, action.device);
+        this.checkNewDevice(action.account, action.device, false);
         this.admit(action.device, tenure, vouchers, false);
         break;
       }
@@ -363,7 +390,7 @@ export class VssChain {
     this.lastStrong = seq;
   }
 
-  private checkNewDevice(account: string, card: DeviceCard): void {
+  private checkNewDevice(account: string, card: DeviceCard, web: boolean): void {
     const message = Buffer.concat([
       lp(DEVICE_LABEL),
       Buffer.from(this.dispositif, 'hex'),
@@ -372,6 +399,7 @@ export class VssChain {
       Buffer.from([card.platform]),
     ]);
     if (
+      (card.platform === PLATFORM_WEB) !== web ||
       this.byId.has(card.id) ||
       isDeadKey(card.hpke) ||
       !verifies(card.id, message, card.consent)
@@ -476,6 +504,17 @@ export class VssChain {
   /** Every device in post now, whoever's: the ones a destroyed dossier may still be owed to. */
   inPost(): Hex[] {
     return this.devices.filter((d) => !ended(d, this.length)).map((d) => d.card.id);
+  }
+
+  /** Every account in post now, sorted: whom the news of a PC's admission is told to. */
+  accountsInPost(): string[] {
+    return [
+      ...new Set(
+        this.devices
+          .filter((d) => !ended(d, this.length))
+          .map((d) => this.tenures[d.tenure].account)
+      ),
+    ].sort();
   }
 
   /** The devices through which an account is in post now. */

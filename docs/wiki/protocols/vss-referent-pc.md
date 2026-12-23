@@ -1,6 +1,6 @@
 # VSS referents on a PC - added by a QR scanned from their phone
 
-**Design only (2026-12-23, revised the same day after a deep review); nothing here is built.** Decisions:
+**Design (2026-12-23, revised the same day after a deep review). Slice 0 is BUILT (2026-12-23, `1.12.3`): type 12 and the void rules, phones only, below; the rest is not.** Decisions:
 [vss-referents-on-a-pc](../decisions/2026-12-23/vss-referents-on-a-pc.md). It extends
 [vss-referent-devices](vss-referent-devices.md) (cooptation, anchoring) and
 [vss-dossiers](vss-dossiers.md) (the chain). Today the space opens in the phone apps only and refuses
@@ -52,7 +52,7 @@ carrying the PC's device card, whose platform must be `web`. Never by type 4.
 - **No new chain label** (it would fork every signed chain), **and no global floor**: the first design raised
   the login floor (`minClientVersion`), which a subverted server could stop sending, which released cores
   would not enforce for a platform byte, and which would lock out everybody for a rule of one feature.
-- **Slice 0 is type 12 plus the void rules.** The web opens only once slice 0's stable has served dev and
+- **Slice 0 is type 12 plus the void rules, and it is built** (`chain.rs`, `PLATFORM_WEB = 3`, the server's copy `vss-chain.ts`, the shared vectors `vss-web-device-vectors.txt`; what was decided on the way is in the [decision](../decisions/2026-12-23/vss-referents-on-a-pc.md#slice-0-built-2026-12-23)). Nothing creates a type-12 entry yet. The web opens only once slice 0's stable has served dev and
   both stores. A test holds a released core's frozen vector: type 12 returns update-required.
 
 ## The flow (what the referent sees)

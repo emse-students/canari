@@ -47,3 +47,35 @@
 6. **A copied PC key is accepted, with rotation.** One load of a trapped page while the space is open can copy the
    PC's own secret and read every later dossier generation sealed to it, silently, as long as the PC stays in the
    team. Mitigation: re-pairing removes the old PC device first; an (i) advises re-pairing from time to time.
+
+## Which release (owner, 2026-12-23)
+
+The owner waits for "the release with all the requested changes" before starting VSS ME, so **slices 0 to 3
+are pulled into `1.12.3`** and slices 4 and 5 (the gesture, the web opening, the nudge) stay in `1.12.4`
+([backlog](../../backlog.d/p2-vss-referents-on-a-pc.md), [the opening](../../backlog.d/p2-vss-referents-on-a-pc-opening.md)).
+The web still opens only once `1.12.3`'s stable, which carries slice 0, has served dev and both stores.
+
+## Slice 0 built (2026-12-23)
+
+Type 12 `add-own-web-device`, `PLATFORM_WEB = 3`, the void rules, the label "Ordinateur", the notice and its
+push; nothing creates a type-12 entry (no request kind in `referent.rs`, no UI). Points the design left open,
+taken as the reversible option:
+
+- **The platform byte is 3.** A name in the old chains, a rule now: `check_new_device(.., web)` refuses a `web`
+  card on every road but type 12, and refuses a non-`web` card on type 12.
+- **Void reasons**: an entry signed by a `web` device is `Authority` (no new reason, so `void-reasons.json`
+  and the wire codes are unchanged); a `web` card on type 4, add-referent, genesis or a strong add-device
+  (also through an approval) is `Device`.
+- **The last PHONE cannot be removed while a PC remains** (`remove-own-device` is void `Subject`): a PC cannot
+  govern, so it would strand the referent. The design's "a PC is no spare" made rule; a PC itself is removed by
+  a phone as usual.
+- **The push goes to every account in post once the entry stands**, the signing referent's account included
+  (the push is per account, so their OTHER devices are told; the signing phone gets it too). It is the
+  neutral `social_quiet_activity` push, after the commit, never for a restore or a duplicate
+  (`webDeviceNotice` in `vss-chain.ts`).
+- **The notice on screen** is read from the chain on the team page: one line per PC still in post, "X a ajouté
+  un ordinateur" with an (i), so it stays in view until a phone removes the device. The journal also words it.
+- **The released-core gate** (test 9). The standing test feeds this core entries of types no core knows (0, 13,
+  14, 255) and asserts `UpdateRequired` with the chain untouched: that is exactly what a core released before type 12
+  does on 12 (`ChainAction::read`'s catch-all, then `push` returns before any state changes). The real thing was also run
+  once against the released tag `v1.12.2`'s `chain.rs` on the fixture's type-12 entry (result in the pull request).

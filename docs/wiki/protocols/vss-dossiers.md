@@ -116,7 +116,7 @@ bringing one is void. `vss-dead-keys.txt` holds both copies to it.
   removed: it hands over first. If the root is gone and fewer than two confirmed referents remain, the
   chain cannot be repaired from inside, and a new pin is the recovery.
 - Removing a referent shows whom they coopted and can remove them in the same act.
-- Every device entry carries its platform, so a key claimed outside an app is visible to all. A PC (`web`) is planned: [vss-referent-pc](vss-referent-pc.md).
+- Every device entry carries its platform, so a key claimed outside an app is visible to all. A PC (`web`, platform byte 3) enters by wire type 12 alone and every chain entry it signs is void ([vss-referent-pc](vss-referent-pc.md)).
 
 **Pins.** Each app release compiles, per dispositif open to real deposits, the genesis hash and a
 **checkpoint**: the length and hash of the chain at that date. A chain that does not contain both is

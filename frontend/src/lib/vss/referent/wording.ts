@@ -7,7 +7,7 @@ import { fetchUserProfile, isDeletedAccountError } from '$lib/stores/user';
 import { resolveUserDisplayName } from '$lib/utils/users/displayName';
 import { VssError } from '../engine';
 import { failureMessage } from '../wording';
-import type { JournalAction, StrongAct } from './native';
+import type { JournalAction, StrongAct, TeamView } from './native';
 import { InDoubt } from './space.svelte';
 
 /**
@@ -72,10 +72,14 @@ export async function deletedAccounts(accounts: readonly string[]): Promise<stri
   return deleted;
 }
 
+/** The `web` platform byte: a PC, admitted by wire type 12 alone (`PLATFORM_WEB` in the core). */
+export const PLATFORM_WEB = 3;
+
 /** The platform byte of a device card (`PLATFORM_*` in `mls-core/src/vss/chain.rs`). */
 export function platformName(platform: number): string {
   if (platform === 1) return m.vss_ref_platform_android();
   if (platform === 2) return m.vss_ref_platform_ios();
+  if (platform === PLATFORM_WEB) return m.vss_ref_platform_web();
   return m.vss_ref_platform_other();
 }
 
@@ -112,6 +116,8 @@ export function journalLine(
       return m.vss_ref_act_confirm({ who, name: nameOf(action.account) });
     case 'add-own-device':
       return m.vss_ref_act_add_own({ who, platform: platformName(action.platform) });
+    case 'add-own-web-device':
+      return m.vss_ref_act_add_own_web({ who });
     case 'remove-own-device':
       return m.vss_ref_act_remove_own({ who });
     case 'leave':
@@ -127,4 +133,35 @@ export function journalLine(
     case 'strong':
       return m.vss_ref_act_strong({ who, act: strongText(action.act, nameOf) });
   }
+}
+
+/** A PC in the team, told to everybody: one line a referent sees until a phone removes it. */
+export interface WebDeviceNotice {
+  /** The journal entry that admitted it. */
+  seq: number;
+  text: string;
+}
+
+/**
+ * THE NOTICE OF A PC (docs/wiki/protocols/vss-referent-pc.md, safeguard 3): "X a ajouté un ordinateur", read
+ * from the chain by every phone of the scheme, the referent's own other devices and every colleague's. One
+ * line per PC STILL IN POST, so a device nobody recognises stays in view until a phone removes it, and a
+ * PC that was removed, or an entry the chain judged void, says nothing.
+ *
+ * @param nameOf the name of an account; the author is the account that signed the admission.
+ */
+export function webDeviceNotices(
+  view: TeamView,
+  nameOf: (account: string) => string
+): WebDeviceNotice[] {
+  const inPost = new Set(view.referents.flatMap((r) => r.devices.map((d) => d.id)));
+  const notices: WebDeviceNotice[] = [];
+  for (const line of view.journal) {
+    const { action } = line;
+    if (line.void !== null || action?.kind !== 'add-own-web-device') continue;
+    if (!inPost.has(action.device)) continue;
+    const who = line.account ? nameOf(line.account) : m.vss_ref_act_nobody();
+    notices.push({ seq: line.seq, text: m.vss_ref_web_notice({ who }) });
+  }
+  return notices;
 }

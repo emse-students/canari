@@ -1,7 +1,7 @@
 # VSS referents on a PC - the tests and the slices
 
-**Split from [vss-referent-pc](vss-referent-pc.md) (2026-12-23), which keeps the design.** Design only,
-nothing here is built.
+**Split from [vss-referent-pc](vss-referent-pc.md) (2026-12-23), which keeps the design.** Design; **slice 0 is
+built (2026-12-23)**, nothing else is.
 
 ## The tests that would prove it
 
@@ -35,20 +35,20 @@ nothing here is built.
 
 ## Slices, each a PR with its gate
 
-0. **Type 12 and the void rules** (phones only): the entry type, the void list, the label "Ordinateur", the
-   notice and its push. Gates: tests 5, 7 and 9. **Nothing can exist in a chain yet**; the web opens only once
+0. **BUILT 2026-12-23, `1.12.3`.** **Type 12 and the void rules** (phones only): the entry type, the void list, the label "Ordinateur", the
+   notice and its push. Gates: tests 5, 7 and 9 (`vss::web_tests`, `vss-web-device.spec.ts`, `wording.test.ts`). **Nothing can exist in a chain yet**; the web opens only once
    this slice's stable has served dev and both stores.
-1. **Core on the web**: the WASM core exposes the referent functions to the browser build, plus the shared
+1. **Core on the web** (`1.12.3`): the WASM core exposes the referent functions to the browser build, plus the shared
    vector. Gate: test 1.
 2. **PC key store**: the PRF wrap and open, the zeroing, the closing event, the refusal sentence, the backup
    flags. Gates: tests 3 and 4, and **the bench check that Windows Hello with Chrome offers PRF** before the
    slice merges.
 3. **Pairing mailbox**: one migration (an expiring table, classified with
    `infrastructure/local/migration-class.mjs --write`) and the routes. Gates: test 8, an e2e round trip.
-4. **The gesture and the web opening**: the PC QR screen (passkey first), the re-pairing that removes the old device first and its (i), the phone scan and its
+4. **The gesture and the web opening** (`1.12.4`): the PC QR screen (passkey first), the re-pairing that removes the old device first and its (i), the phone scan and its
    confirmation, the notice, the anchor from the mailbox; `/vss/referents` opens on the web. **In the same
    slice**, the text that changes: the phone-only sentences of [vss-dossiers](vss-dossiers.md) (Keys),
    [vss-referents-space](../vss-referents-space.md) (intro and "the door"), the "WEB version" bullet and the
    promise in [vss-reporting](../vss-reporting.md#what-we-promise-and-what-we-do-not), and the in-app privacy
    text. Gates: tests 2 and 6, and a dev reading with a browser and the bench phone. Refused until slice 0's stable has served dev and both stores.
-5. **The nudge**: the single-phone (i) line on the team page. Gate: a component test.
+5. **The nudge** (`1.12.4`): the single-phone (i) line on the team page. Gate: a component test.
