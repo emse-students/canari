@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { resolve } from '$app/paths';
   import Button from '$lib/components/ui/Button.svelte';
   import { Log } from '$lib/utils/Log';
   import { m } from '$lib/paraglide/messages';
@@ -25,11 +26,11 @@
      */
     fields?: readonly string[];
     limit?: number;
-    /** Where the strip points for the whole list; drawn only with `limit`. */
-    allHref?: string;
+    /** Draw the link to the whole journal under the strip (only with `limit`). */
+    seeAll?: boolean;
   }
 
-  let { revision, fields, limit, allHref }: Props = $props();
+  let { revision, fields, limit, seeAll }: Props = $props();
 
   let rows = $state<PlatformConfigJournalRow[]>([]);
   let users = $state<{ id: string; displayName?: string | null }[]>([]);
@@ -96,7 +97,11 @@
       {m.admin_platform_journal_load_error()}
     </p>
   {:else if visible.length === 0}
-    <p class="text-text-muted text-sm">{m.admin_platform_journal_empty()}</p>
+    <!-- The strip filters the NEWEST page only, so "empty" would be a claim about older changes. -->
+    <p class="text-text-muted text-sm">
+      {limit ? m.admin_platform_journal_recent_empty() : m.admin_platform_journal_empty()}
+    </p>
+    {@render allLink()}
   {:else}
     <ul class="space-y-1">
       {#each visible as row (row.id)}
@@ -111,10 +116,8 @@
         </li>
       {/each}
     </ul>
-    {#if limit && allHref}
-      <a href={allHref} class="text-accent-text text-xs font-bold underline">
-        {m.admin_platform_journal_all()}
-      </a>
+    {#if limit}
+      {@render allLink()}
     {:else if next}
       <Button variant="secondary" onclick={loadMore} loading={moreBusy}>
         {m.admin_platform_journal_more()}
@@ -122,3 +125,14 @@
     {/if}
   {/if}
 </section>
+
+{#snippet allLink()}
+  {#if limit && seeAll}
+    <a
+      href={resolve('/admin/platform/[...section]', { section: 'journal' })}
+      class="text-accent-text text-xs font-bold underline"
+    >
+      {m.admin_platform_journal_all()}
+    </a>
+  {/if}
+{/snippet}

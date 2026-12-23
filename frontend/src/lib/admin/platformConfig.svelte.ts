@@ -6,6 +6,7 @@
 import { apiFetch } from '$lib/utils/apiFetch';
 import { coreUrl } from '$lib/utils/apiUrl';
 import { Log } from '$lib/utils/Log';
+import { isGlobalAdmin } from '$lib/stores/user';
 import { refreshAppVersionCheck } from '$lib/stores/appVersionCheck.svelte';
 import { PLATFORM_ERROR_CODES, readPlatformRefusal } from '$lib/admin/platformRefusal';
 import type { PlatformConfig } from '$lib/admin/platformConfig';
@@ -20,6 +21,11 @@ export const platformConfigState = $state<{
 
 /** Asks the server for the config; a failure keeps what was held and is logged. */
 export async function loadPlatformConfig(): Promise<void> {
+  if (!isGlobalAdmin()) {
+    // The page's own guard is sending this reader away: asking would only be a refused request.
+    Log.d('admin.platform.loadConfig skipped: not a platform administrator');
+    return;
+  }
   Log.d('admin.platform.loadConfig');
   platformConfigState.loading = true;
   platformConfigState.failed = false;

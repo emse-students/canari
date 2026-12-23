@@ -9,11 +9,7 @@
   let { title }: { title: string } = $props();
 </script>
 
-<PlatformSection
-  {title}
-  owned={PLATFORM_OWNED_FIELDS.maintenance}
-  journalHref="/admin/platform/journal"
->
+<PlatformSection {title} owned={PLATFORM_OWNED_FIELDS.maintenance}>
   {#snippet children(d)}
     <div class="flex items-center gap-3">
       <label class="flex cursor-pointer items-center gap-3">

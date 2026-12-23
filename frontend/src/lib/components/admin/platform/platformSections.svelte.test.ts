@@ -10,12 +10,14 @@ import { flushSync, mount, tick, unmount, type Component } from 'svelte';
 
 const apiFetch = vi.hoisted(() => vi.fn());
 const refresh = vi.hoisted(() => vi.fn());
+const admin = vi.hoisted(() => ({ value: true }));
 const confirmAnswer = vi.hoisted(() => ({ value: true }));
 const showConfirm = vi.hoisted(() =>
   vi.fn((message: string) => Promise.resolve(confirmAnswer.value && message !== ''))
 );
 
 vi.mock('$lib/utils/apiFetch', () => ({ apiFetch }));
+vi.mock('$lib/stores/user', () => ({ isGlobalAdmin: () => admin.value }));
 vi.mock('$lib/utils/apiUrl', () => ({ coreUrl: () => 'https://core.test' }));
 vi.mock('$lib/stores/appVersionCheck.svelte', () => ({ refreshAppVersionCheck: refresh }));
 vi.mock('$lib/stores/confirm.svelte', () => ({ showConfirm }));
@@ -31,7 +33,7 @@ import MaintenanceSection from './MaintenanceSection.svelte';
 import DataSection from './DataSection.svelte';
 import FeaturesSection from './FeaturesSection.svelte';
 import ProviderSection from './ProviderSection.svelte';
-import { platformConfigState } from '$lib/admin/platformConfig.svelte';
+import { loadPlatformConfig, platformConfigState } from '$lib/admin/platformConfig.svelte';
 import { m } from '$lib/paraglide/messages';
 
 type Provider = 'lydia' | 'disabled';
@@ -127,6 +129,7 @@ beforeEach(() => {
   refresh.mockReset();
   showConfirm.mockClear();
   confirmAnswer.value = true;
+  admin.value = true;
   platformConfigState.config = null;
   platformConfigState.failed = false;
   notice.props = null;
@@ -274,6 +277,68 @@ describe('platform sections - what a save sends', () => {
     await type('#min-client-version', '1.2.9');
     await submit();
     expect(patchBodies()).toEqual([{ minClientVersion: '1.2.8' }, { minClientVersion: '1.2.9' }]);
+  });
+
+  it('a reload landing while the admin has typed does not wipe the edit', async () => {
+    route();
+    await render(MaintenanceSection);
+    await type('#min-client-version', '1.2.9');
+    // The load this section started on mount is not the only one: another arrives under their fingers.
+    await loadPlatformConfig();
+    await settle();
+    expect(document.querySelector<HTMLInputElement>('#min-client-version')!.value).toBe('1.2.9');
+    await submit();
+    expect(patchBodies()).toEqual([{ minClientVersion: '1.2.9' }]);
+  });
+
+  it('CONTROL: a reload with nothing typed does show the server state', async () => {
+    route();
+    await render(MaintenanceSection);
+    route({ ...config(), minClientVersion: '1.5.0' });
+    await loadPlatformConfig();
+    await settle();
+    expect(document.querySelector<HTMLInputElement>('#min-client-version')!.value).toBe('1.5.0');
+  });
+
+  it('the reload button drops what was typed and shows the server state', async () => {
+    route();
+    await render(MaintenanceSection);
+    await type('#min-client-version', '1.2.9');
+    const reload = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === m.common_reload_button()
+    )!;
+    reload.click();
+    await settle();
+    expect(document.querySelector<HTMLInputElement>('#min-client-version')!.value).toBe('1.2.7');
+  });
+
+  it('a field another admin moved is not sent back by an untouched form', async () => {
+    route();
+    await render(DataSection);
+    route({ ...config(), pushMode: 'wake' });
+    await loadPlatformConfig();
+    await settle();
+    await type('#media-max-mb', '300');
+    await submit();
+    expect(patchBodies()).toEqual([{ mediaMaxMb: 300 }]);
+  });
+
+  it('asks no question to reopen lives, but asks to close group calls, replays and mail', async () => {
+    route({ ...config(), groupCallsMode: 'mesh', liveReplaysMode: 'on', mailMode: 'on' });
+    await render(FeaturesSection);
+    await pick('group-calls-mode', m.admin_platform_group_calls_mode_off());
+    await submit();
+    expect(showConfirm).toHaveBeenCalledWith(m.admin_platform_confirm_group_calls(), {
+      danger: true,
+    });
+    expect(patchBodies()).toEqual([{ groupCallsMode: 'off' }]);
+  });
+
+  it('sends no request at all for a reader who is not a platform administrator', async () => {
+    admin.value = false;
+    route();
+    await render(MaintenanceSection);
+    expect(apiFetch).not.toHaveBeenCalled();
   });
 
   it('shows a load error and sends nothing when the config could not be read', async () => {

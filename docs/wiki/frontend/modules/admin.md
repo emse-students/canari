@@ -587,8 +587,8 @@ real purchase, and read back from the delivery list below.
 **A hub of sections, not one form** (owner, 2026-12-23, [design](../admin-platform-redesign.md), [decision](../../decisions/2026-12-23/admin-platform-redesign.md)).
 `lib/admin/platformSections.ts` is the ONE table feeding the hub rows, the route guard (`[...section]`: an unknown
 name goes back to the hub) and the breadcrumb (`adminTrail` asks it through `subtrail`). One `GET/PATCH /api/users/admin/platform`
-serves every settings section; **a section sends only the fields it owns (`PLATFORM_OWNED_FIELDS`) and only those that differ from the
-server's last answer**, so a form left open cannot reopen what another admin closed. The load and the save are `platformConfig.svelte.ts`.
+serves every section; **a section sends only the fields it owns (`PLATFORM_OWNED_FIELDS`) and only those that differ from the
+server's last answer** (the snapshot is the config the draft was seeded from; a reload never overwrites typed edits), so a form left open cannot reopen what another admin closed. The load and the save are `platformConfig.svelte.ts`.
 
 | Section (route) | Holds | Server routes |
 |---|---|---|
@@ -598,10 +598,9 @@ server's last answer**, so a form left open cannot reopen what another admin clo
 | `data` | push mode, the largest upload, the four retention durations and their applied notice | `PATCH`, `GET .../retention-applied` |
 | `announcement` | the live announcement | `GET/PUT/DELETE .../announcement` |
 | `schemes` | the reporting schemes (VSS) | the VSS admin routes |
-| `journal` | the settings journal; each settings section also shows the last three lines about its own fields | `GET .../journal` |
+| `journal` | the settings journal (each section shows its last three lines) | `GET .../journal` |
 
-**Five changes ask one sentence of consequence first** (`platformConfirmations.ts`): maintenance on, raising the minimum version, payments off, calls or lives off, a shorter retention. Everything else saves at once; the journal is the undo.
-Each switch has its explanation behind an (i) pill (`InfoTip`), never a paragraph under it.
+**Eight changes ask one sentence of consequence first** (`platformConfirmations.ts`): maintenance on, raising (or setting an unreadable) minimum version, payments off, calls, group calls, lives, live replays or mail off, a shorter retention. The rest saves at once.
 
 > **`minClientVersion` is now the only thing that interrupts a user.** Since the store release there
 > is no optional update prompt at all - a client merely behind the deployed version is told nothing,

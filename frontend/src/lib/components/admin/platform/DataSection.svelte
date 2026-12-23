@@ -23,7 +23,7 @@
   };
 </script>
 
-<PlatformSection {title} owned={PLATFORM_OWNED_FIELDS.data} journalHref="/admin/platform/journal">
+<PlatformSection {title} owned={PLATFORM_OWNED_FIELDS.data}>
   {#snippet children(d)}
     <PlatformSwitch
       id="push-mode"

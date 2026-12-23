@@ -4,6 +4,7 @@
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import InfoTip from '$lib/components/ui/InfoTip.svelte';
+  import { isGlobalAdmin } from '$lib/stores/user';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { apiFetch } from '$lib/utils/apiFetch';
   import { coreUrl } from '$lib/utils/apiUrl';
@@ -131,7 +132,8 @@
   }
 
   onMount(() => {
-    void loadAnnouncement();
+    // The page's guard is sending a non-administrator away: no request for them.
+    if (isGlobalAdmin()) void loadAnnouncement();
   });
 </script>
 

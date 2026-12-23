@@ -147,6 +147,7 @@ build, written on the first draft through Paraglide.
 | Retention shortened | yes | new content only, but irreversible for it |
 | Announcement replace or retire | yes (exists) | seen-rows are keyed by announcement |
 | Create a VSS scheme | yes (exists) | the referent cannot be changed after |
+| Group calls, live replays or mail turned off | yes (added by review) | a user-facing outage like calls off |
 | Everything else | no | the journal is the undo |
 
 ### 2.3 Alternatives

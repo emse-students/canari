@@ -68,13 +68,14 @@ describe('compareClientVersions', () => {
     expect(compareClientVersions('1.2.7', '1.2.7')).toBe(0);
   });
 
-  it('reads an unparsable version as equal, never as a raise', () => {
-    expect(compareClientVersions('x', '1.2.7')).toBe(0);
+  it('answers null for an unparsable version, never "equal"', () => {
+    expect(compareClientVersions('x', '1.2.7')).toBeNull();
+    expect(compareClientVersions('1.2.7', '')).toBeNull();
   });
 });
 
 describe('platformConfirmation', () => {
-  it('asks for the five changes that lock people out or cut a running feature', () => {
+  it('asks for the changes that lock people out or cut a running feature', () => {
     expect(platformConfirmation({ maintenanceEnabled: true }, CONFIG)).toBe(
       m.admin_platform_confirm_maintenance()
     );
@@ -90,8 +91,21 @@ describe('platformConfirmation', () => {
     expect(platformConfirmation({ livesMode: 'off' }, CONFIG)).toBe(
       m.admin_platform_confirm_lives()
     );
+    expect(platformConfirmation({ groupCallsMode: 'off' }, CONFIG)).toBe(
+      m.admin_platform_confirm_group_calls()
+    );
+    expect(platformConfirmation({ liveReplaysMode: 'off' }, CONFIG)).toBe(
+      m.admin_platform_confirm_live_replays()
+    );
+    expect(platformConfirmation({ mailMode: 'off' }, CONFIG)).toBe(m.admin_platform_confirm_mail());
     expect(platformConfirmation({ retentionReelDays: 30 }, CONFIG)).toBe(
       m.admin_platform_confirm_retention()
+    );
+  });
+
+  it('an unparsable version asks too: it cannot be proven a lowering', () => {
+    expect(platformConfirmation({ minClientVersion: 'banana' }, CONFIG)).toBe(
+      m.admin_platform_confirm_min_version()
     );
   });
 
@@ -101,6 +115,9 @@ describe('platformConfirmation', () => {
     expect(platformConfirmation({ paymentProvider: 'lydia' }, CONFIG)).toBeNull();
     expect(platformConfirmation({ callsMode: 'audio_video' }, CONFIG)).toBeNull();
     expect(platformConfirmation({ retentionReelDays: 400 }, CONFIG)).toBeNull();
-    expect(platformConfirmation({ mailMode: 'off', pushMode: 'wake' }, CONFIG)).toBeNull();
+    expect(platformConfirmation({ mailMode: 'on', pushMode: 'wake' }, CONFIG)).toBeNull();
+    expect(
+      platformConfirmation({ groupCallsMode: 'mesh', liveReplaysMode: 'on' }, CONFIG)
+    ).toBeNull();
   });
 });

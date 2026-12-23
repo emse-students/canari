@@ -1,6 +1,6 @@
 /**
  * THE ONE SENTENCE A RISKY PLATFORM CHANGE MUST ANSWER BEFORE IT IS SAVED (owner, 2026-12-23): the
- * consequence, in plain words, asked only for the five changes that lock people out or cut a
+ * consequence, in plain words, asked only for the changes that lock people out or cut a
  * running feature. Everything else saves at once - the settings journal is the way back.
  */
 import { m } from '$lib/paraglide/messages';
@@ -15,15 +15,17 @@ export function platformConfirmation(
 ): string | null {
   const sentences: string[] = [];
   if (changed.maintenanceEnabled === true) sentences.push(m.admin_platform_confirm_maintenance());
-  if (
-    changed.minClientVersion !== undefined &&
-    compareClientVersions(changed.minClientVersion, snapshot.minClientVersion) > 0
-  ) {
-    sentences.push(m.admin_platform_confirm_min_version());
+  if (changed.minClientVersion !== undefined) {
+    // An unparsable version cannot be proven a lowering, so it asks like a raise.
+    const order = compareClientVersions(changed.minClientVersion, snapshot.minClientVersion);
+    if (order === null || order > 0) sentences.push(m.admin_platform_confirm_min_version());
   }
   if (changed.paymentProvider === 'disabled') sentences.push(m.admin_platform_confirm_payments());
   if (changed.callsMode === 'off') sentences.push(m.admin_platform_confirm_calls());
   if (changed.livesMode === 'off') sentences.push(m.admin_platform_confirm_lives());
+  if (changed.groupCallsMode === 'off') sentences.push(m.admin_platform_confirm_group_calls());
+  if (changed.liveReplaysMode === 'off') sentences.push(m.admin_platform_confirm_live_replays());
+  if (changed.mailMode === 'off') sentences.push(m.admin_platform_confirm_mail());
   const shortened = RETENTION_ADMIN_SETTINGS.some(({ key }) => {
     const next = changed[key];
     return next !== undefined && next < snapshot[key];

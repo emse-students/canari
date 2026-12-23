@@ -54,11 +54,7 @@
   }
 </script>
 
-<PlatformSection
-  {title}
-  owned={PLATFORM_OWNED_FIELDS.provider}
-  journalHref="/admin/platform/journal"
->
+<PlatformSection {title} owned={PLATFORM_OWNED_FIELDS.provider}>
   {#snippet children(d)}
     <PlatformSwitch
       id="payment-provider"
@@ -69,7 +65,7 @@
       onchange={(v) => setDraftValue(d, 'paymentProvider', v)}
     />
   {/snippet}
-  {#snippet extra()}
+  {#snippet extra(saving: boolean)}
     {#if savedProvider !== 'disabled'}
       <div class="space-y-1.5">
         <div class="flex items-center gap-1">
@@ -77,7 +73,7 @@
             requiresServer
             variant="secondary"
             id="release-withheld"
-            disabled={releasing}
+            disabled={releasing || saving}
             onclick={() => void releaseWithheld()}
           >
             <PackageCheck size={16} />

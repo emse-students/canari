@@ -13,7 +13,7 @@
 
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { Save } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import PlatformConfigJournal from '$lib/components/admin/PlatformConfigJournal.svelte';
@@ -38,13 +38,11 @@
     /** The fields this section owns: the only ones its save may send. */
     owned: readonly PlatformFieldKey[];
     children: Snippet<[PlatformDraft]>;
-    /** Drawn under the inputs, above the messages (the provider's release button). */
-    extra?: Snippet;
-    /** Where the strip's "see everything" link leads. */
-    journalHref: string;
+    /** Drawn under the inputs, above the messages (the provider's release button); told whether a save runs. */
+    extra?: Snippet<[boolean]>;
   }
 
-  let { title, owned, children, extra, journalHref }: Props = $props();
+  let { title, owned, children, extra }: Props = $props();
 
   const config = $derived(platformConfigState.config);
   let draft = $state<PlatformDraft>({} as PlatformDraft);
@@ -52,21 +50,54 @@
   let error = $state<string | null>(null);
   let saved = $state('');
 
-  // The draft follows the server's last word: a load or a save replaces it, as the old page did.
-  $effect(() => {
-    const c = config;
-    if (!c) return;
+  /**
+   * The config the draft was seeded from: what a save is diffed against, so a field the admin never
+   * touched is never sent, even if another admin moved it since. Plain, not reactive: only `config`
+   * may wake the effect below.
+   */
+  let seeded: PlatformConfig | null = null;
+
+  /** Fills the draft with the owned fields of `c` and makes it the snapshot of the next diff. */
+  function seed(c: PlatformConfig) {
     const next: Record<string, unknown> = {};
     for (const key of owned) next[key] = key === 'maintenanceMessage' ? (c[key] ?? '') : c[key];
     draft = next as PlatformDraft;
+    seeded = c;
+  }
+
+  // The draft follows the server's answer ONLY while nothing was typed: a reload landing under the
+  // admin's fingers (the load this section starts on mount) must not wipe their edit. A save and the
+  // reload button reseed explicitly.
+  $effect(() => {
+    const c = config;
+    if (!c || c === seeded) return;
+    const dirty =
+      seeded !== null &&
+      untrack(
+        () => Object.keys(changedOwnedFields(seeded as PlatformConfig, draft, owned)).length > 0
+      );
+    if (dirty) {
+      Log.d('admin.platform.section reload kept: the draft holds unsaved edits');
+      return;
+    }
+    seed(c);
   });
 
   onMount(() => {
     void loadPlatformConfig();
   });
 
+  /** Reads the server again and drops what was typed: the explicit way back to its state. */
+  async function reload() {
+    Log.d('admin.platform.section reload');
+    error = null;
+    saved = '';
+    await loadPlatformConfig();
+    if (platformConfigState.config) seed(platformConfigState.config);
+  }
+
   async function save() {
-    const snapshot = config;
+    const snapshot = seeded;
     if (!snapshot) {
       error = m.admin_platform_save_needs_load();
       Log.d('admin.platform.section save refused: no config loaded');
@@ -87,6 +118,9 @@
     saved = '';
     const outcome = await savePlatformFields(changed);
     saving = false;
+    // The server's answer is the new snapshot, whatever the outcome: the provider is saved even when
+    // only the release behind it failed.
+    if (outcome !== 'failed' && platformConfigState.config) seed(platformConfigState.config);
     if (outcome === 'saved') saved = m.admin_platform_saved_label();
     else if (outcome === 'release_incomplete') error = m.admin_platform_release_incomplete();
     else error = m.admin_platform_save_error();
@@ -118,7 +152,7 @@
       }}
     >
       {@render children(draft)}
-      {@render extra?.()}
+      {@render extra?.(saving)}
 
       {#if error}
         <p class="text-red-err text-sm" role="alert">{error}</p>
@@ -131,13 +165,16 @@
         revision={platformConfigState.revision}
         fields={owned}
         limit={3}
-        allHref={journalHref}
+        seeAll
       />
 
       <div class="flex flex-wrap gap-2">
         <Button requiresServer type="submit" disabled={saving}>
           <Save size={16} />
           {saving ? m.common_saving_label() : m.common_save_button()}
+        </Button>
+        <Button requiresServer variant="secondary" disabled={saving} onclick={() => void reload()}>
+          {m.common_reload_button()}
         </Button>
       </div>
     </form>

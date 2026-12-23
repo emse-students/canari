@@ -18,11 +18,7 @@
   let { title }: { title: string } = $props();
 </script>
 
-<PlatformSection
-  {title}
-  owned={PLATFORM_OWNED_FIELDS.features}
-  journalHref="/admin/platform/journal"
->
+<PlatformSection {title} owned={PLATFORM_OWNED_FIELDS.features}>
   {#snippet children(d)}
     <PlatformSwitch
       id="calls-mode"

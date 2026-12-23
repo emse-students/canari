@@ -102,9 +102,9 @@ export function changedOwnedFields(
 
 /**
  * Orders two `major.minor.patch[-alpha.N]` versions; a pre-release sorts below its release.
- * Anything unparsable compares as equal, so the caller never asserts a raise it cannot see.
+ * `null` when either side is unparsable: the caller must not read that as "equal" or "lower".
  */
-export function compareClientVersions(a: string, b: string): number {
+export function compareClientVersions(a: string, b: string): number | null {
   const parse = (v: string) => {
     const hit = /^(\d+)\.(\d+)\.(\d+)(?:-alpha\.(\d+))?$/.exec(v.trim());
     if (!hit) return null;
@@ -117,7 +117,7 @@ export function compareClientVersions(a: string, b: string): number {
   };
   const left = parse(a);
   const right = parse(b);
-  if (!left || !right) return 0;
+  if (!left || !right) return null;
   for (let i = 0; i < 4; i++) {
     if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1;
   }

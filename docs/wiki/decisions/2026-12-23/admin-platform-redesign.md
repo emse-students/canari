@@ -14,3 +14,5 @@ Asked four questions on 2026-12-23, the owner took the recommended option each t
 3. **One "Paiements" row** holding the provider, the Lydia contract and the Lydia credentials screen.
 4. **One sentence of consequence** before maintenance on, raising the minimum version, payments off, calls or
    lives off, and shortening a retention. Everything else saves at once, the settings journal is the undo.
+
+**Extended by review the same day** (same pattern, same sentence style): turning group calls, live replays or mail off also asks, as each is a user-facing outage like calls off.
