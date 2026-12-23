@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchChrome } from '../headless-chrome/chrome.mjs';
-import { VIEWPORTS, captureScreenshot, configurePage, emulateFocusedWindow, stallProbes, tailOf, unlockIfGated } from './session.mjs';
+import { RASTER_FLAGS, VIEWPORTS, captureScreenshot, configurePage, emulateFocusedWindow, stallProbes, tailOf, unlockIfGated } from './session.mjs';
 
 test('the shooter forces the page to answer as a focused window', async () => {
   const sent = [];
@@ -123,6 +123,26 @@ test('a stalled capture quotes the chrome log the caller kept', async () => {
   const lines = [];
   await captureScreenshot(cdp, (l) => lines.push(l), FAST).catch(() => {});
   expect(lines.some((l) => l.includes('chrome log tail') && l.includes('GPU process exited unexpectedly'))).toBe(true);
+});
+
+test('tailOf drops the lines a pattern names before it cuts', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tail-'));
+  try {
+    const f = join(dir, 'chrome.log');
+    writeFileSync(f, `chrome says A\n${'[1:1:INFO:CONSOLE:1] page noise\n'.repeat(500)}chrome says B\n`);
+    const out = tailOf(f, 3000, /:CONSOLE:/);
+    expect(out).toBe('chrome says A\nchrome says B\n');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the rasteriser flags carry ONE --disable-features, with the ML services off', () => {
+  const lists = RASTER_FLAGS.filter((f) => f.startsWith('--disable-features='));
+  expect(lists).toHaveLength(1);
+  expect(lists[0]).toContain('CalculateNativeWinOcclusion');
+  expect(lists[0]).toContain('OptimizationGuideModelDownloading');
+  expect(RASTER_FLAGS).toContain('--disable-client-side-phishing-detection');
 });
 
 test('an unreadable chrome log is reported as that, never thrown', () => {

@@ -22,11 +22,22 @@ export const DEMO_PIN = '123456';
  * hinting, one colour profile, every compositor stage finished before a frame is drawn. Without them
  * two runs of the same build differ by a rounding of one level in a few pixels.
  */
-const RASTER_FLAGS = [
+export const RASTER_FLAGS = [
   '--disable-gpu',
   '--disable-software-rasterizer',
-  // A window another window covers is "occluded" and gets no frames: a screenshot of it never answers.
-  '--disable-features=CalculateNativeWinOcclusion',
+  // ONE `--disable-features` (a second one REPLACES the first). A window another window covers is
+  // "occluded" and gets no frames: a screenshot of it never answers (CalculateNativeWinOcclusion).
+  // The rest are Chrome's own background machine-learning and model-download services: a fresh
+  // profile starts them seconds after the first page (the log shows `Created TensorFlow Lite XNNPACK
+  // delegate` in every stalled launch), they compete with the software rasteriser on a two-core
+  // runner, and nothing they do belongs in a picture of OUR page.
+  '--disable-features=CalculateNativeWinOcclusion,OptimizationHints,OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,SegmentationPlatform,Translate,MediaRouter,AcceptCHFrame',
+  '--disable-client-side-phishing-detection',
+  '--disable-background-networking',
+  '--disable-component-update',
+  '--disable-sync',
+  '--disable-default-apps',
+  '--metrics-recording-only',
   '--disable-backgrounding-occluded-windows',
   '--disable-renderer-backgrounding',
   '--disable-background-timer-throttling',
@@ -121,7 +132,7 @@ export async function openDemo({ url, profileDir, theme, viewport, live, log = c
     extraArgs: RASTER_FLAGS,
     stderrFile: `${join(profileDir, `${theme}-${viewport}`)}.chrome.log`,
   });
-  side.cdp.chromeLog = () => tailOf(`${side.profile}.chrome.log`);
+  side.cdp.chromeLog = () => tailOf(`${side.profile}.chrome.log`, 3000, /:CONSOLE:/);
   await configurePage(side, { theme, vp });
   return side;
 }
@@ -229,16 +240,27 @@ export async function pageDrawsFrames(cdp, log = console.log, { frameMs = 10_000
   }
 }
 
-/** The last `bytes` BYTES of a text file (a cut multi-byte character shows as a replacement mark), or the reason it cannot be read (a probe never throws, it reports). */
-export function tailOf(file, bytes = 3000) {
+/**
+ * The last `bytes` BYTES of a text file (a cut multi-byte character shows as a replacement mark), or the
+ * reason it cannot be read (a probe never throws, it reports). `drop` removes the lines it matches
+ * BEFORE the cut: the page's own console echo filled the whole tail of the failed run of 2026-12-23,
+ * leaving no room for what Chrome itself said.
+ */
+export function tailOf(file, bytes = 3000, drop = null) {
   try {
     const fd = openSync(file, 'r');
     try {
       const size = fstatSync(fd).size;
-      const length = Math.min(size, bytes);
+      const length = Math.min(size, drop ? Math.max(bytes, 256 * 1024) : bytes);
       const buf = Buffer.alloc(length);
       readSync(fd, buf, 0, length, size - length);
-      return buf.toString('utf8');
+      const text = buf.toString('utf8');
+      if (!drop) return text;
+      const kept = text
+        .split('\n')
+        .filter((line) => !drop.test(line))
+        .join('\n');
+      return kept.length > bytes ? kept.slice(kept.length - bytes) : kept;
     } finally {
       closeSync(fd);
     }

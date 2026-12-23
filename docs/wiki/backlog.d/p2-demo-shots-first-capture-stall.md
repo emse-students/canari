@@ -2,4 +2,4 @@
 
 target: 1.12.3
 
-Cause NOT proven; read [the evidence](../frontend/demo-mode.md#the-screenshot-that-never-answers-survives-the-frame-proof-2026-12-22) first. Owed: the next failed `Visual diff - shoot` log carries `probes` and a Chrome log tail; the table on that page maps each outcome to its fix. Fix the cause it names (never a longer timeout or a blind retry), then delete this entry.
+Cause NOT proven; read [the evidence](../frontend/demo-mode.md#what-the-first-failure-with-the-evidence-showed-2026-12-23) first. The 2026-12-23 change quiets Chrome's background ML services (the only work seen at the stall) and filters the page's console out of the Chrome log tail. Owed: delete this entry once about ten consecutive `Visual diff - shoot` runs pass; if one stalls again, its Chrome tail now names the dead process and the next fix is the table's first row (drop `--run-all-compositor-stages-before-draw`). Never a longer timeout or a blind retry.

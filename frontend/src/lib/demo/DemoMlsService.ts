@@ -25,12 +25,8 @@ const QUIET = [
   'generateKeyPackage',
   'reconcilePublishedKeyPackages',
   'waitForMessageQueueIdle',
-  'getPendingInvitations',
-  'getDismissedGroups',
-  'getEndedGroups',
   'acknowledgeEndedGroups',
   'sendHistoryRequest',
-  'getGroupWithheld',
   'persistCheckpoint',
   'registerDistributionGroup',
   'whenDistributionEpochSettled',
@@ -62,6 +58,19 @@ async function seedLocalStore(userId: string, deviceKeyB64: string): Promise<voi
  */
 const ANSWERS: Record<string, ((...args: unknown[]) => unknown) | undefined> = {
   ...Object.fromEntries(QUIET.map((name) => [name, async () => undefined])),
+  // The reads below are CONSUMED, never ignored (`.kind`, `.filter`, `.get`): an `undefined` answer
+  // threw in three boot paths on every launch, so each answers the typed "nothing here" of the
+  // interface (a listed-and-empty read, an empty list, an empty map).
+  getPendingInvitations: async () => [],
+  getDismissedGroups: async () => ({ kind: 'listed', groupIds: [] }),
+  getEndedGroups: async () => ({
+    kind: 'listed',
+    entries: [],
+    through: '0',
+    more: false,
+    pending: 0,
+  }),
+  getGroupWithheld: async () => new Map(),
   isDeviceRevoked: async () => false,
   revocationVerdict: async () => 'not-revoked',
   init: async (userId, deviceKeyB64) => seedLocalStore(String(userId), String(deviceKeyB64)),

@@ -134,3 +134,12 @@ That leaves the capture path itself. Candidates, none proven (no local reproduct
 | The browser process, or its GPU/viz process, is stuck or crashed | `layoutMetrics` or `browserVersion` do not answer, or the Chrome log tail names the process |
 
 So `captureScreenshot` now, after a stall, bounds-probes those four calls (`stallProbes`) and quotes the last 3 kB of Chrome's own stderr (`--enable-logging=stderr`, kept by `launchChrome`'s `stderrFile`, read back with `tailOf`), in the log line and in the error. Nothing was lengthened or retried more. Backlog: `p2-demo-shots-first-capture-stall`.
+
+### What the first failure with the evidence showed (2026-12-23)
+
+PR #5210's failed run (`feed light phone`, three launches in a row) answers the table above: `layoutMetrics` and `browserVersion` ANSWERED, both captures (surface and `fromSurface:false`) did not. So the browser and the renderer main thread are alive and the capture path is the stuck layer; the Chrome tail said nothing about it because the page's own console echo filled all 3 kB (it is now filtered out before the cut). Two facts stood out:
+
+- Every stalled launch logs `Created TensorFlow Lite XNNPACK delegate for CPU` about 20 s after the unlock, i.e. while the picture is being waited for: a fresh profile starts Chrome's optimization-guide / segmentation models, which the harness never switched off (it carried none of the usual quiet flags, and had a single `--disable-features` that a second would have replaced). Passing logs print no Chrome tail, so the presence of the line in passes is NOT measured; the correlation with the stall is timing only.
+- The demo build threw on every boot (`.kind`, `.filter`, `.get` of undefined: four MLS reads answered with nothing, now typed empties in `DemoMlsService`).
+
+The shooter now runs Chrome with ONE `--disable-features` that also turns off `OptimizationHints`, `OptimizationGuideModelDownloading`, `OptimizationGuideOnDeviceModel` and `SegmentationPlatform`, plus `--disable-client-side-phishing-detection`, `--disable-background-networking`, `--disable-component-update`, `--disable-sync`, `--disable-default-apps` and `--metrics-recording-only`. This removes the only background work seen at the stall; it is NOT yet proven to be the cause (no Linux reproduction). The backlog entry stays until several runs in a row pass; a new stall would now print the filtered Chrome tail, which names the process if one died.
