@@ -296,11 +296,15 @@ Pinned by `guideNews.test.ts` (version, derivation, the engine rules over made-u
 button gone, replay declared). Owed on hardware: the three hints and the Settings replay read on the
 Mi 9T and the iPhone 12.
 
+## What's new in 1.12.3
+
+The what's-new (`guides/whatsNew1123.ts`), replacing 1.12.2's. ONE id, `whats-new-1-12-3`, `news: true`, a centred
+"Quoi de neuf" summary on `/posts`, two one-line items: a downward drag closes the keyboard in a conversation, and the composer starts sentences with a capital. Pinned in `guides/whatsNew1123.test.ts`. 1.12.2's id stays on the allowlist for old clients (retirement
+rule below). `store/whats-new.txt` (`version: 1.12.3`) says more: the softer fade under the floating header and CanaQuiz keeping the screen awake. The VSS reporting scheme is left out until its entry is shown in the menu.
+
 ## What's new in 1.12.2
 
-The what's-new (`guides/whatsNew1122.ts`), replacing 1.12.1's. ONE id, `whats-new-1-12-2`, `news: true`, a centred
-"Quoi de neuf" summary on `/posts`, two one-line items: the phone agenda opens as a list, and the two calendars are named Événements and Emploi du temps (#5118). Pinned in `guides/whatsNew1122.test.ts`. 1.12.1's id stays on the allowlist for old clients (retirement
-rule below). `store/whats-new.txt` (`version: 1.12.2`) may say more: the month poster, opened from the month title.
+The what's-new of 1.12.2 (retired by 1.12.3; `guides/whatsNew1122.ts` is gone), replacing 1.12.1's. ONE id, `whats-new-1-12-2`: the phone agenda opens as a list, and the two calendars are named Événements and Emploi du temps (#5118).
 
 ## What's new in 1.12.1
 
