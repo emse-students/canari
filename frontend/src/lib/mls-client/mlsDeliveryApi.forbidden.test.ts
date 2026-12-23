@@ -14,6 +14,7 @@ import {
 } from './mlsDeliveryApi';
 import { classifyOutgoingSendError } from './mlsSendError';
 import { refusalStatus } from '$lib/utils/apiRefusal';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A 403 ON A SEND IS CLASSIFIED AT THE THROW. `sender_not_active` keeps its own type (a Welcome
@@ -23,6 +24,7 @@ import { refusalStatus } from '$lib/utils/apiRefusal';
 describe('postApplicationMessage on a 403', () => {
   const api = (res: Response) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn().mockResolvedValue(res) as unknown as typeof fetch,
@@ -79,6 +81,7 @@ describe('postApplicationMessage on a 403', () => {
 describe('postApplicationMessage on a 5xx or another status', () => {
   const api = (res: Response) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn().mockResolvedValue(res) as unknown as typeof fetch,
@@ -172,6 +175,7 @@ describe('postApplicationMessage on a 5xx or another status', () => {
 describe('getGroupExclusions on a refusal', () => {
   const api = (res: Response) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn().mockResolvedValue(res) as unknown as typeof fetch,
@@ -225,6 +229,7 @@ describe('getGroupExclusions on a refusal', () => {
 describe('the membership reads on a 409 awaiting_admission', () => {
   const api = (res: () => Response) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn(async () => res()) as unknown as typeof fetch,
@@ -275,6 +280,7 @@ describe('the membership reads on a 409 awaiting_admission', () => {
 describe('the windows read against a server that predates `withheld`', () => {
   const old = () =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn(
@@ -309,6 +315,7 @@ describe('the windows read against a server that predates `withheld`', () => {
         })
     );
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchImpl as unknown as typeof fetch,
@@ -325,6 +332,7 @@ describe('submitCommit declares whom the commit removes', () => {
   it('sends `removes` when there are any, and omits the field otherwise', async () => {
     const fetchImpl = vi.fn().mockImplementation(async () => Response.json({ accepted: true }));
     const delivery = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchImpl as unknown as typeof fetch,
@@ -348,6 +356,7 @@ describe('submitCommit declares whom the commit removes', () => {
 describe('fetchCommitsSince on a 403', () => {
   const api = (res: () => Response) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn(async () => res()) as unknown as typeof fetch,

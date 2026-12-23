@@ -16,6 +16,7 @@ import {
   fetchUnderDeadline,
 } from '$lib/utils/requestDeadline';
 import { MlsDeliveryApi, DeliveryUnreachableError } from '$lib/mls-client/mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /** A fetch that never answers but honours its signal, like the real one. */
 function stalledFetch(): typeof fetch {
@@ -178,6 +179,7 @@ describe('the MLS send POST', () => {
 
   it('is abandoned at its deadline and surfaces as DeliveryUnreachableError carrying the typed cause', async () => {
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://x.test',
       getToken: async () => 't',
       fetchImpl: stalledFetch(),

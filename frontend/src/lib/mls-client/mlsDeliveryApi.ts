@@ -20,7 +20,7 @@ import type {
   InvitationReportOutcome,
   UserGroupRow,
 } from './IMlsService';
-import { parseSeat } from '$lib/utils/chat/noHolder.svelte';
+import { parseSeat } from '$lib/utils/chat/noHolderFacts';
 import type { DatedKeyPackage } from './keyPackages';
 import type {
   DeviceKeyPackageAnswer,
@@ -28,7 +28,7 @@ import type {
   UserDeviceEntry,
 } from './deviceKeyPackage';
 import { toBase64, fromBase64 } from '$lib/utils/hex';
-import { trackedFetch } from '$lib/utils/trackedFetch';
+import { createTrackedFetch } from '$lib/utils/trackedFetchCore';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
 import { routineFailure, swallowed } from '$lib/utils/swallowed';
 import { readJsonBody } from '$lib/utils/readJsonBody';
@@ -43,7 +43,7 @@ import {
   markDeadlineIfSuspended,
   suspensionStamp,
 } from '$lib/utils/suspensionEpoch';
-import { connectivity } from '$lib/stores/connectivity.svelte';
+import type { MlsServiceEnvironment } from './mlsServiceEnvironment';
 import { ApiRefusalError, responseOrigin, type ResponseOrigin } from '$lib/utils/apiRefusal';
 import { refusingSuspension } from '$lib/utils/suspensionRefusal';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
@@ -1342,6 +1342,12 @@ export type MlsDeliveryApiOptions = {
   refreshToken?: () => Promise<string>;
   /** Defaults to `globalThis.fetch` (browser); Tauri passes `plugin-http` fetch. */
   fetchImpl?: MlsDeliveryFetch;
+  /**
+   * What the client asks of the document it runs in: it counts each request with the environment's
+   * connectivity and tells it when the link answered or failed (`mlsServiceEnvironment.ts`). Given
+   * explicitly, never read from a global: the page passes its stores, the worker its own.
+   */
+  environment: MlsServiceEnvironment;
 };
 
 /**
@@ -1354,6 +1360,10 @@ export class MlsDeliveryApi {
   deviceId = 'pending';
 
   private readonly getToken: () => Promise<string>;
+  /** What this client asks of its document (reachability), handed at construction. */
+  private readonly environment: MlsServiceEnvironment;
+  /** `trackedFetch` counted by {@link environment}'s connectivity. */
+  private readonly trackedFetch: ReturnType<typeof createTrackedFetch>;
   /** The injected `fetch` under the 401 rule - what every route uses. */
   private readonly f: MlsDeliveryFetch;
   /** The injected `fetch` as given, for the one route that applies the rule itself (the pending pull). */
@@ -1380,6 +1390,8 @@ export class MlsDeliveryApi {
   constructor(opts: MlsDeliveryApiOptions) {
     this.historyUrl = opts.historyUrl;
     this.getToken = opts.getToken;
+    this.environment = opts.environment;
+    this.trackedFetch = createTrackedFetch(() => opts.environment.connectivity);
     // Every route through `this.f` and the pending pull's `rawF` classifies a transport failure cut by
     // the app's suspension at the throw (`suspensionEpoch.ts`): none of them passes `trackedFetch`.
     const f = guardFetchAcrossSuspension(opts.fetchImpl ?? globalThis.fetch.bind(globalThis));
@@ -1642,7 +1654,8 @@ export class MlsDeliveryApi {
       // `SendServerError` carries) and never a transport failure - only a 2xx that is not the API's
       // JSON is (`NotFromApiError`, thrown above), because only that one could be misread as data.
       // A 2xx page reaching this line is the gateway's by construction.
-      if (page.ok || page.origin === 'gateway') connectivity.notifyServerReachable();
+      if (page.ok || page.origin === 'gateway')
+        this.environment.connectivity.notifyServerReachable();
       // THE 401 RULE, OUTSIDE THE LADDER: whatever the renewal or the resend throws (a dead cookie, a
       // refresh nobody answered, a renewed token refused) is thrown as itself, never read as a page
       // too big, and the resend has its own stall timer.
@@ -2418,7 +2431,7 @@ export class MlsDeliveryApi {
     // already read it that way - `runCommitTransaction` resubmits the same bytes and KEEPS the stage
     // as unknown while no answer comes (`CommitOutcomeUnknownError`), and the next resubmission
     // decides, an accepted commit being answered as a duplicate.
-    const res = await trackedFetch(
+    const res = await this.trackedFetch(
       this.f,
       `${this.historyUrl}/api/mls/commit`,
       {
@@ -2951,7 +2964,7 @@ export class MlsDeliveryApi {
       // and surfaces below as `DeliveryUnreachableError`, i.e. a transport failure: the frame's
       // fate is unknown, so the outbox retries it as a NEW frame with the same inner messageId and
       // receivers deduplicate - the existing at-least-once rule, unchanged.
-      res = await trackedFetch(
+      res = await this.trackedFetch(
         this.f,
         `${this.historyUrl}/api/mls/send`,
         {
@@ -3192,7 +3205,7 @@ export class MlsDeliveryApi {
       // `trackedFetch`). WHO ANSWERED is read from the head first: a captive portal's 2xx HTML page
       // is an answer from the wrong party, and clearing `isOffline` on it would un-hold every barrier
       // while the server is still out of reach.
-      if (responseOrigin(res) === 'gateway') connectivity.notifyServerReachable();
+      if (responseOrigin(res) === 'gateway') this.environment.connectivity.notifyServerReachable();
       const contentType = res.headers.get('content-type') ?? '';
       if (!res.ok || !contentType.toLowerCase().includes('application/json')) {
         console.error(
@@ -3215,7 +3228,7 @@ export class MlsDeliveryApi {
       // is a slow moment (`STALLS_BEFORE_UNREACHABLE` counts those where they are tracked).
       // NOT a request the app's suspension cut: the OS stopped it, the server did not fail it.
       if (e instanceof TransportFailureError && !isSuspendedFailure(e))
-        connectivity.notifyServerUnreachable(transportFailureEvidence(e));
+        this.environment.connectivity.notifyServerUnreachable(transportFailureEvidence(e));
       if (isTransportFailure(e)) throw e;
       console.error(`[History] batch of ${chunk.length} group(s) could not be sent:`, e);
     }
@@ -3548,7 +3561,7 @@ export class MlsDeliveryApi {
   private async listRevokedDevices(
     groupId: string
   ): Promise<{ revoked: Set<string>; held: Set<string> } | 'route-missing' | 'too-large'> {
-    const res = await trackedFetch(
+    const res = await this.trackedFetch(
       this.f,
       `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves`,
       { method: 'GET', headers: await this.auth() },
@@ -3622,7 +3635,7 @@ export class MlsDeliveryApi {
       const chunk = identities.slice(i, i + REVOKED_LEAVES_MAX_IDENTITIES);
       // AN ALLOWLIST PER REQUEST: only an identity THIS chunk sent can come back, once.
       const sent = new Set(chunk);
-      const res = await trackedFetch(
+      const res = await this.trackedFetch(
         this.f,
         `${this.historyUrl}/api/mls/groups/${encodeURIComponent(groupId)}/revoked-leaves`,
         {
@@ -4220,7 +4233,7 @@ export class MlsDeliveryApi {
       // UNDER THE `write` HEAD DEADLINE (`requestDeadline.ts`): a self-demotion awaits this while it
       // HOLDS THE MLS MUTEX for its group (`answeredBySeat`, `runUnderGroupHold`), so a hang would
       // hold that group's Welcome with it. The expiry is a transport failure - `unanswered` below.
-      res = await trackedFetch(
+      res = await this.trackedFetch(
         this.f,
         `${this.historyUrl}/api/mls/invitations/status`,
         {
@@ -4286,7 +4299,7 @@ export class MlsDeliveryApi {
       `[SKIPPED_REPORT] ${groupId.slice(0, 8)}... reporting ${skipped.length} skipped device(s)`
     );
     try {
-      const res = await trackedFetch(
+      const res = await this.trackedFetch(
         this.f,
         `${this.historyUrl}/api/mls/invitations/skipped`,
         {

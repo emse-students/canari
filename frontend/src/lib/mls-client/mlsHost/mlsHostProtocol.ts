@@ -1,4 +1,9 @@
 import type { TabSignal } from '../tabSignalRelay';
+import type {
+  EnvironmentToastActionId,
+  EnvironmentToastKey,
+  EnvironmentToastParams,
+} from '../mlsServiceEnvironment';
 
 /**
  * The messages between a tab and the browser-wide MLS worker (`workers/mlsHost.sharedworker.ts`).
@@ -14,7 +19,7 @@ import type { TabSignal } from '../tabSignalRelay';
  * Bumped whenever a message below changes shape. Two builds never share a worker (its URL is
  * content-hashed per build), so a mismatch is a defect and is accused, never negotiated.
  */
-export const MLS_HOST_PROTOCOL = 4;
+export const MLS_HOST_PROTOCOL = 5;
 
 /** The prefix of the `SharedWorker` name, completed by the account key ({@link mlsHostWorkerName}). */
 const MLS_HOST_WORKER_NAME_PREFIX = 'canari-mls:';
@@ -111,6 +116,28 @@ export type MlsHostChange = { kind: 'phase'; phase: MlsHostPhase };
  * tab needs - the very signals `tabSignalRelay.ts` repeats in the tab model, one type for both.
  */
 export type MlsHostSignal = TabSignal;
+
+/**
+ * A UI effect the worker's service asked its environment for (`mlsServiceEnvironment.ts`), handed to
+ * every tab to draw: the worker has no screen, so what the page's service did itself (a toast, a
+ * reachability note, a group label refresh) is a fact the tabs are told. Unversioned and carrying no
+ * state, like a signal; what a tab does with each is pull request 4b's (it applies them to the page
+ * stores). A function never crosses a port, and the worker has no locale, so a toast is a KEY plus params and
+ * a typed action id - never a rendered sentence or a localized label.
+ */
+export type MlsHostEffect =
+  | {
+      kind: 'toast';
+      /** The notice by KEY: the worker has no locale, the tab renders the sentence in its own language. */
+      key: EnvironmentToastKey;
+      params?: EnvironmentToastParams;
+      type: 'error' | 'info';
+      pinned: boolean;
+      /** The typed id of the action the service offered (a reload), `undefined` for a plain notice. */
+      actionId?: EnvironmentToastActionId;
+    }
+  | { kind: 'reachability'; reachable: boolean; evidence?: string }
+  | { kind: 'group-tree-changed'; groupId: string; why: string };
 
 /** The operations a tab may call. Grows with the slices. */
 export type MlsHostOp = 'describe' | 'mls';
@@ -235,6 +262,8 @@ export type HostToTab =
   | { protocol: number; kind: 'protocol-mismatch'; expected: number; got: number }
   /** A gateway signal, not a snapshot change: unversioned and carrying no state ({@link MlsHostSignal}). */
   | { protocol: number; kind: 'signal'; signal: MlsHostSignal }
+  /** A UI effect the worker's service asked for, not a snapshot change: unversioned ({@link MlsHostEffect}). */
+  | { protocol: number; kind: 'effect'; effect: MlsHostEffect }
   /**
    * The worker cannot serve this tab: its alive lock was refused (its death would be unprovable), or
    * the tab is of another account (the worker name was built wrong) or of another build (each build

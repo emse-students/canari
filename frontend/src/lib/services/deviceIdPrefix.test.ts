@@ -10,6 +10,7 @@ vi.mock('../workers/mlsKeyPackage.worker?worker', () => ({ default: class {} }))
 
 import { TauriMlsService } from './TauriMlsService';
 import { WebMlsService } from './WebMlsService';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * THE DEVICE ID'S PREFIX NAMES THE RUNTIME THAT MINTED IT, and the server reads it as such: the
@@ -23,7 +24,9 @@ type Minting = { generateDeviceId(userId: string): string };
 
 describe('the device id prefix push-coverage.ts depends on', () => {
   it('the native app mints `tauri-` ids (push-coverage.ts INSTALLED_APP_DEVICE_PREFIX)', () => {
-    const id = (new TauriMlsService() as unknown as Minting).generateDeviceId('u1');
+    const id = (
+      new TauriMlsService(testServiceEnvironment()) as unknown as Minting
+    ).generateDeviceId('u1');
     expect(
       id.startsWith('tauri-u1-'),
       `push-coverage.ts counts tauri- ids as the native app; got ${id}`
@@ -31,7 +34,9 @@ describe('the device id prefix push-coverage.ts depends on', () => {
   });
 
   it('a browser mints `web-` ids (push-coverage.ts BROWSER_DEVICE_PREFIX)', () => {
-    const id = (new WebMlsService() as unknown as Minting).generateDeviceId('u1');
+    const id = (new WebMlsService(testServiceEnvironment()) as unknown as Minting).generateDeviceId(
+      'u1'
+    );
     expect(
       id.startsWith('web-u1-'),
       `push-coverage.ts counts web- ids as phone browsers; got ${id}`

@@ -21,13 +21,18 @@ import { MailboxListingIncompleteError } from '$lib/mls-client/IMlsService';
 import { RequestDeadlineError } from '$lib/utils/requestDeadline';
 import { TransportFailureError } from '$lib/utils/transportFailure';
 import type { MlsQueuedMessage } from '$lib/mls-client/mlsPerGroupScheduler';
+import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 abstract class Harness extends BaseMlsService {
   protected override pausePlatformSocket(): void {}
 }
 
 const makeService = (): BaseMlsService =>
-  new (Harness as unknown as new (platform: 'web' | 'tauri') => BaseMlsService)('web');
+  new (Harness as unknown as new (
+    platform: 'web' | 'tauri',
+    environment: MlsServiceEnvironment
+  ) => BaseMlsService)('web', testServiceEnvironment());
 
 const inner = (svc: BaseMlsService) =>
   svc as unknown as {

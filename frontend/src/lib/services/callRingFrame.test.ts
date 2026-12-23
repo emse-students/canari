@@ -11,6 +11,7 @@ vi.mock('../workers/mlsKeyPackage.worker?worker', () => ({ default: class {} }))
 
 import { TauriMlsService } from './TauriMlsService';
 import { WebMlsService } from './WebMlsService';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * `call_ring` (delivery service): a group call rings in a group this device was just admitted to.
@@ -24,8 +25,8 @@ type Routing = {
 };
 
 const dispatchers: [string, () => Routing][] = [
-  ['web', () => new WebMlsService() as unknown as Routing],
-  ['native', () => new TauriMlsService() as unknown as Routing],
+  ['web', () => new WebMlsService(testServiceEnvironment()) as unknown as Routing],
+  ['native', () => new TauriMlsService(testServiceEnvironment()) as unknown as Routing],
 ];
 
 const frame = {

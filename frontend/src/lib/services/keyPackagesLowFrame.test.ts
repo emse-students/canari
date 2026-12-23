@@ -11,6 +11,7 @@ vi.mock('../workers/mlsKeyPackage.worker?worker', () => ({ default: class {} }))
 
 import { TauriMlsService } from './TauriMlsService';
 import { WebMlsService } from './WebMlsService';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * `key_packages_low` (delivery service, 2026-12-03) reaches the session through BOTH dispatchers -
@@ -24,8 +25,8 @@ type Routing = {
 };
 
 const dispatchers: [string, () => Routing][] = [
-  ['web', () => new WebMlsService() as unknown as Routing],
-  ['native', () => new TauriMlsService() as unknown as Routing],
+  ['web', () => new WebMlsService(testServiceEnvironment()) as unknown as Routing],
+  ['native', () => new TauriMlsService(testServiceEnvironment()) as unknown as Routing],
 ];
 
 describe.each(dispatchers)('the %s dispatcher routes key_packages_low', (_name, make) => {

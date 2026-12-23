@@ -1,3 +1,5 @@
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
+
 /**
  * The commit's hold of the MLS mutex, for a test context that stands in for `BaseMlsService` with a
  * plain object: the commit runs under that context's own `runUnderMlsLock` (read at call time, so a
@@ -8,6 +10,8 @@
  * scheduler in `mlsPerGroupScheduler.test.ts` and `BaseMlsService.crossGroupDrain.test.ts`.
  */
 export const plainCommitLock = {
+  /** What `BaseMlsService` reads as `this.environment`: a prototype-built context has no constructor to hand it. */
+  environment: testServiceEnvironment(),
   runCommitUnderMlsLock<T>(
     this: { runUnderMlsLock<U>(fn: () => Promise<U>): Promise<U> },
     _groupId: string,

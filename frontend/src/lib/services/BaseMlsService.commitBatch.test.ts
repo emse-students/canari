@@ -22,6 +22,8 @@ import { ApiRefusalError } from '$lib/utils/apiRefusalError';
 import { TransportFailureError } from '$lib/utils/transportFailure';
 import { isEpochAdvanceInFlight } from '$lib/utils/chat/epochSendBarrier';
 import { MlsCheckpointNotWrittenError } from '$lib/utils/hex';
+import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A NEW DEVICE'S RESTORE WAS PACED BY ONE MEMBER DEVICE ADDING IT GROUP BY GROUP (measured
@@ -49,7 +51,10 @@ function deferred<T>() {
 }
 
 function setup(initial?: Map<string, PendingSubmissionRead>) {
-  const svc = new (Harness as unknown as new (platform: 'web' | 'tauri') => BaseMlsService)('web');
+  const svc = new (Harness as unknown as new (
+    platform: 'web' | 'tauri',
+    environment: MlsServiceEnvironment
+  ) => BaseMlsService)('web', testServiceEnvironment());
   const order: string[] = [];
   const state = new Map<string, PendingSubmissionRead>(initial ?? []);
   /** group -> the answer its request gets, settled by the test. */

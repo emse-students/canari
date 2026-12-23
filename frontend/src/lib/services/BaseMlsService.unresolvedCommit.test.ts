@@ -50,6 +50,7 @@ import {
 } from '$lib/mls-client/owedInvitations';
 import { DEADLINE_MS, RequestDeadlineError } from '$lib/utils/requestDeadline';
 import { plainCommitLock } from '$lib/mls-client/test/fixtures/plainCommitLock';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A SUBMISSION WHOSE ANSWER WAS LOST IS RESUBMITTED, NEVER GUESSED - AND IT IS KEPT IN THE MLS STATE.
@@ -1060,7 +1061,7 @@ abstract class SendHarness extends BaseMlsService {
   readonly encrypted: string[] = [];
   private readonly pending: PendingState;
   constructor(submitCommit: ReturnType<typeof vi.fn>, state: PendingState) {
-    super('web');
+    super('web', testServiceEnvironment());
     this.pending = state;
     Object.assign(this as unknown as Record<string, unknown>, {
       userId: U,
@@ -1168,6 +1169,7 @@ describe('runCommitTransaction - a commit gate that never answers', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const fetchImpl = hanging();
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchImpl as unknown as typeof fetch,

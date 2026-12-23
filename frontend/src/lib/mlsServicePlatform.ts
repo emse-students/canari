@@ -1,4 +1,5 @@
 import type { IMlsService } from '$lib/mls-client';
+import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import { WebMlsService } from './services/WebMlsService';
 
 /**
@@ -24,4 +25,4 @@ import { WebMlsService } from './services/WebMlsService';
 export const MLS_PLATFORM = 'canari-mls-platform:web';
 
 /** The MLS implementation this build ships - `WebMlsService` here, `TauriMlsService` in a native build. */
-export const MlsService: new () => IMlsService = WebMlsService;
+export const MlsService: new (environment: MlsServiceEnvironment) => IMlsService = WebMlsService;

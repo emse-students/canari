@@ -23,6 +23,7 @@ import {
   STATE_LEDGER,
 } from '$lib/mls-client/stateLedgers';
 import { markHistoryFrameConsumed, resetSeenCipherCacheForTests } from '$lib/utils/chat/history';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * The resume reload must not put a ratchet BACK, and the refusal is decided natively.
@@ -44,7 +45,7 @@ interface ServiceInternals {
 }
 
 function makeService(): ServiceInternals {
-  const svc = new TauriMlsService() as unknown as ServiceInternals;
+  const svc = new TauriMlsService(testServiceEnvironment()) as unknown as ServiceInternals;
   svc._deviceKeyB64 = 'a'.repeat(44);
   // The settle a reload starts is its own test below; here it crosses into nothing.
   vi.spyOn(svc, 'settleUnresolvedCommits').mockResolvedValue(undefined);

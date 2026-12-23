@@ -19,6 +19,7 @@ import { recordingStage } from '../../test/recordingStage';
 import { sealedFrame } from '$lib/mls-client/test/sealedFrame';
 import type { AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
 import { plainCommitLock } from '$lib/mls-client/test/fixtures/plainCommitLock';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /** Any intent: the refresh only hands it on to its stage. */
 const INTENT = new Uint8Array([9]);
@@ -258,7 +259,7 @@ describe('the commits no person asks for - staged only on the branch the server 
 abstract class SendHarness extends BaseMlsService {
   readonly scheduled: string[] = [];
   constructor() {
-    super('web');
+    super('web', testServiceEnvironment());
     (this as unknown as { delivery: unknown }).delivery = {
       postApplicationMessage: async () => null,
     };

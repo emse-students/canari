@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MlsDeliveryApi } from './mlsDeliveryApi';
 import { refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A REFUSED KEY PACKAGE PUBLISH, DEVICE UPDATE AND COMMIT SUBMISSION ARE TYPED AT THE THROW.
@@ -11,6 +12,7 @@ import { refusalCode, refusalStatus } from '$lib/utils/apiRefusal';
 describe('delivery refusals carry status and code', () => {
   const api = (res: Response) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn().mockResolvedValue(res) as unknown as typeof fetch,

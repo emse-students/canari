@@ -7,6 +7,7 @@ import {
   isTerminalWelcomeRefusal,
   whyWelcomeUndeliverable,
 } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A Welcome the server refuses because the roster does not name its target is TYPED at the throw,
@@ -16,6 +17,7 @@ import {
 describe('sendWelcome and the refusal of its target', () => {
   function api(response: Response) {
     return new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn().mockResolvedValue(response) as unknown as typeof fetch,

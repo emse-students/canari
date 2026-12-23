@@ -10,6 +10,7 @@ vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: vi.fn() } }
 
 import { PAGE_LEAVING_CLOSE_CODE, TauriMlsService } from './TauriMlsService';
 import { flushMacrotask } from '../../test/flush';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A socket the OS closed under a backgrounding app delivers no `Close`, but its `send` rejects and
@@ -33,7 +34,7 @@ const flush = () => flushMacrotask();
 describe('a lifecycle trigger and a paused socket', () => {
   it('stands down while paused - the resume sequence owns the open - and asks otherwise', () => {
     const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
-    const svc = new TauriMlsService() as unknown as Internals;
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
     const reconnect = vi.fn();
     svc.onDisconnect(reconnect);
 
@@ -51,7 +52,7 @@ describe('a lifecycle trigger and a paused socket', () => {
 
 describe('TauriMlsService.pauseSocket', () => {
   it('releases a socket whose disconnect frame was accepted', async () => {
-    const svc = new TauriMlsService() as unknown as Internals;
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
     const ws = {
       send: vi.fn().mockResolvedValue(undefined),
       disconnect: vi.fn().mockResolvedValue(undefined),
@@ -66,7 +67,7 @@ describe('TauriMlsService.pauseSocket', () => {
 
   it('does not disconnect, nor warn, when the socket is already closed natively', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const svc = new TauriMlsService() as unknown as Internals;
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
     const ws = {
       send: vi.fn().mockRejectedValue('Trying to work with closed connection'),
       disconnect: vi.fn().mockRejectedValue('Trying to work with closed connection'),
@@ -82,7 +83,7 @@ describe('TauriMlsService.pauseSocket', () => {
 
   it('does not disconnect, nor warn, when a Close lands while the disconnect frame is sent', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const svc = new TauriMlsService() as unknown as Internals;
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
     let watcher: ((msg: { type: string }) => void) | null = null;
     const unwatch = vi.fn();
     const ws = {
@@ -107,7 +108,7 @@ describe('TauriMlsService.pauseSocket', () => {
 
   it('logs at info, not warn, when the peer Close lands during the native disconnect', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const svc = new TauriMlsService() as unknown as Internals;
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
     let watcher: ((msg: { type: string }) => void) | null = null;
     const unwatch = vi.fn();
     const ws = {
@@ -138,7 +139,7 @@ describe('TauriMlsService.pauseSocket', () => {
     // its own reason (a release, the network), and the refusal still says so at info.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const svc = new TauriMlsService() as unknown as Internals;
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
     const unwatch = vi.fn();
     const ws = {
       send: vi.fn().mockResolvedValue(undefined),
@@ -159,7 +160,7 @@ describe('TauriMlsService.pauseSocket', () => {
   });
 
   it('is a no-op with no socket', () => {
-    const svc = new TauriMlsService() as unknown as Internals;
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
     expect(() => svc.pauseSocket()).not.toThrow();
   });
 
@@ -177,7 +178,7 @@ describe('TauriMlsService.pauseSocket', () => {
       addListener: vi.fn().mockReturnValueOnce(unlisten).mockReturnValue(vi.fn()),
     };
     NativeWebSocket.connect.mockResolvedValue(ws);
-    const svc = new TauriMlsService() as unknown as Internals & {
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals & {
       connect(token: string, fence: number): Promise<void>;
       socketFence(): number;
     };
@@ -211,7 +212,7 @@ describe('TauriMlsService.pauseSocket', () => {
       addListener: vi.fn().mockReturnValue(vi.fn()),
     };
     NativeWebSocket.connect.mockResolvedValue(ws);
-    const svc = new TauriMlsService() as unknown as Internals & {
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals & {
       connect(token: string, fence: number): Promise<void>;
       socketFence(): number;
     };
@@ -239,7 +240,7 @@ describe('TauriMlsService.pauseSocket', () => {
       addListener: vi.fn().mockReturnValue(vi.fn()),
     };
     NativeWebSocket.connect.mockResolvedValue(ws);
-    const svc = new TauriMlsService() as unknown as Internals & {
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals & {
       connect(token: string, fence: number): Promise<void>;
       socketFence(): number;
       sendDisconnect(): void;
@@ -270,7 +271,7 @@ describe('TauriMlsService.pauseSocket', () => {
       disconnect: vi.fn().mockResolvedValue(undefined),
       addListener: vi.fn().mockReturnValue(vi.fn()),
     });
-    const svc = new TauriMlsService() as unknown as Internals & {
+    const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals & {
       connect(token: string, fence: number): Promise<void>;
       socketFence(): number;
       disconnectCallback: (() => void) | null;

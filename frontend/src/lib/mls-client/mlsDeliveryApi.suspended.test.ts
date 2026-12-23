@@ -9,6 +9,7 @@ import {
 import { classifyExitFailure } from '$lib/utils/chat/pendingGroupExits';
 import { askPinStatus } from '$lib/composables/session/pinStatus';
 import { refusalOrigin } from '$lib/utils/apiJson';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * THE 403 OF A SUSPENDED ACCOUNT TOUCHES NOTHING (charter principle 2). nginx writes it in Nest's
@@ -32,6 +33,7 @@ const suspendedAnswer = (): Response =>
 
 const api = () =>
   new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://example.test',
     getToken: async () => 'token',
     fetchImpl: vi.fn(async () => suspendedAnswer()) as unknown as typeof fetch,
@@ -90,6 +92,7 @@ describe('the nginx ACCOUNT_SUSPENDED body is read as no membership verdict', ()
 
   it('a genuine membership 403 of the delivery service is still a membership verdict', async () => {
     const real = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn(async () =>

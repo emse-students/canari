@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /** A fresh module per test: the document generation is asked once per document (module). */
 async function freshModule() {
@@ -195,8 +196,8 @@ describe('the socket setter of TauriMlsService reports transitions only, under i
       nextPageRingHolder: () => `h${++n}`,
     }));
     const { TauriMlsService } = await import('./TauriMlsService');
-    const one = new TauriMlsService() as unknown as { ws: object | null };
-    const two = new TauriMlsService() as unknown as { ws: object | null };
+    const one = new TauriMlsService(testServiceEnvironment()) as unknown as { ws: object | null };
+    const two = new TauriMlsService(testServiceEnvironment()) as unknown as { ws: object | null };
     const socket = {};
     one.ws = socket;
     one.ws = socket;

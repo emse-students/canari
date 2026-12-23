@@ -15,6 +15,7 @@ vi.mock('$lib/stores/auth', () => ({
 import { TauriMlsService } from './TauriMlsService';
 import { isInEpochGap, resetEpochGapRegistry } from '$lib/utils/chat/epochGapRegistry';
 import { flushMacrotask } from '../../test/flush';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * `getEpoch` on the native app is a CACHE, and it must say what the native manager says.
@@ -135,7 +136,7 @@ interface Internals {
 }
 
 function makeService(): Internals {
-  const svc = new TauriMlsService() as unknown as Internals;
+  const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
   svc._deviceKeyB64 = 'a'.repeat(44);
   return svc;
 }

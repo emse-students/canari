@@ -8,6 +8,7 @@ import {
   settleWorkerLeadHolds,
 } from '$lib/mls-client/mlsHost/mlsHostCheckpoint';
 import { setTabSignalTransport } from '$lib/mls-client/tabSignalRelay';
+import { createWorkerServiceEnvironment } from '$lib/mls-client/mlsHost/workerServiceEnvironment';
 import { readServedVersion } from '$lib/utils/staleBuild';
 import {
   MLS_HOST_CHANNEL,
@@ -82,7 +83,17 @@ function hostCore(): MlsHostCore | null {
       // a worker that only waits for the lock, never evaluate the client's module graph.
       create: async () => {
         const { WebMlsService } = await import('$lib/services/WebMlsService');
-        return new WebMlsService(inlinePageWorkers());
+        // THE SERVICE ASKS ITS DOCUMENT for a toast, the reachability and a group label refresh (it
+        // imports no page store): here each is reported to the attached tabs, and reachability is the
+        // worker's own. Handed at construction, never installed globally.
+        const environment = createWorkerServiceEnvironment(
+          (effect) => {
+            if (core) core.broadcastEffect(effect);
+            else console.error('[MLS-HOST] ERROR an effect was reported with no host to tell');
+          },
+          (line) => console.log(line)
+        );
+        return new WebMlsService(environment, inlinePageWorkers());
       },
       log: (line) => console.log(line),
       // The final checkpoint of a hand-over, and the flush at the last tab's departure: the

@@ -4,6 +4,7 @@ import {
   MlsDeliveryApi,
   type MlsDeliveryFetch,
 } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * The add-lock release on the wire. `owed: true` is the client's statement that a release is the
@@ -17,6 +18,7 @@ function makeApi(bodies: unknown[]): MlsDeliveryApi {
     return new Response('{"released":false}', { status: 200 });
   };
   return new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://test.local',
     getToken: async () => 'tok',
     fetchImpl,

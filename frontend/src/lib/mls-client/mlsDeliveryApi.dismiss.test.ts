@@ -1,4 +1,5 @@
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * The per-user dismiss is the ONLY thing that propagates a manual delete to the user's other
@@ -8,6 +9,7 @@ import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
  */
 function makeApi(fetchImpl: MlsDeliveryFetch): MlsDeliveryApi {
   return new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://test.local',
     getToken: async () => 'tok',
     fetchImpl,

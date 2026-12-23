@@ -17,6 +17,7 @@ import { channelScope, workspaceScope } from '$lib/mls-client/distributionScope'
 import { UnpublishedBranchError } from '$lib/mls-client/publishedBranch';
 import { DEADLINE_MS, fetchUnderDeadline } from '$lib/utils/requestDeadline';
 import { MlsDeliveryApi } from '$lib/mls-client/mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A departure must move the distribution group's epoch (WP-GRAINE-2).
@@ -452,6 +453,7 @@ describe('reconcileDistributionGroupRoster - one pass per scope at a time', () =
           init.signal?.addEventListener('abort', () => reject(new Error('aborted')))
         )) as unknown as typeof fetch;
       const delivery = new MlsDeliveryApi({
+        environment: testServiceEnvironment(),
         historyUrl: 'https://test.local',
         getToken: async () => 'tok',
         fetchImpl: neverAnswers,

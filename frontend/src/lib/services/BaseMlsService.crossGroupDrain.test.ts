@@ -17,6 +17,8 @@ import {
 import type { MlsPerGroupScheduler, MlsQueuedMessage } from '$lib/mls-client/mlsPerGroupScheduler';
 import type { DeliveryChannel } from '$lib/mls-client/incomingDelivery';
 import { TransportFailureError } from '$lib/utils/transportFailure';
+import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * DUP-6 (rig, build 1.4.1-alpha.4, reproduced twice): WHILE ONE GROUP'S COMMIT REQUEST WAS
@@ -64,7 +66,10 @@ const frame = (groupId: string, qId: string): MlsQueuedMessage => ({
 const lost = () => new TransportFailureError(new TypeError('Failed to fetch'));
 
 function setup() {
-  const svc = new (Harness as unknown as new (platform: 'web' | 'tauri') => BaseMlsService)('web');
+  const svc = new (Harness as unknown as new (
+    platform: 'web' | 'tauri',
+    environment: MlsServiceEnvironment
+  ) => BaseMlsService)('web', testServiceEnvironment());
   /** What happened, in the order it happened: the pipeline's decrypts and the commit's merge. */
   const order: string[] = [];
   /** group id -> its staged commit's record (the crate's rule: a merge or a clear ends it). */

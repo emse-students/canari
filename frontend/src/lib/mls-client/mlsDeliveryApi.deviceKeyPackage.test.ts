@@ -1,5 +1,6 @@
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
 import { refusalIsTemporary, refusalRetiresInvitation } from './deviceKeyPackage';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * WHAT THE `null` HID.
@@ -15,6 +16,7 @@ import { refusalIsTemporary, refusalRetiresInvitation } from './deviceKeyPackage
 describe('asking for one device KeyPackage', () => {
   const api = (fetchFn: ReturnType<typeof vi.fn>) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn as unknown as MlsDeliveryFetch,

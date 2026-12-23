@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 class StubMlsService {
+  constructor(readonly environment: unknown) {}
+
   getEpoch(groupId: string) {
     return groupId.length;
   }
@@ -16,6 +18,7 @@ vi.mock('$lib/utils/sessionLog', () => ({ appendLog: vi.fn() }));
 vi.spyOn(console, 'error').mockImplementation(() => {});
 
 const { createMlsService } = await import('./mlsService');
+const { pageServiceEnvironment } = await import('$lib/mls-client/pageServiceEnvironment');
 const { mlsHostServiceOf } = await import('$lib/mls-client/mlsHost/mlsHostIdentity');
 
 /**
@@ -29,6 +32,11 @@ describe('createMlsService', () => {
     expect(inner).not.toBe(svc);
     expect(inner).toBeInstanceOf(StubMlsService);
     expect(svc.getEpoch('abc')).toBe(3);
+  });
+
+  it("hands the service the PAGE's environment at construction, never a global", () => {
+    const svc = createMlsService();
+    expect((mlsHostServiceOf(svc) as StubMlsService).environment).toBe(pageServiceEnvironment);
   });
 
   it('accuses a client lacking a required member, and leaves it absent', () => {

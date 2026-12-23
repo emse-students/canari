@@ -5,6 +5,7 @@ vi.mock('$lib/services/WebMlsService', () => ({ WebMlsService: class {} }));
 
 import type { IStorage } from '$lib/db';
 import type { ChatSessionCallbacks, SessionContext } from './sessionTypes';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A DEVICE ITS OWNER REVOKED ENDS IN ONE RESET, WHATEVER TELLS IT FIRST (DEV-2 / DEV-3, 2026-10-25).
@@ -171,6 +172,7 @@ function session(userId = 'alice') {
   ) as unknown as ChatSessionCallbacks;
   // The delivery API as production builds it: the 401 rule renews through the auth store.
   const api = new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://example.test',
     getToken: () => getToken(),
     refreshToken: () => refresh(),

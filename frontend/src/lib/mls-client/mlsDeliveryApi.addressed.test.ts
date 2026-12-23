@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AddressedUnsupportedError, MlsDeliveryApi } from './mlsDeliveryApi';
 import { DELIVERY, addressedHistoryAnswer, addressedKeyMaterial } from './frameDelivery';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * An ADDRESSED frame - a Graine answer to one device's seed request (channel-encryption section 23)
@@ -15,6 +16,7 @@ describe('postApplicationMessage and the frame it addresses', () => {
         new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })
       );
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchImpl as unknown as typeof fetch,
@@ -54,6 +56,7 @@ describe('postApplicationMessage and the frame it addresses', () => {
 describe('an addressed history answer the server cannot route', () => {
   const api = (res: Response) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn().mockResolvedValue(res) as unknown as typeof fetch,
@@ -90,6 +93,7 @@ describe('an addressed history answer the server cannot route', () => {
 describe('whether the server routes addressed history answers', () => {
   const answering = (body: unknown) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi.fn(

@@ -123,6 +123,7 @@ export function queueNativeInit<T>(attempt: () => Promise<T>): Promise<T> {
   return run;
 }
 import { ACCOUNT_KEY, keystoreAlias } from '$lib/utils/accountLocalKeys';
+import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import { connectNativeSocket, NATIVE_CONNECT_TIMEOUT_MS } from './nativeSocketConnect';
 import { nextPageRingHolder, reportPageGatewaySocket } from './pageGatewaySocket';
 
@@ -234,10 +235,10 @@ export class TauriMlsService extends BaseMlsService {
   // message without asking the user for the PIN again.
   private _deviceKeyB64 = '';
 
-  constructor() {
+  constructor(environment: MlsServiceEnvironment) {
     // CONFORMED, never raw: the plugin rejects with a bare string where `fetch` throws a TypeError,
     // and the delivery client classifies its failures by type (`transportFailure.ts`).
-    super('tauri', conformPluginFetch(fetch));
+    super('tauri', environment, conformPluginFetch(fetch));
   }
 
   /**

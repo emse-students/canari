@@ -19,6 +19,7 @@ import { DeviceRevokedByOwnerError, DeviceRevokedError } from '$lib/mls-client/m
 import { MlsStateWriteRefusedError, type MlsStateWriteLatch } from '$lib/utils/hex';
 import { dismissToast, toastStore } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
+import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
 
 /**
  * Guards the recovery from a server-side revocation.
@@ -30,6 +31,7 @@ import { m } from '$lib/paraglide/messages';
  */
 function makeCtx(overrides: Record<string, unknown> = {}) {
   return {
+    environment: pageServiceEnvironment,
     userId: 'u',
     parkWhileHandedOff: async () => {},
     enterHandOffGate: async () => () => {},
@@ -349,6 +351,7 @@ describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
 
     function endingCtx() {
       return {
+        environment: pageServiceEnvironment,
         reloadDocument: vi.fn(),
         endDocumentAfterRefusedRotation:
           BaseMlsService.prototype['endDocumentAfterRefusedRotation'],

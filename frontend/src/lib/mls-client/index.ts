@@ -4,13 +4,8 @@
  */
 export type {
   IMlsService,
-  DismissedGroupsRead,
-  EndedGroupsRead,
-  GroupMeta,
-  UserGroupRow,
   MlsInitOptions,
   MlsBatchProcessResult,
-  BulkIngestHandle,
   BulkIngestPhase,
   BulkIngestObserver,
   StateLoadFailure,
@@ -32,19 +27,12 @@ export {
   LocalStateNotReadyError,
   GroupDrainAbandonedError,
   MailboxListingIncompleteError,
-  untilListedWhole,
   type VaultRefusal,
 } from './IMlsService';
-export {
-  loadAndInitWasm,
-  migrateLegacyMlsStateBlob,
-  wasmGraineSignatureEngine,
-  wasmHistorySealEngine,
-} from './mlsWasmLoader';
+export { loadAndInitWasm } from './mlsWasmLoader';
 export {
   shouldAckAfterSuccess,
   shouldAckAfterException,
-  shouldAckGroupResetControl,
   type QueueMsgFlags,
 } from './mlsQueueAckPolicy';
 export { logMlsMetric, type MlsMetricEvent } from './mlsRecoveryMetrics';

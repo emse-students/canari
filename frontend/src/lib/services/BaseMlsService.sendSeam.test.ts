@@ -48,6 +48,7 @@ import { DELIVERY } from '$lib/mls-client/frameDelivery';
 import { runAsEpochAdvance } from '$lib/utils/chat/epochSendBarrier';
 import { sealedFrame } from '$lib/mls-client/test/sealedFrame';
 import type { AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * The three rules that must hold around EVERY send, asserted on the seam that now owns them.
@@ -66,7 +67,7 @@ abstract class SendSeamHarness extends BaseMlsService {
   encryptCalls = 0;
 
   constructor() {
-    super('web');
+    super('web', testServiceEnvironment());
     // The seam posts through the delivery API; stub just the one method it reaches.
     (this as unknown as { delivery: unknown }).delivery = {
       postApplicationMessage: async () => {

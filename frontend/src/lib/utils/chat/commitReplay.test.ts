@@ -6,7 +6,7 @@ import { attemptCommitReplay } from './commitReplay';
 // export, which TypeScript then reads as a SCRIPT - and a top-level `await` in a script is an
 // error. Local `svelte-check` passed on a warm build and CI, on a fresh checkout, did not.
 const noteFrameConsumed = vi.hoisted(() => vi.fn());
-vi.mock('$lib/utils/chat/history', () => ({
+vi.mock('$lib/utils/chat/historySeenLedger', () => ({
   noteFrameConsumed: (u: string, g: string, b: Uint8Array) => noteFrameConsumed(u, g, b),
 }));
 

@@ -1,5 +1,6 @@
 import { HISTORY_BATCH_MAX_GROUPS, MlsDeliveryApi } from './mlsDeliveryApi';
 import { isTransportFailure, TransportFailureError } from '$lib/utils/transportFailure';
+import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
 
 describe('MlsDeliveryApi.fetchHistoryBatch', () => {
   it('maps batch response histories to a Map', async () => {
@@ -16,6 +17,7 @@ describe('MlsDeliveryApi.fetchHistoryBatch', () => {
       )
     );
     const api = new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn,
@@ -44,6 +46,7 @@ describe('MlsDeliveryApi.fetchHistoryBatch', () => {
       )
     );
     const api = new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn,
@@ -75,6 +78,7 @@ describe('MlsDeliveryApi.fetchHistoryBatch', () => {
       );
     });
     const api = new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn,
@@ -91,6 +95,7 @@ describe('MlsDeliveryApi.fetchHistoryBatch', () => {
   it('sends nothing at all for an empty list', async () => {
     const fetchFn = vi.fn();
     const api = new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn,
@@ -106,6 +111,7 @@ describe('MlsDeliveryApi.fetchHistoryBatch', () => {
   it('leaves a refused chunk out of the map instead of re-fetching it', async () => {
     const fetchFn = vi.fn().mockResolvedValue(new Response('{"message":"nope"}', { status: 400 }));
     const api = new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn,
@@ -128,6 +134,7 @@ describe('MlsDeliveryApi.fetchHistoryBatch', () => {
       })
     );
     const api = new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn,
@@ -151,6 +158,7 @@ describe('MlsDeliveryApi.fetchHistoryBatch', () => {
       .fn()
       .mockRejectedValue(new TransportFailureError(new TypeError('Failed to fetch')));
     const api = new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn,
@@ -174,6 +182,7 @@ describe('MlsDeliveryApi.fetchHistoryBatch', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const api = (res: Response) =>
       new MlsDeliveryApi({
+        environment: pageServiceEnvironment,
         historyUrl: 'https://example.test',
         getToken: async () => 'token',
         fetchImpl: vi.fn().mockResolvedValue(res),
@@ -219,6 +228,7 @@ describe('MlsDeliveryApi.fetchHistory', () => {
 
   const apiWith = (fetchFn: ReturnType<typeof fetchMock>) =>
     new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn,

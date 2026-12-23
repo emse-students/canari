@@ -7,6 +7,7 @@ import {
 } from './mlsDeliveryApi';
 import { ADDRESSED_HISTORY_CAPABILITY } from './frameDelivery';
 import { StalledRequestError } from './progressDeadline';
+import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
 
 /**
  * The pending pull is the catch-up path of a device that fell behind, so what these tests pin is
@@ -33,6 +34,7 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
 
   const api = (fetchFn: ReturnType<typeof vi.fn>) => {
     const a = new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn as unknown as typeof fetch,
@@ -281,6 +283,7 @@ describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
     });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const a = new MlsDeliveryApi({
+      environment: pageServiceEnvironment,
       historyUrl: 'https://example.test',
       getToken,
       fetchImpl: fetchFn as unknown as typeof fetch,

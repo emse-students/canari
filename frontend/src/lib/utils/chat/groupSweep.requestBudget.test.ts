@@ -6,6 +6,7 @@ import { MlsDeliveryApi, type MlsDeliveryFetch } from '$lib/mls-client/mlsDelive
 import { distinctDynamicSegments, OPENING_CEILING } from '$lib/utils/crawlBudget';
 import { discoverMissingGroups } from './actions';
 import { forgetGroupsAbsentFromServer, readGroupSweepSnapshot } from './groupSweep';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 vi.mock('$lib/stores/toast.svelte', () => ({ showToast: vi.fn() }));
 vi.mock('$lib/utils/hex', () => ({ saveMlsState: vi.fn().mockResolvedValue(undefined) }));
@@ -53,6 +54,7 @@ function rig() {
     return single ? json(row(single[1])) : json({});
   };
   const api = new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://test.local',
     getToken: async () => 'tok',
     fetchImpl,

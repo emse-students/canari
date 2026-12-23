@@ -6,6 +6,7 @@ import {
   UserBlockedError,
 } from './mlsDeliveryApi';
 import { TransportFailureError } from '$lib/utils/transportFailure';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * WHO ADMITS A NEW PERSON, AS THE CLIENT READS IT (ADM-3). The member-add call enrols nobody any
@@ -15,6 +16,7 @@ import { TransportFailureError } from '$lib/utils/transportFailure';
  */
 const api = (res: Response) =>
   new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://example.test',
     getToken: async () => 'token',
     fetchImpl: vi.fn().mockResolvedValue(res) as unknown as typeof fetch,
@@ -61,6 +63,7 @@ describe('registerMember - the refusals a caller acts on', () => {
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const unreachable = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: vi

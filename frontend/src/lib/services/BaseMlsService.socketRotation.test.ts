@@ -17,7 +17,7 @@
 const getToken = vi.hoisted(() => vi.fn());
 
 vi.mock('../workers/mlsKeyPackage.worker?worker', () => ({ default: class {} }));
-vi.mock('$lib/mls-client', async (importOriginal) => ({
+vi.mock('$lib/mls-client/mlsWasmLoader', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadAndInitWasm: vi.fn().mockResolvedValue({ tag: 'wasm-client' }),
 }));
@@ -30,6 +30,7 @@ import { WebMlsService } from './WebMlsService';
 import { readAbandonedDeviceIds, recordAbandonedDevice } from '$lib/mls-client/abandonedDevices';
 import { DeviceRevokedError } from '$lib/mls-client/mlsDeliveryApi';
 import { GatewayOpenAbandonedError } from '$lib/mls-client/gatewaySocketOpen';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 const USER = 'u';
 
@@ -73,7 +74,7 @@ interface Internals {
 }
 
 function makeService() {
-  const svc = new WebMlsService();
+  const svc = new WebMlsService(testServiceEnvironment());
   const internals = svc as unknown as Internals;
   internals.userId = USER;
   internals.deviceId = 'web-u-old';

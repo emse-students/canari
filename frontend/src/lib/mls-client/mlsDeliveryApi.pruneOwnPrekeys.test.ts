@@ -1,5 +1,6 @@
 import { Log } from '$lib/utils/Log';
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * The prune of orphaned prekeys used to end in an empty `.catch`, so a refused or unreachable
@@ -8,6 +9,7 @@ import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
  */
 function makeApi(fetchImpl: MlsDeliveryFetch): MlsDeliveryApi {
   return new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://test.local',
     getToken: async () => 'tok',
     fetchImpl,

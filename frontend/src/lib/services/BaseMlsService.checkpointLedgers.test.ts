@@ -13,7 +13,7 @@ vi.mock('$lib/mls-client/stateAuthority', async (original) => ({
 // The history marks are staged by `history.ts`; here they are a stand-in that stages ONE known mark,
 // so a case can follow it into the write.
 const stagePendingHistoryMarks = vi.hoisted(() => vi.fn());
-vi.mock('$lib/utils/chat/history', () => ({
+vi.mock('$lib/utils/chat/historySeenLedger', () => ({
   stagePendingHistoryMarks,
   forgetSeenCipherCaches: vi.fn(),
   noteFrameConsumed: vi.fn(),

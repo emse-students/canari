@@ -1,4 +1,5 @@
 import { MlsDeliveryApi } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * WHICH DEVICE IS ASKING, ON EVERY `/api/mls/*` REQUEST.
@@ -21,6 +22,7 @@ describe('every delivery request names the device that made it', () => {
 
   const makeApi = (fetchFn: ReturnType<typeof okJson>) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn,

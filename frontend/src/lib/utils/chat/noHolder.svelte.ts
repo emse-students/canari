@@ -1,7 +1,10 @@
 import { SvelteSet } from 'svelte/reactivity';
-import type { DistributionSeat, NoHolderFacts } from '$lib/mls-client/IMlsService';
+import type { NoHolderFacts } from '$lib/mls-client/IMlsService';
 import { ACCOUNT_KEY } from '$lib/utils/accountLocalKeys';
 import { isWelcomeOwed, readWelcomeOwedFromSeat } from './welcomeOwed';
+
+// The parsers live in a plain module (the MLS service reads them in a worker): re-exported here.
+export { parseNoHolderFacts, parseSeat } from './noHolderFacts';
 
 /**
  * A CONVERSATION THIS DEVICE CAN NO LONGER OPEN, SAID ONLY ON SERVER FACTS (owner, 2026-10-31, D5 of
@@ -57,48 +60,6 @@ export function readNoHolder(facts: NoHolderFacts | undefined): NoHolderReading 
   if (facts.holders.liveHolderDevices !== 0 || facts.holders.wakeSent) return 'unknown';
   // 4. Reached only with the server's `no_peer_online` (the caller passes no facts otherwise).
   return 'no-holder';
-}
-
-/** Parses the `facts` of a server answer, `undefined` for anything that is not exactly that shape. */
-export function parseNoHolderFacts(raw: unknown): NoHolderFacts | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const r = raw as { base?: unknown; seat?: unknown; holders?: unknown };
-  let base: NoHolderFacts['base'];
-  if (r.base === null) base = null;
-  else if (
-    r.base &&
-    typeof r.base === 'object' &&
-    Number.isFinite((r.base as { baseEpoch?: unknown }).baseEpoch) &&
-    Number.isFinite((r.base as { activeEpoch?: unknown }).activeEpoch)
-  ) {
-    const b = r.base as { baseEpoch: number; activeEpoch: number };
-    base = { baseEpoch: b.baseEpoch, activeEpoch: b.activeEpoch };
-  } else return undefined;
-  const seat = parseSeat(r.seat);
-  const holders = parseHolders(r.holders);
-  return seat && holders ? { base, seat, holders } : undefined;
-}
-
-/** Parses `holders`; `undefined` (so the whole answer reads as unknown) for any other shape. */
-function parseHolders(raw: unknown): NoHolderFacts['holders'] | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const h = raw as { liveHolderDevices?: unknown; wakeSent?: unknown };
-  if (!Number.isInteger(h.liveHolderDevices) || (h.liveHolderDevices as number) < 0) {
-    return undefined;
-  }
-  if (typeof h.wakeSent !== 'boolean') return undefined;
-  return { liveHolderDevices: h.liveHolderDevices as number, wakeSent: h.wakeSent };
-}
-
-/** Parses a served seat ({@link DistributionSeat}); `undefined` for any other shape. */
-export function parseSeat(raw: unknown): DistributionSeat | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const s = raw as { status?: unknown; welcomeQueued?: unknown; addInFlight?: unknown };
-  if (s.status === 'none' || s.status === 'active') return { status: s.status };
-  if (s.status !== 'pending' || typeof s.welcomeQueued !== 'boolean') return undefined;
-  return typeof s.addInFlight === 'boolean'
-    ? { status: 'pending', welcomeQueued: s.welcomeQueued, addInFlight: s.addInFlight }
-    : { status: 'pending', welcomeQueued: s.welcomeQueued };
 }
 
 /** The groups whose last answer read `no-holder`. Reactive. */

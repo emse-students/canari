@@ -17,6 +17,7 @@ import { join } from 'node:path';
 import { loadDeviceKey, saveDeviceKey } from '$lib/utils/deviceKeyVault';
 import { VaultOwnerUnprovenError } from '$lib/mls-client';
 import { TauriMlsService } from '$lib/services/TauriMlsService';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * ACCOUNT A LEAVES A VAULT, ACCOUNT B SIGNS IN ON THE SAME PHONE - AND A'S STATE SURVIVES IT.
@@ -98,7 +99,7 @@ async function vaultSignIn(
   userId: string
 ): Promise<{ svc: Internals; outcome: Promise<void> | null }> {
   currentUser = userId;
-  const svc = new TauriMlsService() as unknown as Internals;
+  const svc = new TauriMlsService(testServiceEnvironment()) as unknown as Internals;
   svc.deviceId = `${userId}-device`;
   vi.spyOn(svc, 'rotateDeviceIdentity');
   const vaulted = await loadDeviceKey(userId);

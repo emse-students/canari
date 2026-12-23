@@ -22,6 +22,8 @@ import {
   refusedBacklogIsQueued,
   resetUnackedFrames,
 } from '$lib/mls-client/messagePipeline/unackedFrames';
+import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
+import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
 
 /** This tab's side of the election, as each case sets it. `undecided` is the default of a test. */
 const tab = vi.hoisted(() => ({ leadership: 'undecided' as 'undecided' | 'leader' | 'follower' }));
@@ -40,7 +42,10 @@ vi.mock('$lib/mls-client/tabLeader', async (importOriginal) => ({
 abstract class Harness extends BaseMlsService {}
 
 const makeService = (): BaseMlsService =>
-  new (Harness as unknown as new (platform: 'web' | 'tauri') => BaseMlsService)('web');
+  new (Harness as unknown as new (
+    platform: 'web' | 'tauri',
+    environment: MlsServiceEnvironment
+  ) => BaseMlsService)('web', pageServiceEnvironment);
 
 /**
  * Installs test doubles over the base class's protected collaborators.

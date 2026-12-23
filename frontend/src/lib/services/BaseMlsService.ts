@@ -12,30 +12,28 @@ import {
   type CommitHoldTiming,
 } from '$lib/mls-client/commitHoldTiming';
 import { CommitBatchQueue, type QueuedCommit } from '$lib/mls-client/commitBatch';
-import type {
-  IMlsService,
-  DismissedGroupsRead,
-  EndedGroupsRead,
-  GroupMeta,
-  UserGroupRow,
-  MlsInitOptions,
-  BulkIngestHandle,
-  BulkIngestPhase,
-  BulkIngestObserver,
-  LocalStateOpenResult,
-  StateLoadFailure,
-} from '$lib/mls-client';
 import {
+  type IMlsService,
+  type DismissedGroupsRead,
+  type EndedGroupsRead,
+  type GroupMeta,
+  type UserGroupRow,
+  type MlsInitOptions,
+  type BulkIngestHandle,
+  type BulkIngestPhase,
+  type BulkIngestObserver,
+  type LocalStateOpenResult,
+  type StateLoadFailure,
   GroupDrainAbandonedError,
   MailboxListingIncompleteError,
   untilListedWhole,
   LocalStateNotReadyError,
-  MlsDeliveryApi,
   isKeystoreKeyUnavailable,
   isKeystorePromptDismissed,
   isMlsManagerAbsent,
-  resolveMlsPublicUrls,
-} from '$lib/mls-client';
+} from '$lib/mls-client/IMlsService';
+import { MlsDeliveryApi } from '$lib/mls-client/mlsDeliveryApi';
+import { resolveMlsPublicUrls } from '$lib/mls-client/mlsDeliveryHttp';
 import {
   type MlsDecryptSession,
   createSequentialDecryptSession,
@@ -106,7 +104,6 @@ import { adoptLegacyLedgers } from '$lib/mls-client/stateLedgerMigration';
 import { sealedFrameEpoch } from '$lib/mls-client/sealedFrameEpoch';
 import { fingerprintKeyPackage, type DatedKeyPackage } from '$lib/mls-client/keyPackages';
 import { noteOwnLeafRefreshed, refreshLeafIfDue } from '$lib/mls-client/leafRefresh';
-import { noteGroupTreeChanged } from '$lib/utils/chat/groupTreeMembers';
 import { readerFrames } from '$lib/utils/stackFrames';
 import { UnpublishedBranchError } from '$lib/mls-client/publishedBranch';
 import {
@@ -160,8 +157,8 @@ import {
   shouldAckAfterSuccess,
   shouldAckAfterException,
   shouldAckGroupResetControl,
-  logMlsMetric,
-} from '$lib/mls-client';
+} from '$lib/mls-client/mlsQueueAckPolicy';
+import { logMlsMetric } from '$lib/mls-client/mlsRecoveryMetrics';
 import {
   beginQueueDrainBench,
   recordQueueDrainMessage,
@@ -227,9 +224,7 @@ import {
   toBase64,
   type MlsStateWriteLatch,
 } from '$lib/utils/hex';
-import { m } from '$lib/paraglide/messages';
-import { showToast } from '$lib/stores/toast.svelte';
-import { connectivity } from '$lib/stores/connectivity.svelte';
+import type { MlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
 import {
   MAX_REFUSED_ROTATION_RELOADS,
   REFUSED_ROTATION_RELOADS_KEY,
@@ -268,7 +263,7 @@ import {
   markHistoryFrameConsumed,
   noteFrameConsumed,
   stagePendingHistoryMarks,
-} from '$lib/utils/chat/history';
+} from '$lib/utils/chat/historySeenLedger';
 import { frameFingerprint } from '$lib/mls-client/inboundFrameLedger';
 import { deviceIdOfLeaf, userIdOfLeaf } from '$lib/mls-client/leafIdentity';
 import {
@@ -294,7 +289,7 @@ import { recordAbandonedDevice, retireAbandonedDevices } from '$lib/mls-client/a
 import { forgetRefusedDevicesOf } from '$lib/mls-client/refusedDevices';
 import { recordWelcomeSent } from '$lib/utils/chat/welcomeSent';
 import { isWelcomeOwed, readWelcomeOwedFromSeat } from '$lib/utils/chat/welcomeOwed';
-import { parseNoHolderFacts } from '$lib/utils/chat/noHolder.svelte';
+import { parseNoHolderFacts } from '$lib/utils/chat/noHolderFacts';
 import { commitRemovals, parseDeviceIdentity } from '$lib/mls-client/commitAdmits';
 import {
   CommitRefusedError,
@@ -1174,7 +1169,12 @@ export abstract class BaseMlsService implements IMlsService {
   private readonly openBulkIngests = new Map<BulkIngestHandle, BulkIngestPhase>();
   private nextBulkIngestHandle: BulkIngestHandle = 1;
 
-  constructor(platform: 'web' | 'tauri', fetchImpl?: MlsDeliveryFetch) {
+  constructor(
+    platform: 'web' | 'tauri',
+    /** What the service asks of its document (toast, reachability, group labels): given, never global. */
+    protected readonly environment: MlsServiceEnvironment,
+    fetchImpl?: MlsDeliveryFetch
+  ) {
     this.platform = platform;
     // Device ID is resolved per-user in init() to avoid collisions when multiple
     // users share the same browser (e.g. two tabs in the same browser window).
@@ -1184,7 +1184,7 @@ export abstract class BaseMlsService implements IMlsService {
     this.baseUrl = urls.baseUrl;
     this.historyUrl = urls.historyUrl;
     this.messageScheduler = new MlsPerGroupScheduler(platform);
-    this.delivery = productionDeliveryApi(this.historyUrl, fetchImpl);
+    this.delivery = productionDeliveryApi(this.historyUrl, environment, fetchImpl);
     // Where a disagreement between a frame's envelope and its verified sender is READ: the console
     // of a client is collected nowhere, so the measurement is only a measurement once the server
     // logs it (`[SENDER_MISMATCH]`, channel-encryption section 21).
@@ -3380,7 +3380,7 @@ export abstract class BaseMlsService implements IMlsService {
       // mailbox is owed is the reconnect's (`initializeConnection` pulls after every connect), and
       // the first answered request clears `isOffline` - an event, not a clock - so a barrier taken
       // after it pulls again. Said once per spell, not once per barrier.
-      if (!this.isWsOpen() && connectivity.isOffline) {
+      if (!this.isWsOpen() && this.environment.connectivity.isOffline) {
         if (!this.barrierPullHeldSaid) {
           this.barrierPullHeldSaid = true;
           console.info(
@@ -4889,7 +4889,7 @@ export abstract class BaseMlsService implements IMlsService {
           // already counts that one towards `STALLS_BEFORE_UNREACHABLE`, and one expiry is a slow
           // moment, not a dead link. The page itself answering clears it (`pullPendingMessagesJson`).
           if (e instanceof TransportFailureError)
-            connectivity.notifyServerUnreachable(transportFailureEvidence(e));
+            this.environment.connectivity.notifyServerUnreachable(transportFailureEvidence(e));
         } else {
           console.error(
             `[PENDING] Pending fetch failed after ${fetched} message(s) - ${where}:`,
@@ -6142,9 +6142,11 @@ export abstract class BaseMlsService implements IMlsService {
    * looks alive. The reload is the member's to take, once the other tabs are closed.
    */
   protected tellMemberThisPageEnded(): void {
-    showToast(m.mls_page_ended_other_tab_writing(), 'error', {
+    this.environment.showToast({
+      key: 'mls_page_ended_other_tab_writing',
+      type: 'error',
       pinned: true,
-      action: { label: m.common_reload_button(), run: () => this.reloadDocument() },
+      action: { id: 'reload', run: () => this.reloadDocument() },
     });
   }
 
@@ -9149,7 +9151,7 @@ export abstract class BaseMlsService implements IMlsService {
     // and a settlement go through.
     await this.noteOwnLeafReplaced(submission.groupId, submission.baseEpoch + 1);
     // An Add or a Remove of our own moves who the tree holds: an unnamed group's label re-reads it.
-    noteGroupTreeChanged(submission.groupId, 'a commit of this device');
+    this.environment.groupTreeChanged(submission.groupId, 'a commit of this device');
     return recipients;
   }
 

@@ -19,6 +19,7 @@ import {
 } from '$lib/mls-client/mlsStateLoadError';
 import { MlsStateVerdictError } from '$lib/mls-client/mlsStateSeal';
 import { TauriMlsService } from './TauriMlsService';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * `initialiser_mls` rejects with `mls-core`'s `StateLoadRefusal` - `{ code, message }` - and
@@ -33,7 +34,7 @@ interface ServiceInternals {
 }
 
 function makeService(): ServiceInternals {
-  const svc = new TauriMlsService() as unknown as ServiceInternals;
+  const svc = new TauriMlsService(testServiceEnvironment()) as unknown as ServiceInternals;
   svc.deviceId = 'bob-device';
   svc.userId = 'bob';
   return svc;

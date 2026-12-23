@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
 import { reconcileSalonUnreadFromServer, resetSalonUnread } from '../utils/chat/salonUnread';
 import type { Conversation } from '$lib/types';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * THE REQUEST COUNT OF A BOOT'S ACCOUNT-LEVEL READS (WP-W4). HAR 2026-10-18: a cold start sent
@@ -33,6 +34,7 @@ describe('a recorded boot sends each account-level read once', () => {
       return new Response(JSON.stringify(body), { status: 200 });
     };
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://test.local',
       getToken: async () => 'tok',
       fetchImpl: recordingFetch,

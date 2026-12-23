@@ -1,6 +1,6 @@
 import { fromBase64 } from '$lib/utils/hex';
 import type { IMlsService } from '$lib/mls-client/IMlsService';
-import { noteFrameConsumed } from '$lib/utils/chat/history';
+import { noteFrameConsumed } from '$lib/utils/chat/historySeenLedger';
 import { clearEpochGap } from '$lib/utils/chat/epochGapRegistry';
 import { refusedBacklogIsQueued } from '$lib/mls-client/messagePipeline/unackedFrames';
 

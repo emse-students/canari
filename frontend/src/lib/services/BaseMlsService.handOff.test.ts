@@ -32,6 +32,7 @@ vi.mock('$lib/mls-client/mlsDecryptSession', async (importOriginal) => ({
 import { BaseMlsService } from './BaseMlsService';
 import { sealedFrame } from '$lib/mls-client/test/sealedFrame';
 import type { AuthoredFrame } from '$lib/mls-client/mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * THE HAND-OFF OF THE MLS STATE TO THE BACKGROUND ENGINES (review of #4249).
@@ -48,7 +49,7 @@ abstract class HandOffHarness extends BaseMlsService {
   encryptHeld: Promise<void> | null = null;
 
   constructor() {
-    super('web');
+    super('web', testServiceEnvironment());
     (this as unknown as { delivery: unknown }).delivery = {
       postApplicationMessage: async () => {},
       createRemoteGroup: async () => {

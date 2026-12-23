@@ -9,13 +9,14 @@
  * such event).
  */
 vi.mock('../workers/mlsKeyPackage.worker?worker', () => ({ default: class {} }));
-vi.mock('$lib/mls-client', async (importOriginal) => ({
+vi.mock('$lib/mls-client/mlsWasmLoader', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadAndInitWasm: vi.fn().mockResolvedValue({ tag: 'wasm-client' }),
 }));
 
 import { WebMlsService } from './WebMlsService';
 import { resetPageLeavingForTests } from '$lib/utils/pageUnload';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 class FakeSocket {
   static last: FakeSocket | null = null;
@@ -55,7 +56,7 @@ describe('WebMlsService in a worker scope (a window alias, no document)', () => 
     }) as typeof window.addEventListener);
     vi.stubGlobal('document', undefined);
 
-    const service = new WebMlsService();
+    const service = new WebMlsService(testServiceEnvironment());
     const promise = service.connect('token', service.socketFence());
     FakeSocket.last!.onopen!();
     await promise;
@@ -73,7 +74,7 @@ describe('WebMlsService in a worker scope (a window alias, no document)', () => 
       return (realAdd as (...a: unknown[]) => void)(type, ...rest);
     }) as typeof window.addEventListener);
 
-    const service = new WebMlsService();
+    const service = new WebMlsService(testServiceEnvironment());
     const promise = service.connect('token', service.socketFence());
     FakeSocket.last!.onopen!();
     await promise;

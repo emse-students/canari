@@ -1,4 +1,5 @@
 import { MlsDeliveryApi, type MlsDeliveryFetch } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * REQUEST COUNTS. HAR 2026-10-05: `GET /api/mls/groups/:id` fired 14 times for 7 groups (the status
@@ -12,6 +13,7 @@ function counting(body: string) {
     return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
   };
   const api = new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://test.local',
     getToken: async () => 'tok',
     fetchImpl,
@@ -120,6 +122,7 @@ describe('the account-level reads of a boot (WP-W4)', () => {
   it('a failed shared read rejects every joiner and is not remembered', async () => {
     let calls = 0;
     const api = new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://test.local',
       getToken: async () => 'tok',
       fetchImpl: async () => {

@@ -1,4 +1,5 @@
 import { DeliveryUnreachableError, MlsDeliveryApi } from './mlsDeliveryApi';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * A SEND THAT COULD NOT BE ASKED IS A TYPE, NOT A SENTENCE. On Tauri `plugin-http` rejects with a
@@ -8,6 +9,7 @@ import { DeliveryUnreachableError, MlsDeliveryApi } from './mlsDeliveryApi';
 describe('postApplicationMessage on a transport failure', () => {
   const makeApi = (fetchFn: typeof fetch) =>
     new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://example.test',
       getToken: async () => 'token',
       fetchImpl: fetchFn,

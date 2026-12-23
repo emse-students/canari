@@ -7,6 +7,7 @@ import {
   type PendingRename,
 } from '$lib/utils/chat/groupName';
 import type { Conversation } from '$lib/types';
+import { testServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment.testkit';
 
 /**
  * THE SERVER'S CLOCK ON A GROUP ROW READ (`GroupMeta.serverNow`): the rename sweep bounds a re-send
@@ -25,6 +26,7 @@ function answering(headers: Record<string, string>, inits: (RequestInit | undefi
     });
   };
   return new MlsDeliveryApi({
+    environment: testServiceEnvironment(),
     historyUrl: 'https://test.local',
     getToken: async () => 'tok',
     fetchImpl,
@@ -86,6 +88,7 @@ describe('the group list read notes the server clock', () => {
         headers,
       });
     return new MlsDeliveryApi({
+      environment: testServiceEnvironment(),
       historyUrl: 'https://test.local',
       getToken: async () => 'tok',
       fetchImpl,
