@@ -1216,12 +1216,22 @@ const SEVERE = [
  * @param {string} line
  */
 export function mintedDeviceSeating(line) {
-  const m = /\[DEVICE_MEMBERSHIPS\] user=\S+ device=\S+ count=(\d+) stranded=(\d+) statuses=(\S+)$/.exec(line);
+  const m =
+    /\[DEVICE_MEMBERSHIPS\] user=\S+ device=\S+ count=(\d+) stranded=(\d+) statuses=(\S+)$/.exec(
+      line
+    );
   if (!m) return false;
-  const statuses = [...m[3].matchAll(/([0-9a-f]{8}):(active|pending\(welcome=false,adding=false\)),?/g)];
+  const statuses = [
+    ...m[3].matchAll(/([0-9a-f]{8}):(active|pending\(welcome=false,adding=false\)),?/g),
+  ];
   if (statuses.map((s) => s[0]).join('') !== m[3]) return false;
   const pending = statuses.filter((s) => s[2] !== 'active').length;
-  return statuses.length === Number(m[1]) && pending === Number(m[2]) && pending > 0 && pending < statuses.length;
+  return (
+    statuses.length === Number(m[1]) &&
+    pending === Number(m[2]) &&
+    pending > 0 &&
+    pending < statuses.length
+  );
 }
 
 const ADM_JOIN = ['ADM-1', 'ADM-2', 'ADM-3', 'ADM-4', 'ADM-5', 'ADM-6', 'ADM-9', 'ADM-10'];
@@ -1250,7 +1260,9 @@ const ROW_RULES = [
   {
     name: 'external-join base withheld',
     tag: /\[GROUP_INFO\] .*base withheld/,
-    shape: new RegExp(String.raw`\[GROUP_INFO\] group=\S+ user=\S+ awaits a member's admission - base withheld \(${THROTTLED}\)$`),
+    shape: new RegExp(
+      String.raw`\[GROUP_INFO\] group=\S+ user=\S+ awaits a member's admission - base withheld \(${THROTTLED}\)$`
+    ),
     rows: ['ADM-1', 'ADM-2', 'ADM-3', 'ADM-4', 'ADM-5', 'ADM-9', 'ADM-10'],
   },
   // A waiting seat's ask relayed to a member (the ordinary START has no `ask=` and stays BENIGN).
@@ -1286,7 +1298,8 @@ const ROW_RULES = [
   {
     name: 'join ask announced or settled',
     tag: /\[JOIN_ASK\] (ANNOUNCED|SETTLED) /,
-    shape: /\[JOIN_ASK\] (ANNOUNCED group=\S+ asker=[0-9a-f]+ ask=[0-9a-f]{1,8}|SETTLED group=\S+ asker=[0-9a-f]+ ask=[0-9a-f]{1,8} outcome=(admitted|declined|expired|withdrawn)) devices=\d+$/,
+    shape:
+      /\[JOIN_ASK\] (ANNOUNCED group=\S+ asker=[0-9a-f]+ ask=[0-9a-f]{1,8}|SETTLED group=\S+ asker=[0-9a-f]+ ask=[0-9a-f]{1,8} outcome=(admitted|declined|expired|withdrawn)) devices=\d+$/,
     rows: ADM_JOIN,
   },
   // ADM-4's two call probes, the row's own (`memberRoutes`: `call initiate`, `call ring` with the
@@ -1340,11 +1353,27 @@ const ROW_RULES = [
   // what 1 and 2 send; CALL-WEB-8 (a reload) sends `answered` only - the reloaded page never hangs up,
   // so no `ended` comes (both read on `1.5.1-alpha.1`, 2026-10-28).
   ...[
-    { name: 'call ring ended: answered, then hung up', reasons: 'answered|ended', rows: ['CALL-WEB-1', 'CALL-WEB-2', 'CALL-WEB-3'] },
-    { name: 'call ring ended: answered, then the peer reloaded', reasons: 'answered', rows: ['CALL-WEB-8'] },
+    {
+      name: 'call ring ended: answered, then hung up',
+      reasons: 'answered|ended',
+      rows: ['CALL-WEB-1', 'CALL-WEB-2', 'CALL-WEB-3'],
+    },
+    {
+      name: 'call ring ended: answered, then the peer reloaded',
+      reasons: 'answered',
+      rows: ['CALL-WEB-8'],
+    },
     { name: 'call ring ended: declined', reasons: 'ended', rows: ['CALL-WEB-4'] },
-    { name: 'call ring ended: cancelled or unanswered', reasons: 'cancelled', rows: ['CALL-WEB-5', 'CALL-WEB-6'] },
-    { name: 'call ring ended: one answered and hung up, one busy', reasons: 'answered|cancelled|ended', rows: ['CALL-WEB-7'] },
+    {
+      name: 'call ring ended: cancelled or unanswered',
+      reasons: 'cancelled',
+      rows: ['CALL-WEB-5', 'CALL-WEB-6'],
+    },
+    {
+      name: 'call ring ended: one answered and hung up, one busy',
+      reasons: 'answered|cancelled|ended',
+      rows: ['CALL-WEB-7'],
+    },
   ].map(({ name, reasons, rows }) => ({
     name,
     tag: /\[CallsService\] \[(ring\] (endRing|ring-end) |calls\] cleared presence )/,
@@ -1420,7 +1449,8 @@ const ROW_RULES = [
     // and the end's purge of the live's folder: `failed=0 remaining=0` IS THE ASSERTION, any other
     // count stays dirt.
     tag: /\[(LiveSegmentsService|MediaController)\] \[LIVE\] (storing live\/|segment )|\[LiveSegmentsService\] \[LIVE_GC\] live /,
-    shape: /\[LiveSegmentsService\] \[LIVE\] storing live\/[0-9a-f-]{36}\/[0-9a-f-]{36} \(\d+ B\)$|\[MediaController\] \[LIVE\] segment [0-9a-f-]{36}\/[0-9a-f-]{36} served to the edge cache \(\d+ B\)$|\[LiveSegmentsService\] \[LIVE_GC\] live [0-9a-f-]{36}: deleted=\d+ failed=0 remaining=0$/,
+    shape:
+      /\[LiveSegmentsService\] \[LIVE\] storing live\/[0-9a-f-]{36}\/[0-9a-f-]{36} \(\d+ B\)$|\[MediaController\] \[LIVE\] segment [0-9a-f-]{36}\/[0-9a-f-]{36} served to the edge cache \(\d+ B\)$|\[LiveSegmentsService\] \[LIVE_GC\] live [0-9a-f-]{36}: deleted=\d+ failed=0 remaining=0$/,
     rows: ['LIVE-*'],
   },
   // A FRESHLY MINTED DEVICE'S FIRST MEMBERSHIP READ (`invitations.controller.ts`): every group its
@@ -1438,7 +1468,8 @@ const ROW_RULES = [
     // first spelling claimed a line holding `pending(welcome=true,...)` too (found 2026-10-26).
     name: 'a minted device before it is seated',
     tag: /\[DEVICE_MEMBERSHIPS\] user=\S+ device=\S+ count=(\d+) stranded=\1 statuses=([0-9a-f]{8}:pending\(welcome=false,adding=false\),?)+$/,
-    shape: /\[DEVICE_MEMBERSHIPS\] user=\S+ device=\S+ count=(\d+) stranded=\1 statuses=([0-9a-f]{8}:pending\(welcome=false,adding=false\),?)+$/,
+    shape:
+      /\[DEVICE_MEMBERSHIPS\] user=\S+ device=\S+ count=(\d+) stranded=\1 statuses=([0-9a-f]{8}:pending\(welcome=false,adding=false\),?)+$/,
     rows: ['DEV-1', 'DEV-2', 'DEV-3', 'DEV-4', 'DEV-6'],
   },
   // ...and the SAME minted device while it is being seated (alpha.5 DEV-2, 2026-10-26): each external
@@ -1456,14 +1487,16 @@ const ROW_RULES = [
   {
     name: 'decline refused to a non-member',
     tag: /\[JOIN_DECLINE\]/,
-    shape: /\[JOIN_DECLINE\] REJECT group=\S+ caller=\S+ target=\S+ - not an admitted member, or their own ask$/,
+    shape:
+      /\[JOIN_DECLINE\] REJECT group=\S+ caller=\S+ target=\S+ - not an admitted member, or their own ask$/,
     rows: ['ADM-4'],
   },
   // A member's Add (the commit's `admits`) or a stored Welcome lifting the flag.
   {
     name: 'admitted by a member',
     tag: /\] ADMITTED group=/,
-    shape: /\[[A-Z_]+\]\[[^\]]+\] ADMITTED group=\S+ users=\d+ door=(admits|welcome) - a member's Add answered their invitation-link ask$/,
+    shape:
+      /\[[A-Z_]+\]\[[^\]]+\] ADMITTED group=\S+ users=\d+ door=(admits|welcome) - a member's Add answered their invitation-link ask$/,
     rows: ['ADM-1', 'ADM-3', 'ADM-5', 'ADM-6', 'ADM-9'],
   },
   // ── #2505: A DECLINE HOLDS AGAINST AN ADD DECIDED BEFORE IT, AND THE GATE REFUSES THE COMMIT WHOLE ──
@@ -1476,13 +1509,15 @@ const ROW_RULES = [
   {
     name: 'an Add refused whole at the gate: the person',
     tag: /\[ADD_MEMBER\]\[commit-[0-9a-f]+\] NOT_ENROLLED /,
-    shape: /\[ADD_MEMBER\]\[commit-[0-9a-f]+\] NOT_ENROLLED group=\S+ user=[0-9a-f]{1,8} reason=(departed_since_decision decidedAtSeatGeneration=\d+ decidedBy=(invitation|base_epoch) seat=(awaiting|none)|departed_and_undated decidedBy=base_epoch seat=awaiting) committer=[0-9a-f]{1,8} - the commit is refused whole$/,
+    shape:
+      /\[ADD_MEMBER\]\[commit-[0-9a-f]+\] NOT_ENROLLED group=\S+ user=[0-9a-f]{1,8} reason=(departed_since_decision decidedAtSeatGeneration=\d+ decidedBy=(invitation|base_epoch) seat=(awaiting|none)|departed_and_undated decidedBy=base_epoch seat=awaiting) committer=[0-9a-f]{1,8} - the commit is refused whole$/,
     rows: ['ADM-3', 'ADM-6', 'ADM-10'],
   },
   {
     name: 'an Add refused whole at the gate: the commit',
     tag: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT (admit_refused|committer_not_on_roster) /,
-    shape: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT admit_refused group=\S+ baseEpoch=\d+ users=[0-9a-f]{1,8}(,[0-9a-f]{1,8})* - the commit would give them a leaf no seat holds; nothing advanced$/,
+    shape:
+      /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT admit_refused group=\S+ baseEpoch=\d+ users=[0-9a-f]{1,8}(,[0-9a-f]{1,8})* - the commit would give them a leaf no seat holds; nothing advanced$/,
     rows: ['ADM-3', 'ADM-6', 'ADM-10'],
   },
   // The KEY GROUP's whole-commit refusal carries a "key group:" tail and belongs to RM-5 alone: the
@@ -1490,7 +1525,8 @@ const ROW_RULES = [
   {
     name: 'a key group Add refused whole at the gate: the commit',
     tag: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT admit_refused /,
-    shape: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT admit_refused group=\S+ baseEpoch=\d+ users=[0-9a-f]{1,8}(,[0-9a-f]{1,8})* - key group: the commit would give them a leaf no seat holds; nothing advanced$/,
+    shape:
+      /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT admit_refused group=\S+ baseEpoch=\d+ users=[0-9a-f]{1,8}(,[0-9a-f]{1,8})* - key group: the commit would give them a leaf no seat holds; nothing advanced$/,
     rows: ['RM-5'],
   },
   // A KEY GROUP'S GATE (a private salon's distribution group, 2026-12-22): the same whole-commit refusal,
@@ -1501,7 +1537,8 @@ const ROW_RULES = [
   {
     name: 'a key group admit refused, per device',
     tag: /\[COMMIT\]\[commit-[0-9a-f]+\] ADMIT_REFUSED /,
-    shape: /\[COMMIT\]\[commit-[0-9a-f]+\] ADMIT_REFUSED group=\S+ device=\S+:\S+ reason=(not_entitled|departure_in_progress)$/,
+    shape:
+      /\[COMMIT\]\[commit-[0-9a-f]+\] ADMIT_REFUSED group=\S+ device=\S+:\S+ reason=(not_entitled|departure_in_progress)$/,
     rows: ['RM-5'],
   },
   // The refused Add carried the person's Welcome: refused before it is stored. The new client sends
@@ -1510,7 +1547,8 @@ const ROW_RULES = [
   {
     name: 'a Welcome for a person the commit may not admit',
     tag: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT welcome_target_not_admitted /,
-    shape: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT welcome_target_not_admitted group=\S+ target=\S+:\S+ - the Welcome it carries is for a person this commit may not admit$/,
+    shape:
+      /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT welcome_target_not_admitted group=\S+ target=\S+:\S+ - the Welcome it carries is for a person this commit may not admit$/,
     rows: ['ADM-3', 'ADM-6', 'ADM-10'],
   },
   // An awaiting seat lifted by an Add that names no invitation generation (an older client's Add,
@@ -1519,7 +1557,8 @@ const ROW_RULES = [
   {
     name: 'an ask answered by an undated Add',
     tag: /\[ADD_MEMBER\]\[commit-[0-9a-f]+\] ADMITTED_UNDATED /,
-    shape: /\[ADD_MEMBER\]\[commit-[0-9a-f]+\] ADMITTED_UNDATED group=\S+ user=[0-9a-f]{1,8} committer=[0-9a-f]{1,8} decidedBy=base_epoch decidedAtSeatGeneration=\d+ seat=awaiting - an Add with no invitation generation answered an ask$/,
+    shape:
+      /\[ADD_MEMBER\]\[commit-[0-9a-f]+\] ADMITTED_UNDATED group=\S+ user=[0-9a-f]{1,8} committer=[0-9a-f]{1,8} decidedBy=base_epoch decidedAtSeatGeneration=\d+ seat=awaiting - an Add with no invitation generation answered an ask$/,
     rows: ['ADM-6'],
   },
   // The member-add route asked for a person no accepted commit admitted: it writes nothing. The new
@@ -1528,21 +1567,24 @@ const ROW_RULES = [
   {
     name: 'the member-add route refusing a person not admitted',
     tag: /\[ADD_MEMBER\]\[add-member-[0-9a-f]+\] REFUSED not_admitted /,
-    shape: /\[ADD_MEMBER\]\[add-member-[0-9a-f]+\] REFUSED not_admitted group=\S+ user=[0-9a-f]{1,8} reason=(no_seat|awaiting_admission) caller=([0-9a-f]{1,8}|none) - no accepted commit admitted them; nothing written$/,
+    shape:
+      /\[ADD_MEMBER\]\[add-member-[0-9a-f]+\] REFUSED not_admitted group=\S+ user=[0-9a-f]{1,8} reason=(no_seat|awaiting_admission) caller=([0-9a-f]{1,8}|none) - no accepted commit admitted them; nothing written$/,
     rows: ['ADM-3', 'ADM-10'],
   },
   // The waiting seat's own commit refused at the gate - nothing it does admits anyone.
   {
     name: 'waiting seat commit refused',
     tag: /REJECT committer_not_member .*reason=awaiting_admission/,
-    shape: /\[COMMIT\]\[[^\]]+\] REJECT committer_not_member group=\S+ device=\S+ kind=(external|member|key-group-external \S+)( reason=departure_in_progress)? reason=awaiting_admission$/,
+    shape:
+      /\[COMMIT\]\[[^\]]+\] REJECT committer_not_member group=\S+ device=\S+ kind=(external|member|key-group-external \S+)( reason=departure_in_progress)? reason=awaiting_admission$/,
     rows: ['ADM-4'],
   },
   // A ring that skipped a callee holding no admitted seat (presence and ring exclude the waiting).
   {
     name: 'ring skips an unadmitted callee',
     tag: /\[ring\] call=\S+ group=\S+ not rung:/,
-    shape: /\[ring\] call=\S+ group=\S+ not rung: \d+ callee\(s\) hold no admitted seat: [0-9a-f,]+$/,
+    shape:
+      /\[ring\] call=\S+ group=\S+ not rung: \d+ callee\(s\) hold no admitted seat: [0-9a-f,]+$/,
     rows: ['ADM-4'],
   },
   // An uninvited-entry report from somebody who is not a member: the report is refused.
@@ -1556,7 +1598,8 @@ const ROW_RULES = [
   {
     name: 'uninvited entry recorded',
     tag: /\[UNINVITED_ENTRY\]/,
-    shape: /\[UNINVITED_ENTRY\] (kind=\S+ reporter=\S+ group=\S+ entrant=\S+ epoch=\d+ key=\S+|repeat reporter=\S+ group=\S+ entrant=\S+ epoch=\d+ - already counted)$/,
+    shape:
+      /\[UNINVITED_ENTRY\] (kind=\S+ reporter=\S+ group=\S+ entrant=\S+ epoch=\d+ key=\S+|repeat reporter=\S+ group=\S+ entrant=\S+ epoch=\d+ - already counted)$/,
     rows: [],
   },
 
@@ -1587,7 +1630,8 @@ const ROW_RULES = [
   {
     name: 'commit answered duplicate',
     tag: /\] DUPLICATE group=/,
-    shape: /\[COMMIT\]\[[^\]]+\] DUPLICATE group=\S+ device=\S+ baseEpoch=\d+ - already accepted, answered again$/,
+    shape:
+      /\[COMMIT\]\[[^\]]+\] DUPLICATE group=\S+ device=\S+ baseEpoch=\d+ - already accepted, answered again$/,
     rows: ['DUP-*', 'OFF-*', 'KILL-*', 'TOK-*', 'NET-*', 'DEV-7'],
   },
   {
@@ -1601,13 +1645,15 @@ const ROW_RULES = [
   {
     name: 'removal exceeds the actor',
     tag: /\[WORKSPACE\] refused removal/,
-    shape: /\[WORKSPACE\] refused removal - target holds more than the actor workspace=\S+ target=\S+ by=\S+ locked=(true|false)$/,
+    shape:
+      /\[WORKSPACE\] refused removal - target holds more than the actor workspace=\S+ target=\S+ by=\S+ locked=(true|false)$/,
     rows: ['RM-6', 'RM-7'],
   },
   {
     name: 'access rewrite refused, salon changed',
     tag: /\[CHANNEL_ACCESS\] refused/,
-    shape: /\[CHANNEL_ACCESS\] refused - the salon changed since it was read channel=\S+ by=\S+ base=\d+ current=\d+$/,
+    shape:
+      /\[CHANNEL_ACCESS\] refused - the salon changed since it was read channel=\S+ by=\S+ base=\d+ current=\d+$/,
     rows: ['RM-4'],
   },
   {
@@ -1619,13 +1665,15 @@ const ROW_RULES = [
   {
     name: 'departure superseded',
     tag: /\[KEY_DISTRIBUTION\] departure (superseded|SUPERSEDED|CANCELLED|ABANDONED)/,
-    shape: /\[KEY_DISTRIBUTION\] departure (superseded, retrying workspace=\S+ user=\S+ reason=\S+ attempt=\d+\/\d+|SUPERSEDED - granted a private salon since its read workspace=\S+ user=\S+ reason=\S+ salons=\d+)$/,
+    shape:
+      /\[KEY_DISTRIBUTION\] departure (superseded, retrying workspace=\S+ user=\S+ reason=\S+ attempt=\d+\/\d+|SUPERSEDED - granted a private salon since its read workspace=\S+ user=\S+ reason=\S+ salons=\d+)$/,
     rows: ['RM-5'],
   },
   {
     name: 'departure cancelled or abandoned',
     tag: /\[KEY_DISTRIBUTION\] departure (superseded|SUPERSEDED|CANCELLED|ABANDONED)/,
-    shape: /\[KEY_DISTRIBUTION\] departure (CANCELLED before its roster write scope=\S+ user=\S+ departure=\S+ reason=\S+ - rolled back, retryable|ABANDONED reason=\S+ begun=\d+: .* - settling what it began)$/,
+    shape:
+      /\[KEY_DISTRIBUTION\] departure (CANCELLED before its roster write scope=\S+ user=\S+ departure=\S+ reason=\S+ - rolled back, retryable|ABANDONED reason=\S+ begun=\d+: .* - settling what it began)$/,
     rows: ['RM-1', 'RM-4', 'RM-5'],
   },
   // RM-5'S RACE, READ ON `1.4.1-alpha.6` (2026-10-26): W1 kicks the subject while W2 grants them the
@@ -1637,7 +1685,8 @@ const ROW_RULES = [
   {
     name: 'access rewrite refused, grantee not a member',
     tag: /\[CHANNEL_ACCESS\] refused/,
-    shape: /\[CHANNEL_ACCESS\] refused - the rewrite grants 1 non-member\(s\) channel=\S+ by=\S+ first=\S+ revision=\d+ locked=(true|false)$/,
+    shape:
+      /\[CHANNEL_ACCESS\] refused - the rewrite grants 1 non-member\(s\) channel=\S+ by=\S+ first=\S+ revision=\d+ locked=(true|false)$/,
     rows: ['RM-5'],
   },
   {
@@ -1649,7 +1698,8 @@ const ROW_RULES = [
   {
     name: "a kick cuts the target's private salons",
     tag: /\[CHANNEL_GRAINE\] private salons to cut /,
-    shape: /\[ChannelService\] \[CHANNEL_GRAINE\] private salons to cut workspace=\S+ user=\S+ reason=kicked salons=\d+\/\d+$/,
+    shape:
+      /\[ChannelService\] \[CHANNEL_GRAINE\] private salons to cut workspace=\S+ user=\S+ reason=kicked salons=\d+\/\d+$/,
     rows: ['RM-5', ...BIG3],
   },
   // BIG-3'S OWN SETTING AND ITS NEWCOMER'S FIRST READ (`archive/big.mjs`, read on `1.5.0-alpha.1`,
@@ -1661,13 +1711,15 @@ const ROW_RULES = [
   {
     name: "BIG-3 sets its community's history to joined",
     tag: /\[WORKSPACE\] historyVisibility=/,
-    shape: /\[ChannelService\] \[WORKSPACE\] historyVisibility=joined workspace=\S+ by=[0-9a-f]{8}$/,
+    shape:
+      /\[ChannelService\] \[WORKSPACE\] historyVisibility=joined workspace=\S+ by=[0-9a-f]{8}$/,
     rows: [...BIG3],
   },
   {
     name: "a short history page of BIG-3's salon",
     tag: /\[HISTORY\] channel=\S+ short page /,
-    shape: /\[ChannelService\] \[HISTORY\] channel=[0-9a-f-]{36} short page \(\d+\/\d+\): silent rows below the oldest body included$/,
+    shape:
+      /\[ChannelService\] \[HISTORY\] channel=[0-9a-f-]{36} short page \(\d+\/\d+\): silent rows below the oldest body included$/,
     rows: [...BIG3],
   },
   {
@@ -1686,13 +1738,15 @@ const ROW_RULES = [
   {
     name: 'the kicked member is not a reader of the salon',
     tag: /\[DISTRIBUTION_GROUP\] entitlement channel=\S+ user=\S+ entitled=false/,
-    shape: /\[InternalDistributionEntitlementController\] \[DISTRIBUTION_GROUP\] entitlement channel=\S+ user=[0-9a-f]{8} entitled=false \(first evaluation\) - not a reader of the salon$/,
+    shape:
+      /\[InternalDistributionEntitlementController\] \[DISTRIBUTION_GROUP\] entitlement channel=\S+ user=[0-9a-f]{8} entitled=false \(first evaluation\) - not a reader of the salon$/,
     rows: ['RM-5'],
   },
   {
     name: 'salon grant refused',
     tag: /\[CHANNEL\] grant refused/,
-    shape: /\[CHANNEL\] grant refused channel=\S+ user=\S+ outcome=(gone|public|not_member|not_allowed)$/,
+    shape:
+      /\[CHANNEL\] grant refused channel=\S+ user=\S+ outcome=(gone|public|not_member|not_allowed)$/,
     rows: ['RM-5'],
   },
   // A PHONE OF THE BENCH ACCOUNT THAT NEVER REGISTERED A PUSH TOKEN (`messaging.service.ts`, said once per
@@ -1703,7 +1757,8 @@ const ROW_RULES = [
   {
     name: 'no push token for a phone install of the bench account',
     tag: /No push token for user=\S+ device=tauri-/,
-    shape: /\[MessagingService\] \[PUSH_SEND\]\[[\w-]+-[0-9a-f]+\] No push token for user=[0-9a-f]{8} device=tauri-[0-9a-f]{6,8}(?: \(repeats are counted, printed at 10, 100\.\.\.\)| - send #\d+ to it)$/,
+    shape:
+      /\[MessagingService\] \[PUSH_SEND\]\[[\w-]+-[0-9a-f]+\] No push token for user=[0-9a-f]{8} device=tauri-[0-9a-f]{6,8}(?: \(repeats are counted, printed at 10, 100\.\.\.\)| - send #\d+ to it)$/,
     rows: ['LEAF-REFRESH-*'],
   },
   // A REVOKED DEVICE'S TOKEN REFUSED (`auth.controller.ts`): its session ended with the revocation,
@@ -1749,8 +1804,14 @@ export function rowVerdict(line, row) {
   // made ADM-3's own Decline out-of-row whenever it won the race (alpha.5, 2026-10-26).
   const shaped = family.filter((r) => r.shape.test(line));
   const rule = shaped.find((r) => rowNamed(r.rows, row)) ?? shaped[0];
-  if (!rule) return { expected: false, rule: null, reason: 'a line of a 1.4.1 family in a shape nobody has read' };
-  if (rowNamed(rule.rows, row)) return { expected: true, rule: rule.name, reason: `expected in ${row}` };
+  if (!rule)
+    return {
+      expected: false,
+      rule: null,
+      reason: 'a line of a 1.4.1 family in a shape nobody has read',
+    };
+  if (rowNamed(rule.rows, row))
+    return { expected: true, rule: rule.name, reason: `expected in ${row}` };
   return {
     expected: false,
     rule: rule.name,
@@ -1782,13 +1843,7 @@ export function windowRow(recorded) {
 // cannot match has no symptom on a live window - it just makes the unexplained pile bigger - so the
 // only way to catch one is to assert it against a line whose bucket is known. See
 // `srvclassify-selftest.mjs`.
-export {
-  BENIGN as BENIGN_RULES,
-  NOTABLE as NOTABLE_RULES,
-  SEVERE as SEVERE_RULES,
-  ROW_RULES,
-};
-
+export { BENIGN as BENIGN_RULES, NOTABLE as NOTABLE_RULES, SEVERE as SEVERE_RULES, ROW_RULES };
 
 /**
  * THE SERVER HALF OF A RUN'S OBSERVATION, as a value - so it can run INSIDE the phase runner.
@@ -1855,8 +1910,14 @@ export function settleFirstLooks(unexplained) {
   // `[CHANNEL_GRAINE] served` twin for a salon. Each is a singleton per group or stays where it is;
   // RM-4 of `1.4.1-alpha.6` left the served twin unexplained beside its settled `read`.
   const FIRST_LOOKS = [
-    ['read', /\[DISTRIBUTION_GROUP\] read scope=(?:workspace|channel):\S+ group=(\S+) published=false base=none active=\d+ user=\S+ devices=0/],
-    ['served', /\[CHANNEL_GRAINE\] served channel=\S+ user=\S+ group=(\S+) published=false base=none active=\d+ devices=0$/],
+    [
+      'read',
+      /\[DISTRIBUTION_GROUP\] read scope=(?:workspace|channel):\S+ group=(\S+) published=false base=none active=\d+ user=\S+ devices=0/,
+    ],
+    [
+      'served',
+      /\[CHANNEL_GRAINE\] served channel=\S+ user=\S+ group=(\S+) published=false base=none active=\d+ devices=0$/,
+    ],
   ];
   const keyOf = (l) => {
     for (const [kind, re] of FIRST_LOOKS) {
@@ -1929,157 +1990,170 @@ export function namesOnlyOthers(line, subjects) {
   return !ids.some((id) => subjects.some((s) => id.startsWith(s) || s.startsWith(id)));
 }
 
-export function srvReport(read, since = '10m', { raw = false, shapes = false, subjects = [], row = null } = {}) {
-const result = {};
-let clean = true;
+export function srvReport(
+  read,
+  since = '10m',
+  { raw = false, shapes = false, subjects = [], row = null } = {}
+) {
+  const result = {};
+  let clean = true;
 
-const isThirdParty = (line) => namesOnlyOthers(line, subjects);
+  const isThirdParty = (line) => namesOnlyOthers(line, subjects);
 
-for (const service of SERVICES) {
-  let lines;
-  try {
-    lines = read(service, since);
-  } catch (e) {
-    // AN UNREACHABLE SERVICE IS NOT A QUIET ONE. Returning `[]` here would report a torn-down
-    // container as a clean window, which is the exact substitution this whole harness exists to
-    // refuse: an instrument answering about itself while reading as an answer about the system.
-    result[service] = { unreachable: String(e.message || e).slice(0, 200) };
-    clean = false;
-    continue;
-  }
-
-  // THE HOURLY COMMIT REPORT IS NO ROW'S (`commitreport.mjs`): it describes the whole estate over the
-  // last hour, so the row the clock strikes in is not its subject (DEV-6, alpha.6, 2026-10-26). Lifted
-  // out before anything is judged, counted here, and judged once per run by `archive/hourlyread.mjs`.
-  const hourly = lines.filter((l) => COMMIT_REPORT_TAG.test(l));
-  lines = lines.filter((l) => !COMMIT_REPORT_TAG.test(l));
-
-  // PARTITION BEFORE CLASSIFYING. `foreign` is kept whole and reported; only `lines` is judged.
-  const foreign = lines.filter(isThirdParty);
-  lines = lines.filter((l) => !isThirdParty(l));
-
-  /**
-   * A MULTI-LINE DUMP IS ONE EVENT, AND COUNTING ITS LINES BURIES EVERYTHING ELSE.
-   *
-   * The READ run of 2026-08-15 reported `core-service` NOT CLEAN with **5 540 unexplained lines**.
-   * There were ELEVEN events: `[AvatarService] Error fetching avatar`, each followed by axios
-   * printing the whole Node socket object - `at internalConnectMultiple`, `Symbol(kCapture): false`,
-   * three hundred lines of `},`. Every one of those counted as its own unexplained line, so a single
-   * unreachable avatar host made the service's entire window unreadable and would have hidden a real
-   * line anywhere inside it. That is rule 11 from the other end: a count that is not a count.
-   *
-   * A DUMP RUNS UNTIL THE NEXT RECORD STARTS - it is not a set of shapes to enumerate. Listing the
-   * shapes was the first attempt and it failed for a reason worth keeping: one `at ...` frame in
-   * eleven hundred that the list did not anticipate ended the run, and the ~500 lines after it were
-   * counted individually again. A rule that has to predict every line of a `util.inspect` of a TLS
-   * socket is a rule that will be wrong on the next library.
-   *
-   * So the only judgement is `RECORD_START`, and everything between an error and the next record
-   * belongs to that error. It covers Nest's prefix, an ISO date or a bare clock, a level token, and
-   * a `[UPPER_CASE]` tag - the last because the Rust services log that way, and without it an error
-   * in `chat-gateway` would swallow the `[HISTORY_REQ]` lines that followed it.
-   *
-   * CAPPED AND REPORTED, because absorbing without a bound is how a rule meant to stop noise starts
-   * hiding signal: a service whose format is not recognised here would otherwise lose the remainder
-   * of its window to its first error. `dumpLinesCollapsed` goes in the result so the collapse is
-   * never silent - rule 11 applies to what an instrument removes as much as to what it truncates.
-   */
-  const RECORD_START = /^\s*(\[Nest\]|\d{4}-\d{2}-\d{2}|\d{2}:\d{2}:\d{2}|\[[A-Z][A-Z_0-9]*\]|\[?(INFO|WARN|WARNING|ERROR|ERRO|DEBUG|TRACE|FATAL)\b)/;
-  const MAX_DUMP = 2000;
-  const collapsed = [];
-  let dumpRun = 0;
-  for (const l of lines) {
-    const isErr = /\bERROR\b|\bERRO\b|\bERR!\b/.test(l);
-    if (dumpRun > 0 && !RECORD_START.test(l) && dumpRun < MAX_DUMP) {
-      dumpRun++;
+  for (const service of SERVICES) {
+    let lines;
+    try {
+      lines = read(service, since);
+    } catch (e) {
+      // AN UNREACHABLE SERVICE IS NOT A QUIET ONE. Returning `[]` here would report a torn-down
+      // container as a clean window, which is the exact substitution this whole harness exists to
+      // refuse: an instrument answering about itself while reading as an answer about the system.
+      result[service] = { unreachable: String(e.message || e).slice(0, 200) };
+      clean = false;
       continue;
     }
-    dumpRun = isErr ? 1 : 0;
-    collapsed.push(l);
+
+    // THE HOURLY COMMIT REPORT IS NO ROW'S (`commitreport.mjs`): it describes the whole estate over the
+    // last hour, so the row the clock strikes in is not its subject (DEV-6, alpha.6, 2026-10-26). Lifted
+    // out before anything is judged, counted here, and judged once per run by `archive/hourlyread.mjs`.
+    const hourly = lines.filter((l) => COMMIT_REPORT_TAG.test(l));
+    lines = lines.filter((l) => !COMMIT_REPORT_TAG.test(l));
+
+    // PARTITION BEFORE CLASSIFYING. `foreign` is kept whole and reported; only `lines` is judged.
+    const foreign = lines.filter(isThirdParty);
+    lines = lines.filter((l) => !isThirdParty(l));
+
+    /**
+     * A MULTI-LINE DUMP IS ONE EVENT, AND COUNTING ITS LINES BURIES EVERYTHING ELSE.
+     *
+     * The READ run of 2026-08-15 reported `core-service` NOT CLEAN with **5 540 unexplained lines**.
+     * There were ELEVEN events: `[AvatarService] Error fetching avatar`, each followed by axios
+     * printing the whole Node socket object - `at internalConnectMultiple`, `Symbol(kCapture): false`,
+     * three hundred lines of `},`. Every one of those counted as its own unexplained line, so a single
+     * unreachable avatar host made the service's entire window unreadable and would have hidden a real
+     * line anywhere inside it. That is rule 11 from the other end: a count that is not a count.
+     *
+     * A DUMP RUNS UNTIL THE NEXT RECORD STARTS - it is not a set of shapes to enumerate. Listing the
+     * shapes was the first attempt and it failed for a reason worth keeping: one `at ...` frame in
+     * eleven hundred that the list did not anticipate ended the run, and the ~500 lines after it were
+     * counted individually again. A rule that has to predict every line of a `util.inspect` of a TLS
+     * socket is a rule that will be wrong on the next library.
+     *
+     * So the only judgement is `RECORD_START`, and everything between an error and the next record
+     * belongs to that error. It covers Nest's prefix, an ISO date or a bare clock, a level token, and
+     * a `[UPPER_CASE]` tag - the last because the Rust services log that way, and without it an error
+     * in `chat-gateway` would swallow the `[HISTORY_REQ]` lines that followed it.
+     *
+     * CAPPED AND REPORTED, because absorbing without a bound is how a rule meant to stop noise starts
+     * hiding signal: a service whose format is not recognised here would otherwise lose the remainder
+     * of its window to its first error. `dumpLinesCollapsed` goes in the result so the collapse is
+     * never silent - rule 11 applies to what an instrument removes as much as to what it truncates.
+     */
+    const RECORD_START =
+      /^\s*(\[Nest\]|\d{4}-\d{2}-\d{2}|\d{2}:\d{2}:\d{2}|\[[A-Z][A-Z_0-9]*\]|\[?(INFO|WARN|WARNING|ERROR|ERRO|DEBUG|TRACE|FATAL)\b)/;
+    const MAX_DUMP = 2000;
+    const collapsed = [];
+    let dumpRun = 0;
+    for (const l of lines) {
+      const isErr = /\bERROR\b|\bERRO\b|\bERR!\b/.test(l);
+      if (dumpRun > 0 && !RECORD_START.test(l) && dumpRun < MAX_DUMP) {
+        dumpRun++;
+        continue;
+      }
+      dumpRun = isErr ? 1 : 0;
+      collapsed.push(l);
+    }
+    const dumpLines = lines.length - collapsed.length;
+    lines = collapsed;
+
+    // THE 1.4.1 LINES ARE JUDGED BY THE ROW BEFORE ANY OTHER RULE (`ROW_RULES`): the broad NOTABLE
+    // and the non-gating WARN bucket would otherwise take them in every row alike.
+    const windowLines = lines;
+    const expected = [];
+    const outOfRow = [];
+    lines = lines.filter((l) => {
+      const v = rowVerdict(l, row);
+      if (!v) return true;
+      if (v.expected) expected.push(l);
+      else outOfRow.push(`${l}  <- ${v.reason}`);
+      return false;
+    });
+
+    const severe = lines.filter((l) => SEVERE.some((r) => r.test(l)));
+    const isError = (l) => /\bERROR\b|\bERRO\b|\bERR!\b/.test(l) && !severe.includes(l);
+    const errors = lines.filter(isError);
+    const warnings = lines.filter((l) => /\bWARN\b/.test(l));
+    const notable = lines.filter((l) => NOTABLE.some((r) => r.test(l)));
+    const unexplained = lines.filter(
+      (l) =>
+        !BENIGN.some((r) => r.test(l)) &&
+        !severe.includes(l) &&
+        !errors.includes(l) &&
+        !warnings.includes(l) &&
+        !notable.includes(l)
+    );
+
+    // A 404 ON A PATH THE APPLICATION CANNOT OWN is a scanner's guess, whatever its spelling: reported
+    // as notable, never gating. A 404 on an owned path stays in `unexplained`. See `ownedpaths.mjs`.
+    const owned = ownedPaths();
+    for (const l of unexplained.filter((x) => isForeign404(x, owned))) {
+      notable.push(...unexplained.splice(unexplained.indexOf(l), 1));
+    }
+
+    // A group's FIRST LOOK is narration; a SECOND one is the race. See `settleFirstLooks`.
+    for (const l of settleFirstLooks(unexplained)) {
+      notable.push(...unexplained.splice(unexplained.indexOf(l), 1));
+    }
+
+    const ok =
+      severe.length === 0 &&
+      errors.length === 0 &&
+      unexplained.length === 0 &&
+      outOfRow.length === 0;
+    clean &&= ok;
+    // EVERY TRUNCATED BUCKET CARRIES ITS OWN COUNT. `errors.slice(0, 40).length` is 40 whether the
+    // window held 40 errors or nine hundred, and that number was going into the summary line a reader
+    // uses to decide whether to look - a cap reading as a measurement.
+    result[service] = {
+      lines: windowLines.length,
+      clean: ok,
+      // REPORTED, NEVER SILENT: a collapse that is not stated is indistinguishable from a window that
+      // was quiet, and the whole point of the rule above is that a suppressed count misleads.
+      ...(dumpLines && { dumpLinesCollapsed: dumpLines }),
+      // NOT GATING HERE, NEVER SILENT: the run's `hourlyread.mjs` is where these are judged.
+      ...(hourly.length && { hourlyCommitReportCount: hourly.length }),
+      ...(severe.length && { severeCount: severe.length, severe: severe.slice(0, 40) }),
+      ...(errors.length && { errorCount: errors.length, errors: errors.slice(0, 40) }),
+      ...(warnings.length && { warningCount: warnings.length, warnings: warnings.slice(0, 20) }),
+      ...(notable.length && {
+        notableCount: notable.length,
+        notable: notable.slice(0, 10),
+        ...(shapes && { notableAll: notable }),
+      }),
+      // A ROW'S OWN LINES ARE REPORTED, NEVER SILENT; ANOTHER ROW'S GATE (`ROW_RULES`).
+      ...(expected.length && {
+        row,
+        expectedCount: expected.length,
+        expected: expected.slice(0, 20),
+      }),
+      ...(outOfRow.length && { outOfRowCount: outOfRow.length, outOfRow: outOfRow.slice(0, 40) }),
+      ...(unexplained.length && {
+        unexplainedCount: unexplained.length,
+        unexplained: unexplained.slice(0, 40),
+        ...(shapes && { unexplainedAll: unexplained }),
+      }),
+      // OUT OF THE GATE, NOT OUT OF THE RECORD. A stranger's traffic cannot fail our check, but a
+      // window that silently dropped it would hide a platform-wide event behind a green run.
+      ...(foreign.length && {
+        thirdPartyCount: foreign.length,
+        thirdParty: foreign.slice(0, 20),
+        ...(shapes && { thirdPartyAll: foreign }),
+      }),
+      ...(raw && { raw: windowLines }),
+    };
   }
-  const dumpLines = lines.length - collapsed.length;
-  lines = collapsed;
 
-  // THE 1.4.1 LINES ARE JUDGED BY THE ROW BEFORE ANY OTHER RULE (`ROW_RULES`): the broad NOTABLE
-  // and the non-gating WARN bucket would otherwise take them in every row alike.
-  const windowLines = lines;
-  const expected = [];
-  const outOfRow = [];
-  lines = lines.filter((l) => {
-    const v = rowVerdict(l, row);
-    if (!v) return true;
-    if (v.expected) expected.push(l);
-    else outOfRow.push(`${l}  <- ${v.reason}`);
-    return false;
-  });
-
-  const severe = lines.filter((l) => SEVERE.some((r) => r.test(l)));
-  const isError = (l) => /\bERROR\b|\bERRO\b|\bERR!\b/.test(l) && !severe.includes(l);
-  const errors = lines.filter(isError);
-  const warnings = lines.filter((l) => /\bWARN\b/.test(l));
-  const notable = lines.filter((l) => NOTABLE.some((r) => r.test(l)));
-  const unexplained = lines.filter(
-    (l) =>
-      !BENIGN.some((r) => r.test(l)) &&
-      !severe.includes(l) &&
-      !errors.includes(l) &&
-      !warnings.includes(l) &&
-      !notable.includes(l)
-  );
-
-  // A 404 ON A PATH THE APPLICATION CANNOT OWN is a scanner's guess, whatever its spelling: reported
-  // as notable, never gating. A 404 on an owned path stays in `unexplained`. See `ownedpaths.mjs`.
-  const owned = ownedPaths();
-  for (const l of unexplained.filter((x) => isForeign404(x, owned))) {
-    notable.push(...unexplained.splice(unexplained.indexOf(l), 1));
-  }
-
-  // A group's FIRST LOOK is narration; a SECOND one is the race. See `settleFirstLooks`.
-  for (const l of settleFirstLooks(unexplained)) {
-    notable.push(...unexplained.splice(unexplained.indexOf(l), 1));
-  }
-
-  const ok = severe.length === 0 && errors.length === 0 && unexplained.length === 0 && outOfRow.length === 0;
-  clean &&= ok;
-  // EVERY TRUNCATED BUCKET CARRIES ITS OWN COUNT. `errors.slice(0, 40).length` is 40 whether the
-  // window held 40 errors or nine hundred, and that number was going into the summary line a reader
-  // uses to decide whether to look - a cap reading as a measurement.
-  result[service] = {
-    lines: windowLines.length,
-    clean: ok,
-    // REPORTED, NEVER SILENT: a collapse that is not stated is indistinguishable from a window that
-    // was quiet, and the whole point of the rule above is that a suppressed count misleads.
-    ...(dumpLines && { dumpLinesCollapsed: dumpLines }),
-    // NOT GATING HERE, NEVER SILENT: the run's `hourlyread.mjs` is where these are judged.
-    ...(hourly.length && { hourlyCommitReportCount: hourly.length }),
-    ...(severe.length && { severeCount: severe.length, severe: severe.slice(0, 40) }),
-    ...(errors.length && { errorCount: errors.length, errors: errors.slice(0, 40) }),
-    ...(warnings.length && { warningCount: warnings.length, warnings: warnings.slice(0, 20) }),
-    ...(notable.length && {
-      notableCount: notable.length,
-      notable: notable.slice(0, 10),
-      ...(shapes && { notableAll: notable }),
-    }),
-    // A ROW'S OWN LINES ARE REPORTED, NEVER SILENT; ANOTHER ROW'S GATE (`ROW_RULES`).
-    ...(expected.length && { row, expectedCount: expected.length, expected: expected.slice(0, 20) }),
-    ...(outOfRow.length && { outOfRowCount: outOfRow.length, outOfRow: outOfRow.slice(0, 40) }),
-    ...(unexplained.length && {
-      unexplainedCount: unexplained.length,
-      unexplained: unexplained.slice(0, 40),
-      ...(shapes && { unexplainedAll: unexplained }),
-    }),
-    // OUT OF THE GATE, NOT OUT OF THE RECORD. A stranger's traffic cannot fail our check, but a
-    // window that silently dropped it would hide a platform-wide event behind a green run.
-    ...(foreign.length && {
-      thirdPartyCount: foreign.length,
-      thirdParty: foreign.slice(0, 20),
-      ...(shapes && { thirdPartyAll: foreign }),
-    }),
-    ...(raw && { raw: windowLines }),
-  };
-}
-
-return { since, clean, ...result };
+  return { since, clean, ...result };
 }
 
 /**
@@ -2164,7 +2238,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const wantShapes = process.argv.includes('--shapes');
   // `--subjects <prefix,prefix>` partitions the window by user, exactly as `run.mjs` does from the
   // preflight. Omit it and nothing is forgiven - an unpartitioned window judges every line.
-  const subjects = String(flag('subjects', '')).split(',').map((s) => s.trim()).filter(Boolean);
+  const subjects = String(flag('subjects', ''))
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   // THE ESTATE IS REACHED ONLY WHEN THIS FILE IS RUN AS A COMMAND. `estate.mjs` reads `names.mjs`,
   // which is gitignored because this repository is PUBLIC - so a STATIC import here would make this
   // module unimportable on a fresh checkout, and `srvclassify-selftest.mjs` takes four rule lists and
