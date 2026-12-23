@@ -19,8 +19,7 @@ export const DEMO_PIN = '123456';
 
 /**
  * Chrome flags that make the rasteriser deterministic: software drawing, no sub-pixel text, no font
- * hinting, one colour profile, every compositor stage finished before a frame is drawn. Without them
- * two runs of the same build differ by a rounding of one level in a few pixels.
+ * hinting, one colour profile. Without them two runs of the same build differ by a rounding of one level in a few pixels.
  */
 export const RASTER_FLAGS = [
   '--disable-gpu',
@@ -46,9 +45,10 @@ export const RASTER_FLAGS = [
   '--disable-lcd-text',
   '--font-render-hinting=none',
   '--force-color-profile=srgb',
+  // NOT `--run-all-compositor-stages-before-draw`: it is dropped on purpose (2026-12-23), a capture
+  // stalled on a Linux runner with it and the raster flags here already pin the picture.
   '--disable-partial-raster',
   '--disable-low-res-tiling',
-  '--run-all-compositor-stages-before-draw',
   '--disable-checker-imaging',
   '--disable-image-animation-resync',
   // Chrome's own log on stderr, kept in a file and quoted when a picture never comes (see `captureScreenshot`).
