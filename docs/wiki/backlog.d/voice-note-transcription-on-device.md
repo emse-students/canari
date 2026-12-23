@@ -1,6 +1,6 @@
 ## A "Transcrire" action on voice notes, transcribed on the device only (owner, 2026-12-16)
 
-target: 1.12.3
+target: 1.12.4
 
 **Decided by the owner on 2026-12-16:** a voice note, received or sent, gets a "Transcrire" action.
 The transcription runs ON THE DEVICE and nowhere else
@@ -16,8 +16,7 @@ serves `/transcription/` unlogged). The kit ships DARK (266 MB in the image, one
 
 **What is left**
 
-- **Flip the switch** (`features.ts`, one line) once an alpha is on dev, `/transcription/v2/` answers
-  200 for each manifest file, and the reading below has passed.
+- **Flip the switch** (`features.ts`, one line) once the reading below has passed. Dev (`1.12.3-alpha.2`) answers 200 for each of the 8 manifest files under `/transcription/v2/` (read 2026-12-23, HEAD), so that half of the condition holds.
 - **Readings owed on a phone browser** (Chrome Android, Safari iOS): the 266 MB download, a short and
   a long note, memory, a spontaneous note's accuracy, cancel, offline after the download, removing the
   model, and a note deleted for everyone loses its text.
