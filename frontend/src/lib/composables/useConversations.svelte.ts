@@ -2605,6 +2605,9 @@ export function useConversations() {
           const view = await fetchGroupRosterView(ctx.ensureMls(), id, opts);
           // A fresher read of this group started meanwhile (a write happened): its answer wins.
           if (!isCurrent()) return;
+          // The user moved to another conversation while this read ran: the shared list is now
+          // that conversation's, and group A's people must not land in group B's @mention picker.
+          if (groupMembersFor !== id) return;
           groupMembers = view.members;
           groupMembersWithoutDevice = view.withoutDevice;
           groupMembersJoining = view.joining;
@@ -2618,7 +2621,8 @@ export function useConversations() {
           const verdict = rosterReadVerdict(id, e);
           console[verdict.level](verdict.line);
           // Only an authoritative answer replaces the list: no answer (a weak network) keeps the last one.
-          if (verdict.replaceList) {
+          // ...and only while this conversation's list is still the one shown.
+          if (verdict.replaceList && groupMembersFor === id) {
             groupMembers = [];
             groupMembersWithoutDevice = [];
             groupMembersJoining = [];
