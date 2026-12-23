@@ -1,47 +1,25 @@
 ## Mail client: lots, eligibility readings, reactions, design benchmark and notification face
 
-target: 1.12.3
+target: 1.12.4
 
 _Consolidated by chantier (owner decision, 14 December 2026): each section below is a former entry of this area, its substance unchanged. Readings that carry the `Reading owed - ` title stay separate entries._
 
 ### The mail client for the school mailbox (Partage), in four lots (owner, 2026-11-27)
 
 
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-**Decided by the owner on 2026-11-27**, with the mockups validated the same day. The design, the
-charter citations, the twelve decisions and every measurement are on [mail-client](../mail-client.md),
-the only copy.
-
-**The four lots are built and shipped** (transport, the Zimbra client, the screens, Android notifications;
-[mail-client](../mail-client.md#the-lots)). What no phone or production reading has closed yet is the three
-sections below and the eligibility readings.
-
-**Lot 0 (the design) ships inside lot 1's pull request** (#4198, lead, 2026-11-28: no standalone docs
-pull request). The production relay is on from this change (`compute_mail_relay_enabled` unconditional, 2026-12-08). The lead then switches `mail_mode` on for everyone by itself once the stable carries it, watches Partage refusals for 48 h and switches off if needed (owner, 2026-12-05).
-The RENATER per-IP limits and the D2 re-measure were dropped (owner, 2026-12-05, [decisions](../decisions/owner-decisions-of-2026-12-05.md)). Owed after the stable that applies the claim: [the eligibility readings](mail-client-for-the-school-mailbox.md#the-mail-eligibility-readings-owed-once-lot-1-and-its-claim-ship-real-miconnect-sign-ins-and-the-activer-le-mail-button-lead-2026-11-28).
+The design, the decisions and every measurement are on [mail-client](../mail-client.md), the only copy. The four lots (transport, the Zimbra client, the screens, Android notifications) are built and shipped, and the production relay and `mail_mode` are on (`/api/version` reports `mail: on`). What no phone or production reading has closed yet is the sections below.
 
 ### The mail eligibility readings, owed once lot 1 and its claim ship: real MiConnect sign-ins and the "Activer le mail" button (lead, 2026-11-28)
 
 
-_2026-12-10: retargeted from `1.10.1`: that version holds the work in flight and the P1 entries only (owner, 2026-12-10)._
-
-_2026-12-09: moved to 1.10.1 (was 1.10.0; 1.10.0 holds in-flight work only)._
-
-**Not a `Reading owed` entry yet, on purpose**: a reading targets the earliest version, and none of
-this can be read before lot 1 merges and the stable that applies its blueprint ships - both planned
-in `1.10.0`. Once that stable is out, this entry becomes a `Reading owed - ` entry in the next
-version.
+**Not a `Reading owed` entry, on purpose**: the readings below need real MiConnect sign-ins with the claim applied ([mail-client-transport](../mail-client-transport.md#eligibility); the relay and the Mail switch are on, `/api/version` says `mail: on`), so they are read on production by the lead and are not a gate on a stable.
 
 **What is built** (lot 1, #4198; [eligibility](../mail-client-transport.md#eligibility)): MiConnect's
 `school_mail` claim for CAS-created accounts on `etu.emse.fr` and `emse.fr`, stored by core-service as
 `users."mailClass"` only from a sign-in GRANTED the scope, and the device's copy of the address for the
-mail sign-in's prefill. The blueprint reaches MiConnect at a stable; until then every class is NULL and
-the relay refuses everyone (4005), which is the expected state.
+mail sign-in's prefill. 
 
-**The readings that close it**, after the stable that applies the blueprint, on the estate it applied to:
+**The readings that close it**, on production:
 
 1. **A CAS student account** signs in from a client that asks for the scope: its `mailClass` is
    `student`, and the device holds its `@etu.emse.fr` address.
@@ -59,7 +37,7 @@ the relay refuses everyone (4005), which is the expected state.
    written into [D7](../mail-client-transport.md#d7---the-typed-errors); if it is `AUTH_FAILED`, D8 is
    re-designed on a fact that does separate the two (a pull request, not a note).
 
-Read on dev first if the blueprint is applied there; the production reading closes the entry.
+The production reading closes the entry (production access: the lead).
 
 ### P3 - Mail reactions: sending one, and the dev readings of receiving them
 

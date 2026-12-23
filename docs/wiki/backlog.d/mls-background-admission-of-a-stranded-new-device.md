@@ -1,6 +1,6 @@
 ## P2 - A new device stranded in many groups: the background admits only a few at a time (stale base and burst pace left)
 
-target: 1.12.3
+target: 1.12.4
 
 Found by step 2 of the WP-W4 reading (Mi 9T, dev, 2026-12-19). A device signed in as new was waiting in 42 groups; the Mi's background admissions (`processWelcomeRequestBackground`, driven by envelope wakes) accepted 6 of 42 in the best run. The rest ended in:
 
@@ -11,7 +11,7 @@ Processing also stalled while the app was killed, until the app was opened. Noth
 
 **Done (2026-12-19, owner's decision)** - slice A and the kept warm hold: an unreachable add lock or key-package fetch, and a warm-process refusal, no longer end the wake; the request is held and replayed by an event, so the admission completes at the next open at the latest ([built](../services/chat-delivery-mls-background-welcome.md#a-request-that-could-not-run-is-kept-never-dropped-2026-12-19), [decision](../decisions/2026-12-19/a-warm-phone-keeps-an-admission-for-the-next-open.md)). Staging on a warm process's live manager is REFUSED by the owner and is not to be reopened.
 
-**Left, retargeted to `1.12.2` (C, D):**
+**Left (C, D):**
 
 - **C - the stale base.** An `epoch_mismatch` from a state the group left. The wiki rule is "the background never catches a stale group up"; whether a cold background run may catch up (an ephemeral catch-up before the prepare, written under the compare-and-swap) is the open design question. It may shrink once the unreachable lock is held and replayed.
 - **D - the pace of a burst of 42.** Each wake loads and decrypts `mls.bin` on its own. The principled form is one serialised drain pass per wake from the server's pending list, one load, a fixed order, stopped by the wake lock's budget and the rest handed to the held replay. Needs an Opus design.
