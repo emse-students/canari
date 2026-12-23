@@ -62,7 +62,10 @@
   the feed's panel did, by 16px, on every scroll from the top. It carries its own `md` step, so
   writing one here as a utility would put the number in two places again.
 -->
-<div class="flex gap-6 px-4 py-(--page-column-top) md:px-8 {fill ? 'min-h-full' : ''}">
+<div
+  class="flex gap-6 px-4 py-(--page-column-top) md:px-8 {fill ? 'min-h-full' : ''}"
+  data-page-column
+>
   <div class="min-w-0 flex-1">
     <div
       class="mx-auto w-full {PAGE_WIDTHS[width]} {still ? '' : 'animate-rise-in'} {fill

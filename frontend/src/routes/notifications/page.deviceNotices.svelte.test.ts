@@ -212,8 +212,8 @@ describe('a refused own device', () => {
 });
 
 describe('/notifications, scrollbar gutter', () => {
-  it('opts its scroller into a stable gutter, so a filter that shortens the list moves nothing', async () => {
+  it('draws its page column, which reserves the scrollbar gutter, so a filter that shortens the list moves nothing', async () => {
     const target = await render();
-    expect(target.querySelector('[data-scrollbar-gutter-stable]')).not.toBeNull();
+    expect(target.querySelector('[data-page-column]')).not.toBeNull();
   });
 });
