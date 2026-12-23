@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Crown, RefreshCw, ShieldCheck, Smartphone, UserPlus } from '@lucide/svelte';
+  import { CircleHelp, Crown, RefreshCw, ShieldCheck, Smartphone, UserPlus } from '@lucide/svelte';
   import { page } from '$app/state';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
   import PageHeader from '$lib/components/layout/PageHeader.svelte';
@@ -8,6 +8,7 @@
   import ShownCode from '$lib/components/vss/referent/ShownCode.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import CheckboxGroup from '$lib/components/ui/CheckboxGroup.svelte';
+  import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
@@ -22,6 +23,12 @@
     spaceFailure,
   } from '$lib/vss/referent/wording';
   import { signedName } from '$lib/vss/wording';
+  import {
+    fingerprintIfJudged,
+    groupedHex,
+    shortFingerprint,
+    type Fingerprint,
+  } from '$lib/vss/pinText';
 
   /**
    * THE TEAM, judged on this phone from the signed chain: who is in post, what waits for a second
@@ -65,6 +72,11 @@
     return profile
       ? m.vss_ref_server_name({ name: profile })
       : m.vss_referent_unnamed({ ref: account.slice(0, 6) });
+  }
+
+  /** A name only the profile vouches for: no colleague signed one yet. */
+  function unconfirmed(account: string): boolean {
+    return signedName(account, team.document) === null && Boolean(profileNames[account]);
   }
 
   async function learnNames(): Promise<void> {
@@ -205,6 +217,36 @@
     await run({ kind: 'remove-own-device', device });
   }
 
+  /**
+   * THE FINGERPRINT the root compares with the pin tool's output before a release carries it
+   * (docs/wiki/vss-first-scheme.md). Computed from the served chain, and shown only when the checkpoint
+   * agrees with the head this phone judged: a disagreement is logged and nothing is drawn.
+   */
+  let fingerprint = $state<Fingerprint | null>(null);
+  $effect(() => {
+    const length = view?.length;
+    const head = view?.head;
+    const chain = team.served;
+    if (!length || !head || chain.length < length) {
+      fingerprint = null;
+      return;
+    }
+    // A result that arrives after the view moved on is stale: the cleanup drops it.
+    let current = true;
+    fingerprintIfJudged(id, chain, length, head, (line) => Log.d('VSS', line)).then(
+      (f) => {
+        if (current) fingerprint = f;
+      },
+      (e) => {
+        Log.d('VSS', 'the fingerprint could not be computed', e);
+        if (current) fingerprint = null;
+      }
+    );
+    return () => {
+      current = false;
+    };
+  });
+
   onMount(() => void load());
 </script>
 
@@ -277,6 +319,25 @@
         {/if}
       </section>
 
+      {#if fingerprint}
+        <section class="space-y-2" data-testid="vss-fingerprint">
+          <div class="flex items-center gap-1">
+            <h2 class="text-text-main font-bold">{m.vss_ref_pin_title()}</h2>
+            <InfoTip label={m.vss_ref_pin_title()} text={m.vss_ref_pin_tip()} />
+          </div>
+          <p class="text-text-main font-mono text-sm break-words select-all">
+            {shortFingerprint(fingerprint)}
+          </p>
+          <details class="text-text-muted text-xs">
+            <summary>{m.vss_ref_pin_full()}</summary>
+            <p class="font-mono break-words select-all">{groupedHex(fingerprint.genesis)}</p>
+            <p class="font-mono break-words select-all">
+              {fingerprint.length} - {groupedHex(fingerprint.hash)}
+            </p>
+          </details>
+        </section>
+      {/if}
+
       {#if view.proposals.length > 0}
         <section class="space-y-3">
           <h2 class="text-text-main font-bold">{m.vss_ref_proposals()}</h2>
@@ -342,6 +403,15 @@
             <li class="border-cn-border bg-cn-surface space-y-3 rounded-2xl border p-4">
               <p class="text-text-main flex flex-wrap items-center gap-2 font-bold">
                 {nameOf(referent.account)}
+                {#if unconfirmed(referent.account)}
+                  <span
+                    title={m.vss_ref_unconfirmed_name()}
+                    role="img"
+                    aria-label={m.vss_ref_unconfirmed_name()}
+                  >
+                    <CircleHelp size={14} class="text-text-muted" />
+                  </span>
+                {/if}
                 {#if referent.root}
                   <span class="text-accent inline-flex items-center gap-1 text-xs">
                     <Crown size={14} />{m.vss_ref_root()}

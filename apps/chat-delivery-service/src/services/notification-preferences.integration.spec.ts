@@ -70,19 +70,13 @@ maybe('the disabled categories merge (PostgreSQL)', () => {
       'forms',
       'gallery',
       'posts',
-      'referent_activity',
       'suggestions',
     ]);
   });
 
   it('an account with no row: Suggestions in the app ON, its push OFF ("Deux niveaux", owner 2026-11-11)', async () => {
     expect(await readSwitchesStrict(ds.manager, 'nobody')).toEqual({ disabled: [], enabled: [] });
-    expect(await pushOff('nobody')).toEqual([
-      'booking_managers',
-      'gallery',
-      'referent_activity',
-      'suggestions',
-    ]);
+    expect(await pushOff('nobody')).toEqual(['booking_managers', 'gallery', 'suggestions']);
   });
 
   it('the push is sent only when turned on AND the category is not off in the app', async () => {
@@ -91,7 +85,7 @@ maybe('the disabled categories merge (PostgreSQL)', () => {
       'u0',
       [],
       [],
-      ['booking_managers', 'gallery', 'referent_activity', 'suggestions']
+      ['booking_managers', 'gallery', 'suggestions']
     );
     // Every opt-in push turned on (the MiGallery photos notice, `gallery`, is one of them): none is off.
     expect(await pushOff('u0')).toEqual([]);
@@ -101,7 +95,7 @@ maybe('the disabled categories merge (PostgreSQL)', () => {
       'u0',
       ['suggestions'],
       [],
-      ['booking_managers', 'gallery', 'referent_activity', 'suggestions']
+      ['booking_managers', 'gallery', 'suggestions']
     );
     expect(await pushOff('u0')).toEqual(['suggestions']);
   });

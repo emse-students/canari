@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import { onDestroy, onMount, tick } from 'svelte';
   import { ArrowLeft, ArrowRight, Check, KeyRound, Lock, Send } from '@lucide/svelte';
   import { resolve } from '$app/paths';
@@ -319,15 +320,20 @@
         <section class="border-cn-border bg-cn-surface rounded-2xl border p-5">
           <h2 class="text-text-main flex items-center gap-2 text-lg font-bold">
             <Lock size={18} class="shrink-0" />{m.vss_privacy_title()}
+            <InfoTip
+              label={m.vss_privacy_title()}
+              text={[
+                m.vss_privacy_readers(),
+                m.vss_privacy_anonymous(),
+                m.vss_privacy_code(),
+                ...(isTauriRuntime() ? [] : [m.vss_privacy_web()]),
+              ].join(' ')}
+            />
           </h2>
-          <ul class="text-text-main mt-3 list-disc space-y-2 pl-5 text-sm">
-            <li>{m.vss_privacy_readers()}</li>
-            <li>{m.vss_privacy_anonymous()}</li>
-            <li>{m.vss_privacy_code()}</li>
-            {#if !isTauriRuntime()}
-              <li>{m.vss_privacy_device()}</li>
-              <li>{m.vss_privacy_web()}</li>
-            {/if}
+          <!-- What must be read to act safely stays visible, one short line each (charter, principle 1). -->
+          <ul class="text-text-main mt-3 list-disc space-y-1 pl-5 text-sm">
+            <li>{m.vss_privacy_identify()}</li>
+            {#if !isTauriRuntime()}<li>{m.vss_privacy_device()}</li>{/if}
           </ul>
           <div class="border-cn-border mt-5 border-t pt-4">
             <ReaderList people={scheme.people} {nameOf} title={m.vss_referents()} />
@@ -367,7 +373,7 @@
       {@render stepTitle(m.vss_step_readers())}
       {@render listChanged()}
       <section class="border-cn-border bg-cn-surface rounded-2xl border p-5">
-        <p class="text-text-muted mb-4 text-sm">{m.vss_readers_hint()}</p>
+        <InfoTip label={m.vss_info_label()} text={m.vss_readers_hint()} />
         <ReaderChoice {scheme} {nameOf} bind:excluded bind:kept />
         <p class="text-text-muted mt-4 text-sm">{m.vss_readers_later()}</p>
       </section>

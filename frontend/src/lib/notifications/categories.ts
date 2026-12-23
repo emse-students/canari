@@ -38,7 +38,6 @@ export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 export const OPT_IN_CATEGORIES: readonly NotificationCategory[] = [
   'suggestions',
   'booking_managers',
-  'referent_activity',
   'gallery',
 ];
 
@@ -49,14 +48,13 @@ export const OPT_IN_CATEGORIES: readonly NotificationCategory[] = [
  */
 export const PUSH_ONLY_CATEGORIES: readonly NotificationCategory[] = [
   'booking_managers',
-  'referent_activity',
   'gallery',
 ];
 
 /**
  * The categories the GENERAL notification settings do not draw, because their switch lives in the
  * place that concerns them (owner, 2026-12-19): `referent_activity`, the neutral "new activity" push
- * of a VSS referent, is switched on the referents' home page (`/vss/referents`) - a screen only a
+ * of a VSS referent, is switched on the referents' home page, ON until switched off (owner, 2026-12-23, an ordinary opt-out category) (`/vss/referents`) - a screen only a
  * referent reaches - so the settings everyone opens say nothing of the scheme. The server and the
  * store still know the category; only the settings section skips it.
  */

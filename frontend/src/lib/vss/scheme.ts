@@ -48,7 +48,10 @@ export async function loadScheme(id: string, held?: Scheme | null): Promise<Sche
   if (held) judged(() => referents.check_continues(held.referents));
   const pin = SCHEME_PINS[id.toLowerCase()];
   if (pin) judged(() => referents.check_pin(pin.genesis, pin.length, pin.hash));
-  else if (!demonstration) throw new VssError('untrusted');
+  else if (!demonstration) {
+    Log.d('VSS', 'a scheme no pin of this release vouches for: not open to deposits here');
+    throw new VssError('not-pinned');
+  }
   const hash = referents.form();
   if (hash !== undefined && answer.document === null) throw new VssError('document');
   const people = referents.list() as Referent[];

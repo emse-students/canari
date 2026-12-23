@@ -73,6 +73,8 @@ the owner's go, or a reason to set that row back to `false` for the cut.
 production check cannot be a `Reading owed` entry (see above): after `1.12.1` deployed,
 `GET https://canari.emse.fr/api/public/vss/dispositifs` must answer `200` with an empty list.
 
+**The first real scheme (owner, 2026-12-23): the ordered runbook, the fingerprint screen on the root's Team page and `tools/vss-pin` are built ([vss-first-scheme](../vss-first-scheme.md), [decision](../decisions/2026-12-23/vss-the-first-real-scheme.md)); what stays is the hands below.**
+
 **Owner-only steps, none blocking the switch-on with no scheme, all blocking the FIRST REAL scheme:**
 
 - The written request to the school's IT department to exempt `/api/public/vss/` and `/vss` from the host

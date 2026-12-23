@@ -25,6 +25,7 @@ import {
   type NotificationCategory,
 } from '../services/push-category';
 import { CLIENT_VERSION_HEADER } from '../utils/app-version';
+
 import {
   readGroupCallPermissionsStrict,
   readGroupNotificationLevelsStrict,
@@ -42,6 +43,12 @@ import {
 import { cutUserId } from '../utils/log-repeat';
 import { RefusalCode, refusalBody } from '../utils/refusal-codes';
 import { RouteParams } from '../common/route-params';
+
+/**
+ * The id builds 1.12.0 to 1.12.2 send in `enabled`, from when the referents' push was opt-in. Dropped,
+ * never refused, and logged (docs/wiki/legacy-compatibility.md, "The referents' push left the opt-in set").
+ */
+const LEGACY_OPT_IN_REFERENT_ACTIVITY = 'referent_activity';
 
 /**
  * The account's notification categories - what a client reads to draw the settings and to gate its
@@ -177,7 +184,16 @@ export class NotificationPreferencesController {
     }
     let pushEnabled: NotificationCategory[] | undefined;
     if (body.enabled !== undefined) {
-      const asked: unknown[] = Array.isArray(body.enabled) ? body.enabled : [null];
+      // A build of 1.12.0 to 1.12.2 still names `referent_activity` here (it was opt-in then): it is
+      // ON by default now, so that id is dropped, never refused - the save would otherwise fail.
+      const named: unknown[] = Array.isArray(body.enabled) ? body.enabled : [null];
+      const asked = named.filter((c) => c !== LEGACY_OPT_IN_REFERENT_ACTIVITY);
+      if (asked.length !== named.length) {
+        // A signal, not a path: it fades as the floor passes the build that still sends it.
+        this.logger.warn(
+          `[NOTIF_PREF] legacy opt-in id ${LEGACY_OPT_IN_REFERENT_ACTIVITY} dropped from enabled user=${cutUserId(userId)} client=${clientVersion ?? 'none'}`
+        );
+      }
       pushEnabled = [...new Set(asked.filter(isNotificationCategory).filter(isOptInCategory))];
       if (pushEnabled.length !== new Set(asked).size) {
         throw new BadRequestException(

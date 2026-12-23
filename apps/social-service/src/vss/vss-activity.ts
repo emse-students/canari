@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { REFERENT_ACTIVITY_CATEGORY, recipientsOptedIn } from '../push/notification-category';
+import {
+  REFERENT_ACTIVITY_CATEGORY,
+  recipientsNotSwitchedOff,
+} from '../push/notification-category';
 import { quietActivityContent } from '../push/push-content';
 import { ACTIVITY_TARGET } from '../push/push-target';
 import { PushService, UNTRACED_DATA_KEY } from '../push/push.service';
@@ -35,9 +38,9 @@ export function activityRecipients(facts: ActivityFacts): string[] {
 
 /**
  * The neutral "new activity" push of the referents' space (owner, 2026-12-19, docs/wiki/
- * vss-referents-space.md#notifications). OPT-IN, one push-only switch (`referent_activity`):
- * `recipientsOptedIn` keeps only the accounts that turned it on, so an account that never did is
- * never told. Called AFTER the write committed; it never throws - a push is not worth a report.
+ * vss-referents-space.md#notifications). ON by default (owner, 2026-12-23), one push-only switch (`referent_activity`):
+ * `recipientsNotSwitchedOff` drops only the accounts that switched it off, so a referent who never
+ * chose is told and an explicit off stays off. Called AFTER the write committed; it never throws - a push is not worth a report.
  *
  * It logs nothing when it works: a log line has a time, and a dossier has only a week
  * (VssService). A failure is logged by its name alone, never the accounts or the dossier.
@@ -56,10 +59,10 @@ export class VssActivityService {
     if (accounts.length === 0) return;
     let told: string[];
     try {
-      told = await recipientsOptedIn(this.db.manager, REFERENT_ACTIVITY_CATEGORY, accounts);
+      told = await recipientsNotSwitchedOff(this.db.manager, REFERENT_ACTIVITY_CATEGORY, accounts);
     } catch (e) {
       // The write is kept either way; nobody is told rather than everybody.
-      this.logger.warn(`[VSS] activity: the opt-in read failed: ${(e as Error).name}`);
+      this.logger.warn(`[VSS] activity: the preference read failed: ${(e as Error).name}`);
       return;
     }
     // One push per account, each in its own try: a failed one does not silence the others.

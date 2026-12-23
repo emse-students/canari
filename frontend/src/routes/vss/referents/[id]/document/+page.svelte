@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import { onMount } from 'svelte';
   import { Plus, Send, Trash2 } from '@lucide/svelte';
   import { page } from '$app/state';
@@ -169,12 +170,12 @@
     <div class="space-y-8">
       <section class="space-y-3">
         <h2 class="text-text-main font-bold">{m.vss_ref_doc_names()}</h2>
-        <p class="text-text-muted text-sm">{m.vss_ref_doc_names_hint()}</p>
+        <InfoTip label={m.vss_info_label()} text={m.vss_ref_doc_names_hint()} />
         {#each Object.keys(names) as account (account)}
           <Input
             bind:value={names[account]}
             label={serverNames[account]
-              ? m.vss_ref_doc_name_label({ ref: account.slice(0, 8), name: serverNames[account] })
+              ? m.vss_ref_doc_name_label({ name: serverNames[account] })
               : account.slice(0, 8)}
             maxlength={80}
           />
@@ -230,9 +231,9 @@
 
       <section class="space-y-3">
         <Input bind:value={retention} type="number" label={m.vss_ref_doc_retention()} />
-        <p class="text-text-muted text-sm">{m.vss_ref_doc_retention_hint()}</p>
+        <InfoTip label={m.vss_info_label()} text={m.vss_ref_doc_retention_hint()} />
         <Input bind:value={eraseDelay} type="number" label={m.vss_ref_doc_erase_delay()} />
-        <p class="text-text-muted text-sm">{m.vss_ref_doc_erase_delay_hint()}</p>
+        <InfoTip label={m.vss_info_label()} text={m.vss_ref_doc_erase_delay_hint()} />
       </section>
 
       {#if failure}<p class="text-red-err text-sm" role="alert">{failure}</p>{/if}

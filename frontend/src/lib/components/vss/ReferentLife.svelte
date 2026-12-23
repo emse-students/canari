@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Input from '$lib/components/ui/Input.svelte';
   import { m } from '$lib/paraglide/messages';
@@ -209,7 +210,7 @@
     {/if}
 
     <div class="border-cn-border space-y-2 border-t pt-3">
-      <p class="text-text-muted text-sm">{m.vss_ref_life_export_hint()}</p>
+      <InfoTip label={m.vss_info_label()} text={m.vss_ref_life_export_hint()} />
       {#if view.consentOpen}
         <Button disabled={busy || !document || !dossier.report} onclick={() => void exportPdf()}>
           {m.vss_ref_life_export()}

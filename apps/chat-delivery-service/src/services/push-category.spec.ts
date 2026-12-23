@@ -228,19 +228,21 @@ describe('CATEGORY_MIN_CLIENT', () => {
 /** "Nos principes" (owner, 2026-11-10): a suggestion is something the reader asks for. */
 describe('effectiveDisabledCategories', () => {
   it('names suggestions and the managers booking switch as the opt-in categories', () => {
-    expect(OPT_IN_CATEGORIES).toEqual([
-      'suggestions',
-      'booking_managers',
-      'referent_activity',
-      'gallery',
-    ]);
+    expect(OPT_IN_CATEGORIES).toEqual(['suggestions', 'booking_managers', 'gallery']);
+  });
+
+  it('leaves the referents push ON for an account with no row, and off only once it says so (2026-12-23)', () => {
+    expect(OPT_IN_CATEGORIES).not.toContain('referent_activity');
+    expect(effectiveDisabledCategories(null)).not.toContain('referent_activity');
+    expect(effectiveDisabledCategories({ disabledCategories: ['referent_activity'] })).toContain(
+      'referent_activity'
+    );
   });
 
   it('answers the opt-in categories off, and nothing else, for an account with no row', () => {
     expect(effectiveDisabledCategories(null)).toEqual([
       'suggestions',
       'booking_managers',
-      'referent_activity',
       'gallery',
     ]);
   });
@@ -252,25 +254,24 @@ describe('effectiveDisabledCategories', () => {
         disabledCategories: [],
         enabledCategories: ['booking_managers'],
       })
-    ).toEqual(['suggestions', 'referent_activity', 'gallery']);
+    ).toEqual(['suggestions', 'gallery']);
   });
 
-  it('files the neutral referent push under its own opt-in switch, off by default (2026-12-19)', () => {
+  it('files the neutral referent push under its own switch, ON by default (2026-12-23)', () => {
     expect(categoryOfDataPush({ contentKey: 'social_quiet_activity' })).toBe('referent_activity');
-    expect(effectiveDisabledCategories(null)).toContain('referent_activity');
+    expect(effectiveDisabledCategories(null)).not.toContain('referent_activity');
     expect(
       effectiveDisabledCategories({
-        disabledCategories: [],
-        enabledCategories: ['referent_activity'],
+        disabledCategories: ['referent_activity'],
+        enabledCategories: [],
       })
-    ).not.toContain('referent_activity');
+    ).toContain('referent_activity');
   });
 
   it('turns an opt-in category on only from the enabled set, never from its absence', () => {
     expect(effectiveDisabledCategories({ disabledCategories: [] })).toEqual([
       'suggestions',
       'booking_managers',
-      'referent_activity',
       'gallery',
     ]);
     expect(
@@ -278,7 +279,7 @@ describe('effectiveDisabledCategories', () => {
         disabledCategories: ['posts'],
         enabledCategories: ['suggestions'],
       })
-    ).toEqual(['posts', 'booking_managers', 'referent_activity', 'gallery']);
+    ).toEqual(['posts', 'booking_managers', 'gallery']);
   });
 
   it('pushes an opt-in category only when it is on in the app AND its push is on ("Deux niveaux")', () => {
@@ -287,7 +288,7 @@ describe('effectiveDisabledCategories', () => {
         disabledCategories: ['suggestions', 'retired'],
         enabledCategories: ['suggestions', 'retired'],
       })
-    ).toEqual(['suggestions', 'booking_managers', 'referent_activity', 'gallery']);
+    ).toEqual(['suggestions', 'booking_managers', 'gallery']);
   });
 });
 

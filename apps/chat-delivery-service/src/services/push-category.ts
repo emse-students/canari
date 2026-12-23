@@ -67,8 +67,8 @@ export const NOTIFICATION_CATEGORIES = [
   'booking_managers',
   /**
    * THE NEUTRAL "NEW ACTIVITY" PUSH OF A REFERENT (owner, 2026-12-19; charter principle 3, docs/wiki/
-   * vss-referents-space.md): ONE switch, OFF until the account turns it on, PUSH ONLY - nothing is
-   * written to the bell. The id is never in a payload and never says what the activity is; the switch
+   * vss-referents-space.md): ONE switch, ON until the account switches it off (owner, 2026-12-23: a
+   * plain opt-out category, `"disabledCategories"`), PUSH ONLY - nothing is written to the bell. The id is never in a payload and never says what the activity is; the switch
    * is drawn on the referents' home page and nowhere in the general notification settings.
    */
   'referent_activity',
@@ -95,7 +95,6 @@ export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 export const OPT_IN_CATEGORIES: readonly NotificationCategory[] = [
   'suggestions',
   'booking_managers',
-  'referent_activity',
   'gallery',
 ];
 

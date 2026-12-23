@@ -449,6 +449,17 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 
 ## The diary
 
+### The referents' push left the opt-in set (2026-12-23, removal at floor `1.12.3`)
+
+**What:** `referent_activity` was an opt-in category in `1.12.0` to `1.12.2` and is an ordinary opt-out one now
+([decision](decisions/2026-12-23/vss-the-first-real-scheme.md)). **What an old app does:** it still sends the id in
+`enabled` on every save; `PUT /mls/notification-preferences` DROPS it (never a 400, which would fail every save of
+that account) and logs `[NOTIF_PREF] legacy opt-in id referent_activity dropped` with the client version. An old
+app's switch is false when the account never chose, since it reads the enabled set. **Removal:** the
+`LEGACY_OPT_IN_REFERENT_ACTIVITY` filter in `notification-preferences.controller.ts`, once `minClientVersion` is
+at or above `1.12.3` (floor rule above), and that alone; the line going silent is a second witness to read, not
+the condition.
+
 ### A frame an old app does not know: `calendar_personal` (2026-12-19)
 
 **What:** a snapshot of the Calendrier's personal layer, a silent control event on the account's own "Mes notes" thread

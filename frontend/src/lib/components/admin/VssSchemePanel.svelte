@@ -1,11 +1,12 @@
 <script lang="ts">
   import { ShieldPlus } from '@lucide/svelte';
   import Button from '$lib/components/ui/Button.svelte';
+  import UserAutocomplete from '$lib/components/shared/UserAutocomplete.svelte';
   import Input from '$lib/components/ui/Input.svelte';
+  import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
-  import { searchUsers } from '$lib/stores/user';
   import { ApiRefusalError } from '$lib/utils/apiRefusalError';
   import { Log } from '$lib/utils/Log';
   import { createScheme } from '$lib/vss/referent/api';
@@ -17,17 +18,14 @@
    * (docs/wiki/vss-reporting.md, "Dispositifs").
    */
   let name = $state('');
-  let query = $state('');
-  let found = $state<Array<{ id: string; displayName: string | null }>>([]);
   let root = $state<{ id: string; displayName: string | null } | null>(null);
-  let demonstration = $state(true);
+  /** The id the picker holds; empty until somebody is chosen. */
+  let rootId = $state('');
+  /** OFF by default: an administrator creates a real scheme, a demonstration is the exception. */
+  let demonstration = $state(false);
   let busy = $state(false);
   let failure = $state('');
   let done = $state('');
-
-  async function search(): Promise<void> {
-    found = await searchUsers(query);
-  }
 
   async function create(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -45,6 +43,7 @@
       done = m.admin_vss_created({ root: rootName });
       name = '';
       root = null;
+      rootId = '';
     } catch (e) {
       Log.d('VSS', 'the scheme was not created', e);
       failure =
@@ -64,39 +63,33 @@
     >
       <ShieldPlus size={18} />
     </div>
-    <div>
+    <div class="flex-1">
       <h3 class="text-text-main text-sm font-bold">{m.admin_vss_title()}</h3>
-      <p class="text-text-muted mt-0.5 text-xs">{m.admin_vss_desc()}</p>
     </div>
+    <InfoTip label={m.admin_vss_title()} text={m.admin_vss_desc()} />
   </header>
   <form class="space-y-4" onsubmit={create}>
     <Input bind:value={name} label={m.admin_vss_name()} maxlength={100} required />
-    {#if root}
-      <p class="text-text-main text-sm">
-        {m.admin_vss_root_chosen({ name: root.displayName ?? root.id.slice(0, 8) })}
-      </p>
-      <Button variant="ghost" onclick={() => (root = null)}>{m.admin_vss_root_change()}</Button>
-    {:else}
-      <div class="flex items-end gap-2">
-        <Input bind:value={query} label={m.admin_vss_root()} class="flex-1" />
-        <Button variant="secondary" onclick={() => void search()}>{m.admin_vss_search()}</Button>
-      </div>
-      <ul class="space-y-1">
-        {#each found as user (user.id)}
-          <li>
-            <Button variant="ghost" onclick={() => (root = user)}>
-              {user.displayName ?? user.id.slice(0, 8)}
-            </Button>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-    <Toggle
-      checked={demonstration}
-      label={m.admin_vss_demonstration()}
-      hint={m.admin_vss_demonstration_hint()}
-      onchange={(checked) => (demonstration = checked)}
-    />
+    <div class="space-y-1">
+      <label class="text-text-main text-sm font-medium" for="vss-root">{m.admin_vss_root()}</label>
+      <UserAutocomplete
+        inputId="vss-root"
+        value={rootId}
+        onValueChange={(v) => {
+          rootId = v;
+          if (!v) root = null;
+        }}
+        onSelect={(user) => (root = user)}
+      />
+    </div>
+    <div class="flex items-center gap-1">
+      <Toggle
+        checked={demonstration}
+        label={m.admin_vss_demonstration()}
+        onchange={(checked) => (demonstration = checked)}
+      />
+      <InfoTip label={m.admin_vss_demonstration()} text={m.admin_vss_demonstration_hint()} />
+    </div>
     {#if failure}<p class="text-sm text-red-500" role="alert">{failure}</p>{/if}
     {#if done}<p class="text-green-ok text-sm" role="status">{done}</p>{/if}
     <Button requiresServer type="submit" loading={busy} disabled={!root || !name.trim()}>

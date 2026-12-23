@@ -361,6 +361,11 @@ export class Team {
     return dispositifHex(this.id);
   }
 
+  /** The chain as the server last served it, for the fingerprint shown to the root. */
+  get served(): readonly string[] {
+    return this.#served;
+  }
+
   /** Whether this phone is in post now. */
   get inPost(): boolean {
     return this.view?.me.account !== null && this.view?.me.account !== undefined;

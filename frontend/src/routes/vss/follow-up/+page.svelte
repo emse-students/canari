@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import { onDestroy } from 'svelte';
   import { LogOut, RefreshCw, ShieldAlert } from '@lucide/svelte';
   import PageContainer from '$lib/components/layout/PageContainer.svelte';
@@ -113,7 +114,7 @@
         error={failure || undefined}
         disabled={busy}
       />
-      <p class="text-text-muted mt-2 text-sm">{m.vss_follow_hint()}</p>
+      <InfoTip label={m.vss_info_label()} text={m.vss_follow_hint()} />
       <Button type="submit" class="mt-4" loading={busy} disabled={!typed.trim()}>
         {m.vss_follow_open()}
       </Button>

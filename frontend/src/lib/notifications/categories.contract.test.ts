@@ -44,9 +44,9 @@ describe('notification categories', () => {
     expect(OPT_IN_CATEGORIES).toContain('suggestions');
   });
 
-  it('files the referents neutral push as a PUSH-ONLY opt-in, switched outside the general settings', () => {
-    expect(OPT_IN_CATEGORIES).toContain('referent_activity');
-    expect(PUSH_ONLY_CATEGORIES).toContain('referent_activity');
+  it('files the referents neutral push as an ordinary opt-out category (ON by default, 2026-12-23), switched outside the general settings', () => {
+    expect(OPT_IN_CATEGORIES).not.toContain('referent_activity');
+    expect(PUSH_ONLY_CATEGORIES).not.toContain('referent_activity');
     expect(SWITCHED_ELSEWHERE_CATEGORIES).toEqual(['referent_activity']);
   });
 
