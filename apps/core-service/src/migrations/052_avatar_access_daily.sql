@@ -25,8 +25,8 @@ CREATE TABLE IF NOT EXISTS avatar_access_daily (
     access  VARCHAR(16)  NOT NULL,
     via     VARCHAR(16)  NOT NULL DEFAULT '-',
     origin  VARCHAR(16)  NOT NULL DEFAULT '-',
-    count   BIGINT       NOT NULL DEFAULT 0,
-    PRIMARY KEY (day, access, via, origin)
+    count   BIGINT       NOT NULL DEFAULT '0',
+    CONSTRAINT "PK_526e892459c509f40bbc26136c3" PRIMARY KEY (day, access, via, origin)
 );
 
 COMMIT;
