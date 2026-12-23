@@ -7,6 +7,7 @@
  *
  *   bun archive/kill-selftest.mjs
  */
+import { readFileSync } from 'node:fs';
 import { COOKIE_COMMIT_MS, KILL3_WINDOWS, KILL_BLOCKED, KILL_ROWS, REFRESH_COOKIE_TTL_S, UNSENT_LABELS, chromeExpiresToUnixS, refreshCookieAtKill, WINDOWS, kill3Outcome, kill3WindowOf, revivedAccusations, FALSE_LOSS_ACCUSATION, kill3WindowsOwn, cookieCommitWaitMs, delayOf, killRunsOwn, panelMissing, removalBoundOwn, runCommits, runOutcome, storageLost, strayCommits, strayCommitsOwn, stageKillsOwn, welcomeLines, welcomeOnceOwn, windowOf } from '../killrows.mjs';
 import { consoleEntries, consoleSinceAttach, watch } from '../watch.mjs';
 
@@ -128,6 +129,10 @@ ok('control: a jar that kept other cookies is not lost (a product sign-out clear
 ok('control: a jar not read accuses nothing', storageLost({ quotaDb: true, idb: null, estimate: null, cookies: null }) === null);
 ok('control: one failing call alone is enough',storageLost({ quotaDb: true, idb: 'UnknownError: Internal error.', estimate: null }) !== null);
 // KILL-2's premise: the kill waits for the newest refresh cookie to reach disk (2026-10-25).
+// The cookie's lifetime is the SERVER's session lifetime, read from its source: the rig believed 7 days, so
+// `cookieCommitWaitMs` waited 23 days before every KILL-2 kill (2026-12-23).
+const SESSION_SRC = readFileSync(new URL('../../../apps/core-service/src/auth/auth-sessions.service.ts', import.meta.url), 'utf8');
+ok('the refresh cookie lifetime equals SESSION_TTL_SECONDS (30 days) in core-service', /export const SESSION_TTL_SECONDS = 30 \* 24 \* 60 \* 60;/.test(SESSION_SRC) && REFRESH_COOKIE_TTL_S === 30 * 24 * 60 * 60);
 const T0 = 1_800_000_000_000;
 const exp = (receivedMs) => receivedMs / 1000 + REFRESH_COOKIE_TTL_S;
 ok('a cookie received 70 s ago is on disk', cookieCommitWaitMs({ expiresSec: exp(T0 - 70_000), nowMs: T0 }) === 0);

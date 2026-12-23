@@ -54,6 +54,7 @@ import {
   until,
 } from '../chat.mjs';
 import { addMember, leaveGroup, openGroupSettings, removeMember } from './addmember.mjs';
+import { bystanderNames } from '../mlsrow.mjs';
 import { conversationRows, groupIdByName } from './idb.mjs';
 import { psql } from '../estate.mjs';
 import { closeOverlays, createGroup, deleteGroup, openGroup } from '../groupnav.mjs';
@@ -248,10 +249,11 @@ async function renameGroup(cx, to) {
  * LIVE group behind - the shape `cleanup.mjs` measured on 2026-08-21, where the only two live
  * throwaway groups on prod were both from runs that died at the invite step.
  */
-async function withGroup(cx, n, fn) {
+async function withGroup(cx, n, fn, { bystanders = false } = {}) {
   const name = mark(`GRP${n}`);
   await closeOverlays(cx);
-  await createGroup(cx, name, { label: `grp${n}` });
+  // Since #3793 the panel creates a group only from at least two chosen people (the standing bystanders).
+  await createGroup(cx, name, { label: `grp${n}`, ...(bystanders ? { members: bystanderNames() } : {}) });
   await openGroup(cx, name, { navigate: false, label: `grp${n}` });
   try {
     return await fn(name);
@@ -1217,6 +1219,8 @@ async function grp8() {
     await ensureChat(w1);
     await ensureChat(w2);
     return await withGroup(w1, 8, async (name) => {
+      // The creator and the two standing bystanders the panel needs; the peer is Added on top.
+      const BASE = 3;
       const ownerIds = (await panelOf(w1)).removableIds;
       const rounds = [];
       for (let i = 1; i <= 2; i++) {
@@ -1265,8 +1269,8 @@ async function grp8() {
 
       const ok =
         rounds.length === 2 &&
-        rounds.every((r) => r.afterAdd === 2 && r.afterRemove === 1) &&
-        final.count === 1 &&
+        rounds.every((r) => r.afterAdd === BASE + 1 && r.afterRemove === BASE) &&
+        final.count === BASE &&
         !peerGot;
       await recordObserved(
         'GRP-8',
@@ -1290,7 +1294,7 @@ async function grp8() {
         }
       );
       return ok;
-    });
+    }, { bystanders: true });
   } finally {
     w1.close();
     w2.close();
