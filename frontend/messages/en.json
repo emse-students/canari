@@ -9637,5 +9637,17 @@
   "gallery_invite_body": "Do you want to be told when MiGallery has new photos of you? The notification says nothing about the photos. You can turn it off at any time in Settings, Notifications. We only offer this once.",
   "gallery_invite_accept": "Turn on",
   "gallery_invite_decline": "No thanks",
-  "gallery_invite_error": "Your choice could not be saved. Try again."
+  "gallery_invite_error": "Your choice could not be saved. Try again.",
+  "moderation_pins_tab": "Pinned",
+  "moderation_pins_space_label": "Space",
+  "moderation_pins_space_placeholder": "Choose a space",
+  "moderation_pins_pick": "Choose a space to see its pinned posts.",
+  "moderation_pins_empty": "No pinned post in this space.",
+  "moderation_pins_state_shown": "Shown first",
+  "moderation_pins_state_pending": "Pending",
+  "moderation_pins_post_unavailable": "Post unavailable",
+  "moderation_pins_unpin": "Unpin",
+  "moderation_pins_load_spaces_error": "Unable to load the spaces.",
+  "moderation_pins_load_error": "Unable to load the pinned posts.",
+  "moderation_pins_unpin_error": "Unable to unpin this post."
 }

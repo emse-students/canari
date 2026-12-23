@@ -21,6 +21,7 @@
     ExternalLink,
     Radio,
     ScrollText,
+    Pin,
   } from '@lucide/svelte';
   import ModerationPostPreviewModal from '$lib/components/moderation/ModerationPostPreviewModal.svelte';
   import ModerationActReasonDialog from '$lib/components/moderation/ModerationActReasonDialog.svelte';
@@ -32,6 +33,7 @@
   import ModerationWithdrawnList from '$lib/components/moderation/ModerationWithdrawnList.svelte';
   import ModerationChatLineBlock from '$lib/components/moderation/ModerationChatLineBlock.svelte';
   import ModerationJournalList from '$lib/components/moderation/ModerationJournalList.svelte';
+  import ModerationPinsList from '$lib/components/moderation/ModerationPinsList.svelte';
   import type {
     LiveBroadcasterStanding,
     LiveCutResult,
@@ -79,11 +81,14 @@
   import { m } from '$lib/paraglide/messages';
   import { copyId } from '$lib/utils/copyId';
 
-  const TABS = ['reports', 'hidden', 'muted', 'withdrawn', 'journal'] as const;
+  const TABS = ['reports', 'hidden', 'muted', 'withdrawn', 'journal', 'pins'] as const;
   type Tab = (typeof TABS)[number];
 
   // `?tab=` keeps the segment across a reload; written as a shallow `goto`, see `tabQuery`.
-  let tab = $state<Tab>(parseTab(page.url.searchParams.get('tab'), TABS, 'reports'));
+  // The pins tab lists spaces, which only the platform admin may enumerate (`listSpaces`): drawn for that tier, and a `?tab=pins` of anyone else lands on the reports.
+  const showPinsTab = isGlobalAdmin();
+  const firstTab = parseTab(page.url.searchParams.get('tab'), TABS, 'reports');
+  let tab = $state<Tab>(firstTab === 'pins' && !showPinsTab ? 'reports' : firstTab);
   let reports = $state<ContentReport[]>([]);
   let mutedUsers = $state<MutedUser[]>([]);
   let hiddenPosts = $state<HiddenPost[]>([]);
@@ -668,7 +673,8 @@
         else if (tab === 'hidden') void loadHidden();
         else if (tab === 'withdrawn') void loadWithdrawn();
         else if (tab === 'journal') void loadJournal();
-        else void loadMuted();
+        else if (tab === 'muted') void loadMuted();
+        // The pins tab reads its own list when a space is chosen; it has nothing to refresh here.
       }}
       disabled={loadingReports ||
         loadingHidden ||
@@ -721,6 +727,7 @@
       badgeClass: 'bg-red-500 text-white',
     },
     { key: 'journal', label: m.moderation_journal_tab(), icon: ScrollText },
+    ...(showPinsTab ? [{ key: 'pins' as const, label: m.moderation_pins_tab(), icon: Pin }] : []),
   ]}
   value={tab}
   onSelect={switchTab}
@@ -1365,6 +1372,10 @@
     {formatDate}
     onMore={() => void loadJournal(true)}
   />
+{/if}
+
+{#if tab === 'pins' && showPinsTab}
+  <ModerationPinsList />
 {/if}
 
 <ModerationPostPreviewModal open={previewOpen} postId={previewPostId} onClose={closePostPreview} />
