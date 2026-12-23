@@ -24,7 +24,7 @@
 </script>
 
 {#if faces.length > 1}
-  <span class="relative block h-14 w-14 shrink-0 {className}" data-mail-row-faces="stack">
+  <span class="relative isolate block h-14 w-14 shrink-0 {className}" data-mail-row-faces="stack">
     {#each faces.slice(0, 2) as face, i (face.address)}
       <span
         class="ring-cn-surface absolute h-2/3 w-2/3 overflow-hidden rounded-full ring-2 {i === 0

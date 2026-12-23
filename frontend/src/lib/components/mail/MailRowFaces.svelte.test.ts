@@ -55,6 +55,8 @@ describe('MailRowFaces', () => {
     const behind = el.querySelector('[data-mail-row-face="jacques@example.test"]');
     expect(front?.className).toContain('z-10');
     expect(behind?.className).not.toContain('z-10');
+    // The face's z-10 must stay inside the stack, or it beats the sticky day heading (also z-10).
+    expect(el.querySelector('[data-mail-row-faces="stack"]')?.className).toContain('isolate');
   });
 
   it('one other: a single face, never the account', () => {
