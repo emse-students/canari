@@ -40,6 +40,8 @@
   let loadingPins = $state(false);
   let error = $state('');
   let unpinningId = $state<string | null>(null);
+  /** The space list could not be read: the picker has nothing to offer and a retry is drawn. */
+  let spacesFailed = $state(false);
   const beginPinsLoad = createLatestOnly();
 
   const spaceOptions = $derived(
@@ -62,10 +64,14 @@
 
   async function loadSpaces() {
     Log.d('ModerationPinsList.loadSpaces', 'reading the spaces');
+    loadingSpaces = true;
+    spacesFailed = false;
+    error = '';
     try {
       spaces = await listPinnableSpaces();
     } catch (err) {
       Log.d('ModerationPinsList.loadSpaces failed', err);
+      spacesFailed = true;
       error = m.moderation_pins_load_spaces_error();
     } finally {
       loadingSpaces = false;
@@ -109,13 +115,17 @@
   }
 
   async function unpin(row: PinRow) {
-    Log.d('ModerationPinsList.unpin', `${row.postId} from ${spaceId}`);
+    // The space the click was made in: the picker may move on while the write is in flight.
+    const sid = spaceId;
+    Log.d('ModerationPinsList.unpin', `${row.postId} from ${sid}`);
     unpinningId = row.postId;
     try {
-      await unpinPost(row.postId, spaceId);
+      await unpinPost(row.postId, sid);
       showToast(m.post_unpinned(), 'info');
-      // Read again: unpinning a shown pin promotes a pending one into the shown three.
-      await loadPins(spaceId);
+      // Read again: unpinning a shown pin promotes a pending one into the shown three. Only while
+      // that space is still the one drawn - otherwise its rows would land under another space.
+      if (spaceId === sid) await loadPins(sid);
+      else Log.d('ModerationPinsList.unpin', `space changed from ${sid}, no re-read`);
     } catch (err) {
       Log.d('ModerationPinsList.unpin failed', err);
       showToast(m.moderation_pins_unpin_error(), 'error');
@@ -147,7 +157,18 @@
     </div>
   {/if}
 
-  {#if !loadingSpaces && spaces.length === 0 && !error}
+  {#if spacesFailed}
+    <div class="flex justify-center py-6">
+      <Button
+        variant="secondary"
+        size="compact"
+        onclick={() => void loadSpaces()}
+        data-moderation-pins-retry
+      >
+        {m.moderation_pins_retry()}
+      </Button>
+    </div>
+  {:else if !loadingSpaces && spaces.length === 0}
     <p class="text-text-muted py-10 text-center text-sm" data-moderation-pins-no-space>
       {m.moderation_pins_no_space()}
     </p>

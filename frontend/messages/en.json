@@ -9713,5 +9713,6 @@
   "moderation_pins_load_spaces_error": "Unable to load the spaces.",
   "moderation_pins_load_error": "Unable to load the pinned posts.",
   "moderation_pins_unpin_error": "Unable to unpin this post.",
-  "moderation_pins_no_space": "You do not govern any space where a post can be pinned."
+  "moderation_pins_no_space": "You do not govern any space where a post can be pinned.",
+  "moderation_pins_retry": "Retry"
 }

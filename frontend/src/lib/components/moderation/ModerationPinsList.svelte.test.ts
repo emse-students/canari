@@ -84,6 +84,40 @@ describe('ModerationPinsList', () => {
     expect(api.listSpacePins).not.toHaveBeenCalled();
   });
 
+  it('offers a retry, not the pick-a-space text, when the space list fails, and recovers on retry', async () => {
+    api.listPinnableSpaces.mockRejectedValueOnce(new Error('503'));
+    const target = await render();
+    expect(target.querySelector('[data-moderation-pins-error]')).not.toBeNull();
+    expect(target.querySelector('[data-moderation-pins-pick]')).toBeNull();
+    target.querySelector<HTMLButtonElement>('[data-moderation-pins-retry]')!.click();
+    await settle();
+    expect(api.listPinnableSpaces).toHaveBeenCalledTimes(2);
+    expect(target.querySelector('[data-moderation-pins-error]')).toBeNull();
+    expect(target.querySelector('[data-moderation-pins-pick]')).not.toBeNull();
+  });
+
+  it('unpins in the space the click was made in, even if the picker moved meanwhile', async () => {
+    api.listSpacePins.mockResolvedValue([
+      { postId: 'p1', pinnedAt: '2026-12-01T10:00:00.000Z', state: 'shown' },
+    ]);
+    let release!: () => void;
+    api.unpinPost.mockReturnValue(
+      new Promise((res) => {
+        release = () => res({ ok: true, pinned: false, spaceId: 's1', state: null });
+      })
+    );
+    const target = await render();
+    await chooseSpace(target, 0);
+    target.querySelector<HTMLButtonElement>('[data-moderation-pin-unpin]')!.click();
+    await settle();
+    await chooseSpace(target, 1);
+    api.listSpacePins.mockClear();
+    release();
+    await settle();
+    expect(api.unpinPost).toHaveBeenCalledWith('p1', 's1');
+    expect(api.listSpacePins).not.toHaveBeenCalledWith('s1');
+  });
+
   it('draws the pins of the chosen space, shown then pending, with the post text', async () => {
     api.listSpacePins.mockResolvedValue([
       { postId: 'p1', pinnedAt: '2026-12-01T10:00:00.000Z', state: 'shown' },

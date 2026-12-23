@@ -9713,5 +9713,6 @@
   "moderation_pins_load_spaces_error": "Impossible de charger les espaces.",
   "moderation_pins_load_error": "Impossible de charger les posts épinglés.",
   "moderation_pins_unpin_error": "Impossible de désépingler ce post.",
-  "moderation_pins_no_space": "Tu ne gères aucun espace où épingler un post."
+  "moderation_pins_no_space": "Tu ne gères aucun espace où épingler un post.",
+  "moderation_pins_retry": "Réessayer"
 }
