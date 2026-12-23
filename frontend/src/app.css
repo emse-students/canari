@@ -2595,6 +2595,21 @@ html[data-swipe-nav='prev']::view-transition-new(swipe-nav-in) {
   .chat-glass-chrome .chat-messages-scroll {
     padding-top: calc(var(--chat-header-height, 0px) + 0.75rem);
     scroll-padding-top: calc(var(--chat-header-height, 0px) + 0.75rem);
+    /* MESSAGES FADE OUT UNDER THE FLOATING HEADER instead of being sliced behind it (owner,
+       2026-12-23). One mask on the scroller, so no per-message work and a static paint while
+       scrolling. It is opaque from 0.5rem below the header, 0.25rem ABOVE the padding, so the
+       oldest message at scrollTop 0 sits fully in the clear. A mask paints only, it takes no
+       touch: pointer events, and the siblings (banners, chips, composer), are untouched. */
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 calc(var(--chat-header-height, 0px) + 0.5rem)
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 calc(var(--chat-header-height, 0px) + 0.5rem)
+    );
   }
 
   /* The sync banners hang from the top of the message area, which now starts UNDER the chrome. */
@@ -3499,6 +3514,33 @@ html.keyboard-open .page-scroll-wrap:has(.app-layout) {
 
 .chat-search-action:disabled {
   opacity: 0.35;
+}
+
+/* THE "RECEIVING PENDING MESSAGES" INDICATOR IS A GLASS PILL, NOT A BAR ACROSS THE THREAD (owner,
+   2026-12-23). A row of `.chat-thread-banners` (an overlay, so it never moves the list), centred,
+   in the header pills' recipe and height scale (`.chat-chrome-bar`: 36px, text-xs, glass, pill
+   corner). It takes no touch: the thread under it stays the thread's. */
+.chat-pending-pill {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: calc(100% - 2rem);
+  min-height: 2.25rem;
+  margin-top: 0.375rem;
+  padding-inline: 0.875rem;
+  border-radius: 9999px;
+  text-align: center;
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-weight: 500;
+  color: var(--text-main);
+  pointer-events: none;
+  -webkit-backdrop-filter: var(--glass-chrome-blur);
+  backdrop-filter: var(--glass-chrome-blur);
+  background: var(--glass-chrome-bg);
+  border: 1px solid var(--glass-chrome-edge);
+  box-shadow: 0 4px 20px var(--glass-chrome-shadow);
 }
 
 /* A row of `.chat-thread-banners` (`ChatArea`): centred by the column, below any banner, never
