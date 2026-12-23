@@ -75,6 +75,12 @@ export async function createBellTargetTables(q: (sql: string) => Promise<unknown
     ALTER TABLE booking_resources ADD COLUMN IF NOT EXISTS "spaceId" uuid;
     CREATE TABLE IF NOT EXISTS bookings (id uuid PRIMARY KEY);
     ALTER TABLE bookings ADD COLUMN IF NOT EXISTS "resourceId" uuid;
+    -- What the refused Lydia credential notice's gate reads (admin_lydia_credential_refused,
+    -- bell-row-gates.ts); migration 244 has the full tables.
+    CREATE TABLE IF NOT EXISTS lydia_platform_credentials (kind varchar(24) PRIMARY KEY,
+      "lastCheckResult" varchar(16));
+    CREATE TABLE IF NOT EXISTS lydia_business_key_status ("vendorToken" varchar PRIMARY KEY,
+      "lastCheckResult" varchar(16));
     CREATE TABLE IF NOT EXISTS forms (id uuid PRIMARY KEY);
     ALTER TABLE forms
       ADD COLUMN IF NOT EXISTS "ownerId" varchar(255),

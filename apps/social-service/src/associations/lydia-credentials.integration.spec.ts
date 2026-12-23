@@ -58,6 +58,10 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
     });
     await ds.initialize();
     await admin.query(migration('167_lydia_account_bridge.sql'));
+    // The refusal notice reads the platform admins (`users`); no global admin here, so none is told.
+    await admin.query(
+      `CREATE TABLE IF NOT EXISTS users (id varchar(255) PRIMARY KEY, admin boolean NOT NULL DEFAULT false)`
+    );
     await admin.query(migration('244_lydia_credentials_vault.sql'));
     await admin.query(migration('244_lydia_credentials_vault.sql'));
     await admin.query('RESET lock_timeout');

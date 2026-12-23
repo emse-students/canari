@@ -1,6 +1,8 @@
-## P2 - Lydia credentials: remove the env lines, measure the private token check, tell the admins by bell
+## P2 - Lydia credentials: remove the env lines, measure the private token check
 
-target: 1.12.3
+target: 1.12.4
+
+What is left waits on the `1.12.3` deploy: the vault is on neither estate before it, so the seed runs there; the env removal follows once both estates are read seeded (the core-service WARN "env values are read by nothing" is the reading), together with the private-token homologation call.
 
 _2026-12-23: filed with the PR that built the screen ([decision](../decisions/2026-12-23/lydia-credentials-in-platform-admin.md))._
 

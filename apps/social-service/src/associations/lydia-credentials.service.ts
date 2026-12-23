@@ -152,7 +152,7 @@ export class LydiaCredentialsService {
       text: '',
       rows: admins.map((a) => ({ recipientId: a.id, meta: { subject } })),
     });
-    this.logger.error(
+    this.logger.log(
       `${LYDIA_CREDENTIALS_LOG_TAG} a credential turned REFUSED: ${told} of ${admins.length} global admin(s) told by bell`
     );
     return told;

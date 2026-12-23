@@ -822,6 +822,59 @@ maybe('bell rows bound to something other than a post (PostgreSQL)', () => {
     ]);
   });
 
+  it('a refused Lydia credential notice is served to a global admin while that credential is STILL refused, to nobody else, and leaves the bell on recovery', async () => {
+    // The first build that draws this notice (`LYDIA_CREDENTIAL_REFUSED_MIN_CLIENT_VERSION`).
+    const servedTo1123 = async (reader: string): Promise<string[]> =>
+      (await bell.getNotifications(reader, 50, '1.12.3')).map((n) => n.type).sort();
+    const T = 'admin_lydia_credential_refused';
+    const setResult = (kind: string, result: string | null) =>
+      q(
+        `INSERT INTO lydia_platform_credentials (kind, "lastCheckResult") VALUES ($1, $2)
+         ON CONFLICT (kind) DO UPDATE SET "lastCheckResult" = EXCLUDED."lastCheckResult"`,
+        [kind, result]
+      );
+    const setBusiness = (token: string, result: string | null) =>
+      q(
+        `INSERT INTO lydia_business_key_status ("vendorToken", "lastCheckResult") VALUES ($1, $2)
+         ON CONFLICT ("vendorToken") DO UPDATE SET "lastCheckResult" = EXCLUDED."lastCheckResult"`,
+        [token, result]
+      );
+    await q(`INSERT INTO users (id, admin) VALUES ('adm', true) ON CONFLICT (id) DO NOTHING`);
+    await q(`UPDATE users SET admin = true WHERE id = 'adm'`);
+    await row('adm', T, 'provider_public', { subject: 'provider_public' });
+    await row('adm', T, O, { subject: 'vendor-refused' });
+    await row('f1', T, 'provider_public', { subject: 'provider_public' });
+
+    // Both credentials refused: the admin is served both rows, a member who somehow holds one is not.
+    await setResult('provider_public', 'refused');
+    await setBusiness('vendor-refused', 'refused');
+    expect(await servedTo1123('adm')).toEqual([T, T]);
+    expect(await servedTo1123('f1')).toEqual([]);
+    // A build before the floor is not served a type it cannot draw.
+    expect(await served('adm')).toEqual([]);
+
+    // The Provider token recovers: its row leaves the bell, the Business's stays.
+    await setResult('provider_public', 'ok');
+    expect(await servedTo1123('adm')).toEqual([T]);
+    // The Business key recovers too: hidden.
+    await setBusiness('vendor-refused', 'ok');
+    expect(await servedTo1123('adm')).toEqual([]);
+    await setBusiness('vendor-refused', 'refused');
+    expect(await servedTo1123('adm')).toEqual([T]);
+    // Never checked again (a key replaced resets it): hidden as well.
+    await setBusiness('vendor-refused', null);
+    expect(await servedTo1123('adm')).toEqual([]);
+
+    // It is refused anew: the same row is served again (the writer adds a new one per transition).
+    await setBusiness('vendor-refused', 'refused');
+    expect(await servedTo1123('adm')).toEqual([T]);
+
+    // An admin who loses the flag loses the notice.
+    await q(`UPDATE users SET admin = false WHERE id = 'adm'`);
+    expect(await servedTo1123('adm')).toEqual([]);
+    await q(`DELETE FROM post_notifications WHERE type = $1`, [T]);
+  });
+
   it("keeps the bell's one statement walking the reader's index with no sort", async () => {
     await row('f1', 'event_open', E);
     // The plan must not depend on whether autoanalyze happened to run: seed other readers' rows in
