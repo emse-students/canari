@@ -601,6 +601,9 @@
     role="textbox"
     aria-multiline={singleLine ? 'false' : 'true'}
     tabindex={disabled ? -1 : 0}
+    autocapitalize="sentences"
+    autocorrect="on"
+    spellcheck={true}
     data-placeholder={placeholder}
     class="mention-composer-editor chat-composer-editor w-full outline-none {singleLine
       ? 'mention-composer-editor--single'

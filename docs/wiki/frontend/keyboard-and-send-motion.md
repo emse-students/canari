@@ -617,7 +617,73 @@ banner and the composer stand on one length and cannot drift. Nothing on `main` 
 resolved on the class, its padding, and the three branches wearing it with no self-padded banner left.
 Read PASS on both phones and on a desktop browser ([readings](../device-verification.md), 2026-11-18).
 
+## 8. A downward drag closes the keyboard (2026-12-23)
+
+User report, relayed 2026-12-23: _"serait-ce possible d'implanter le swipe vers le bas pour faire
+disparaitre le clavier ?"_, and _"le retour a la ligne ne remet pas automatiquement la majuscule"_.
+
+### What the platforms do (sources)
+
+- **iOS.** `UIScrollView.keyboardDismissMode` has `.none`, `.onDrag` (the keyboard closes as soon as
+  the drag begins) and `.interactive` (the keyboard follows the finger once it reaches the keys, and
+  is dismissed or springs back on release; `.interactiveWithAccessory` drags the input accessory
+  along). Messages uses the interactive mode. Reference:
+  [UIScrollView.KeyboardDismissMode](https://developer.apple.com/documentation/uikit/uiscrollview/keyboarddismissmode-swift.enum);
+  the [Keyboards HIG page](https://developer.apple.com/design/human-interface-guidelines/keyboards).
+  Both Apple pages are client-rendered and returned only their titles to the fetch tool, so the case
+  semantics above are Apple's documented API names read with prior knowledge, NOT quoted from the page.
+- **Android.** Since API 30 an app can drive the IME frame by frame with
+  [`WindowInsetsAnimationController`](https://developer.android.com/reference/android/view/WindowInsetsAnimationController)
+  (`controlWindowInsetsAnimation`, then `setInsetsAndAlpha` per touch move and `finish(shown)` on
+  release) - the documented building block of an interactive keyboard drag - and observe it with
+  `WindowInsetsAnimation.Callback` ([guide](https://developer.android.com/develop/ui/views/layout/sw-keyboard)).
+- **WebView.** `keyboardDismissMode` belongs to the WKWebView's OWN `scrollView`. Canari's thread
+  scrolls inside a page `div` (`chat-messages-scroll`), which WebKit scrolls itself without driving
+  that outer pan, so setting the native mode would do nothing for the thread (to be read on the
+  iPhone, not measured here). The Android controller needs a native bridge: our Android shell
+  already owns the IME (section 6), and a drag-follow would have to be fed per move across the
+  JS-to-Kotlin bridge, the very latency section 6 removed.
+
+### Decision (charter: simplicity, then durability)
+
+The page does the `.onDrag` behaviour, on RELEASE, in plain JS. `actions/swipeDownDismissKeyboard.ts`
+on the thread's scroller reads one touch: a pure function, `classifyDismissDrag`, says `dismiss` only
+when (1) a text field held focus when the finger came down, (2) it did not start on a button, link,
+field, reply-swipe bubble or `[data-keyboard-dismiss-off]` region, (3) no text is selected, (4) the
+touch ended (not cancelled), (5) it travelled down at least 48 px and at least 1.5 times its sideways
+travel. Then the focused field is blurred, and the ordinary blur path (keyboard ride, section 6)
+closes the keyboard like a tap away does.
+
+Why these, each deterministic and clock-free: a stroke that began at rest is never read (so it cannot
+fight reading the history); the touch is never `preventDefault`ed (passive listeners), so the thread
+keeps scrolling and the gesture is additive; sideways strokes belong to the section swipe and the
+reply swipe; deciding on release means the layout never changes under a finger mid-drag. Desktop is
+untouched (touch events only). The GIF panel and emoji picker are not text fields, so with one open
+and the field blurred, the drag is a no-op.
+
+Refused for now: the interactive follow-the-finger variant (iOS `.interactive`, Android controller).
+It needs a native bridge on each platform and a second writer of the keyboard variables, which the
+durable rule forbids; it is a later step if the release-based swipe reads as too abrupt.
+
+### The capital after a new line
+
+Not an attribute problem on the surface (a contenteditable defaults to sentence capitals on iOS), but
+the editor did not request it either, so `MentionComposerInput` now sets `autocapitalize="sentences"`,
+`autocorrect="on"` and `spellcheck` explicitly (pinned by `MentionComposerInput.keyboardHints`);
+codes, search, mail and URL fields stay `Input.svelte`'s `autocapitalize="none"`. The LIKELY cause is
+different: Enter is inserted by hand (`insertNewlineAtCursor`), a `<br>` followed by the invisible
+`COMPOSER_EMPTY_LINE_FILLER` the caret needs for an anchor. Android's own caps rule (`TextUtils.getCapsMode`)
+and WebKit's look at the character before the caret; a zero-width filler is neither a newline nor a
+space, so the keyboard sees mid-sentence text. This is a hypothesis, not measured: if the reading
+(below) still shows lower case after Enter, the fix is a trailing-`<br>` caret anchor in
+`MentionComposerInput` with the serializer treating it as a placeholder (it touches what is sent, so
+it was not done blind).
+
 ## Owed on a phone (nothing here is measured after the change - it needs a build)
+
+0. Section 8, Mi 9T and iPhone 12: keyboard up in a DM, drag the thread down 100 px: the keyboard
+   closes on release and the history scrolled; a tap, a scroll begun at rest, a sideways reply swipe
+   and a text selection do not close it. Type "bonjour", Enter: capital proposed on the new line?
 
 On the Mi 9T, a pre-release, the same three recordings (`adb screenrecord`, the frame script):
 
