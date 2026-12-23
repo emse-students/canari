@@ -49,10 +49,13 @@ describe('the composer band', () => {
    * Any rule naming the footer may set a background only from the thread ground.
    */
   it('is not made see-through again by a theme or any other rule naming the footer', () => {
-    const rules = css.split('\n}').filter((r) => /\.chat-composer-footer[^{,]*\{/.test(r));
-    expect(rules.length).toBeGreaterThan(0);
-    for (const rule of rules) {
-      const body = rule.slice(rule.lastIndexOf('{'));
+    // Every innermost rule (a selector list and its declarations), however the footer is named in
+    // that list: alone, in a comma group, under `:is()`, or nested in a media block.
+    const rules = [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)].filter(([, selector]) =>
+      selector.includes('chat-composer-footer')
+    );
+    expect(rules.length).toBeGreaterThan(2);
+    for (const [, , body] of rules) {
       for (const decl of body.match(/background(-color)?:[^;]*/g) ?? []) {
         expect(decl).toMatch(/^background:\s*var\(--chat-thread-ground/);
       }
