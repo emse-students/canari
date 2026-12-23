@@ -43,9 +43,9 @@ describe('the four copies of the call-answer modes', () => {
     ).toEqual(expected);
   });
 
-  it('the admin page offers CALL_ANSWER_UNLOCK_MODES and labels every one', () => {
-    const page = read('frontend/src/routes/admin/platform/+page.svelte');
-    expect(page).toContain('CALL_ANSWER_UNLOCK_MODES.map(');
+  it('the platform options offer CALL_ANSWER_UNLOCK_MODES and labels every one', () => {
+    const page = read('frontend/src/lib/admin/platformOptions.ts');
+    expect(page).toContain('CALL_ANSWER_UNLOCK_MODES,');
     for (const mode of expected) expect(page).toMatch(new RegExp(`\\b${mode}: m\\.`));
   });
 });

@@ -46,7 +46,7 @@ agenda route, so the shell refuses that account as well. `access.test.ts` pins t
 | `/admin/read-access` | Two tabs: named readers (platform admin only) and public-document reviewers ([below](#read-access-adminread-access)) | BDE super-admin (reviewers tab only) or platform admin |
 | `/admin/carte` | Carte de la Vie Asso | BDE super-admin or platform admin |
 | `/admin/spaces` | Every association, list and institution (searched, filtered, paged), its spaces, the BDE star, and the create form ([below](#the-catalogue-and-the-create-form-adminspaces-owner-2026-11-02)) | Platform admin |
-| `/admin/platform` | Maintenance, minimum client version | Platform admin |
+| `/admin/platform` | A hub of sections (`/admin/platform/<section>`, [below](#platform-configuration-adminplatform)): maintenance and minimum version, payments (provider, Lydia contract), app features, data and retention, the announcement, the reporting schemes, the settings journal | Platform admin |
 | `/admin/people` | People list (searched, "administrators only" filter), profile edit, the admin flag behind a confirmation, the journal of flag changes ([below](#user-management)); each row opens the person page ([decisions](../../decisions/owner-decisions-of-2026-12-06-admin-people.md)). `/admin/users` only redirects here (client `goto` with replace, query kept; `REDIRECT_ONLY_PATHS` in `adminSections.ts`) | Platform admin |
 | `/admin/people/[id]` | Person page v1 (S4): the profile header, a link to the public profile, the edit form, and "Roles et acces" (the admin flag behind the same confirmation). Reads `GET /api/users/:id`, the people list asked for this one id, and the profile change history (S5: which fields changed and by whom, never the values; register C1); draws no message, block, follow, session, address or sign-in time (charter principle 1; register C31, C2). The profile page links to it, "Ouvrir dans l'admin", for a platform administrator only. Server guards asserted in `admin-person-page.guards.spec.ts` | Platform admin |
 | `/admin/status` | Presence and connections (the hub row `observatory`, a placeholder until the observatory page lands) | Platform admin |
@@ -584,15 +584,23 @@ real purchase, and read back from the delivery list below.
 
 ## Platform configuration (`/admin/platform`)
 
-Fetches and updates `GET/PATCH /api/users/admin/platform`:
+**A hub of sections, not one form** (owner, 2026-12-23, [design](../admin-platform-redesign.md), [decision](../../decisions/2026-12-23/admin-platform-redesign.md)).
+`lib/admin/platformSections.ts` is the ONE table feeding the hub rows, the route guard (`[...section]`: an unknown
+name goes back to the hub) and the breadcrumb (`adminTrail` asks it through `subtrail`). One `GET/PATCH /api/users/admin/platform`
+serves every section; **a section sends only the fields it owns (`PLATFORM_OWNED_FIELDS`) and only those that differ from the
+server's last answer** (the snapshot is the config the draft was seeded from; a reload never overwrites typed edits), so a form left open cannot reopen what another admin closed. The load and the save are `platformConfig.svelte.ts`.
 
-| Setting | Description |
-|---|---|
-| `maintenanceEnabled` | Show maintenance gate to all non-admin users |
-| `maintenanceMessage` | Custom message shown during maintenance |
-| `minClientVersion` | Minimum app version; older clients are blocked until they update |
+| Section (route) | Holds | Server routes |
+|---|---|---|
+| `maintenance` | `maintenanceEnabled`, `maintenanceMessage`, `minClientVersion` | `PATCH` |
+| `payments` (a small hub), then `payments/provider` and `payments/contract` | `paymentProvider` and the release of withheld products; the Lydia contract terms ([lydia-contract-flux](../../lydia-contract-flux.md)) | `PATCH`, `POST .../release-withheld-products`, `GET/PUT .../lydia-contract` |
+| `features` | calls, group calls, group-call relay, lives, live replays, mail, checkpoint skip, answer-without-lock | `PATCH` |
+| `data` | push mode, the largest upload, the four retention durations and their applied notice | `PATCH`, `GET .../retention-applied` |
+| `announcement` | the live announcement | `GET/PUT/DELETE .../announcement` |
+| `schemes` | the reporting schemes (VSS) | the VSS admin routes |
+| `journal` | the settings journal (each section shows its last three lines) | `GET .../journal` |
 
-On save, the frontend also triggers `refreshAppVersionCheck()` to apply the new version gate without reload.
+**Eight changes ask one sentence of consequence first** (`platformConfirmations.ts`): maintenance on, raising (or setting an unreadable) minimum version, payments off, calls, group calls, lives, live replays or mail off, a shorter retention. The rest saves at once.
 
 > **`minClientVersion` is now the only thing that interrupts a user.** Since the store release there
 > is no optional update prompt at all - a client merely behind the deployed version is told nothing,

@@ -42,9 +42,9 @@ describe('the six copies of the lives modes', () => {
     expect(quotedValues(source, /export const LIVES_MODES[^=]*= \[([^\]]*)\]/)).toEqual(expected);
   });
 
-  it('the admin page offers LIVES_MODES and labels every one', () => {
-    const page = read('frontend/src/routes/admin/platform/+page.svelte');
-    expect(page).toContain('LIVES_MODES.map(');
+  it('the platform options offer LIVES_MODES and labels every one', () => {
+    const page = read('frontend/src/lib/admin/platformOptions.ts');
+    expect(page).toContain('LIVES_MODES,');
     for (const mode of expected) expect(page).toMatch(new RegExp(`\\b${mode}: m\\.`));
   });
 });

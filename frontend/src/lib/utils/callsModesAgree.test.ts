@@ -41,9 +41,9 @@ describe('the five copies of the calls modes', () => {
     expect(quotedValues(source, /export const CALLS_MODES[^=]*= \[([^\]]*)\]/)).toEqual(expected);
   });
 
-  it('the admin page offers CALLS_MODES and labels every one', () => {
-    const page = read('frontend/src/routes/admin/platform/+page.svelte');
-    expect(page).toContain('CALLS_MODES.map(');
+  it('the platform options offer CALLS_MODES and labels every one', () => {
+    const page = read('frontend/src/lib/admin/platformOptions.ts');
+    expect(page).toContain('CALLS_MODES,');
     for (const mode of expected) expect(page).toMatch(new RegExp(`\\b${mode}: m\\.`));
   });
 });
