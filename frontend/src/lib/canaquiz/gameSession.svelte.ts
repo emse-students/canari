@@ -10,8 +10,8 @@ import { connectivity } from '$lib/stores/connectivity.svelte';
 import { isTransportFailure } from '$lib/utils/transportFailure';
 
 /** First wait before a guest socket is reopened, and the ceiling the doubling stops at. */
-export const GUEST_RECONNECT_BASE_MS = 2000;
-export const GUEST_RECONNECT_MAX_MS = 30_000;
+const GUEST_RECONNECT_BASE_MS = 2000;
+const GUEST_RECONNECT_MAX_MS = 30_000;
 
 /**
  * How long to wait before the n-th consecutive reconnect (0 based): 2 s, 4 s, ... 30 s. A refused
