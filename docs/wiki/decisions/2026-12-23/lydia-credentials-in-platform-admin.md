@@ -81,7 +81,15 @@ refused paste keeps the previous value.
    other kind is one row per real event. The screen reads the latest FIVE rows of EACH kind per account
    (a per-account, per-kind read on the `(vendorToken, kind, at DESC)` index, bounded by accounts times
    kinds, never by the table), newest first, in plain French behind a "Historique du compte" disclosure; a
-   folded row says how many times it was seen. The `actor` column is
+   folded row says how many times it was seen.
+   Readiness transitions are one row per real transition. **A verdict belongs to the key that was
+   checked:** core reads a Business key together with the hash of the sealed key (`business-check-key`),
+   and sends that hash back with the verdict; the vault records it only while the current sealed key still
+   has that hash, and otherwise discards it with an ERROR line - a key an admin pastes while a check is
+   in flight is never marked by the old key's verdict, in either direction. The daily claim is a token
+   (the claim's own timestamp); its completion counts only while the claim is still the caller's, and a
+   run that outlived its one-hour lease says so loudly on both sides. `changedBy` of both vault tables
+   is anonymised with the account, like `actor`. The `actor` column is
    anonymised with the account (`account-erasure.ts`).
 
 ## What the lead removes next (owner-only files untouched here)

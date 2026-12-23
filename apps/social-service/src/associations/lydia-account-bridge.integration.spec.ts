@@ -337,7 +337,11 @@ maybe(
       // managers' alert, and a later ok check lowers it.
       expect(managers.lydiaKeyRefused).toBe(false);
       const vault = new LydiaCredentialsService(ds.getRepository(Association));
-      await vault.recordBusinessCheck(ENROLLED, 'refused');
+      const check = async (result: 'ok' | 'refused') => {
+        const found = await vault.businessKeyForCheck(ENROLLED);
+        return vault.recordBusinessCheck(ENROLLED, result, found!.keyHash);
+      };
+      await check('refused');
       expect((await associations.getPayoutAccount(BDE)).lydiaKeyRefused).toBe(true);
       takeLogged('error', /^\[LYDIA-CREDENTIALS\] Lydia REFUSES the key of a Business/);
       // The verdict belongs to the key it ran on: ANY later write of the key (here the onboarding
@@ -354,7 +358,7 @@ maybe(
         ]
       );
       expect((await associations.getPayoutAccount(BDE)).lydiaKeyRefused).toBe(false);
-      await vault.recordBusinessCheck(ENROLLED, 'refused');
+      await check('refused');
       takeLogged('error', /^\[LYDIA-CREDENTIALS\] Lydia REFUSES the key of a Business/);
       expect((await associations.getPayoutAccount(BDE)).lydiaKeyRefused).toBe(true);
       await ds.query(`DELETE FROM lydia_business_key_status WHERE "vendorToken" = $1`, [ENROLLED]);

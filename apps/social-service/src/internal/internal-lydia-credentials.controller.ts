@@ -9,7 +9,7 @@ import {
   Post,
   Put,
 } from '@nestjs/common';
-import { IsIn, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsIn, IsNotEmpty, IsOptional, IsString, Length, MaxLength } from 'class-validator';
 import {
   LYDIA_PROVIDER_KINDS,
   LydiaCredentialsService,
@@ -59,6 +59,14 @@ export class SeedProviderPairDto {
   actor!: string;
 }
 
+/** Body of the completion of a claimed daily check. */
+export class DailyCheckClaimDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  claim!: string;
+}
+
 /** Body of a question about one vendor token. */
 export class VendorTokenDto {
   @IsString()
@@ -76,6 +84,13 @@ export class RecordCheckDto {
 
   @IsIn(['ok', 'refused'])
   result!: 'ok' | 'refused';
+}
+
+/** Body of a recorded Business key check: the verdict and the hash of the key it was run on. */
+export class RecordBusinessCheckDto extends RecordCheckDto {
+  @IsString()
+  @Length(64, 64)
+  keyHash!: string;
 }
 
 /** Body of a received business webhook. */
@@ -176,17 +191,34 @@ export class InternalLydiaCredentialsController {
   @Header('Cache-Control', 'no-store')
   async claimDailyCheck(
     @Headers('x-internal-secret') secret: string
-  ): Promise<{ claimed: boolean }> {
+  ): Promise<{ claim: string | null }> {
     assertInternalSecret(secret);
-    return { claimed: await this.credentials.claimDailyCheck() };
+    return { claim: await this.credentials.claimDailyCheck() };
   }
 
-  /** Marks the claimed daily check completed. */
+  /** Marks the claimed daily check completed, while the claim is still the caller's. */
   @Post('daily-check-complete')
-  @HttpCode(204)
-  async completeDailyCheck(@Headers('x-internal-secret') secret: string): Promise<void> {
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async completeDailyCheck(
+    @Headers('x-internal-secret') secret: string,
+    @Body() body: DailyCheckClaimDto
+  ): Promise<{ completed: boolean }> {
     assertInternalSecret(secret);
-    await this.credentials.completeDailyCheck();
+    return { completed: await this.credentials.completeDailyCheck(body.claim) };
+  }
+
+  /** The decrypted key of a Business for a check, with the hash of the sealed key it came from. */
+  @Post('business-check-key')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async businessCheckKey(
+    @Headers('x-internal-secret') secret: string,
+    @Body() body: VendorTokenDto
+  ): Promise<{ key: string | null; keyHash: string | null }> {
+    assertInternalSecret(secret);
+    const found = await this.credentials.businessKeyForCheck(body.vendorToken);
+    return { key: found?.key ?? null, keyHash: found?.keyHash ?? null };
   }
 
   /** Records the result of a Provider credential check (`subject` is the kind). */
@@ -251,12 +283,15 @@ export class InternalLydiaCredentialsController {
 
   /** Records the result of a Business key check (`subject` is the vendor token). */
   @Post('business-check')
-  @HttpCode(204)
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
   async businessCheck(
     @Headers('x-internal-secret') secret: string,
-    @Body() body: RecordCheckDto
-  ): Promise<void> {
+    @Body() body: RecordBusinessCheckDto
+  ): Promise<{ recorded: boolean }> {
     assertInternalSecret(secret);
-    await this.credentials.recordBusinessCheck(body.subject, body.result);
+    return {
+      recorded: await this.credentials.recordBusinessCheck(body.subject, body.result, body.keyHash),
+    };
   }
 }

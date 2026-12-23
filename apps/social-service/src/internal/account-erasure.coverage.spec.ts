@@ -44,7 +44,7 @@ const CONTAINER_TYPES = new Set(['jsonb', 'json', 'simple-array', 'simple-json']
  */
 const RAW_TABLES = [
   // Migration 244's vault of the platform's Lydia credentials: sealed values and the id of the admin
-  // who last changed one (see the dispositions in account-erasure.ts) - platform records, not accounts'.
+  // who last changed one (`changedBy`, a column the shared pattern names; see the dispositions in account-erasure.ts) - platform records, not accounts'.
   'lydia_platform_credentials',
   'lydia_business_key_status',
   'lydia_account_events',

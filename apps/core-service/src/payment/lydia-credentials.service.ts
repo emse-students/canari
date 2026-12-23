@@ -307,14 +307,22 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
   /** One Business's key against Lydia, the result recorded; never throws. */
   async checkBusiness(vendorToken: string): Promise<LydiaProbeResult> {
     try {
-      const key = await this.payments.businessKeyOf(vendorToken);
-      if (!key) {
+      const found = await this.payments.vault.businessKeyForCheck(vendorToken);
+      if (!found) {
         this.logger.warn(`${TAG} a Business holds no openable key - not checked`);
         return 'unreachable';
       }
-      const result = await this.payments.lydia.probeBusinessKey(vendorToken, key);
-      if (result !== 'unreachable')
-        await this.payments.vault.recordBusinessCheck(vendorToken, result);
+      const result = await this.payments.lydia.probeBusinessKey(vendorToken, found.key);
+      // The verdict goes back with the hash of the key it was run on: a key replaced while Lydia
+      // answered makes it stale, and the vault discards it.
+      if (result !== 'unreachable') {
+        const recorded = await this.payments.vault.recordBusinessCheck(
+          vendorToken,
+          result,
+          found.keyHash
+        );
+        if (!recorded) return 'unreachable';
+      }
       return result;
     } catch (err: unknown) {
       this.logger.error(`${TAG} a Business key could not be checked: ${describe(err)}`);
@@ -346,7 +354,8 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
    */
   async dailyCheck(): Promise<void> {
     try {
-      if (!(await this.payments.vault.claimDailyCheck())) {
+      const claim = await this.payments.vault.claimDailyCheck();
+      if (!claim) {
         this.logger.debug(`${TAG} the daily check is not due, or another instance runs it`);
         return;
       }
@@ -356,7 +365,11 @@ export class LydiaCredentialsService implements OnApplicationBootstrap, OnModule
         this.logger.warn(`${TAG} the daily check concluded nothing - it will be claimed again`);
         return;
       }
-      await this.payments.vault.completeDailyCheck();
+      if (!(await this.payments.vault.completeDailyCheck(claim))) {
+        this.logger.error(
+          `${TAG} the daily check outlived its lease and another instance took the claim over`
+        );
+      }
     } catch (err: unknown) {
       this.logger.error(
         `${TAG} the daily check failed - credentials unwatched today: ${describe(err)}`

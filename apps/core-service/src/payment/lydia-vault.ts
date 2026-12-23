@@ -111,19 +111,37 @@ export class LydiaVault {
     return data?.held === true;
   }
 
-  /** Claims the daily check: true for ONE caller per day across restarts and instances. */
-  async claimDailyCheck(): Promise<boolean> {
-    const { data } = await axios.post<{ claimed: boolean }>(
+  /** Claims the daily check: a claim token for ONE caller per day across restarts and instances. */
+  async claimDailyCheck(): Promise<string | null> {
+    const { data } = await axios.post<{ claim: string | null }>(
       internalLydiaCredentialsUrl('daily-check-claim'),
       {},
       this.config()
     );
-    return data?.claimed === true;
+    return typeof data?.claim === 'string' && data.claim ? data.claim : null;
   }
 
-  /** Marks the claimed daily check completed. */
-  async completeDailyCheck(): Promise<void> {
-    await axios.post(internalLydiaCredentialsUrl('daily-check-complete'), {}, this.config());
+  /** Marks the claimed daily check completed; false when its claim was taken over meanwhile. */
+  async completeDailyCheck(claim: string): Promise<boolean> {
+    const { data } = await axios.post<{ completed: boolean }>(
+      internalLydiaCredentialsUrl('daily-check-complete'),
+      { claim },
+      this.config()
+    );
+    return data?.completed === true;
+  }
+
+  /**
+   * The key of a Business for a check, with the hash of the sealed key it was read from (to be sent
+   * back with the verdict). Null when the Business holds no openable key.
+   */
+  async businessKeyForCheck(vendorToken: string): Promise<{ key: string; keyHash: string } | null> {
+    const { data } = await axios.post<{ key: string | null; keyHash: string | null }>(
+      internalLydiaCredentialsUrl('business-check-key'),
+      { vendorToken },
+      this.config()
+    );
+    return data?.key && data?.keyHash ? { key: data.key, keyHash: data.keyHash } : null;
   }
 
   /** Records a Provider credential's check result. */
@@ -174,12 +192,20 @@ export class LydiaVault {
     );
   }
 
-  /** Records a Business key's check result. */
-  async recordBusinessCheck(vendorToken: string, result: 'ok' | 'refused') {
-    await axios.post(
+  /**
+   * Records a Business key's check result, bound to the key that was checked (`keyHash`). False
+   * when the key was replaced meanwhile and the vault discarded the stale verdict.
+   */
+  async recordBusinessCheck(
+    vendorToken: string,
+    result: 'ok' | 'refused',
+    keyHash: string
+  ): Promise<boolean> {
+    const { data } = await axios.post<{ recorded: boolean }>(
       internalLydiaCredentialsUrl('business-check'),
-      { subject: vendorToken, result },
+      { subject: vendorToken, result, keyHash },
       this.config()
     );
+    return data?.recorded === true;
   }
 }

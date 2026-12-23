@@ -125,6 +125,7 @@ export function internalLydiaCredentialsUrl(
     | 'business-held'
     | 'daily-check-claim'
     | 'daily-check-complete'
+    | 'business-check-key'
 ): string {
   return socialUrl(`internal/payments/lydia-credentials/${route}`);
 }

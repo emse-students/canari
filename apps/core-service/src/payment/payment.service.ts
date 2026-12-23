@@ -69,11 +69,6 @@ export class PaymentService {
     return this.lydiaProvider;
   }
 
-  /** The decrypted Business key of `vendorToken`, or null (for the checks; never logged). */
-  businessKeyOf(vendorToken: string): Promise<string | null> {
-    return this.fetchLydiaBusinessKey(vendorToken);
-  }
-
   /**
    * Adds the Responsable of an association's Business at Lydia with every right and reads them back
    * (`LydiaPaymentProvider.addBusinessHolder`). Lydia-specific and independent of which provider is

@@ -24,6 +24,8 @@ export const LYDIA_ACCOUNT_EVENT_KINDS: readonly LydiaAccountEventKind[] = [
  * last time seen (unique index `lydia_account_events_folded`). A repeated message can neither grow
  * the table nor push the other facts out of the screen.
  */
+// A folded kind carries no other varying column (no code, sentence, actor or last4): the upsert below
+// refreshes only count and at, and the unique index is its whole identity.
 const FOLDED_KINDS: readonly LydiaAccountEventKind[] = ['webhook', 'check'];
 
 /** One journal row to append. Never carries a secret value: `last4` is the only trace of a key. */

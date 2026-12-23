@@ -10,11 +10,14 @@ function make(opts: { publicProbe?: LydiaProbeResult; keyProbe?: LydiaProbeResul
     storeProvider: jest.fn().mockResolvedValue(undefined),
     seedProviderPair: jest.fn().mockResolvedValue(true),
     holdsBusiness: jest.fn(async (v: string) => v !== 'v-nobody'),
-    claimDailyCheck: jest.fn().mockResolvedValue(true),
-    completeDailyCheck: jest.fn().mockResolvedValue(undefined),
+    claimDailyCheck: jest.fn().mockResolvedValue('claim-1'),
+    completeDailyCheck: jest.fn().mockResolvedValue(true),
+    businessKeyForCheck: jest.fn(async (v: string) =>
+      v === 'v-gone' ? null : { key: `key-of-${v}`, keyHash: `hash-of-${v}` }
+    ),
     storeBusinessKey: jest.fn().mockResolvedValue(undefined),
     recordProviderCheck: jest.fn().mockResolvedValue(undefined),
-    recordBusinessCheck: jest.fn().mockResolvedValue(undefined),
+    recordBusinessCheck: jest.fn().mockResolvedValue(true),
     providerPair: jest
       .fn()
       .mockResolvedValue({ providerToken: 'stored-pub', providerPrivateToken: null }),
@@ -69,7 +72,6 @@ function make(opts: { publicProbe?: LydiaProbeResult; keyProbe?: LydiaProbeResul
   const payments = {
     vault,
     lydia,
-    businessKeyOf: jest.fn(async (v: string) => (v === 'v-gone' ? null : `key-of-${v}`)),
   } as unknown as PaymentService;
   const users = {
     find: jest.fn().mockResolvedValue([{ id: ADMIN, displayName: 'Ada Admin' }]),
@@ -176,11 +178,26 @@ describe('LydiaCredentialsService - the daily check covers every Business key', 
     );
     const tally = await service.checkAll();
     expect(vault.recordProviderCheck).toHaveBeenCalledWith('provider_public', 'ok');
-    expect(vault.recordBusinessCheck).toHaveBeenCalledWith('v-active', 'ok');
-    expect(vault.recordBusinessCheck).toHaveBeenCalledWith('v-standby', 'refused');
+    // Each verdict goes back with the hash of the key it was run on.
+    expect(vault.recordBusinessCheck).toHaveBeenCalledWith('v-active', 'ok', 'hash-of-v-active');
+    expect(vault.recordBusinessCheck).toHaveBeenCalledWith(
+      'v-standby',
+      'refused',
+      'hash-of-v-standby'
+    );
     // v-gone has no openable key: not concluded, nothing recorded.
-    expect(vault.recordBusinessCheck).not.toHaveBeenCalledWith('v-gone', expect.anything());
+    expect(vault.recordBusinessCheck).not.toHaveBeenCalledWith(
+      'v-gone',
+      expect.anything(),
+      expect.anything()
+    );
     expect(tally).toEqual({ ok: 2, refused: 1, skipped: 1 });
+  });
+
+  it('a verdict the vault discards as stale (the key was replaced meanwhile) is not counted', async () => {
+    const { service, vault } = make();
+    vault.recordBusinessCheck.mockResolvedValue(false);
+    await expect(service.checkBusiness('v-active')).resolves.toBe('unreachable');
   });
 
   it('an unreachable Lydia records nothing, so a refusal is never erased by an outage', async () => {
@@ -244,9 +261,19 @@ describe('LydiaCredentialsService - the daily check is claimed from durable stat
     expect(vault.completeDailyCheck).toHaveBeenCalledTimes(1);
   });
 
+  it('completes with its own claim, and says so loudly when the claim was taken over', async () => {
+    const { service, vault } = make();
+    const err = jest.spyOn(Logger.prototype, 'error');
+    await service.dailyCheck();
+    expect(vault.completeDailyCheck).toHaveBeenCalledWith('claim-1');
+    vault.completeDailyCheck.mockResolvedValue(false);
+    await service.dailyCheck();
+    expect(err.mock.calls.map((c) => String(c[0])).join('\n')).toContain('took the claim over');
+  });
+
   it('does nothing when a check ran in the last day (the claim is refused)', async () => {
     const { service, vault, lydia } = make();
-    vault.claimDailyCheck.mockResolvedValue(false);
+    vault.claimDailyCheck.mockResolvedValue(null);
     await service.dailyCheck();
     expect(lydia.probeBusinessKey).not.toHaveBeenCalled();
     expect(lydia.probeProviderPublicToken).not.toHaveBeenCalled();

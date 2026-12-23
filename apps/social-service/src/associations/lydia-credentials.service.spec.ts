@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { LydiaCredentialsService, lastFour } from './lydia-credentials.service';
 import { lydiaBusinessKeyContext } from './associations.service';
 import { LYDIA_BUSINESS_KEY_PURPOSE } from './associations.service';
-import { openSecret, sealSecret, SECRET_BOX_ENV } from '../common/secret-box';
+import { openSecret, sealSecret, SECRET_BOX_ENV, SecretBoxOpenError } from '../common/secret-box';
 
 /**
  * THE VAULT OF THE PLATFORM'S LYDIA CREDENTIALS: sealed at rest, shown masked, written where each
@@ -253,7 +253,7 @@ describe('LydiaCredentialsService - a Business key goes where it lives', () => {
     );
     expect(() =>
       openSecret(LYDIA_BUSINESS_KEY_PURPOSE, lydiaBusinessKeyContext(ASSO, STANDBY), sealed)
-    ).toThrow();
+    ).toThrow(SecretBoxOpenError);
   });
 });
 

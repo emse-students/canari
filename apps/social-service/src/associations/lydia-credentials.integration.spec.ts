@@ -78,6 +78,12 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
     await admin?.end();
   });
 
+  /** A check as core runs it: read the key and its hash, ask Lydia (here: `result`), record. */
+  const check = async (result: 'ok' | 'refused'): Promise<boolean> => {
+    const found = await vault.businessKeyForCheck(VENDOR);
+    return vault.recordBusinessCheck(VENDOR, result, found!.keyHash);
+  };
+
   const count = async (sql: string): Promise<number> => Number((await ds.query(sql))[0].n);
 
   it('a second seed replaces no row, and four simultaneous seeds write once', async () => {
@@ -135,7 +141,7 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
 
   it('repeated checks fold into one row per result, bounded whatever the table holds', async () => {
     await vault.setBusinessKey(VENDOR, 'a-business-key', 'admin-1');
-    for (let i = 0; i < 12; i++) await vault.recordBusinessCheck(VENDOR, 'ok');
+    for (let i = 0; i < 12; i++) await check('ok');
     expect(await count(`SELECT count(*) AS n FROM lydia_account_events WHERE kind = 'check'`)).toBe(
       1
     );
@@ -155,7 +161,7 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
   });
 
   it('a verdict speaks for the key it ran on only: a later key write voids it', async () => {
-    await vault.recordBusinessCheck(VENDOR, 'refused');
+    await check('refused');
     takeLogged('error', /^\[LYDIA-CREDENTIALS\] Lydia REFUSES the key of a Business/);
     const shown = async () =>
       (await vault.businessStatuses()).find((b) => b.vendorToken === VENDOR)!.lastCheckResult;
@@ -167,22 +173,54 @@ maybe('Lydia credentials vault: folded journal, one seed, one claim (PostgreSQL)
     expect(await shown()).toBeNull();
   });
 
+  it('a verdict is recorded for the key that was CHECKED: one that outlived a key replace is discarded', async () => {
+    await vault.setBusinessKey(VENDOR, 'key-one', 'admin-1');
+    const k1 = await vault.businessKeyForCheck(VENDOR);
+    // The check of K1 is in flight at Lydia while an admin pastes a good K2.
+    await vault.setBusinessKey(VENDOR, 'key-two', 'admin-2');
+    const status = async () =>
+      (await vault.businessStatuses()).find((b) => b.vendorToken === VENDOR)!;
+    const before = await status();
+    expect(before.lastCheckResult).toBe('ok');
+    await expect(vault.recordBusinessCheck(VENDOR, 'refused', k1!.keyHash)).resolves.toBe(false);
+    takeLogged('error', /^\[LYDIA-CREDENTIALS\] a check verdict is stale: the key was replaced/);
+    // K2's status is untouched: not refused, same check time, no journal row added.
+    expect(await status()).toMatchObject({
+      lastCheckResult: 'ok',
+      lastCheckAt: before.lastCheckAt,
+    });
+    // The reverse order cannot hide a refusal either: a K1 'ok' never marks K2 checked.
+    await expect(vault.recordBusinessCheck(VENDOR, 'ok', k1!.keyHash)).resolves.toBe(false);
+    takeLogged('error', /^\[LYDIA-CREDENTIALS\] a check verdict is stale: the key was replaced/);
+    // The verdict of the key that is there is taken.
+    await expect(check('refused')).resolves.toBe(true);
+    takeLogged('error', /^\[LYDIA-CREDENTIALS\] Lydia REFUSES the key of a Business/);
+    expect((await status()).lastCheckResult).toBe('refused');
+  });
+
   it('the daily check is claimed once per period, from the durable row', async () => {
     await ds.query(`DELETE FROM lydia_check_runs`);
     const claims = await Promise.all([1, 2, 3].map(() => vault.claimDailyCheck()));
-    expect(claims.filter(Boolean)).toHaveLength(1);
+    const won = claims.filter((c): c is string => c !== null);
+    expect(won).toHaveLength(1);
     // Claimed and not completed: refused while the lease is fresh.
-    await expect(vault.claimDailyCheck()).resolves.toBe(false);
-    await vault.completeDailyCheck();
-    await expect(vault.claimDailyCheck()).resolves.toBe(false);
+    await expect(vault.claimDailyCheck()).resolves.toBeNull();
+    await expect(vault.completeDailyCheck(won[0])).resolves.toBe(true);
+    await expect(vault.claimDailyCheck()).resolves.toBeNull();
     await ds.query(
       `UPDATE lydia_check_runs SET "claimedAt" = now() - interval '26 hours', "completedAt" = now() - interval '25 hours'`
     );
-    await expect(vault.claimDailyCheck()).resolves.toBe(true);
+    const second = await vault.claimDailyCheck();
+    expect(second).not.toBeNull();
     // A run that died holds the claim only for its lease.
     await ds.query(
       `UPDATE lydia_check_runs SET "claimedAt" = now() - interval '2 hours', "completedAt" = now() - interval '30 hours'`
     );
-    await expect(vault.claimDailyCheck()).resolves.toBe(true);
+    const taker = await vault.claimDailyCheck();
+    expect(taker).not.toBeNull();
+    // The first run outlived its lease: its completion is refused loudly, the taker's one counts.
+    await expect(vault.completeDailyCheck(second!)).resolves.toBe(false);
+    takeLogged('error', /^\[LYDIA-CREDENTIALS\] the daily check outlived its lease/);
+    await expect(vault.completeDailyCheck(taker!)).resolves.toBe(true);
   });
 });

@@ -184,9 +184,7 @@ export class LydiaCredentialsService {
     privateToken: string | null,
     actor: string
   ): Promise<boolean> {
-    this.logger.log(
-      `${LYDIA_CREDENTIALS_LOG_TAG} [AUDIT] the Provider pair is seeded (${sanitizeLog(actor)})`
-    );
+    this.logger.debug(`${LYDIA_CREDENTIALS_LOG_TAG} a Provider pair seed is attempted`);
     const sealedPublic = this.sealProvider('provider_public', publicToken);
     const sealedPrivate = privateToken ? this.sealProvider('provider_private', privateToken) : null;
     return this.assoRepo.manager.transaction(async (manager) => {
@@ -195,7 +193,9 @@ export class LydiaCredentialsService {
         `SELECT 1 FROM lydia_platform_credentials LIMIT 1`
       );
       if (existing.length > 0) {
-        this.logger.debug(`${LYDIA_CREDENTIALS_LOG_TAG} the vault is not empty - seed skipped`);
+        this.logger.log(
+          `${LYDIA_CREDENTIALS_LOG_TAG} [AUDIT] Provider pair seed skipped: the vault already holds one`
+        );
         return false;
       }
       await manager.query(
@@ -208,6 +208,9 @@ export class LydiaCredentialsService {
           [sealedPrivate, actor]
         );
       }
+      this.logger.log(
+        `${LYDIA_CREDENTIALS_LOG_TAG} [AUDIT] the Provider pair was seeded (${sanitizeLog(actor)})`
+      );
       return true;
     });
   }
@@ -222,15 +225,17 @@ export class LydiaCredentialsService {
   }
 
   /**
-   * Claims the daily check of the credentials: true for ONE caller per period. Idempotence comes
-   * from the durable row, never a clock in a process: a check completed less than a day ago, or one
-   * claimed less than a lease ago and not yet completed, refuses the claim.
+   * Claims the daily check of the credentials: a claim token for ONE caller per period, else null.
+   * Idempotence comes from the durable row, never a clock in a process: a check completed less than
+   * a day ago, or one claimed less than a lease ago and not yet completed, refuses the claim. The
+   * token (the claim's own timestamp) is handed back at the completion, which only counts when the
+   * claim is still the caller's.
    */
-  async claimDailyCheck(): Promise<boolean> {
+  async claimDailyCheck(): Promise<string | null> {
     await this.assoRepo.query(
       `INSERT INTO lydia_check_runs (id) VALUES (1) ON CONFLICT (id) DO NOTHING`
     );
-    const rows: unknown[] = await this.assoRepo.query(
+    const rows: Array<{ claim: string }> = await this.assoRepo.query(
       // A CTE: an UPDATE's own result is not a plain row list through the driver.
       `WITH claimed AS (
          UPDATE lydia_check_runs SET "claimedAt" = now()
@@ -238,20 +243,37 @@ export class LydiaCredentialsService {
             AND ("completedAt" IS NULL OR "completedAt" < now() - make_interval(hours => $1))
             AND ("claimedAt" IS NULL OR "claimedAt" <= "completedAt"
                  OR "claimedAt" < now() - make_interval(hours => $2))
-          RETURNING id)
-       SELECT id FROM claimed`,
+          RETURNING "claimedAt"::text AS claim)
+       SELECT claim FROM claimed`,
       [LYDIA_DAILY_CHECK_PERIOD_HOURS, LYDIA_DAILY_CHECK_LEASE_HOURS]
     );
     this.logger.log(
       `${LYDIA_CREDENTIALS_LOG_TAG} the daily check is ${rows.length > 0 ? 'claimed' : 'not due or already running'}`
     );
-    return rows.length > 0;
+    return rows[0]?.claim ?? null;
   }
 
-  /** Marks the daily check completed (the claim's other half). */
-  async completeDailyCheck(): Promise<void> {
+  /**
+   * Marks the daily check completed, only while the claim `claim` is still the row's. A run longer
+   * than the lease may have been taken over by another instance: that is an ERROR line (two runs
+   * overlapped) and the completion is NOT recorded under the other's claim. Returns whether it was.
+   */
+  async completeDailyCheck(claim: string): Promise<boolean> {
+    const rows: unknown[] = await this.assoRepo.query(
+      `WITH done AS (
+         UPDATE lydia_check_runs SET "completedAt" = now()
+          WHERE id = 1 AND "claimedAt"::text = $1 RETURNING id)
+       SELECT id FROM done`,
+      [claim]
+    );
+    if (rows.length === 0) {
+      this.logger.error(
+        `${LYDIA_CREDENTIALS_LOG_TAG} the daily check outlived its lease: another run took the claim over - two runs overlapped`
+      );
+      return false;
+    }
     this.logger.log(`${LYDIA_CREDENTIALS_LOG_TAG} the daily check is completed`);
-    await this.assoRepo.query(`UPDATE lydia_check_runs SET "completedAt" = now() WHERE id = 1`);
+    return true;
   }
 
   /** Records the result of a check of a Provider credential. */
@@ -453,8 +475,64 @@ export class LydiaCredentialsService {
     return rows.map((r) => r.vendorToken);
   }
 
-  /** Records the result of a check of a Business key; a refusal is an ERROR line. */
-  async recordBusinessCheck(vendorToken: string, result: LydiaCheckResult): Promise<void> {
+  /**
+   * The decrypted key of a Business for a check, WITH the hash of the sealed key it was read from:
+   * core sends the hash back with the verdict, so a verdict is only ever recorded for the key that
+   * was checked. Null when no association holds the token, it holds no key, or the key does not open.
+   * Never logged.
+   */
+  async businessKeyForCheck(vendorToken: string): Promise<{ key: string; keyHash: string } | null> {
+    const rows: Array<{ associationId: string; sealed: string | null }> = await this.assoRepo.query(
+      `SELECT h."associationId", h.sealed FROM ${HELD_BUSINESSES_SQL} h WHERE h."vendorToken" = $1 LIMIT 1`,
+      [vendorToken]
+    );
+    const row = rows[0];
+    if (!row?.sealed) return null;
+    try {
+      const key = openSecret(
+        LYDIA_BUSINESS_KEY_PURPOSE,
+        lydiaBusinessKeyContext(row.associationId, vendorToken),
+        row.sealed
+      );
+      return { key, keyHash: sealedHash(row.sealed) };
+    } catch (err: unknown) {
+      if (err instanceof SecretBoxUnavailableError) throw this.storageUnavailable('business key');
+      this.logger.error(
+        `${LYDIA_CREDENTIALS_LOG_TAG} the key of a Business of ${sanitizeLog(row.associationId)} does not open - not checked`
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Records the result of a check of a Business key, bound to the key that was CHECKED: it is
+   * written only while the current sealed key still has the hash `keyHash` the check ran on. A key
+   * replaced meanwhile makes the verdict stale: it is discarded with an ERROR line naming the cause
+   * (the next check speaks for the new key), and nothing of the new key's status changes.
+   * Returns whether it was recorded. A refusal is an ERROR line.
+   */
+  async recordBusinessCheck(
+    vendorToken: string,
+    result: LydiaCheckResult,
+    keyHash: string
+  ): Promise<boolean> {
+    const rows: unknown[] = await this.assoRepo.query(
+      `WITH written AS (
+         INSERT INTO lydia_business_key_status ("vendorToken", "lastCheckAt", "lastCheckResult", "checkedKeyHash")
+         SELECT $1::varchar, now(), $2::varchar, $3::varchar FROM ${HELD_BUSINESSES_SQL} h
+          WHERE h."vendorToken" = $1 AND h.sealed IS NOT NULL AND ${HELD_KEY_HASH_SQL} = $3 LIMIT 1
+         ON CONFLICT ("vendorToken") DO UPDATE SET "lastCheckAt" = now(),
+           "lastCheckResult" = EXCLUDED."lastCheckResult", "checkedKeyHash" = EXCLUDED."checkedKeyHash"
+         RETURNING "vendorToken")
+       SELECT "vendorToken" FROM written`,
+      [vendorToken, result, keyHash]
+    );
+    if (rows.length === 0) {
+      this.logger.error(
+        `${LYDIA_CREDENTIALS_LOG_TAG} a check verdict is stale: the key was replaced while Lydia was asked - discarded`
+      );
+      return false;
+    }
     if (result === 'refused') {
       this.logger.error(
         `${LYDIA_CREDENTIALS_LOG_TAG} Lydia REFUSES the key of a Business (see the admin screen)`
@@ -462,17 +540,8 @@ export class LydiaCredentialsService {
     } else {
       this.logger.debug(`${LYDIA_CREDENTIALS_LOG_TAG} a Business key checked: ok`);
     }
-    // The verdict is bound to the key it ran on (its hash, read here): a later write of the key,
-    // by whichever path, makes it inapplicable.
-    await this.assoRepo.query(
-      `INSERT INTO lydia_business_key_status ("vendorToken", "lastCheckAt", "lastCheckResult", "checkedKeyHash")
-       SELECT $1::varchar, now(), $2::varchar, ${HELD_KEY_HASH_SQL} FROM ${HELD_BUSINESSES_SQL} h
-        WHERE h."vendorToken" = $1 AND h.sealed IS NOT NULL LIMIT 1
-       ON CONFLICT ("vendorToken") DO UPDATE SET "lastCheckAt" = now(),
-         "lastCheckResult" = EXCLUDED."lastCheckResult", "checkedKeyHash" = EXCLUDED."checkedKeyHash"`,
-      [vendorToken, result]
-    );
     await appendLydiaAccountEvent(this.assoRepo.manager, { vendorToken, kind: 'check', result });
+    return true;
   }
 
   /**
