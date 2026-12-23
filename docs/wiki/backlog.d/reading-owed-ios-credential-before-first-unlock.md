@@ -1,6 +1,8 @@
-## P2 - Reading owed - iOS: a push before the first unlock does not end the session
+## P2 - iOS reading, deferred: a push before the first unlock does not end the session
 
-target: 1.12.3
+target: 1.12.4
+
+Deferred from 1.12.3 (owner, 2026-12-23): the bench iPhone was not reachable over USB; not a regression.
 
 _2026-12-21: retargeted from `1.12.1` by the owner: the bench iPhone was off that evening and the stable shipped read on the Mi 9T and dev ([decision](../decisions/2026-12-21/stable-1-12-1-without-the-iphone.md)). Not a regression._
 
