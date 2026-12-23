@@ -1373,7 +1373,10 @@ played with CORRUPT-8. Judgements in `devicerows.mjs`, pinned by `archive/devrow
 
 ```sh
 bun archive/salon.mjs --row RM-4|RM-4b|RM-5|RM-6
+bun archive/salon.mjs --row RM-5 --order kick-first|between   # default: together (the race itself)
 ```
+
+**RM-5 CHOOSES ITS ORDER (2026-12-23).** `kick-first` answers the removal before the grant is sent (the server refuses a grantee who is no member); `between` holds the granter's own commit POST once the Add is built, lets the removal land, then releases it (the key group's gate refuses it, `not entitled`). Its closing step counts only the devices the run loaded (`mls_device_id_<user>` of the subject's seat) and one leaf per seat the server records, `active` or `pending`: a test account keeps every device an earlier run abandoned and a grant Adds all of them. `window.__canariMlsLeaves(groupId)` (a build from `1.12.3` on) lists the leaves of a group as the page's client holds them, read-only. The leaf check is a COUNT: next step, compare the leaf identities it lists with the server's seats one by one, so a stale leaf cannot hide behind a pending seat that holds none.
 
 **RM-4 RACES TWO GRANTS, RM-4b TWO REVOKES, because the panel sends them down different routes.**
 A grant (and the visibility toggle, and the write policy) is the access PATCH, whose locked

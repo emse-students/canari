@@ -10,8 +10,9 @@
  *
  * ONE DECLARED EXCEPTION: `arm-auto-merge.yml` is an owner-only file (CODEOWNERS), so its mint is
  * narrowed in a pull request the owner writes (inputs in docs/wiki/cicd.md, "The App token is minted
- * per step"). It is listed in PENDING_OWNER and the test fails the day it is narrowed, so the entry
- * is deleted with the fix instead of lingering.
+ * per step"). It is listed in PENDING_OWNER: exactly ONE of its mints (the arming one) may stay bare,
+ * every other mint of the file is held to the rule, and the test fails the day that last one is
+ * narrowed, so the entry is deleted with the fix instead of lingering.
  *
  * Usage: bun .github/scripts/tests/app-token-permissions.test.mjs
  */
@@ -80,13 +81,15 @@ check(
 
 for (const file of readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name)).sort()) {
   const mints = mintsOf(readFileSync(join(WORKFLOWS, file), 'utf8'));
+  const pending = PENDING_OWNER.has(file);
+  if (pending) {
+    const bare = mints.filter((mint) => mint.permissions.length === 0);
+    check(bare.length === 1, `${file} keeps exactly one owner-only mint still to narrow (bare: ${bare.map((m) => m.line).join(', ') || 'none'}); delete ${file} from PENDING_OWNER once none is`);
+  }
   for (const mint of mints) {
     const where = `${file}:${mint.line}`;
     const names = mint.permissions.map((p) => `${p.name}: ${p.level}`).join(', ');
-    if (PENDING_OWNER.has(file)) {
-      check(mint.permissions.length === 0, `${where} is the owner-only mint still to narrow (${names || 'no input yet'}); delete ${file} from PENDING_OWNER once it is`);
-      continue;
-    }
+    if (pending && mint.permissions.length === 0) continue;
     check(mint.permissions.length > 0, `${where} requests explicit permission-* inputs (${names || 'none'})`);
     for (const permission of mint.permissions.filter((p) => FORBIDDEN_UNLESS_PROVEN.includes(p.name))) {
       check(false, `${where} asks for ${permission.name}: prove it first (docs/wiki/cicd.md) and lift the guard`);

@@ -31,7 +31,7 @@ export const SALON_ROWS = {
     allow: ['W2'],
     gesture: 'grant',
     race: { W1: 'W4', W2: 'W5' },
-    what: "W1 and W2, both admins, each grant a different member into one private salon, both access PATCHes held and released together",
+    what: 'W1 and W2, both admins, each grant a different member into one private salon, both access PATCHes held and released together',
   },
   'RM-4b': {
     devices: ['W1', 'W2', 'W4', 'W5'],
@@ -51,13 +51,13 @@ export const SALON_ROWS = {
     kicker: 'W1',
     granter: 'W2',
     cycles: 5,
-    what: "W1 kicks W4 from the community while W2 grants W4 into a private salon, both held and released together, five times",
+    what: 'W1 kicks W4 from the community while W2 grants W4 into a private salon, both held and released together, five times',
   },
   'RM-6': {
     devices: ['W1', 'W2'],
     manager: 'W2',
     salon: 'public',
-    what: "W2, holding only `channel.manage`, makes a public salon private - which leaves W1 (an admin) off it",
+    what: 'W2, holding only `channel.manage`, makes a public salon private - which leaves W1 (an admin) off it',
   },
 };
 
@@ -82,9 +82,16 @@ const show = (ids) => (ids ?? []).map((u) => low(u).slice(0, 8)).join(',') || 'n
  */
 export function statusesIn(events, pathPart, method = null) {
   const methodOf = new Map();
-  for (const e of events ?? []) if (e.method === 'Network.requestWillBeSent') methodOf.set(e.params?.requestId, e.params?.request?.method);
+  for (const e of events ?? [])
+    if (e.method === 'Network.requestWillBeSent')
+      methodOf.set(e.params?.requestId, e.params?.request?.method);
   return (events ?? [])
-    .filter((e) => e.method === 'Network.responseReceived' && String(e.params?.response?.url ?? '').includes(pathPart) && (!method || methodOf.get(e.params?.requestId) === method))
+    .filter(
+      (e) =>
+        e.method === 'Network.responseReceived' &&
+        String(e.params?.response?.url ?? '').includes(pathPart) &&
+        (!method || methodOf.get(e.params?.requestId) === method)
+    )
     .map((e) => e.params.response.status);
 }
 
@@ -97,9 +104,15 @@ export function statusesIn(events, pathPart, method = null) {
  * @param {'grant'|'revoke'} gesture
  */
 export function intendedLists(before, targetOf, gesture) {
-  if (gesture !== 'grant' && gesture !== 'revoke') throw new Error(`intendedLists: unknown gesture '${gesture}'`);
+  if (gesture !== 'grant' && gesture !== 'revoke')
+    throw new Error(`intendedLists: unknown gesture '${gesture}'`);
   return Object.fromEntries(
-    Object.entries(targetOf).map(([admin, u]) => [admin, gesture === 'grant' ? [...(before ?? []), u] : (before ?? []).filter((x) => low(x) !== low(u))])
+    Object.entries(targetOf).map(([admin, u]) => [
+      admin,
+      gesture === 'grant'
+        ? [...(before ?? []), u]
+        : (before ?? []).filter((x) => low(x) !== low(u)),
+    ])
   );
 }
 
@@ -123,22 +136,48 @@ export function intendedLists(before, targetOf, gesture) {
  */
 export function accessRaceOwn({ held, status, named, intended, targetOf, allowed, seated }) {
   const admins = Object.keys(held);
-  const out = admins.map((a) => ({ what: `${a}'s PATCH was held and released with the other (${held[a] ? 'held' : 'NOT held'})`, ok: held[a] }));
+  const out = admins.map((a) => ({
+    what: `${a}'s PATCH was held and released with the other (${held[a] ? 'held' : 'NOT held'})`,
+    ok: held[a],
+  }));
   const winners = admins.filter((a) => ok2xx(status[a]));
   const losers = admins.filter((a) => status[a] === 409);
-  const lost = winners.length === 2 ? admins.filter((a) => !(allowed ?? []).map(low).includes(low(targetOf[a]))) : [];
-  const why = lost.length ? `; ${lost.map((a) => `${a}'s grantee`).join(', ')} DROPPED by the other's stale list - a lost update` : '';
-  out.push({ what: `one rewrite won and the other was refused 409 (${admins.map((a) => `${a} ${status[a] ?? 'no answer'}`).join(', ')}${why})`, ok: winners.length === 1 && losers.length === 1 });
+  const lost =
+    winners.length === 2
+      ? admins.filter((a) => !(allowed ?? []).map(low).includes(low(targetOf[a])))
+      : [];
+  const why = lost.length
+    ? `; ${lost.map((a) => `${a}'s grantee`).join(', ')} DROPPED by the other's stale list - a lost update`
+    : '';
+  out.push({
+    what: `one rewrite won and the other was refused 409 (${admins.map((a) => `${a} ${status[a] ?? 'no answer'}`).join(', ')}${why})`,
+    ok: winners.length === 1 && losers.length === 1,
+  });
   if (winners.length !== 1 || losers.length !== 1) return out;
   const [win] = winners;
   const [lose] = losers;
-  out.push({ what: `${lose}'s panel names the refusal (CHANNEL_ACCESS_CHANGED)`, ok: named[lose] === true });
-  out.push({ what: `the allowlist is ${win}'s whole edit (${show(allowed)} vs ${show(intended[win])})`, ok: sameSet(allowed, intended[win]) });
+  out.push({
+    what: `${lose}'s panel names the refusal (CHANNEL_ACCESS_CHANGED)`,
+    ok: named[lose] === true,
+  });
+  out.push({
+    what: `the allowlist is ${win}'s whole edit (${show(allowed)} vs ${show(intended[win])})`,
+    ok: sameSet(allowed, intended[win]),
+  });
   const refused = targetOf[lose];
-  out.push({ what: `${lose}'s grantee is not allowed - the refused rewrite let nobody in`, ok: !(allowed ?? []).map(low).includes(low(refused)) });
-  out.push({ what: `${lose}'s grantee holds no seat in the salon's group (${seated[low(refused)] ? 'SEATED' : 'none'})`, ok: seated[low(refused)] === false });
+  out.push({
+    what: `${lose}'s grantee is not allowed - the refused rewrite let nobody in`,
+    ok: !(allowed ?? []).map(low).includes(low(refused)),
+  });
+  out.push({
+    what: `${lose}'s grantee holds no seat in the salon's group (${seated[low(refused)] ? 'SEATED' : 'none'})`,
+    ok: seated[low(refused)] === false,
+  });
   const admitted = targetOf[win];
-  out.push({ what: `${win}'s grantee holds a seat in the salon's group (${seated[low(admitted)] ? 'seated' : 'NO seat'})`, ok: seated[low(admitted)] === true });
+  out.push({
+    what: `${win}'s grantee holds a seat in the salon's group (${seated[low(admitted)] ? 'seated' : 'NO seat'})`,
+    ok: seated[low(admitted)] === true,
+  });
   return out;
 }
 
@@ -157,13 +196,28 @@ export function accessRaceOwn({ held, status, named, intended, targetOf, allowed
  */
 export function revokeRaceOwn({ held, status, expected, targetOf, allowed, seated, departed }) {
   const admins = Object.keys(held);
-  const out = admins.map((a) => ({ what: `${a}'s DELETE was held and released with the other (${held[a] ? 'held' : 'NOT held'})`, ok: held[a] }));
-  out.push({ what: `both revokes stood, none refused (${admins.map((a) => `${a} ${status[a] ?? 'no answer'}`).join(', ')})`, ok: admins.every((a) => ok2xx(status[a])) });
-  out.push({ what: `the allowlist lost both targets and nobody else (${show(allowed)} vs ${show(expected)})`, ok: sameSet(allowed, expected) });
+  const out = admins.map((a) => ({
+    what: `${a}'s DELETE was held and released with the other (${held[a] ? 'held' : 'NOT held'})`,
+    ok: held[a],
+  }));
+  out.push({
+    what: `both revokes stood, none refused (${admins.map((a) => `${a} ${status[a] ?? 'no answer'}`).join(', ')})`,
+    ok: admins.every((a) => ok2xx(status[a])),
+  });
+  out.push({
+    what: `the allowlist lost both targets and nobody else (${show(allowed)} vs ${show(expected)})`,
+    ok: sameSet(allowed, expected),
+  });
   for (const a of admins) {
     const u = targetOf[a];
-    out.push({ what: `${a}'s target holds no seat in the salon's group (${seated[low(u)] ? 'STILL seated' : 'gone'})`, ok: seated[low(u)] === false });
-    out.push({ what: `a departure was recorded for ${a}'s target (${departed[low(u)] ?? 0})`, ok: (departed[low(u)] ?? 0) >= 1 });
+    out.push({
+      what: `${a}'s target holds no seat in the salon's group (${seated[low(u)] ? 'STILL seated' : 'gone'})`,
+      ok: seated[low(u)] === false,
+    });
+    out.push({
+      what: `a departure was recorded for ${a}'s target (${departed[low(u)] ?? 0})`,
+      ok: (departed[low(u)] ?? 0) >= 1,
+    });
   }
   return out;
 }
@@ -172,31 +226,69 @@ export function revokeRaceOwn({ held, status, expected, targetOf, allowed, seate
  * RM-5's CLOSING UNCONTESTED GRANT - the stale-leaf question (#2552). After the race cycles, with at
  * least one where the grant landed first (a refused Welcome can leave the subject's leaf behind),
  * the subject is let back in and granted with no kick beside it. Three things must then hold: the
- * subject's devices are `active` in the salon's group, one row each; a salon message reaches the
- * subject's seat; and the tree the subject joined holds exactly one leaf per active device - a stale
- * leaf left by a refused Welcome is gone or reused, never a second leaf beside the new one.
+ * devices of the subject that LOADED IN THE RUN are `active` in the salon's group, one row each; a
+ * salon message reaches the subject's seat; and the tree the subject joined holds exactly one leaf
+ * per seat the server records (`active` or `pending`) - a stale leaf left by a refused Welcome is
+ * gone or reused, never a second leaf beside the new one.
+ *
+ * WHY THE TWO COUNTS ARE SCOPED (read on `1.12.2-alpha.6`, 2026-12-23): a test account keeps every
+ * device a past run minted and abandoned, and a grant Adds ALL of a person's devices, so the subject
+ * held eleven `pending` rows that never load (12 rows of the subject in all; the group's other 11 rows
+ * are abandoned and live devices of the other accounts) and the tree held a leaf for each. Expecting every row
+ * `active` and a leaf per ACTIVE device failed a clean run (23 leaves, 4 active). A `pending` row is
+ * a leaf awaiting its Welcome and is counted as one; only the devices the run itself drove must be
+ * `active`. A row in any other status holds no leaf and is not counted.
+ *
+ * THE LEAF CHECK IS A COUNT ONLY: a stale leaf of a pending seat, or a stray leaf that happens to cancel
+ * a pending seat holding no leaf, passes. Until leaf identities (`window.__canariMlsLeaves`) are compared
+ * with the server's seats one by one, "no stale leaf" means "no extra leaf", not "the right leaves".
  *
  * @param {object} c
  * @param {number} c.grantFirstCycles cycles whose grant was accepted (2xx)
  * @param {{deviceId: string, status: string}[]} c.subjectRows the subject's delivery rows after the grant
+ * @param {string[]} c.loadedDeviceIds the subject's devices the run itself loaded (its seats' own ids)
  * @param {boolean} c.readable the closing marker reached the subject's seat
  * @param {number|null} c.leaves the leaf count the subject's own roster check reported, null if none
- * @param {number} c.activeDevices active delivery rows on the salon's group
+ * @param {number} c.seatedDevices delivery rows of the salon's group that hold a leaf (active or pending)
+ * @param {boolean} [c.grantFirstRequired] false for `--order kick-first`, where no grant can land by design (default true)
  * @param {string} [c.error] a gesture that threw
  */
-export function kickRaceClosingOwn({ grantFirstCycles, subjectRows, readable, leaves, activeDevices, error }) {
+export function kickRaceClosingOwn({
+  grantFirstRequired = true,
+  grantFirstCycles,
+  subjectRows,
+  loadedDeviceIds,
+  readable,
+  leaves,
+  seatedDevices,
+  error,
+}) {
   const rows = subjectRows ?? [];
   const ids = rows.map((r) => r.deviceId);
+  const loaded = loadedDeviceIds ?? [];
+  const loadedRows = rows.filter((r) => loaded.includes(r.deviceId));
+  const stale = rows.length - loadedRows.length;
   const out = [
-    { what: `closing: at least one cycle had the grant land first (${grantFirstCycles})`, ok: grantFirstCycles > 0 },
     {
-      what: `closing: the subject is seated, one active row per device (${rows.map((r) => r.status).join(', ') || 'no row'})`,
-      ok: rows.length > 0 && rows.every((r) => r.status === 'active') && new Set(ids).size === ids.length,
+      what: `closing: at least one cycle had the grant land first (${grantFirstCycles}${grantFirstRequired ? '' : ', not required in this order'})`,
+      ok: !grantFirstRequired || grantFirstCycles > 0,
     },
-    { what: `closing: a salon message reached the subject (${readable ? 'read' : 'NOT read'})`, ok: readable === true },
     {
-      what: `closing: no stale leaf - ${leaves ?? 'no'} leaf/leaves for ${activeDevices} active device(s)`,
-      ok: typeof leaves === 'number' && leaves === activeDevices,
+      what: `closing: the subject's loaded device(s) are seated, one active row each (${loadedRows.map((r) => r.status).join(', ') || 'no row'}; ${stale} other device row(s) never loaded in this run)`,
+      ok:
+        loaded.length > 0 &&
+        loadedRows.length === loaded.length &&
+        loadedRows.every((r) => r.status === 'active') &&
+        new Set(ids).size === ids.length &&
+        rows.every((r) => r.status === 'active' || r.status === 'pending'),
+    },
+    {
+      what: `closing: a salon message reached the subject (${readable ? 'read' : 'NOT read'})`,
+      ok: readable === true,
+    },
+    {
+      what: `closing: no stale leaf - ${leaves ?? 'no'} leaf/leaves for ${seatedDevices} seated device(s)`,
+      ok: typeof leaves === 'number' && leaves === seatedDevices,
     },
   ];
   if (error) out.push({ what: `closing: a gesture threw - ${error}`, ok: false });
@@ -217,10 +309,16 @@ export function kickRaceClosingOwn({ grantFirstCycles, subjectRows, readable, le
  * @param {boolean} c.seated an active seat in the salon's group
  * @param {boolean} c.supersededNamed the kicker's panel named DEPARTURE_SUPERSEDED (only after a 409)
  */
-export function kickRaceCycleOwn(i, { held, kick, grant, member, allowed, seated, supersededNamed }) {
+export function kickRaceCycleOwn(
+  i,
+  { held, kick, grant, member, allowed, seated, supersededNamed }
+) {
   const whole = (member && allowed && seated) || (!member && !allowed && !seated);
   const out = [
-    { what: `cycle ${i}: the kick and the grant were held and released together (${held ? 'held' : 'NOT held'})`, ok: held },
+    {
+      what: `cycle ${i}: the kick and the grant were held and released together (${held ? 'held' : 'NOT held'})`,
+      ok: held,
+    },
     {
       what: `cycle ${i}: the kick stood, retried inline (${kick ?? 'no answer'})`,
       ok: ok2xx(kick),
@@ -230,7 +328,57 @@ export function kickRaceCycleOwn(i, { held, kick, grant, member, allowed, seated
       ok: whole,
     },
   ];
-  if (kick === 409) out.push({ what: `cycle ${i}: the 409 is named as a departure to retry`, ok: supersededNamed === true });
+  if (kick === 409)
+    out.push({
+      what: `cycle ${i}: the 409 is named as a departure to retry`,
+      ok: supersededNamed === true,
+    });
+  return out;
+}
+
+/**
+ * RM-5 with a CHOSEN ORDER (`--order`), one cycle - the key-group reading owed since 2026-12-22.
+ *
+ * `kick-first`: the removal was answered before the grant was sent, so the grant is refused at the
+ * server (`CHANNEL_GRANTEE_NOT_MEMBER`, a 4xx) and no Add is ever built: the granter's console names
+ * no admit at all. `between`: the Add was built (its commit POST held), the removal landed, then the
+ * gate refused it: the granter's console says so once, at LOG (no warn, no error), and never "NOT
+ * admitted". A refusal that is a warn, or a missing refusal, is the defect the reading looks for.
+ *
+ * @param {number} i the cycle, from 1
+ * @param {object} c
+ * @param {'kick-first'|'between'} c.order
+ * @param {number|null} c.grant the grant's answer
+ * @param {boolean|null} c.commitHeld `between`: the granter's commit POST was held after the PATCH
+ * @param {{refused: {level: string}[], notAdmitted: number, loud: number}} c.gate the granter's admit narration
+ */
+export function kickRaceOrderOwn(i, { order, grant, commitHeld, gate }) {
+  const refused = gate?.refused ?? [];
+  const out = [];
+  if (order === 'kick-first') {
+    out.push({
+      what: `cycle ${i} (kick-first): the grant was refused at the server, never 2xx (${grant ?? 'no answer'})`,
+      ok: typeof grant === 'number' && grant >= 400 && grant < 500,
+    });
+    out.push({
+      what: `cycle ${i} (kick-first): no Add was built, so the granter named no admit (${refused.length} refusal line(s), ${gate?.loud ?? 0} loud)`,
+      ok: refused.length === 0 && (gate?.loud ?? 0) === 0,
+    });
+  } else if (order === 'between') {
+    out.push({
+      what: `cycle ${i} (between): the Add was built and held before the removal (${commitHeld === true ? 'held' : 'NOT held'})`,
+      ok: commitHeld === true,
+    });
+    out.push({
+      what: `cycle ${i} (between): the gate's refusal was said once, at LOG (${refused.map((r) => r.level).join(', ') || 'never said'})`,
+      ok:
+        refused.length === 1 && refused.every((r) => r.level !== 'warning' && r.level !== 'error'),
+    });
+    out.push({
+      what: `cycle ${i} (between): no "NOT admitted" line and nothing loud (${gate?.notAdmitted ?? 0} / ${gate?.loud ?? 0})`,
+      ok: (gate?.notAdmitted ?? 0) === 0 && (gate?.loud ?? 0) === 0,
+    });
+  }
   return out;
 }
 
@@ -245,11 +393,20 @@ export function kickRaceCycleOwn(i, { held, kick, grant, member, allowed, seated
  */
 export function removalBoundOwn({ managerPermissions, status, named, dist }) {
   return [
-    { what: `the manager's role holds channel.manage and nothing else (${(managerPermissions ?? []).join(',') || 'none'})`, ok: sameSet(managerPermissions, ['channel.manage']) },
+    {
+      what: `the manager's role holds channel.manage and nothing else (${(managerPermissions ?? []).join(',') || 'none'})`,
+      ok: sameSet(managerPermissions, ['channel.manage']),
+    },
     { what: `the save was refused 403 (${status ?? 'no answer'})`, ok: status === 403 },
     { what: 'the panel names the refusal (REMOVAL_EXCEEDS_ACTOR)', ok: named === true },
-    { what: `the salon is still public (${dist ? (dist.isPrivate ? 'PRIVATE' : 'public') : 'unread'})`, ok: !!dist && dist.isPrivate === false },
-    { what: `no group was minted for it (${dist?.groupId ?? dist?.linkedGroupId ?? 'none'})`, ok: !!dist && !dist.groupId && !dist.linkedGroupId },
+    {
+      what: `the salon is still public (${dist ? (dist.isPrivate ? 'PRIVATE' : 'public') : 'unread'})`,
+      ok: !!dist && dist.isPrivate === false,
+    },
+    {
+      what: `no group was minted for it (${dist?.groupId ?? dist?.linkedGroupId ?? 'none'})`,
+      ok: !!dist && !dist.groupId && !dist.linkedGroupId,
+    },
   ];
 }
 
@@ -273,11 +430,32 @@ export function salonEntitlement({ pass, dist, members, users }) {
     const allowSet = new Set((dist.allowedUsers ?? []).map(low));
     for (const u of users) {
       const entitled = memberSet.has(low(u)) && allowSet.has(low(u));
-      const seated = (dist.devices ?? []).some((d) => low(d.userId) === low(u) && d.status === 'active');
-      if (entitled !== seated) failures.push({ invariant: 'S', what: `${low(u).slice(0, 8)} is ${entitled ? 'entitled' : 'not entitled'} but ${seated ? 'holds' : 'holds no'} active seat in the salon's group` });
+      const seated = (dist.devices ?? []).some(
+        (d) => low(d.userId) === low(u) && d.status === 'active'
+      );
+      if (entitled !== seated)
+        failures.push({
+          invariant: 'S',
+          what: `${low(u).slice(0, 8)} is ${entitled ? 'entitled' : 'not entitled'} but ${seated ? 'holds' : 'holds no'} active seat in the salon's group`,
+        });
     }
   }
-  return { ok: failures.length === 0, passes: [{ pass, ok: failures.length === 0, failures, approximations: [{ invariant: 'S', what: "a salon is not a sidebar conversation: section 4.0's message probe is replaced by the entitlement check" }] }] };
+  return {
+    ok: failures.length === 0,
+    passes: [
+      {
+        pass,
+        ok: failures.length === 0,
+        failures,
+        approximations: [
+          {
+            invariant: 'S',
+            what: "a salon is not a sidebar conversation: section 4.0's message probe is replaced by the entitlement check",
+          },
+        ],
+      },
+    ],
+  };
 }
 
 const short = (id) => String(id).slice(0, 8);
@@ -314,17 +492,29 @@ export function salonNarration({ workspaceId, channelIds, keyGroupIds }) {
     R(String.raw`^Joined channel ${ch}…$`),
     /^\[INVITE\] this link carries no admission proof - joining with no past$/,
     R(String.raw`^\[GRAINE\] invite link to community ${ws} endorsed by device web-[0-9a-f]{4}$`),
-    R(String.raw`^\[WELCOME\] ${kg}\.\.\. is a KEY-DISTRIBUTION group \(server row\) - installing it as a seed carrier$`),
-    R(String.raw`^\[QUEUE\] Welcome for key group ${kg}\.\.\. - not announced to the conversation layer$`),
+    R(
+      String.raw`^\[WELCOME\] ${kg}\.\.\. is a KEY-DISTRIBUTION group \(server row\) - installing it as a seed carrier$`
+    ),
+    R(
+      String.raw`^\[QUEUE\] Welcome for key group ${kg}\.\.\. - not announced to the conversation layer$`
+    ),
     R(String.raw`^\[GRAINE\] ADMIT salon grantee [0-9a-f]{8} to ${ch} \(community ${ws}\)$`),
-    R(String.raw`^\[GRAINE\] salon ${ch} of ${ws}: a Welcome is owed to this device \((?:welcome-queued|add-in-flight)\) - not joining by external commit, the admitter's Welcome is the door$`),
-    R(String.raw`^\[WORKSPACE\] my role in ${ws} is now "[^"]+" \(canManage=(?:true|false) canManageChannels=(?:true|false) canModerate=(?:true|false)\)$`),
+    R(
+      String.raw`^\[GRAINE\] salon ${ch} of ${ws}: a Welcome is owed to this device \((?:welcome-queued|add-in-flight)\) - not joining by external commit, the admitter's Welcome is the door$`
+    ),
+    R(
+      String.raw`^\[WORKSPACE\] my role in ${ws} is now "[^"]+" \(canManage=(?:true|false) canManageChannels=(?:true|false) canModerate=(?:true|false)\)$`
+    ),
     R(String.raw`^\[channelSettings\.(?:loadChannelAccess|refreshAccess)\] channel_${ch}…$`),
-    R(String.raw`^\[channelSettings\.(?:add|remove)AllowedUser\] \{"channelId":"channel_${ch}…","userId":"[0-9a-f]{8}…"\}$`),
+    R(
+      String.raw`^\[channelSettings\.(?:add|remove)AllowedUser\] \{"channelId":"channel_${ch}…","userId":"[0-9a-f]{8}…"\}$`
+    ),
     // A revoked member's own client leaving the salon, and the panel noticing that another write
     // landed after its own (RM-4b's race, both writes standing) - one line each per event.
     R(String.raw`^Removed from channel ${ch}…$`),
-    R(String.raw`^\[channelSettings\.afterAccessWrite another write landed\] \{"channelId":"channel_${ch}…","base":\d+,"revision":\d+\}$`),
+    R(
+      String.raw`^\[channelSettings\.afterAccessWrite another write landed\] \{"channelId":"channel_${ch}…","base":\d+,"revision":\d+\}$`
+    ),
     /^\[RoutePreload\] \{"pathname":"\/[a-z]*","first":true\}$/,
     R(String.raw`^\[CHANNEL\] page of ${ch} decoded after its salon entry was decided$`),
   ];
@@ -357,14 +547,31 @@ export function kickRaceNarration({ workspaceId, channelIds, groupIds, subject }
   const R = (s) => new RegExp(s);
   const at = (levels, s) => ({ levels, re: R(s), toString: () => `${levels.join('|')}: ${s}` });
   return [
-    at(['debug'], String.raw`^\[COMMIT\] ${g}\.\.\. the gate did not record the admit of ${u}:web-${u}…-[0-9a-z]+-[0-9a-z]+ \(not_entitled\) - its Welcome is sent and answered as before$`),
+    at(
+      ['debug'],
+      String.raw`^\[COMMIT\] ${g}\.\.\. the gate did not record the admit of ${u}:web-${u}…-[0-9a-z]+-[0-9a-z]+ \(not_entitled\) - its Welcome is sent and answered as before$`
+    ),
     // At `error` by the client's own choice; a plain needle, so it is forgiven in that bucket and
     // only for this group and this subject.
-    R(String.raw`^\[WELCOME\] ${g}\.\.\. Welcome REFUSED for ${u}\.\.\.: the roster does not name its owner - terminal, no longer owed; the leaf it admitted has no seat and the stray sweep collects it$`),
-    at(['log', 'info'], String.raw`^\[GRAINE\] ADMIT ${u} into salon ${ch} of ${ws}: the Welcome to web-${u}…-[0-9a-z]+-[0-9a-z]+ was NOT delivered \(WelcomeTargetNotMemberError: the Welcome of ${g}\.\.\. to ${u}…:web-${u}…-[0-9a-z]+-[0-9a-z]+ was refused - the roster does not name its target\)`),
-    at(['debug'], String.raw`^\[channelSettings\.addAllowedUser failed\] ChannelApiError: \{"code":"CHANNEL_GRANTEE_NOT_MEMBER",.*"channelId":"${ch}…"`),
-    at(['debug'], String.raw`^\[channelSettings\.accessWriteRefused reading the access again\] \{"channelId":"channel_${ch}…","code":"CHANNEL_GRANTEE_NOT_MEMBER"\}$`),
-    at(['debug'], String.raw`^\[channelSettings\.accessWriteRefused grantee not a member, reloading the picker\] channel_${ch}…$`),
+    R(
+      String.raw`^\[WELCOME\] ${g}\.\.\. Welcome REFUSED for ${u}\.\.\.: the roster does not name its owner - terminal, no longer owed; the leaf it admitted has no seat and the stray sweep collects it$`
+    ),
+    at(
+      ['log', 'info'],
+      String.raw`^\[GRAINE\] ADMIT ${u} into salon ${ch} of ${ws}: the Welcome to web-${u}…-[0-9a-z]+-[0-9a-z]+ was NOT delivered \(WelcomeTargetNotMemberError: the Welcome of ${g}\.\.\. to ${u}…:web-${u}…-[0-9a-z]+-[0-9a-z]+ was refused - the roster does not name its target\)`
+    ),
+    at(
+      ['debug'],
+      String.raw`^\[channelSettings\.addAllowedUser failed\] ChannelApiError: \{"code":"CHANNEL_GRANTEE_NOT_MEMBER",.*"channelId":"${ch}…"`
+    ),
+    at(
+      ['debug'],
+      String.raw`^\[channelSettings\.accessWriteRefused reading the access again\] \{"channelId":"channel_${ch}…","code":"CHANNEL_GRANTEE_NOT_MEMBER"\}$`
+    ),
+    at(
+      ['debug'],
+      String.raw`^\[channelSettings\.accessWriteRefused grantee not a member, reloading the picker\] channel_${ch}…$`
+    ),
   ];
 }
 
@@ -384,7 +591,10 @@ export function kickRaceRefusals({ workspaceId, channelIds }) {
     ],
     subject: [
       { path: new RegExp(`^/api/channels/(?:${ids})/distribution-group$`), status: [403] },
-      { path: new RegExp(`^/api/channels/workspaces/${workspaceId}/distribution-group$`), status: [403] },
+      {
+        path: new RegExp(`^/api/channels/workspaces/${workspaceId}/distribution-group$`),
+        status: [403],
+      },
     ],
   };
 }
@@ -394,7 +604,9 @@ export function kickRaceRefusals({ workspaceId, channelIds }) {
  * RM-4's subject, so forgiven to that row at `debug` only (`salon.mjs`). Any other code stays dirt.
  */
 export function salonRaceRefusal(channelIds) {
-  return new RegExp(String.raw`^\[channelSettings\.(?:add|remove)AllowedUser failed\] ChannelApiError: \{"code":"CHANNEL_ACCESS_CHANGED",.*"channelId":"${anyOf(channelIds)}…"`);
+  return new RegExp(
+    String.raw`^\[channelSettings\.(?:add|remove)AllowedUser failed\] ChannelApiError: \{"code":"CHANNEL_ACCESS_CHANGED",.*"channelId":"${anyOf(channelIds)}…"`
+  );
 }
 
 /**
@@ -404,7 +616,9 @@ export function salonRaceRefusal(channelIds) {
  * row's race, so it stays dirt.
  */
 export function salonRaceReread(channelIds) {
-  return new RegExp(String.raw`^\[channelSettings\.accessWriteRefused reading the access again\] \{"channelId":"channel_${anyOf(channelIds)}…","code":"CHANNEL_ACCESS_CHANGED"\}$`);
+  return new RegExp(
+    String.raw`^\[channelSettings\.accessWriteRefused reading the access again\] \{"channelId":"channel_${anyOf(channelIds)}…","code":"CHANNEL_ACCESS_CHANGED"\}$`
+  );
 }
 
 /**

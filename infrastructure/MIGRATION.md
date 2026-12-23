@@ -104,8 +104,8 @@ environment secret read by a job that does not declare that environment, fails `
 | `AUTHENTIK_CLIENT_ID` | production, development | build :: build-frontend, android :: build-android, ios :: build-ios, serve-prod :: deploy-to-server |
 | `AUTHENTIK_CLIENT_SECRET` | production | serve-prod :: deploy-to-server |
 | `AUTHENTIK_URL` | production, development | build :: build-frontend, android :: build-android, ios :: build-ios, serve-prod :: deploy-to-server |
-| `AUTOMERGE_APP_CLIENT_ID` | repo | arm-auto-merge :: arm, release :: bump/land/notes, scheduled :: cargo-lock-refresh/arming-bypass |
-| `AUTOMERGE_APP_PRIVATE_KEY` | repo | arm-auto-merge :: arm, release :: bump/land/notes, scheduled :: cargo-lock-refresh/arming-bypass |
+| `AUTOMERGE_APP_CLIENT_ID` | automerge-app | arm-auto-merge :: arm, release :: bump/land/notes, scheduled :: cargo-lock-refresh/arming-bypass |
+| `AUTOMERGE_APP_PRIVATE_KEY` | automerge-app | arm-auto-merge :: arm, release :: bump/land/notes, scheduled :: cargo-lock-refresh/arming-bypass |
 | `AVATAR_TOKEN_SECRET` | production | serve-prod :: deploy-to-server |
 | `BASE_URL` | production, development | build :: build-frontend, android :: build-android, ios :: build-ios, serve-prod :: deploy-to-server |
 | `CALL_ROOM_SECRET` | production | serve-prod :: deploy-to-server |
@@ -212,6 +212,12 @@ environment secret read by a job that does not declare that environment, fails `
 | `SKY_API_KEY` | production | serve-prod :: deploy-to-server |
 | `TIMETABLE_KEY_ENCRYPTION_SECRET` | production | serve-prod :: deploy-to-server |
 <!-- secret-levels:end -->
+
+**The `automerge-app` level** (the arming App's client id and key): an environment restricted to `main`, `release/v*`
+and `v*`. That holds only together with a branch ruleset on `release/v*` and a tag ruleset on `v*`, creation
+restricted to the admin role and the App: the policy matches names, so only admins and the App may create those
+names. Steps in order, and the repository-level copies are deleted AFTER the pull request that moves them merges:
+[decision](../docs/wiki/decisions/2026-12-19/admins-arm-their-own-pull-requests.md).
 
 **The Cloudflare SFU pair** (`CLOUDFLARE_SFU_APP_ID`, `CLOUDFLARE_SFU_APP_SECRET`, the group-call
 media server's app id and secret) is wired: production's deploy reads the bare pair in `production`;

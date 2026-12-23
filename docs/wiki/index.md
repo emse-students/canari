@@ -48,7 +48,7 @@ reason, no history (the changelog and git keep that).
 - Moderation: [moderation and blocking](moderation-and-blocking.md), [moderation authority](moderation-authority.md), [read-receipt privacy](read-receipt-privacy.md), [retention settings](retention-settings.md)
 - Money: [cotisations](cotisations.md), [Lydia API](lydia-api.md), [Lydia flow](lydia-contract-flux.md), [public paid forms](public-paid-forms-chantier.md), [Stripe archive](stripe-archive.md), [Cercle link](cercle-link.md)
 - Mail: [mail client](mail-client.md), [transport](mail-client-transport.md), [thread](mail-thread.md), [reactions](mail-reactions.md)
-- Reporting: [the first real scheme, runbook](vss-first-scheme.md), [VSS reporting](vss-reporting.md) (the HVSSD scheme hosted in Canari, `VSS_ENABLED` on in production from 1.12.1 with no scheme), [the referents' space](vss-referents-space.md)
+- Reporting: [the first real scheme, runbook](vss-first-scheme.md), [VSS reporting](vss-reporting.md) (the HVSSD scheme hosted in Canari, `VSS_ENABLED` on in production from 1.12.1 with no scheme), [the referents' space](vss-referents-space.md), [the security model for an audit](vss-security-model.md)
 - Other: [Calendrier](timetable.md), [bookings](bookings-chantier.md), [birthdays](birthdays.md), [campus map](carte-vie-asso.md), [engagement](engagement.md), [offline](offline.md), [offline comment writes and saved copies](offline-comment-writes-and-saved-copies.md), [notice seen](notice-seen.md), [search contract](search-contract.md), [MiConnect console](miconnect-console.md), [usage dashboard](usage-dashboard.md), [app log submission](app-log-submission.md)
 
 ## Infrastructure and operations

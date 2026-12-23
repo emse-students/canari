@@ -53,10 +53,10 @@ deposit before a scheme exists):
   questions, the emergency resources. (Retention 5 years and erase delay 14 days are decided and
   changeable per scheme; the privacy policy states them.)
 
-### What still blocks the switch-on, read 2026-12-21 (`1.12.2` is the stable that ships it)
+### What still blocked the switch-on, read 2026-12-21 (corrected 2026-12-23: `1.12.1` shipped it, the tag carries `VSS_ENABLED` `literal:true`)
 
 The switch is already MERGED: `VSS_ENABLED` is `literal:true` on both estates in
-`infrastructure/deploy/env-manifest.tsv` (#5060), so the next stable that production deploys opens the
+`infrastructure/deploy/env-manifest.tsv` (#5060), so the stable that followed, `1.12.1`, opened the
 routes, with no scheme. Nothing below blocks the DEPLOY by a gate; each line is a condition to meet before
 the owner's go, or a reason to set that row back to `false` for the cut.
 
@@ -70,7 +70,7 @@ the owner's go, or a reason to set that row back to `false` for the cut.
    (slice 4 PASS 2026-12-20, the menu entry PASS 2026-12-21).
 
 **Readings:** none owed against the version in the plan (gate 9 would refuse the stable). The one
-production check cannot be a `Reading owed` entry (see above): after `1.12.2` deploys,
+production check cannot be a `Reading owed` entry (see above): after `1.12.1` deployed,
 `GET https://canari.emse.fr/api/public/vss/dispositifs` must answer `200` with an empty list.
 
 **The first real scheme (owner, 2026-12-23): the ordered runbook, the fingerprint screen on the root's Team page and `tools/vss-pin` are built ([vss-first-scheme](../vss-first-scheme.md), [decision](../decisions/2026-12-23/vss-the-first-real-scheme.md)); what stays is the hands below.**

@@ -27,7 +27,7 @@ Charter principles 1 (your messages are yours), 4 (independence) and 6 (kindness
   depositor is told and may exclude them.
 - **Identified mode is signed with the account's Canari identity.**
 - **The referent list is a signed chain from the demo on.**
-- **The demonstration runs in production, unadvertised** (the owner: no communication, so no
+- **The demonstration runs in production, unadvertised** [superseded 2026-12-19: [production holds no standing demonstration](../2026-12-19/vss-switched-on-in-production-without-a-scheme.md)] (the owner: no communication, so no
   concern); direct URL, banner, fictional referents.
 - **The form reuses Canari's form builder, with fewer options**; attachments from the demo on;
   **referents' private tags** for cross-checking; the form is edited by the referents, signed.

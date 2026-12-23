@@ -1,6 +1,6 @@
 # VSS dossiers - the cryptographic design (v3, 2026-12-17)
 
-**Status: the core, the server, the depositor's side and the referents' space are built (slices 1, 2 and 3a).** What the scheme is for, and every product decision:
+**Status: built, all four slices (core and server, the depositor's side, the referents' space with files, notes and the bound key, the life cycle).** What the scheme is for, and every product decision:
 [vss-reporting](../vss-reporting.md). This page is the only copy of HOW a dossier is sealed, who can
 open it, and what the server still learns. v3 answers three deep reviews, the last one of the code.
 
@@ -116,7 +116,7 @@ bringing one is void. `vss-dead-keys.txt` holds both copies to it.
   removed: it hands over first. If the root is gone and fewer than two confirmed referents remain, the
   chain cannot be repaired from inside, and a new pin is the recovery.
 - Removing a referent shows whom they coopted and can remove them in the same act.
-- Every device entry carries its platform, so a key claimed outside an app is visible to all.
+- Every device entry carries its platform, so a key claimed outside an app is visible to all. A PC (`web`) is planned: [vss-referent-pc](vss-referent-pc.md).
 
 **Pins.** Each app release compiles, per dispositif open to real deposits, the genesis hash and a
 **checkpoint**: the length and hash of the chain at that date. A chain that does not contain both is

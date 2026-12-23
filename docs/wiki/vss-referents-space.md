@@ -7,7 +7,7 @@ what a referent phone keeps: [vss-referent-devices](protocols/vss-referent-devic
 ## The screens
 
 `/vss/referents` (the schemes this account serves), `/vss/referents/<id>` (its dossiers),
-`.../dossiers/<dossier>`, `.../team`, `.../document`, `/vss/referents/join`. Signed in, phone app only;
+`.../dossiers/<dossier>`, `.../team`, `.../document`, `/vss/referents/join`. Signed in, phone app only (a PC is planned, [vss-referent-pc](protocols/vss-referent-pc.md));
 `isReportingPath` leaves it out. **No preview in the app switcher** while the space is mounted
 (`setPrivacyScreen`): `FLAG_SECURE` on Android, an opaque cover laid over the window on iOS before
 the switcher's snapshot; every page boot releases it.

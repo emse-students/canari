@@ -7,7 +7,7 @@
  *
  *   bun archive/salon-selftest.mjs
  */
-import { NAMED, SALON_ROWS, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceNarration, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
+import { NAMED, SALON_ROWS, accessRaceOwn, intendedLists, kickRaceClosingOwn, kickRaceCycleOwn, kickRaceNarration, kickRaceOrderOwn, kickRaceRefusals, removalBoundOwn, revokeRaceOwn, salonEntitlement, salonNarration, salonRaceRefusal, salonRaceReread, salonRaceRefusals, statusesIn } from '../salonrows.mjs';
 
 let failures = 0;
 const ok = (label, cond) => {
@@ -107,15 +107,34 @@ ok('RM-5: a 409 kick fails - one race cannot outlast three retries', failing(kic
 ok('RM-5: a 409 kick not named fails twice', failing(kickRaceCycleOwn(1, { ...kicked, kick: 409, member: true, allowed: true, seated: true })) === 2);
 ok('RM-5: not held fails', failing(kickRaceCycleOwn(1, { ...kicked, held: false })) === 1);
 ok('RM-5: the cycle is named in every assertion', kickRaceCycleOwn(3, kicked).every((a) => a.what.startsWith('cycle 3')));
-const closed = { grantFirstCycles: 2, subjectRows: [{ deviceId: 'd1', status: 'active' }], readable: true, leaves: 3, activeDevices: 3 };
-ok('RM-5 closing: seated, read, one leaf per active device passes', allOk(kickRaceClosingOwn(closed)));
+const closed = { grantFirstCycles: 2, subjectRows: [{ deviceId: 'd1', status: 'active' }], loadedDeviceIds: ['d1'], readable: true, leaves: 3, seatedDevices: 3 };
+ok('RM-5 closing: seated, read, one leaf per seated device passes', allOk(kickRaceClosingOwn(closed)));
 ok('RM-5 closing: no cycle had the grant first fails', failing(kickRaceClosingOwn({ ...closed, grantFirstCycles: 0 })) === 1);
 ok('RM-5 closing: a stale leaf beside the new one fails', failing(kickRaceClosingOwn({ ...closed, leaves: 4 })) === 1);
 ok('RM-5 closing: no leaf count read fails', failing(kickRaceClosingOwn({ ...closed, leaves: null })) === 1);
 ok('RM-5 closing: a duplicated device row fails', failing(kickRaceClosingOwn({ ...closed, subjectRows: [{ deviceId: 'd1', status: 'active' }, { deviceId: 'd1', status: 'active' }] })) === 1);
-ok('RM-5 closing: a pending seat fails', failing(kickRaceClosingOwn({ ...closed, subjectRows: [{ deviceId: 'd1', status: 'pending' }] })) === 1);
+ok('RM-5 closing: the loaded device left pending fails', failing(kickRaceClosingOwn({ ...closed, subjectRows: [{ deviceId: 'd1', status: 'pending' }] })) === 1);
+ok('RM-5 closing: kick-first does not require a grant to have landed', allOk(kickRaceClosingOwn({ ...closed, grantFirstCycles: 0, grantFirstRequired: false })));
+ok('RM-5 closing: no loaded device known fails', failing(kickRaceClosingOwn({ ...closed, loadedDeviceIds: [] })) === 1);
+// The 2026-12-23 read of 1.12.2-alpha.6: one loaded device, eleven abandoned ones pending, a leaf for each.
+const withStale = { ...closed, subjectRows: [{ deviceId: 'd1', status: 'active' }, ...Array.from({ length: 11 }, (_, i) => ({ deviceId: 'old' + i, status: 'pending' }))], leaves: 23, seatedDevices: 23 };
+ok('RM-5 closing: abandoned pending devices of the account no longer fail a clean run', allOk(kickRaceClosingOwn(withStale)));
+ok('RM-5 closing: a leaf beyond every seat still fails beside them', failing(kickRaceClosingOwn({ ...withStale, leaves: 24 })) === 1);
+ok('RM-5 closing: a revoked row of the subject fails', failing(kickRaceClosingOwn({ ...withStale, subjectRows: [...withStale.subjectRows, { deviceId: 'x', status: 'revoked' }] })) === 1);
 ok('RM-5 closing: unread fails', failing(kickRaceClosingOwn({ ...closed, readable: false })) === 1);
 ok('RM-5 closing: a thrown gesture fails', failing(kickRaceClosingOwn({ ...closed, error: 'x' })) === 1);
+
+// RM-5 with a chosen order (--order): the key-group reading.
+const refusedAt = (level) => ({ refused: [{ level }], notAdmitted: 0, loud: 0 });
+const quiet = { refused: [], notAdmitted: 0, loud: 0 };
+ok('RM-5 order: between, built, refused once at log passes', allOk(kickRaceOrderOwn(1, { order: 'between', grant: 200, commitHeld: true, gate: refusedAt('log') })));
+ok('RM-5 order: between, the refusal printed as a warning fails', failing(kickRaceOrderOwn(1, { order: 'between', grant: 200, commitHeld: true, gate: { ...refusedAt('warning'), loud: 1 } })) >= 1);
+ok('RM-5 order: between, never said fails', failing(kickRaceOrderOwn(1, { order: 'between', grant: 200, commitHeld: true, gate: quiet })) === 1);
+ok('RM-5 order: between, a NOT admitted line fails', failing(kickRaceOrderOwn(1, { order: 'between', grant: 200, commitHeld: true, gate: { ...refusedAt('log'), notAdmitted: 1 } })) === 1);
+ok('RM-5 order: between, the Add never held means the window was not built', failing(kickRaceOrderOwn(1, { order: 'between', grant: 200, commitHeld: false, gate: refusedAt('log') })) === 1);
+ok('RM-5 order: kick-first, grant refused 409 with no admit passes', allOk(kickRaceOrderOwn(1, { order: 'kick-first', grant: 409, commitHeld: null, gate: quiet })));
+ok('RM-5 order: kick-first, a grant that landed fails', failing(kickRaceOrderOwn(1, { order: 'kick-first', grant: 200, commitHeld: null, gate: quiet })) === 1);
+ok('RM-5 order: kick-first, an Add that was built anyway fails', failing(kickRaceOrderOwn(1, { order: 'kick-first', grant: 409, commitHeld: null, gate: refusedAt('log') })) === 1);
 
 // ── RM-6 ────────────────────────────────────────────────────────────────────────────────────────
 const bound = { managerPermissions: ['channel.manage'], status: 403, named: true, dist: { isPrivate: false, groupId: null, linkedGroupId: null } };
