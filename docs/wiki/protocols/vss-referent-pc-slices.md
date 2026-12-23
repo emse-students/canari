@@ -1,7 +1,7 @@
 # VSS referents on a PC - the tests and the slices
 
 **Split from [vss-referent-pc](vss-referent-pc.md) (2026-12-23), which keeps the design.** Design only,
-nothing here is built.
+nothing here is built except where a dated paragraph below says so.
 
 ## The tests that would prove it
 
@@ -52,3 +52,28 @@ nothing here is built.
    promise in [vss-reporting](../vss-reporting.md#what-we-promise-and-what-we-do-not), and the in-app privacy
    text. Gates: tests 2 and 6, and a dev reading with a browser and the bench phone. Refused until slice 0's stable has served dev and both stores.
 5. **The nudge**: the single-phone (i) line on the team page. Gate: a component test.
+
+## Slice 3, built (2026-12-23): the pairing mailbox
+
+Server only, in social-service, behind `VssEnabledGuard`, then `NginxAuthGuard`, then `UserResourceThrottlerGuard`.
+**No screen calls it yet** (slice 4 does), so the routes are listed as built ahead of slice 4 for the route-callers gate.
+
+- **Table** `vss_pairing_messages` (migration 244, additive, rollback line, classified with `migration-class.mjs --write`):
+  `address` (32 bytes derived from `s`), `seq` (0 to 3), `userId`, `body` (1 to 256 bytes; the real one is 64) and
+  `expiresAt`. It joins to no dispositif, dossier or device. `userId` is classified `delete` in
+  `account-erasure.ts`; it also goes with its row on the acknowledgement and at expiry.
+- **Routes** (under `/api/vss/`, whose nginx location writes no access line, asserted by a test):
+  `POST /vss/pairing/:address` (204), `GET /vss/pairing/:address` (`{ messages: [base64] }`),
+  `POST /vss/pairing/:address/ack` (204). A malformed address is a 404 before any query.
+- **Who**: the account that left the first message of an address is its only poster and reader. The phone and the PC
+  are both the referent's account, so "only the PC's own account may post" is held as "only the account that opened the
+  address"; another account's post is a 404, its read is an empty list, its acknowledgement removes nothing.
+- **Expiry is durable state, not a timer**: a row ends at its own `expiresAt` (10 minutes after its post, database
+  clock), every read filters on it, so an expired row is refused with no sweep having run. The daily sweep (04:25) and
+  every post to the same address only reclaim room; nothing depends on them.
+- **Bounds**: 4 messages of at most 256 bytes per address (the same bytes again are kept once, so a lost answer can be
+  retried), 5 open pairings per account (429), a throttle per account of 10 writes and 60 reads a minute (a waiting PC
+  polls). The read is idempotent until the acknowledgement or the expiry.
+- **Test 8** is `vss-pairing.integration.spec.ts` (a real PostgreSQL) and `vss-pairing.spec.ts`. Mutations that fail
+  it: drop the expiry filter of the read, make the read ignore the account, skip the other-account check of a post,
+  make the acknowledgement keep the rows.
