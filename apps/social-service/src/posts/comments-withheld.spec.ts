@@ -1,11 +1,9 @@
 import {
-  commentsWithheldPostIds,
   otherReactionCounts,
   withheldPolls,
   withheldReactions,
   withholdCommentsAndPeople,
 } from './comments-withheld';
-import type { EntityManager } from 'typeorm';
 
 /**
  * WHAT A NAMED READER WITH COMMENTS WITHHELD IS HANDED OF ONE POST (owner, 2026-11-04): no comment,
@@ -61,19 +59,6 @@ describe('comments withheld from a grant-only reader', () => {
     expect(post.otherReactionCounts).toEqual({ like: 1 });
     expect(post.canSeeComments).toBe(false);
     expect(JSON.stringify(post)).not.toContain('student');
-  });
-
-  it('asks the one predicate once for a page, and nothing for no reader or no post', async () => {
-    const query = jest.fn(() => Promise.resolve([{ id: 'p1' }]));
-    const manager = { query } as unknown as EntityManager;
-    expect(await commentsWithheldPostIds(manager, ['p1', 'p2'], ME)).toEqual(new Set(['p1']));
-    expect(query).toHaveBeenCalledTimes(1);
-    const [sql, params] = query.mock.calls[0] as unknown as [string, unknown[]];
-    expect(sql).toContain('read_grant_readers');
-    expect(params).toEqual([['p1', 'p2'], ME]);
-    expect(await commentsWithheldPostIds(manager, ['p1'], undefined)).toEqual(new Set());
-    expect(await commentsWithheldPostIds(manager, [], ME)).toEqual(new Set());
-    expect(query).toHaveBeenCalledTimes(1);
   });
 });
 

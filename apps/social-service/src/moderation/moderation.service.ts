@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { isBlockedBetween } from '../common/user-blocks';
-import { liveChatWithheldFromViewerSql, liveVisibleToViewerSql } from '../spaces/reader-spaces';
+import { liveVisibleToViewerSql } from '../spaces/reader-spaces';
 import {
   bdeModerationReadsPostSql,
   bdeModeratesUserSql,
@@ -432,8 +432,7 @@ export class ModerationService {
       post,
       // A post opened by its link is reported like one opened from the feed (linkDoor).
       { viewerId: reporterId, linkDoor: true },
-      // A comment is reported by who may READ it: a named reader the comments are withheld from
-      // gets the 404 of a missing one (owner, 2026-11-04).
+      // A comment is reported by who may READ it.
       contentType === 'comment' ? 'COMMENT' : 'READ_OR_REACT'
     );
     if (verdict.refusal !== null)
@@ -525,7 +524,6 @@ export class ModerationService {
     broadcasterId: string;
     associationId: string | null;
     storedKey: StoredLiveKey;
-    chatWithheld: boolean;
   }> {
     const refuse = (why: string): NotFoundException => {
       this.logger.debug(
@@ -538,11 +536,9 @@ export class ModerationService {
       broadcasterId: string;
       associationId: string | null;
       visible: boolean;
-      chatWithheld: boolean;
     })[] = await manager.query(
       `SELECT "broadcasterId", "associationId"::text, ${storedLiveKeyColumns()},
-              ${liveVisibleToViewerSql('lives', '$2')} AS visible,
-              ${liveChatWithheldFromViewerSql('lives', '$2')} AS "chatWithheld"
+              ${liveVisibleToViewerSql('lives', '$2')} AS visible
          FROM lives WHERE id = $1${lock ? ' FOR SHARE' : ''}`,
       [liveId.toLowerCase(), reporterId]
     );
@@ -555,7 +551,6 @@ export class ModerationService {
     return {
       broadcasterId: live.broadcasterId,
       associationId: live.associationId ?? null,
-      chatWithheld: live.chatWithheld === true,
       storedKey: {
         liveKeyCiphertext: live.liveKeyCiphertext,
         liveKeyVersion: live.liveKeyVersion,
@@ -635,9 +630,6 @@ export class ModerationService {
         throw notFound('another live named');
       }
       const live = await this.reportableLive(tx, data.reporterId, liveId, true);
-      // A named reader the chat is withheld from (owner, 2026-11-04) is served no line, so has none
-      // to report: the same 404 as a hidden line - as a withheld comment's report is refused.
-      if (live.chatWithheld) throw notFound('the chat is withheld from the reporter');
       const rows: {
         seq: number;
         authorId: string;

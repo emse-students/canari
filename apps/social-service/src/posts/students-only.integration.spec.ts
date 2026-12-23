@@ -10,7 +10,7 @@
  *
  *   the feed's four arms and the CanaReels viewer (`listPostRows`), the search (`searchPosts`'s
  *   statement), the post by id with every intent (`readPostOpenVerdict`: read, react, comment, vote),
- *   the comments withheld from a named reader (#2998), the reactions' answer (`serveReactionsTo`),
+ *   the reactions' answer (`serveReactionsTo`),
  *   the bell (`bellRowShownSql`), the announcement (`announceRecipientsSql`), a mention
  *   (`mentionRecipientsOf`), the republication's and the member repost's newly-reached readers, a pin,
  *   and the agenda's link back to the post (`findPostLinkedToCalendarEvent`'s statement).
@@ -60,7 +60,6 @@ import {
 import type { PostMediaRetentionService } from './post-media-retention.service';
 import type { ListPostsFeed, ListPostsParams } from './list-feed';
 import { readPostOpenVerdict, type OpenablePost } from './post-openable';
-import { commentsWithheldPostIds } from './comments-withheld';
 import { RepublicationsService } from './republications.service';
 import {
   NEWLY_REACHED_BY_MEMBER_REPOST_SQL,
@@ -476,9 +475,9 @@ maybe('"Entre étudiants" against PostgreSQL (migration 133)', () => {
         (await readPostOpenVerdict(manager, await row(P), { viewerId: reader }, intent)).refusal ===
         null;
       const { off, on } = await bothWays(() => whoOf((r) => opens(r)()));
-      // The named reader: a grant opens a read and a reaction, never a vote, and since #2998 not
-      // the comments either (their switch "voit les commentaires" is off).
-      const nrOff = intent === 'READ_OR_REACT' ? ['nr'] : [];
+      // The named reader: a grant opens a read, a reaction and the comments (the switch "voit les
+      // commentaires" is retired, 2026-12-23), never a vote.
+      const nrOff = intent === 'VOTE' ? [] : ['nr'];
       // The platform admin has no space here: without the moderation read they open nothing
       // (2026-11-14), whatever the switch says.
       expect(off).toEqual(['st', 'rp', 'sg', 'mb', 'off', 'sf', ...nrOff, 'fo']);
@@ -569,16 +568,14 @@ maybe('"Entre étudiants" against PostgreSQL (migration 133)', () => {
     });
   });
 
-  it('composes with #2998: OFF, the named reader reads without the comments; ON, reads nothing', async () => {
+  it('composes with the grant: OFF, the named reader reads the post; ON, reads nothing', async () => {
     const { off, on } = await bothWays(async () => ({
-      withheld: (await commentsWithheldPostIds(manager, [P], 'nr')).has(P),
       read:
         (await readPostOpenVerdict(manager, await row(P), { viewerId: 'nr' }, 'READ_OR_REACT'))
           .refusal === null,
     }));
-    expect(off).toEqual({ withheld: true, read: true });
-    // Nothing to withhold from a reader who no longer reads the post at all.
-    expect(on).toEqual({ withheld: false, read: false });
+    expect(off).toEqual({ read: true });
+    expect(on).toEqual({ read: false });
   });
 
   it("a reaction's answer lists nobody to a reader the switch withdrew (`serveReactionsTo`)", async () => {

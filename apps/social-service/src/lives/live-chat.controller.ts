@@ -28,8 +28,7 @@ export class LiveChatController {
   /**
    * Posts a message: `{ clientId: <uuid>, sealed: <base64 of iv + ciphertext + tag>, mentions?: <64-hex
    * user ids> }` - the mentions are CANDIDATES the server narrows to the live's audience. Refused
-   * like the key, then 403 `LIVE_CHAT_WITHHELD` to a named reader the chat is withheld from
-   * (`LivesService.mayChat`, owner 2026-11-04).
+   * like the key (`LivesService.mayChat`).
    */
   @Post(':id/messages')
   async post(

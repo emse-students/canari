@@ -29,7 +29,8 @@ function makeService(opts: {
   const calls: { sql: string; params: unknown[] }[] = [];
   const query = jest.fn((sql: string, params: unknown[] = []) => {
     calls.push({ sql, params });
-    if (sql.includes('AS visible')) return Promise.resolve([{ visible: opts.visible ?? true }]);
+    if (sql.includes('AS visible'))
+      return Promise.resolve([{ visible: opts.visible ?? true, native: opts.visible ?? true }]);
     // The reader's own block lookup, by its alias: the predicate names `user_blocks` too (WP-F5).
     if (sql.includes('AS "otherId" FROM user_blocks')) {
       return Promise.resolve((opts.blocks ?? []).map((otherId) => ({ otherId })));
@@ -165,15 +166,13 @@ describe('one post the reader may not see', () => {
     expect(nativeHalf).not.toContain('read_grants');
   });
 
-  it("asks the comments' predicate for COMMENT, and only for COMMENT (owner, 2026-11-04)", async () => {
+  it('asks COMMENT the very audience READ_OR_REACT asks, and never reads the retired switch table (owner, 2026-12-23)', async () => {
     const { service, calls } = makeService({ visible: true, existing: post });
     await service.assertVisible('p1', VIEWER, 'READ_OR_REACT');
-    const before = calls.length;
     await service.assertVisible('p1', VIEWER, 'COMMENT');
-    const commentCalls = calls.slice(before);
-    expect(calls.slice(0, before).some((c) => c.sql.includes('read_grant_readers'))).toBe(false);
-    expect(commentCalls.find((c) => c.sql.includes('AS visible'))?.sql).toContain('read_grants');
-    expect(commentCalls.some((c) => c.sql.includes('read_grant_readers'))).toBe(true);
+    const audience = calls.filter((c) => c.sql.includes('AS visible'));
+    expect(audience[1].sql).toBe(audience[0].sql);
+    expect(calls.some((c) => c.sql.includes('read_grant_readers'))).toBe(false);
   });
 
   it('is a 404 for the calendar-link read as well', async () => {

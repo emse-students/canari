@@ -47,7 +47,14 @@ const USERS: Record<string, { campus: string; cursus: unknown[]; posts?: string[
   // Gardanne, manager of the republishing association.
   miprodManager: { campus: 'gardanne', cursus: ISMIN_GA },
   blockedByAuthor: { campus: 'gardanne', cursus: ISMIN_GA },
+  // A STUDENT holding a read grant on the Saint-Etienne ICM cell.
   grantee: { campus: 'gardanne', cursus: ISMIN_GA },
+  // STAFF (no cursus) holding the same grant: the population grants exist for.
+  staffGrantee: { campus: 'gardanne', cursus: [], posts: ['EMSE'] },
+  // Reached through a member repost: follows `member`, who reposted the personal post.
+  repostReached: { campus: 'gardanne', cursus: ISMIN_GA },
+  // A moderator outside the audience (journaled when they read as one).
+  modOutside: { campus: 'gardanne', cursus: ISMIN_GA },
   reviewer: { campus: 'saint-etienne', cursus: [] },
 };
 
@@ -173,7 +180,7 @@ maybe('a post opens by its link, and only by its link, against PostgreSQL', () =
     // A named reader: a grant on the Saint-Etienne ICM cell, "voit les commentaires" off.
     await client.query(
       `INSERT INTO read_grants (user_id, campus, formation, granted_by)
-         VALUES ('grantee', 'saint-etienne', 'ICM', 'it')`
+         VALUES ('grantee', 'saint-etienne', 'ICM', 'it'), ('staffGrantee', 'saint-etienne', 'ICM', 'it')`
     );
     await client.query(
       `INSERT INTO posts (id, "authorId", "associationId", "studentsOnly", "hiddenByModeration",
@@ -266,7 +273,10 @@ maybe('a post opens by its link, and only by its link, against PostgreSQL', () =
 
     it('a block, a moderation hide, a scheduled post, a live replay and a dead reel stay refused', async () => {
       expect(await gate(P_PERSONAL, 'blockedByAuthor', 'READ_OR_REACT', true)).toBe('not-found');
-      expect(await gate(P_HIDDEN, 'outsider', 'READ_OR_REACT', true)).toBe('hidden');
+      // Moderation's hide: a reader IN the audience is told (403), a link-only reader gets the 404 of a
+      // post that is not there, so a hide is never confirmed to an id's holder.
+      expect(await gate(P_HIDDEN, 'member', 'READ_OR_REACT', true)).toBe('hidden');
+      expect(await gate(P_HIDDEN, 'outsider', 'READ_OR_REACT', true)).toBe('not-found');
       expect(await gate(P_SCHEDULED, 'outsider', 'READ_OR_REACT', true)).toBe('not-found');
       expect(await gate(P_REPLAY, 'outsider', 'READ_OR_REACT', true)).toBe('not-found');
       expect(await gate(P_REEL_DEAD, 'outsider', 'READ_OR_REACT', true)).toBe('not-found');
@@ -285,19 +295,76 @@ maybe('a post opens by its link, and only by its link, against PostgreSQL', () =
     });
   });
 
-  describe('a named reader (read grant)', () => {
-    it("keeps the grant's limits on a post the grant opens: no vote, no comments", async () => {
-      // MiTV's post is reached by the grant on Saint-Etienne ICM: read and react, never vote or comment.
-      expect(await gate(P_ASSO, 'grantee', 'READ_OR_REACT', true)).toBeNull();
-      expect(await gate(P_ASSO, 'grantee', 'VOTE', true)).toBe('not-found');
-      expect(await gate(P_ASSO, 'grantee', 'COMMENT', true)).toBe('not-found');
+  describe('ONE RULE FOR EVERYONE (owner, 2026-12-23): a student and a staff reader holding the link', () => {
+    it('a STUDENT has everything - a student who also holds a read grant included', async () => {
+      for (const who of ['outsider', 'grantee']) {
+        for (const post of [P_PERSONAL, P_ASSO]) {
+          for (const intent of ['READ_OR_REACT', 'COMMENT', 'VOTE'] as const) {
+            expect(await gate(post, who, intent, true)).toBeNull();
+          }
+        }
+      }
     });
 
-    it('holding the link to a post the grant does NOT open, the same reader gets everything, comments included', async () => {
-      // A grant never reaches a personal post, so the door is theirs alone: nothing is withheld.
-      expect(await gate(P_PERSONAL, 'grantee', 'COMMENT', false)).toBe('not-found');
-      expect(await gate(P_PERSONAL, 'grantee', 'COMMENT', true)).toBeNull();
-      expect(await gate(P_PERSONAL, 'grantee', 'VOTE', true)).toBeNull();
+    it('a STAFF reader has everything too - read, react, comment, vote - with a grant or without', async () => {
+      for (const who of ['staffGrantee', 'staffOutside']) {
+        for (const post of [P_PERSONAL, P_ASSO]) {
+          for (const intent of ['READ_OR_REACT', 'COMMENT', 'VOTE'] as const) {
+            expect({ who, post, intent, refusal: await gate(post, who, intent, true) }).toEqual({
+              who,
+              post,
+              intent,
+              refusal: null,
+            });
+          }
+        }
+      }
+    });
+
+    it('a grant reader comments with no door too: the retired switch withholds nothing', async () => {
+      expect(await gate(P_ASSO, 'grantee', 'COMMENT', false)).toBeNull();
+    });
+  });
+
+  describe('a member repost is a hop, not a limit', () => {
+    it("a student reached through a follow's repost holds the first-hand rights a total outsider holds with the link", async () => {
+      await client.query(
+        `INSERT INTO member_reposts ("postId", "reposterId") VALUES ($1, 'member')`,
+        [P_PERSONAL]
+      );
+      await client.query(
+        `INSERT INTO user_follows ("followerUserId", "followedUserId", status, "acceptedAt") VALUES ('repostReached', 'member', 'accepted', now())`
+      );
+      const firstHand = { readGrants: false, memberReposts: false } as const;
+      try {
+        // They see it natively through the repost, and the first-hand test refuses them natively ...
+        expect(await sees(P_PERSONAL, 'repostReached')).toBe(true);
+        expect(await sees(P_PERSONAL, 'repostReached', firstHand)).toBe(false);
+        // ... and the link restores exactly what an outsider with the link has.
+        expect(await sees(P_PERSONAL, 'repostReached', { ...firstHand, linkDoor: true })).toBe(
+          true
+        );
+        expect(await sees(P_PERSONAL, 'outsider', { ...firstHand, linkDoor: true })).toBe(true);
+      } finally {
+        await client.query(`DELETE FROM user_follows WHERE "followerUserId" = 'repostReached'`);
+        await client.query(`DELETE FROM member_reposts WHERE "postId" = $1`, [P_PERSONAL]);
+      }
+    });
+  });
+
+  describe('a moderator outside the audience, read by id', () => {
+    it('is journaled as a moderation read even though the link door would admit them', async () => {
+      const verdict = await readPostOpenVerdict(
+        manager,
+        await row(P_PERSONAL),
+        { viewerId: 'modOutside', allowHidden: true, linkDoor: true },
+        'READ_OR_REACT'
+      );
+      expect(verdict.refusal).toBeNull();
+      const journal = await client.query(
+        `SELECT 1 FROM moderation_journal WHERE act = 'moderation_read' AND "actorId" = 'modOutside'`
+      );
+      expect(journal.rows).toHaveLength(1);
     });
   });
 });

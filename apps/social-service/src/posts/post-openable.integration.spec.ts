@@ -296,7 +296,7 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
       }
     );
 
-    it('an admin whose only door is a named grant with the comments off: no comment through it, the moderation read still reads them', async () => {
+    it('an admin whose only door is a named grant comments like any reader (the switch is retired, 2026-12-23), and the moderation read still reads', async () => {
       const asso = id(701);
       const post = id(702);
       await client.query(
@@ -313,13 +313,13 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
         `INSERT INTO posts (id, "authorId", "associationId") VALUES ($1, 'author', $2)`,
         [post, asso]
       );
-      // A grant on ICM x saint-etienne, and no `read_grant_readers` row: "voit les commentaires" off.
+      // A grant on ICM x saint-etienne.
       await client.query(
         `INSERT INTO read_grants (user_id, campus, formation, granted_by)
            VALUES ('grantAdmin', 'saint-etienne', 'ICM', 'it')`
       );
       expect(await verdict(post, 'grantAdmin', 'READ_OR_REACT')).toBeNull();
-      expect(await verdict(post, 'grantAdmin', 'COMMENT')).toBe('not-found');
+      expect(await verdict(post, 'grantAdmin', 'COMMENT')).toBeNull();
       expect(await verdict(post, 'grantAdmin', 'COMMENT', true)).toBeNull();
     });
 
@@ -472,14 +472,15 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
     });
 
     it.each(['modOutOfScope', 'plainMember'])(
-      '%s gets the ordinary answer: the link door on a post, the 403 on a hidden one - never the moderation read',
+      '%s gets the ordinary answer: the link door on a post, the 404 on a hidden one (link-only readers are told nothing) - never the moderation read',
       async (who) => {
         // Outside the audience (and the BDE's scope) the post opens by its link, as for any reader ...
         expect(await status(service.getById(P_PERSONAL, { viewerId: who }))).toBe('open');
         expect(await status(service.listComments(P_PERSONAL, who, {}))).toBe('open');
-        // ... and what moderation hid stays closed: only the moderation read opens it.
-        expect(await status(service.getById(P_HIDDEN, { viewerId: who }))).toBe(403);
-        expect(await status(service.listComments(P_HIDDEN, who, {}))).toBe(403);
+        // ... and what moderation hid stays closed: only the moderation read opens it, and a reader
+        // outside the audience is answered 404, never the 403 that would confirm the id.
+        expect(await status(service.getById(P_HIDDEN, { viewerId: who }))).toBe(404);
+        expect(await status(service.listComments(P_HIDDEN, who, {}))).toBe(404);
       }
     );
 
@@ -805,10 +806,10 @@ maybe("writes and notifications on a post follow the read's gate, against Postgr
     });
 
     it.each(['READ_OR_REACT', 'COMMENT', 'VOTE'] as const)(
-      'a write of intent %s asks the ordinary reader gate: the link door on a post, the 403 on a hidden one (no write asks the moderation read)',
+      'a write of intent %s asks the ordinary reader gate: the link door on a post, the 404 on a hidden one (no write asks the moderation read)',
       async (intent) => {
         expect(await status(service.assertVisible(P_PERSONAL, 'modInScope', intent))).toBe('open');
-        expect(await status(service.assertVisible(P_HIDDEN, 'modInScope', intent))).toBe(403);
+        expect(await status(service.assertVisible(P_HIDDEN, 'modInScope', intent))).toBe(404);
       }
     );
   });

@@ -1,0 +1,5 @@
+## P3 - Drop the retired `read_grant_readers` table (held migration)
+
+target: 1.12.3
+
+The switch "voit les commentaires" was retired on 2026-12-23 (owner, one rule for everyone, [decision](../decisions/2026-12-23/posts-open-by-link.md)): nothing reads or writes `read_grant_readers` (migration 132) any more, and the account erasure still clears it (`internal/account-erasure.ts`, its coverage test). The drop destroys the rows, so it is a SEPARATE migration, classified HELD by `bun infrastructure/local/migration-class.mjs --write` and approved under the usual line ([held](../cicd.md#a-migration-the-owner-must-approve-is-held-2026-11-01)). When it ships: drop the table, delete its three entries in `account-erasure.ts` and `account-erasure.coverage.spec.ts`, the `132_read_grant_readers.sql` loads of the integration fixtures that only needed the table (the migration also added `post_notifications."commentId"` and the widened journal check: keep those), the register of processing's line, and this file. The journal lines `cmt_show` / `cmt_hide` stay (append-only record).

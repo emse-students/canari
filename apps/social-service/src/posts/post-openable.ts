@@ -6,7 +6,6 @@ import {
   postVisibleToViewerSql,
   type PostAccessIntent,
 } from '../spaces/reader-spaces';
-import { commentsWithheldPostIds } from './comments-withheld';
 import { isExpiredPost, type StoredPostKind } from './reel.constants';
 import { journalModerationAct, staffCapacity } from '../moderation/moderation-journal';
 import { AssociationPermissionFlag } from '../associations/entities/association-member.entity';
@@ -79,9 +78,7 @@ const moderationReadLog = new Logger('PostModerationRead');
  *    watch, the live's own exception (a review account's replay, to judge a report);
  *    a read grant counts for `'READ_OR_REACT'` and `'COMMENT'`, never for `'VOTE'`. BEFORE the
  *    moderation term, whose 403 would otherwise confirm the id to someone outside the audience;
- *    for `'COMMENT'`, also: the comments are not withheld from this reader (a named reader whose
- *    only door is the grant, switch off - `commentsWithheldPostIds`, owner 2026-11-04), else a 404:
- *    for that reader the comments do not exist;
+
  * 3. hidden by moderation, unless `allowHidden` (the moderation read);
  * 4. scheduled later, unless the reader holds its author's door (`authorDoorHoldsSql`: wrote it, and
  *    for an entity's post is still a member there) or `allowHidden`: an unpublished post's existence
@@ -127,45 +124,27 @@ export async function readPostOpenVerdict(
   const moderates = opts.allowHidden === true;
   /** The viewer's terms the moderation read passed, for its log line. */
   const passed: string[] = [];
-  const rows: { visible: boolean }[] = await manager.query(
-    `SELECT ${postVisibleToViewerSql('posts', '$2', {
-      adminSeesCohort: opts.adminSeesCohort === true,
-      readGrants: intent !== 'VOTE',
-      linkDoor: opts.linkDoor === true,
-    })} AS visible FROM posts WHERE posts.id = $1`,
+  const audienceOpts = {
+    adminSeesCohort: opts.adminSeesCohort === true,
+    readGrants: intent !== 'VOTE',
+  };
+  // `native`: the reader is in the post's AUDIENCE; `visible`: they open it, by its link too.
+  const rows: { visible: boolean; native: boolean }[] = await manager.query(
+    `SELECT ${postVisibleToViewerSql('posts', '$2', { ...audienceOpts, linkDoor: opts.linkDoor === true })} AS visible,
+            ${postVisibleToViewerSql('posts', '$2', audienceOpts)} AS native
+       FROM posts WHERE posts.id = $1`,
     [post.id, opts.viewerId ?? null]
   );
+  const native = rows[0]?.native === true;
   if (rows[0]?.visible !== true) {
     if (!moderates) return refuse('not-found', 'outside its audience');
-    passed.push('outside its audience');
   }
+  // A moderator reading OUTSIDE THE AUDIENCE is journaled even when the link door would admit them:
+  // the entry records what the moderation read passed, not what the door allowed.
+  if (!native && moderates) passed.push('outside its audience');
   if (post.kind === 'replay' && (await removedFromReplayLive(manager, post, opts.viewerId))) {
     if (!moderates) return refuse('not-found', 'removed from the live by its broadcaster');
     passed.push('removed from the live');
-  }
-  // The moderation read is not withheld: it reads the comments to judge them (2026-11-14).
-  if (
-    intent === 'COMMENT' &&
-    !moderates &&
-    (await commentsWithheldPostIds(manager, [post.id], opts.viewerId)).has(post.id)
-  ) {
-    return refuse('not-found', 'comments withheld from a grant-only reader');
-  }
-  let readOnly = false;
-  if (post.hiddenByModeration) {
-    if (moderates) {
-      passed.push('hidden by moderation');
-    } else if (
-      opts.readOwnHidden === true &&
-      (await viewerHoldsContent(manager, post, opts.viewerId))
-    ) {
-      readOnly = true;
-      moderationReadLog.log(
-        `[HIDDEN_OWN] post ${post.id.slice(0, 8)} opened read-only to ${String(opts.viewerId).slice(0, 8)}, whose content it is`
-      );
-    } else {
-      return refuse('hidden', 'hidden by moderation');
-    }
   }
   const scheduledAt = post.scheduledAt ? new Date(post.scheduledAt) : null;
   if (
@@ -186,6 +165,28 @@ export async function readPostOpenVerdict(
   ) {
     if (!moderates) return refuse('not-found', 'a block stands between the reader and its author');
     passed.push('a block with its author');
+  }
+  // THE HIDE comes AFTER the scheduled and block terms (lead, 2026-12-23): a refusal there answers the
+  // same 404 whether or not moderation hid the post, so a hide is never confirmed to someone those
+  // terms already refuse. And only a reader IN THE AUDIENCE is told it was hidden (403); a reader who
+  // holds the post by its link alone gets the 404 of a post that is not there.
+  let readOnly = false;
+  if (post.hiddenByModeration) {
+    if (moderates) {
+      passed.push('hidden by moderation');
+    } else if (
+      opts.readOwnHidden === true &&
+      (await viewerHoldsContent(manager, post, opts.viewerId))
+    ) {
+      readOnly = true;
+      moderationReadLog.log(
+        `[HIDDEN_OWN] post ${post.id.slice(0, 8)} opened read-only to ${String(opts.viewerId).slice(0, 8)}, whose content it is`
+      );
+    } else if (!native) {
+      return refuse('not-found', 'hidden by moderation (link-only reader)');
+    } else {
+      return refuse('hidden', 'hidden by moderation');
+    }
   }
   if (passed.length > 0) {
     // An expected event, one line per moderation read that opened what the reader's gate refuses.

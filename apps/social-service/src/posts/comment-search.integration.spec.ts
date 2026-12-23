@@ -13,8 +13,8 @@
  *   blocked       - a comment by a writer the reader blocked is not found; an anonymous one, which
  *                   names nobody, is (a block is no de-anonymisation probe)
  *   unseen post   - a comment on a post outside the reader's audience is not found
- *   read grant    - a reader whose only door is a nominative read grant sees the post and finds
- *                   none of its comments (the students' own expression, `commentsWithheldFromViewerSql`)
+ *   read grant    - a reader whose only door is a nominative read grant finds the comments like
+ *                   anyone (owner, 2026-12-23: the "voit les commentaires" switch is retired)
  *
  * and `searchPosts` returns, for the same readers, the same posts it did before the audience became
  * one shared predicate (`readableByReaderSql`): the expected sets below are those of the code of
@@ -96,8 +96,8 @@ const FOUND: Record<Reader, string[]> = {
   rd: ['c-other-writer', 'c-anon', 'c-blocked-writer', 'c-plain'],
   // bl blocked wr: wr's plain comments are gone, the anonymous one stays, au's stays.
   bl: ['c-other-writer', 'c-anon'],
-  // gr reads the A1 post through a grant: the comments are withheld, whatever they say.
-  gr: [],
+  // gr reads the A1 post through a grant: the comments are found like a student's.
+  gr: ['c-other-writer', 'c-anon', 'c-blocked-writer', 'c-plain'],
   // ot is in A5's space, outside A1's: finds A5's comment only.
   ot: ['c-unseen'],
 };
@@ -259,9 +259,9 @@ maybe('the comment search against PostgreSQL (GET /posts/search/comments)', () =
       expect(Object.keys(hit).sort()).toEqual(['commentId', 'createdAt', 'postId', 'text']);
   });
 
-  it('a read-grant reader still finds the POST: only its comments are withheld', async () => {
+  it('a read-grant reader finds the POST and its comments', async () => {
     expect(await postsFor('gr')).toEqual(['a1']);
-    expect(await commentsFor('gr')).toEqual([]);
+    expect(await commentsFor('gr')).toEqual(FOUND.rd);
   });
 
   it.each(READERS)(

@@ -85,7 +85,7 @@ describe('PostsController.votePoll', () => {
   function make(stored: Post, blockedPairs: Record<string, string[]> = {}, visible = true) {
     const query = jest.fn((sql: string, params?: unknown[]) => {
       // The audience SQL is proven in `reader-spaces.integration.spec.ts`; here it is a switch.
-      if (sql.includes('AS visible')) return Promise.resolve([{ visible }]);
+      if (sql.includes('AS visible')) return Promise.resolve([{ visible, native: visible }]);
       // The author's door, asked of the post's writer alone (`entity-author-door.integration.spec.ts`).
       if (sql.includes('AS holds')) return Promise.resolve([{ holds: true }]);
       if (sql.includes('FROM user_blocks')) {

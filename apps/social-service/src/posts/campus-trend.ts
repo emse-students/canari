@@ -4,7 +4,6 @@ import { acceptedFollowSql } from '../follows/follow-status';
 import { previewOf, type TrendLikedBy, type TrendMedia } from '../push/push-content';
 import { formatUserDisplayNameFromRaw } from '../utils/user-display-name';
 import {
-  commentsWithheldFromViewerSql,
   isReaderSpaceSql,
   postReachesSpaceSql,
   postVisibleToUserSql,
@@ -90,15 +89,15 @@ const PARIS_DAY_SQL = `(now() AT TIME ZONE 'Europe/Paris')::date`;
  */
 export function evaluateTrendSql(threshold: number = trendThreshold()): string {
   return `UPDATE posts SET
-       "trendEngagedSeen" = ${engagedAccountsSql('posts')},
-       "trendAnnouncedAt" = CASE WHEN ${engagedAccountsSql('posts')} >= ${threshold}
+       "trendEngagedSeen" = ${engagedAccountsSql('posts', true)},
+       "trendAnnouncedAt" = CASE WHEN ${engagedAccountsSql('posts', true)} >= ${threshold}
                              THEN now() END
  WHERE id = $1::uuid
    AND "trendAnnouncedAt" IS NULL
    AND kind = 'post'
    AND ("scheduledAt" IS NULL OR "scheduledAt" <= now())
    AND "publishedAt" > now() - make_interval(hours => ${TREND_WINDOW_HOURS})
-   AND "trendEngagedSeen" IS DISTINCT FROM ${engagedAccountsSql('posts')}
+   AND "trendEngagedSeen" IS DISTINCT FROM ${engagedAccountsSql('posts', true)}
 RETURNING id, markdown, images,
           COALESCE(new."trendAnnouncedAt" IS NOT NULL
                    AND old."trendEngagedSeen" < ${threshold}
@@ -207,8 +206,7 @@ export function campusTrendNamedSql(): string {
        AND NOT EXISTS (SELECT 1 FROM user_blocks ct_b
                         WHERE (ct_b."blockerId" = ct_t."recipientId" AND ct_b."blockedId" = ct_f."followedUserId")
                            OR (ct_b."blockedId" = ct_t."recipientId" AND ct_b."blockerId" = ct_f."followedUserId"))
-       AND ${sameSideOfReviewCohortSql('ct_t."recipientId"', 'ct_f."followedUserId"')}
-       AND NOT ${commentsWithheldFromViewerSql('ct_np', 'ct_t."recipientId"')}) ct_fr ON true`;
+       AND ${sameSideOfReviewCohortSql('ct_t."recipientId"', 'ct_f."followedUserId"')}) ct_fr ON true`;
 }
 
 /**

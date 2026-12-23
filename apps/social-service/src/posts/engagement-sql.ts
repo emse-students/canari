@@ -1,3 +1,5 @@
+import { postVisibleToUserSql } from '../spaces/reader-spaces';
+
 /**
  * HOW MANY DISTINCT ACCOUNTS ENGAGED WITH A POST, as SQL over a `posts` row: the reactors (the keys
  * of `posts.reactions`) and the comment writers (`posts.comments[*].userId`), its author excluded.
@@ -8,14 +10,22 @@
  * anonymous comment or one written as an association still counts its writer once - only a NUMBER
  * leaves this expression, never an id.
  */
-export function engagedAccountsSql(post: string): string {
+export function engagedAccountsSql(post: string, audienceOnly = false): string {
+  // `audienceOnly` (the campus trend, 2026-12-23): leave out an engager who is a known account OUTSIDE
+  // the post's AUDIENCE (the native predicate, grants included, no link door), so a reader who holds
+  // the post by its link never takes it past the trend threshold - the link widens no count and no
+  // announcement. An id with no account row stays counted, as it always was.
+  const inAudience = audienceOnly
+    ? ` AND NOT EXISTS (SELECT 1 FROM users eng_u WHERE eng_u.id = eng_x
+        AND NOT ${postVisibleToUserSql(post, 'eng_u', { readGrants: true })})`
+    : '';
   return `(SELECT count(DISTINCT eng_x) FROM (
       SELECT jsonb_object_keys(CASE WHEN jsonb_typeof(${post}.reactions) = 'object'
                                     THEN ${post}.reactions ELSE '{}'::jsonb END) AS eng_x
       UNION
       SELECT eng_c->>'userId' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(${post}.comments) = 'array'
                                                              THEN ${post}.comments ELSE '[]'::jsonb END) eng_c
-    ) eng_s WHERE eng_x IS NOT NULL AND eng_x <> ${post}."authorId")`;
+    ) eng_s WHERE eng_x IS NOT NULL AND eng_x <> ${post}."authorId"${inAudience})`;
 }
 
 /**

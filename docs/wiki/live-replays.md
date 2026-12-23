@@ -262,7 +262,6 @@ On top of the post rule, every read applies what the live applied:
 - **A viewer the broadcaster REMOVED from the live** does not see the replay: the post visibility
   predicate itself carries `NOT EXISTS live_removed_viewers` for a `replay` row, so the feeds, the
   read by id, a reaction, a comment, a report and a notification all refuse it alike (lead decision).
-- **A named reader whose "voit les commentaires" is off** watches it and sees no comments.
 - **An archived association** keeps its replays until they expire (lead decision).
 - **No push** (lead decision): the live already announced itself.
 - **Older clients never receive a replay.** The feed and the CanaReels list include `kind = 'replay'`

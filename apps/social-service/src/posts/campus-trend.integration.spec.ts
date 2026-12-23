@@ -49,9 +49,9 @@ const P = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}
 const likers = (n: number, from = 100) =>
   Object.fromEntries(Array.from({ length: n }, (_, i) => [`l${from + i}`, "J'aime"]));
 
-/** `n` distinct reactors, none of them the author, as `posts.reactions`. */
+/** `n` distinct reactors with NO account row (so never outside any audience), none the author. */
 const reactors = (n: number, from = 0) =>
-  Object.fromEntries(Array.from({ length: n }, (_, i) => [`e${from + i}`, 'like']));
+  Object.fromEntries(Array.from({ length: n }, (_, i) => [`x${from + i}`, 'like']));
 
 /** The threshold every case is written against. */
 const T = trendThreshold();
@@ -248,7 +248,7 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
     expect(await announceCampusTrend({ manager, notifications }, P(1))).toBe(0);
     expect(await stampOf(P(1))).toBeNull();
 
-    await react(P(1), `e${T - 1}`);
+    await react(P(1), `x${T - 1}`);
     // s1, s2, grant: they share a's space. Not a (the author), not blk (a block with the author),
     // not seen (a row for the post already), not g (a follower outside the space), not nos (in the
     // space, but switched Suggestions off in the app - on by default).
@@ -259,7 +259,7 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
     // nos spent no slot of the day or the week either.
     expect((await q(`SELECT 1 FROM campus_trend_weeks WHERE "userId" = 'nos'`)).rows).toEqual([]);
 
-    await react(P(1), `e${T}`);
+    await react(P(1), `x${T}`);
     expect(await announceCampusTrend({ manager, notifications }, P(1))).toBe(0);
     expect(await stampOf(P(1))).toEqual(stamp);
 
@@ -287,12 +287,29 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
     );
   });
 
+  it('a reader holding the post by its LINK never counts toward the threshold (owner, 2026-12-23)', async () => {
+    // lk is in Gardanne, follows nobody and shares no space with a: outside the audience of a's
+    // personal post, so a reaction and a comment of theirs are open by the link only.
+    await user('lk', GA, ISMIN);
+    try {
+      await post(P(60), 'a', { reactions: reactors(T - 1), comments: [{ userId: 'lk' }] });
+      await react(P(60), 'lk');
+      // T - 1 audience reactors + lk (reaction and comment): T - 1 audience engagers, T counted raw.
+      expect(await announceCampusTrend({ manager, notifications }, P(60))).toBe(0);
+      expect(await stampOf(P(60))).toBeNull();
+      await react(P(60), `x${T}`);
+      expect(await announceCampusTrend({ manager, notifications }, P(60))).toBeGreaterThan(0);
+    } finally {
+      await q(`DELETE FROM users WHERE id = 'lk'`);
+    }
+  });
+
   it('a comment writer counts once, a reactor who also comments once', async () => {
     await post(P(2), 'a', {
       reactions: reactors(T - 2),
-      comments: [{ userId: 'e0' }, { userId: 'c1' }, { userId: 'a' }],
+      comments: [{ userId: 'x0' }, { userId: 'c1' }, { userId: 'a' }],
     });
-    // e0 .. e(T-3) and c1 - e0 commenting counts once, the author not at all: T - 1.
+    // x0 .. x(T-3) and c1 - x0 commenting counts once, the author not at all: T - 1.
     expect(await announceCampusTrend({ manager, notifications }, P(2))).toBe(0);
     await q(`UPDATE posts SET comments = comments || '[{"userId": "c2"}]'::jsonb WHERE id = $1`, [
       P(2),
@@ -317,11 +334,11 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
   it('a post that took off while hidden is never announced once restored (H1)', async () => {
     await post(P(22), 'a', { reactions: reactors(T - 1), hidden: true });
     expect(await announceCampusTrend({ manager, notifications }, P(22))).toBe(0);
-    await react(P(22), `e${T - 1}`);
+    await react(P(22), `x${T - 1}`);
     expect(await announceCampusTrend({ manager, notifications }, P(22))).toBe(0);
     expect(await stampOf(P(22))).not.toBeNull();
     await q(`UPDATE posts SET "hiddenByModeration" = false WHERE id = $1`, [P(22)]);
-    await react(P(22), `e${T}`);
+    await react(P(22), `x${T}`);
     expect(await announceCampusTrend({ manager, notifications }, P(22))).toBe(0);
     expect(await told(P(22))).toEqual([]);
   });
@@ -330,8 +347,8 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
     await post(P(23), 'a', { reactions: reactors(T - 2), hidden: true });
     expect(await announceCampusTrend({ manager, notifications }, P(23))).toBe(0);
     await q(`UPDATE posts SET "hiddenByModeration" = false WHERE id = $1`, [P(23)]);
-    await react(P(23), `e${T - 2}`);
-    await react(P(23), `e${T - 1}`);
+    await react(P(23), `x${T - 2}`);
+    await react(P(23), `x${T - 1}`);
     expect(await announceCampusTrend({ manager, notifications }, P(23))).toBe(4);
   });
 
@@ -401,7 +418,7 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
     // Stamped at that first evaluation, told to nobody: a rollback to 1.6.9 finds it stamped (H2).
     const stamp = await stampOf(P(11));
     expect(stamp).not.toBeNull();
-    await react(P(11), `e${T + 2}`);
+    await react(P(11), `x${T + 2}`);
     expect(await announceCampusTrend({ manager, notifications }, P(11))).toBe(0);
     expect(await stampOf(P(11))).toEqual(stamp);
     expect(await told(P(11))).toEqual([]);
@@ -410,15 +427,15 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
     await post(P(12), 'a', { reactions: reactors(T - 2) });
     await unrecorded(P(12));
     expect(await announceCampusTrend({ manager, notifications }, P(12))).toBe(0);
-    await react(P(12), `e${T - 2}`);
-    await react(P(12), `e${T - 1}`);
+    await react(P(12), `x${T - 2}`);
+    await react(P(12), `x${T - 1}`);
     expect(await announceCampusTrend({ manager, notifications }, P(12))).toBe(4);
   });
 
   it('a count recorded at or past the threshold (a threshold lowered since) announces nothing', async () => {
     await post(P(13), 'a', { reactions: reactors(T) });
     await q(`UPDATE posts SET "trendEngagedSeen" = $2 WHERE id = $1`, [P(13), T]);
-    await react(P(13), `e${T}`);
+    await react(P(13), `x${T}`);
     expect(await announceCampusTrend({ manager, notifications }, P(13))).toBe(0);
     // Stamped silently: past the threshold, and never announced later.
     expect(await stampOf(P(13))).not.toBeNull();
@@ -595,6 +612,9 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
       // seen asked to follow e0, never accepted: nobody.
       await follow('seen', 'e0', 'pending');
 
+      // e0..e3 live in Gardanne: they follow a, so a's post is in THEIR audience and their likes count
+      // (an account outside it would be a link reader, never counted).
+      for (const id of ['e0', 'e1', 'e2', 'e3']) await follow(id, 'a');
       // Likes: T - 3 strangers, e0, e1, e2 and s1 (the reader) - and the author's own, never counted.
       await post(P(30), 'a', {
         reactions: {
@@ -706,7 +726,7 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
       }
     });
 
-    it("the bell drops the name once the post's reactors are withheld from the reader (grant only)", async () => {
+    it('the bell keeps the name for a reader who reaches the post through a read grant only (the switch is retired, 2026-12-23)', async () => {
       // g (Gardanne) is told of EG's post, liked by e0 whom g follows; Gardanne's e0, e1 and e2
       // are told too.
       await follow('g', 'e0');
@@ -716,14 +736,14 @@ maybe('campus trends against PostgreSQL (engagement WP-10)', () => {
         expect(await told(P(47))).toEqual(['e0', 'e1', 'e2', 'g']);
         const named = { likedBy: { name: 'Léa Martin', others: T } };
         expect((await served(P(47))).g).toEqual(named);
-        // g moves to Saint-Etienne and reaches Gardanne through a read grant only, with "voit les
-        // commentaires" off: the post's people are withheld from g, so is the name.
+        // g moves to Saint-Etienne and reaches Gardanne through a read grant only: nothing is
+        // withheld from a grant reader any more, so the name stays.
         await q(`UPDATE users SET campus = $1 WHERE id = 'g'`, [SE]);
         await q(
           `INSERT INTO read_grants (user_id, campus, formation, granted_by) VALUES ('g', $1, NULL, 'admin')`,
           [GA]
         );
-        expect((await served(P(47))).g).toEqual({});
+        expect((await served(P(47))).g).toEqual(named);
       } finally {
         await q(`DELETE FROM read_grants WHERE user_id = 'g'`);
         await q(`UPDATE users SET campus = $1 WHERE id = 'g'`, [GA]);

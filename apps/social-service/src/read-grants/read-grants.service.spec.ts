@@ -64,54 +64,22 @@ describe('ReadGrantsService.setCell', () => {
     expect(queries.some((q) => q.sql.includes('read_grant_readers'))).toBe(false);
   });
 
-  it("turns the reader's comment switch back OFF, journalled, when their LAST cell is revoked", async () => {
+  it('never touches the retired comments switch: revoking the last cell writes one journal line', async () => {
     const { service, queries } = setup({ left: [] });
     await service.setCell('admin-1', 'u-1', 'gardanne', null, false);
     const lines = queries.filter((q) => q.sql.startsWith('INSERT INTO read_grant_journal'));
-    expect(lines.map((q) => q.params?.[3] ?? q.sql.match(/'(cmt_\w+)'/)?.[1])).toEqual([
-      'revoke',
-      'cmt_hide',
-    ]);
-  });
-});
-
-describe('ReadGrantsService.setSeesComments (owner, 2026-11-04)', () => {
-  const journalOf = (queries: { sql: string; params?: unknown[] }[]) =>
-    queries.find((q) => q.sql.startsWith('INSERT INTO read_grant_journal'));
-
-  it('turns the switch on, journals it as cmt_show with no cell, and drops the feed cache', async () => {
-    const { service, queries, dropCache } = setup({});
-    await expect(service.setSeesComments('admin-1', 'u-1', true)).resolves.toEqual({
-      changed: true,
-    });
-    expect(journalOf(queries)?.params).toEqual(['u-1', 'admin-1']);
-    expect(journalOf(queries)?.sql).toContain("NULL, NULL, 'cmt_show'");
-    expect(dropCache).toHaveBeenCalledTimes(1);
-  });
-
-  it('turns it off as cmt_hide, without asking whether the account still exists', async () => {
-    const { service, queries } = setup({});
-    await service.setSeesComments('admin-1', 'gone', false);
-    expect(queries.some((q) => q.sql.includes('FROM users'))).toBe(false);
-    expect(journalOf(queries)?.sql).toContain("'cmt_hide'");
-  });
-
-  it('is idempotent: a state already held writes no journal line and keeps the cache', async () => {
-    const { service, queries, dropCache } = setup({ write: [] });
-    for (const on of [true, false]) {
-      await expect(service.setSeesComments('admin-1', 'u-1', on)).resolves.toEqual({
-        changed: false,
-      });
-    }
-    expect(journalOf(queries)).toBeUndefined();
-    expect(dropCache).not.toHaveBeenCalled();
-  });
-
-  it('refuses to turn it on for an account that does not exist, and writes nothing', async () => {
-    const { service, queries } = setup({ user: [] });
-    await expect(service.setSeesComments('admin-1', 'typo', true)).rejects.toBeInstanceOf(
-      NotFoundException
-    );
+    expect(lines.map((q) => q.params?.[3])).toEqual(['revoke']);
     expect(queries.some((q) => q.sql.includes('read_grant_readers'))).toBe(false);
+  });
+
+  it('lists no reader switch (the table is not read) and still answers readers: []', async () => {
+    const { service, queries } = setup({});
+    const dataSource = (service as unknown as { dataSource: { query: jest.Mock } }).dataSource;
+    dataSource.query.mockResolvedValue([]);
+    await expect(service.list()).resolves.toEqual({ grants: [], readers: [], journal: [] });
+    expect(
+      dataSource.query.mock.calls.some(([sql]: [string]) => sql.includes('read_grant_readers'))
+    ).toBe(false);
+    expect(queries).toHaveLength(0);
   });
 });

@@ -46,7 +46,7 @@ describe('PostsController - the write routes ask the read gate', () => {
   /** `blocks` is what the symmetric `user_blocks` read answers for the READER. */
   function make(post: Post, blocks: string[] = []) {
     const query = jest.fn((sql: string, params?: unknown[]) => {
-      if (sql.includes('AS visible')) return Promise.resolve([{ visible: true }]);
+      if (sql.includes('AS visible')) return Promise.resolve([{ visible: true, native: true }]);
       if (sql.includes('FROM user_blocks')) {
         const viewer = (params ?? [])[0];
         return Promise.resolve(viewer === READER ? blocks.map((otherId) => ({ otherId })) : []);

@@ -427,11 +427,9 @@ maybe("an institution's reach against PostgreSQL (migration 162)", () => {
           (await readPostOpenVerdict(manager, await row(P), { viewerId: reader }, intent))
             .refusal === null;
         // Without the moderation read (`allowHidden`) the platform admin is the reader their own
-        // spaces make them (2026-11-14). A named reader's comments stay withheld (#2998): their
-        // grant opens the read only.
-        const expected = READERS.filter(
-          (r) => readers.includes(r) && (intent === 'READ_OR_REACT' || (r !== 'nr' && r !== 'nf'))
-        );
+        // spaces make them (2026-11-14). A named reader's grant opens the comments too (the switch
+        // "voit les commentaires" is retired, 2026-12-23).
+        const expected = READERS.filter((r) => readers.includes(r));
         expect(await whoOf(opens)).toEqual(expected);
       }
     }

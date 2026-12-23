@@ -75,7 +75,7 @@ import {
   type LiveStanding,
   type LiveStrikeConsequence,
 } from './live-strikes';
-import { liveChatWithheldFromViewerSql, liveVisibleToViewerSql } from '../spaces/reader-spaces';
+import { liveVisibleToViewerSql } from '../spaces/reader-spaces';
 import { BDE_MODERATES_LIVE_SQL, bdeModeratesContentSql } from '../spaces/bde-moderation';
 import { short } from './live-log';
 import {
@@ -126,10 +126,7 @@ export interface LiveView {
 /**
  * One live as a VIEWER opens it: the view, and whether that viewer moderates it as a BDE (the same
  * `viewerModerates` the list carries), so a viewer opened from a link draws the staff hide button
- * exactly as one opened from the list - never from a client-side fallback. `chatWithheld`: the
- * viewer is a named reader who watches this live only through a read grant with "voit les
- * commentaires" off (owner, 2026-11-04, `liveChatWithheldFromViewerSql`) - the screen draws no chat
- * and no chat toggle from the first frame; every poll then says it again.
+ * exactly as one opened from the list - never from a client-side fallback.
  */
 export type LiveViewerView = LiveView & {
   viewerModerates: boolean;
@@ -138,15 +135,7 @@ export type LiveViewerView = LiveView & {
    * watching it (decision 7) - the screen draws the end, the chat hide and the viewer removal.
    */
   viewerSpeaksFor: boolean;
-  chatWithheld: boolean;
 };
-
-/**
- * The manifest as the service hands it to the controller: the served manifest, and whether the chat
- * is withheld from this viewer - decided in the watch rule's own statement, so on the same snapshot
- * as the visibility. The controller puts it on the chat block; it is not a manifest field.
- */
-export type LiveManifestForViewer = LiveManifest & { chatWithheld: boolean };
 
 /**
  * The arrival fields of the chat block (owner, 2026-11-07): at most `LIVE_ARRIVALS_PER_POLL` named
@@ -898,7 +887,6 @@ export class LivesService implements OnModuleDestroy {
       ...view,
       viewerModerates: scoped[0]?.moderates === true,
       viewerSpeaksFor: (await this.speaksFor(viewerId, row)) !== null,
-      chatWithheld: row.chatWithheld,
     };
   }
 
@@ -907,7 +895,7 @@ export class LivesService implements OnModuleDestroy {
    * `from` on. Refused exactly as the key is - a removed viewer learns no new segment name - and
    * 410 from the moment the live has ended: the manifest stops at `endedAt`.
    */
-  async manifest(viewerId: string, liveId: string, from?: number): Promise<LiveManifestForViewer> {
+  async manifest(viewerId: string, liveId: string, from?: number): Promise<LiveManifest> {
     const row = await this.assertMayWatch(this.db.manager, viewerId, liveId, WATCH_ONLY);
     const viewers = await this.viewerCount(row, viewerId, await this.takeSeat(row, viewerId));
     const start = from ?? Math.max(0, row.nextIndex - LIVE_MANIFEST_WINDOW);
@@ -927,7 +915,6 @@ export class LivesService implements OnModuleDestroy {
       segments,
       pollAfterMs: livePollAfterMs(viewers),
       viewers,
-      chatWithheld: row.chatWithheld,
     };
   }
 
@@ -3077,8 +3064,7 @@ export class LivesService implements OnModuleDestroy {
   /**
    * One page of the lines kept with a live's replay, for one viewer (`GET /api/lives/:id/replay/chat`).
    * The replay's OWN gate ({@link openReplay}) - a viewer who cannot read the replay learns nothing,
-   * the same neutral 404 - then the chat's rules: withheld from a reader the live's read grid
-   * withholds it from (the page is empty), a reader's blocked authors are left out in SQL, a removed
+   * the same neutral 404 - then the chat's rules: a reader's blocked authors are left out in SQL, a removed
    * viewer's lines too, a hidden line is gone (the hide of a kept line deletes its row). The lines stay SEALED
    * under the live key the replay route already returned: this server reads none of them. Ordered by
    * the live's `seq`; `from` is the last `seq` read, `nextFrom` the cursor of the next page or null.
@@ -3094,16 +3080,6 @@ export class LivesService implements OnModuleDestroy {
       throw new NotFoundException({ code: 'LIVE_NOT_FOUND' });
     }
     const { found } = await this.openReplay(viewerId, liveId, read);
-    const withheld = (
-      (await this.db.query(
-        `SELECT ${liveChatWithheldFromViewerSql('lives', '$2')} AS withheld FROM lives WHERE id = $1`,
-        [liveId, viewerId]
-      )) as { withheld: boolean }[]
-    )[0]?.withheld;
-    if (withheld === true) {
-      this.logger.debug(`[LIVE_REPLAY] ${liveId} chat withheld from ${short(viewerId)}`);
-      return { liveId, lines: [], nextFrom: null };
-    }
     const blocked = await blockedUserIdsFor(this.db.manager, viewerId);
     const rows: {
       id: string;
@@ -3394,7 +3370,7 @@ export class LivesService implements OnModuleDestroy {
    * no take) - who asks {@link viewerCount} instead, and only where a count is shown.
    */
   private async takeSeat(
-    row: LiveRow & { chatWithheld: boolean; inAudience: boolean },
+    row: LiveRow & { inAudience: boolean },
     viewerId: string
   ): Promise<number | null> {
     if (row.broadcasterId === viewerId) return null;
@@ -3408,12 +3384,10 @@ export class LivesService implements OnModuleDestroy {
       throw new ServiceUnavailableException({ code: 'LIVE_SEATS_UNAVAILABLE' });
     }
     this.seatsKnown(row.id);
-    // THE ARRIVAL (owner, 2026-11-07): noted once per viewer per live, and NEVER for a reader the
-    // chat is withheld from - they take no part in it, so nobody is told they are here - nor for
-    // one who watches only through the review cohort's exception (a platform admin judging a report:
+    // THE ARRIVAL (owner, 2026-11-07): noted once per viewer per live, and NEVER for one who watches only through the review cohort's exception (a platform admin judging a report:
     // not in the live's audience, so announced to nobody across the cohort wall). Best effort: a
     // courtesy line must not fail the poll that carries the video.
-    if (!row.chatWithheld && row.inAudience) {
+    if (row.inAudience) {
       await this.noteArrival(row.id, viewerId);
     }
     return watching;
@@ -3617,20 +3591,11 @@ export class LivesService implements OnModuleDestroy {
   }
 
   /**
-   * The watch rule, then the chat's own: a named reader the chat is withheld from
-   * (`liveChatWithheldFromViewerSql`, owner 2026-11-04) is refused 403 `LIVE_CHAT_WITHHELD`. A 403
-   * and not the 404 a withheld comment gets: the live is visible to them and they watch it, so a 404
-   * would tell the client the live is gone (`isLiveOverRefusal`). The floating reactions stay open,
-   * as a post's reactions do - they ask {@link mayWatch} only.
+   * The watch rule, for a chat line: the live is open to this viewer. The floating reactions ask
+   * {@link mayWatch} only.
    */
   async mayChat(viewerId: string, liveId: string): Promise<void> {
-    const row = await this.assertMayWatch(this.db.manager, viewerId, liveId, {
-      adminSeesCohort: false,
-    });
-    if (row.chatWithheld) {
-      this.logger.debug(`[LIVE_CHAT] ${liveId} refused to ${short(viewerId)}: chat withheld`);
-      throw new ForbiddenException({ code: 'LIVE_CHAT_WITHHELD' });
-    }
+    await this.assertMayWatch(this.db.manager, viewerId, liveId, { adminSeesCohort: false });
   }
 
   /**
@@ -3648,10 +3613,8 @@ export class LivesService implements OnModuleDestroy {
     viewerId: string,
     liveId: string,
     opts: { adminSeesCohort: boolean }
-  ): Promise<LiveRow & { serverNow: Date; chatWithheld: boolean; inAudience: boolean }> {
+  ): Promise<LiveRow & { serverNow: Date; inAudience: boolean }> {
     // `serverNow` from the same clock that wrote `lastSegmentAt`, so a viewer compares like with like.
-    // `chatWithheld` in the SAME statement as the visibility: one snapshot decides both, on every
-    // open and every poll - so a switch flipped in the read-access grid holds from the next poll on.
     // `inAudience`: the same visibility WITHOUT the review cohort's exception, in the same snapshot.
     // A platform admin who opens a reported cohort live passes `visible` and is NOT in its audience;
     // the arrival note reads this one, so the admin is announced to nobody across the cohort wall.
@@ -3659,16 +3622,13 @@ export class LivesService implements OnModuleDestroy {
       serverNow: Date;
       visible: boolean;
       inAudience?: boolean;
-      chatWithheld: boolean;
     })[] = await manager.query(
       `SELECT ${LIVE_COLUMNS}, now() AS "serverNow",
-                ${liveVisibleToViewerSql('lives', '$2', opts)} AS visible,
-                ${
+                ${liveVisibleToViewerSql('lives', '$2', opts)} AS visible${
                   opts.adminSeesCohort
-                    ? `${liveVisibleToViewerSql('lives', '$2', { ...opts, adminSeesCohort: false })} AS "inAudience",`
+                    ? `, ${liveVisibleToViewerSql('lives', '$2', { ...opts, adminSeesCohort: false })} AS "inAudience"`
                     : ''
                 }
-                ${liveChatWithheldFromViewerSql('lives', '$2')} AS "chatWithheld"
            FROM lives WHERE id = $1`,
       [liveId, viewerId]
     );
@@ -3678,12 +3638,11 @@ export class LivesService implements OnModuleDestroy {
       await this.refuseIfCut(manager, liveId, viewerId, 'viewer');
       throw new NotFoundException({ code: 'LIVE_NOT_FOUND' });
     }
-    const { visible, chatWithheld, inAudience, ...rest } = found;
+    const { visible, inAudience, ...rest } = found;
     // `=== true`, as `visible`: only an explicit true withholds. Without the cohort exception asked,
     // `visible` IS the audience.
     const row = {
       ...rest,
-      chatWithheld: chatWithheld === true,
       inAudience: opts.adminSeesCohort ? inAudience === true : visible === true,
     };
     // `=== true` and nothing looser: a driver answering `'t'` must not widen the gate.

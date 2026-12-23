@@ -284,48 +284,24 @@ describe('LivesController', () => {
       'b'.repeat(64),
       LIVE,
       { messagesAfter: undefined, reactionsAfter: undefined, arrivalsAfter: undefined },
-      { withheld: undefined, blocked: expect.any(Set) }
+      { blocked: expect.any(Set) }
     );
     await controller.manifest(LIVE, 'b'.repeat(64), '3', '1', '41', '0');
     expect(read).toHaveBeenLastCalledWith(
       'b'.repeat(64),
       LIVE,
       { messagesAfter: 41, reactionsAfter: 0, arrivalsAfter: undefined },
-      { withheld: undefined, blocked: expect.any(Set) }
+      { blocked: expect.any(Set) }
     );
   });
 
-  it("hands the watch statement's chatWithheld to the chat read, and never serves it as a manifest field", async () => {
-    manifest.mockResolvedValueOnce({ liveId: 'm', chatWithheld: true });
-    await expect(controller.manifest(LIVE, 'b'.repeat(64), undefined, '1')).resolves.toEqual({
-      liveId: 'm',
-      chat: { messages: [] },
-    });
-    expect(read).toHaveBeenLastCalledWith(
-      'b'.repeat(64),
-      LIVE,
-      { messagesAfter: undefined, reactionsAfter: undefined, arrivalsAfter: undefined },
-      { withheld: true, blocked: expect.any(Set) }
-    );
-    manifest.mockResolvedValueOnce({ liveId: 'm', chatWithheld: true });
-    await expect(controller.manifest(LIVE, 'b'.repeat(64))).resolves.toEqual({ liveId: 'm' });
-  });
-
-  it('adds the arrival fields to the chat block, and NEVER to a withheld reader (owner, 2026-11-07)', async () => {
+  it('adds the arrival fields to the chat block, (owner, 2026-11-07)', async () => {
     const block = { arrivals: [{ userId: 'x', seq: 1 }], arrivalsMore: 2, arrivalsCursor: 7 };
     readArrivals.mockResolvedValueOnce(block);
     await expect(
       controller.manifest(LIVE, 'b'.repeat(64), undefined, '1', '1', '1', '6')
     ).resolves.toEqual({ liveId: 'm', chat: { messages: [], ...block } });
     expect(readArrivals).toHaveBeenLastCalledWith('b'.repeat(64), LIVE, 6, expect.any(Set));
-    // A reader the chat is withheld from: the arrivals are not even read.
-    readArrivals.mockClear();
-    manifest.mockResolvedValueOnce({ liveId: 'm', chatWithheld: true });
-    await expect(controller.manifest(LIVE, 'b'.repeat(64), undefined, '1')).resolves.toEqual({
-      liveId: 'm',
-      chat: { messages: [] },
-    });
-    expect(readArrivals).not.toHaveBeenCalled();
     // A refusal of the arrivals (null) leaves the block as the chat made it.
     await expect(controller.manifest(LIVE, 'b'.repeat(64), undefined, '1')).resolves.toEqual({
       liveId: 'm',

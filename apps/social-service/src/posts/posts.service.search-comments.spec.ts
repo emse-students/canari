@@ -6,7 +6,7 @@ import { FollowsService } from '../follows/follows.service';
 import { AssociationsService } from '../associations/associations.service';
 import { PostNotificationsService } from './post-notifications.service';
 import { PostMediaRetentionService } from './post-media-retention.service';
-import { postVisibleToViewerSql, commentsWithheldFromViewerSql } from '../spaces/reader-spaces';
+import { postVisibleToViewerSql } from '../spaces/reader-spaces';
 import { commentSearchableSql, escapeLike } from './comment-search';
 
 /**
@@ -78,15 +78,14 @@ describe('PostsService.searchComments', () => {
       blockedParam,
       withReplays: false,
     });
-    // The viewer is bound once more after it, for the withheld-comments rule.
-    return { readable: flat(readable), viewerParam: bind('viewer-1'), blockedParam };
+    return { readable: flat(readable), blockedParam };
   }
 
   it('carries the post audience of the post search, byte for byte at its placeholders', async () => {
     const { service, query } = makeService();
     await service.searchComments('gala', 20, 0, { viewerUserId: 'viewer-1' });
     const [sql, params] = postsCall(query);
-    const { readable, viewerParam } = expectedAudience(service, []);
+    const { readable } = expectedAudience(service, []);
     // The audience sits between the schedule rule and the ORDER BY: exactly this text.
     const start = flat(sql).indexOf('<= NOW()) ') + '<= NOW()) '.length;
     const end = flat(sql).indexOf(' ORDER BY');
@@ -94,18 +93,14 @@ describe('PostsService.searchComments', () => {
     // The audience predicate is the post search's own, at the viewer placeholder it bound.
     expect(readable).toContain(flat(postVisibleToViewerSql('posts', '$2')));
     expect(sql).toContain('"scheduledAt"');
-    expect(params).toEqual(['%gala%', 'viewer-1', 'viewer-1', 20, 0]);
-    expect(viewerParam).toBe('$3');
+    expect(params).toEqual(['%gala%', 'viewer-1', 20, 0]);
   });
 
-  it('withholds a named read-grant reader the comments, and tombstones and hidden ones, exactly', async () => {
+  it('matches no tombstone and no hidden comment, and withholds nothing from a grant reader (owner, 2026-12-23)', async () => {
     const { service, query } = makeService();
     await service.searchComments('gala', 20, 0, { viewerUserId: 'viewer-1' });
     const [sql] = postsCall(query);
-    const { viewerParam } = expectedAudience(service, []);
-    expect(flat(sql)).toContain(
-      `AND NOT ${flat(commentsWithheldFromViewerSql('posts', viewerParam))}`
-    );
+    expect(flat(sql)).not.toContain('read_grant_readers');
     expect(flat(sql)).toContain(flat(commentSearchableSql(null)));
   });
 

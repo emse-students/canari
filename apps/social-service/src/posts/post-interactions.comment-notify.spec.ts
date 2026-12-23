@@ -200,7 +200,7 @@ describe('PostInteractionsService.addComment notifications', () => {
       expect(data).toEqual({ type: 'social', postId: 'p1', commentId });
     }
     // And every bell ROW it writes names it too: how the bell tells a comment's mention from a
-    // post's (migration 132, `commentBorneNotificationSql`).
+    // post's (migration 132).
     const rows = notifications.createNotification.mock.calls.map(
       ([row]: [{ type: string; commentId?: string }]) => [row.type, row.commentId]
     );
