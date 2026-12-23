@@ -8,9 +8,9 @@ Open findings about the instrument ([cross-client-harness-findings](../cross-cli
 
 Run again against dev after the classifier change of #5185: both rows' assertions PASS (the card for the seat that is not an ask, the new device reading a message after the Accept), but the verdict is PASS-DIRTY for W6 (176 unexplained debug and log lines of a seat starting up: `[BatchGate]`, `[GROUP_LABEL] first sight`, `[STATE] reading the opened state`, `[MLS-HOST] capability=...`) and for W9's discovery lines (`[DISCOVERY] Placeholder ... created`, `[MLS] externalJoin ... not built: a new person enters a group conversation by a member's Add`). The classifier has to name these startup decisions, or the row has to read a clean window; until then the verdict is a hand read.
 
-### P3 - RM-5 ends FAIL on its closing step, not on its cycles (read 2026-12-23, `1.12.2-alpha.6`)
+### P3 - RM-5 still ends PASS-DIRTY on lines that are not its own (read 2026-12-23, `1.12.2-alpha.7`)
 
-RM-5 (kick racing a private-salon grant) passed every per-cycle check in ten cycles, but its closing step failed: it expects every device of the subject (W4) to be `active`, while that test account holds eleven stale `pending` devices that never load, so the leaf count (23) never matches the active devices (4). The classifier also still narrates the key-group `REJECT admit_refused` line as "a 1.4.1 family in a shape nobody has read". The gate that would lift it: the closing step counts only the devices that loaded in the run (or the stale rows are purged under the ledger), and the classifier names the key-group refusal.
+Its assertions PASS in all three orders (`together`, `kick-first`, `between`) since the closing step counts only the devices the run loaded and one leaf per recorded seat, and the key-group `admit_refused` lines are named. The verdict is still PASS-DIRTY: the seats' own startup debug lines, and the server debug lines of whatever else runs on the shared dev in the same window (mail rounds, key-package peeks, profile batches), are read as unexplained. The classifier has to name them, or the row has to read a window narrowed to its own communities; same shape as the ADM-11 and ADM-12 entry above.
 
 ### The iOS rig adapter (#1284-#1286, #1290, #1291, #1303): no board row has a verdict on the iPhone yet
 

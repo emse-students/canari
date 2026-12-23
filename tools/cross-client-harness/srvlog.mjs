@@ -1482,8 +1482,19 @@ const ROW_RULES = [
   {
     name: 'an Add refused whole at the gate: the commit',
     tag: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT (admit_refused|committer_not_on_roster) /,
-    shape: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT admit_refused group=\S+ baseEpoch=\d+ users=[0-9a-f]{1,8}(,[0-9a-f]{1,8})* - the commit would give them a leaf no seat holds; nothing advanced$/,
-    rows: ['ADM-3', 'ADM-6', 'ADM-10'],
+    shape: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT admit_refused group=\S+ baseEpoch=\d+ users=[0-9a-f]{1,8}(,[0-9a-f]{1,8})* - (key group: )?the commit would give them a leaf no seat holds; nothing advanced$/,
+    rows: ['ADM-3', 'ADM-6', 'ADM-10', 'RM-5'],
+  },
+  // A KEY GROUP'S GATE (a private salon's distribution group, 2026-12-22): the same whole-commit refusal,
+  // narrated per device first (`ADMIT_REFUSED ... reason=`) and then as the commit's `REJECT admit_refused`
+  // (matched above, with its "key group:" tail). RM-5 races a kick against the grant of that salon, so the
+  // removal landing before the Add is submitted is THIS refusal (read on 1.12.2-alpha.6, ten cycles).
+  // Only the two reasons a race produces are taken: another reason stays dirt.
+  {
+    name: 'a key group admit refused, per device',
+    tag: /\[COMMIT\]\[commit-[0-9a-f]+\] ADMIT_REFUSED /,
+    shape: /\[COMMIT\]\[commit-[0-9a-f]+\] ADMIT_REFUSED group=\S+ device=\S+:\S+ reason=(not_entitled|departure_in_progress)$/,
+    rows: ['RM-5'],
   },
   // The refused Add carried the person's Welcome: refused before it is stored. The new client sends
   // the Welcome with the Add's commit, so the rows that meet the refusal may meet this one with it -
@@ -1618,7 +1629,7 @@ const ROW_RULES = [
   {
     name: 'access rewrite refused, grantee not a member',
     tag: /\[CHANNEL_ACCESS\] refused/,
-    shape: /\[CHANNEL_ACCESS\] refused - the rewrite grants 1 non-member\(s\) channel=\S+ by=\S+ first=\S+ revision=\d+ locked=true$/,
+    shape: /\[CHANNEL_ACCESS\] refused - the rewrite grants 1 non-member\(s\) channel=\S+ by=\S+ first=\S+ revision=\d+ locked=(true|false)$/,
     rows: ['RM-5'],
   },
   {

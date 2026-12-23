@@ -172,31 +172,49 @@ export function revokeRaceOwn({ held, status, expected, targetOf, allowed, seate
  * RM-5's CLOSING UNCONTESTED GRANT - the stale-leaf question (#2552). After the race cycles, with at
  * least one where the grant landed first (a refused Welcome can leave the subject's leaf behind),
  * the subject is let back in and granted with no kick beside it. Three things must then hold: the
- * subject's devices are `active` in the salon's group, one row each; a salon message reaches the
- * subject's seat; and the tree the subject joined holds exactly one leaf per active device - a stale
- * leaf left by a refused Welcome is gone or reused, never a second leaf beside the new one.
+ * devices of the subject that LOADED IN THE RUN are `active` in the salon's group, one row each; a
+ * salon message reaches the subject's seat; and the tree the subject joined holds exactly one leaf
+ * per seat the server records (`active` or `pending`) - a stale leaf left by a refused Welcome is
+ * gone or reused, never a second leaf beside the new one.
+ *
+ * WHY THE TWO COUNTS ARE SCOPED (read on `1.12.2-alpha.6`, 2026-12-23): a test account keeps every
+ * device a past run minted and abandoned, and a grant Adds ALL of a person's devices, so the subject
+ * held eleven `pending` rows that never load and the tree held a leaf for each. Expecting every row
+ * `active` and a leaf per ACTIVE device failed a clean run (23 leaves, 4 active). A `pending` row is
+ * a leaf awaiting its Welcome and is counted as one; only the devices the run itself drove must be
+ * `active`. A row in any other status holds no leaf and is not counted.
  *
  * @param {object} c
  * @param {number} c.grantFirstCycles cycles whose grant was accepted (2xx)
  * @param {{deviceId: string, status: string}[]} c.subjectRows the subject's delivery rows after the grant
+ * @param {string[]} c.loadedDeviceIds the subject's devices the run itself loaded (its seats' own ids)
  * @param {boolean} c.readable the closing marker reached the subject's seat
  * @param {number|null} c.leaves the leaf count the subject's own roster check reported, null if none
- * @param {number} c.activeDevices active delivery rows on the salon's group
+ * @param {number} c.seatedDevices delivery rows of the salon's group that hold a leaf (active or pending)
+ * @param {boolean} [c.grantFirstRequired] false for `--order kick-first`, where no grant can land by design (default true)
  * @param {string} [c.error] a gesture that threw
  */
-export function kickRaceClosingOwn({ grantFirstCycles, subjectRows, readable, leaves, activeDevices, error }) {
+export function kickRaceClosingOwn({ grantFirstRequired = true, grantFirstCycles, subjectRows, loadedDeviceIds, readable, leaves, seatedDevices, error }) {
   const rows = subjectRows ?? [];
   const ids = rows.map((r) => r.deviceId);
+  const loaded = loadedDeviceIds ?? [];
+  const loadedRows = rows.filter((r) => loaded.includes(r.deviceId));
+  const stale = rows.length - loadedRows.length;
   const out = [
-    { what: `closing: at least one cycle had the grant land first (${grantFirstCycles})`, ok: grantFirstCycles > 0 },
+    { what: `closing: at least one cycle had the grant land first (${grantFirstCycles}${grantFirstRequired ? '' : ', not required in this order'})`, ok: !grantFirstRequired || grantFirstCycles > 0 },
     {
-      what: `closing: the subject is seated, one active row per device (${rows.map((r) => r.status).join(', ') || 'no row'})`,
-      ok: rows.length > 0 && rows.every((r) => r.status === 'active') && new Set(ids).size === ids.length,
+      what: `closing: the subject's loaded device(s) are seated, one active row each (${loadedRows.map((r) => r.status).join(', ') || 'no row'}; ${stale} other device row(s) never loaded in this run)`,
+      ok:
+        loaded.length > 0 &&
+        loadedRows.length === loaded.length &&
+        loadedRows.every((r) => r.status === 'active') &&
+        new Set(ids).size === ids.length &&
+        rows.every((r) => r.status === 'active' || r.status === 'pending'),
     },
     { what: `closing: a salon message reached the subject (${readable ? 'read' : 'NOT read'})`, ok: readable === true },
     {
-      what: `closing: no stale leaf - ${leaves ?? 'no'} leaf/leaves for ${activeDevices} active device(s)`,
-      ok: typeof leaves === 'number' && leaves === activeDevices,
+      what: `closing: no stale leaf - ${leaves ?? 'no'} leaf/leaves for ${seatedDevices} seated device(s)`,
+      ok: typeof leaves === 'number' && leaves === seatedDevices,
     },
   ];
   if (error) out.push({ what: `closing: a gesture threw - ${error}`, ok: false });
@@ -231,6 +249,36 @@ export function kickRaceCycleOwn(i, { held, kick, grant, member, allowed, seated
     },
   ];
   if (kick === 409) out.push({ what: `cycle ${i}: the 409 is named as a departure to retry`, ok: supersededNamed === true });
+  return out;
+}
+
+/**
+ * RM-5 with a CHOSEN ORDER (`--order`), one cycle - the key-group reading owed since 2026-12-22.
+ *
+ * `kick-first`: the removal was answered before the grant was sent, so the grant is refused at the
+ * server (`CHANNEL_GRANTEE_NOT_MEMBER`, a 4xx) and no Add is ever built: the granter's console names
+ * no admit at all. `between`: the Add was built (its commit POST held), the removal landed, then the
+ * gate refused it: the granter's console says so once, at LOG (no warn, no error), and never "NOT
+ * admitted". A refusal that is a warn, or a missing refusal, is the defect the reading looks for.
+ *
+ * @param {number} i the cycle, from 1
+ * @param {object} c
+ * @param {'kick-first'|'between'} c.order
+ * @param {number|null} c.grant the grant's answer
+ * @param {boolean|null} c.commitHeld `between`: the granter's commit POST was held after the PATCH
+ * @param {{refused: {level: string}[], notAdmitted: number, loud: number}} c.gate the granter's admit narration
+ */
+export function kickRaceOrderOwn(i, { order, grant, commitHeld, gate }) {
+  const refused = gate?.refused ?? [];
+  const out = [];
+  if (order === 'kick-first') {
+    out.push({ what: `cycle ${i} (kick-first): the grant was refused at the server, never 2xx (${grant ?? 'no answer'})`, ok: typeof grant === 'number' && grant >= 400 && grant < 500 });
+    out.push({ what: `cycle ${i} (kick-first): no Add was built, so the granter named no admit (${refused.length} refusal line(s), ${gate?.loud ?? 0} loud)`, ok: refused.length === 0 && (gate?.loud ?? 0) === 0 });
+  } else if (order === 'between') {
+    out.push({ what: `cycle ${i} (between): the Add was built and held before the removal (${commitHeld === true ? 'held' : 'NOT held'})`, ok: commitHeld === true });
+    out.push({ what: `cycle ${i} (between): the gate's refusal was said once, at LOG (${refused.map((r) => r.level).join(', ') || 'never said'})`, ok: refused.length === 1 && refused.every((r) => r.level !== 'warning' && r.level !== 'error') });
+    out.push({ what: `cycle ${i} (between): no "NOT admitted" line and nothing loud (${gate?.notAdmitted ?? 0} / ${gate?.loud ?? 0})`, ok: (gate?.notAdmitted ?? 0) === 0 && (gate?.loud ?? 0) === 0 });
+  }
   return out;
 }
 
