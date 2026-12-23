@@ -279,3 +279,25 @@ describe('MentionComposerInput.insertNewlineAtCursor', () => {
     expect(props.value).toBe('hello\nworld\n');
   });
 });
+
+describe('the caret after Enter at the end of the text (the keyboard capital)', () => {
+  it('sits BEFORE the filler, so the character before it is the line break, not U+200B', () => {
+    // Android `TextUtils.getCapsMode` and WebKit read the character before the caret; past the
+    // filler it was U+200B, which is neither a newline nor a space, so no capital was proposed.
+    const { app, props } = mountEditor('hello');
+    app.setSelectionRange(5, 5);
+    app.insertNewlineAtCursor();
+    flushSync();
+
+    const sel = window.getSelection()!;
+    const node = sel.focusNode as Text;
+    expect(node).toBeInstanceOf(Text);
+    expect(node.data).toBe('\u200B');
+    expect(sel.focusOffset).toBe(0);
+    expect(node.previousSibling).toBeInstanceOf(HTMLBRElement);
+    // Serialization is unchanged, and a keystroke still lands after the break.
+    expect(props.value).toBe('hello\n');
+    typeAtCursor(app.getEditorElement()!, 'W');
+    expect(props.value).toBe('hello\nW');
+  });
+});

@@ -5,6 +5,7 @@ import {
   DISMISS_MIN_DOWN_PX,
   isEditableFocused,
   startsOnExcludedTarget,
+  swipeDownDismissKeyboard,
   type DismissDragInput,
 } from './swipeDownDismissKeyboard';
 
@@ -54,5 +55,53 @@ describe('isEditableFocused and startsOnExcludedTarget', () => {
     document.body.innerHTML = '<div data-swipe-reply><p id="p">m</p></div><span id="s">x</span>';
     expect(startsOnExcludedTarget(document.getElementById('p'))).toBe(true);
     expect(startsOnExcludedTarget(document.getElementById('s'))).toBe(false);
+  });
+});
+
+describe('the action, through real touch events', () => {
+  function touch(el: Element, type: string, y: number, x = 10) {
+    const t = { clientX: x, clientY: y } as Touch;
+    const e = new Event(type, { bubbles: true }) as unknown as TouchEvent;
+    Object.defineProperty(e, 'touches', { value: type === 'touchend' ? [] : [t] });
+    Object.defineProperty(e, 'changedTouches', { value: [t] });
+    el.dispatchEvent(e);
+  }
+  function setup() {
+    document.body.innerHTML =
+      '<div id="thread"><p id="row">m</p><div data-message-bubble><img id="img"></div></div><div id="ed" contenteditable="true" tabindex="0"></div>';
+    const thread = document.getElementById('thread')!;
+    const ed = document.getElementById('ed')!;
+    ed.focus();
+    return { thread, ed, action: swipeDownDismissKeyboard(thread) };
+  }
+  it('blurs the field on a qualifying downward drag', () => {
+    const { thread, ed, action } = setup();
+    const row = document.getElementById('row')!;
+    touch(row, 'touchstart', 100);
+    touch(row, 'touchmove', 160);
+    touch(row, 'touchend', 220);
+    expect(document.activeElement).not.toBe(ed);
+    action.destroy();
+    expect(thread).toBeTruthy();
+  });
+  it('keeps the field on an upward drag and on a drag that began on a bubble or its media', () => {
+    const { ed, action } = setup();
+    const row = document.getElementById('row')!;
+    touch(row, 'touchstart', 300);
+    touch(row, 'touchend', 100);
+    expect(document.activeElement).toBe(ed);
+    const img = document.getElementById('img')!;
+    touch(img, 'touchstart', 100);
+    touch(img, 'touchend', 300);
+    expect(document.activeElement).toBe(ed);
+    action.destroy();
+  });
+  it('stops listening once destroyed', () => {
+    const { ed, action } = setup();
+    action.destroy();
+    const row = document.getElementById('row')!;
+    touch(row, 'touchstart', 100);
+    touch(row, 'touchend', 300);
+    expect(document.activeElement).toBe(ed);
   });
 });

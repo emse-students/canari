@@ -377,7 +377,12 @@
       const zwsp = after instanceof Text ? after : document.createTextNode('');
       if (!(after instanceof Text)) br.after(zwsp);
       zwsp.data = COMPOSER_EMPTY_LINE_FILLER;
-      range.setStart(zwsp, 1);
+      // CARET AT OFFSET 0, BEFORE THE FILLER (2026-12-23): the keyboard decides "start of sentence" from the
+      // character before the caret (Android `TextUtils.getCapsMode`, WebKit). Past the filler that
+      // character was U+200B, neither a newline nor a space, so no capital was proposed after Enter.
+      // Still INSIDE a text node, so the 2026-09-16 anchoring holds; typed text lands before the
+      // filler and `stripComposerDomFillers` removes it at serialization.
+      range.setStart(zwsp, 0);
       range.collapse(true);
     } else {
       // INSIDE the text that follows, never at the parent's child index. Pressed on an empty line,

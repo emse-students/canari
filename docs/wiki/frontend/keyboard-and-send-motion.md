@@ -732,3 +732,14 @@ MJPEG stream and the syslog are the instruments, as in section 5):
    ride left half way, and one settled report per change, never two.
 9. The composer's dimensions and the send motion, which apply there unchanged, and the composer in
    landscape clear of the notch.
+
+### Update 2026-12-23 - the capital fix is the caret anchor
+
+The attributes alone are probably not the cause. `insertNewlineAtCursor` now anchors the caret at
+offset 0 of the filler text node (still inside a text node, so the 2026-09-16 anchoring holds), so
+the character before the caret is the line break and the keyboard proposes a capital; typed text
+lands before the filler, which `stripComposerDomFillers` removes at serialization (pinned in
+`MentionComposerInput.insertNewline`). The lead takes the reading with the first `1.12.3` alpha: Mi 9T
+and iPhone 12 (Enter then a capital), and Firefox desktop for Enter and the arrow keys (the
+2026-09-26 branch is untouched). The drag also ignores a stroke begun on a message bubble
+(`[data-message-bubble]`, where the long press lives).

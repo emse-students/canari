@@ -72,7 +72,7 @@ export function startsOnExcludedTarget(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
     !!target.closest(
-      'button, a[href], [role="button"], input, textarea, select, [contenteditable="true"], [data-swipe-reply], [data-swipe-back-off], [data-keyboard-dismiss-off]'
+      'button, a[href], [role="button"], input, textarea, select, [contenteditable="true"], [data-swipe-reply], [data-message-bubble], [data-swipe-back-off], [data-keyboard-dismiss-off]'
     )
   );
 }
