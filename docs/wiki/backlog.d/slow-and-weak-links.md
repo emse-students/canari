@@ -10,6 +10,8 @@ The server is not the cost (110 `POST /api/media/upload` at 0.08 s on average); 
 
 **Built:** the durable publish queue (composer closed at once, one file at a time through media-service's resumable sessions, client-minted post id as idempotency key, Pause and Delete; [posts](../frontend/modules/posts.md#the-background-publish-queue)); the edit and the comment on the same queue (2026-12-06, [posts](../frontend/modules/posts.md#the-other-composers-on-the-same-queue)); the CanaReels publish. Chat media do NOT join it: they have their own resumable path in the outbox, built since 2026-11-16 above one request body ([offline-and-weak-network 13.9](../frontend/offline-and-weak-network.md#139-a-queued-file-over-one-request-body-resumes-and-its-figure-never-goes-back-2026-11-16), [decision](../decisions/2026-12-17/chat-media-resume-threshold-stays-one-request-body.md)).
 
+**Weak-link amplifiers removed (2026-12-23, iOS 1.12.1 log):** a head-silent pending stall no longer halves the page; concurrent roster loads of one group share one run (`rosterLoadFlight.ts`) instead of logging the same transport failure 6-12 times; the chat pane's leave test reads a null `from` through one helper (`leavesPath.ts`).
+
 **Left:**
 
 1. **The native step: send while the app is AWAY.** An Android foreground service (or expedited WorkManager job) and an iOS background `URLSession` upload task fed the queue's prepared, encrypted parts. Today a send only resumes on return.

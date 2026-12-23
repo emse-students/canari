@@ -7,6 +7,7 @@
  * - Storage helpers (save, load history, reload)
  */
 import type { JoinAnswerResult, JoinRequest } from '$lib/utils/chat/joinRequests.svelte';
+import { RosterLoadFlight } from '$lib/utils/chat/rosterLoadFlight';
 import { rosterReadVerdict } from '$lib/utils/chat/rosterReadFailure';
 import {
   admitJoinRequest,
@@ -2549,6 +2550,9 @@ export function useConversations() {
 
   // ── Group members ─────────────────────────────────────────────────────────
 
+  /** Concurrent roster loads of one group share one run (`rosterLoadFlight.ts`). */
+  const rosterLoads = new RosterLoadFlight();
+
   /**
    * Reads the group's roster ({@link fetchGroupRoster}) into groupMembers, the ONE list every
    * member surface shows. No-op for channel conversations, and for one this device is no longer in.
@@ -2592,21 +2596,41 @@ export function useConversations() {
       groupMembersJoining = [];
     }
     groupMembersFor = id;
-    try {
-      const view = await fetchGroupRosterView(ctx.ensureMls(), id, opts);
-      groupMembers = view.members;
-      groupMembersWithoutDevice = view.withoutDevice;
-      groupMembersJoining = view.joining;
-    } catch (e) {
-      const verdict = rosterReadVerdict(id, e);
-      console[verdict.level](verdict.line);
-      // Only an authoritative answer replaces the list: no answer (a weak network) keeps the last one.
-      if (verdict.replaceList) {
-        groupMembers = [];
-        groupMembersWithoutDevice = [];
-        groupMembersJoining = [];
-      }
-    }
+    // ONE read per group at a time (`RosterLoadFlight`): the callers that arrive while it runs share
+    // its outcome, so a transport failure is read, logged and applied once, not once per caller.
+    await rosterLoads.run(
+      id,
+      async (isCurrent) => {
+        try {
+          const view = await fetchGroupRosterView(ctx.ensureMls(), id, opts);
+          // A fresher read of this group started meanwhile (a write happened): its answer wins.
+          if (!isCurrent()) return;
+          // The user moved to another conversation while this read ran: the shared list is now
+          // that conversation's, and group A's people must not land in group B's @mention picker.
+          if (groupMembersFor !== id) return;
+          groupMembers = view.members;
+          groupMembersWithoutDevice = view.withoutDevice;
+          groupMembersJoining = view.joining;
+        } catch (e) {
+          if (!isCurrent()) {
+            ctx.log(
+              `[GroupMembers] roster of ${id.slice(0, 8)} failed but a fresher read superseded it`
+            );
+            return;
+          }
+          const verdict = rosterReadVerdict(id, e);
+          console[verdict.level](verdict.line);
+          // Only an authoritative answer replaces the list: no answer (a weak network) keeps the last one.
+          // ...and only while this conversation's list is still the one shown.
+          if (verdict.replaceList && groupMembersFor === id) {
+            groupMembers = [];
+            groupMembersWithoutDevice = [];
+            groupMembersJoining = [];
+          }
+        }
+      },
+      opts
+    );
   }
 
   /** Remembers a membership verdict for 30 s, so a re-selected conversation does not re-ask. */
@@ -3347,7 +3371,7 @@ export function useConversations() {
           addMessageToChat: ctx.addMessageToChat,
         }),
       report: reportLostInvitation,
-      afterCompleted: (convo) => loadGroupMembers(convo.id, ctx),
+      afterCompleted: (convo) => loadGroupMembers(convo.id, ctx, { fresh: true }),
     });
   }
 
@@ -3968,7 +3992,7 @@ export function useConversations() {
     if (!recorded) return;
     membershipCache.delete(convo.id);
     groupMembers = groupMembers.filter((m) => m !== memberId);
-    await loadGroupMembers(convo.id, ctx).catch((e: unknown) =>
+    await loadGroupMembers(convo.id, ctx, { fresh: true }).catch((e: unknown) =>
       ctx.log(`[REMOVE_MEMBER] member list not reread after the removal: ${String(e)}`)
     );
   }
