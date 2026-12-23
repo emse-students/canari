@@ -173,8 +173,11 @@ eq "  its values are not" "$(grep -c 'secret.example' <<<"$redacted")" 0
 eq "  validation lines and foreign lines are withheld and counted" "$(grep -c 'private-thing' <<<"$redacted")/$(grep -c '2 other line(s) withheld' <<<"$redacted")" 0/1
 eq "  the change count still reaches the verdict" "$(ak_blueprint_drift_verdict <<<"$redacted")" drift:1
 echo "apply-blueprints.py reports WHY an entry failed, and never a secret (pure helpers, run without authentik):"
-PYTHON_BIN="$(command -v python3 || command -v python)"
-if [ -n "$PYTHON_BIN" ] && "$PYTHON_BIN" -c 'import sys' >/dev/null 2>&1; then
+PYTHON_BIN=""
+for cand in python3 python; do
+  if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys' >/dev/null 2>&1; then PYTHON_BIN="$cand"; break; fi
+done
+if [ -n "$PYTHON_BIN" ]; then
   if "$PYTHON_BIN" "$root/.github/scripts/tests/blueprint-failure-reason.py" "$root/infrastructure/authentik/apply-blueprints.py"; then
     pass "the failure reason is printed per entry, scrubbed and bounded"
     dump="$("$PYTHON_BIN" "$root/.github/scripts/tests/blueprint-failure-reason.py" "$root/infrastructure/authentik/apply-blueprints.py" --dump | tr -d '\r')"
