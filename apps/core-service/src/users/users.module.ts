@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { UsersService } from './users.service';
 import { UserBlocksService } from './user-blocks.service';
 import { AvatarService } from './avatar.service';
+import { AvatarAccessDailyService } from './avatar-access-daily.service';
 import { AvatarChoiceStore } from './avatar-choice.store';
 import { AvatarChoiceController } from './avatar-choice.controller';
 import { AvatarChoice } from './entities/avatar-choice.entity';
@@ -57,6 +58,7 @@ import { PlatformModule } from '../platform/platform.module';
     UsersService,
     AccountSuspensionService,
     AvatarService,
+    AvatarAccessDailyService,
     AvatarChoiceStore,
     CanaquizCharacterStore,
     UserBlocksService,

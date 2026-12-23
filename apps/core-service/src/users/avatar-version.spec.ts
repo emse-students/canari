@@ -90,7 +90,16 @@ describe('avatar version', () => {
       const controller = new UsersController(
         {} as never,
         avatars,
-        ...(new Array(8).fill({}) as [never, never, never, never, never, never, never, never])
+        ...(Array.from({ length: 8 }, () => ({})) as [
+          never,
+          never,
+          never,
+          never,
+          never,
+          never,
+          never,
+          never,
+        ])
       );
       mockedAxios.get.mockResolvedValueOnce({
         data: { withPhoto: ['a'], versions: { a: VERSION_A } },
@@ -115,7 +124,16 @@ describe('avatar version', () => {
       const controller = new UsersController(
         {} as never,
         { fetchUserAvatar, forgetStale } as unknown as AvatarService,
-        ...(new Array(8).fill({}) as [never, never, never, never, never, never, never, never])
+        ...(Array.from({ length: 8 }, () => ({})) as [
+          never,
+          never,
+          never,
+          never,
+          never,
+          never,
+          never,
+          never,
+        ])
       );
       const res = { set: jest.fn(), status: jest.fn(), end: jest.fn(), send: jest.fn() };
       res.status.mockReturnValue(res);
