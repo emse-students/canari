@@ -17,7 +17,7 @@ import { hasActiveTextSelection } from '$lib/utils/textSelection';
 /** Downward travel, in px, that makes a stroke a dismissal (a tap or a jittery press stays below). */
 export const DISMISS_MIN_DOWN_PX = 48;
 /** The stroke must be at least this many times taller than wide, or it is a sideways swipe. */
-export const DISMISS_VERTICAL_RATIO = 1.5;
+const DISMISS_VERTICAL_RATIO = 1.5;
 
 export type DismissDragInput = {
   /** A text field held focus (the keyboard was up) when the finger came down. */
@@ -34,7 +34,7 @@ export type DismissDragInput = {
 };
 
 /** Why a stroke did or did not dismiss, for the log line and the tests. */
-export type DismissVerdict =
+type DismissVerdict =
   | 'dismiss'
   | 'keyboard-closed'
   | 'excluded-target'
