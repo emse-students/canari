@@ -18,6 +18,7 @@ import {
 import { Type } from 'class-transformer';
 import { FORGET_PAGE } from '../vss-forget';
 import { BLOB_CHUNK_COUNTS, BLOB_CHUNK_STORED_BYTES } from '../vss-blobs';
+import { PAIRING_MESSAGE_BASE64_MAX } from '../vss-pairing';
 
 /** Half a mebibyte of entry: a long report and its seals, many times over. */
 export const ENTRY_MAX_BYTES = 512 * 1024;
@@ -161,4 +162,11 @@ export class BlobChunkDto extends BlobChunkRefDto {
   @IsBase64()
   @MaxLength(CHUNK_BASE64_MAX)
   data: string;
+}
+
+/** One message a phone leaves in a pairing mailbox: opaque bytes the PC alone can open. */
+export class PairingMessageDto {
+  @IsBase64()
+  @MaxLength(PAIRING_MESSAGE_BASE64_MAX)
+  message: string;
 }

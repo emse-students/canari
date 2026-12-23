@@ -16,6 +16,8 @@ import {
 import { PushService } from '../push/push.service';
 import { VssActivityService } from './vss-activity';
 import { VssLifeScheduler, VssLifeService } from './vss-life.service';
+import { VssPairingController } from './vss-pairing.controller';
+import { VssPairingService } from './vss-pairing.service';
 import { VssPublicController } from './vss-public.controller';
 import { VssController } from './vss.controller';
 import { VssService } from './vss.service';
@@ -37,7 +39,14 @@ import { VssService } from './vss.service';
       VssDossierRevocationRow,
     ]),
   ],
-  controllers: [VssController, VssPublicController],
-  providers: [VssService, VssActivityService, VssLifeService, VssLifeScheduler, PushService],
+  controllers: [VssController, VssPublicController, VssPairingController],
+  providers: [
+    VssService,
+    VssActivityService,
+    VssLifeService,
+    VssLifeScheduler,
+    VssPairingService,
+    PushService,
+  ],
 })
 export class VssModule {}
