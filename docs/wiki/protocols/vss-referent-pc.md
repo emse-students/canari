@@ -38,8 +38,12 @@ device").
 A PC is admitted ONLY by type 12, `add-own-web-device`, signed by a phone of the referent's own account,
 carrying the PC's device card, whose platform must be `web`. Never by type 4.
 
-- **Void**: type 4 (`add-device`) carrying a `web` card, whether signed alone or as the strong act, and
-  `add-referent` and `genesis` carrying one: a PC cannot enter by any road but 12.
+- **Type 12 follows the type-4 rules**: `check_new_device`, an id never reused, the signer's tenure, and the
+  `own` mark carries over (`chain.rs`, the type-4 branch).
+- **Void**: type 4, a `StrongAction::AddDevice` inside types 8 or 11, `add-referent` or `genesis` carrying a
+  `web` card: a PC cannot enter by any road but 12.
+- **A cost, said plainly**: a PC's admission makes every colleague still on an old app lose that scheme until
+  they update (it fails closed); the team page's (i) says why.
 - **Old phones fail closed, by the chain itself.** A released core answers `UpdateRequired` on an unknown
   entry type (`chain.rs`, the type match, surfaced as `vss_error_update` in `wording.ts`), so an old
   phone stops AT THE PC's ADMISSION, for that scheme only, and is told to update. If the server withholds
@@ -186,7 +190,7 @@ space is open (owner accepts, with rotation). Also: **the genesis-hash pins and 
 server-served code on the web** ([pins](vss-dossiers.md#the-referent-chain)), so a trapped page can present
 a chain the pin would have refused on a phone; the web's anchor is only the phone's mailbox head. What
 holds: nothing leaves a locked PC; a web device cannot govern; the exposure of a trapped page on an open
-PC is the time it is open (plus the fake-QR case, bounded by the notice and a phone's removal).
+PC is the time it is open (plus a copied PC key and the fake QR, both lasting until the device is removed).
 
 ## Accepted risks (owner, 2026-12-23)
 
@@ -228,8 +232,8 @@ jargon on the referent's screens.
    every colleague's phone, read from the chain, AND is pushed through the existing referent push
    (`social_quiet_activity`, neutral words, [vss-referents-space](../vss-referents-space.md#notifications))
    so it does not wait for the space to be opened.
-8. **Mailbox**: only the PC's own account may post; the read is idempotent until ack or expiry; no account
-   column; no access line.
+8. **Mailbox**: only the PC's own account may post; the read is idempotent until ack or expiry; the account column is deleted with the row, on ack or expiry;
+   no access line.
 9. **Old cores**: the frozen vector of a released core, fed a chain holding a type 12, returns
    `UpdateRequired` and keeps nothing (closed, scheme-local).
 10. **Real hardware (the lead takes it on the bench)**: Windows Hello with Chrome offers PRF; Touch ID with
