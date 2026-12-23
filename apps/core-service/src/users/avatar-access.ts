@@ -3,6 +3,13 @@ import type { Request } from 'express';
 import type { AuthSessionsService } from '../auth/auth-sessions.service';
 import { checkAvatarTokenSignature, type AvatarTokenRefusal } from '../auth/avatar-token';
 import { assertInternalSecret } from '../internal/internal-secret.util';
+import { TAURI_WEBVIEW_ORIGINS } from '../cors-origins';
+import {
+  avatarAccessTally,
+  NOT_APPLICABLE,
+  utcDay,
+  type AvatarAccessTally,
+} from './avatar-access-tally';
 
 /**
  * Who is asking `GET /users/:id/avatar`, decided ONCE per request (docs/wiki/sessions.md, "The
@@ -69,4 +76,46 @@ export async function avatarAccessOf(
     return { kind: 'refused', reason: 'session-ended' };
   }
   return { kind: 'signed' };
+}
+
+/**
+ * Where an unsigned avatar request came from. `via` is `nginx` when nginx stamped `X-Real-IP` (a
+ * client) and `direct` when nothing did (a service on the Docker network); `origin` is `native` for
+ * a Tauri WebView, `web` for any other `Origin`, `none` for an `<img>` (which sends none).
+ */
+export function unsignedProvenanceOf(req: Pick<Request, 'headers'>): {
+  via: 'nginx' | 'direct';
+  origin: 'native' | 'web' | 'none';
+} {
+  const via = req.headers['x-real-ip'] ? 'nginx' : 'direct';
+  const origin = req.headers.origin;
+  const originClass = !origin
+    ? 'none'
+    : (TAURI_WEBVIEW_ORIGINS as readonly string[]).includes(origin)
+      ? 'native'
+      : 'web';
+  return { via, origin: originClass };
+}
+
+/**
+ * Counts one avatar request in the per-day tally that `avatar_access_daily` is flushed from (the
+ * durable half of the phase-2 gate, docs/wiki/backlog.d/avatars-and-media-credentials.md). Called
+ * from the one place that writes the `[AVATAR]` line, so the table and the log cannot disagree.
+ *
+ * @param access who asked, as classified once by {@link avatarAccessOf}
+ * @param req read for the provenance of an unsigned request only
+ * @param now the request instant; its UTC day is the row's day
+ * @param tally where to count (the process-wide one in production)
+ */
+export function recordAvatarAccess(
+  access: AvatarAccess,
+  req: Pick<Request, 'headers'>,
+  now: Date = new Date(),
+  tally: AvatarAccessTally = avatarAccessTally
+): void {
+  const provenance =
+    access.kind === 'unsigned'
+      ? unsignedProvenanceOf(req)
+      : { via: NOT_APPLICABLE, origin: NOT_APPLICABLE };
+  tally.record({ day: utcDay(now), access: access.kind, ...provenance });
 }
