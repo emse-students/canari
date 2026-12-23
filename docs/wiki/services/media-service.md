@@ -11,17 +11,17 @@ the area is split by subject (see [See also](#see-also)).
 
 ## Where it lives
 
-| What                                    | Where                                                                                       |
-| --------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Service (NestJS, port 3011)             | `apps/media-service/src/` (`main.ts`, `app.module.ts`, `media/`)                            |
-| Routes, guards, headers                 | `src/media/media.controller.ts`                                                             |
-| Index, retention, holds, budgets, sweep | `src/media/media.service.ts`                                                                |
-| Object store client (Garage, S3)        | `src/media/storage.service.ts`                                                              |
-| Bearer token check                      | `src/media/access-token.ts`                                                                 |
-| Internal-secret check                   | `src/media/internal-secret.util.ts`                                                         |
-| Upload ceiling relay                    | `src/media/media-limit.ts`, `src/media/single-request-limit.ts`                             |
-| Client side                             | `frontend/src/lib/media.ts` (upload), `frontend/src/lib/utils/mediaBlobCache.ts` (download) |
-| Migrations                              | `src/migrations/001` to `004` (index, ledger, sessions, chunk uploads)                      |
+| What | Where |
+| --- | --- |
+| Service (NestJS, port 3011) | `apps/media-service/src/` (`main.ts`, `app.module.ts`, `media/`) |
+| Routes, guards, headers | `src/media/media.controller.ts` |
+| Index, retention, holds, budgets, sweep | `src/media/media.service.ts` |
+| Object store client (Garage, S3) | `src/media/storage.service.ts` |
+| Bearer token check | `src/media/access-token.ts` |
+| Internal-secret check | `src/media/internal-secret.util.ts` |
+| Upload ceiling relay | `src/media/media-limit.ts`, `src/media/single-request-limit.ts` |
+| Client side | `frontend/src/lib/media.ts` (upload), `frontend/src/lib/utils/mediaBlobCache.ts` (download) |
+| Migrations | `src/migrations/001` to `004` (index, ledger, sessions, chunk uploads) |
 
 Objects live in ONE Garage bucket (`GARAGE_BUCKET`, private and public objects together); the live
 segments live on a second Garage node ([lives](lives.md)).
@@ -47,28 +47,28 @@ path parameter is declared `opaque` for `route-params.coverage.spec.ts` (the gua
 
 ### Routes
 
-| Method              | Path                                                                                                                                                          | Auth          | Purpose                                                                                                                                                                                                                                                              |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET                 | `/api/media/limits`                                                                                                                                           | none          | `{ maxBytes }`, the upload ceiling the client asks for                                                                                                                                                                                                               |
-| POST                | `/api/media/upload`                                                                                                                                           | JWT           | one ciphertext blob (<= 8 MiB from the client), returns `mediaId`; body guard `SINGLE_REQUEST_MAX_BYTES` (10 MiB)                                                                                                                                                    |
-| POST                | `/api/media/upload/public`                                                                                                                                    | JWT           | public image re-encoded to WebP (EXIF dropped, orientation applied): 256 px, or 1600 px with multipart field `size=content`                                                                                                                                          |
-| POST/DELETE         | `/api/media/upload/chunk/init`, `chunk/:id`, `chunk/:id/complete`, `chunk/:id`                                                                                | JWT           | legacy append-only chunk upload (still called for blobs over 8 MiB that are not queued)                                                                                                                                                                              |
-| POST/PUT/GET/DELETE | `/api/media/upload/session`, `session/:id/parts/:index`, `session/:id`, `session/:id/complete`, `session/:id`                                                 | JWT           | resumable streamed upload ([streaming upload](media-streaming-upload.md))                                                                                                                                                                                            |
-| GET                 | `/api/media/public/:id[.webp\|.png\|.jpg]`                                                                                                                    | none          | a public asset (cached one year). The bare id is the old address; the TRUE name (`<id>.webp`) is what clients emit, same object and headers, a wrong extension is a 301 to the true one ([decision](../decisions/2026-12-18/public-images-carry-their-true-name.md)) |
-| GET                 | `/api/media/:id`                                                                                                                                              | JWT           | ciphertext, streamed; one `Range` answers `206`/`416`                                                                                                                                                                                                                |
-| POST                | `/api/media/touch`                                                                                                                                            | JWT           | refresh the retention clock of media the device holds locally                                                                                                                                                                                                        |
-| POST                | `/api/media/chat-reel/:id/hold`, DELETE `/api/media/chat-reel/:id`                                                                                            | JWT           | place / release the sender's chat hold on a reel ([holds](media-retention.md#reel-files-and-holds))                                                                                                                                                                  |
-| DELETE              | `/api/media/:id`                                                                                                                                              | secret        | delete one blob, server-to-server only                                                                                                                                                                                                                               |
-| DELETE              | `/api/media/internal/users/:userId`                                                                                                                           | secret        | account erasure ([erased owner](media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24))                                                                                                                                                          |
-| GET                 | `/api/media/internal/:id`, `internal/form-file/:id`                                                                                                           | secret        | internal read (never a form file on the first); the form-file read serves nothing else                                                                                                                                                                               |
-| POST                | `internal/retention-class`, `retention-changed`, GET `internal/retention`                                                                                     | secret        | class changes and the retention durations ([retention-settings](../retention-settings.md#media-service-holds-the-durations-it-stamps))                                                                                                                               |
-| POST/GET            | `internal/reel-claim`, `reel-purge`, `chat-reel-purge`, `own-archive-delete`                                                                                  | secret        | reel and archive lifecycle ([retention](media-retention.md))                                                                                                                                                                                                         |
-| POST/GET            | `internal/poster-claim`, `poster-release`, `poster-list`, `calendar-sheet-claim`, `calendar-sheet-release`, `calendar-sheet-list`                             | secret        | the two claim families                                                                                                                                                                                                                                               |
-| POST/GET            | `internal/form-file`, `form-file-purge`, `form-file/:id`                                                                                                      | secret        | form files ([retention](media-retention.md#the-form-file-class))                                                                                                                                                                                                     |
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| GET | `/api/media/limits` | none | `{ maxBytes }`, the upload ceiling the client asks for |
+| POST | `/api/media/upload` | JWT | one ciphertext blob (<= 8 MiB from the client), returns `mediaId`; body guard `SINGLE_REQUEST_MAX_BYTES` (10 MiB) |
+| POST | `/api/media/upload/public` | JWT | public image re-encoded to WebP (EXIF dropped, orientation applied): 256 px, or 1600 px with multipart field `size=content` |
+| POST/DELETE | `/api/media/upload/chunk/init`, `chunk/:id`, `chunk/:id/complete`, `chunk/:id` | JWT | legacy append-only chunk upload (still called for blobs over 8 MiB that are not queued) |
+| POST/PUT/GET/DELETE | `/api/media/upload/session`, `session/:id/parts/:index`, `session/:id`, `session/:id/complete`, `session/:id` | JWT | resumable streamed upload ([streaming upload](media-streaming-upload.md)) |
+| GET | `/api/media/public/:id[.webp\|.png\|.jpg]` | none | a public asset (cached one year). The bare id is the old address; the TRUE name (`<id>.webp`) is what clients emit, same object and headers, a wrong extension is a 301 to the true one ([decision](../decisions/2026-12-18/public-images-carry-their-true-name.md)) |
+| GET | `/api/media/:id` | JWT | ciphertext, streamed; one `Range` answers `206`/`416` |
+| POST | `/api/media/touch` | JWT | refresh the retention clock of media the device holds locally |
+| POST | `/api/media/chat-reel/:id/hold`, DELETE `/api/media/chat-reel/:id` | JWT | place / release the sender's chat hold on a reel ([holds](media-retention.md#reel-files-and-holds)) |
+| DELETE | `/api/media/:id` | secret | delete one blob, server-to-server only |
+| DELETE | `/api/media/internal/users/:userId` | secret | account erasure ([erased owner](media-reclaim-and-erasure.md#an-erased-owner-registers-nothing-2026-11-24)) |
+| GET | `/api/media/internal/:id`, `internal/form-file/:id` | secret | internal read (never a form file on the first); the form-file read serves nothing else |
+| POST | `internal/retention-class`, `retention-changed`, GET `internal/retention` | secret | class changes and the retention durations ([retention-settings](../retention-settings.md#media-service-holds-the-durations-it-stamps)) |
+| POST/GET | `internal/reel-claim`, `reel-purge`, `chat-reel-purge`, `own-archive-delete` | secret | reel and archive lifecycle ([retention](media-retention.md)) |
+| POST/GET | `internal/poster-claim`, `poster-release`, `poster-list`, `calendar-sheet-claim`, `calendar-sheet-release`, `calendar-sheet-list` | secret | the two claim families |
+| POST/GET | `internal/form-file`, `form-file-purge`, `form-file/:id` | secret | form files ([retention](media-retention.md#the-form-file-class)) |
 | POST                | `internal/public-asset-delete`, `public-asset-reservation`, `owned`, `owned-public`, `reclaim-orphans`; GET `internal/unclassified`, `internal/public-images` | secret        | reclaim and classification ([reclaim](media-reclaim-and-erasure.md))                                                                                                                                                                                                 |
-| GET                 | `internal/storage-stats`                                                                                                                                      | secret        | counts and bytes per class for `/admin/storage`                                                                                                                                                                                                                      |
-| POST                | `internal/live/:liveId/:name`, `live-purge`, `live-segments-delete`, `live-list`; GET `public/live/:liveId/:name`                                             | secret / none | live segments ([lives](lives.md))                                                                                                                                                                                                                                    |
-| GET                 | `/health`                                                                                                                                                     | none          | liveness                                                                                                                                                                                                                                                             |
+| GET | `internal/storage-stats` | secret | counts and bytes per class for `/admin/storage` |
+| POST | `internal/live/:liveId/:name`, `live-purge`, `live-segments-delete`, `live-list`; GET `public/live/:liveId/:name` | secret / none | live segments ([lives](lives.md)) |
+| GET | `/health` | none | liveness |
 
 The two `DELETE` routes by id are not reachable by a client: `DELETE /:id` is called by social-service
 (logos, event images, documents, form banners) and `internal/users/:userId` by core-service's erasure
@@ -94,23 +94,23 @@ because the account is already being destroyed. Both are declared before the cat
 
 ### Settings
 
-| Variable                                                                                                                                 | Meaning                                                                                                             |
-| ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `JWT_SECRET` (required)                                                                                                                  | verifies tokens; the erased-owner and ledger keys derive from it; unset refuses the boot                            |
-| `INTERNAL_SECRET`                                                                                                                        | the `internal/*` secret                                                                                             |
-| `GARAGE_ENDPOINT`, `GARAGE_PORT`, `GARAGE_REGION`, `GARAGE_USE_SSL`, `GARAGE_ACCESS_KEY_ID`, `GARAGE_SECRET_ACCESS_KEY`, `GARAGE_BUCKET` | the media store; `GARAGE_REGION` must match the store's `s3_region`, an absent one is a crash loop                  |
-| `GARAGE_LIVE_ENDPOINT`, `GARAGE_LIVE_PORT`, `GARAGE_LIVE_BUCKET`                                                                         | the live segment node (defaults `localhost`, `3900`, `canari-live`)                                                 |
-| `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE`                                                                        | the estate's Postgres (`auth_db`) holding the index; one missing refuses the boot                                   |
-| `TYPEORM_SYNCHRONIZE=1`                                                                                                                  | local estate and CI boot only: the service applies its own `src/migrations` (refused next to `NODE_ENV=production`) |
-| `SOCIAL_SERVICE_URL`                                                                                                                     | the relays (ceiling, lives mode)                                                                                    |
-| `LIVE_ENABLED`                                                                                                                           | `true` opens the live segment routes, else `404`                                                                    |
-| `MEDIA_RETENTION_SWEEP_MS`                                                                                                               | sweep interval (default 1 h), also the session sweep's                                                              |
-| `MEDIA_CHAT_REEL_RETENTION_MS`                                                                                                           | the `chat-reel` window override (a bench)                                                                           |
-| `MEDIA_PENDING_REEL_TTL_MS`                                                                                                              | unclaimed `reel-pending` life (default 24 h); under 1 h the service refuses to start                                |
-| `MEDIA_CHAT_REEL_DAILY_BYTES`, `MEDIA_MEMBER_DAILY_UPLOAD_BYTES`                                                                         | the two daily bounds                                                                                                |
-| `MEDIA_UPLOAD_SESSION_*`, `MEDIA_CHUNK_SESSION_MAX_OPEN`, `MEDIA_UPLOAD_PART_BUFFER_BYTES`, `MEDIA_STORE_STALL_MS`                       | session windows and caps ([streaming upload](media-streaming-upload.md#settings))                                   |
-| `MEDIA_ORPHAN_RECLAIM_APPLY`                                                                                                             | `1` lets the orphan reconciler delete; else dry run                                                                 |
-| `MEDIA_RECLAIM_APPLY`, `MEDIA_CLASSIFY_APPLY`, `MEDIA_DELETE_OUTBOX_APPLY`                                                               | read by social-service: same dry-run-unless-`1` switches ([reclaim](media-reclaim-and-erasure.md))                  |
+| Variable | Meaning |
+| --- | --- |
+| `JWT_SECRET` (required) | verifies tokens; the erased-owner and ledger keys derive from it; unset refuses the boot |
+| `INTERNAL_SECRET` | the `internal/*` secret |
+| `GARAGE_ENDPOINT`, `GARAGE_PORT`, `GARAGE_REGION`, `GARAGE_USE_SSL`, `GARAGE_ACCESS_KEY_ID`, `GARAGE_SECRET_ACCESS_KEY`, `GARAGE_BUCKET` | the media store; `GARAGE_REGION` must match the store's `s3_region`, an absent one is a crash loop |
+| `GARAGE_LIVE_ENDPOINT`, `GARAGE_LIVE_PORT`, `GARAGE_LIVE_BUCKET` | the live segment node (defaults `localhost`, `3900`, `canari-live`) |
+| `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE` | the estate's Postgres (`auth_db`) holding the index; one missing refuses the boot |
+| `TYPEORM_SYNCHRONIZE=1` | local estate and CI boot only: the service applies its own `src/migrations` (refused next to `NODE_ENV=production`) |
+| `SOCIAL_SERVICE_URL` | the relays (ceiling, lives mode) |
+| `LIVE_ENABLED` | `true` opens the live segment routes, else `404` |
+| `MEDIA_RETENTION_SWEEP_MS` | sweep interval (default 1 h), also the session sweep's |
+| `MEDIA_CHAT_REEL_RETENTION_MS` | the `chat-reel` window override (a bench) |
+| `MEDIA_PENDING_REEL_TTL_MS` | unclaimed `reel-pending` life (default 24 h); under 1 h the service refuses to start |
+| `MEDIA_CHAT_REEL_DAILY_BYTES`, `MEDIA_MEMBER_DAILY_UPLOAD_BYTES` | the two daily bounds |
+| `MEDIA_UPLOAD_SESSION_*`, `MEDIA_CHUNK_SESSION_MAX_OPEN`, `MEDIA_UPLOAD_PART_BUFFER_BYTES`, `MEDIA_STORE_STALL_MS` | session windows and caps ([streaming upload](media-streaming-upload.md#settings)) |
+| `MEDIA_ORPHAN_RECLAIM_APPLY` | `1` lets the orphan reconciler delete; else dry run |
+| `MEDIA_RECLAIM_APPLY`, `MEDIA_CLASSIFY_APPLY`, `MEDIA_DELETE_OUTBOX_APPLY` | read by social-service: same dry-run-unless-`1` switches ([reclaim](media-reclaim-and-erasure.md)) |
 
 ## Rules in force
 
@@ -169,6 +169,6 @@ See [the state in Postgres](media-state-postgres.md).
 
 Migration files cite sections of this page by their old names and cannot be edited (the ledger checksums the whole file). Each moved:
 
-| Old section                                  | Now in                                       |
-| -------------------------------------------- | -------------------------------------------- |
+| Old section | Now in |
+| --- | --- |
 | Moving the state to Postgres, slices 1 to 3b | [state in Postgres](media-state-postgres.md) |

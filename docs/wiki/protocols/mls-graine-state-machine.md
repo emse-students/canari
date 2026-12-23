@@ -178,10 +178,9 @@ can return to epoch 0. The `reset-epoch` route that once did is deleted, and the
 client that still called it - `bootstrap_dead_conversation` - is deleted with it (2026-09-12).
 
 **The base is MONOTONIC**: `putGroupInfo` refuses a regression with `existing.baseEpoch >= baseEpoch`
-
 - note `>=`, not `>` - and returns `{ stored: false }` rather than throwing
-  (`putGroupInfo`, [messaging.service.ts](../../../apps/chat-delivery-service/src/services/messaging.service.ts)).
-  That returned boolean is what the distribution-group first-publish race reads as its verdict.
+(`putGroupInfo`, [messaging.service.ts](../../../apps/chat-delivery-service/src/services/messaging.service.ts)).
+That returned boolean is what the distribution-group first-publish race reads as its verdict.
 
 ---
 
@@ -226,13 +225,13 @@ failed attempt keeps the clock, because the next frame may well succeed.
 ([sessionWatchdogs.ts](../../../frontend/src/lib/composables/session/sessionWatchdogs.ts),
 `RECOVERY_TIMEOUT_MS` in [recovery.ts](../../../frontend/src/lib/utils/chat/recovery.ts)):
 
-| Constant                  | Value | What it is for                                            |
-| ------------------------- | ----- | --------------------------------------------------------- |
-| `WATCHDOG_TICK_MS`        | 5 s   | The resolution the stuck-gap net needs, and nothing else  |
-| `EPOCH_GAP_ESCALATION_MS` | 30 s  | The reactive escalation, which gets first chance          |
-| `STUCK_EPOCH_GAP_MS`      | 45 s  | The net behind it, for a peer that then went quiet        |
-| `RECOVERY_SWEEP_MS`       | 5 min | The safety net for a candidate no reactive trigger covers |
-| `RECOVERY_TIMEOUT_MS`     | 60 s  | The per-group floor every caller of the seam is held to   |
+| Constant | Value | What it is for |
+| --- | --- | --- |
+| `WATCHDOG_TICK_MS` | 5 s | The resolution the stuck-gap net needs, and nothing else |
+| `EPOCH_GAP_ESCALATION_MS` | 30 s | The reactive escalation, which gets first chance |
+| `STUCK_EPOCH_GAP_MS` | 45 s | The net behind it, for a peer that then went quiet |
+| `RECOVERY_SWEEP_MS` | 5 min | The safety net for a candidate no reactive trigger covers |
+| `RECOVERY_TIMEOUT_MS` | 60 s | The per-group floor every caller of the seam is held to |
 
 `isReAddDue` exists so the sweep can decline to ask a question already answered, without silencing a
 REACTIVE caller - which carries new information, and the rate that arrives at is worth measuring
@@ -265,9 +264,9 @@ stateDiagram-v2
 column and no two of them agreed. What reaches each writer is a DOOR, and a door decides nothing
 about the row - only what a refusal owes its caller, and what to answer for `removedFromTreeAt`:
 
-| Transition          | The one writer                                       | Doors that reach it                                                                                                                                           |
-| ------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pending -> active` | `activateDeviceMembership`, `messaging.service.ts`   | the commit fan-out; `POST mls/invitations/status`; `POST mls/push/membership-active`; `createGroup`; the external-joiner promotion (`internal.controller.ts`) |
+| Transition | The one writer | Doors that reach it |
+| --- | --- | --- |
+| `pending -> active` | `activateDeviceMembership`, `messaging.service.ts` | the commit fan-out; `POST mls/invitations/status`; `POST mls/push/membership-active`; `createGroup`; the external-joiner promotion (`internal.controller.ts`) |
 | `-> pending`        | `deactivateDeviceMembership`, `messaging.service.ts` | `mls/kick-stale-device`; `POST mls/invitations/status` demotion; `detectStaleDevices` (cron)                                                                  |
 
 ### Seat writes check membership (2026-10-25)
@@ -309,8 +308,8 @@ write `status`, which it did unconditionally until 2026-09-12 (P1-2 below).
 
 **THE ENUM HAS EXACTLY TWO VALUES** - `'pending' | 'active'`, since
 `001_device_group_status_enum.sql`. There is no soft delete on this table, so a removal is an ABSENT
-ROW, never a state. `kickedAt` is a MARKER on a `pending` row answering one question - _is this seat
-waiting on a re-add a kick promised_ - and it is what `reportStrandedDeviceMemberships` partitions
+ROW, never a state. `kickedAt` is a MARKER on a `pending` row answering one question - *is this seat
+waiting on a re-add a kick promised* - and it is what `reportStrandedDeviceMemberships` partitions
 on ([app.controller.ts:542-543](../../../apps/chat-delivery-service/src/app.controller.ts)).
 
 **The row decides who gets the message.** `sendMessage` resolves recipients with
@@ -503,19 +502,19 @@ forty code files. That is section 10's P2-3.
 Ordered by what a second path costs. **A duplicate with a written justification is still a
 duplicate**, and the justification is quoted so it can be argued with rather than assumed.
 
-| #                                                                                                   | The one thing                    | The paths                                                                                                                                                                                        | Justified in writing? | Verdict                                                                                                                                                                                                                                                                                                                         |
-| --------------------------------------------------------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1                                                                                                  | Promote a membership to `active` | `activateDeviceMembership` (the one writer), and four doors: `POST mls/groups`, `POST mls/invitations/status`, `POST mls/push/membership-active`, `POST .../group-info`; plus the commit fan-out | n/a since 2026-09-14  | **CLOSED 2026-09-14, AND NOT THE WAY THIS ROW PRESCRIBED** - see the paragraph under this table. The routes were never the duplication; the CHECK each door had to remember was. Two of four doors did not sanitize the identity and two of five dropped the writer's refusal, one of them answering `{status:'active'}` on it. |
-| **D1 CLOSED BY MOVING THE INVARIANT, NOT BY MERGING THE DOORS (2026-09-14).** The row above asked   |
-| for one route with three callers. Measuring the four doors first says that is wrong, and the reason |
-| is the thing a file-count hides: they are not four spellings of one request.                        |
+| # | The one thing | The paths | Justified in writing? | Verdict |
+| --- | --- | --- | --- | --- |
+| D1 | Promote a membership to `active` | `activateDeviceMembership` (the one writer), and four doors: `POST mls/groups`, `POST mls/invitations/status`, `POST mls/push/membership-active`, `POST .../group-info`; plus the commit fan-out | n/a since 2026-09-14 | **CLOSED 2026-09-14, AND NOT THE WAY THIS ROW PRESCRIBED** - see the paragraph under this table. The routes were never the duplication; the CHECK each door had to remember was. Two of four doors did not sanitize the identity and two of five dropped the writer's refusal, one of them answering `{status:'active'}` on it. |
+**D1 CLOSED BY MOVING THE INVARIANT, NOT BY MERGING THE DOORS (2026-09-14).** The row above asked
+for one route with three callers. Measuring the four doors first says that is wrong, and the reason
+is the thing a file-count hides: they are not four spellings of one request.
 
-| Door                              | Authenticated by        | Reached from                                        | What it owes its caller on a refusal        |
-| --------------------------------- | ----------------------- | --------------------------------------------------- | ------------------------------------------- |
-| `POST mls/groups`                 | JWT session             | the app                                             | a 400: the group it just made is memberless |
-| `POST mls/invitations/status`     | JWT session             | the app, foreground                                 | a 400: a user is waiting                    |
-| `POST mls/push/membership-active` | PushSecret              | the NATIVE background handler, which has no session | a 400: the only reader logs the HTTP code   |
-| `POST .../group-info`             | internal service secret | social-service                                      | not a 400 - its GroupInfo really was stored |
+| Door | Authenticated by | Reached from | What it owes its caller on a refusal |
+| --- | --- | --- | --- |
+| `POST mls/groups` | JWT session | the app | a 400: the group it just made is memberless |
+| `POST mls/invitations/status` | JWT session | the app, foreground | a 400: a user is waiting |
+| `POST mls/push/membership-active` | PushSecret | the NATIVE background handler, which has no session | a 400: the only reader logs the HTTP code |
+| `POST .../group-info` | internal service secret | social-service | not a 400 - its GroupInfo really was stored |
 
 One route serving those would accept three authentication mechanisms and hand the internal publisher
 a door it must not have. **The duplication was never the route. It was the CHECK each door had to
@@ -523,13 +522,13 @@ remember**, and this is the second time that lesson is paid for on this table (s
 
 **What the sweep actually found, four divergences across five callers:**
 
-|                                   | identity checked                       | writer's refusal honoured                     | `tag`               |
-| --------------------------------- | -------------------------------------- | --------------------------------------------- | ------------------- |
-| `POST mls/groups`                 | yes                                    | throws                                        | `CREATE_GROUP`      |
-| `POST mls/invitations/status`     | yes                                    | throws                                        | `INVITATION_STATUS` |
-| `POST mls/push/membership-active` | **shape only**                         | **dropped, and answered `{status:'active'}`** | default             |
-| `POST .../group-info`             | **not at all** - two truthiness checks | **dropped**                                   | default             |
-| the commit fan-out                | n/a, sender is verified                | carries on, warn logged                       | default             |
+| | identity checked | writer's refusal honoured | `tag` |
+| --- | --- | --- | --- |
+| `POST mls/groups` | yes | throws | `CREATE_GROUP` |
+| `POST mls/invitations/status` | yes | throws | `INVITATION_STATUS` |
+| `POST mls/push/membership-active` | **shape only** | **dropped, and answered `{status:'active'}`** | default |
+| `POST .../group-info` | **not at all** - two truthiness checks | **dropped** | default |
+| the commit fan-out | n/a, sender is verified | carries on, warn logged | default |
 
 The third row is the one that bites. `activateDeviceMembership` refuses a revoked or
 key-package-less device (WP-GHOST-1) and returns the reason; that door returned success anyway, so a
@@ -538,7 +537,7 @@ iOS handlers, which log only the status code, saw `200`. **An ignored outcome is
 is a lie**, and no log line anywhere said otherwise.
 
 The fourth row is the 2026-08-27 placeholder defect with a second road: `sanitizeIdentityValue`'s
-own docblock claimed the check runs _"for every writing path"_, and that door handed both identity
+own docblock claimed the check runs *"for every writing path"*, and that door handed both identity
 fields to the writer without even the shape allowlist.
 
 **The fix is that the one writer holds the check.** `activateDeviceMembership` and its mirror refuse
@@ -551,12 +550,12 @@ its GroupInfo really was stored - and social-service logs a line that ACCUSES wh
 because that publisher may be the only device able to serve the group's first Welcome.
 
 | D2 | Mint an external-join base | the `refreshGroupInfo` follow-up, `validateCommit`'s in-transaction `putGroupInfo` (messaging.service.ts) | Yes, since S-D6 | **NOT A DUPLICATE, AND THE COMMENT THAT DENIED IT IS FIXED.** The two cover disjoint cases: staged commits export nothing, carried commits export their own successor. What WAS duplicated is who reads the (blob, epoch) pair - three client paths, one of them atomic - fused onto `publishCurrentBase`. |
-| D3 | Repair a stale base | `republishBaseIfStale` on connection (initializeConnection.ts:261), `republishStaleBase` for distribution groups (distributionGroup.ts:248), `base_refresh_request` honoured by a holder (messaging.controller.ts:137) | Yes. staleBase.ts:8 says the shared classifier exists because the repair it was extracted from _"runs for DISTRIBUTION groups only"_ | **TENABLE.** One classifier, three trigger points, no second policy. Factorisation working as intended. |
+| D3 | Repair a stale base | `republishBaseIfStale` on connection (initializeConnection.ts:261), `republishStaleBase` for distribution groups (distributionGroup.ts:248), `base_refresh_request` honoured by a holder (messaging.controller.ts:137) | Yes. staleBase.ts:8 says the shared classifier exists because the repair it was extracted from *"runs for DISTRIBUTION groups only"* | **TENABLE.** One classifier, three trigger points, no second policy. Factorisation working as intended. |
 | D4 | Decide a group needs recovery | nine call sites of `requestReAdd` - sessionAuth.ts:155/:183/:226, sessionConnection.ts:152, sessionWatchdogs.ts:155, useConversations.svelte.ts:1006, setupMessageHandler.ts:114, actions.ts:169, groupCreation.ts:582, outbox.ts:467 | Yes, by construction: the seam owns the throttle and the not-ready marker, so callers are triggers rather than policies | **TENABLE.** One seam, one cadence, nine reasons to ring it - the design the watchdog docblock argues for at length. |
 | D5 | Sweep local groups against the server list | `readGroupSweepSnapshot` + `forgetGroupsAbsentFromServer` (`groupSweep.ts`), called by the connection sync and by `discoverMissingGroups` | n/a since 2026-09-14 | **FUSED 2026-09-14, and it was FOUR divergences rather than one duplicate.** Only the sync refused an empty list, only discovery de-duplicated the rows, only the sync logged a failed fetch, and only the sync printed the reason a group was forgotten. `reconcileAbsentLocalGroup` now has exactly one caller and neither sweep fetches the list itself. P2-2 done. |
-| D6 | Enter rung 2 | setupMessageHandler.ts:967 (read side), `recoverForkedGroup` (recovery.ts:697, write side), the watchdog's stuck-gap net (sessionWatchdogs.ts:134), `generation-gap` (setupMessageHandler.ts:991) | Yes. BaseMlsService.ts:2620: _"THE LADDER HAD EXACTLY ONE ENTRANCE, AND IT WAS THE READ SIDE"_ - the write side was added deliberately | **TENABLE.** Four symptoms, one destructive action, and all four route through `forgetGroup` plus the section-2 door chooser. |
-| D7 | Answer a `welcome_request` | foreground `handleWelcomeRequest` (actions.ts:750), background `POST mls/push/send-welcome-and-commit` (push.controller.ts:569) | Yes. push.controller.ts:604 calls the background path _"the single chokepoint for the background (push) re-add path - its foreground counterpart enforces the same check client-side in handleWelcomeRequest"_ | **NOT TENABLE AS SHIPPED.** The justification is sound and the implementation broke it: the background half has been returning 400 since `proto` became mandatory. P1-1. |
-| D8 | Hold a message back | `!isGroupHealthy` returns retry (outbox.ts:462), `isInEpochGap` inside `canSendInGroup` (groupUsability.ts:61), `epochSendBarrier.ts` | Yes. groupUsability.ts:58: it _"was written inline in the session layer as `isGroupHealthy` and had exactly one caller; the second caller would have re-derived it, and two facts are easy to compose wrongly"_ | **TENABLE.** The extraction is the fix; what is left is the composed predicate and its two named halves. |
+| D6 | Enter rung 2 | setupMessageHandler.ts:967 (read side), `recoverForkedGroup` (recovery.ts:697, write side), the watchdog's stuck-gap net (sessionWatchdogs.ts:134), `generation-gap` (setupMessageHandler.ts:991) | Yes. BaseMlsService.ts:2620: *"THE LADDER HAD EXACTLY ONE ENTRANCE, AND IT WAS THE READ SIDE"* - the write side was added deliberately | **TENABLE.** Four symptoms, one destructive action, and all four route through `forgetGroup` plus the section-2 door chooser. |
+| D7 | Answer a `welcome_request` | foreground `handleWelcomeRequest` (actions.ts:750), background `POST mls/push/send-welcome-and-commit` (push.controller.ts:569) | Yes. push.controller.ts:604 calls the background path *"the single chokepoint for the background (push) re-add path - its foreground counterpart enforces the same check client-side in handleWelcomeRequest"* | **NOT TENABLE AS SHIPPED.** The justification is sound and the implementation broke it: the background half has been returning 400 since `proto` became mandatory. P1-1. |
+| D8 | Hold a message back | `!isGroupHealthy` returns retry (outbox.ts:462), `isInEpochGap` inside `canSendInGroup` (groupUsability.ts:61), `epochSendBarrier.ts` | Yes. groupUsability.ts:58: it *"was written inline in the session layer as `isGroupHealthy` and had exactly one caller; the second caller would have re-derived it, and two facts are easy to compose wrongly"* | **TENABLE.** The extraction is the fix; what is left is the composed predicate and its two named halves. |
 | D9 | Two rosters for one group | SQL `dm_device_group_memberships`, Redis `group:members:<groupId>` | `device-group-membership.entity.ts`, since 2026-09-12 | **TENABLE, AND NOW TRUE.** SQL decides the fan-out, Redis decides live routing - different questions, one writer each. Written down 2026-09-12 and **FALSE ON BOTH HALVES when written**: nine call sites moved `status` and only two of them wrote the matching Redis side. Enforced 2026-09-13 by the two fused writers, `activateDeviceMembership` (`sadd`) and `deactivateDeviceMembership` (`srem`). P2-4 done. |
 | D10 | Forget a group | `forgetGroup` declared once (`IMlsService`), implemented per platform (Tauri/Web), and reached from **one** place in app code: `dropGroupState.ts` | No | **TENABLE, AND TIGHTER THAN THIS ROW EVER CLAIMED.** Re-measured 2026-09-14: the "six distinct sites" are gone - every reason to forget a group now goes through `dropGroupState`, which is the seam. One WASM primitive, one caller, two platform bodies. The duplicated CONCERN was D5's, and D5 shipped. |
 
@@ -569,11 +568,11 @@ here with what settled it.
 **`D3`, `D4`, `D10` - TENABLE, and re-measured rather than re-quoted.** A verdict written against a
 tree is a claim about that tree, so all three were run again against `main`:
 
-|       | Claimed                                                               | Measured 2026-09-14                                                                                                                                         |
-| ----- | --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `D3`  | one classifier, three trigger points                                  | holds - `republishStaleBase` (`distributionGroup.ts`) is a nine-line wrapper whose body is `republishBaseIfStale`, the one implementation in `staleBase.ts` |
-| `D4`  | one seam, nine reasons to ring it                                     | holds - `requestReAdd` has exactly ONE definition (`recovery.ts:266`) behind its call sites, and it owns the throttle                                       |
-| `D10` | six distinct sites in `BaseMlsService`, plus rung 2, plus both sweeps | **tighter than claimed** - `forgetGroup` is declared once, implemented per platform, and reached from ONE place in app code: `dropGroupState.ts`            |
+| | Claimed | Measured 2026-09-14 |
+| --- | --- | --- |
+| `D3` | one classifier, three trigger points | holds - `republishStaleBase` (`distributionGroup.ts`) is a nine-line wrapper whose body is `republishBaseIfStale`, the one implementation in `staleBase.ts` |
+| `D4` | one seam, nine reasons to ring it | holds - `requestReAdd` has exactly ONE definition (`recovery.ts:266`) behind its call sites, and it owns the throttle |
+| `D10` | six distinct sites in `BaseMlsService`, plus rung 2, plus both sweeps | **tighter than claimed** - `forgetGroup` is declared once, implemented per platform, and reached from ONE place in app code: `dropGroupState.ts` |
 
 `D9` closed separately as P2-4 on 2026-09-13.
 
@@ -592,12 +591,12 @@ numbering was carried in, so nobody holding the repo could act on them - which i
 `CLAUDE.md`'s "this repository is the only reference" exists to prevent. The rule that cost is in
 [durable-rules](../durable-rules-contracts-claims-and-gates.md).
 
-Deleting eleven numbers is not the same as answering them, so the QUESTION they named - _"Graine
-entry points, 2 each"_ - was measured instead, and it is closed:
+Deleting eleven numbers is not the same as answering them, so the QUESTION they named - *"Graine
+entry points, 2 each"* - was measured instead, and it is closed:
 
 - `enterPrivateSalonGroup` and `ensureCommunityDistributionGroup` are two moments, not two
   implementations: both delegate to the one `ensureDistributionGroupFor`. That convergence IS `G-D1`,
-  which shipped 2026-09-13 - _"five call sites, one join, and three copies of the precondition"_.
+  which shipped 2026-09-13 - *"five call sites, one join, and three copies of the precondition"*.
 - The three `forget*` paths work at three different scopes - a community purge
   (`forget.ts`), a workspace's in-memory maps and a session seed cache (`runtime.ts`) - and the
   counterpart relation is documented at each. `forgetGraineSeedCache` overlaps
@@ -619,9 +618,9 @@ Nothing in this product captures a browser console into a durable log, a report 
 the reason reached no reader who was not already sitting in devtools when it fired. The docblock's
 claim that the `roster` RATE is the alarm for a departure taking a seed out of circulation is
 prose naming a mechanism that does not exist - which is the failure `CLAUDE.md` calls out directly:
-_a claim that something is watched must name the mechanism that would honour it_. The user's
-decision was _"si les 4 raisons ne changent aucun comportement et que personne ne les lira jamais,
-on arrete de les porter"_, and both halves of that condition measured true.
+*a claim that something is watched must name the mechanism that would honour it*. The user's
+decision was *"si les 4 raisons ne changent aucun comportement et que personne ne les lira jamais,
+on arrete de les porter"*, and both halves of that condition measured true.
 
 `shouldRotateGraineSession` returned a boolean (replaced 2026-10-22 by `graineOutboundVerdict`,
 [graine-removal-tracker](graine-removal-tracker.md)). The three triggers and what each one buys are
@@ -641,16 +640,16 @@ The table below was written from the code. This one was read off production, rea
 groups and 361 accounts - because a dead end with no population is a hypothesis, and four of the
 claims in the audit that produced this page did not survive the query.
 
-| Claim                                                 | What production says                                                                                                                                                                                                                                                                            | Verdict                                                             |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| DE1/DE2 - a group nobody can repair                   | **0 of 58, re-read 2026-09-14.** The one group counted here on 2026-09-12 has **zero seats**, zero commits, no base and no queued frames: nobody is locked out of it because nobody was ever in it. Three more sit exactly ONE epoch behind, which is a commit that just landed, not a dead end | **REFUTED at this population - and the row was a DIFFERENT defect** |
-| DE8 - a `pending` seat nobody honours                 | 91 pending rows, **30** past the one-hour window with no queued Welcome, **all 30 classified `never added`** (zero `kickedAt`), oldest 10 days, **0** past the 14-day purge                                                                                                                     | **REAL, and already reported hourly and swept**                     |
-| DE9 - a commit-log hole                               | **18 holes across 11 of 58 groups**, and **every single one is exactly ONE epoch wide** - including epoch 121. Two groups have no commits logged at all                                                                                                                                         | **REAL, 19% of live groups**                                        |
-| A tombstoned group still carrying live state          | 1432 tombstoned groups: **0** with an active membership, **0** with a queued message                                                                                                                                                                                                            | **REFUTED - tombstoning is clean**                                  |
-| Legacy `queued_message.content` / `type` still in use | 5307 queued rows: **0** with legacy content, **0** without `proto`                                                                                                                                                                                                                              | **REFUTED - the columns are dead and droppable**                    |
-| `revoked_device` rows outliving their device          | 240 rows, oldest 2026-06-14: **0** whose device still holds a key package                                                                                                                                                                                                                       | **REFUTED - revocation purges what it bans**                        |
-| `keyVersion` / `latestKeyRotationPayload` at defaults | **Re-measured 2026-09-14 over ALL 1490 rows, tombstones included**: `latestKeyRotationPayload` NULL in 1490 of 1490, `keyVersion` at its default in 1490 of 1490. The first reading of the second column was INVERTED - it said "at its default nowhere"                                        | **BOTH COLUMNS DEAD, and DROPPED 2026-09-14**                       |
-| `pending_welcome_notify:{userId}` leaking in Redis    | 5 keys, **every one carrying a TTL** (6 h to 22 h). 57 `group:members` sets for 58 live groups                                                                                                                                                                                                  | **REFUTED - in-flight state, not a leak**                           |
+| Claim | What production says | Verdict |
+| --- | --- | --- |
+| DE1/DE2 - a group nobody can repair | **0 of 58, re-read 2026-09-14.** The one group counted here on 2026-09-12 has **zero seats**, zero commits, no base and no queued frames: nobody is locked out of it because nobody was ever in it. Three more sit exactly ONE epoch behind, which is a commit that just landed, not a dead end | **REFUTED at this population - and the row was a DIFFERENT defect** |
+| DE8 - a `pending` seat nobody honours | 91 pending rows, **30** past the one-hour window with no queued Welcome, **all 30 classified `never added`** (zero `kickedAt`), oldest 10 days, **0** past the 14-day purge | **REAL, and already reported hourly and swept** |
+| DE9 - a commit-log hole | **18 holes across 11 of 58 groups**, and **every single one is exactly ONE epoch wide** - including epoch 121. Two groups have no commits logged at all | **REAL, 19% of live groups** |
+| A tombstoned group still carrying live state | 1432 tombstoned groups: **0** with an active membership, **0** with a queued message | **REFUTED - tombstoning is clean** |
+| Legacy `queued_message.content` / `type` still in use | 5307 queued rows: **0** with legacy content, **0** without `proto` | **REFUTED - the columns are dead and droppable** |
+| `revoked_device` rows outliving their device | 240 rows, oldest 2026-06-14: **0** whose device still holds a key package | **REFUTED - revocation purges what it bans** |
+| `keyVersion` / `latestKeyRotationPayload` at defaults | **Re-measured 2026-09-14 over ALL 1490 rows, tombstones included**: `latestKeyRotationPayload` NULL in 1490 of 1490, `keyVersion` at its default in 1490 of 1490. The first reading of the second column was INVERTED - it said "at its default nowhere" | **BOTH COLUMNS DEAD, and DROPPED 2026-09-14** |
+| `pending_welcome_notify:{userId}` leaking in Redis | 5 keys, **every one carrying a TTL** (6 h to 22 h). 57 `group:members` sets for 58 live groups | **REFUTED - in-flight state, not a leak** |
 
 **AND THE ONE GROUP NOBODY COULD REPAIR WAS A GROUP NOBODY WAS IN.** Re-reading it two days later
 answered a question the first pass never asked: how many MEMBERS does it have. None - no seats, no
@@ -680,7 +679,7 @@ no longer lose the publish race (`unsettledDistributionGroups` holds it across c
 `SCOPE_HAS_NO_DISTRIBUTION_GROUP` is now two codes, `WORKSPACE_`- and `CHANNEL_`-prefixed.
 
 **AND `S-E5`'S PURGE WAS READING THE ONE COLUMN THIS TABLE HAD ALREADY FORBIDDEN IT** - the audit's
-_"a `pending` seat nobody honours"_, re-measured and closed 2026-09-14.
+*"a `pending` seat nobody honours"*, re-measured and closed 2026-09-14.
 
 The seat is bounded by design: `cleanupStalePendingInvitations` deletes a `pending` device-group row
 fourteen days after it stopped moving, and deleting it blocks no recovery - the device keeps its
@@ -696,9 +695,9 @@ else's write, and would have restarted again.
 
 **THE RULE WAS ALREADY WRITTEN, TWENTY LINES ABOVE THE PURGE.** `detectStaleDevices` carries it
 verbatim, won by WP-GHOST-1 on this same table when nine devices that no longer existed were kept
-`active` for ever by a four-second sync burst that belonged to somebody else: _"a liveness clock must
-be written by the thing whose liveness it measures"_. `kickedAt`'s own docblock opens with the same
-distinction - _"IT IS NOT A SECOND `updatedAt`, AND THAT DISTINCTION IS THE WHOLE POINT"_. Both
+`active` for ever by a four-second sync burst that belonged to somebody else: *"a liveness clock must
+be written by the thing whose liveness it measures"*. `kickedAt`'s own docblock opens with the same
+distinction - *"IT IS NOT A SECOND `updatedAt`, AND THAT DISTINCTION IS THE WHOLE POINT"*. Both
 clocks that ask how long a seat has waited read `updatedAt` anyway.
 
 So the row now carries `pendingSince`, written by the transition and by nothing else: a `now()`
@@ -709,12 +708,12 @@ thirty-two-day seat on the next hourly run. The hourly stranded report reads it 
 same seats, and it was making the same mistake.
 
 **AND `S-E1`/`DE4` WAS AN ESCALATOR WALKING A LIST BUILT FOR A DIFFERENT QUESTION** - the audit's
-_"a commit-log hole"_, re-measured and closed 2026-09-14.
+*"a commit-log hole"*, re-measured and closed 2026-09-14.
 
 **The hole itself is dormant and its two exits work.** Measured on production 2026-09-14: 18 holes
 across 11 of 58 groups, every one exactly ONE epoch wide, the newest 2026-09-08 - with 638 commits
 logged since that date and not one new hole, 3623 in total. The READ side already exits immediately:
-`attemptCommitReplay` answers `gapAt`, `setupMessageHandler` reads that as _rung 1 can never finish_
+`attemptCommitReplay` answers `gapAt`, `setupMessageHandler` reads that as *rung 1 can never finish*
 and drops the state on the spot rather than after `EPOCH_GAP_ESCALATION_MS`, the fix the 2026-09-02
 incident bought. The WRITE side marks the group in `epochGapRegistry` and leaves rung 2 to the sync
 watchdog, deliberately: `catchUpOnRefusedCommit` runs inside `runUnderMlsLock`, which is
@@ -723,14 +722,13 @@ repair anything.
 
 **THE DEAD END WAS IN THE DELEGATION, AND ONLY FOR ONE KIND OF GROUP.** The watchdog took its
 stuck-gap decision inside its candidate loop, whose set is conversations plus the not-ready registry
-
 - what a RE-ADD needs. A Graine key-distribution group is in neither, by construction: it is no
-  conversation, and it is joined by external commit rather than by a Welcome. It also reaches no other
-  exit, because the pipeline branches on `isDistributionGroup` BEFORE both of the sites that call
-  `clearEpochGap`. So a refused commit - `reconcileDistributionGroupRoster` removing departed members
-  is the ordinary way in - marked the group and nothing ever unmarked it: no clearer, no escalator,
-  and `anyEpochGapArmed` true for the rest of the session, which is exactly the cost
-  `dropGroupState`'s own docblock names ("keeps the sync watchdog on its fine tick").
+conversation, and it is joined by external commit rather than by a Welcome. It also reaches no other
+exit, because the pipeline branches on `isDistributionGroup` BEFORE both of the sites that call
+`clearEpochGap`. So a refused commit - `reconcileDistributionGroupRoster` removing departed members
+is the ordinary way in - marked the group and nothing ever unmarked it: no clearer, no escalator,
+and `anyEpochGapArmed` true for the rest of the session, which is exactly the cost
+`dropGroupState`'s own docblock names ("keeps the sync watchdog on its fine tick").
 
 Two changes, one statement. `routeDistributionFrame` clears the gap when a commit applies, the
 symmetry `handleKnownGroup` has had all along - and only on a commit, since an application message
@@ -765,8 +763,8 @@ the held requests, or rung 2 through `rejoinBehindDistributionGroup` - the watch
 scope names the group ([channel-encryption 22.1](channel-encryption.md#221-a-key-group-behind-its-server-catches-itself-up-and-nothing-is-sealed-while-it-is-behind)).
 
 **AND THAT SECOND PAIR OF CODES IS TWO CORRECT DISPOSITIONS, NOT A DEAD END** - the audit's
-`G-E1`/`G-E2`/`DE11`, _"no distribution group for a scope; 403 on one: log and `return false`, no
-retry"_, swept 2026-09-14.
+`G-E1`/`G-E2`/`DE11`, *"no distribution group for a scope; 403 on one: log and `return false`, no
+retry"*, swept 2026-09-14.
 
 A scope with no distribution group is UNREACHABLE BY CONSTRUCTION. `createWorkspace` mints the
 community's group and DELETES the community row when the mint fails; `createChannel` does the same
@@ -797,12 +795,12 @@ redelivery loop whose only symptom is a backlog that never shrinks, which reads 
 exactly like a device with nothing to do. Three tests now hold it, falsified by making each path
 withhold the ACK.
 
-**AND `S-E10` WAS TWO CORRECT DECISIONS THAT COMPOSED INTO NO EXIT AT ALL** - the audit's _"base
-refresh answering `no_peer_online` persists nothing"_, closed 2026-09-14.
+**AND `S-E10` WAS TWO CORRECT DECISIONS THAT COMPOSED INTO NO EXIT AT ALL** - the audit's *"base
+refresh answering `no_peer_online` persists nothing"*, closed 2026-09-14.
 
-The server's `notifyBaseRefreshRequest` stores nothing for an offline member, and says why: _"a base
+The server's `notifyBaseRefreshRequest` stores nothing for an offline member, and says why: *"a base
 refresh is idempotent and cheap, the requester re-asks on its own cadence as long as it still cannot
-join"_. That premise shipped 2026-09-04. On 2026-09-12 the client stopped re-asking: `noRepairerAt`
+join"*. That premise shipped 2026-09-04. On 2026-09-12 the client stopped re-asking: `noRepairerAt`
 records the refusal against the `baseEpoch/activeEpoch` pair it was proved at and skips the whole
 four-call pass while both stand. Each decision is right on its own; together they left the server
 storing nothing for a requester that no longer asks.
@@ -827,7 +825,7 @@ four the record was built to save and the zero exits it left. `initializeConnect
 the presence edge are both faster when they fire and neither is what makes this terminate.
 
 **AND `DE13` WAS THE SAME DEFECT ONE SCOPE OVER, WITH ITS REPAIR ALREADY WRITTEN** - the audit's
-_"leaving a conversation stages no Remove for the leaver's own leaf"_, closed 2026-09-14.
+*"leaving a conversation stages no Remove for the leaver's own leaf"*, closed 2026-09-14.
 
 `leaveGroupAndBroadcast` announces `memberLeft`, drops the server registry rows and forgets its own
 state. It stages no Remove commit and it CANNOT: a departing member is exactly the party that may
@@ -837,38 +835,39 @@ of `memberLeft` renders a system bubble.
 
 **The mechanism existed, for communities only.** `reconcileDistributionGroupRoster` is exactly this
 repair for a community's distribution group, and its docblock carries the whole design: why a
-durable DIFF rather than a departure EVENT (_"a departure notice reaches only the devices that are
-online when it fires, and only one of them may commit"_), why the roster is the authority on who MAY
+durable DIFF rather than a departure EVENT (*"a departure notice reaches only the devices that are
+online when it fires, and only one of them may commit"*), why the roster is the authority on who MAY
 read while the tree records who CAN, and why a fetch that threw is not an empty roster. The pure
 half, `diffRosterAgainstTree`, was already exported. `strayLeaves.ts` imports it and writes only the
 two reads that differ - `getGroupMemberIdentities` against `getGroupUserMembers` - so there is one
 diff in the repository, not two.
 
 It runs in `initializeConnection`'s held-group branch, beside `republishBaseIfStale`, which is the
-same sentence: that repair _"existed for distribution groups only, and three of those four are
-conversations"_. The cost is one roster read per held group per connection, paid deliberately - the
+same sentence: that repair *"existed for distribution groups only, and three of those four are
+conversations"*. The cost is one roster read per held group per connection, paid deliberately - the
 epochs the stale-base repair needs already travel on the group list, a roster does not, and no
 weaker discriminator is honest: a member count matches for a group that lost one member and gained
 another, which is precisely a tree with a stray in it. Nothing is broadcast, because the leaver
 already said so.
 
-| #   | The dead end                                                                            | How it is reached                                                                                                                             | Terminal by design?                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| --- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| DE1 | **`NO_REPAIRER`** - the published base is stale and the server answers `no_peer_online` | `externalJoin` returns `stale_base`, then `sendBaseRefreshRequest` answers `noPeerOnline` (recovery.ts:565-577)                               | **NO, AND IT IS NOW COUNTED.** It is left only when an epoch moves, which needs a holder online - the very thing that is absent. Correctly detected, correctly logged, no exit. `reportSingleHolderGroups` names the population one step from it, hourly (P1-3, 2026-09-12).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| DE2 | **A group whose tree NO member holds any longer**                                       | every holder lost its state; the base is stale or absent                                                                                      | **YES WHILE THE BASE IS STALE OR ABSENT, AND IT CANNOT BE OTHERWISE** (corrected 2026-10-31, [mls-availability-no-holder](mls-availability-no-holder.md)). With a CURRENT base an external commit needs no holder - every commit since 2026-10-04 stores the base it creates - so a seated device gets back in (a further device too, since D1). With a stale or absent one, every entry - Welcome, external commit, ReInit, subgroup branching, external proposals - requires a party holding the group secrets. This server holds only ciphertext. A server-side resurrection would be a backdoor, which is why the spec has none. **No production population, and the one candidate was not one.** The group counted at zero holders on 2026-09-12 was re-read on 2026-09-14 and has zero MEMBERS - a creation that failed after writing its row, not a group whose tree was lost. `reportSingleHolderGroups` names any future one hourly at ERROR. |
-| DE3 | ~~**`bootstrap_dead_conversation`**~~                                                   | ~~nothing reaches it~~                                                                                                                        | **DELETED 2026-09-12 (P2-1).** It POSTed to `claim-bootstrap` then `reset-epoch`, both routes long gone, and no frontend caller ever invoked it. It was also the last thing in the product claiming DE2 is recoverable, which is the reason it is gone rather than merely unregistered.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| DE4 | ~~**The background re-add returns 400**~~                                               | ~~`POST mls/push/send-welcome-and-commit` called `validateCommit` with no `proto`, which the guard at messaging.service.ts refuses~~          | **FIXED 2026-09-12 (P1-1).** The route now hands `proto: body.commitPayload` to `validateCommit`, and `baseEpoch` is required rather than optional - the optional branch broadcast without validating, which is the hole the guard exists to close. Covered by `push.controller.welcome-commit.spec.ts`, which this route did not have.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| DE5 | **An outbox entry held for ever**                                                       | `!isGroupHealthy` holds the entry, and the two permanent dispositions (`group-deleted`, `evicted`) do not cover a group nobody can repair     | **NO, AND HALF OF IT IS FIXED (2026-09-14).** The hold had neither a clock nor a counter: it returned `'retry'` without writing `attempts` or `nextAttemptAt`, so the entry contributed nothing to `scheduleBackoff` and was retried only when something unrelated flushed. Both are written now, through the one `holdForRetry`. **What is still open is the terminal disposition**, and it is open on a QUESTION rather than on work: a group in `NO_REPAIRER` may become repairable the moment a holder comes online, so no count and no clock is a proof that it will not. P2-5.                                                                                                                                                                                                                                                                                                                                                                   |
-| DE6 | **`GraineBelowFirstIndexError`**                                                        | a seed handed over mid-session, and messages that precede the floor                                                                           | **YES.** A repair would return the identical seed, so asking for one would loop for ever. The design says so (channelSeal.ts:60).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| DE7 | **The Graine roster is exhausted**                                                      | every member of the roster declined the seed                                                                                                  | **YES, AND IT TERMINATES ON A PROOF** rather than a count or a clock, and it is said out loud.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| DE8 | **A `pending` row nobody honours**                                                      | a seat written with no Welcome queued and no add in flight                                                                                    | **NO, AND THE EXIT IS RECENT.** `readWelcomeOwed` returns `false`, the device serves itself an external join, and the row is named hourly by `reportStrandedDeviceMemberships`. Listed because that report is the only witness.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| DE9 | **A commit-log hole**                                                                   | a commit advanced the epoch with no row; `IDX_mls_commit_log_group_epoch` is UNIQUE on `(groupId, baseEpoch)`, so no later call can refill it | **TERMINAL FOR RUNG 1, BY CONSTRUCTION.** `gapAt` names it and sends the device straight to rung 2 rather than waiting out the clock. The hole never heals; the DEVICE does.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+
+| # | The dead end | How it is reached | Terminal by design? |
+| --- | --- | --- | --- |
+| DE1 | **`NO_REPAIRER`** - the published base is stale and the server answers `no_peer_online` | `externalJoin` returns `stale_base`, then `sendBaseRefreshRequest` answers `noPeerOnline` (recovery.ts:565-577) | **NO, AND IT IS NOW COUNTED.** It is left only when an epoch moves, which needs a holder online - the very thing that is absent. Correctly detected, correctly logged, no exit. `reportSingleHolderGroups` names the population one step from it, hourly (P1-3, 2026-09-12). |
+| DE2 | **A group whose tree NO member holds any longer** | every holder lost its state; the base is stale or absent | **YES WHILE THE BASE IS STALE OR ABSENT, AND IT CANNOT BE OTHERWISE** (corrected 2026-10-31, [mls-availability-no-holder](mls-availability-no-holder.md)). With a CURRENT base an external commit needs no holder - every commit since 2026-10-04 stores the base it creates - so a seated device gets back in (a further device too, since D1). With a stale or absent one, every entry - Welcome, external commit, ReInit, subgroup branching, external proposals - requires a party holding the group secrets. This server holds only ciphertext. A server-side resurrection would be a backdoor, which is why the spec has none. **No production population, and the one candidate was not one.** The group counted at zero holders on 2026-09-12 was re-read on 2026-09-14 and has zero MEMBERS - a creation that failed after writing its row, not a group whose tree was lost. `reportSingleHolderGroups` names any future one hourly at ERROR. |
+| DE3 | ~~**`bootstrap_dead_conversation`**~~ | ~~nothing reaches it~~ | **DELETED 2026-09-12 (P2-1).** It POSTed to `claim-bootstrap` then `reset-epoch`, both routes long gone, and no frontend caller ever invoked it. It was also the last thing in the product claiming DE2 is recoverable, which is the reason it is gone rather than merely unregistered. |
+| DE4 | ~~**The background re-add returns 400**~~ | ~~`POST mls/push/send-welcome-and-commit` called `validateCommit` with no `proto`, which the guard at messaging.service.ts refuses~~ | **FIXED 2026-09-12 (P1-1).** The route now hands `proto: body.commitPayload` to `validateCommit`, and `baseEpoch` is required rather than optional - the optional branch broadcast without validating, which is the hole the guard exists to close. Covered by `push.controller.welcome-commit.spec.ts`, which this route did not have. |
+| DE5 | **An outbox entry held for ever** | `!isGroupHealthy` holds the entry, and the two permanent dispositions (`group-deleted`, `evicted`) do not cover a group nobody can repair | **NO, AND HALF OF IT IS FIXED (2026-09-14).** The hold had neither a clock nor a counter: it returned `'retry'` without writing `attempts` or `nextAttemptAt`, so the entry contributed nothing to `scheduleBackoff` and was retried only when something unrelated flushed. Both are written now, through the one `holdForRetry`. **What is still open is the terminal disposition**, and it is open on a QUESTION rather than on work: a group in `NO_REPAIRER` may become repairable the moment a holder comes online, so no count and no clock is a proof that it will not. P2-5. |
+| DE6 | **`GraineBelowFirstIndexError`** | a seed handed over mid-session, and messages that precede the floor | **YES.** A repair would return the identical seed, so asking for one would loop for ever. The design says so (channelSeal.ts:60). |
+| DE7 | **The Graine roster is exhausted** | every member of the roster declined the seed | **YES, AND IT TERMINATES ON A PROOF** rather than a count or a clock, and it is said out loud. |
+| DE8 | **A `pending` row nobody honours** | a seat written with no Welcome queued and no add in flight | **NO, AND THE EXIT IS RECENT.** `readWelcomeOwed` returns `false`, the device serves itself an external join, and the row is named hourly by `reportStrandedDeviceMemberships`. Listed because that report is the only witness. |
+| DE9 | **A commit-log hole** | a commit advanced the epoch with no row; `IDX_mls_commit_log_group_epoch` is UNIQUE on `(groupId, baseEpoch)`, so no later call can refill it | **TERMINAL FOR RUNG 1, BY CONSTRUCTION.** `gapAt` names it and sends the device straight to rung 2 rather than waiting out the clock. The hole never heals; the DEVICE does. |
 
 ---
 
 ## 10. Triage - what is worth a pull request
 
-**The user arbitrates** (2026-09-12: _"Diagramme + triage, puis tu arbitres"_), and each P1 below
+**The user arbitrates** (2026-09-12: *"Diagramme + triage, puis tu arbitres"*), and each P1 below
 was verified by reading the code rather than by taking a search's word. Entries struck through have
 since SHIPPED - the date is on each one, and the story is in `CHANGELOG.md`.
 
@@ -881,13 +880,13 @@ locked-out device.** `POST /mls/push/send-welcome-and-commit` called
 since `proto` became mandatory
 ([messaging.service.ts](../../../apps/chat-delivery-service/src/services/messaging.service.ts))
 every such call threw a 400 **before the Welcome was sent** - on the FCM-woken path by which a phone
-rescues a device that cannot join by itself. The guard's own comment asserted _"the only caller,
-`submitCommit` in `frontend/src/lib/mls-client/mlsDeliveryApi.ts`"_: it enumerated the consumers that
+rescues a device that cannot join by itself. The guard's own comment asserted *"the only caller,
+`submitCommit` in `frontend/src/lib/mls-client/mlsDeliveryApi.ts`"*: it enumerated the consumers that
 MENTION the seam, not the ones that reach it, which is exactly what the repo rule about auditing a
 seam's consumers exists to prevent.
 
 The route now passes the commit as `proto`, and **`baseEpoch` is required** rather than optional.
-The optional branch meant _broadcast without validating_, which advances the real MLS epoch while the
+The optional branch meant *broadcast without validating*, which advances the real MLS epoch while the
 commit log gains no row - the permanent hole DE9 describes. It was not a compatibility shim: the
 native JNI has returned `baseEpoch` since 2026-06-26, before `v0.10.0`, and the client floor is
 0.14.0, so no client that can reach MLS at all could omit it. **The route had no test**;
@@ -898,7 +897,7 @@ routing to it.** [messaging.service.ts](../../../apps/chat-delivery-service/src/
 upserted `status: 'pending'` with `skipUpdateIfNoValuesChanged` - which does NOT protect an `active`
 row, because the value CHANGES - and then `sadd`ed the device into `group:members:<groupId>`. SQL
 said `pending`, Redis said routable, and the SQL fan-out (`WHERE status = 'active'`) dropped it. The
-comment directly above the write said _"Upsert DeviceGroupMembership to active"_. Reachable through
+comment directly above the write said *"Upsert DeviceGroupMembership to active"*. Reachable through
 the roster disagreement `recoverRosterDisagreement` exists for.
 
 **Two writes, two fixes, and the second is the one that restores an invariant the code already
@@ -923,11 +922,11 @@ named the last incident is not the predicate that names the next one.
 **The population was measured on production before the predicate was written**, because its shape
 decided the predicate's shape. Of **58 live groups**:
 
-| Holders (distinct users with an `active` device) | Groups |                                                                                                                        |
-| ------------------------------------------------ | ------ | ---------------------------------------------------------------------------------------------------------------------- |
-| 0                                                | 1      | **NOT DE2 - re-read 2026-09-14 and it has no members at all**, a failed creation rather than a locked-out conversation |
-| 1                                                | 9      | one uninstall from DE2                                                                                                 |
-| 2 or more                                        | 48     |                                                                                                                        |
+| Holders (distinct users with an `active` device) | Groups | |
+| --- | --- | --- |
+| 0 | 1 | **NOT DE2 - re-read 2026-09-14 and it has no members at all**, a failed creation rather than a locked-out conversation |
+| 1 | 9 | one uninstall from DE2 |
+| 2 or more | 48 | |
 
 **And the naive predicate was wrong, which only the measurement could have said.** Five of those ten
 have fewer than two rows in `dm_group_members` - the authoritative answer to who is a member - so
@@ -943,19 +942,19 @@ construction, so the only useful moment is before it, and the only thing a serve
 
 #### THE REPORT WAS READ, TEN DAYS ON (2026-09-22), AND IT SAYS THE LEVER WORKED
 
-The entry that parked this said _"nothing here is to be built before the next report is read"_, and
+The entry that parked this said *"nothing here is to be built before the next report is read"*, and
 named which lever to read first: **land the Welcomes that are already owed**, because the six
 devices sitting `pending` on the epoch-284 DM would each become a second holder, and whether they
 had been starved by the background re-add returning 400 (fixed 2026-09-12) was measurable rather
 than arguable. Ten hourly reports were read on 2026-09-22 and the figure re-derived directly against
 production with the report's own query:
 
-|              | 2026-09-12                        | 2026-09-22 |
-| ------------ | --------------------------------- | ---------- |
-| live groups  | 58                                | **100**    |
-| zero holders | 1 (refuted - not a group)         | **0**      |
-| one holder   | 9 named, **5 real conversations** | **1**      |
-| two or more  | 48                                | 88         |
+| | 2026-09-12 | 2026-09-22 |
+| --- | --- | --- |
+| live groups | 58 | **100** |
+| zero holders | 1 (refuted - not a group) | **0** |
+| one holder | 9 named, **5 real conversations** | **1** |
+| two or more | 48 | 88 |
 
 **Five real one-holder conversations became one while the estate nearly doubled**, and the epoch-284
 DM is not among them - its pending devices landed. The lever was the right one to read and it needed
@@ -982,10 +981,10 @@ cited as its instances were **this campaign's own mention fixtures**, named on 2
 estate-wide - every seat in `dm_group_members` of a live group whose user has no row in
 `key_package` at all - the population is **2**, and they are not the same thing:
 
-| Joined     | Group                                      | What it is                                                                                                                                                                  |
-| ---------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-08-10 | 2 members, epoch 2, one other user holding | **A REAL LOCKED-OUT SEAT.** A member of a real two-person conversation who has never had an MLS device, so no Welcome could ever have been produced for them                |
-| 2026-09-11 | 1 member, epoch 0, no devices at all       | **NOT ONE.** A brand-new account that created a group the same day and never enrolled a device - the failed-creation shape, and it predates the atomicity fix of 2026-09-14 |
+| Joined | Group | What it is |
+| --- | --- | --- |
+| 2026-08-10 | 2 members, epoch 2, one other user holding | **A REAL LOCKED-OUT SEAT.** A member of a real two-person conversation who has never had an MLS device, so no Welcome could ever have been produced for them |
+| 2026-09-11 | 1 member, epoch 0, no devices at all | **NOT ONE.** A brand-new account that created a group the same day and never enrolled a device - the failed-creation shape, and it predates the atomicity fix of 2026-09-14 |
 
 **THE DATE ON THE REAL ONE IS THE POINT.** `userHasMlsDevices` - the guard whose entire job is to
 refuse an invitation to a user with no MLS device - was a **constant `true`** until 2026-08-19,
@@ -1070,3 +1069,4 @@ It used to be `DELIVERY.transport` on the argument that a decline carries no see
 - **A durable decline can be REPLAYED from the distribution group's log**, so the requester binds each decline to the request it answers: `askedRequest` in `repair.ts` holds the id of the ask in flight per session, and `noteSeedUnavailable(session, answerer, requestId)` ignores any other id (a past walk, a superseded ask after an epoch change) and any decline not from the member the ask was addressed to. Idempotence comes from that id and the per-member `declined` set, never a clock. The id is recorded BEFORE the send, because the answer can land before `sendMessage` resolves.
 - **Cost accepted:** a few bytes per decline in the capped per-group log. Tests: `frameHandler.test.ts` (a pure decline is durable), `repair.test.ts` (`noteSeedUnavailable`: foreign request id, double delivery).
 - **Unproven:** the full chain on a real cold-starting device (decline reaches a socketless requester, the walk moves on) was not run on a harness.
+

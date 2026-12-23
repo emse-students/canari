@@ -4,7 +4,7 @@
  *   bun comm6.mjs
  *
  * THE ROW SAID "A CUSTOM ROLE" AND THE PRODUCT HAS NONE - the fourth row this phase has had to
- * rewrite for naming a mechanism that does not exist. `POST /api/channels/roles` is served, and no
+ * rewrite for naming a mechanism that does not exist. `POST /api/channels/roles` WAS served (removed 2026-12-23), and no
  * client in the repository calls it: the community panel renders the three roles the community is
  * created with and a grid over them, and offers no way to make a fourth. That is recorded here
  * rather than asserted, because a check cannot demand a feature - but it is also not silently
@@ -200,7 +200,7 @@ record('COMM-6', gated.verdict, {
   stored,
   afterRevoke,
   afterRestore,
-  // NOT AN ASSERTION, A RECORD. `POST /api/channels/roles` exists and no client calls it, so a
+  // NOT AN ASSERTION, A RECORD. `POST /api/channels/roles` existed (removed 2026-12-23) and no client called it, so a
   // custom role has no path in the product - which is why this row no longer claims to test one.
   customRoleHasNoPathInTheProduct: true,
   ...expectations,

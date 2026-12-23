@@ -1780,7 +1780,7 @@ export class MediaService implements OnModuleInit, OnModuleDestroy {
    * in social-service is the caller's allowlist; this is the second one).
    *
    * Only an entry stored as a public asset (`publicAsset: true`, written by
-   * {@link uploadPublicAsset} or {@link promoteToPublicAssets}) is deleted: a chat medium, a form
+   * {@link uploadPublicAsset}) is deleted: a chat medium, a form
    * file, a reel, a poster or an object whose class is unknown is REFUSED, whatever id the caller
    * names. An id already tombstoned answers `deleted` (the work is done, and its tombstone keeps its
    * own date and reason); an id with no entry is refused, since nothing proves it public.

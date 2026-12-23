@@ -9,13 +9,13 @@ from the [chat-delivery](chat-delivery.md) index.
 
 ## Where it lives
 
-| Thing                 | Path (under `apps/chat-delivery-service/src/`)                                                  |
-| --------------------- | ----------------------------------------------------------------------------------------------- |
-| Routes                | `controllers/messaging.controller.ts`, `controllers/invitations.controller.ts`                  |
-| Logic                 | `services/messaging.service.ts`                                                                 |
-| Seat and group checks | `utils/group-membership.ts`                                                                     |
-| Salon reader question | `internal/distribution-entitlement.ts` (`isSalonReader`)                                        |
-| Client                | `frontend/src/lib/mls-client/mlsDeliveryApi.ts`, `mlsDeliveryHttp.ts` (`deliveryKeepalivePost`) |
+| Thing | Path (under `apps/chat-delivery-service/src/`) |
+| --- | --- |
+| Routes | `controllers/messaging.controller.ts`, `controllers/invitations.controller.ts` |
+| Logic | `services/messaging.service.ts` |
+| Seat and group checks | `utils/group-membership.ts` |
+| Salon reader question | `internal/distribution-entitlement.ts` (`isSalonReader`) |
+| Client | `frontend/src/lib/mls-client/mlsDeliveryApi.ts`, `mlsDeliveryHttp.ts` (`deliveryKeepalivePost`) |
 
 All routes are under `/api` and behind `HeaderAuthGuard` ([chat-delivery-api](chat-delivery-api.md)).
 
@@ -23,22 +23,22 @@ All routes are under `/api` and behind `HeaderAuthGuard` ([chat-delivery-api](ch
 
 ### Messaging routes
 
-| Method    | Path                                                                             | Purpose                                                                                                                                                                                                                                                   |
-| --------- | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| POST      | `/api/mls/send`                                                                  | send an MLS frame: publish to Redis, queue for offline devices; answers `receivedAt`, the `Date` written into every queued copy's `createdAt`                                                                                                             |
-| POST      | `/api/mls/commit`                                                                | validate the commit epoch, store it in the commit log, fan out - one atomic call; throttled per user (`MLS_COMMIT_LIMIT_PER_MINUTE`, 600)                                                                                                                 |
-| GET       | `/api/mls/commits/:groupId?sinceEpoch=N`                                         | ordered commits to catch a lagging device up                                                                                                                                                                                                              |
-| GET       | `/api/mls/commits/:groupId/accepted-at?baseEpoch=N`                              | `{ acceptedAt }`, the log row's `createdAt` of the commit built on epoch N, or `null`; members only, `X-Canari-Device` required                                                                                                                           |
-| GET       | `/api/mls/groups/:groupId/own-removal`                                           | the requester's own removal instant (`{ removedAt }`), `null` when none; not membership-gated, because a removed device is who asks                                                                                                                       |
-| GET, POST | `/api/mls/group-info/:groupId`                                                   | read the latest GroupInfo for external join; refresh it (membership-gated, monotonic)                                                                                                                                                                     |
-| POST      | `/api/mls/welcome`                                                               | deliver a Welcome to one device                                                                                                                                                                                                                           |
-| POST      | `/api/mls/welcome-request`, `history-request`, `base-refresh-request`            | relay routes, below                                                                                                                                                                                                                                       |
-| POST      | `/api/mls/notify-reaction`                                                       | fire-and-forget reaction push to the message's author; conversation members only                                                                                                                                                                          |
-| POST      | `/api/mls/history/batch`                                                         | history for at most `HISTORY_BATCH_MAX_GROUPS` (50) groups; the answer carries `heads`                                                                                                                                                                    |
-| GET       | `/api/mls/history/:groupId?after=&until=&limit=`                                 | incremental Redis Stream history; head in `X-History-Head`                                                                                                                                                                                                |
-| GET       | `/api/mls/messages/:userId/:deviceId`                                            | queued messages for a device, paged by a keyset cursor (`?cursor=start`, then `X-Pull-Cursor`; `X-Pull-End: 1` ends the pull; a request with no cursor is a 400 `pull_cursor_required`), see [the cursor](../frontend/modules/chat-pull-keyset-cursor.md) |
-| POST      | `/api/mls/messages/ack`                                                          | acknowledge received messages                                                                                                                                                                                                                             |
-| POST      | `/api/mls/sender-mismatch`, `row-health`, `integrity-finding`, `uninvited-entry` | client reports, below                                                                                                                                                                                                                                     |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/mls/send` | send an MLS frame: publish to Redis, queue for offline devices; answers `receivedAt`, the `Date` written into every queued copy's `createdAt` |
+| POST | `/api/mls/commit` | validate the commit epoch, store it in the commit log, fan out - one atomic call; throttled per user (`MLS_COMMIT_LIMIT_PER_MINUTE`, 600) |
+| GET | `/api/mls/commits/:groupId?sinceEpoch=N` | ordered commits to catch a lagging device up |
+| GET | `/api/mls/commits/:groupId/accepted-at?baseEpoch=N` | `{ acceptedAt }`, the log row's `createdAt` of the commit built on epoch N, or `null`; members only, `X-Canari-Device` required |
+| GET | `/api/mls/groups/:groupId/own-removal` | the requester's own removal instant (`{ removedAt }`), `null` when none; not membership-gated, because a removed device is who asks |
+| GET, POST | `/api/mls/group-info/:groupId` | read the latest GroupInfo for external join; refresh it (membership-gated, monotonic) |
+| POST | `/api/mls/welcome` | deliver a Welcome to one device |
+| POST | `/api/mls/welcome-request`, `history-request`, `base-refresh-request` | relay routes, below |
+| POST | `/api/mls/notify-reaction` | fire-and-forget reaction push to the message's author; conversation members only |
+| POST | `/api/mls/history/batch` | history for at most `HISTORY_BATCH_MAX_GROUPS` (50) groups; the answer carries `heads` |
+| GET | `/api/mls/history/:groupId?after=&until=&limit=` | incremental Redis Stream history; head in `X-History-Head` |
+| GET | `/api/mls/messages/:userId/:deviceId` | queued messages for a device, paged by a keyset cursor (`?cursor=start`, then `X-Pull-Cursor`; `X-Pull-End: 1` ends the pull; a request with no cursor is a 400 `pull_cursor_required`), see [the cursor](../frontend/modules/chat-pull-keyset-cursor.md) |
+| POST | `/api/mls/messages/ack` | acknowledge received messages |
+| POST | `/api/mls/sender-mismatch`, `row-health`, `integrity-finding`, `uninvited-entry` | client reports, below |
 
 **Commit.** An optional `groupInfo` carries the external-join base of the epoch the commit CREATES and
 is written in the same transaction as the epoch advance. A resubmission of the exact bytes the log
@@ -87,19 +87,19 @@ device act, or ring its owner, on the caller's word, so each asks the group, not
 
 ### Invitations and device sync (`invitations.controller.ts`)
 
-| Method | Path                                                     | Purpose                                                                                                                                    |
-| ------ | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| POST   | `/api/mls/groups/:groupId/invites`                       | create a shareable invite link (a group chat only)                                                                                         |
-| GET    | `/api/mls/group-invites/:token`                          | preview an invite                                                                                                                          |
-| POST   | `/api/mls/group-invites/:token/accept`                   | accept: writes a seat awaiting a member's admission                                                                                        |
-| GET    | `/api/mls/invitations/pending/:userId/:deviceId`         | pending invitations of a device (conversations only, never a key-distribution group)                                                       |
-| GET    | `/api/mls/device-memberships/:userId/:deviceId`          | a device's memberships                                                                                                                     |
-| POST   | `/api/mls/invitations/status`                            | report a device's seat `active` or `pending`: promotes or demotes an existing row, never creates one                                       |
-| POST   | `/api/mls/invitations/skipped`                           | an inviter reports WHY key packages were skipped (closed allowlist of typed reasons, at most 200 devices); only `pending` rows are written |
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/mls/groups/:groupId/invites` | create a shareable invite link (a group chat only) |
+| GET | `/api/mls/group-invites/:token` | preview an invite |
+| POST | `/api/mls/group-invites/:token/accept` | accept: writes a seat awaiting a member's admission |
+| GET | `/api/mls/invitations/pending/:userId/:deviceId` | pending invitations of a device (conversations only, never a key-distribution group) |
+| GET | `/api/mls/device-memberships/:userId/:deviceId` | a device's memberships |
+| POST | `/api/mls/invitations/status` | report a device's seat `active` or `pending`: promotes or demotes an existing row, never creates one |
+| POST | `/api/mls/invitations/skipped` | an inviter reports WHY key packages were skipped (closed allowlist of typed reasons, at most 200 devices); only `pending` rows are written |
 | POST   | `/api/mls/kick-stale-device`                             | reset one device's seats to pending                                                                                                        |
-| DELETE | `/api/mls/device-memberships/:userId/:deviceId/:groupId` | end one membership (own device; a member may end another user's row only while it is not `active`)                                         |
-| DELETE | `/api/mls/device-memberships/:userId/:deviceId`          | end all memberships of an own device                                                                                                       |
-| POST   | `/api/mls/groups/:groupId/force_leave`                   | force a device out of a group                                                                                                              |
+| DELETE | `/api/mls/device-memberships/:userId/:deviceId/:groupId` | end one membership (own device; a member may end another user's row only while it is not `active`) |
+| DELETE | `/api/mls/device-memberships/:userId/:deviceId` | end all memberships of an own device |
+| POST | `/api/mls/groups/:groupId/force_leave` | force a device out of a group |
 
 ## Rules in force
 

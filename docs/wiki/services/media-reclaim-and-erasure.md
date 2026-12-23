@@ -8,15 +8,15 @@ nothing afterwards. Retention classes themselves are on [media-retention](media-
 
 ## Where it lives
 
-| What                                        | Where                                                                                                                                                                                          |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Erased-owner record and refusal             | `apps/media-service/src/media/erased-owners.ts`, `user-id.ts`; `media.service.ts` (`removeAllOwnedBy`, `admitUploader`, `registerUnlessErased`, `forgetLapsedErasedOwners`, `reapplyErasures`) |
-| Member-token dating of a form file          | `access-token.ts` (`datingAccessToken`), `media.controller.ts`                                                                                                                                 |
-| Orphan reconciler                           | `orphan-reclaim.ts`, `media.service.ts` `reclaimOrphans`                                                                                                                                       |
+| What | Where |
+| --- | --- |
+| Erased-owner record and refusal | `apps/media-service/src/media/erased-owners.ts`, `user-id.ts`; `media.service.ts` (`removeAllOwnedBy`, `admitUploader`, `registerUnlessErased`, `forgetLapsedErasedOwners`, `reapplyErasures`) |
+| Member-token dating of a form file | `access-token.ts` (`datingAccessToken`), `media.controller.ts` |
+| Orphan reconciler | `orphan-reclaim.ts`, `media.service.ts` `reclaimOrphans` |
 | Public-asset delete, reservation, ownership | `media.service.ts` (`removePublicAssets`, `reserveAssetDeletes`, `retryPendingDeletes`), routes `internal/public-asset-delete`, `public-asset-reservation`, `owned`, `owned-public`            |
-| Delete outbox, daily public-image reclaim   | `apps/social-service/src/internal/media-delete-outbox.ts` (`queueMediaDeletes`, `MediaDeleteOutbox.drain`, `@Cron('41 * * * *')` and `@Cron('27 3 * * *')`)                                    |
-| Classification pass                         | `apps/social-service/src/internal/unclassified-media-pass.{controller,service}.ts`                                                                                                             |
-| Ownership of public uploads                 | `apps/social-service/src/internal/public-media-ownership.ts`                                                                                                                                   |
+| Delete outbox, daily public-image reclaim | `apps/social-service/src/internal/media-delete-outbox.ts` (`queueMediaDeletes`, `MediaDeleteOutbox.drain`, `@Cron('41 * * * *')` and `@Cron('27 3 * * *')`) |
+| Classification pass | `apps/social-service/src/internal/unclassified-media-pass.{controller,service}.ts` |
+| Ownership of public uploads | `apps/social-service/src/internal/public-media-ownership.ts` |
 
 ## How it works today
 
