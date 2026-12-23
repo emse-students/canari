@@ -1,6 +1,6 @@
 ## P3 - the phone top bar glass: let content scroll under it
 
-target: 1.12.3
+target: 1.12.4
 
 The top bar is one glass surface ([section-backdrops](../frontend/section-backdrops.md#the-top-bar-one-surface-glass-or-solid))
 but stays in the layout flow, so only the backdrop is blurred behind it. To blur scrolled content, overlay the header,
