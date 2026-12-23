@@ -172,7 +172,12 @@
     const el = scroller;
     if (!el) return;
     const measure = () => {
-      width = el.clientWidth;
+      // The masonry is placed inside the scroller's CONTENT box: `clientWidth` includes the side
+      // padding, so measuring it whole laid the columns out that much too wide and the right column
+      // ran past the screen edge (horizontal scroll, 2026-12-23).
+      const style = getComputedStyle(el);
+      const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      width = Math.max(0, el.clientWidth - padding);
       viewport = el.clientHeight;
     };
     measure();
