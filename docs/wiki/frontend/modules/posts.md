@@ -2055,12 +2055,12 @@ nor sized to a 44 px target. ONE component now carries every video the app shows
 | Where | Component | What it is |
 | --- | --- | --- |
 | Feed card | `VideoPlayer variant="feed"` | Instagram-style: muted autoplay while on screen, the kit's speaker chip, its tap opens the viewer (2026-11-10; no expand chip) |
-| Chat bubble | `VideoPlayer variant="chat"` | Discord-style: the glass play disc, no autoplay, its own sound (see below) |
+| Chat bubble | `VideoPlayer variant="chat"` | Discord-style: the flat white play triangle, no autoplay, its own sound (see below) |
 | Single-media viewer, gallery viewer, chat viewer, conversation media panel | `VideoPlayer` | The full player |
 
 - **A conversation's video plays when asked, not when scrolled to** (user, 2026-10-02, *"comme sur
-  Discord"*): `VideoPlayer variant="chat"`. It shows its first frame with the glass **play
-  disc**; **the disc starts the video where it is, with sound of its own**;
+  Discord"*): `VideoPlayer variant="chat"`. It shows its first frame with the flat white **play
+  triangle**; **the triangle starts the video where it is, with sound of its own**;
   **a tap on the picture opens the viewer, whose player starts it** (owner, 2026-11-15; the expand chip
   of 2026-11-09 and the tap-is-the-sound rule are SUPERSEDED, and a press held pauses it). No `playWhileVisible`, no
   loop (it stops on its last frame and offers play again).

@@ -28,6 +28,7 @@
    * deselects; a tap on the already-selected text edits it; releasing over the trash deletes.
    */
   import { tick } from 'svelte';
+  import { TRANSPARENT_VIDEO_POSTER } from '$lib/utils/videoPoster';
   import {
     ArrowRight,
     Eraser,
@@ -556,6 +557,7 @@
       {:else}
         <video
           src={source}
+          poster={TRANSPARENT_VIDEO_POSTER}
           autoplay
           muted
           loop

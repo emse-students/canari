@@ -1,6 +1,7 @@
 <script lang="ts">
   import { resolveMediaType } from '$lib/utils/mediaLayout';
   import { capturePosterOf } from '$lib/reels/capturePoster';
+  import { Log } from '$lib/utils/Log';
 
   /**
    * The thumbnail of a picture or a video picked in the post composer or editor, before upload.
@@ -27,6 +28,11 @@
 
   const isVideo = $derived(resolveMediaType({ mimeType: file.type }) === 'video');
   const poster = $derived(isVideo ? capturePosterOf(file) : undefined);
+  /**
+   * The `<video>` holds its first frame. Until then it is transparent: the Android WebView draws its
+   * own grey play button inside an element with no frame, and this tile has no glyph of its own.
+   */
+  let videoReady = $state(false);
   /** The poster's object URL, made and revoked with the poster it shows. */
   let posterUrl = $state<string | null>(null);
 
@@ -57,7 +63,13 @@
     muted
     playsinline
     preload="metadata"
-    class="h-full w-full object-cover {className}"
+    class="h-full w-full object-cover {videoReady ? '' : 'opacity-0'} {className}"
+    onloadstart={() => (videoReady = false)}
+    onloadeddata={() => (videoReady = true)}
+    onerror={(e) =>
+      Log.w('PickedMediaPreview', 'the picked video cannot decode its first frame', {
+        code: (e.currentTarget as HTMLVideoElement).error?.code ?? null,
+      })}
   ></video>
 {:else}
   <img {src} {alt} class="h-full w-full object-cover {className}" />

@@ -147,16 +147,50 @@ it('keeps the controls while paused', () => {
 });
 
 it('plays from the keyboard and from its play button', () => {
-  const { root } = mountPlayer();
+  const { root, video } = mountPlayer();
   root.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
   expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+  video.dispatchEvent(new Event('loadeddata'));
+  flushSync();
 
   const playButton = Array.from(root.querySelectorAll('button')).find(
     (b) =>
       b.getAttribute('aria-label') === m.video_play_label() && b.closest('[data-video-controls]')
   )!;
+  expect(playButton.hasAttribute('data-video-play-glyph'), 'the big centred glyph').toBe(true);
   playButton.click();
   expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(2);
+});
+
+it('a keyboard activation of the big glyph moves focus to the Pause chip once playback starts', () => {
+  const { root, video } = mountPlayer();
+  let paused = true;
+  Object.defineProperty(video, 'paused', { configurable: true, get: () => paused });
+  video.dispatchEvent(new Event('loadeddata'));
+  flushSync();
+  const glyph = root.querySelector<HTMLElement>('button[data-video-play-glyph]')!;
+  glyph.focus();
+  glyph.click(); // detail 0: what Enter and Space send
+
+  paused = false;
+  video.dispatchEvent(new Event('play'));
+  flushSync();
+
+  expect(root.querySelector('button[data-video-play-glyph]'), 'the glyph left').toBeNull();
+  expect(document.activeElement?.getAttribute('aria-label')).toBe(m.video_pause_label());
+});
+
+it('while paused the bar offers no Play chip: the big glyph is the only play affordance', () => {
+  const { root, video } = mountPlayer();
+  video.dispatchEvent(new Event('loadeddata'));
+  flushSync();
+  const playButtons = Array.from(root.querySelectorAll('button')).filter(
+    (b) => b.getAttribute('aria-label') === m.video_play_label() && !b.closest('[inert]')
+  );
+  expect(playButtons).toHaveLength(1);
+  expect(playButtons[0].hasAttribute('data-video-play-glyph')).toBe(true);
+  const barPause = root.querySelector('[data-video-bar] [inert]');
+  expect(barPause, 'the bar keeps its slot, inert, so nothing shifts').not.toBeNull();
 });
 
 it('its sound button changes the element, which the app-wide answer follows', () => {
@@ -826,8 +860,11 @@ for (const variant of ['conversation'] as const) {
     flushSync();
     expect(centreGlyphs(target), 'at rest, paused: the triangle alone').toBe(1);
 
-    // PLAY: the triangle leaves as the pop comes in.
+    // PLAY: the triangle leaves IN THE RENDER THAT MOUNTS THE POP (no event between: the old flag was
+    // set by an effect after the pop had mounted).
     tap(root);
+    flushSync();
+    expect(centreGlyphs(target), 'the tap alone: pop in, triangle out').toBe(1);
     paused = false;
     video.dispatchEvent(new Event('play'));
     flushSync();

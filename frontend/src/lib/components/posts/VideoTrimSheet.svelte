@@ -47,6 +47,8 @@
   });
 
   let video = $state<HTMLVideoElement | null>(null);
+  /** The preview holds its first frame; until then it is transparent (no engine play glyph). */
+  let videoReady = $state(false);
   let track = $state<HTMLDivElement | null>(null);
   let total = $state(0);
   let width = $state<number | null>(null);
@@ -58,7 +60,9 @@
 
   $effect(() => {
     const url = URL.createObjectURL(file);
-    src = url;
+    // `#t=0.1`: an engine that stops at `loadedmetadata` (iOS in Low Power) decodes no frame without a
+    // seek, and the preview is transparent until its first frame.
+    src = `${url}#t=0.1`;
     return () => URL.revokeObjectURL(url);
   });
 
@@ -191,7 +195,11 @@
       playsinline
       preload="metadata"
       aria-label={m.video_trim_preview_alt()}
-      class="bg-cn-surface-alt max-h-64 w-full rounded-lg object-contain"
+      class="bg-cn-surface-alt max-h-64 w-full rounded-lg object-contain {videoReady
+        ? ''
+        : 'opacity-0'}"
+      onloadstart={() => (videoReady = false)}
+      onloadeddata={() => (videoReady = true)}
       onloadedmetadata={onMetadata}
       onerror={() => {
         console.warn(`[VIDEO-TRIM] ${file.name}: the preview cannot read it`);

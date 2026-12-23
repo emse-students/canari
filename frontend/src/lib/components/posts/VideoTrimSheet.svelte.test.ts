@@ -56,6 +56,15 @@ const handle = (which: 'start' | 'end') =>
   document.querySelector(`[data-trim-handle="${which}"]`) as HTMLElement;
 
 describe('VideoTrimSheet', () => {
+  it('keeps the preview transparent until its first frame (no engine play glyph)', async () => {
+    await open(600);
+    const video = document.querySelector('video')!;
+    expect(video.classList.contains('opacity-0')).toBe(true);
+    video.dispatchEvent(new Event('loadeddata'));
+    flushSync();
+    expect(video.classList.contains('opacity-0')).toBe(false);
+  });
+
   it('shows the kept duration and exposes two keyboard handles as sliders', async () => {
     await open(600);
     expect(document.querySelector('[data-testid="video-trim-duration"]')?.textContent).toContain(

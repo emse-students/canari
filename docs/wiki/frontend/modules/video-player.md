@@ -39,6 +39,21 @@ owner chose **"Ouvrir le plein ecran"**. The `chat` row of `utils/videoTapAction
   played when asked, audible, never looped (user, 2026-10-02) - a conversation is a place where the
   reader chose to press play, a feed is a place where videos arrive by scrolling.
 
+## Which variant draws what, and where it is used (checked against `VideoPlayer.svelte`, 2026-12-23)
+
+ONE play affordance in every variant: the flat white `VideoRestingPlay` glyph, in the poster, at rest and in the gesture's pop.
+
+| `variant` | Chrome it draws | Play affordance | Passed by |
+| --- | --- | --- | --- |
+| `lightbox` (the default; "the full player") | the glass BAR, faded after a few seconds: a chip that is **Pause only** (while paused its slot stays, inert and hidden, so the bar does not shift), the timecode, the scrubber, the sound and full screen | the big centred glyph, a real button, while paused; the bar never offers Play | `PostMedia` (the single-media viewer and the post's non-gallery viewer), `MailAttachmentViewer` |
+| `conversation` | the `line` scrubber on the bottom edge and the quiet speaker above it; NO bar, NO timecode, NO fade | the centred glyph while paused (tap or Space also toggle) | `ConversationMediaViewer` (opened from a chat bubble and from the Medias panel) |
+| `reel` (minimal) | the `line` scrubber only; no bar | the centred glyph only on a DECIDED autoplay refusal (never while loading) | `PostMedia` with `minimalPlayer` (the CanaReels viewer, `ReelSlide`), `ReplayPane` |
+| `feed` (inline) | corner chips only (speaker while playing, message actions); no bar | none while it autoplays; the glyph only when the reader's autoplay setting keeps it paused | `PostMedia` (feed cards) |
+| `chat` (inline) | corner chips, and once started the speaker and the `line`; no bar | the glyph as a POSTER (not a button: a tap opens the viewer) until started and after a pause or the end | `MessageMediaRenderer` |
+
+The bar change of 2026-12-23 (Pause-only chip) therefore concerns the FULL player only; the conversation
+viewer never had a bar.
+
 ## One art direction: flat at rest, glass while transient (owner, 2026-11-15)
 
 *"l'icone permanente est plate mais l'icone au survol est glass. On peut imaginer un truc hybride sur
@@ -60,7 +75,7 @@ web, on every surface:
 | Time bubble while dragging | every scrubber | (b) | `.glass-video` pill |
 | Control bar (play/pause, time, scrubber, speaker, full screen) | lightbox | (b) | ONE `.glass-video` pill; its buttons draw no chip of their own |
 | Volume slider rising above the speaker | every player, under a mouse | (b) | `.glass-video` pill |
-| Play/pause pop at the centre (600 ms) | chat-viewer, reel, feed, conversation | (b) | `VideoGlassGlyph` |
+| Play/pause pop at the centre (600 ms) | chat-viewer, reel, feed, conversation | (a) | `VideoRestingPlay` (`kind` play or pause): THE SAME FLAT WHITE GLYPH as the resting one, SUPERSEDED 2026-12-23 (was a dark glass triangle: read as a second, black arrow) |
 | Sound pop at the centre | same | (b) | `.glass-video` chip, 22 px glyphs |
 
 Removed instead of aligned: the chat's expand chip and pause chip (see the section above).
@@ -68,8 +83,12 @@ Removed instead of aligned: the chat's expand chip and pause chip (see the secti
 **ONE GLYPH AT THE CENTRE AT ANY INSTANT** (owner, 2026-11-15: at a pause the pop's glass bars and the
 resting triangle were drawn together, superimposed - *"c'est moche"*). The cause: two elements keyed on
 two different states, the gesture (`feedback`) and `paused`. The resting triangle now waits while a
-play/pause pop is on screen: `VideoFeedbackGlyph` reports `onTransport`, which owns the pop's lifetime
-(its `animationend`, also under `prefers-reduced-motion`, where it is a fade) - no timer. Test:
+play/pause pop is on screen. Since 2026-12-23 that is DERIVED in `VideoPlayer` from `feedback` and the
+bound `doneN` (the pop's `animationend`, also under `prefers-reduced-motion`, where it is a fade),
+the two values the pop is drawn from, so the resting glyph hides in the SAME render that mounts the pop
+(it was a flag an effect set a frame later) - no timer. **While PAUSED in the viewer the bar's chip is
+only ever Pause** (its slot stays, hidden and inert, so the bar does not shift); the big centred
+glyph, a real button, is the one play affordance (owner, 2026-12-23). Test:
 `VideoPlayer.svelte.test.ts`, "never two of the play and pause glyphs".
 
 ### Owner, 2026-11-15: one recipe, the blur is an iOS enhancement on top; Android measured and refused
@@ -218,7 +237,7 @@ Readers disliked 1.6.9's feed tap (the sound), the conversation viewer was "moch
    download is measured to matter.
 4. **The conversation viewer is minimal** (`variant="conversation"`, `MessageMediaRenderer` and
    `ConversationMediaPanel`): the `line` scrubber on the bottom edge, dragged to seek; the speaker
-   chip in the bottom-right corner; the glass play glyph while paused; a TAP PAUSES AND PLAYS; no pill,
+   chip in the bottom-right corner; the flat white play glyph while paused (the ONE glyph, 2026-12-23); a TAP PAUSES AND PLAYS; no pill,
    no timecode, no fade (so the viewer's header never hides). Never looped; its sound stays `local`.
 5. **The feed video draws its first frame before its bytes** (owner, same day: a dark box with a play
    icon, then the frame with white bands, then the blur - three stages): `PostMedia` draws the sharp
@@ -413,7 +432,6 @@ allows them ([controls](../controls.md)).
 | `VideoSoundButton` | the speaker: state by shape (struck / waves) and `aria-pressed`; the sound-on glyph is the only yellow glyph |
 | ~~`VideoExpandButton`~~ | DELETED 2026-11-15: a tap opens the viewer, with no chip |
 | `VideoPlayGlyph` | the play button: a rounded triangle that IS the glass, no disc, in an invisible 64 px (72 px `lg`) hit square; shown only when it answers "is this playing?" |
-| `VideoGlassGlyph` | the shape itself - play triangle or pause bars - clipped out of a `.glass-video-shape` layer, with an SVG rim and a sibling shadow; also the feedback glyph's play/pause and the poster's triangle |
 | `VideoScrubber` | `line` (2 px, 32 px to touch, thickens with a handle while touched) and `bar` (4 px with buffered); the played part is yellow; a glass time bubble above the handle while dragged |
 | `VideoFeedbackGlyph` | the pop of what a gesture just did (sound on/off, pause, play), a CSS animation that ends invisible - no timer; a sound change is announced (`aria-live="polite"`), an autoplay never is |
 
@@ -716,7 +734,7 @@ second meter, no second law, no second route.
 > behind it, on every surface at once (viewer, reels, feed, chat, live, the poster before a first
 > frame). The pause bars the same way where they are shown (the gesture's feedback glyph).
 
-How it is built (`VideoGlassGlyph`, geometry in `utils/videoGlassGlyph.ts`): a rounded triangle path
+**SUPERSEDED 2026-12-23 (owner): there is ONE play glyph, the flat white `VideoRestingPlay`, resting and in the gesture's pop; `VideoGlassGlyph`, `utils/videoGlassGlyph.ts` and `.glass-video-shape` are deleted.** What follows is the history of the glass glyph: how it was built (`VideoGlassGlyph`, geometry in `utils/videoGlassGlyph.ts`): a rounded triangle path
 authored on 64 units and scaled to the box in pixels, used three times - the `clip-path: path()` of a
 `.glass-video-shape` layer (the video's blur and dark tint exist only inside the shape), a thin light
 stroke along it (the rim, a gradient bright at the top-left edge, in SVG because a clipped element
@@ -878,8 +896,8 @@ conversation media panel:
   retired: the tap is the sound now, and the bar leaves by itself). A `silent` video's tap only
   raises the bar. **A held press pauses** and draws neither the disc nor the bar for that pause; the
   release resumes only what the hold paused.
-- **The glass play triangle** (`VideoPlayGlyph`) when paused, `tabindex="-1"` because the bar repeats it.
-- The reel mode (`variant="reel"`, step C) shares three pieces: the `lg` glass disc on an autoplay
+- **The flat white play triangle** (`VideoPlayGlyph`) when paused: since 2026-12-23 THE one play affordance of the full player (the bar chip is Pause only), a real button reachable by Tab (`tabindex="-1"` only on the inline and reel variants); a keyboard activation moves focus to the bar's Pause chip once playback starts.
+- The reel mode (`variant="reel"`, step C) shares three pieces: the `lg` flat white triangle on an autoplay
   refusal, `VideoFeedbackGlyph` for its gestures, and the `line` scrubber (its played part yellow).
   Since step C its tap is the sound and its hold the pause, like every player's.
 - **A surface that likes on double tap** (`doubleTapLike` on, `data-double-tap-likes`) makes the
@@ -921,7 +939,7 @@ poster and the unplayable notice are the same code.
   (the tap opens the viewer; the card root carries the caller's `openLabel` as its aria-label and
   Enter opens, `f` too); the speaker is `VideoSoundButton quiet` - a bare 18 px white glyph with a
   drop shadow, no chip, no yellow, in a 44 px invisible target - drawn ONLY while the video plays.**
-  The placeholder's glass triangle (`VideoPoster`) is 48 px (36 compact). The CHAT keeps its expand
+  The placeholder's flat white triangle (`VideoPoster`) is 48 px (36 compact). The CHAT keeps its expand
   chip. No bar, no play disc - it plays by being on screen, as Instagram's does. **A tap is the app's sound**,
   remembered (`videoSound.setMuted`); inside a post card that likes on double tap it waits for the
   window. **On a video on screen but PAUSED** (an autoplay the engine refused, the reader's own
@@ -934,8 +952,8 @@ poster and the unplayable notice are the same code.
   resume nor its intersection starts it (`VideoPlayer.inline.svelte.test.ts`, through the real
   `playWhileVisible`).
 - **`chat`** (`MessageMediaRenderer`): played when asked, never looped, **its sound its own**
-  (`local`: audible from the start, neither reading nor writing the app's answer). **The glass play
-  disc** until it is started, and again on a pause or at its end; **the first tap plays it**, audible,
+  (`local`: audible from the start, neither reading nor writing the app's answer). **The flat white play
+  triangle** until it is started, and again on a pause or at its end; **the first tap plays it**, audible,
   as the disc does, and **once started the tap is its sound**. Once started, **a pause/play chip
   bottom-left, its speaker bottom-right and the `line` scrubber stay**. The expand chip (top-right)
   opens the viewer, which resumes where it was (`videoResume`). **SUPERSEDED 2026-11-15: the tap opens

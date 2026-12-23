@@ -15,6 +15,7 @@
   import VideoRestingPlay from '$lib/components/ui/player/VideoRestingPlay.svelte';
   import { m } from '$lib/paraglide/messages';
   import { nearViewport } from '$lib/actions/nearViewport';
+  import { Log } from '$lib/utils/Log';
 
   interface Props {
     /** Encrypted media reference to decrypt and preview. */
@@ -28,6 +29,8 @@
   let { media, onClick, label }: Props = $props();
 
   let blobUrl = $state<string | null>(null);
+  /** The video tile holds its first frame (until then it stays transparent, see the template). */
+  let videoReady = $state(false);
   /** Why the tile has no picture, typed at the throw; the viewer it opens offers the retry. */
   let failure = $state<MediaFailureCause | null>(null);
   /** Bumped to download again (the link came back). */
@@ -114,7 +117,21 @@
     </div>
   {:else if blobUrl}
     {#if media.type === 'video'}
-      <video src={blobUrl} class="h-full w-full object-cover" muted playsinline preload="metadata"
+      <!-- ONE PLAY AFFORDANCE: the overlay below. The engine's own (the Android WebView's grey default
+           poster, drawn inside the element until its first frame) stays hidden by keeping the element
+           transparent until `loadeddata`; `#t=0.1` makes the engine decode that frame at all. -->
+      <video
+        src="{blobUrl}#t=0.1"
+        class="h-full w-full object-cover {videoReady ? '' : 'opacity-0'}"
+        muted
+        playsinline
+        preload="metadata"
+        onloadstart={() => (videoReady = false)}
+        onloadeddata={() => (videoReady = true)}
+        onerror={(e) =>
+          Log.w('SharedMediaThumb', 'the video tile cannot decode its first frame', {
+            code: (e.currentTarget as HTMLVideoElement).error?.code ?? null,
+          })}
       ></video>
       <span class="pointer-events-none absolute inset-0 flex items-center justify-center">
         <VideoRestingPlay size={32} />
