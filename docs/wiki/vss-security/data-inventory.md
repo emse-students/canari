@@ -2,7 +2,7 @@
 
 Part of [the VSS security model](../vss-security-model.md). Every table is in social-service
 (`apps/social-service/src/migrations/`, migrations 222, 233, 234, 237 and 239). The rule behind all of them
-(migration 222): **no time finer than a week and no serial id on a dossier or its entries**, since a timestamp
+(migration 222): **no time finer than a week and no GLOBAL serial id on a dossier or its entries** (per-dossier and per-chain `seq` ordinals exist, they are positions in a log and date nothing), since a timestamp
 beside a report is what would pair it with a person's other traffic.
 
 "Readable" means readable by the server in clear. Ciphertext is stored but not readable.
@@ -42,7 +42,7 @@ no follow-up code, no depositor account for an anonymous deposit, and no private
   ordinary push tables, not VSS tables; the push carries no content ([mechanisms](mechanisms.md#activity-push-content-free)).
   The category id `referent_activity` lives server side and in the store, in no payload.
 - **PDF exports** exist only on the referent's phone; nothing of an export passes through the server.
-- **Backups**: nightly backups hold the rows for their own 14-day rotation, which an erase cannot reach
+- **Backups**: nightly backups hold the rows for their own rotation, which an erase cannot reach. "14 days" is the retention POLICY; a file is deleted at the next daily run after that, so up to about 16 days in practice ([backup](../infrastructure/backup.md))
   (declared in [register row C42](../compliance/register-of-processing.md)).
 - **Account deletion**: `internal/account-erasure.ts` anonymises `vss_dispositifs.rootUserId` and `createdBy`
   and keeps `vss_chain_entries.entry` with a written reason. A deleted referent stays in post until removed.

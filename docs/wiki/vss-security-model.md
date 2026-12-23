@@ -52,7 +52,7 @@ server routes `/api/public/vss/` and `/api/vss/`, and the native key store.
 | **Root** (the salaried referent) | Confirming referents, succession, being a reader of every dossier | Being excluded by a depositor; it also cannot leave without a handover |
 | **Canari administrator** | Creating a scheme and naming its root, in public | Reading anything, joining the team, changing the root (`POST /api/vss/dispositifs` is the only admin route, `GlobalAdminGuard`) |
 | **Canari operator / the server** | Storing ciphertext, serving the chain, enforcing sizes and weeks | The content, the referent list (verified by apps), who a depositor is. Treated as an ADVERSARY by design ([vss-dossiers](protocols/vss-dossiers.md), "The adversaries") |
-| **Hosting layer (managed outside the repository)** | Running the machine and its reverse proxy | Content. It can see network metadata of requests: see the open gap below |
+| **Hosting layer (managed outside the repository)** | Running the machine and its reverse proxy | Content. It can see network metadata of requests, and any host-level network monitoring may too: see the open gap below |
 | Google and Apple (push) | Delivering neutral pushes | Content (the payload carries none) |
 
 ## Threat model
@@ -72,7 +72,7 @@ server routes `/api/public/vss/` and `/api/vss/`, and the native key store.
 5. **Coercion of the depositor to erase**: withdraw is immediate and erases nothing; erase is deferred and
    cancellable from any device with the code ([life cycle](protocols/vss-life-cycle.md)).
 6. **A flood of reports**: a price that rises with the flood, a per-hour wall, per-writer shares in each log.
-7. **Traces at rest**: no access line from Canari's own nginx for these routes, weeks instead of times, no
+7. **Traces at rest, and no address kept for an anonymous deposit in Canari's own services**: no access line from Canari's own nginx for these routes, weeks instead of times, no
    address, no cookie, debug-only app logging that hides every `/vss` path.
 
 ### NOT defended, stated plainly
@@ -94,10 +94,13 @@ Each line names who accepted it and when, or says that no decision exists.
 | A decrypted attachment saved by "Open" sits in the clear in the downloads; a PDF's or video's own metadata is not stripped | Documented, the page tells the user | [vss-attachments](protocols/vss-attachments.md) |
 | A flood that pays the proof of work can fill the 4 GiB attachment cap (reports still pass) | Documented | same |
 | A deleted account stays in post (and in the signed chain) until a referent removes it | Documented | [anonymous path](protocols/vss-dossiers-anonymous-path.md#where-each-part-lives) |
-| An erase reaches the live database only; nightly backups keep the row for their rotation (14 days) | Register C42 | [register](compliance/register-of-processing.md) |
+| An erase reaches the live database only; nightly backups keep the row for their rotation (14 days by policy, up to about 16 in practice) | Register C42 | [register](compliance/register-of-processing.md) |
+| The depositor's browser history keeps the page address (a private window is advised on a shared computer) | Stated in the privacy policy and the depositor's pages | `frontend/src/routes/legal/privacy/+page.svelte`, message `vss_privacy_device` |
+| What an anonymous report says can still let somebody recognise its author (content-based re-identification) | Stated in the privacy policy and the depositor's pages | message `vss_privacy_anonymous` |
+| The depositor's own network can keep their address | Stated in the privacy policy | `frontend/src/routes/legal/privacy/+page.svelte` |
 
 **Known open gap (documented and pending, not an accepted risk)**: the reverse proxy of the hosting layer, managed outside
-this repository, writes an access line (address, time, path) for `/api/public/vss/` and `/vss`. A written request
+this repository, writes an access line (address, time, path) for `/api/public/vss/` and `/vss`, and any host-level network monitoring may see the same metadata. A written request
 to exempt these paths is pending, owed before the first real scheme ([backlog entry](backlog.d/vss-reporting-scheme.md)).
 Until it is granted the promise "no address kept for an anonymous deposit" holds for Canari's own services and not
 for that layer. The first-scheme runbook (#5225) makes the request its step 0 and blocks the announcement on it.

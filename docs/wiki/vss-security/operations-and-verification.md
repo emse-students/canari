@@ -39,7 +39,7 @@ bun .github/scripts/tests/access-log-redaction.test.mjs          # nginx writes 
 cd frontend/src-tauri && cargo test vss                          # the door's decision table
 ```
 
-The server integration specs (`*.integration.spec.ts`) need a database and run in CI.
+**Last run, every command as written, on 2026-12-23** (a Windows workstation): the core 84 passed and 8 ignored; the server 7 suites and 63 tests passed, with 3 suites skipped (the integration specs, `*.integration.spec.ts`, which need a database and run in CI only); the frontend 10 files and 356 tests; the Tauri door 8 tests; the nginx redaction test printed its success line. Not run here: the server integration specs.
 
 | Property | Test (path) |
 | --- | --- |
