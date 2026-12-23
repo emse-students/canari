@@ -36,13 +36,7 @@ import {
   commentMediaOwners,
   postMediaIds,
 } from './post-media-retention.service';
-import {
-  DAY_MS,
-  REEL_EXPIRY_WARNING_DAYS,
-  isExpiredPost,
-  reelLimits,
-  type PostKind,
-} from './reel.constants';
+import { DAY_MS, isExpiredPost, reelLimits, type PostKind } from './reel.constants';
 import { assertReelEditShape } from './reel-rules';
 import { REEL_MEDIA_EXPIRED, type ReelPurgeReason } from '../internal/reel-media';
 import { singleMediaModeOf, singleMediaSql, type SingleMediaMode } from './full-screen-post-sql';
@@ -170,7 +164,6 @@ interface RankedArm {
   banded: boolean;
 }
 import {
-  authorDoorHoldsSql,
   postVisibilityReasonsSql,
   postVisibleToViewerSql,
   readInFeedAudience,
@@ -2437,35 +2430,6 @@ export class PostsService {
   }
 
   /**
-   * THE VIEWER'S SUGGESTED POSTS (engagement WP-7, decision 8), decorated like every feed row: the
-   * ids come from `suggestedPostIds` (the space rule, the feed's block filter, popularity - its note
-   * holds every rule), the rows from the feed's own select, in that order. Not cached: one read per
-   * Mon espace opening, bounded at {@link SUGGESTED_POSTS_MAX}.
-   */
-  async listSuggestedPosts(viewerUserId: string, isAdmin: boolean): Promise<any> {
-    const ids = await suggestedPostIds(
-      this.postRepo.manager,
-      viewerUserId,
-      isAdmin,
-      SUGGESTED_POSTS_MAX
-    );
-    this.logger.debug(`[SUGGESTED_POSTS] ${viewerUserId.slice(0, 8)} ${ids.length} post(s)`);
-    if (ids.length === 0) return [];
-    const blockedIds = await blockedUserIdsFor(this.postRepo.manager, viewerUserId);
-    const bp = blockedIds.length > 0 ? 2 : null;
-    const rows: any[] = await this.postRepo.manager.query(
-      `SELECT ${this.postSelectBody(bp)}
-       FROM posts
-       LEFT JOIN associations assoc ON assoc.id = posts."associationId"
-       WHERE posts.id = ANY($1::uuid[])`,
-      [ids, ...(blockedIds.length > 0 ? [blockedIds] : [])]
-    );
-    const rank = new Map(ids.map((id, i) => [id, i]));
-    rows.sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
-    return this.decorateListRows(rows, viewerUserId, isAdmin);
-  }
-
-  /**
    * A page of raw list rows made into what the client draws: mentions parsed, the authors' names,
    * the republishers, the viewer's context, the comment identities, the linked events, then
    * `shapeListRow` - the decoration of every feed page, and of the suggested posts (WP-7), which are
@@ -4125,39 +4089,5 @@ export class PostsService {
       );
       await this.mediaRetention.release(allMediaIds);
     }
-  }
-
-  /**
-   * The caller's OWN live reels, soonest expiry first, with the signal that tells the client which
-   * ones to offer "save to the gallery" for (decision C6).
-   *
-   * `serverNow` travels with the answer so a phone with a skewed clock draws the right countdown,
-   * and `expiringSoon` is decided HERE from the server's clock, so the one definition of "about to
-   * expire" is `REEL_EXPIRY_WARNING_DAYS` and not a number each client chose. The row carries the
-   * media key and IV - which is why this is the author's route and no one else's: it is what a
-   * client needs to decrypt and save the video before the worker deletes it. Anonymous reels are
-   * included, they are the caller's; an association's reel only while the caller holds its author's
-   * door (`authorDoorHoldsSql`: a membership of the association, 2026-11-14) - a member who left
-   * gets neither its key nor its row. A reel past its expiry is not listed.
-   */
-  async getMyReels(userId: string) {
-    // ONE clock for both questions: the database's. `expiringSoon` and the row filter are computed
-    // by it, so `serverNow` must be too, or a reel could read "soon" against a different instant.
-    const [{ now }]: Array<{ now: Date }> =
-      await this.postRepo.manager.query(`SELECT NOW() AS now`);
-    const reels: Array<Record<string, unknown>> = await this.postRepo.manager.query(
-      `SELECT id, "createdAt", "expiresAt", "durationMs", markdown, images AS media,
-              (("expiresAt" - $3::timestamptz) <= make_interval(days => $2)) AS "expiringSoon"
-         FROM posts
-        WHERE ${authorDoorHoldsSql('posts', '$1')} AND kind = 'reel' AND "expiresAt" > $3::timestamptz
-        ORDER BY "expiresAt" ASC`,
-      [userId, REEL_EXPIRY_WARNING_DAYS, now]
-    );
-    this.logger.debug(`[REEL] own reels of ${userId.slice(0, 8)}: ${reels.length} listed`);
-    return {
-      serverNow: new Date(now).toISOString(),
-      warningWindowDays: REEL_EXPIRY_WARNING_DAYS,
-      reels,
-    };
   }
 }

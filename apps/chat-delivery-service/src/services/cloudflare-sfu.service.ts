@@ -375,40 +375,6 @@ export class CloudflareSfuService {
     );
   }
 
-  /** Closes tracks of this user's own session (`PUT tracks/close`), by their `mid`. */
-  async closeTracks(
-    userId: string,
-    roomId: string,
-    sessionId: string,
-    body: unknown
-  ): Promise<RealtimeAnswer> {
-    const scope = `close room=${roomId} user=${userId}`;
-    await this.calls.assertCloudflareParticipant(userId, roomId, `sfu-${scope}`);
-    await this.assertOwnSession(userId, roomId, sessionId, scope);
-    const b = (body ?? {}) as { tracks?: unknown; sessionDescription?: unknown; force?: unknown };
-    if (
-      !Array.isArray(b.tracks) ||
-      b.tracks.length === 0 ||
-      b.tracks.length > MAX_TRACKS_PER_REQUEST
-    ) {
-      throw new BadRequestException(`tracks must list 1 to ${MAX_TRACKS_PER_REQUEST} mids`);
-    }
-    const tracks = b.tracks.map((t, i) => ({
-      mid: sanitizeQueryValue((t as { mid?: unknown })?.mid, `tracks[${i}].mid`),
-    }));
-    const request: Record<string, unknown> = { tracks, force: b.force === true };
-    if (b.sessionDescription !== undefined) {
-      request.sessionDescription = sessionDescriptionOf(b.sessionDescription, 'sessionDescription');
-    }
-    this.logger.log(`[sfu] ${scope} session=${sessionId} closes ${tracks.length} track(s)`);
-    return this.realtime<RealtimeAnswer>(
-      'PUT',
-      `/sessions/${encodeURIComponent(sessionId)}/tracks/close`,
-      request,
-      scope
-    );
-  }
-
   /**
    * The OTHER participants seated in this room and the tracks each pushed - what the caller may
    * pull. Only a seated participant may read it: the list names sessions, and a session id is what

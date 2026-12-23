@@ -3671,7 +3671,7 @@ describe('ChannelService security hardening', () => {
   });
 
   it('account deletion breaks a tie in rank by what the roles grant, before the user id', async () => {
-    // Custom roles share one rank (`createRole` places each just above the base role), so among
+    // Custom roles share one rank (each ranks just above the base role), so among
     // them the successor is the one whose roles grant the most: rank and user id alone would
     // promote 'aaa'.
     const repos = makeService();

@@ -43,6 +43,12 @@ const CONTAINER_TYPES = new Set(['jsonb', 'json', 'simple-array', 'simple-json']
  * metadata cannot see them. Asserted against the migrations below, in both directions.
  */
 const RAW_TABLES = [
+  // Migration 244's vault of the platform's Lydia credentials: sealed values and the id of the admin
+  // who last changed one (`changedBy`, a column the shared pattern names; see the dispositions in account-erasure.ts) - platform records, not accounts'.
+  'lydia_platform_credentials',
+  'lydia_business_key_status',
+  'lydia_account_events',
+  'lydia_check_runs',
   // The global association categories, read by no code since migration 147 (per-map carte zones)
   // and kept only until their drop: a label, a slug, an order - no account, nothing to erase.
   // Removed from this list BY the drop migration

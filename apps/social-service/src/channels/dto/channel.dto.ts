@@ -58,13 +58,6 @@ export interface CreateWorkspaceInviteDto {
   rotate?: boolean;
 }
 
-export interface CreateRoleDto {
-  workspaceId: string;
-  name: string;
-  priority: number;
-  permissions: string[];
-}
-
 export interface CreateChannelDto {
   workspaceId: string;
   name: string;

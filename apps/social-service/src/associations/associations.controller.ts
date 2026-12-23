@@ -45,7 +45,6 @@ import { ProductsService } from './products.service';
 import { PartnershipsService } from './partnerships.service';
 import { assertInternalSecret } from '../internal/internal-secret.util';
 import { FollowsService } from '../follows/follows.service';
-import { AccountBellsService } from '../follows/account-bells.service';
 import {
   AddMemberDto,
   CreateAssociationDto,
@@ -161,7 +160,6 @@ export class AssociationsController {
     private readonly followsService: FollowsService,
     private readonly userTagService: UserTagService,
     private readonly userProfileService: UserProfileService,
-    private readonly pushMutes: AccountBellsService,
     private readonly spaces: SpacesService
   ) {}
 
@@ -305,16 +303,6 @@ export class AssociationsController {
   @Get('me/following')
   myFollowedAssociations(@Headers('x-user-id') userId: string) {
     return this.followsService.listFollowedAssociations(userId);
-  }
-
-  /**
-   * LEGACY (engagement WP-3, L8): the associations whose bell the caller set to `none`, read from
-   * `account_bells`. Kept for builds older than the bell control - docs/wiki/legacy-compatibility.md.
-   */
-  @UseGuards(NginxAuthGuard)
-  @Get('me/push-mutes')
-  myPushMutes(@Headers('x-user-id') userId: string) {
-    return this.pushMutes.listMuted(userId);
   }
 
   /**
@@ -844,36 +832,6 @@ export class AssociationsController {
   @Get(':id/link-candidates')
   linkCandidates(@Param('id') id: string) {
     return this.service.getCalendarLinkCandidates(id);
-  }
-
-  /**
-   * LEGACY (engagement WP-3, L8): whether the caller's bell on this association is at `none`. A
-   * build older than the bell control asks it - docs/wiki/legacy-compatibility.md.
-   */
-  @UseGuards(NginxAuthGuard)
-  @Get(':id/push-mute')
-  async pushMuteStatus(@Headers('x-user-id') userId: string, @Param('id') id: string) {
-    return { muted: await this.pushMutes.isMuted(userId, id) };
-  }
-
-  /**
-   * LEGACY (engagement WP-3, L8): sets the caller's bell on this association to `none`; the feed is
-   * untouched. Idempotent. Kept for builds older than the bell control.
-   */
-  @UseGuards(NginxAuthGuard)
-  @Put(':id/push-mute')
-  muteAssociationPush(@Headers('x-user-id') userId: string, @Param('id') id: string) {
-    return this.pushMutes.mute(userId, id);
-  }
-
-  /**
-   * LEGACY (engagement WP-3, L8): back to posts and lives (the bell row deleted). Idempotent. Kept for
-   * builds older than the bell control.
-   */
-  @UseGuards(NginxAuthGuard)
-  @Delete(':id/push-mute')
-  unmuteAssociationPush(@Headers('x-user-id') userId: string, @Param('id') id: string) {
-    return this.pushMutes.unmute(userId, id);
   }
 
   /** Returns a single association by its ID. Logged-in callers only - see the note on `list`. */
@@ -2262,14 +2220,19 @@ export class AssociationsController {
   @Post(':id/lydia-complete')
   async markLydiaComplete(
     @Param('id') id: string,
-    @Headers('x-internal-secret') internalSecret: string
+    @Headers('x-internal-secret') internalSecret: string,
+    @Headers('x-actor-id') actor?: string
   ) {
     assertInternalSecret(internalSecret);
     const vendorToken = await this.service.lydiaVendorTokenOf(id);
     if (!vendorToken) {
       throw new BadRequestException(associationRefusal('LYDIA_ACCOUNT_NOT_LINKED'));
     }
-    await this.productsService.markLydiaReady(vendorToken, 'admin', { path: 'admin', id });
+    await this.productsService.markLydiaReady(vendorToken, 'admin', {
+      path: 'admin',
+      id,
+      actor: actor?.slice(0, 64),
+    });
   }
 
   /** Unlinks the association's Lydia Business; called internally by core-service. */

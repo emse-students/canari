@@ -5,7 +5,7 @@
  * followed account never learns it.
  *
  * On social-service under `/api/posts/me/bells/...`, the caller's own row. It replaced the
- * association's push mute (`/api/associations/:id/push-mute`, kept server-side for older builds).
+ * association's push mute (`/api/associations/:id/push-mute`, removed server-side 2026-12-23).
  */
 import { socialRequest } from '$lib/posts/api';
 import { Log } from '$lib/utils/Log';

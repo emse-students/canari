@@ -14,6 +14,10 @@ import { signLydiaParams } from './lydia-signature';
 import { PaymentService } from './payment.service';
 import type { LydiaCallbackVerdict } from './lydia-callback-verification';
 import type { PlatformService } from '../platform/platform.service';
+import { LydiaCredentialsService } from './lydia-credentials.service';
+
+const recheck = jest.fn().mockResolvedValue(undefined);
+const credentialsStub = { recheckAfterBadCallback: recheck } as unknown as LydiaCredentialsService;
 
 jest.mock('axios');
 const mockedAxios = axios as jest.Mocked<typeof axios>;
@@ -27,7 +31,7 @@ function makeController(verdict: LydiaCallbackVerdict) {
   const paymentService = {
     verifyLydiaRequestCallback: jest.fn().mockResolvedValue(verdict),
   } as unknown as PaymentService;
-  return new PaymentWebhookController(paymentService);
+  return new PaymentWebhookController(paymentService, credentialsStub);
 }
 
 const VERIFIED: LydiaCallbackVerdict = { verified: true, vendorToken: VENDOR };
@@ -50,6 +54,35 @@ describe('PaymentWebhookController.handleLydiaRequestCallback', () => {
     );
   });
 
+  it('a callback that fails its signature asks for ONE re-check of the Business it names', async () => {
+    recheck.mockClear();
+    const controller = makeController(REFUSED);
+    await expect(
+      controller.handleLydiaRequestCallback('confirm', {
+        request_id: 'r1',
+        order_ref: 'form:sub-1',
+        vendor_token: VENDOR,
+        sig: 'bad-sig',
+      })
+    ).rejects.toThrow(/Invalid signature/);
+    expect(recheck).toHaveBeenCalledTimes(1);
+    expect(recheck).toHaveBeenCalledWith(VENDOR);
+  });
+
+  it('a callback refused for another reason than a mismatch re-checks nothing', async () => {
+    recheck.mockClear();
+    const controller = makeController({ verified: false, reason: 'no-key' });
+    await expect(
+      controller.handleLydiaRequestCallback('confirm', {
+        request_id: 'r1',
+        order_ref: 'form:sub-1',
+        vendor_token: VENDOR,
+        sig: 'bad-sig',
+      })
+    ).rejects.toThrow(/Invalid signature/);
+    expect(recheck).not.toHaveBeenCalled();
+  });
+
   it('rejects a callback with an invalid signature, without touching social-service', async () => {
     const controller = makeController(REFUSED);
     await expect(
@@ -67,7 +100,7 @@ describe('PaymentWebhookController.handleLydiaRequestCallback', () => {
       verifyLydiaRequestCallback: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')),
     } as unknown as PaymentService;
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    const controller = new PaymentWebhookController(paymentService);
+    const controller = new PaymentWebhookController(paymentService, credentialsStub);
     await expect(
       controller.handleLydiaRequestCallback('confirm', { request_id: 'r1', sig: 's' })
     ).rejects.toThrow(/verification unavailable/);
@@ -341,7 +374,10 @@ describe('POST /api/payments/lydia-request-callback - the Business key, measured
     } as unknown as PlatformService;
     const moduleRef = await Test.createTestingModule({
       controllers: [PaymentWebhookController],
-      providers: [{ provide: PaymentService, useValue: new PaymentService(platformService) }],
+      providers: [
+        { provide: PaymentService, useValue: new PaymentService(platformService) },
+        { provide: LydiaCredentialsService, useValue: credentialsStub },
+      ],
     }).compile();
     app = moduleRef.createNestApplication();
     app.use(bodyParser.json());
@@ -523,11 +559,16 @@ describe('POST /api/payments/lydia-business-webhook - VALIDATED marks ready, not
       .map((name) => [name, jest.fn()])
   );
   const lines: string[] = [];
+  /** The account's journal (social-service's vault): every KNOWN business webhook is told to it. */
+  const recordWebhook = jest.fn().mockResolvedValue(undefined);
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
       controllers: [PaymentWebhookController],
-      providers: [{ provide: PaymentService, useValue: paymentService }],
+      providers: [
+        { provide: PaymentService, useValue: { ...paymentService, vault: { recordWebhook } } },
+        { provide: LydiaCredentialsService, useValue: credentialsStub },
+      ],
     }).compile();
     app = moduleRef.createNestApplication({ logger: false });
     app.use(bodyParser.json());
@@ -604,6 +645,18 @@ describe('POST /api/payments/lydia-business-webhook - VALIDATED marks ready, not
     ['a malformed vendor_token', { vendor_token: 'has a space', event: 'BUSINESS_VALIDATED' }],
     ['an empty body', {}],
   ];
+
+  it('journals every known business webhook, validated or not, and no malformed one', async () => {
+    recordWebhook.mockClear();
+    await asMultipart({ vendor_token: VENDOR, event: 'BUSINESS_UNVALIDATED' });
+    await asMultipart({ vendor_token: VENDOR, event: 'BUSINESS_VALIDATED' });
+    await asMultipart({ vendor_token: VENDOR, event: 'BUSINESS_DELETED' });
+    await asMultipart({ vendor_token: 'has a space', event: 'BUSINESS_VALIDATED' });
+    expect(recordWebhook.mock.calls).toEqual([
+      [VENDOR, 'BUSINESS_UNVALIDATED'],
+      [VENDOR, 'BUSINESS_VALIDATED'],
+    ]);
+  });
 
   it.each(inert)('%s (multipart): 200, and nothing changes', async (_label, fields) => {
     const res = await asMultipart(fields);
