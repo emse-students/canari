@@ -179,10 +179,15 @@ export function revokeRaceOwn({ held, status, expected, targetOf, allowed, seate
  *
  * WHY THE TWO COUNTS ARE SCOPED (read on `1.12.2-alpha.6`, 2026-12-23): a test account keeps every
  * device a past run minted and abandoned, and a grant Adds ALL of a person's devices, so the subject
- * held eleven `pending` rows that never load and the tree held a leaf for each. Expecting every row
+ * held eleven `pending` rows that never load (12 rows of the subject in all; the group's other 11 rows
+ * are abandoned and live devices of the other accounts) and the tree held a leaf for each. Expecting every row
  * `active` and a leaf per ACTIVE device failed a clean run (23 leaves, 4 active). A `pending` row is
  * a leaf awaiting its Welcome and is counted as one; only the devices the run itself drove must be
  * `active`. A row in any other status holds no leaf and is not counted.
+ *
+ * THE LEAF CHECK IS A COUNT ONLY: a stale leaf of a pending seat, or a stray leaf that happens to cancel
+ * a pending seat holding no leaf, passes. Until leaf identities (`window.__canariMlsLeaves`) are compared
+ * with the server's seats one by one, "no stale leaf" means "no extra leaf", not "the right leaves".
  *
  * @param {object} c
  * @param {number} c.grantFirstCycles cycles whose grant was accepted (2xx)

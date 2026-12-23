@@ -30,6 +30,9 @@ export function mlsEpochsOf(svc: EpochSource): Record<string, number> {
  * seats, and the roster check only logs a count. A read-only dump settles it (reading owed:
  * "a key-group grant racing a kick"). Identities are ids, never key material; an unreadable group
  * answers an empty list, logged, so a missing tree is never read as "nobody holds a leaf".
+ *
+ * It puts `userId:deviceId` identities within reach of page scripts; those scripts can already read
+ * the same ids from the app's own state and API, so it grants no new access.
  */
 export async function mlsLeavesOf(svc: LeafSource, groupId: string): Promise<string[]> {
   console.debug(`[MLS] leaf dump requested for group ${groupId.slice(0, 8)}`);

@@ -1482,8 +1482,16 @@ const ROW_RULES = [
   {
     name: 'an Add refused whole at the gate: the commit',
     tag: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT (admit_refused|committer_not_on_roster) /,
-    shape: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT admit_refused group=\S+ baseEpoch=\d+ users=[0-9a-f]{1,8}(,[0-9a-f]{1,8})* - (key group: )?the commit would give them a leaf no seat holds; nothing advanced$/,
-    rows: ['ADM-3', 'ADM-6', 'ADM-10', 'RM-5'],
+    shape: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT admit_refused group=\S+ baseEpoch=\d+ users=[0-9a-f]{1,8}(,[0-9a-f]{1,8})* - the commit would give them a leaf no seat holds; nothing advanced$/,
+    rows: ['ADM-3', 'ADM-6', 'ADM-10'],
+  },
+  // The KEY GROUP's whole-commit refusal carries a "key group:" tail and belongs to RM-5 alone: the
+  // conversation rows above must never take it.
+  {
+    name: 'a key group Add refused whole at the gate: the commit',
+    tag: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT admit_refused /,
+    shape: /\[COMMIT\]\[commit-[0-9a-f]+\] REJECT admit_refused group=\S+ baseEpoch=\d+ users=[0-9a-f]{1,8}(,[0-9a-f]{1,8})* - key group: the commit would give them a leaf no seat holds; nothing advanced$/,
+    rows: ['RM-5'],
   },
   // A KEY GROUP'S GATE (a private salon's distribution group, 2026-12-22): the same whole-commit refusal,
   // narrated per device first (`ADMIT_REFUSED ... reason=`) and then as the commit's `REJECT admit_refused`
