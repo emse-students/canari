@@ -1,8 +1,10 @@
-## P2 - Reading owed - iOS: the header pill of a named group draws its picture
+## P2 - Reading deferred to 1.12.3 - iOS: the header pill of a named group draws its picture
 
-target: 1.12.2
+target: 1.12.3
 
 _2026-12-21: retargeted from `1.12.1` by the owner: the bench iPhone was off that evening and the stable shipped read on the Mi 9T and dev ([decision](../decisions/2026-12-21/stable-1-12-1-without-the-iphone.md)). Not a regression._
+
+_2026-12-23: deferred again, to `1.12.3`, by the lead: the bench iPhone was still not connected ([decision](../decisions/2026-12-23/stable-1-12-2-deferred-readings.md)). Not a regression._
 reading-bucket: E
 reading-when: next-alpha
 reading-procedure: On the bench iPhone, signed in, open a named group that has a picture: the glass pill shows the picture (light and dark) beside the name, and so does the list row; a named group with no picture and an unnamed group are unchanged. On the Mi 9T, the same named group shows its picture in the chat header. PASS on both deletes this entry. A list row falling back to initials while the picture exists means the media server refused CORS for the WebView origin (the image failed in CORS mode): read the response headers of one public media URL.

@@ -1,8 +1,10 @@
-## P2 - Reading owed - Android: a background admission that cannot run is kept and replayed once, never dropped
+## P2 - Reading deferred to 1.12.3 - Android: a background admission that cannot run is kept and replayed once, never dropped
 
-target: 1.12.2
+target: 1.12.3
 
 _2026-12-21: retargeted from `1.12.1` by the lead (not a regression: the mechanism is new in 1.12.1 and its unit tests pass). The reading needs the API withheld from ONE device while its push channel stays up; the Mi 9T cannot do that without root, and the rig has no per-device proxy yet. The missing gate is that proxy in `tools/cross-client-harness` (answers held for one device id), planned with this entry._
+
+_2026-12-23: deferred again, to `1.12.3`, by the lead: the rig still has no per-device proxy ([decision](../decisions/2026-12-23/stable-1-12-2-deferred-readings.md)). Not a regression._
 reading-bucket: D
 reading-when: next-alpha
 reading-procedure: On the Mi 9T (dev, `push_mode = wake`), sign a NEW device of the account in on the web while the Mi's app sits in the background with 5 or more groups waiting. (1) COLD process (force-stop the app first), API blocked (airplane mode with FCM kept up, or a blocked host): each `welcome_request_pending` wake logs `add-lock not acquired ... Unreachable -> kept for a replay by the next event` and `kept for a replay`, never `left to the foreground` for it. Restore the network: `[PUSH_WAKE] replay pass source=network` then `replay HANDLED` per kept request, and the device is admitted in those groups from the background. (2) WARM process (open the app, send it to the background, repeat the mint): the lines read `WARM_PROCESS ... kept`, the app's own open admits the device, and a later push shows `replay COLD_ONLY` at DEBUG with NO envelope fetch per held copy. (3) THE HERD CHECK, with 5 or more copies held and 3 pushes sent in a row: ONE `processWelcomeRequestBackground: run start group=` line per held copy (printed after the claim, so a skipped copy prints none; the `welcome_request_pending -> groupId=` line is printed BEFORE the claim and is not what to count), the others log `already on the lane in this process -> not queued again` or `replay IN_FLIGHT`; no `excessive cpu` kill. PASS is all three; a request lost (no kept line and no admission) or two runs of one copy during a burst fails it and is a P2 of its own.
