@@ -46,7 +46,7 @@ is not a caller. A candidate covers a route when:
    argument (`deliveryUrl('internal/push/notify')`), or the word handed to one of the few helpers whose base
    lives in another file (`BASED_HELPERS` in the lib: `deliveryPost('row-health')`, the Android
    `postPushSecretJson`, the PIN client's `route:`, the Cloudflare proxy's `call('PUT', 'renegotiate')`,
-   `restoreUrl(...)`, core-service's `(associationId, 'lydia-...')`);
+   `restoreUrl(...)`, core-service's `(associationId, 'lydia-...')` and `internalLydiaCredentialsUrl(...)`);
 4. it joins a literal base and a literal tail of the SAME file (`${origin}/api/vss` with `json('dispositifs')`,
    or `${base}${path}` with a `/${id}/parts/${n}` tail).
 
