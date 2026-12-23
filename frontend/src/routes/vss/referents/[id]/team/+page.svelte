@@ -8,6 +8,7 @@
   import ShownCode from '$lib/components/vss/referent/ShownCode.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import CheckboxGroup from '$lib/components/ui/CheckboxGroup.svelte';
+  import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
   import { Log } from '$lib/utils/Log';
@@ -22,6 +23,7 @@
     spaceFailure,
   } from '$lib/vss/referent/wording';
   import { signedName } from '$lib/vss/wording';
+  import { fingerprintOf, groupedHex, shortFingerprint, type Fingerprint } from '$lib/vss/pinText';
 
   /**
    * THE TEAM, judged on this phone from the signed chain: who is in post, what waits for a second
@@ -205,6 +207,35 @@
     await run({ kind: 'remove-own-device', device });
   }
 
+  /**
+   * THE FINGERPRINT the root compares with the pin tool's output before a release carries it
+   * (docs/wiki/vss-first-scheme.md). Computed from the served chain, and shown only when the checkpoint
+   * agrees with the head this phone judged: a disagreement is logged and nothing is drawn.
+   */
+  let fingerprint = $state<Fingerprint | null>(null);
+  $effect(() => {
+    const length = view?.length;
+    const head = view?.head;
+    const chain = team.served;
+    if (!length || !head || chain.length < length) {
+      fingerprint = null;
+      return;
+    }
+    void fingerprintOf(id, chain, length).then(
+      (f) => {
+        if (f.hash === head) fingerprint = f;
+        else {
+          Log.d(
+            'VSS',
+            'the served chain does not hash to the head this phone judged: no fingerprint'
+          );
+          fingerprint = null;
+        }
+      },
+      (e) => Log.d('VSS', 'the fingerprint could not be computed', e)
+    );
+  });
+
   onMount(() => void load());
 </script>
 
@@ -276,6 +307,25 @@
           </Button>
         {/if}
       </section>
+
+      {#if fingerprint}
+        <section class="space-y-2" data-testid="vss-fingerprint">
+          <div class="flex items-center gap-1">
+            <h2 class="text-text-main font-bold">{m.vss_ref_pin_title()}</h2>
+            <InfoTip label={m.vss_ref_pin_title()} text={m.vss_ref_pin_tip()} />
+          </div>
+          <p class="text-text-main font-mono text-sm break-words select-all">
+            {shortFingerprint(fingerprint)}
+          </p>
+          <details class="text-text-muted text-xs">
+            <summary>{m.vss_ref_pin_full()}</summary>
+            <p class="font-mono break-words select-all">{groupedHex(fingerprint.genesis)}</p>
+            <p class="font-mono break-words select-all">
+              {fingerprint.length} - {groupedHex(fingerprint.hash)}
+            </p>
+          </details>
+        </section>
+      {/if}
 
       {#if view.proposals.length > 0}
         <section class="space-y-3">

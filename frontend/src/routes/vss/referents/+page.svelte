@@ -8,6 +8,7 @@
   import EmptyState from '$lib/components/shared/EmptyState.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import Toggle from '$lib/components/ui/Toggle.svelte';
+  import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import { notificationPreferences } from '$lib/stores/notificationPreferences.svelte';
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
@@ -76,13 +77,14 @@
    * it on asks the account's own stored set, like every other switch.
    */
   let activityFailed = $state(false);
-  const activityOn = $derived(notificationPreferences.isPushEnabled('referent_activity'));
+  /** ON unless the account switched it off: a referent who never chose is told (owner, 2026-12-23). */
+  const activityOn = $derived(notificationPreferences.isEnabled('referent_activity'));
 
   async function toggleActivity(): Promise<void> {
     activityFailed = false;
-    const on = !notificationPreferences.isPushEnabled('referent_activity');
+    const on = !notificationPreferences.isEnabled('referent_activity');
     Log.d('VSS', `the activity push is switched ${on ? 'on' : 'off'}`);
-    const ok = await notificationPreferences.setPushEnabled('referent_activity', on);
+    const ok = await notificationPreferences.setEnabled('referent_activity', on);
     if (!ok) Log.d('VSS', 'the activity push switch was not saved');
     activityFailed = !ok;
   }
@@ -127,13 +129,17 @@
     </ul>
   {/if}
   <div class="mt-6" data-testid="vss-activity-switch">
-    <Toggle
-      layout="row"
-      checked={activityOn}
-      label={m.vss_ref_activity_label()}
-      hint={m.vss_ref_activity_hint()}
-      onchange={() => void toggleActivity()}
-    />
+    <div class="flex items-center gap-1">
+      <div class="flex-1">
+        <Toggle
+          layout="row"
+          checked={activityOn}
+          label={m.vss_ref_activity_label()}
+          onchange={() => void toggleActivity()}
+        />
+      </div>
+      <InfoTip label={m.vss_ref_activity_label()} text={m.vss_ref_activity_hint()} />
+    </div>
     {#if activityFailed}
       <p class="text-red-err mt-2 text-sm" role="alert">{m.vss_ref_activity_error()}</p>
     {/if}

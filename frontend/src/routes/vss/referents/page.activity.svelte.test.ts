@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
- * THE REFERENTS' HOME DRAWS THE ONE SWITCH of the neutral "new activity" push (owner, 2026-12-19): off
- * until turned on, and turning it on writes only the opt-in push of `referent_activity`.
+ * THE REFERENTS' HOME DRAWS THE ONE SWITCH of the neutral "new activity" push (owner, 2026-12-19): ON
+ * until switched off (owner, 2026-12-23), and switching it off writes it into the disabled set.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, tick, unmount } from 'svelte';
@@ -57,19 +57,32 @@ afterEach(() => {
 });
 
 describe('the referents home - the activity push switch', () => {
-  it('is drawn off by default, with the neutral wording', async () => {
+  it('is drawn ON when the account never chose, with the neutral wording', async () => {
     component = mount(Page, { target: document.body });
     await settle();
-    expect(checkbox().checked).toBe(false);
+    expect(checkbox().checked).toBe(true);
     expect(document.body.textContent).toContain(m.vss_ref_activity_label());
   });
 
-  it('writes only the opt-in of referent_activity when turned on', async () => {
+  it('writes the off into the disabled set when switched off', async () => {
     component = mount(Page, { target: document.body });
     await settle();
     checkbox().click();
     await settle();
-    expect(prefs.saveDisabledCategories).toHaveBeenLastCalledWith([], [], ['referent_activity']);
+    expect(prefs.saveDisabledCategories).toHaveBeenLastCalledWith(['referent_activity'], [], []);
+  });
+
+  it('keeps an explicit off off', async () => {
+    prefs.fetchNotificationPreferences.mockResolvedValue({
+      disabled: ['referent_activity'],
+      unknownDisabled: [],
+      pushEnabled: [],
+      groupLevels: {},
+      groupCalls: {},
+    });
+    component = mount(Page, { target: document.body });
+    await settle();
+    expect(checkbox().checked).toBe(false);
   });
 
   it('says so and puts the switch back when the write fails', async () => {
@@ -78,7 +91,7 @@ describe('the referents home - the activity push switch', () => {
     await settle();
     checkbox().click();
     await settle();
-    expect(checkbox().checked).toBe(false);
+    expect(checkbox().checked).toBe(true);
     expect(document.body.textContent).toContain(m.vss_ref_activity_error());
   });
 });

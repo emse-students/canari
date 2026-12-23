@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import Button from '$lib/components/ui/Button.svelte';
   import { m } from '$lib/paraglide/messages';
   import { showConfirm } from '$lib/stores/confirm.svelte';
@@ -39,7 +40,7 @@
 <div class="space-y-4" data-testid="vss-life">
   <p class="text-text-main text-sm font-medium">{stateText(view, own.weeks, nameOf)}</p>
   {#if view.state === 'closed'}
-    <p class="text-text-muted text-sm">{m.vss_life_retention_hint({ years })}</p>
+    <InfoTip label={m.vss_info_label()} text={m.vss_life_retention_hint({ years })} />
   {/if}
   {#if erase}
     <p class="text-red-err text-sm font-medium" role="status">{erase}</p>
@@ -49,7 +50,7 @@
   {:else}
     {#if view.state === 'received' || view.state === 'taken'}
       <div>
-        <p class="text-text-muted mb-2 text-sm">{m.vss_life_withdraw_hint()}</p>
+        <InfoTip label={m.vss_info_label()} text={m.vss_life_withdraw_hint()} />
         <Button variant="secondary" disabled={busy} onclick={() => void withdraw()}>
           {m.vss_life_withdraw_button()}
         </Button>
@@ -75,7 +76,7 @@
         {m.vss_life_consent_revoke_button()}
       </Button>
     {:else}
-      <p class="text-text-muted mb-2 text-sm">{m.vss_life_consent_hint()}</p>
+      <InfoTip label={m.vss_info_label()} text={m.vss_life_consent_hint()} />
       <Button
         variant="secondary"
         disabled={busy}

@@ -13,6 +13,12 @@ describe('a refusal of the server, in words', () => {
     expect(told).not.toBe(m.vss_error_generic());
   });
 
+  it('tells a scheme this release does not pin as "not open yet", never as an unverifiable list', () => {
+    const told = failureMessage(new VssError('not-pinned'));
+    expect(told).toBe(m.vss_error_not_pinned());
+    expect(told).not.toBe(m.vss_error_untrusted());
+  });
+
   it('gives each refusal of a life cycle write its own words, never the generic retry', () => {
     const generic = m.vss_error_generic();
     const told = [

@@ -106,6 +106,16 @@ describe('NotificationPreferencesController', () => {
     expect(manager.query).not.toHaveBeenCalled();
   });
 
+  it('drops the referents push from enabled instead of refusing it: it is on by default now (2026-12-23)', async () => {
+    const r = await controller.put(
+      'u1',
+      { disabled: [], enabled: ['suggestions', 'referent_activity'] },
+      '1.12.2'
+    );
+    expect(r.enabled).toEqual(['suggestions']);
+    expect(merged()[3]).toBe('["suggestions"]');
+  });
+
   it('keeps the stored choice for every category a headerless build (up to 1.6.9) cannot name', async () => {
     await controller.put('u1', { disabled: ['posts'], enabled: ['suggestions'] });
     expect(merged()[2]).toEqual([

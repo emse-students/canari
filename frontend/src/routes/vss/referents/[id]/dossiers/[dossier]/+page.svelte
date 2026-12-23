@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InfoTip from '$lib/components/ui/InfoTip.svelte';
   import { onMount } from 'svelte';
   import { RefreshCw } from '@lucide/svelte';
   import { page } from '$app/state';
@@ -227,7 +228,7 @@
         data-testid="vss-notes"
       >
         <h2 class="text-text-main font-bold">{m.vss_ref_notes_title()}</h2>
-        <p class="text-text-muted text-sm" role="note">{m.vss_ref_notes_hint()}</p>
+        <InfoTip label={m.vss_info_label()} text={m.vss_ref_notes_hint()} />
         {#if notes.lost}<p class="text-red-err text-sm" role="alert">
             {m.vss_ref_server_lost()}
           </p>{/if}

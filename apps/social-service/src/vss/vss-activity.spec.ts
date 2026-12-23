@@ -57,8 +57,8 @@ describe('VssActivityService', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
-  it('pushes the neutral content, and only to the accounts that opted in', async () => {
-    query.mockResolvedValue([{ userId: 'bob' }]);
+  it('pushes the neutral content, and only to the accounts that did not switch it off (unset means on)', async () => {
+    query.mockResolvedValue([{ r: 'bob' }]);
     await service.tell(['ana', 'bob']);
     expect(query.mock.calls[0][1]).toEqual([['ana', 'bob'], 'referent_activity']);
     expect(notifyContent).toHaveBeenCalledTimes(1);
@@ -75,16 +75,16 @@ describe('VssActivityService', () => {
     expect(notifyContent).not.toHaveBeenCalled();
   });
 
-  it('never throws: a failed opt-in read tells nobody and says so, without an account', async () => {
+  it('never throws: a failed preference read tells nobody and says so, without an account', async () => {
     query.mockRejectedValue(new Error('db down for ana'));
     await expect(service.tell(['ana'])).resolves.toBeUndefined();
     expect(notifyContent).not.toHaveBeenCalled();
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('opt-in read failed'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('preference read failed'));
     expect(String(warn.mock.calls[0][0])).not.toContain('ana');
   });
 
   it('a failed push does not silence the next account, and is logged', async () => {
-    query.mockResolvedValue([{ userId: 'ana' }, { userId: 'bob' }]);
+    query.mockResolvedValue([{ r: 'ana' }, { r: 'bob' }]);
     notifyContent.mockRejectedValueOnce(new Error('boom'));
     await expect(service.tell(['ana', 'bob'])).resolves.toBeUndefined();
     expect(notifyContent).toHaveBeenCalledTimes(2);

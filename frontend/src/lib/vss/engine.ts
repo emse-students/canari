@@ -4,7 +4,9 @@ import { loadMlsWasmModule, type MlsWasmBindings } from '$lib/mls-client/mlsWasm
 
 /**
  * The refusals of the rules' core (`mls-core/src/vss/mod.rs`, `VssError::code`), and those of this side:
- * - `untrusted`: a scheme no pin vouches for that is no demonstration;
+ * - `untrusted`: a chain that is not the one this release pins, or that holds a fault;
+ * - `not-pinned`: a scheme that is no demonstration and that this release does not pin yet (its root's
+ *   fingerprint ships in a later release): nothing is wrong, it only is not open to this app;
  * - `document`: a text that is not the one the referents signed;
  * - `dropped`: the server said yes, and what was sent is not in the log it serves;
  * - `stuck`: a log still owes the very act just written into it (a referent's upkeep stops there);
@@ -42,6 +44,7 @@ export type VssRefusalCode =
   | 'would-be-void'
   | 'randomness'
   | 'untrusted'
+  | 'not-pinned'
   | 'document'
   | 'dropped'
   | 'stuck'

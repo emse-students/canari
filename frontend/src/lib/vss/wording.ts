@@ -21,6 +21,7 @@ export function failureMessage(e: unknown): string {
   if (e instanceof VssError) {
     if (e.code === 'would-be-void') return m.vss_error_would_be_void();
     if (e.code === 'update-required') return m.vss_error_update();
+    if (e.code === 'not-pinned') return m.vss_error_not_pinned();
     if (e.code === 'bad-code') return m.vss_error_bad_code();
     if (e.code === 'dropped') return m.vss_error_dropped();
     if (e.code === 'readers-changed') return m.vss_error_readers_changed();

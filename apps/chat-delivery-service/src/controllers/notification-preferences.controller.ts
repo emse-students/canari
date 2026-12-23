@@ -25,6 +25,9 @@ import {
   type NotificationCategory,
 } from '../services/push-category';
 import { CLIENT_VERSION_HEADER } from '../utils/app-version';
+
+/** The id builds 1.12.0 to 1.12.2 send in `enabled`, from when the referents' push was opt-in. */
+const LEGACY_OPT_IN_REFERENT_ACTIVITY = 'referent_activity';
 import {
   readGroupCallPermissionsStrict,
   readGroupNotificationLevelsStrict,
@@ -177,7 +180,11 @@ export class NotificationPreferencesController {
     }
     let pushEnabled: NotificationCategory[] | undefined;
     if (body.enabled !== undefined) {
-      const asked: unknown[] = Array.isArray(body.enabled) ? body.enabled : [null];
+      // A build of 1.12.0 to 1.12.2 still names `referent_activity` here (it was opt-in then): it is
+      // ON by default now, so that id is dropped, never refused - the save would otherwise fail.
+      const asked: unknown[] = (Array.isArray(body.enabled) ? body.enabled : [null]).filter(
+        (c) => c !== LEGACY_OPT_IN_REFERENT_ACTIVITY
+      );
       pushEnabled = [...new Set(asked.filter(isNotificationCategory).filter(isOptInCategory))];
       if (pushEnabled.length !== new Set(asked).size) {
         throw new BadRequestException(

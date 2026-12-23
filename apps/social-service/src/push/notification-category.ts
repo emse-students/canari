@@ -23,12 +23,7 @@ const logger = new Logger('NotificationCategory');
  */
 
 /** chat-delivery's `OPT_IN_CATEGORIES`: never PUSHED until the account turns the push on. */
-export const OPT_IN_CATEGORIES = [
-  'suggestions',
-  'booking_managers',
-  'referent_activity',
-  'gallery',
-] as const;
+export const OPT_IN_CATEGORIES = ['suggestions', 'booking_managers', 'gallery'] as const;
 
 /**
  * A NEW BOOKING TOLD TO THE PEOPLE WHO MANAGE ITS SPACE (owner, 2026-12-13, docs/wiki/decisions/
@@ -40,8 +35,9 @@ export const BOOKING_MANAGERS_CATEGORY = 'booking_managers';
 
 /**
  * THE NEUTRAL "NEW ACTIVITY" TOLD TO A VSS DOSSIER'S REFERENTS (owner, 2026-12-19, charter principle 3,
- * docs/wiki/vss-referents-space.md). OFF until the account turns it on, a SINGLE switch and PUSH ONLY:
- * nothing is written to the bell, and the id appears in no payload (it names the switch, server side).
+ * docs/wiki/vss-referents-space.md). ON until the account switches it off (owner, 2026-12-23: opt-out,
+ * so a referent who never chose is told; an explicit off is a `"disabledCategories"` entry), a SINGLE
+ * switch and PUSH ONLY: nothing is written to the bell, and the id appears in no payload.
  */
 export const REFERENT_ACTIVITY_CATEGORY = 'referent_activity';
 
@@ -101,6 +97,29 @@ export async function recipientsOptedIn(
   const on = new Set(rows.map((row) => row.userId));
   const kept = recipients.filter((id) => on.has(id));
   logger.debug(`[NOTIFY] category=${category}: ${kept.length} of ${recipients.length} opted in`);
+  return kept;
+}
+
+/**
+ * `recipients` minus every reader who switched `category` off (its `"disabledCategories"` lists it): the
+ * reading of a category that is ON by default. An account with no row is kept. THROWS on a failed read:
+ * the caller then tells nobody rather than everybody.
+ */
+export async function recipientsNotSwitchedOff(
+  manager: Pick<EntityManager, 'query'>,
+  category: string,
+  recipients: readonly string[]
+): Promise<string[]> {
+  if (recipients.length === 0) return [];
+  const rows: { r: string }[] = await manager.query(
+    `SELECT r FROM unnest($1::varchar[]) r WHERE NOT ${inAppCategoryOffSql('r', '$2::text')}`,
+    [[...recipients], category]
+  );
+  const on = new Set(rows.map((row) => row.r));
+  const kept = recipients.filter((id) => on.has(id));
+  logger.debug(
+    `[NOTIFY] category=${category}: ${kept.length} of ${recipients.length} not switched off`
+  );
   return kept;
 }
 

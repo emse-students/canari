@@ -46,6 +46,8 @@ What it does NOT cover, stated as plainly:
 
 ## Dispositifs - the unit of everything
 
+The steps from creating the first real one to opening it: [vss-first-scheme](vss-first-scheme.md).
+
 A **dispositif** is one reporting scheme: its referent chain, its form, its emergency resources, its
 acknowledgement text and its dossiers. The model is multi-dispositif from the start; ONE is created,
 for the student association of the Saint-Etienne campus. Another campus gets its own without a
