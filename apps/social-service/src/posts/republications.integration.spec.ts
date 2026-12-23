@@ -292,48 +292,70 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
   });
 
   describe('the pull: an association republishes what its publisher sees', () => {
-    it('refuses a post the actor cannot see, even with the right to publish (404)', async () => {
-      // bGa publishes for A2 but is in Gardanne; P1 reaches ICM Saint-Etienne only.
-      await expect(republications.republish(P(1), A2, 'bGa', false)).rejects.toBeInstanceOf(
-        NotFoundException
+    /** Undoes a republication a test made, so the next one starts from the seeded rows. */
+    const unrepublish = async (post: string, asso: string) => {
+      await q(`DELETE FROM post_republications WHERE "postId" = $1 AND "associationId" = $2`, [
+        post,
+        asso,
+      ]);
+      await q(`DELETE FROM post_told WHERE "postId" = $1`, [post]);
+    };
+
+    it('republishes a post the actor holds only BY ITS LINK, given the right to publish (owner, 2026-12-23)', async () => {
+      // bGa publishes for A2 but is in Gardanne; P1 reaches ICM Saint-Etienne only - and since the
+      // link door (post-link-door.integration.spec.ts) the by-id write opens to any signed-in reader.
+      expect(await sees(P(1), 'bGa')).toBe(false);
+      try {
+        await expect(republications.republish(P(1), A2, 'bGa', false)).resolves.toMatchObject({
+          postId: P(1),
+        });
+      } finally {
+        await unrepublish(P(1), A2);
+      }
+    });
+
+    it('refuses the same post to an actor with no right to publish as the association (403, not a 404)', async () => {
+      // The door opens the POST, never the association: the right to publish is its own check.
+      await expect(republications.republish(P(1), A2, 'cGa', false)).rejects.toBeInstanceOf(
+        ForbiddenException
       );
     });
 
-    it("a platform admin republishes only what they see as an ordinary reader: the by-id read is moderation's (2026-11-14)", async () => {
+    it("a platform admin republishes as an ordinary reader: the by-id read is moderation's, so only the link door opens a post outside their audience (2026-11-14, 2026-12-23)", async () => {
       // bGa, made a platform admin: still in Gardanne, still outside P1's audience.
       await q(`UPDATE users SET admin = true WHERE id = 'bGa'`);
       try {
-        await expect(republications.republish(P(1), A2, 'bGa', true)).rejects.toBeInstanceOf(
-          NotFoundException
-        );
-        expect(
-          await q(
-            `SELECT 1 FROM post_republications WHERE "postId" = $1 AND "associationId" = $2`,
-            [P(1), A2]
-          )
-        ).toEqual([]);
+        await expect(republications.republish(P(1), A2, 'bGa', true)).resolves.toMatchObject({
+          postId: P(1),
+        });
       } finally {
+        await unrepublish(P(1), A2);
         await q(`UPDATE users SET admin = false WHERE id = 'bGa'`);
       }
     });
 
-    it('a nominative read grant READS the post but never republishes it, even into an association the reader publishes as (WP7)', async () => {
+    it('a nominative read grant reads the post, and the post by its link republishes into an association the reader publishes as (one rule, 2026-12-23)', async () => {
       // The grant opens A1's post to gMember for reading ...
       expect(await sees(P(1), 'gMember')).toBe(true);
       // ... and a non-grantee with no space still does not see it.
       expect(await sees(P(1), 'cGa')).toBe(false);
-      // gMember may publish as A3, yet cannot republish what only the grant shows them.
-      await expect(republications.republish(P(1), A3, 'gMember', false)).rejects.toBeInstanceOf(
-        NotFoundException
-      );
-      const rows: unknown[] = await q(
-        `SELECT 1 FROM post_republications WHERE "postId" = $1 AND "associationId" = $2`,
-        [P(1), A3]
-      );
-      expect(rows).toEqual([]);
+      // gMember may publish as A3: the post opens to every signed-in account by its link, so the
+      // republication is theirs to make (owner, 2026-12-23: a link carries every right).
+      await expect(republications.republish(P(1), A3, 'gMember', false)).resolves.toMatchObject({
+        postId: P(1),
+      });
+      try {
+        const rows: unknown[] = await q(
+          `SELECT 1 FROM post_republications WHERE "postId" = $1 AND "associationId" = $2`,
+          [P(1), A3]
+        );
+        expect(rows).toHaveLength(1);
+      } finally {
+        await unrepublish(P(1), A3);
+      }
     });
 
-    it('NO CHAIN (WP-F6): an officer who sees an entity post only through a member repost cannot republish it, and is offered nothing', async () => {
+    it('a member repost is a hop, not a limit: an officer reached through one republishes by the link, and is offered it (2026-12-23)', async () => {
       // dSe (ICM Saint-Etienne) reposted A1's post; bGa, an A2 publisher in Gardanne, follows dSe.
       await q(`INSERT INTO member_reposts ("postId", "reposterId") VALUES ($1, 'dSe')`, [P(9)]);
       await q(
@@ -341,19 +363,27 @@ maybe('republication and proposals against PostgreSQL (migrations 071-073)', () 
       );
       try {
         expect(await sees(P(9), 'bGa')).toBe(true);
-        await expect(republications.republish(P(9), A2, 'bGa', false)).rejects.toBeInstanceOf(
-          NotFoundException
+        await expect(republications.republish(P(9), A2, 'bGa', false)).resolves.toMatchObject({
+          postId: P(9),
+        });
+        expect(
+          await q(`SELECT 1 FROM post_republications WHERE "postId" = $1`, [P(9)])
+        ).toHaveLength(1);
+        await unrepublish(P(9), A2);
+        // The offer (`PostsService.grantFreeVisibleIds`'s first-hand column) is the PRODUCTION
+        // predicate, link door included: true for this reader. Without the door it stays false (the
+        // native first-hand reading), which is why the door is what offers it.
+        const offerOf = async (opts: object): Promise<boolean | undefined> =>
+          (
+            (await q(
+              `SELECT ${postVisibleToViewerSql('posts', '$2', opts)} AS "firstHand" FROM posts WHERE posts.id = $1`,
+              [P(9), 'bGa']
+            )) as { firstHand: boolean }[]
+          )[0]?.firstHand;
+        expect(await offerOf({ readGrants: false, memberReposts: false, linkDoor: true })).toBe(
+          true
         );
-        expect(await q(`SELECT 1 FROM post_republications WHERE "postId" = $1`, [P(9)])).toEqual(
-          []
-        );
-        // The offer (`PostsService.grantFreeVisibleIds`'s first-hand column) is the same predicate.
-        const offer: { firstHand: boolean }[] = await q(
-          `SELECT ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false })} AS "firstHand"
-             FROM posts WHERE posts.id = $1`,
-          [P(9), 'bGa']
-        );
-        expect(offer[0]?.firstHand).toBe(false);
+        expect(await offerOf({ readGrants: false, memberReposts: false })).toBe(false);
       } finally {
         await q(
           `DELETE FROM user_follows WHERE "followerUserId" = 'bGa' AND "followedUserId" = 'dSe'`

@@ -12,8 +12,11 @@ import { Log } from '$lib/utils/Log';
  * CanaReel whose link was sent into a conversation or a channel. The message itself stays a bare
  * link, so an older app keeps drawing its generic card; this card is how a NEW app reads the same
  * link. The post is read with the RECIPIENT's session (`getPost`), so a post that reader may not
- * see - deleted, an expired reel, private, from a blocked author - comes back refused and the card
- * draws {@link SharedPostPreview} `unavailable`, never a thumbnail and never any of its text.
+ * see - deleted, an expired reel, hidden by moderation, from a blocked author, or "Entre etudiants"
+ * for a staff recipient - comes back refused and the card draws {@link SharedPostPreview}
+ * `unavailable`, never a thumbnail and never any of its text. A post OUTSIDE the recipient's audience
+ * is NOT refused: since 2026-12-23 a post opens by its link to any signed-in account its public admits
+ * (docs/wiki/decisions/2026-12-23/posts-open-by-link.md), so the card draws it like any other.
  */
 
 /** The longest caption source kept: the card clamps it to a few lines, this only bounds the string. */
@@ -85,8 +88,8 @@ export interface SharedPostFailed {
 export type SharedPostPreview = SharedPostReady | SharedPostUnavailable | SharedPostFailed;
 
 /**
- * The statuses that are a VERDICT about the post for this reader: `404` (deleted, an expired reel,
- * outside the reader's audience), `403` (hidden by moderation, or a feed closed to the account),
+ * The statuses that are a VERDICT about the post for this reader: `404` (deleted, an expired reel, a block, "Entre
+ * etudiants" for staff), `403` (hidden by moderation, or a feed closed to the account),
  * `410`. A `401` is NOT one: it is about the session, which a renewal or a sign-in answers, and
  * remembering it would draw every share unavailable to the same account once it signs back in.
  */

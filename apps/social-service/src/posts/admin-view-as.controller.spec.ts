@@ -282,7 +282,6 @@ describe('view-as never unmasks an anonymous post (principle 1: the writer stays
       requestablePersonalIds: new Set<string>(),
       personalRequests: new Map(),
       pinnedIds: new Set<string>(),
-      commentsWithheldIds: new Set<string>(),
       memberReposts: {
         repostable: new Set<string>(),
         mine: new Set<string>(),

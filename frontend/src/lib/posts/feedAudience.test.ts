@@ -22,7 +22,8 @@ import { verdictFromAnswer } from './feedAudience';
  */
 const ROUTES = join(process.cwd(), 'src/routes');
 
-const GATED = ['posts/+page.ts', 'posts/[postId]/+page.ts'];
+// The post page is NOT gated (owner, 2026-12-23): a post opens by its link outside the feed's audience.
+const GATED = ['posts/+page.ts'];
 
 describe('the feed audience gate', () => {
   it.each(GATED)('%s asks the helper rather than restating the rule', (route) => {
@@ -31,6 +32,11 @@ describe('the feed audience gate', () => {
     // The rule itself - the formation string and the redirect target - belongs to the helper.
     expect(source).not.toContain("'ICM'");
     expect(source).not.toContain("goto('/chat'");
+  });
+
+  it('leaves the single-post page to the server: a link opens outside the feed audience', () => {
+    const source = readFileSync(join(ROUTES, 'posts/[postId]/+page.ts'), 'utf8');
+    expect(source).not.toContain('redirectIfNotFeedAudience');
   });
 
   it('is the only place in the routes that decides who may see the feed', () => {

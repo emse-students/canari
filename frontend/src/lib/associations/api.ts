@@ -1903,8 +1903,8 @@ export interface ReadGrant {
 }
 
 /**
- * One line of the journal: a cell granted or revoked, or the person's switch "voit les commentaires"
- * turned on (`cmt_show`) or off (`cmt_hide`) - a switch line names no cell (`campus` null).
+ * One line of the journal: a cell granted or revoked, or a line of the retired switch "voit les
+ * commentaires" (`cmt_show` / `cmt_hide`, until 2026-12-23) - a switch line names no cell (`campus` null).
  */
 export interface ReadGrantJournalEntry {
   userId: string;
@@ -1915,34 +1915,12 @@ export interface ReadGrantJournalEntry {
   at: string;
 }
 
-/** A named reader's switch "voit les commentaires", once set. A person absent from the list is OFF. */
-export interface ReadGrantReader {
-  userId: string;
-  seesComments: boolean;
-  updatedBy: string;
-  updatedAt: string;
-}
-
-/** Current read grants, the readers' switches and the recent journal. Global admins only. */
+/** Current read grants and the recent journal. Global admins only. */
 export async function listReadGrants(): Promise<{
   grants: ReadGrant[];
-  /** Absent from a server older than the switch (2026-11-04): everybody reads as OFF. */
-  readers?: ReadGrantReader[];
   journal: ReadGrantJournalEntry[];
 }> {
   return request('/api/associations/read-grants');
-}
-
-/**
- * Turns one named reader's switch "voit les commentaires" on or off (owner, 2026-11-04). Idempotent;
- * global admins only. OFF (the default) hides from them the comments, and who reacted or voted, of
- * every post only their grant shows them.
- */
-export async function setReadGrantComments(userId: string, seesComments: boolean): Promise<void> {
-  await request('/api/associations/read-grants/comments', {
-    method: 'PUT',
-    body: JSON.stringify({ userId, seesComments }),
-  });
 }
 
 /** Grants or revokes one (account x campus x formation) cell. Idempotent; global admins only. */

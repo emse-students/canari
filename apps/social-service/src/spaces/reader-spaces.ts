@@ -242,10 +242,8 @@ export interface ReadOpts {
  * What a caller is about to do with a post it has opened. A nominative read grant covers
  * `'READ_OR_REACT'` (read the post, react to it) and NOT `'VOTE'`: a poll vote, like a
  * republication, is never opened by a grant (user, 2026-10-07). `'COMMENT'` (read the comments,
- * write one, like one) counts the grant too, EXCEPT for a named reader who reaches the post only
- * through it with their switch "voit les commentaires" off (owner, 2026-11-04,
- * `commentsWithheldFromViewerSql`): for them the comments do not exist, a 404 like any invisible
- * resource.
+ * write one, like one) counts the grant too: the switch "voit les commentaires" that once withheld
+ * the comments from a grant-only reader is gone (owner, 2026-12-23), one rule for everyone.
  */
 export type PostAccessIntent = 'READ_OR_REACT' | 'COMMENT' | 'VOTE';
 
@@ -551,7 +549,7 @@ export function isStaffSql(user: string): string {
  * {@link postVisibleToUserSql} over every door but the author's own, so it holds whatever the path -
  * a republication, a member repost, a pin, a read grant, a follow: the rule is on WHO READS, never on
  * how the post travels (decision 2). A named reader without a cursus therefore sees nothing of such
- * a post, which `commentsWithheldFromViewerSql` then never has to withhold.
+ * a post.
  *
  * Read from the row at every query: turning the switch on withdraws the post from outside readers
  * at once, turning it off gives it back (decision 5), with no row written anywhere else.
@@ -710,9 +708,29 @@ export function institutionReachNotForStudentsSql(item: string): string {
  *   its audience. A membership is not narrowed (D21), and a republisher reaches its own readers (G4);
  * - "Tous" and "Personnel" also open it to the staff of a ticked space's campus
  *   ({@link institutionReachStaffCampusDoorSql}, owner 2026-11-14), a door of its own beside the rules.
+ * - THE LINK DOOR, only when a BY-ID caller asks (`linkDoor: true`, {@link postLinkDoorSql}, owner
+ *   2026-12-23): any signed-in reader the post's public admits who has no native door at all. A LIST
+ *   never asks it. EVERY DOOR of this predicate is therefore one of: the native ones above (lists and
+ *   by-id alike), or this one (by id only); the table of who asks which is in
+ *   docs/wiki/decisions/2026-12-23/posts-open-by-link.md.
  * Read from the row: an edit narrows or widens the post for every path at once.
  */
 export function postVisibleToUserSql(
+  post: string,
+  user: string,
+  opts: { adminSeesCohort?: boolean; linkDoor?: boolean } & ReadOpts & FollowerOpts = {}
+): string {
+  const native = postVisibleNativelyToUserSql(post, user, opts);
+  if (opts.linkDoor !== true) return native;
+  return `(${native}\n    OR ${postLinkDoorSql(post, user)})`;
+}
+
+/**
+ * {@link postVisibleToUserSql} WITHOUT the link door: the post's native doors, as the options turn
+ * them on. The body of the predicate; the link door ({@link postLinkDoorSql}) is ORed over it by the
+ * by-id paths alone.
+ */
+function postVisibleNativelyToUserSql(
   post: string,
   user: string,
   opts: { adminSeesCohort?: boolean } & ReadOpts & FollowerOpts = {}
@@ -730,6 +748,31 @@ export function postVisibleToUserSql(
       ${d.association}
       OR ${d.staffCampus}
       OR ${d.entityRepublication}${repostClause})))))`;
+}
+
+/**
+ * THE LINK DOOR (owner, 2026-12-23, docs/wiki/decisions/2026-12-23/posts-open-by-link.md): a post
+ * opens BY ITS ID to any signed-in account that its public admits ({@link postPublicAdmitsUserSql}:
+ * the "Entre etudiants" switch and an institution's public stay what they are, so a staff account
+ * never opens a students-only post) and that stands on its author's side of the review cohort's
+ * boundary. The id IS the capability: whoever was sent the link may read, react, comment, vote and
+ * republish, as the audience would. Never a LIST: it is ORed by `postVisibleToUserSql` ONLY when a
+ * by-id caller asks (`linkDoor: true`), so the feed, the search, the profile lists, the agenda, the
+ * announcements and every fan-out keep the space predicate exactly.
+ *
+ * ONE RULE FOR EVERYONE (owner, 2026-12-23, charter principle 7, simplicity): a link opens the post
+ * with ALL rights - read, react, comment and see the comments, vote, republish - to every signed-in
+ * account the public admits, staff included. The ONLY protection kept for students is the post's own
+ * "Entre etudiants" option ({@link postPublicAdmitsUserSql}), still closed to staff; a read grant
+ * adds nothing here (it only brings a post into a person's lists), and a member repost is a hop,
+ * not a limit. One exclusion by construction: a LIVE REPLAY is the broadcaster on screen, never
+ * wider than its live (live-replays.md), so `kind = 'replay'` has no link door.
+ * Published, not expired, not hidden and not blocked stay `readPostOpenVerdict`'s terms.
+ */
+export function postLinkDoorSql(post: string, user: string): string {
+  return `(${post}.kind IS DISTINCT FROM 'replay'
+    AND ${postPublicAdmitsUserSql(post, user)}
+    AND ${sameSideOfReviewCohortSql(`${post}."authorId"`, `${user}.id`)})`;
 }
 
 /** The doors of {@link postVisibilityDoors}, as the options turn them on. */
@@ -1020,6 +1063,8 @@ export function postVisibleToViewerSql(
   opts: {
     adminSeesCohort?: boolean;
     readGrants?: boolean;
+    /** A BY-ID caller only ({@link postLinkDoorSql}): never a list, never a fan-out. */
+    linkDoor?: boolean;
   } & FollowerOpts = {}
 ): string {
   // Grants count by default (every READ path); a WRITE that a grant never opened - a vote, a
@@ -1028,84 +1073,25 @@ export function postVisibleToViewerSql(
 }
 
 /**
- * User row `user` has turned on "voit les commentaires" in the read-access grid (owner, 2026-11-04):
- * a row of `read_grant_readers` with `sees_comments` (migration 132). No row is OFF - the owner's
- * default for new and existing named readers alike. ONE switch per person, and it opens BOTH things a
- * grant-only reader is otherwise withheld: a post's comments and an association live's chat (owner,
- * 2026-11-04: the same switch, no second one).
- */
-export function readerSeesGrantCommentsSql(user: string): string {
-  return `EXISTS (SELECT 1 FROM read_grant_readers sc_reader
-    WHERE sc_reader.user_id = ${user}.id AND sc_reader.sees_comments)`;
-}
-
-/**
- * WHAT "WITHHELD" MEANS, STATED ONCE (owner, 2026-11-04): the viewer whose id is the placeholder
- * `viewer` reaches a piece of content ONLY through a nominative read grant, and their switch "voit
- * les commentaires" is OFF. `visibleTo(user, readGrants)` is the content's own visibility predicate
- * on user row `user`, with and without the grants: the content is withheld when it is visible WITH
- * them and NOT visible WITHOUT them - so a reader who also reaches it natively (their own space, a
- * membership, a republication, an accepted follow, a member repost) keeps everything.
+ * THE LIVES' CHAT, WITHHELD FROM A GRANT-ONLY VIEWER - FIXED, NO SWITCH (lead decision, 2026-12-23;
+ * reversible, parked in open-questions.md). The owner's one rule of 2026-12-23 is about POSTS: a link
+ * protects nothing there. A live has no link door and no "Entre etudiants" option, and for an
+ * association's live the read grant is the only door of a named reader, so the 2026-11-04 rule that a
+ * grant-only reader watches the video and the floating reactions but not the chat stays - without
+ * the per-person switch, which is retired: it is withheld, always.
  *
- * A global admin is withheld like anyone from a post's comments (2026-11-14: an admin participates
- * only as the reader they are; the by-id moderation read skips this term instead), and never from a
- * live's chat (`exemptAdmin`, unchanged). A reader with no grant at all answers `false` on the grant
- * conjunct, before either visibility arm is asked. The two consumers are
- * {@link commentsWithheldFromViewerSql} (a post's comments and people) and
- * {@link liveChatWithheldFromViewerSql} (a live's chat); neither restates any of this.
- */
-function withheldFromGrantOnlyReaderSql(
-  viewer: string,
-  visibleTo: (user: string, readGrants: boolean) => string,
-  exemptAdmin: boolean
-): string {
-  const admin = exemptAdmin
-    ? `
-    AND NOT ${isAdminSql('cw_viewer')}`
-    : '';
-  return `EXISTS (SELECT 1 FROM users cw_viewer WHERE cw_viewer.id = ${viewer}${admin}
-    AND EXISTS (SELECT 1 FROM read_grants cw_grant WHERE cw_grant.user_id = cw_viewer.id)
-    AND NOT ${readerSeesGrantCommentsSql('cw_viewer')}
-    AND ${visibleTo('cw_viewer', true)}
-    AND NOT ${visibleTo('cw_viewer', false)})`;
-}
-
-/**
- * THE POSTS' HALF OF THE 2026-11-04 AMENDMENT: post row `post` is withheld from the viewer whose id
- * is the placeholder `viewer` ({@link withheldFromGrantOnlyReaderSql}). Such a reader still reads the
- * post and reacts to it, but its COMMENTS - the students' own expression, like their personal posts,
- * which a grant never opens - and every list of PEOPLE on it (who reacted, who voted what) are
- * withheld: totals only. Neither arm widens a platform admin: an admin whose only door is a grant is
- * withheld like any named reader, and the by-id MODERATION read (`readPostOpenVerdict` with
- * `allowHidden`) does not ask this term at all (2026-11-14).
- *
- * Every consumer asks THIS - `commentsWithheldPostIds` (`posts/comments-withheld.ts`) for a page, the
- * `'COMMENT'` intent of the by-id gate, the bell - so none of them can drift from the others.
- */
-export function commentsWithheldFromViewerSql(post: string, viewer: string): string {
-  return withheldFromGrantOnlyReaderSql(
-    viewer,
-    (user, readGrants) => postVisibleToUserSql(post, user, { readGrants }),
-    false
-  );
-}
-
-/**
- * THE LIVES' HALF OF THE 2026-11-04 AMENDMENT: live row `live` is withheld from the viewer whose id
- * is the placeholder `viewer` ({@link withheldFromGrantOnlyReaderSql} on {@link liveVisibleToUserSql}).
- * Such a reader watches the live - the video and the floating reactions, as they read a post and
- * react to it - but its CHAT is withheld: no line served, none sent, none reported. In practice an
- * association's live only, since a member's live never opens through a grant.
- *
+ * The viewer whose id is the placeholder `viewer` holds a grant, is not a platform admin, and the
+ * live is visible WITH grants and NOT visible WITHOUT them - so a reader who also reaches it natively
+ * (a member, the audience of the association) keeps the chat. In practice an association's live.
  * Asked by the watch rule (`LivesService.assertMayWatch`, in the statement that asks the visibility,
  * so on every open and every manifest poll) and by the report of a chat line (`ModerationService`).
  */
 export function liveChatWithheldFromViewerSql(live: string, viewer: string): string {
-  return withheldFromGrantOnlyReaderSql(
-    viewer,
-    (user, readGrants) => liveVisibleToUserSql(live, user, { readGrants }),
-    true
-  );
+  return `EXISTS (SELECT 1 FROM users cw_viewer WHERE cw_viewer.id = ${viewer}
+    AND NOT ${isAdminSql('cw_viewer')}
+    AND EXISTS (SELECT 1 FROM read_grants cw_grant WHERE cw_grant.user_id = cw_viewer.id)
+    AND ${liveVisibleToUserSql(live, 'cw_viewer', { readGrants: true })}
+    AND NOT ${liveVisibleToUserSql(live, 'cw_viewer', { readGrants: false })})`;
 }
 
 /**

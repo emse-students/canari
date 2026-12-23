@@ -68,8 +68,6 @@ export const PERSONAL_REPOST_CODES = {
    * archived one.
    */
   associationType: 'REPOST_PERSONAL_ASSOCIATION_TYPE',
-  /** A block stands between the proposer and the author, in either direction. */
-  blocked: 'REPOST_PERSONAL_BLOCKED',
   /** The association already republishes this post. */
   alreadyRepublished: 'REPOST_PERSONAL_ALREADY_REPUBLISHED',
   /** The author already has `MAX_PENDING_REQUESTS_PER_AUTHOR` requests waiting. */
@@ -172,8 +170,20 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
       this.logger.debug(`[REPOST-P] ${postId.slice(0, 8)} refused: absent or withheld`);
       throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
     }
-    // Seen FIRST, so nothing below confirms a post the proposer cannot see - not even that it is
-    // anonymous. Grant-free and without the admin's by-id reach: the proposer reads it in their feed.
+    // A BLOCK between the proposer and a named author answers the read's own 404 (no block oracle:
+    // the by-id read refuses the pair the same way), BEFORE anything else is confirmed.
+    if (
+      post.authorId !== actorId &&
+      !post.associationId &&
+      !post.anonymous &&
+      (await isBlockedBetween(manager, actorId, post.authorId))
+    ) {
+      this.logger.debug(`[REPOST-P] ${postId.slice(0, 8)} refused: a block with its author`);
+      throw new NotFoundException(postAreaRefusal('POST_NOT_FOUND'));
+    }
+    // Seen NEXT, so nothing below confirms a post the proposer cannot see - not even that it is
+    // anonymous. Grant-free and without the admin's by-id reach: by the audience or by the link
+    // (a student; `assertVisibleWithoutGrant`).
     await this.assertVisibleWithoutGrant(manager, postId, actorId);
     assertNotReplay(post, this.logger);
     if (post.associationId) {
@@ -187,10 +197,6 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
     // once, so neither a block with oneself nor a cap on waiting requests means anything.
     const own = post.authorId === actorId;
     await this.assertProposingAssociation(manager, fromAssociationId);
-    if (!own && (await isBlockedBetween(manager, actorId, post.authorId))) {
-      this.logger.debug(`[REPOST-P] ${postId.slice(0, 8)} refused: a block with its author`);
-      throw refusal(ForbiddenException, PERSONAL_REPOST_CODES.blocked, 'A block stands');
-    }
     const carried: unknown[] = await manager.query(
       `SELECT 1 FROM post_republications WHERE "postId" = $1 AND "associationId" = $2`,
       [postId, fromAssociationId]
@@ -521,7 +527,11 @@ export class PersonalRepublicationsService implements OnModuleInit, UserProposal
     actorId: string
   ): Promise<void> {
     const rows: { visible: boolean }[] = await manager.query(
-      `SELECT ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false })} AS visible
+      `SELECT ${postVisibleToViewerSql('posts', '$2', {
+        readGrants: false,
+        memberReposts: false,
+        linkDoor: true,
+      })} AS visible
          FROM posts WHERE posts.id = $1`,
       [postId, actorId]
     );

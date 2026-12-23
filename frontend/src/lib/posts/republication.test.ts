@@ -246,9 +246,6 @@ describe('asking the author of a personal post (D38b)', () => {
     expect(personalRequestRefusalMessage('REPOST_PERSONAL_ANONYMOUS', 400)).toBe(
       m.post_request_republication_refused_anonymous()
     );
-    expect(personalRequestRefusalMessage('REPOST_PERSONAL_BLOCKED', 403)).toBe(
-      m.post_request_republication_refused_blocked()
-    );
     expect(personalRequestRefusalMessage('REPOST_PERSONAL_AUTHOR_CAP', 409)).toBe(
       m.post_request_republication_refused_author_cap()
     );

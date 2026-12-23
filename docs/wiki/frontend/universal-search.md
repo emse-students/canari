@@ -351,8 +351,7 @@ audience is ONE predicate**: `searchPosts` was moved onto `readableByReaderSql` 
 moderation, review cohort, blocks, the promo cutoff, `postVisibleToViewerSql`) and the comment search
 runs the very same call, so the two cannot drift - a comment on a post outside the reader's audience is
 never returned (`posts.service.search-comments.spec.ts`). The comment-level rules ride beside it
-(`comment-search.ts`): a comment withheld from a named read-grant reader without "voit les
-commentaires" (`commentsWithheldFromViewerSql`), a blocked writer's (`commentShownSql`, extracted from
+(`comment-search.ts`): a blocked writer's (`commentShownSql`, extracted from
 `postSelectBody` so the feed and the search share it), a moderation tombstone and a hidden comment
 never match. **A hit names nobody**: post id, comment id, text, date - never `userId`, so an anonymous
 comment or an association's is not reachable through its writer, and the row draws the section's icon.

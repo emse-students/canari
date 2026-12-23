@@ -66,7 +66,7 @@
 <LegalDocument
   title={m.legal_privacy_title()}
   subtitle={m.legal_privacy_subtitle()}
-  updated="21/12/2026"
+  updated="23/12/2026"
   {sections}
 >
   <!-- 1 -->
@@ -238,41 +238,47 @@
         <dt>Publications, commentaires, réactions, sondages, CanaReels</dt>
         <dd>
           Contenus que vous publiez volontairement sur le fil, visibles par les membres de la
-          plateforme selon l'audience choisie. Une institution (l'École, une Maison des Élèves,
-          l'association des alumni) choisit pour chacune de ses publications les espaces qu'elle
-          vise et son public (étudiants, personnel ou tous) ; les publics « Personnel » et « Tous »
-          atteignent tout le personnel du campus d'un espace coché. Fait partie du personnel un
-          compte qui détient le poste EMSE ou ME transmis par MiConnect, qu'il ait ou non aussi un
-          cursus. Les fichiers joints sont chiffrés avant l'envoi. Une publication en cours d'envoi
-          attend sur votre appareil, avec ses fichiers non chiffrés, jusqu'à ce qu'elle soit publiée
-          ou que vous la supprimiez ; une simple déconnexion la conserve, la suppression de votre
-          compte l'efface. Quand une publication est supprimée, le serveur garde son identifiant et
-          la date de suppression, sans auteur ni contenu, pour qu'un envoi encore en route ne la
-          fasse pas réapparaître ; cet identifiant ne désigne plus personne et il est conservé sans
-          limite de durée, même après la suppression de votre compte. Une association, une liste ou
-          une institution peut vous demander de relayer une de vos publications personnelles : la
-          demande (l'association, la liste ou l'institution, le membre qui l'a faite, la
-          publication, le nombre de personnes qui la verraient pour la première fois et, pour une
-          institution, son public possible) vous est adressée, et rien n'est montré à son public
-          tant que vous n'avez pas accepté. Si vous acceptez la demande d'une institution, votre
-          publication est vue de son public, y compris de ses membres qui font partie du personnel ;
-          si ce public a changé depuis que vous l'avez lu, votre acceptation est refusée et le
-          nouveau public vous est montré. Une fois le relais accepté, ceux qui voient votre
-          publication suivent le public et les membres ACTUELS de l'association, de la liste ou de
-          l'institution (un membre qui part ne la voit plus, un nouveau la voit) ; une entité
-          archivée ne la montre plus à personne, et quelqu'un qui ne la voit que grâce à ce relais
-          ne peut pas la republier à ses propres abonnés. Vous pouvez retirer ce relais à tout
-          moment, c'est le recours si ce public change ; la demande est effacée avec la publication
-          ou avec votre compte. Une notification sur une publication n'est affichée que tant que son
-          destinataire peut encore la voir, mais une notification déjà reçue sur un appareil ne peut
-          pas être rappelée. Une mention, dans une publication ou un commentaire, ne prévient que la
-          personne mentionnée qui peut voir la publication, et seulement une fois celle-ci publiée.
-          Vous pouvez publier ou commenter de façon anonyme, ou au nom d'une association dont vous
-          avez le droit de parler : les autres membres ne voient alors pas votre compte, mais la
-          modération et les administrateurs de la plateforme peuvent l'identifier (pour traiter un
-          signalement, par exemple), et votre compte reste responsable de ce que vous écrivez. Un
-          commentaire écrit au nom d'une association lui appartient : il reste si vous supprimez
-          votre compte, détaché de celui-ci.
+          plateforme selon l'audience choisie. Le lien d'une publication, personnelle ou d'une
+          association, l'ouvre à tout compte Canari connecté qui le reçoit, même hors de cette
+          audience, avec les mêmes droits que l'audience (lire, réagir, commenter, voter, republier)
+          ; une publication marquée « Entre étudiants » reste fermée au personnel, même par le lien,
+          et une publication anonyme ne révèle pas son auteur. Le lien n'élargit ni le fil, ni la
+          recherche, ni les notifications, ni les compteurs : ils ne suivent que l'audience.
+          Supprimer, masquer ou bloquer arrête le lien ; une capture d'écran, elle, ne s'arrête
+          jamais. Une institution (l'École, une Maison des Élèves, l'association des alumni) choisit
+          pour chacune de ses publications les espaces qu'elle vise et son public (étudiants,
+          personnel ou tous) ; les publics « Personnel » et « Tous » atteignent tout le personnel du
+          campus d'un espace coché. Fait partie du personnel un compte qui détient le poste EMSE ou
+          ME transmis par MiConnect, qu'il ait ou non aussi un cursus. Les fichiers joints sont
+          chiffrés avant l'envoi. Une publication en cours d'envoi attend sur votre appareil, avec
+          ses fichiers non chiffrés, jusqu'à ce qu'elle soit publiée ou que vous la supprimiez ; une
+          simple déconnexion la conserve, la suppression de votre compte l'efface. Quand une
+          publication est supprimée, le serveur garde son identifiant et la date de suppression,
+          sans auteur ni contenu, pour qu'un envoi encore en route ne la fasse pas réapparaître ;
+          cet identifiant ne désigne plus personne et il est conservé sans limite de durée, même
+          après la suppression de votre compte. Une association, une liste ou une institution peut
+          vous demander de relayer une de vos publications personnelles : la demande (l'association,
+          la liste ou l'institution, le membre qui l'a faite, la publication, le nombre de personnes
+          qui la verraient pour la première fois et, pour une institution, son public possible) vous
+          est adressée, et rien n'est montré à son public tant que vous n'avez pas accepté. Si vous
+          acceptez la demande d'une institution, votre publication est vue de son public, y compris
+          de ses membres qui font partie du personnel ; si ce public a changé depuis que vous l'avez
+          lu, votre acceptation est refusée et le nouveau public vous est montré. Une fois le relais
+          accepté, ceux qui voient votre publication suivent le public et les membres ACTUELS de
+          l'association, de la liste ou de l'institution (un membre qui part ne la voit plus, un
+          nouveau la voit) ; une entité archivée ne la montre plus à personne, et quelqu'un qui ne
+          la voit que grâce à ce relais ne peut pas la republier à ses propres abonnés. Vous pouvez
+          retirer ce relais à tout moment, c'est le recours si ce public change ; la demande est
+          effacée avec la publication ou avec votre compte. Une notification sur une publication
+          n'est affichée que tant que son destinataire peut encore la voir, mais une notification
+          déjà reçue sur un appareil ne peut pas être rappelée. Une mention, dans une publication ou
+          un commentaire, ne prévient que la personne mentionnée qui peut voir la publication, et
+          seulement une fois celle-ci publiée. Vous pouvez publier ou commenter de façon anonyme, ou
+          au nom d'une association dont vous avez le droit de parler : les autres membres ne voient
+          alors pas votre compte, mais la modération et les administrateurs de la plateforme peuvent
+          l'identifier (pour traiter un signalement, par exemple), et votre compte reste responsable
+          de ce que vous écrivez. Un commentaire écrit au nom d'une association lui appartient : il
+          reste si vous supprimez votre compte, détaché de celui-ci.
         </dd>
       </div>
       <div>
@@ -497,21 +503,20 @@
           des associations, des listes et des institutions d'un campus ou d'une formation. Cet accès
           est nominatif : il ne vient ni de l'espace de la personne ni de son appartenance à une
           association. Il donne à cette personne la lecture de ces publications et des directs de
-          ces associations, et la possibilité d'y réagir. Il n'ouvre jamais les publications
-          personnelles d'un membre ni une publication marquée « Entre étudiants », et il ne permet
-          ni de publier, ni de republier, ni de voter à un sondage ; une personne nommée n'est pas
-          notifiée des publications qu'elle lit ainsi. Par défaut, sur une publication que seul cet
-          accès lui ouvre, elle ne voit ni les commentaires des étudiants (elle ne peut ni en écrire
-          ni en aimer), ni qui a réagi ou voté quoi (seulement les totaux), ni le chat d'un direct
-          (elle regarde le direct et envoie des réactions flottantes, sans lire ni écrire de
-          message) ; un administrateur peut activer pour elle l'option « voit les commentaires »,
-          qui ouvre les commentaires et le chat. Une personne qui voit déjà une publication par ses
-          propres moyens (son espace, son association, une republication, un abonnement accepté)
-          garde tout ce que cela lui donne. Sont conservés : le compte de la personne nommée, le
-          campus et la formation concernés, l'administrateur qui a accordé l'accès, la date, et
-          l'état de l'option ; chaque octroi, retrait ou changement de l'option est inscrit dans un
-          journal consultable des seuls administrateurs. La personne nommée ne peut pas consulter
-          cette liste ; vous pouvez nous demander si vous y figurez.
+          ces associations, la possibilité d'y réagir, de les commenter et de voir les commentaires
+          et qui a réagi ou voté quoi, comme à toute personne qui voit une publication. Il n'ouvre
+          jamais les publications personnelles d'un membre ni une publication marquée « Entre
+          étudiants », et il ne permet pas de publier ; une personne nommée n'est pas notifiée des
+          publications qu'elle lit ainsi. Sur un direct d'association que seul cet accès lui ouvre,
+          elle regarde le direct et envoie des réactions flottantes, sans lire ni écrire de message
+          du chat. L'option « voit les commentaires » qui existait jusqu'au 23 décembre 2026
+          n'existe plus. Une personne qui voit déjà une publication par ses propres moyens (son
+          espace, son association, une republication, un abonnement accepté) garde tout ce que cela
+          lui donne (dont le chat d'un direct). Sont conservés : le compte de la personne nommée, le
+          campus et la formation concernés, l'administrateur qui a accordé l'accès, la date ; chaque
+          octroi ou retrait (et, avant le 23 décembre 2026, chaque changement de l'option) est
+          inscrit dans un journal consultable des seuls administrateurs. La personne nommée ne peut
+          pas consulter cette liste ; vous pouvez nous demander si vous y figurez.
         </dd>
       </div>
       <div>

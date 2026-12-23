@@ -67,7 +67,7 @@ export interface LiveChatBlock {
   reactionsCursor: number;
   /**
    * Present, and `true`, only when the chat is withheld from this viewer (a named reader watching
-   * through a read grant alone with "voit les commentaires" off, owner 2026-11-04): `messages` is
+   * through a read grant alone, owner 2026-11-04, no switch since 2026-12-23): `messages` is
    * then always empty and `messagesCursor` the live's newest seq, so an older client that ignores
    * the flag advances quietly and draws nothing. The reactions are served as to anybody.
    */

@@ -430,9 +430,9 @@ export class ModerationService {
     const verdict = await readPostOpenVerdict(
       this.reportRepo.manager,
       post,
-      { viewerId: reporterId },
-      // A comment is reported by who may READ it: a named reader the comments are withheld from
-      // gets the 404 of a missing one (owner, 2026-11-04).
+      // A post opened by its link is reported like one opened from the feed (linkDoor).
+      { viewerId: reporterId, linkDoor: true },
+      // A comment is reported by who may READ it.
       contentType === 'comment' ? 'COMMENT' : 'READ_OR_REACT'
     );
     if (verdict.refusal !== null)
@@ -635,7 +635,7 @@ export class ModerationService {
       }
       const live = await this.reportableLive(tx, data.reporterId, liveId, true);
       // A named reader the chat is withheld from (owner, 2026-11-04) is served no line, so has none
-      // to report: the same 404 as a hidden line - as a withheld comment's report is refused.
+      // to report: the same 404 as a hidden line.
       if (live.chatWithheld) throw notFound('the chat is withheld from the reporter');
       const rows: {
         seq: number;

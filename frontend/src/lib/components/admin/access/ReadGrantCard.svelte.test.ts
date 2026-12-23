@@ -22,12 +22,12 @@ const grant = (campus: string, formation: string | null): ReadGrant => ({
   createdAt: '2026-10-16T10:00:00Z',
 });
 
-function render(grants: ReadGrant[], seesComments = false) {
+function render(grants: ReadGrant[]) {
   const onEdit = vi.fn();
   const target = document.body.appendChild(document.createElement('ul'));
   const instance = mount(ReadGrantCard, {
     target,
-    props: { name: 'Alice', grants, seesComments, onEdit },
+    props: { name: 'Alice', grants, onEdit },
   });
   flushSync();
   mounted.push(() => unmount(instance));
@@ -62,13 +62,7 @@ it('the edit button names the person and calls onEdit', () => {
   expect(onEdit).toHaveBeenCalledOnce();
 });
 
-it('says in one line whether the person sees the comments (owner, 2026-11-04)', () => {
-  const off = render([grant('gardanne', null)]).target;
-  expect(off.querySelector('[data-testid="read-grant-comments-state"]')!.textContent!.trim()).toBe(
-    m.readaccess_card_comments_off()
-  );
-  const on = render([grant('gardanne', null)], true).target;
-  expect(on.querySelector('[data-testid="read-grant-comments-state"]')!.textContent!.trim()).toBe(
-    m.readaccess_card_comments_on()
-  );
+it('says nothing of comments: the switch is retired (owner, 2026-12-23)', () => {
+  const { target } = render([grant('gardanne', null)]);
+  expect(target.querySelector('[data-testid="read-grant-comments-state"]')).toBeNull();
 });

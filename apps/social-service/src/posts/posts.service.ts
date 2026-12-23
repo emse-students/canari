@@ -171,7 +171,6 @@ interface RankedArm {
 }
 import {
   authorDoorHoldsSql,
-  commentsWithheldFromViewerSql,
   postVisibilityReasonsSql,
   postVisibleToViewerSql,
   readInFeedAudience,
@@ -200,12 +199,7 @@ import {
   assertNoInlineFormsList,
   withholdFormsOfHiddenAuthor,
 } from './attached-form';
-import {
-  commentsWithheldPostIds,
-  ownEntryOnly,
-  withheldReactions,
-  withholdCommentsAndPeople,
-} from './comments-withheld';
+import { ownEntryOnly, withholdCommentsAndPeople } from './comments-withheld';
 import {
   PERSONAL_REPUBLISHING_ASSOCIATION_TYPES,
   REPUBLISHING_ASSOCIATION_TYPES,
@@ -261,9 +255,10 @@ interface PostViewerContext {
   grantFreeIds: Set<string>;
   /**
    * Of `grantFreeIds`, those the reader sees FIRST-HAND - leaving member reposts out too
-   * (`memberReposts: false`): what a republication enforces, so an association is never the second
-   * step of a chain that began with a member's repost (WP-F6, Opus review 2026-11-01). A vote keeps
-   * `grantFreeIds`: a repost opens a post to every reader-side act a follow opens.
+   * (`memberReposts: false`) - and, since 2026-12-23, with the link door (`linkDoor`): what a
+   * republication enforces. A member repost is a hop, not a limit: a reader reached through one holds
+   * the post by its link like anyone. Offered on feed pages too, so a named reader or a BDE moderator
+   * now gets `canVote` / `canRepublish` from the feed, exactly when the by-id write accepts them.
    */
   firstHandIds: Set<string>;
   /**
@@ -287,12 +282,6 @@ interface PostViewerContext {
   pinnedIds: Set<string>;
   /** WP-PIN: per post, the spaces where the reader may pin it, with the pin's state there. */
   pinSpaces: Map<string, PinSpace[]>;
-  /**
-   * Ids, among the batch, of the posts whose comments and people are WITHHELD from this reader: a
-   * named reader whose only door is the read grant, switch "voit les commentaires" off (owner,
-   * 2026-11-04) - `commentsWithheldPostIds`, the one predicate. Served as `canSeeComments: false`.
-   */
-  commentsWithheldIds: Set<string>;
   /**
    * Ids, among the batch, of the posts the reader may ACT on as a reader - open to them by the
    * audience predicate with no admin widening (`postVisibleToViewerSql`, grants counted, as a reaction
@@ -400,14 +389,6 @@ interface PostCapabilities {
    * muted - the mute refuses a comment like (`likeComment`), so the heart is drawn disabled.
    */
   canLikeComments: boolean;
-  /**
-   * The comments (the button, the count, the thread) and the lists of people on this post (who
-   * reacted, who voted what) are shown to this reader. False only for a named reader whose ONLY door
-   * is a read grant, switch "voit les commentaires" off (owner, 2026-11-04): their row then carries
-   * no `comments` and no `commentCount`, its reactions are their own plus `otherReactionCounts`, and
-   * its polls are tallies (`withholdCommentsAndPeople`).
-   */
-  canSeeComments: boolean;
   /** WP-F6 "Republier pour mes abonnes": the reader may repost it now (the write's own rules). */
   canRepost: boolean;
   /** WP-F6: the reader reposted it, so the card offers to take it back. */
@@ -611,7 +592,6 @@ export class PostsService {
     memberReposts: EMPTY_MEMBER_REPOST_CONTEXT,
     pinnedIds: new Set(),
     pinSpaces: new Map(),
-    commentsWithheldIds: new Set(),
     participableIds: new Set(),
     muted: false,
   };
@@ -654,11 +634,6 @@ export class PostsService {
       return {
         memberReposts: await memberRepostContext(this.postRepo.manager, postIds, viewerId),
         ...(await this.pinContext(postIds, viewerId, true)),
-        commentsWithheldIds: await commentsWithheldPostIds(
-          this.postRepo.manager,
-          postIds.filter((id) => participableIds.has(id) && !grantFree.grantFreeIds.has(id)),
-          viewerId
-        ),
         participableIds,
         muted,
         viewerId,
@@ -700,17 +675,6 @@ export class PostsService {
     // page - every post served is then one they see, and no query is made.
     const participableIds =
       moderatedIds.size > 0 ? await this.participableAmong(postIds, moderatedIds, viewerId) : null;
-    // Only a post the reader does NOT see without a grant can have its comments withheld (the
-    // predicate's own last term), so the predicate is asked of those alone: none on an ordinary
-    // reader's page, and no query for it at all. A post read as its moderator is not withheld.
-    const commentsWithheldIds = await commentsWithheldPostIds(
-      this.postRepo.manager,
-      postIds.filter(
-        (id) =>
-          !grantFree.grantFreeIds.has(id) && (participableIds === null || participableIds.has(id))
-      ),
-      viewerId
-    );
     return {
       memberReposts,
       ...pins,
@@ -721,7 +685,6 @@ export class PostsService {
       republishAsIds: memberships.all,
       grantFreeIds: grantFree.grantFreeIds,
       firstHandIds: grantFree.firstHandIds,
-      commentsWithheldIds,
       participableIds,
       muted,
       ...(await this.personalRequestContext(personalIds, viewerId, memberships.personal)),
@@ -774,7 +737,7 @@ export class PostsService {
     if (postIds.length === 0) return new Set();
     const rows: unknown = await this.postRepo.manager.query(
       `SELECT posts.id FROM posts WHERE posts.id = ANY($1::uuid[])
-         AND ${postVisibleToViewerSql('posts', '$2')}`,
+         AND ${postVisibleToViewerSql('posts', '$2', { linkDoor: true })}`,
       [postIds, viewerId]
     );
     const ids = new Set((Array.isArray(rows) ? (rows as { id: string }[]) : []).map((r) => r.id));
@@ -815,9 +778,9 @@ export class PostsService {
     if (postIds.length === 0) return { grantFreeIds, firstHandIds };
     const rows: unknown = await this.postRepo.manager.query(
       `SELECT posts.id,
-              ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false })} AS "firstHand"
+              ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false, linkDoor: true })} AS "firstHand"
          FROM posts WHERE posts.id = ANY($1::uuid[])
-         AND ${postVisibleToViewerSql('posts', '$2', { readGrants: false })}`,
+         AND ${postVisibleToViewerSql('posts', '$2', { readGrants: false, linkDoor: true })}`,
       [postIds, viewerId]
     );
     for (const r of Array.isArray(rows) ? (rows as { id: string; firstHand: boolean }[]) : []) {
@@ -897,7 +860,7 @@ export class PostsService {
             AND (posts."scheduledAt" IS NULL OR posts."scheduledAt" <= now())
             AND (posts."expiresAt" IS NULL OR posts."expiresAt" > now())
             AND posts.kind <> 'replay'
-            AND ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false })}
+            AND ${postVisibleToViewerSql('posts', '$2', { readGrants: false, memberReposts: false, linkDoor: true })}
             AND NOT EXISTS (SELECT 1 FROM user_blocks req_block
               WHERE (req_block."blockerId" = $2 AND req_block."blockedId" = posts."authorId")
                  OR (req_block."blockerId" = posts."authorId" AND req_block."blockedId" = $2))`,
@@ -1032,7 +995,6 @@ export class PostsService {
       // An admin votes where an ordinary reader would (`assertMayVote`, 2026-11-14).
       canVote: !!viewer.viewerId && !viewer.muted && this.viewerSeesWithoutGrant(post, viewer),
       canLikeComments: participates && !viewer.muted,
-      canSeeComments: !post.id || !viewer.commentsWithheldIds.has(post.id),
       canRequestRepublication: this.viewerMayRequestRepublication(post, viewer),
       republicationRequests: post.id
         ? (viewer.personalRequests.get(post.id) ?? []).filter(
@@ -1114,9 +1076,9 @@ export class PostsService {
     viewer: PostViewerContext
   ): boolean {
     if (!viewer.viewerId || !post.associationId) return false;
-    // A grant opens a post to read only, and a member's repost is not a door an association
-    // republishes through (no chain): either is a 404 (`RepublicationsService`). An admin too: a
-    // republication is participation, asked of their own first-hand sight (2026-11-14).
+    // The offer is what the write accepts (`RepublicationsService.assertVisibleTo`): the audience
+    // without a grant or a member repost, or the post's link door (2026-12-23). An admin too: a
+    // republication is participation, asked of their own sight (2026-11-14).
     if (!post.id || !viewer.firstHandIds.has(post.id)) return false;
     if (viewer.isGlobalAdmin) return true;
     const already = new Set((post.republishedBy ?? []).map((r) => r.id));
@@ -1229,7 +1191,6 @@ export class PostsService {
     const polls = servePolls(p.polls, viewer.viewerId);
     const out: any = { ...p, ...capabilities, ...(p.polls !== undefined ? { polls } : {}) };
     foldServedReach(out);
-    if (!capabilities.canSeeComments) withholdCommentsAndPeople(out, viewer.viewerId);
     this.withholdWriterUnlessSeen(out, p, viewer);
     if (!p.associationId) return out;
     if (out.assocJoinId) {
@@ -1273,7 +1234,6 @@ export class PostsService {
     }
     Object.assign(raw, this.viewerCapabilities(raw, viewer));
     if (raw.polls !== undefined) raw.polls = servePolls(raw.polls, viewer.viewerId);
-    if (raw.canSeeComments === false) withholdCommentsAndPeople(raw, viewer.viewerId);
     this.withholdWriterUnlessSeen(raw, post, viewer);
     if (!raw.associationId) return raw;
     const rows: { id: string; name: string; slug: string; logoUrl: string | null; type: string }[] =
@@ -1996,8 +1956,7 @@ export class PostsService {
    * the words, under the AUDIENCE OF THE POST THEY SIT UNDER. A member never finds a comment on a
    * post they cannot see: the post gate is `readableByReaderSql`, the very predicate `searchPosts`
    * runs (scheduled, hidden, review cohort, blocks, promo cutoff, `postVisibleToViewerSql`), and the
-   * comment-level rules ride beside it - a comment withheld from a named read-grant reader
-   * (`commentsWithheldFromViewerSql`), a blocked writer, a moderation tombstone and a hidden comment
+   * comment-level rules ride beside it - a blocked writer, a moderation tombstone and a hidden comment
    * never match (`commentSearchableSql`).
    *
    * A HIT NAMES NOBODY: it carries the post, the comment, its text and its date, never `userId` -
@@ -2029,7 +1988,6 @@ export class PostsService {
       blockedParam: bp,
       withReplays: false,
     });
-    const viewerParam = bind(viewer?.viewerUserId ?? null);
     const rows: CommentSearchRow[] = await this.postRepo.manager.query(
       `SELECT posts.id AS "postId", elem->>'id' AS "commentId", elem->>'text' AS text,
               elem->>'createdAt' AS "createdAt"
@@ -2038,7 +1996,6 @@ export class PostsService {
          WITH ORDINALITY AS t(elem, ord)
        WHERE elem->>'text' ILIKE ${like} ESCAPE '\\'
          AND ${commentSearchableSql(bp)}
-         AND NOT ${commentsWithheldFromViewerSql('posts', viewerParam)}
          AND (posts."scheduledAt" IS NULL OR posts."scheduledAt" <= NOW())
          ${readable}
        ORDER BY posts."publishedAt" DESC, posts.id DESC, ord DESC
@@ -3507,7 +3464,14 @@ export class PostsService {
     },
     intent: PostAccessIntent
   ): Promise<PostOpenVerdict> {
-    const verdict = await readPostOpenVerdict(this.postRepo.manager, post, opts, intent);
+    // Every caller of this gate holds a post ID (a read, a reaction, a comment, a vote, a share),
+    // so the link door is open here; the mention fan-out asks `readPostOpenVerdict` itself, without.
+    const verdict = await readPostOpenVerdict(
+      this.postRepo.manager,
+      post,
+      { ...opts, linkDoor: true },
+      intent
+    );
     if (verdict.refusal === null) return verdict;
     this.logger.debug(
       `[VISIBILITY] ${intent} ${post.id} withheld from ${opts.viewerId?.slice(0, 8)}: ${verdict.why}`
@@ -3521,23 +3485,25 @@ export class PostsService {
   /**
    * THE REACTIONS A REACTION ROUTE ANSWERS WITH, as this reader may see them. The add and the removal
    * answer with the post's reactions, and the stored map is `userId -> type`: who reacted. A reader
-   * who may open the post with its people gets it whole; a named reader from whom they are withheld
-   * (`commentsWithheldFromViewerSql`, owner 2026-11-04) gets their own entry and
-   * `otherReactionCounts`; a reader who cannot open the post at all - the removal is not gated, it
+   * who may open the post gets it whole; a reader who cannot open the post at all - the removal is not gated, it
    * adds nothing - gets their own entry only, so an id lifted from a link never lists its reactors.
+   *
+   * `opened` (the ADD route, which passed `assertVisible`): the reader has opened the post, by its
+   * link too (2026-12-23), so the link door counts. The removal never passes it: it asks the audience
+   * alone, and hands an id's holder their own entry (it checks no hide, block or expiry).
    */
   async serveReactionsTo(
     postId: string,
     viewerId: string,
-    answer: { ok: boolean; reactions: Record<string, string> }
+    answer: { ok: boolean; reactions: Record<string, string> },
+    opened = false
   ): Promise<{
     ok: boolean;
     reactions: Record<string, string>;
     otherReactionCounts?: Record<string, number>;
   }> {
-    const rows: { visible: boolean; withheld: boolean }[] = await this.postRepo.manager.query(
-      `SELECT ${postVisibleToViewerSql('posts', '$2')} AS visible,
-              ${commentsWithheldFromViewerSql('posts', '$2')} AS withheld
+    const rows: { visible: boolean }[] = await this.postRepo.manager.query(
+      `SELECT ${postVisibleToViewerSql('posts', '$2', { linkDoor: opened })} AS visible
          FROM posts WHERE posts.id = $1`,
       [postId, viewerId]
     );
@@ -3549,9 +3515,6 @@ export class PostsService {
     if (rows[0]?.visible !== true) {
       this.logger.debug(`[REACTION] ${postId.slice(0, 8)}: answered with the reader's own only`);
       return { ok: answer.ok, reactions: ownOnly };
-    }
-    if (rows[0].withheld === true) {
-      return { ok: answer.ok, ...withheldReactions(answer.reactions, viewerId) };
     }
     return answer;
   }

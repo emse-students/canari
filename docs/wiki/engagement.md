@@ -103,9 +103,8 @@ of its adversarial review.
      path asked, re-asked with the same helpers: the account exists, still LIKES the post (the same
      list, `TREND_LIKES_SQL` in `engagement-sql.ts`), shares its activity, is still followed
      (accepted), no block stands either way, it is not the author, both stand on the same side of the
-     review cohort (`sameSideOfReviewCohortSql`), and the post's reactors are not withheld from the
-     reader (`commentsWithheldFromViewerSql`); otherwise the row names nobody. So an erasure, a like
-     taken back, a block, an unfollow or the switch turned off takes the name out of rows already
+     review cohort (`sameSideOfReviewCohortSql`), ; otherwise the row names nobody. So an erasure, a like
+     taken back, a block, an unfollow or the share switch turned off takes the name out of rows already
      written, and the erasure also removes the id
      (`post_notifications_liked_by`, `meta - 'likedBy'`). The push is sent at once and carries the
      name of that moment (`actorName` plus `contentCount`); a delivered push cannot be recalled.
@@ -1005,8 +1004,8 @@ told ONLY when ALL of these hold, each a predicate that already exists except ru
    or an entity, never carries activity.
 2. **R sees P** - `postVisibleToUserSql(P, R)` with the PLAIN options (no read-grant door), so the
    students-only gate, the spaces, the follower doors and the repost doors all apply.
-3. **R would see X's act on P's own page**: for a comment, `commentsWithheldFromViewerSql(P, R)` is
-   false and the comment is not hidden; for a reaction, the post shows its reactors to R.
+3. **R would see X's act on P's own page**: for a comment, the comment is not hidden; for a reaction,
+   the post shows its reactors to R (the grant switch that once withheld them is retired, 2026-12-23).
 4. **No block** between R and X, nor between R and P's author **when P names its author**: an
    anonymous or an association post is exempt, exactly as the feed's block filter exempts it
    (`blockedAuthorSql`) - a notice withheld on a block with the hidden writer would be a

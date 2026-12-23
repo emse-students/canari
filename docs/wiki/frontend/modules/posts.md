@@ -2645,7 +2645,7 @@ of the 2026-10-09 measurement in [design-reference](../design-reference.md)).**
   hoverable (`PREVIEW_GRACE_MS`, 200 ms, lets the pointer cross onto it, which cancels the close) and
   persistent (it stays until the pointer leaves it or the reader acts).
 - **What the server already filters:** the post's `reactions` map reaches the client only when the
-  post shows its reactors to the reader (`showReactors={canSeeComments}`, unchanged; the audience rule
+  post shows its reactors to the reader (`showReactors={canSeeComments}`, false only on a reader's own moderation-hidden post since the grant switch was retired, 2026-12-23; the audience rule
   of [engagement](../../engagement.md) is the server's). The list adds ONE client rule: an account the
   reader blocked is never listed, in the dialog or the preview, and a tab it empties disappears; until
   the reader's blocks are read NOBODY is listed (`blocksKnown`), so a blocked person never flashes.

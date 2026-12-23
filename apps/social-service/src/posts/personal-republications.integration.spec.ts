@@ -544,14 +544,17 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       await expect(ask(P(15), AG, 'pr')).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it('offers nothing on a post the reader does not see', async () => {
+    it('offers a post the reader holds only by its link like any other (owner, 2026-12-23), and nothing on a post the link refuses', async () => {
+      // The outsider shares no space with P(1)'s author: the card offers the ask, since the link opens it.
       const offer = await offerFor('outsider', [P(1)]);
       expect([...offer.personalRepublishAsIds]).toEqual([AG]);
-      expect(offer.requestablePersonalIds.size).toBe(0);
+      expect([...offer.requestablePersonalIds]).toEqual([P(1)]);
+      // An anonymous post is never offered (an association beside it would unmask it).
+      expect((await offerFor('outsider', [P(2)])).requestablePersonalIds.size).toBe(0);
     });
 
-    it('NO CHAIN (WP-F6): an officer who sees a post only through a member repost is offered nothing, and asking is a 404', async () => {
-      // pr reposted au's post; outsider, an AG officer in Gardanne, follows pr.
+    it('a member repost is a hop, not a limit (2026-12-23): an officer reached through one, holding the link, is offered the ask and may make it', async () => {
+      // pr reposted au's post; outsider, an AG officer in Gardanne (a student), follows pr.
       await q(`INSERT INTO member_reposts ("postId", "reposterId") VALUES ($1, 'pr')`, [P(12)]);
       await q(
         `INSERT INTO user_follows ("followerUserId", "followedUserId", status) VALUES ('outsider', 'pr', 'accepted')`
@@ -559,8 +562,10 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       try {
         expect(await sees(P(12), 'outsider')).toBe(true);
         const offer = await offerFor('outsider', [P(12)]);
-        expect(offer.requestablePersonalIds.size).toBe(0);
-        expect(await refusedWith(ask(P(12), AG, 'outsider'))).toBeInstanceOf(NotFoundException);
+        expect([...offer.requestablePersonalIds]).toEqual([P(12)]);
+        const asked = await ask(P(12), AG, 'outsider');
+        await proposals.withdraw(asked.id, 'outsider', false);
+        await q(`DELETE FROM proposals WHERE id = $1`, [asked.id]);
       } finally {
         await q(
           `DELETE FROM user_follows WHERE "followerUserId" = 'outsider' AND "followedUserId" = 'pr'`
@@ -571,11 +576,17 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
   });
 
   describe('what may not be asked', () => {
-    it('a post the proposer cannot see is a 404, before anything about it is confirmed', async () => {
+    it('a post the link does not open is a 404, before anything about it is confirmed', async () => {
+      // P(3) is hidden by moderation: the by-id gate refuses it whatever door the reader holds.
+      expect(await refusedWith(ask(P(3), AG, 'outsider'))).toBeInstanceOf(NotFoundException);
+    });
+
+    it('an anonymous post asked by a link reader is refused with its code, the author still unmasked to nobody', async () => {
+      // Since the link door the outsider opens P(2) like anyone, and the refusal is the anonymous one.
       expect(await sees(P(2), 'outsider')).toBe(false);
-      // P(2) is ANONYMOUS: the outsider must not learn even that.
       const err = await refusedWith(ask(P(2), AG, 'outsider'));
-      expect(err).toBeInstanceOf(NotFoundException);
+      expect(err).toBeInstanceOf(BadRequestException);
+      expect(codeOf(err)).toBe(PERSONAL_REPOST_CODES.anonymous);
     });
 
     it('an anonymous post is refused with its code: an association beside it would unmask it', async () => {
@@ -604,10 +615,8 @@ maybe('personal republication by consent against PostgreSQL (migration 096)', ()
       expect(await refusedWith(ask(P(1), AG, 'plain'))).toBeInstanceOf(ForbiddenException);
     });
 
-    it('a block either way between the proposer and the author is a 403 with its code', async () => {
-      const err = await refusedWith(ask(P(5), AG, 'pr'));
-      expect(err).toBeInstanceOf(ForbiddenException);
-      expect(codeOf(err)).toBe(PERSONAL_REPOST_CODES.blocked);
+    it("a block either way between the proposer and the author is the read's own 404: no block oracle (2026-12-23)", async () => {
+      expect(await refusedWith(ask(P(5), AG, 'pr'))).toBeInstanceOf(NotFoundException);
     });
 
     it('nothing above wrote a row', async () => {

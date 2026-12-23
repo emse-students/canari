@@ -1,44 +1,14 @@
 import { Logger } from '@nestjs/common';
-import type { EntityManager } from 'typeorm';
-import { commentsWithheldFromViewerSql } from '../spaces/reader-spaces';
 import { isUnsafeObjectKey, withOwnEntry } from '../common/object-keys';
 
 /**
- * A NAMED READER WHOSE ONLY DOOR TO A POST IS A READ GRANT, WITH "VOIT LES COMMENTAIRES" OFF (owner,
- * 2026-11-04; docs/wiki/profiles-and-access.md, "The nominative read grants - the decisions").
- *
- * Who it is, is ONE SQL predicate (`commentsWithheldFromViewerSql`). This module is the two halves
- * every consumer shares: which posts of a batch it holds for a reader (one query), and what such a
- * reader is handed of one post - no comments and no comment count, the reactions and the poll
- * votes as TOTALS, never who.
+ * WHAT A POST SERVED WITHOUT ITS THREAD CARRIES. Since 2026-12-23 (owner: one rule for everyone) the
+ * only post served so is the reader's own post moderation hid, opened read-only (decision 14); the
+ * grant switch "voit les commentaires" that once withheld a thread from a grant-only reader is gone.
+ * No comment and no comment count, the reactions and the poll votes as TOTALS, never who.
  */
 
 const logger = new Logger('CommentsWithheld');
-
-/**
- * Of `postIds`, those whose comments and people are withheld from `viewerId` - ONE query for a page.
- * An absent viewer matches no `users` row, so nothing is withheld from nobody (and nobody reads).
- */
-export async function commentsWithheldPostIds(
-  manager: EntityManager,
-  postIds: readonly string[],
-  viewerId: string | undefined
-): Promise<Set<string>> {
-  if (!viewerId || postIds.length === 0) return new Set();
-  const rows: unknown = await manager.query(
-    `SELECT posts.id FROM posts WHERE posts.id = ANY($1::uuid[])
-       AND ${commentsWithheldFromViewerSql('posts', '$2')}`,
-    [postIds, viewerId]
-  );
-  const withheld = new Set(Array.isArray(rows) ? (rows as { id: string }[]).map((r) => r.id) : []);
-  if (withheld.size > 0) {
-    // Expected for a named reader; the count is what tells a reading of the feed what was held.
-    logger.debug(
-      `[READ_GRANT] comments withheld from ${viewerId.slice(0, 8)} on ${withheld.size}/${postIds.length} post(s)`
-    );
-  }
-  return withheld;
-}
 
 /**
  * `{ [viewerId]: value }` as a prototype-less map, or an empty one when there is no viewer, no
@@ -53,7 +23,7 @@ export function ownEntryOnly<V>(
 ): Record<string, V> {
   if (!viewerId || !isValue(value)) return Object.create(null) as Record<string, V>;
   if (isUnsafeObjectKey(viewerId)) {
-    logger.warn(`[READ_GRANT] own entry not served: viewer id is no safe key`);
+    logger.warn(`[COMMENTS_WITHHELD] own entry not served: viewer id is no safe key`);
     return Object.create(null) as Record<string, V>;
   }
   return withOwnEntry<V>(null, viewerId, value);
@@ -75,7 +45,7 @@ export function otherReactionCounts(
   for (const [userId, type] of Object.entries(reactions ?? {})) {
     if (userId === viewerId || typeof type !== 'string') continue;
     if (isUnsafeObjectKey(type)) {
-      logger.warn(`[READ_GRANT] a reaction of an unsafe type left out of the tally`);
+      logger.warn(`[COMMENTS_WITHHELD] a reaction of an unsafe type left out of the tally`);
       continue;
     }
     counts.set(type, (counts.get(type) ?? 0) + 1);
@@ -129,8 +99,8 @@ export function withheldPolls(polls: unknown, viewerId: string | undefined): unk
  * Strips, IN PLACE, what a withheld reader is not handed of one served post: `comments` and
  * `commentCount` go, the reactions become their own entry plus `otherReactionCounts`, the polls
  * become tallies, and `canSeeComments: false` tells the client to draw no comment control. Called by
- * the two points every served post goes through (`PostsService.shapeListRow`,
- * `toPublicPostFromEntity`), after `servePolls`.
+ * the one point that serves a reader's OWN moderation-hidden post read-only
+ * (`PostsService.toPublicPostFromEntity`), after `servePolls`.
  */
 export function withholdCommentsAndPeople(
   post: Record<string, any>,

@@ -127,9 +127,9 @@ export interface LiveView {
  * One live as a VIEWER opens it: the view, and whether that viewer moderates it as a BDE (the same
  * `viewerModerates` the list carries), so a viewer opened from a link draws the staff hide button
  * exactly as one opened from the list - never from a client-side fallback. `chatWithheld`: the
- * viewer is a named reader who watches this live only through a read grant with "voit les
- * commentaires" off (owner, 2026-11-04, `liveChatWithheldFromViewerSql`) - the screen draws no chat
- * and no chat toggle from the first frame; every poll then says it again.
+ * viewer is a named reader who watches this live only through a read grant (owner, 2026-11-04; the
+ * per-person switch was retired 2026-12-23 and the chat stays withheld, `liveChatWithheldFromViewerSql`)
+ * - the screen draws no chat and no chat toggle from the first frame; every poll then says it again.
  */
 export type LiveViewerView = LiveView & {
   viewerModerates: boolean;
@@ -3618,7 +3618,7 @@ export class LivesService implements OnModuleDestroy {
 
   /**
    * The watch rule, then the chat's own: a named reader the chat is withheld from
-   * (`liveChatWithheldFromViewerSql`, owner 2026-11-04) is refused 403 `LIVE_CHAT_WITHHELD`. A 403
+   * (`liveChatWithheldFromViewerSql`, owner 2026-11-04, fixed since 2026-12-23) is refused 403 `LIVE_CHAT_WITHHELD`. A 403
    * and not the 404 a withheld comment gets: the live is visible to them and they watch it, so a 404
    * would tell the client the live is gone (`isLiveOverRefusal`). The floating reactions stay open,
    * as a post's reactions do - they ask {@link mayWatch} only.
@@ -3651,7 +3651,7 @@ export class LivesService implements OnModuleDestroy {
   ): Promise<LiveRow & { serverNow: Date; chatWithheld: boolean; inAudience: boolean }> {
     // `serverNow` from the same clock that wrote `lastSegmentAt`, so a viewer compares like with like.
     // `chatWithheld` in the SAME statement as the visibility: one snapshot decides both, on every
-    // open and every poll - so a switch flipped in the read-access grid holds from the next poll on.
+    // open and every poll - so a grant revoked or granted holds from the next poll on.
     // `inAudience`: the same visibility WITHOUT the review cohort's exception, in the same snapshot.
     // A platform admin who opens a reported cohort live passes `visible` and is NOT in its audience;
     // the arrival note reads this one, so the admin is announced to nobody across the cohort wall.

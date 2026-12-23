@@ -83,7 +83,6 @@ import { forEachBounded, PUSH_FAN_OUT_LIMIT } from '../push/fan-out';
 import { formatUserDisplayNameFromRaw } from '../utils/user-display-name';
 import {
   authorDoorHoldsSql,
-  commentsWithheldFromViewerSql,
   postVisibleToViewerSql,
   sameSideOfReviewCohortSql,
   postPublicAdmitsViewerSql,
@@ -190,39 +189,8 @@ export const POST_BOUND_NOTIFICATION_TYPES: readonly string[] = [
 ];
 
 /**
- * The bell types whose row ALWAYS carries a comment's text. A `'mention'` may be a post's or a
- * comment's: `commentBorneNotificationSql` tells them apart.
- */
-export const COMMENT_BORNE_NOTIFICATION_TYPES: readonly string[] = ['comment', 'reply'];
-
-/**
- * Bell row `n` (about post `post`) carries a COMMENT's text and writer - withheld, like the comments
- * themselves, from a named reader whose only door to the post is a read grant with "voit les
- * commentaires" off (owner, 2026-11-04). New rows of that kind are not written to such a reader
- * (`mentionRecipientsOf` with `'COMMENT'`); this hides the ones written before, and any row whose
- * reader's switch was turned off since.
- *
- * A `comment` or `reply` row always is. A `mention` row is when a comment wrote it, and that is
- * READ, never inferred, on every row written now: a comment's mention names its comment
- * (`commentId`, since migration 132) and a post's own mention says so (`meta.mentionIn = 'post'`,
- * {@link POST_MENTION_META}, since 2026-11-17 - an association's post names nobody as its actor, so
- * the actor could not tell). Only a row written before both is classified by its actor: a post's
- * own mention named the post's author, or the anonymous actor on an anonymous post, so a mention
- * naming ANYBODY ELSE came from a comment. Two old comment mentions look like a post's and stay
- * shown: one written by the post's author in a comment of their own post, and an anonymous or
- * association comment's on an anonymous post.
- */
-export function commentBorneNotificationSql(n: string, post: string): string {
-  const types = COMMENT_BORNE_NOTIFICATION_TYPES.map((t) => `'${t}'`).join(', ');
-  return `(${n}.type IN (${types}) OR (${n}.type = 'mention' AND (${n}."commentId" IS NOT NULL
-    OR ((${n}.meta->>'mentionIn') IS DISTINCT FROM '${POST_MENTION_META.mentionIn}'
-      AND ${n}."actorId" IS DISTINCT FROM ${post}."authorId"
-      AND NOT (${n}."actorId" = '${ANONYMOUS_NOTIFICATION_ACTOR_ID}' AND ${post}.anonymous)))))`;
-}
-
-/**
  * What a POST's own mention stores in `meta`: the bell's discriminator between a post's mention and
- * a comment's (`commentBorneNotificationSql`), written rather than read off the actor.
+ * a comment's, written rather than read off the actor.
  */
 export const POST_MENTION_META = { mentionIn: 'post' } as const;
 
@@ -315,7 +283,7 @@ export function birthdayRowShownSql(n: string): string {
 /**
  * Bell row `n` may be shown: a row of a post-bound type (`POST_BOUND_NOTIFICATION_TYPES`) whose post
  * exists, is not hidden by moderation, and its recipient still sees (`getNotifications` says why) -
- * with its comments, for a comment-borne row (`commentBorneNotificationSql`); a row naming something
+ * (a comment-borne row included); a row naming something
  * else - an association's queue, an event, a form, a booking space - whose own predicate still admits
  * its recipient (`targetBoundRowShownSql`, `BELL_ROW_GATE`); a birthday its recipient may still read;
  * and a row about the recipient's own account. The types are constants of this module and of
@@ -334,8 +302,6 @@ export function bellRowShownSql(n: string): string {
       THEN ${n}."postId"::uuid END)
       AND NOT notif_post."hiddenByModeration"
       AND ${postVisibleToViewerSql('notif_post', `${n}."recipientId"`)}
-      AND NOT (${commentBorneNotificationSql(n, 'notif_post')}
-        AND ${commentsWithheldFromViewerSql('notif_post', `${n}."recipientId"`)})
       AND (${n}.type NOT IN (${AUTHOR_ADDRESSED_NOTIFICATION_TYPES.map((t) => `'${t}'`).join(', ')})
         OR notif_post."authorId" IS DISTINCT FROM ${n}."recipientId"
         OR ${authorDoorHoldsSql('notif_post', `${n}."recipientId"`)})))`;
@@ -1543,7 +1509,6 @@ export class PostNotificationsService {
           AND u.id <> p."authorId"
           AND p.reactions ->> u.id IN (${TREND_LIKES_SQL})
           AND ${sameSideOfReviewCohortSql('n."recipientId"', 'u.id')}
-          AND NOT ${commentsWithheldFromViewerSql('p', 'n."recipientId"')}
           AND ${sharesActivitySql('u.id')}
           AND NOT EXISTS (SELECT 1 FROM user_blocks b
                            WHERE (b."blockerId" = n."recipientId" AND b."blockedId" = u.id)

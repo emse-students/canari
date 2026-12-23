@@ -13,8 +13,9 @@ import { PostCardCache } from './post-card-cache';
 /**
  * WHAT A SHARED `/posts/:id` LINK MAY DISCLOSE TO SOMEBODY WITH NO CANARI SESSION.
  *
- * WHY THIS EXISTS AT ALL. `GET /api/posts/:id` is behind `NginxAuthGuard` + `FeedAudienceGuard`
- * since 2026-09-10, and that gate is correct - the social feed is for its readers' spaces. But the head
+ * WHY THIS EXISTS AT ALL. `GET /api/posts/:id` is behind `NginxAuthGuard` (a session; the
+ * `FeedAudienceGuard` it carried since 2026-09-10 left the by-id routes on 2026-12-23, when a post
+ * began to open by its link to any signed-in account) - the social feed is for its readers' spaces. But the head
  * injector (`frontend/src/hooks.server.ts`) has no session either, so every post link shared into
  * a conversation outside Canari previewed as the bare shell: `Publication - Canari`, the site
  * logo, one generic sentence. Measured on production 2026-09-20 in `frontend-ssr`'s own log -

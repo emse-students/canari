@@ -505,12 +505,6 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
       `CREATE TABLE association_audiences ("associationId" uuid, formation varchar, campus varchar)`
     );
     await q(`CREATE TABLE read_grants (user_id varchar(255), campus varchar, formation varchar)`);
-    // A named reader's switch "voit les commentaires" (migration 132), in the columns the predicate
-    // reads: the watch rule asks whether the chat is withheld (owner, 2026-11-04).
-    await q(
-      `CREATE TABLE read_grant_readers (user_id varchar(255) PRIMARY KEY,
-         sees_comments boolean NOT NULL DEFAULT false)`
-    );
     for (const id of [ALICE, BOB, CAROL, DAVE, EVE]) {
       await q(
         `INSERT INTO users (id, campus, cursus) VALUES ($1, ${SE}, '[{"formation":"ICM"}]')`,
@@ -593,7 +587,6 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
     await q(`DELETE FROM association_members`);
     await q(`DELETE FROM association_audiences`);
     await q(`DELETE FROM read_grants`);
-    await q(`DELETE FROM read_grant_readers`);
     await q(`DELETE FROM live_cuts`);
     await q(`DELETE FROM live_broadcast_withdrawals`);
     await q(`DELETE FROM live_chat_reported_lines`);
@@ -6300,18 +6293,18 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
      * message (`LiveChatController.post`), a burst, a line's report, and what a line notifies.
      *
      * The cast, on BDE Gardanne's live (audience ISMIN x Gardanne), broadcast by ALICE:
-     * BOB - a grant on Gardanne, switch never set (OFF): withheld;
-     * CAROL - the same grant, switch ON;
+     * BOB - a grant on Gardanne: withheld (fixed, the per-person switch is retired, 2026-12-23);
+     * CAROL - an ISMIN student of Gardanne too (made one in the setup): reaches it natively;
      * EVE - the same grant, and a platform admin: never withheld;
      * FRANK - an ISMIN student of Gardanne: reaches it natively, never withheld.
      */
     describe('a named reader and the chat of an association live (owner, 2026-11-04)', () => {
-      const switchOn = (who: string, on: boolean) =>
-        q(
-          `INSERT INTO read_grant_readers (user_id, sees_comments) VALUES ($1, $2)
-           ON CONFLICT (user_id) DO UPDATE SET sees_comments = EXCLUDED.sees_comments`,
-          [who, on]
-        );
+      /** Moves an account into the live's audience (ISMIN, Gardanne) or back to Saint-Etienne ICM. */
+      const native = (who: string, on: boolean) =>
+        q(`UPDATE users SET campus = ${on ? GA : SE}, cursus = $2 WHERE id = $1`, [
+          who,
+          on ? '[{"formation":"ISMIN"}]' : '[{"formation":"ICM"}]',
+        ]);
       const polls = () => new LivesController(lives, {} as AssociationsService, chat);
       const writes = () => new LiveChatController(lives, chat, {} as AssociationsService);
       const poll = (who: string, messagesAfter?: string) =>
@@ -6332,18 +6325,22 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
           `INSERT INTO association_audiences ("associationId", formation, campus) VALUES ($1, 'ISMIN', ${GA})`,
           [ASSO]
         );
-        for (const who of [BOB, CAROL, EVE]) {
+        for (const who of [BOB, EVE]) {
           await q(`INSERT INTO read_grants (user_id, campus, formation) VALUES ($1, ${GA}, NULL)`, [
             who,
           ]);
         }
-        await switchOn(CAROL, true);
+        await native(CAROL, true);
         await q(`UPDATE users SET admin = true WHERE id = $1`, [EVE]);
         mayActAs.add(`${ALICE}:${ASSO}`);
         liveId = (await lives.start(ALICE, { key: KEY, associationId: ASSO })).id;
         await lives.ingest(ALICE, liveId, 0, segment(0));
       });
-      afterEach(() => q(`UPDATE users SET admin = false WHERE id = $1`, [EVE]));
+      afterEach(async () => {
+        await q(`UPDATE users SET admin = false WHERE id = $1`, [EVE]);
+        await native(CAROL, false);
+        await native(BOB, false);
+      });
 
       it('every one of them watches; the open says the chat is withheld from BOB alone', async () => {
         for (const [who, withheld] of [
@@ -6441,15 +6438,14 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
         expect((await kept()).map((k) => k.text)).toEqual(['une ligne']);
       });
 
-      it('a switch flipped MID-LIVE holds from the next poll on, with no reopen', async () => {
+      it('a reader who comes INTO the audience mid-live is served the chat from the next poll, and out again loses it', async () => {
         const before = await say(FRANK, liveId, 'avant');
         const withheld = (await poll(BOB)).chat;
         expect(withheld?.withheld).toBe(true);
 
-        // ON: the client, having held no cursor while withheld, polls as a joiner and gets the
-        // backlog - the line written while BOB was withheld included, as a comment switched on shows
-        // the comments already there.
-        await switchOn(BOB, true);
+        // IN: the client, having held no cursor while withheld, polls as a joiner and gets the
+        // backlog - the line written while BOB was withheld included.
+        await native(BOB, true);
         const opened = (await poll(BOB)).chat;
         expect(opened?.withheld).toBeUndefined();
         expect(opened?.messages.map((m) => m.id)).toEqual([before.id]);
@@ -6457,9 +6453,9 @@ maybe('lives against PostgreSQL (migrations 091, 094, 097, 098, 099, 110, 139)',
           authorId: BOB,
         });
 
-        // OFF again: the very next poll serves no line, even from the cursor BOB holds, and a send
+        // OUT again: the very next poll serves no line, even from the cursor BOB holds, and a send
         // is refused again.
-        await switchOn(BOB, false);
+        await native(BOB, false);
         const after = await say(FRANK, liveId, 'apres');
         const closed = (await poll(BOB, String(opened?.messagesCursor ?? 0))).chat;
         expect(closed).toMatchObject({ messages: [], withheld: true });
