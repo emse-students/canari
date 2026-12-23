@@ -59,6 +59,8 @@ let confirmFails: (() => unknown) | null;
 let distributeFails: boolean;
 let deleteFails: boolean;
 let onDistribute: (() => void) | null;
+/** An erased tombstone's counter: a PUT at or below it is refused as stale, with the floor named. */
+let tombstoneFloor: number | null;
 
 function deps(): StateWriterDeps {
   return {
@@ -84,6 +86,15 @@ function deps(): StateWriterDeps {
       getStateRecords: async () => answer,
       putStateRecord: async (_ws, body) => {
         calls.push('put');
+        if (tombstoneFloor !== null && body.counter <= tombstoneFloor) {
+          throw new StateRecordRefusal(
+            409,
+            'sealed_state_counter_stale',
+            '{}',
+            null,
+            tombstoneFloor
+          );
+        }
         putBodies.push(body);
         answer.myPending?.push({
           kind: body.kind,
@@ -112,6 +123,7 @@ beforeEach(async () => {
   distributeFails = false;
   deleteFails = false;
   onDistribute = null;
+  tombstoneFloor = null;
   answer = {
     writerEnabled: true,
     records: [],
@@ -210,6 +222,105 @@ describe('writing a state record', () => {
     spy.mockRestore();
     expect(calls).not.toContain('put');
     expect(sessions.size).toBe(0);
+  });
+});
+
+describe('the account a write was decided for', () => {
+  it('refuses when the runtime resolved later belongs to another account', async () => {
+    // MUTATION: without the check the write is sealed and signed as the other user.
+    expect(await writeStateRecord({ ...request, expectedUserId: 'mallory' }, deps())).toBe(
+      'refused'
+    );
+    expect(calls).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+
+  it('goes through for the same account', async () => {
+    expect(await writeStateRecord({ ...request, expectedUserId: 'carol' }, deps())).toBe(
+      'confirmed'
+    );
+  });
+});
+
+describe('a mirrored write (the heal)', () => {
+  it('puts it labelled mirrored, and the sealed body says so too', async () => {
+    // MUTATION: a writer that hardcodes `authored` sends the wrong hint and seals the wrong origin.
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('confirmed');
+    const put = putBodies[0];
+    expect(put.originHint).toBe('mirrored');
+    const session = sessions.get(put.sessionId)!;
+    const opened = await openStateRecord({
+      scope,
+      counter: put.counter,
+      sessionId: put.sessionId,
+      minterUserId: 'carol',
+      seed: fromBase64(session.seedB64),
+      signingPublicKey: fromBase64(session.v2!.signingPublicKeyB64),
+      sealed: { nonce: put.nonce, ciphertext: put.ciphertext, signature: put.signature },
+      engine: webCryptoEngine,
+    });
+    expect(opened.origin).toBe('mirrored');
+  });
+
+  it('is skipped, nothing sent, when the server already holds a record of that scope', async () => {
+    // MUTATION: without the check a mirrored write replaces the record that is there.
+    answer.records = [{ kind: 'community', counter: 3, sessionId: 'x' } as never];
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe(
+      'already-sealed'
+    );
+    expect(calls).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+
+  it('an authored write still goes over a held record (only the heal defers)', async () => {
+    answer.records = [{ kind: 'community', counter: 3, sessionId: 'x' } as never];
+    expect(await writeStateRecord(request, deps())).toBe('confirmed');
+    expect(putBodies[0]).toMatchObject({ originHint: 'authored', counter: 4 });
+  });
+});
+
+describe('a record erased to a tombstone', () => {
+  it('is written again ABOVE the floor the 409 names, once, and then confirmed', async () => {
+    // MUTATION: without the floor the write ends lost at counter 1 for ever.
+    tombstoneFloor = 7;
+    expect(await writeStateRecord({ ...request, origin: 'mirrored' }, deps())).toBe('confirmed');
+    expect(calls.filter((c) => c === 'put')).toHaveLength(2);
+    expect(putBodies.map((b) => b.counter)).toEqual([8]);
+    expect(pendingStateIntents('carol')).toEqual([]);
+  });
+
+  it('a second refusal is a real one: no loop', async () => {
+    tombstoneFloor = 1_000_000;
+    // The floor named is above what the retry sends only if the server moved again: here it is named
+    // once and the retry (floor + 1) clears it, so force the refusal to repeat.
+    const repeating = deps();
+    repeating.api.putStateRecord = async (_ws, body) => {
+      putBodies.push(body);
+      throw new StateRecordRefusal(409, 'sealed_state_counter_stale', '{}', null, 5);
+    };
+    expect(await writeStateRecord(request, repeating)).toBe('lost');
+    expect(putBodies).toHaveLength(2); // the first attempt and ONE retry above the floor
+  });
+});
+
+describe('a floor never outlives the refusal that named it', () => {
+  it('a hostile floor far above what this device knows is ignored: one attempt, lost', async () => {
+    // MUTATION: accepting any named floor lets a server pin a scope at 2^32.
+    tombstoneFloor = 4_000_000_000;
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(calls.filter((c) => c === 'put')).toHaveLength(1);
+  });
+
+  it('a later write that is lost for another reason is never retried above an old floor', async () => {
+    // MUTATION: a floor kept in a side map would make this second write retry over the winner.
+    tombstoneFloor = 7;
+    expect(await writeStateRecord(request, deps())).toBe('confirmed');
+    tombstoneFloor = null;
+    putBodies.length = 0;
+    confirmFails = () =>
+      new StateRecordRefusal(409, 'sealed_state_not_pending', '{}', 'another-session');
+    expect(await writeStateRecord(request, deps())).toBe('lost');
+    expect(putBodies).toHaveLength(1);
   });
 });
 

@@ -346,6 +346,7 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
      has no live delivery after a worker death until an event; an immediate re-attach may be allowed
      once the dead worker had PROVED progress (reached `owner`), a termination by proof and not a
      clock; and the attachment gets an `onConnection` hook, so a consumer of a closed view is told.
+     Owed with the same change: the sealed-state writers and the mirrored heal ([heal](../protocols/sealed-names-mirrored-heal.md)) decide "leader" with `runsHere()`, which is false in every tab under the worker host, so they answer `not-leader` and seal nothing until they route through `handOver`.
      The switch goes on for DEV in the change that moves the MLS client in, never before: on its own,
      a worker takes the leader lock from every tab's election and leaves each a follower of no one.
 

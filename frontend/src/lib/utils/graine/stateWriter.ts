@@ -19,8 +19,8 @@
  *
  * Only the LEADER tab writes (a seal mints and distributes with the leader's MLS state), and only
  * when the server's switch is on (`writerEnabled` of the records answer, read first: no client
- * learns that writing is off by being refused). Every write is `origin: authored` here: the mirrored
- * heal is its own later step.
+ * learns that writing is off by being refused). A write is `origin: authored` unless the heal
+ * (`stateHeal.ts`) asks for `mirrored`: that one is written ONLY over a record the server does not hold.
  *
  * Protocol: `docs/wiki/protocols/sealed-names-slice-e1-protocol.md`.
  */
@@ -61,7 +61,7 @@ import {
 import { stateChannelIdOf, stateScopeOf, type StateScope } from './stateScope';
 import { noteOpenedStateSession, notedStateCounter } from './stateSeedNotes';
 
-/** What a caller asks for: the record and its new content. Always `authored`. */
+/** What a caller asks for: the record and its new content. `authored` unless the heal says `mirrored`. */
 export interface StateWriteRequest {
   workspaceId: string;
   scope: StateScope;
@@ -72,11 +72,19 @@ export interface StateWriteRequest {
    * write would move it, and the sealed content would no longer be what that revision named.
    */
   basedOnPlainRev: number;
+  /** Default `authored`. `mirrored` is the heal: the server's plaintext re-sealed, never over a record already held. */
+  origin?: 'authored' | 'mirrored';
+  /**
+   * The account the caller decided for. The writer resolves its runtime later, inside its serialized
+   * section: a different account there is refused (`refused`, logged), never signed as the other user.
+   */
+  expectedUserId?: string;
 }
 
 /** How a write ended, for the log and the tests. */
 export type StateWriteOutcome =
   | 'confirmed'
+  | 'already-sealed'
   | 'won-by-a-lost-response'
   | 'writer-off'
   | 'not-leader'
@@ -161,7 +169,24 @@ export function writeStateRecord(
   const key = recordKey(request.workspaceId, request.scope);
   return serialize(key, async () => {
     try {
-      return await writeOne(request, deps ?? defaultStateWriterDeps());
+      const d = deps ?? defaultStateWriterDeps();
+      if (request.expectedUserId !== undefined && d.userId !== request.expectedUserId) {
+        console.error(
+          `[STATE] ACCUSATION: a write decided for another account than the current one: refused, nothing is sealed`
+        );
+        return 'refused';
+      }
+      const first = await writeOne(request, d, 0);
+      if (!isTombstoneStale(first)) return first;
+      // A TOMBSTONE'S COUNTER FLOOR: a record erased with its minter keeps a counter no row shows, so
+      // the first counter is refused as stale and the 409 names the floor. ONE more attempt above it,
+      // never a loop. The floor travels in the OUTCOME of that one refusal: any other `lost` (another
+      // writer won, the plaintext moved) concedes, and is never retried over the winner.
+      console.info(
+        `[STATE] ${key.slice(0, 48)}: the record's counter floor is ${first.tombstoneFloor}, written again above it`
+      );
+      const second = await writeOne(request, d, first.tombstoneFloor);
+      return isTombstoneStale(second) ? 'lost' : second;
     } catch (e) {
       console.error(`[STATE] write of ${key.slice(0, 48)} failed: ${String(e)}`);
       return 'retry-later';
@@ -169,11 +194,29 @@ export function writeStateRecord(
   });
 }
 
+/** The most a writer may raise a record's counter in one write (the server's bound). */
+const STATE_COUNTER_MAX_STEP = 1000;
+const STATE_COUNTER_MAX = 0xffffffff;
+
+/**
+ * A write refused as stale on a scope with NO current row: an erased tombstone holds the counter, and
+ * the server named it. Carried in the outcome so only that branch retries.
+ */
+interface TombstoneStale {
+  tombstoneFloor: number;
+}
+
+function isTombstoneStale(outcome: StateWriteOutcome | TombstoneStale): outcome is TombstoneStale {
+  return typeof outcome === 'object';
+}
+
 async function writeOne(
   request: StateWriteRequest,
-  deps: StateWriterDeps
-): Promise<StateWriteOutcome> {
+  deps: StateWriterDeps,
+  counterFloor: number
+): Promise<StateWriteOutcome | TombstoneStale> {
   const { workspaceId, scope, content, basedOnPlainRev } = request;
+  const origin = request.origin ?? 'authored';
   const stateChannelId = stateChannelIdOf(scope);
   console.debug(`[STATE] write ${scope.kind} record of ${workspaceId.slice(0, 8)}`);
   if (!deps.isLeader()) {
@@ -201,12 +244,23 @@ async function writeOne(
     return 'writer-off';
   }
   const current = currentRowOf(answer, scope);
+  if (origin === 'mirrored' && current) {
+    // THE HEAL SEALS WHAT HAS NO RECORD: one held already (by a rename, or by another admin's heal
+    // a moment ago) is never replaced by the server's plaintext.
+    console.info(
+      `[STATE] ${stateChannelId.slice(0, 20)}: a record is already held (counter ${current.counter}), the mirrored write is skipped`
+    );
+    return 'already-sealed';
+  }
   const counter =
-    Math.max(current?.counter ?? 0, notedStateCounter(deps.userId, workspaceId, stateChannelId)) +
-    1;
+    Math.max(
+      current?.counter ?? 0,
+      notedStateCounter(deps.userId, workspaceId, stateChannelId),
+      counterFloor
+    ) + 1;
   const body: StateRecordBody = {
     content,
-    origin: 'authored',
+    origin,
     basedOnPlainRev,
   };
 
@@ -261,7 +315,7 @@ async function writeOne(
     counter,
     sessionId: draft.sessionId,
     basedOnPlainRev: body.basedOnPlainRev,
-    originHint: 'authored',
+    originHint: origin,
     nonce: sealed.nonce,
     ciphertext: sealed.ciphertext,
     signature: sealed.signature,
@@ -285,7 +339,7 @@ async function resumeIntent(
   workspaceId: string,
   stateChannelId: string,
   intent: StateWriteIntent
-): Promise<StateWriteOutcome> {
+): Promise<StateWriteOutcome | TombstoneStale> {
   const scope = stateScopeOf(stateChannelId);
   console.debug(
     `[STATE] resuming ${stateChannelId.slice(0, 20)} counter ${intent.counter} at phase ${intent.phase}`
@@ -340,7 +394,21 @@ async function resumeIntent(
               'won-by-a-lost-response'
             );
           }
-          return await end('lost', 'the record moved past this counter');
+          const named = e instanceof StateRecordRefusal ? e.currentCounter : null;
+          const ended = await end('lost', 'the record moved past this counter');
+          if (named !== null && !currentRowOf(answer, scope)) {
+            // No current row yet the counter is stale: an erased tombstone holds the floor. A floor
+            // from a hostile server (2^53, or past the uint32 range) must not pin the scope: it is
+            // accepted only within the server's own step of what this device already knows.
+            const known = notedStateCounter(deps.userId, workspaceId, stateChannelId);
+            if (named <= known + STATE_COUNTER_MAX_STEP && named < STATE_COUNTER_MAX) {
+              return { tombstoneFloor: named };
+            }
+            console.error(
+              `[STATE] ACCUSATION: ${stateChannelId.slice(0, 20)}: the named counter floor ${named} is out of reach of the noted ${known}, ignored`
+            );
+          }
+          return ended;
         }
         throw e;
       }
@@ -571,12 +639,22 @@ async function resumeAll(d: StateWriterDeps): Promise<number> {
         }
         return resumeIntent(d, workspaceId, stateChannelId, fresh);
       });
+      if (!stateIntentOf(d.userId, workspaceId, stateChannelId))
+        intentEnded?.(d.userId, workspaceId);
     }
     return intents.length;
   } catch (e) {
     console.error(`[STATE] the resume of the state writes failed: ${String(e)}`);
     return 0;
   }
+}
+
+type IntentEndedListener = (userId: string, workspaceId: string) => void;
+let intentEnded: IntentEndedListener | null = null;
+
+/** The heal asks to be told when the resume ENDS a write of a community (it frees the community's walk). */
+export function setStateIntentEndedListener(listener: IntentEndedListener | null): void {
+  intentEnded = listener;
 }
 
 let resumeInstalled = false;
