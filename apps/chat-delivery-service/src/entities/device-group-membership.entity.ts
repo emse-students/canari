@@ -97,8 +97,8 @@ export class DeviceGroupMembership {
    *
    * WRITTEN BY THE EVENTS THAT CHANGE THE ANSWER, and by nothing else. It reaches this column
    * through `deactivateDeviceMembership`'s `removedFromTreeAt`, which every demotion must answer:
-   * an instant from the two kick endpoints (`kickStaleDevice`, `kickStaleUser`), the only things
-   * that reset a live membership, and `null` from the cron and the self-reported demotion, neither
+   * an instant from the kick endpoint (`kickStaleDevice`), the only thing
+   * that resets a live membership, and `null` from the cron and the self-reported demotion, neither
    * of which removed anything. `null` LEAVES THE COLUMN AS IT STANDS rather than clearing it - a
    * demotion is a step towards cleanup and promises no Add, so a row demoted after a kick is still
    * a row a kick left behind. Cleared when an accepted commit ADMITS the device - the proof the

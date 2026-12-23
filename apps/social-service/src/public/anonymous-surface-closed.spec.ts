@@ -1,6 +1,5 @@
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { AssociationsController } from '../associations/associations.controller';
-import { AssociationCategoriesController } from '../associations/association-categories.controller';
 import { FormsController } from '../forms/forms.controller';
 import { NginxAuthGuard } from '../common/guards/nginx-auth.guard';
 
@@ -19,7 +18,6 @@ describe('routes closed to a signed-out caller (anonymous-surface.md)', () => {
     ['GET /associations/users/:userId/memberships', AssociationsController, 'listUserMemberships'],
     ['GET /associations/users/:userId/role-history', AssociationsController, 'listUserRoleHistory'],
     ['GET /associations/:id/products', AssociationsController, 'listAssociationProducts'],
-    ['GET /associations/categories', AssociationCategoriesController, 'list'],
     ['GET /forms/:id/calendar-link', FormsController, 'getFormCalendarLink'],
   ];
 

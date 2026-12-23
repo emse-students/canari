@@ -43,7 +43,6 @@ import { LydiaCashierNotifier, LydiaPaymentsNotifier } from './lydia-payments-no
 import { LydiaCashiersService } from './lydia-cashiers.service';
 import { LydiaCredentialsService } from './lydia-credentials.service';
 import { AssociationsController } from './associations.controller';
-import { AssociationCategoriesController } from './association-categories.controller';
 import { PosterController } from './poster.controller';
 import { CalendarMonthsController } from './calendar-months.controller';
 import { CalendarMonthsService } from './calendar-months.service';
@@ -130,11 +129,10 @@ import { RefundsController } from './refunds/refunds.controller';
     // imports this one - the reverse edge would be a cycle).
     FormWaitlistNoticeService,
   ],
-  // The category shim, the poster and the month controllers are listed FIRST so their literal
-  // `associations/categories`, `associations/poster` and `associations/calendar-months` routes
+  // The poster and the month controllers are listed FIRST so their literal
+  // `associations/poster` and `associations/calendar-months` routes
   // register before the `associations/:id` matcher.
   controllers: [
-    AssociationCategoriesController,
     SpacesController,
     ReadGrantsController,
     AssociationAudiencesController,

@@ -1,4 +1,5 @@
 import { FormsService } from './forms.service';
+import { toSubmitterView } from './submission.projection';
 import type { Submission } from './entities/submission.entity';
 
 /**
@@ -99,8 +100,8 @@ describe('submission responses - nothing a client could pay or cancel with', () 
     });
   });
 
-  it("GET :id/submission (the caller's own answer): no provider id, no userId", async () => {
-    const response = await makeService().getSubmission('f1', 'user-SECRET-owner');
+  it("the submitter's own view (`toSubmitterView`): no provider id, no userId", () => {
+    const response = toSubmitterView(row);
     assertNothingPrivate(response);
     expect(JSON.stringify(response)).not.toContain('user-SECRET-owner');
     expect(response).toMatchObject({ answers: { q1: ['a'] } });

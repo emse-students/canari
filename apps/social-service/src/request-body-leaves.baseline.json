@@ -32,7 +32,6 @@
     "ChannelsController.advanceReadMark",
     "ChannelsController.clearWorkspaceUnread",
     "ChannelsController.createChannel",
-    "ChannelsController.createRole",
     "ChannelsController.createWorkspace",
     "ChannelsController.createWorkspaceInvite",
     "ChannelsController.deleteWorkspace",

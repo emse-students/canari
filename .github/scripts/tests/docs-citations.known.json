@@ -25,7 +25,6 @@
   "apps/social-service/src/associations/associations.service.may-act.spec.ts -> docs/wiki/permissions.md (no such page)",
   "apps/social-service/src/bookings/booking-notifications.service.ts -> docs/wiki/legacy-compatibility.md \"a notification TYPE the client does not know\" (no such heading)",
   "apps/social-service/src/bookings/slots.spec.ts -> docs/wiki/bookings-chantier.md \"a booking crosses the midnight between two open days\" (no such heading)",
-  "apps/social-service/src/follows/account-bells.service.ts -> docs/wiki/legacy-compatibility.md \"an association mute set by a build older than the bell\" (no such heading)",
   "apps/social-service/src/forms/forms.service.ts -> docs/wiki/forms.md (no such page)",
   "apps/social-service/src/forms/lydia-reconciliation.service.ts -> docs/wiki/lydia-api.md \"Reconciliation\" (no such heading)",
   "apps/social-service/src/forms/payment-cash-switch.ts -> docs/wiki/frontend/modules/forms.md \"A failed card payment is switched to cash\" (no such heading)",

@@ -145,6 +145,12 @@ test('the rasteriser flags carry ONE --disable-features, with the ML services of
   expect(RASTER_FLAGS).toContain('--disable-client-side-phishing-detection');
 });
 
+test('the rasteriser flags do not wait for every compositor stage before a draw', () => {
+  expect(RASTER_FLAGS).not.toContain('--run-all-compositor-stages-before-draw');
+  expect(RASTER_FLAGS).toContain('--disable-gpu-rasterization');
+  expect(RASTER_FLAGS).toContain('--disable-lcd-text');
+});
+
 test('an unreadable chrome log is reported as that, never thrown', () => {
   expect(tailOf('/nonexistent/chrome.log')).toContain('unreadable');
 });

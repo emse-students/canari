@@ -158,8 +158,8 @@ Client: `lib/posts/rankedFeeds.ts` (`nextListPage`), `buildListPostsSearchParams
 ### What the installed clients see (1.6.8 and older)
 
 Nothing changes for them: `feed=followed` (their Suivis) and `feed=all` (their Mon espace) answer
-exactly as before, `GET /posts/me/suggested-posts` still serves the suggestions they interleave in
-Mon espace, `feed=reels` without `ranked` is still newest first. The 1.6.9 client's fallback for an estate older than the `rankedFeeds` capability (Pour toi asked as `followed`)
+exactly as before (`GET /posts/me/suggested-posts`, which those clients interleaved, was removed
+2026-12-23), `feed=reels` without `ranked` is still newest first. The 1.6.9 client's fallback for an estate older than the `rankedFeeds` capability (Pour toi asked as `followed`)
 was retired with the 1.12.0 floor ([legacy-compatibility](../../legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
 
 **A republication is an association publishing, so the feeds of what associations publish carry it

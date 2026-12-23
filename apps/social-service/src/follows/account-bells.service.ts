@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { refusalBody } from '../common/refusal-body';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { Repository } from 'typeorm';
 import { AccountBell } from './entities/account-bell.entity';
 import { Association } from '../associations/entities/association.entity';
 import { FOLLOW_ACCEPTED } from './follow-status';
@@ -95,17 +95,12 @@ export interface ReducedBell {
   name: string | null;
 }
 
-/** A muted association as the legacy settings list shows it. */
-export type MutedAssociation = Pick<Association, 'id' | 'name' | 'slug' | 'logoUrl'>;
-
 /**
  * The per-account bell. Own rows only: every method takes the CALLER's id from the gateway header and
  * never a user id from the body; no method answers another reader's level.
  *
- * Also the LEGACY ASSOCIATION MUTE (`mute`, `unmute`, `isMuted`, `listMuted`): a build older than the
- * bell control still calls the push-mute routes, which now read and write `account_bells` (mute =
- * `none`, unmute = no row) - docs/wiki/legacy-compatibility.md, "an association mute set by a build
- * older than the bell", with its removal condition.
+ * The old association push-mute routes are gone (2026-12-23); the legacy `association_push_mutes`
+ * table still exists until its held drop, so a write here keeps it a subset of the bells at `none`.
  */
 @Injectable()
 export class AccountBellsService {
@@ -142,7 +137,7 @@ export class AccountBellsService {
       this.logger.debug(`[BELL] ${short(userId)} refused: kind=${kind} level=${level}`);
       throw new BadRequestException(refusalBody(400, BELL_CODES.invalid, 'Invalid bell'));
     }
-    // ONE entry point for every write (the bell routes AND the legacy push-mute routes): an
+    // ONE entry point for every write (the bell routes): an
     // association id is a uuid whatever its case, and every reader of this table compares it to the
     // database's lower-case text, so it is stored lower-case or it would be a bell nothing matches.
     const target = kind === 'association' ? targetId.toLowerCase() : targetId;
@@ -223,42 +218,6 @@ export class AccountBellsService {
       [target.kind, target.id, recipientIds, target.push]
     );
     return new Set(rows.map((r) => r.userId));
-  }
-
-  // --- The legacy association mute (shim; see the class docblock) ------------------------------
-
-  /** LEGACY: mutes one association = its bell at `none`. 404 for an association that does not exist. */
-  async mute(userId: string, associationId: string): Promise<{ ok: boolean }> {
-    this.logger.debug(`[BELL] legacy mute route: ${short(userId)} mutes ${short(associationId)}`);
-    await this.setLevel(userId, 'association', associationId, 'none');
-    return { ok: true };
-  }
-
-  /** LEGACY: lifts a mute = no row, posts and lives. Idempotent. */
-  async unmute(userId: string, associationId: string): Promise<{ ok: boolean }> {
-    this.logger.debug(
-      `[BELL] legacy unmute route: ${short(userId)} unmutes ${short(associationId)}`
-    );
-    await this.setLevel(userId, 'association', associationId, 'all');
-    return { ok: true };
-  }
-
-  /** LEGACY: whether the caller's bell on this association is at `none`. */
-  async isMuted(userId: string, associationId: string): Promise<boolean> {
-    return (await this.levelOf(userId, 'association', associationId)) === 'none';
-  }
-
-  /** LEGACY: the associations whose bell the caller set to `none`, by name. */
-  async listMuted(userId: string): Promise<MutedAssociation[]> {
-    const rows = await this.repo.find({
-      where: { userId, targetKind: 'association', level: 'none' },
-      select: { targetId: true },
-    });
-    if (rows.length === 0) return [];
-    const assos = await this.assoRepo.findBy({ id: In(rows.map((r) => r.targetId)) });
-    return assos
-      .map((a) => ({ id: a.id, name: a.name, slug: a.slug, logoUrl: a.logoUrl }))
-      .sort((a, b) => a.name.localeCompare(b.name));
   }
 }
 

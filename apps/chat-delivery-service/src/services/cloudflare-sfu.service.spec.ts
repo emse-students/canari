@@ -442,8 +442,8 @@ describe('CloudflareSfuService', () => {
     });
   });
 
-  describe('renegotiate and closeTracks', () => {
-    it("hand the caller's own SDP and mids to its own session", async () => {
+  describe('renegotiate', () => {
+    it("hands the caller's own SDP to its own session", async () => {
       const a = await seatAndPush('a');
 
       await service.renegotiate('a', ROOM, a, ANSWER);
@@ -451,11 +451,6 @@ describe('CloudflareSfuService', () => {
       expect(url).toMatch(new RegExp(`/sessions/${a}/renegotiate$`));
       expect(init.method).toBe('PUT');
       expect(JSON.parse(String(init.body))).toEqual({ sessionDescription: ANSWER });
-
-      await service.closeTracks('a', ROOM, a, { tracks: [{ mid: '0' }], force: true });
-      [url, init] = lastCall();
-      expect(url).toMatch(new RegExp(`/sessions/${a}/tracks/close$`));
-      expect(JSON.parse(String(init.body))).toEqual({ tracks: [{ mid: '0' }], force: true });
     });
   });
 

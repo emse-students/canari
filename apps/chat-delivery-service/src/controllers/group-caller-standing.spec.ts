@@ -9,7 +9,7 @@ import { MembersController } from './members.controller';
  * members and invitations controllers. Their three private gates (`assertCallerIsGroupMember` of
  * each controller, `assertCallerMayMutateMembership`) used to read the roster seat alone; they now
  * go through `standingOnGroupById`. A key-distribution group has NO roster rows, so every one of
- * these gates (add, remove, roster read, invite link, vouch, kick-stale-user and -device) refuses
+ * these gates (add, remove, roster read, invite link, vouch, kick-stale-device) refuses
  * it, whatever device rows its community members hold: the 403 of main, typed `key_distribution`.
  */
 

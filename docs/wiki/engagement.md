@@ -426,7 +426,7 @@ and is recorded here only; no package on this page builds it.
 | L5 | Comments on and reactions to the reader's OWN content are not capped, like replies and mentions. | They are about the reader's own words, not discovery; the cap targets what the reader did not write. |
 | L6 | The cap's day is the Paris calendar date read from the DATABASE (`(now() AT TIME ZONE 'Europe/Paris')::date`), first come first served within it. | A date key is durable state, not a timer: no job resets anything, a new day is a new row. No priority between sources - priorities would be a ranking nobody can explain from the bell. |
 | L7 | The bell is offered on a person the viewer follows (accepted) and on any entity the viewer can see; a person not followed shows Suivre instead. | Instagram's shape; a bell on a person whose posts the reader is not announced would be a second, silent follow. |
-| L8 | `association_push_mutes` is folded into the bell table (a mute is level `none` on an entity). The copy is a HELD migration (a backfill). **The old mute endpoints stay and write `account_bells`** (mute = level `none`, unmute = delete the row), so a build older than the bell control loses no mute it sets after the copy; that shim is [listed with its removal condition](legacy-compatibility.md#no-date-yet---an-association-mute-set-by-a-build-older-than-the-bell-designed-2026-11-07). The old table is then read and written by nothing, and dropped later by a second HELD migration. | Two stores for one fact diverge; a mute written to the old table after the copy would be silently lost. |
+| L8 | `association_push_mutes` is folded into the bell table (a mute is level `none` on an entity). The copy is a HELD migration (a backfill). **The old mute endpoints stay and write `account_bells`** (mute = level `none`, unmute = delete the row), so a build older than the bell control loses no mute it sets after the copy; that shim is [listed with its removal condition](legacy-compatibility.md#removed-2026-12-23---an-association-mute-set-by-a-build-older-than-the-bell). The old table is then read and written by nothing, and dropped later by a second HELD migration. | Two stores for one fact diverge; a mute written to the old table after the copy would be silently lost. |
 | L15 | "Suivez aussi..." after a follow or a follow REQUEST is built from the VIEWER's own sources - their current suggestion ranking (friends of friends among accounts they already follow, co-members, cohort, entities), minus the account just followed - and NEVER from the target's follows. | Ranking by the target's follow list would reveal it, and to someone the target has not accepted when the follow is a pending request to a private account. Reversed by changing the one input of that call. |
 | L16 | Lives of ONE association are announced at most once per 6 hours: a second live within 6 hours of the association's last ANNOUNCED live is claimed (`announcedAt` stamped, so never announced later) but not pushed. Built from durable state, `associations."lastLiveAnnouncedAt"`, not from `lives` (a live row is deleted at its end). WP-1b. | Since WP-1 an association's live reaches its whole campus, and `live_starts` allows 6 starts an hour per broadcaster; without a limit an association could ring the campus six times an hour. 6 hours is a constant. |
 | L17 | A MEMBER REPOST (`member_repost`) is one of the reposter's "posts" to the bell: a bell on X at `lives` or `none` withholds the push of X's reposts as it does X's own posts. | The reader receives a repost BECAUSE they follow X (WP-F6), so it is something X puts in their feed; a bell that let X's reposts through would not be "what you receive from X". Reversed by moving the type out of the `post` kind in `BELL_PUSH_KINDS`. |
@@ -876,9 +876,8 @@ per-reader state), `components/suggestions/` (`SuggestionCard`, `SuggestionCarou
 
 ### WP-7 - suggested posts (BUILT)
 
-Built 2026-11-09 to decision 8 and L13. The server is `GET /api/posts/me/suggested-posts`
-(`posts/suggested-posts.ts`, `PostsService.listSuggestedPosts`), the client
-`lib/posts/suggestedPosts.svelte.ts`, drawn by the feed route.
+Built 2026-11-09 to decision 8 and L13. The server is `posts/suggested-posts.ts` (the route `GET /api/posts/me/suggested-posts` and
+`PostsService.listSuggestedPosts` were removed 2026-12-23, no client of the `1.12.0` floor calls them).
 
 - **What is suggested.** A post (`kind = 'post'`, scheduled, not hidden, not anonymous, not the
   viewer's own) published in the last 7 days, that reaches one of the viewer's spaces
@@ -899,8 +898,7 @@ Built 2026-11-09 to decision 8 and L13. The server is `GET /api/posts/me/suggest
   The client's `placeSuggestedPosts` and its per-reader read are DELETED, and so is Campus's slot.
   Marked "Suggestion" as plain small muted text on the post header's meta line
   (`suggestion_post_badge`, `PostHeader`), no longer a yellow corner badge (owner, 2026-11-10).
-- **`GET /posts/me/suggested-posts` stays** for the installed clients (1.6.8 and older), which still
-  interleave it in their Mon espace ([legacy-compatibility](legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
+- **`GET /posts/me/suggested-posts` was removed 2026-12-23**: it served the clients 1.6.8 and older, which the `1.12.0` floor retired ([legacy-compatibility](legacy-compatibility.md#entries-1120-retires-the-floor-raise-of-both-estates-2026-12-21)).
 - **Proof**: `posts/suggested-posts.integration.spec.ts` on PostgreSQL (visible by the space rule;
   never through a read grant nor through the follower door; never an author blocked either way;
   not the viewer's own, not followed or requested, not an entity they follow or belong to; the

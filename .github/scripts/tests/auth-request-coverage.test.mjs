@@ -98,10 +98,6 @@ const PUBLIC_BY_INTENT = [
     route: "GET /channels/health",
     why: "liveness",
   },
-  {
-    route: "GET /posts/health",
-    why: "liveness",
-  },
 ];
 
 /** The route decorators, as one pattern - used both to find a handler and to find where it ends. */
@@ -221,11 +217,8 @@ function authRequestLocations() {
 
 /** Every Nest route in `dir`, as `{ route, authorized, file, line }`. */
 /**
- * Whether the CONTROLLER class of a file carries a class-level `@UseGuards`. The decorators read are
- * those between the end of the previous top-level declaration and the first `export class` after
- * `@Controller(` - never simply the first `export class` of the file: a DTO declared above the
- * controller (lydia-credentials-admin.controller.ts) made the guarded controller read as unguarded,
- * and a guarded DTO-free file above an unguarded controller would have read the other way.
+ * Whether the controller CLASS carries a guard: the decorators stacked on the class that follows
+ * `@Controller(`, never those of a DTO declared above it in the same file.
  */
 function controllerClassGuarded(lines) {
   const ctrlIdx = lines.findIndex((l) => /^\s*@Controller\(/.test(l));
@@ -276,8 +269,8 @@ function nestRoutes(dir) {
       while (k < lines.length && lines[k].trim().startsWith("@")) deco.push(lines[k++]);
 
       // THE BODY ENDS WHERE THE NEXT ROUTE'S DECORATORS BEGIN, not a fixed number of lines later.
-      // A 60-line window swept into the handlers below and credited `GET /posts/health` - which
-      // has no guard of any kind - with an idiom belonging to a route further down the file. It is
+      // A 60-line window swept into the handlers below and credited a route with no guard of
+      // any kind with an idiom belonging to a route further down the file. It is
       // the same trap as crediting `verify-session` with a method called `verifySession`: reading
       // past a handler reads somebody else's authorization, and an over-credit here is a route
       // this gate reports as closed while it answers anybody.
@@ -708,7 +701,6 @@ for (const entry of PUBLIC_BY_INTENT) {
 // authorized (docs/wiki/anonymous-surface.md).
 const CLOSED_TO_ANONYMOUS = [
   "GET /associations/:id/products",
-  "GET /associations/categories",
   "GET /associations/users/:userId/memberships",
   "GET /associations/users/:userId/role-history",
   "GET /forms/:id/calendar-link",

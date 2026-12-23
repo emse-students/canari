@@ -407,19 +407,6 @@ maybe('the bell against PostgreSQL (engagement WP-3)', () => {
       });
     });
 
-    it('the legacy mute routes read and write the bell, and a mute they set is honoured', async () => {
-      await bells.mute('ann', BDE);
-      expect(await bells.isMuted('ann', BDE)).toBe(true);
-      expect((await bells.listMuted('ann')).map((a) => a.name)).toEqual(['BDE']);
-      expect(await q(`SELECT 1 FROM association_push_mutes`).then((r) => r.rowCount)).toBe(0);
-      await bells.setLevel('ann', 'association', BDE, 'lives');
-      // `lives` is not a mute to an old build: it shows the association unmuted.
-      expect(await bells.isMuted('ann', BDE)).toBe(false);
-      await bells.unmute('ann', BDE);
-      await bells.unmute('ann', BDE);
-      expect(await bellRows()).toEqual([]);
-    });
-
     it('an UPPER-CASE association id is the same bell: it withholds, lists and resets on follow', async () => {
       const upper = BDE.toUpperCase();
       await bells.setLevel('ann', 'association', upper, 'none');
@@ -442,7 +429,7 @@ maybe('the bell against PostgreSQL (engagement WP-3)', () => {
       expect(await legacyRows()).toBe(0);
       expect(await bellRows()).toEqual([`ann>association:${BDE}=lives`]);
       await oldImageMute();
-      await bells.unmute('ann', BDE);
+      await bells.setLevel('ann', 'association', BDE, 'all');
       expect(await legacyRows()).toBe(0);
       expect(await bellRows()).toEqual([]);
       await oldImageMute();

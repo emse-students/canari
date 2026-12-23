@@ -129,7 +129,7 @@ describe('PostsController - which routes carry the feed gate', () => {
     }
   );
 
-  it.each(['listPosts', 'searchPosts', 'searchComments', 'listSuggestedPosts'] as const)(
+  it.each(['listPosts', 'searchPosts', 'searchComments'] as const)(
     '%s (a list) keeps the feed gate',
     (method) => {
       expect(hasFeedGate(method)).toBe(true);
