@@ -219,13 +219,18 @@ expect(
     exceptions: [{ route: 'GET /api/lonely', category: 'built-ahead', reason: 'r' }],
   }).some((f) => f.includes("needs 'callerSlice'"))
 );
+// The fixture paths are built from parts: written whole they would read as citations of pages that do not exist.
+const WIKI = ['docs', 'wiki'].join('/');
+const PLAN = `${WIKI}/backlog.d/p.md`;
+const NOT_A_PLAN = `${WIKI}/x.md`;
+const README = `${WIKI}/backlog.d/README.md`;
 const R = '`GET /api/lonely`';
 const ahead = (over = {}) => ({
   route: 'GET /api/lonely',
   category: 'built-ahead',
   callerSlice: 's',
   reason: 'r',
-  evidence: { file: 'docs/wiki/backlog.d/p.md', includes: R },
+  evidence: { file: PLAN, includes: R },
   ...over,
 });
 const withPlan = (text, entry = ahead()) => ({
@@ -255,19 +260,19 @@ expect(
 expect(
   'a built-ahead entry whose evidence is not a backlog entry fails',
   checkRouteCallers(
-    withPlan(GOOD, ahead({ evidence: { file: 'docs/wiki/x.md', includes: R } }))
+    withPlan(GOOD, ahead({ evidence: { file: NOT_A_PLAN, includes: R } }))
   ).some((f) => f.includes('backlog.d'))
 );
 expect(
   'the backlog README is never valid evidence',
   checkRouteCallers(
-    withPlan(GOOD, ahead({ evidence: { file: 'docs/wiki/backlog.d/README.md', includes: R } }))
+    withPlan(GOOD, ahead({ evidence: { file: README, includes: R } }))
   ).some((f) => f.includes('not the README'))
 );
 expect(
   'an evidence string that is not exactly the backticked route fails (a prefix of another route would match)',
   checkRouteCallers(
-    withPlan(GOOD + 'GET /api/lonely/more\n', ahead({ evidence: { file: 'docs/wiki/backlog.d/p.md', includes: 'GET /api/lonely' } }))
+    withPlan(GOOD + 'GET /api/lonely/more\n', ahead({ evidence: { file: PLAN, includes: 'GET /api/lonely' } }))
   ).some((f) => f.includes('in backticks, exactly'))
 );
 expect(
