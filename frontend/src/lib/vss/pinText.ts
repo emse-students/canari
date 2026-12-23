@@ -86,8 +86,8 @@ export function shortFingerprint(f: Pick<Fingerprint, 'genesis' | 'hash' | 'leng
   return `${f.length} · ${part(f.genesis)} / ${part(f.hash)}`;
 }
 
-/** Strips what a person reading aloud or typing varies: case, spaces, the dot and the slash. */
-const squeeze = (text: string) => text.toLowerCase().replace(/[\s·/.-]+/g, '');
+/** Strips what a person reading aloud or typing varies: case, spaces, the middle dot and the slash. */
+const squeeze = (text: string) => text.toLowerCase().replace(/[\s·/]+/g, '');
 
 /**
  * Whether what the root read aloud IS this fingerprint's short form. The pin tool refuses to write unless
@@ -167,4 +167,30 @@ export function withPin(source: string, f: Fingerprint): string {
   const start = source.indexOf(HEAD);
   if (start < 0) throw new Error('pins.ts has no SCHEME_PINS declaration');
   return `${source.slice(0, start)}${HEAD}{\n${rendered}};\n`;
+}
+
+/** What `write` answers: a verdict and a message that NEVER carries the computed code. */
+export type WriteVerdict =
+  | { ok: true; source: string; message: string }
+  | { ok: false; message: string };
+
+/**
+ * The decision of the pin tool's `write`: the pin enters `source` only when `read` (what the root read
+ * aloud from her own phone) equals the code computed from the served chain. The messages say "written" or
+ * "refused" and nothing of the code: an operator shown it by the refusal could paste it back, which would be
+ * the tool attesting to itself.
+ */
+export function decideWrite(
+  f: Fingerprint,
+  read: string | undefined,
+  source: string
+): WriteVerdict {
+  if (read === undefined || !rootReadsMatch(read, f)) {
+    return { ok: false, message: 'refused: what the root reads does not match the chain served' };
+  }
+  return {
+    ok: true,
+    source: withPin(source, f),
+    message: 'written: the pin matches what the root read',
+  };
 }

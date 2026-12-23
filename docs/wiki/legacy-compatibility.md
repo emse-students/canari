@@ -457,7 +457,8 @@ SELECT count(*) FROM lives WHERE "liveKey" IS NOT NULL;
 that account) and logs `[NOTIF_PREF] legacy opt-in id referent_activity dropped` with the client version. An old
 app's switch is false when the account never chose, since it reads the enabled set. **Removal:** the
 `LEGACY_OPT_IN_REFERENT_ACTIVITY` filter in `notification-preferences.controller.ts`, once `minClientVersion` is
-at or above `1.12.3` (floor rule above) and the line has been silent for 7 days.
+at or above `1.12.3` (floor rule above), and that alone; the line going silent is a second witness to read, not
+the condition.
 
 ### A frame an old app does not know: `calendar_personal` (2026-12-19)
 

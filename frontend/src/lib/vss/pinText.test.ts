@@ -3,6 +3,7 @@ import {
   fingerprintFault,
   fingerprintOf,
   groupedHex,
+  decideWrite,
   fingerprintIfJudged,
   readPins,
   rootReadsMatch,
@@ -65,6 +66,39 @@ describe('what the root reads aloud', () => {
     expect(rootReadsMatch(shortFingerprint({ ...pin, length: 4 }), pin)).toBe(false);
     expect(rootReadsMatch(shortFingerprint(pin).slice(0, 20), pin)).toBe(false);
     expect(rootReadsMatch('  ', pin)).toBe(false);
+  });
+});
+
+describe('what the pin tool writes', () => {
+  const pin = { id: ID, genesis: ABC_HASH, length: 1, hash: ABC_HASH };
+
+  it('never prints the computed code, on refusal or on success', () => {
+    const code = shortFingerprint(pin);
+    const digits = [code, groupedHex(ABC_HASH), ABC_HASH, ABC_HASH.slice(0, 20), 'ba781'];
+    const refused = decideWrite(
+      pin,
+      '1 · 00000 00000 00000 00000 / 00000 00000 00000 00000',
+      SOURCE
+    );
+    const absent = decideWrite(pin, undefined, SOURCE);
+    const written = decideWrite(pin, code, SOURCE);
+    expect([refused.ok, absent.ok, written.ok]).toEqual([false, false, true]);
+    for (const verdict of [refused, absent, written]) {
+      for (const piece of digits) expect(verdict.message).not.toContain(piece);
+    }
+    expect(written.ok && readPins(written.source)).toEqual([pin]);
+  });
+
+  it('refuses what the root did not read', () => {
+    expect(decideWrite(pin, 'nonsense', SOURCE)).toEqual({
+      ok: false,
+      message: expect.stringContaining('refused'),
+    });
+  });
+
+  it('does not treat a dot or a dash as a separator the root may have read', () => {
+    expect(rootReadsMatch(shortFingerprint(pin).replaceAll(' ', '.'), pin)).toBe(false);
+    expect(rootReadsMatch(shortFingerprint(pin).replaceAll(' ', '-'), pin)).toBe(false);
   });
 });
 

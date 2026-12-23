@@ -59,22 +59,19 @@ checkpoint length N, then 20 hex digits of the genesis and of the checkpoint, 80
 step 4 (a longer checkpoint bounds a rollback better), then stop adding referents until the pin is
 compiled (more entries after the checkpoint are fine, they are checked as a continuation).
 
-**6. The lead prints the same from the server and compares (lead).**
-
-```sh
-bun tools/vss-pin/pin.mjs show <id> --length <N shown on the root's screen>
-```
-
-The root reads her SHORT line aloud (or types it to the lead). The server cannot vouch for itself, so the tool
-takes HER words, not the served chain, as the check: `write` refuses unless the code it is given equals the
-one it computes (`rootReadsMatch`, tested):
+**6. The root's code is typed into the tool (lead).** The lead does NOT run `show` first: that would put the
+code on the lead's screen to copy, which is the tool attesting to itself. The root reads the code from HER
+phone (the length N is the first number), the lead types it as it is read. The server cannot vouch for itself,
+so the tool takes HER words, not the served chain, as the check: `write` refuses unless the code it is given
+equals the one it computes, and it never prints that code, refused or written (`decideWrite`, tested):
 
 ```sh
 bun tools/vss-pin/pin.mjs write <id> --length <N> --root-reads "<the code she read>"
 cd frontend && bun run format
 ```
 
-If the two differ, STOP: the chain served is not the one she signed.
+If it refuses, STOP: the chain served is not the one she signed (or the code was misheard: ask her to read
+it again, once). `show <id> --length N` exists for an audit AFTER the pin is in, never before.
 
 **7. The pin PR and the releases (lead).** One pull request (draft, then ready) holds the change to
 `frontend/src/lib/vss/pins.ts` and nothing else; its test (`pinText.test.ts`) checks the shape. It merges,

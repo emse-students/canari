@@ -9324,7 +9324,7 @@
   "vss_export_depositor": "La personne",
   "vss_export_files_omitted": "Fichiers joints (non inclus) : {names}",
   "vss_export_state": "État du dossier : {state}",
-  "vss_attachment_saved_hint": "« Ouvrir » enregistre le fichier non chiffré, en clair, dans les téléchargements de cet appareil : supprimez-le une fois lu.",
+  "vss_attachment_saved_hint": "« Ouvrir » enregistre le fichier en clair dans les téléchargements de cet appareil : supprimez-le une fois lu.",
   "nav_timetable_label": "Emploi du temps",
   "nav_timetable_desc": "Ton emploi du temps",
   "timetable_page_title": "Emploi du temps",

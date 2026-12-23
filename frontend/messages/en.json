@@ -9324,7 +9324,7 @@
   "vss_export_depositor": "The person",
   "vss_export_files_omitted": "Attached files (not included): {names}",
   "vss_export_state": "State of the dossier: {state}",
-  "vss_attachment_saved_hint": "\"Open\" saves the file unencrypted, in the clear, in this device's downloads: delete it once read.",
+  "vss_attachment_saved_hint": "\"Open\" saves the file unencrypted in this device's downloads: delete it once read.",
   "nav_timetable_label": "Timetable",
   "nav_timetable_desc": "Your own timetable",
   "timetable_page_title": "Timetable",
