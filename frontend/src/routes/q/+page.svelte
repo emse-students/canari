@@ -10,6 +10,8 @@
   import type { AnswerBody } from '$lib/canaquiz/gameTypes';
   import { m } from '$lib/paraglide/messages';
   import { Log } from '$lib/utils/Log';
+  import { GameScreenHold, gameNeedsScreen } from '$lib/canaquiz/gameScreenHold';
+  import { screenAwakeHolder } from '$lib/mobile/screenAwake';
 
   /**
    * THE GUEST'S PHONE PAGE: a signed-out player opens the QR link, types a pseudonym and plays. The
@@ -26,7 +28,15 @@
     game?.me ? characterFor(game.characters, game.me.playerId) : { ...DEFAULT_CHARACTER }
   );
 
-  onDestroy(() => session?.close());
+  // The device stays awake from the lobby to the last ranking: a dimmed projector or a locked phone drops out.
+  const screenHold = new GameScreenHold(screenAwakeHolder('canaquiz'));
+  const stopWatching = screenHold.watchVisibility();
+  $effect(() => screenHold.sync(gameNeedsScreen(game)));
+  onDestroy(() => {
+    session?.close();
+    stopWatching();
+    screenHold.sync(false);
+  });
 
   async function join(code: string, pseudonym: string, picked: CanaquizCharacter): Promise<void> {
     const joined = await joinGameAsGuest(code, pseudonym, picked);
@@ -56,7 +66,12 @@
 
 {#if game}
   <PhoneScreen {game} {character} fetchedAt={session?.fetchedAt ?? 0} onAnswer={answer} {busy} />
-  {#if failure}<p class="fail" role="alert">{failure}</p>{/if}
+  {#if failure}<p class="fail" role="alert">{failure}</p>{:else if session?.failed}<p
+      class="fail"
+      role="status"
+    >
+      {m.canaquiz_game_offline()}
+    </p>{/if}
 {:else}
   <JoinFlow initialCode={page.url.searchParams.get('code') ?? ''} onJoin={join} />
 {/if}

@@ -24,7 +24,7 @@ import { ScreenWakeLock } from '$lib/live/liveDevice';
  */
 
 /** Who holds the screen; also the log tag of its lines (`CALL-WAKE`, `LIVE-WAKE`). */
-export type ScreenAwakeOwner = 'call' | 'live' | 'publish';
+export type ScreenAwakeOwner = 'call' | 'live' | 'publish' | 'canaquiz';
 
 /** What a call or a live holds to keep the screen on: the engine's wake lock, or the iOS idle timer. */
 export interface ScreenAwakeHolder {
@@ -38,6 +38,7 @@ const TAGS: Record<ScreenAwakeOwner, string> = {
   call: 'CALL-WAKE',
   live: 'LIVE-WAKE',
   publish: 'PUBLISH-WAKE',
+  canaquiz: 'QUIZ-WAKE',
 };
 
 /** The message `canari_ios.mm` reads: one owner's change, or the page boot's reset. */
