@@ -225,6 +225,23 @@ describe('writing a state record', () => {
   });
 });
 
+describe('the account a write was decided for', () => {
+  it('refuses when the runtime resolved later belongs to another account', async () => {
+    // MUTATION: without the check the write is sealed and signed as the other user.
+    expect(await writeStateRecord({ ...request, expectedUserId: 'mallory' }, deps())).toBe(
+      'refused'
+    );
+    expect(calls).toEqual([]);
+    expect(sessions.size).toBe(0);
+  });
+
+  it('goes through for the same account', async () => {
+    expect(await writeStateRecord({ ...request, expectedUserId: 'carol' }, deps())).toBe(
+      'confirmed'
+    );
+  });
+});
+
 describe('a mirrored write (the heal)', () => {
   it('puts it labelled mirrored, and the sealed body says so too', async () => {
     // MUTATION: a writer that hardcodes `authored` sends the wrong hint and seals the wrong origin.

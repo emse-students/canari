@@ -11,9 +11,19 @@ import {
 import type { StateWriteOutcome, StateWriteRequest } from './stateWriter';
 
 let graineReady = true;
+let runtimeUser = 'carol';
+const ended = vi.hoisted(() => ({
+  fn: null as ((userId: string, workspaceId: string) => void) | null,
+}));
+vi.mock('./stateWriter', async (original) => ({
+  ...(await original<typeof import('./stateWriter')>()),
+  setStateIntentEndedListener: (fn: typeof ended.fn) => {
+    ended.fn = fn;
+  },
+}));
 vi.mock('./runtime', () => ({
   isGraineReady: () => graineReady,
-  requireGraineRuntime: () => ({ userId: 'carol' }),
+  requireGraineRuntime: () => ({ userId: runtimeUser }),
 }));
 
 let liveIntents: { workspaceId: string }[] = [];
@@ -74,6 +84,7 @@ beforeEach(() => {
   afterAnswer = null;
   leader = true;
   user = 'carol';
+  runtimeUser = 'carol';
   liveIntents = [];
   written = [];
   outcomes = [];
@@ -348,5 +359,93 @@ describe('an account switch in the middle of a run', () => {
     const report = await healCommunityState(WS, deps());
     expect(written).toHaveLength(1);
     expect(report).toMatchObject({ sealed: 1, stoppedBecause: 'retry-later' });
+  });
+});
+
+describe('the queue belongs to an account', () => {
+  const ws = '11111111-0000-4000-8000-0000000000b1';
+
+  it('skips, with an accusation, a community queued under another account', async () => {
+    // MUTATION: draining without the account check heals as the account that did not queue it.
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    queueAutoHeal(ws);
+    runtimeUser = 'dave';
+    await drainAutoHeals(deps());
+    expect(written).toEqual([]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('another account'));
+    error.mockRestore();
+  });
+
+  it('drops the entries of another account when a new one is queued', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    queueAutoHeal('11111111-0000-4000-8000-0000000000b2');
+    runtimeUser = 'erin';
+    queueAutoHeal(ws);
+    await drainAutoHeals(deps());
+    expect(new Set(written.map((w) => w.workspaceId))).toEqual(new Set([ws]));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('another account is dropped'));
+    warn.mockRestore();
+  });
+});
+
+describe('the drain loop', () => {
+  it('a community queued while it runs is taken by the same flight', async () => {
+    const one = '11111111-0000-4000-8000-0000000000c1';
+    const two = '11111111-0000-4000-8000-0000000000c2';
+    const gates: (() => void)[] = [];
+    outcomes = Array.from(
+      { length: 8 },
+      () => () => new Promise<StateWriteOutcome>((r) => gates.push(() => r('confirmed')))
+    );
+    queueAutoHeal(one);
+    const run = drainAutoHeals(deps());
+    await flushMacrotask();
+    queueAutoHeal(two);
+    expect(drainAutoHeals(deps())).toBe(run);
+    for (let i = 0; i < 8; i++) {
+      await flushMacrotask();
+      gates[i]();
+    }
+    await run;
+    expect(new Set(written.map((w) => w.workspaceId))).toEqual(new Set([one, two]));
+  });
+
+  it('a community queued right after an EMPTY drain starts a new flight, not a finished one', async () => {
+    // MUTATION: clearing the flight in a .finally leaves a window where this joins the finished promise.
+    const ws = '11111111-0000-4000-8000-0000000000c3';
+    const empty = drainAutoHeals(deps());
+    queueAutoHeal(ws);
+    const next = drainAutoHeals(deps());
+    expect(next).not.toBe(empty);
+    await next;
+    expect(new Set(written.map((w) => w.workspaceId))).toEqual(new Set([ws]));
+  });
+});
+
+describe('the resume ends a write the heal was waiting for', () => {
+  it("frees the walk mark, so the next listing seals the community's other scopes", async () => {
+    // MUTATION: without the listener the mark stays for ever and the other scopes are never walked.
+    const ws = '11111111-0000-4000-8000-0000000000d1';
+    outcomes = ['retry-later'];
+    liveIntents = [{ workspaceId: ws }];
+    await autoHealCommunityState(ws, deps());
+    reads = 0;
+    expect(await autoHealCommunityState(ws, deps())).toBeNull();
+    liveIntents = [];
+    ended.fn?.('carol', ws);
+    expect(await autoHealCommunityState(ws, deps())).toMatchObject({ sealed: 4 });
+  });
+});
+
+describe('the account the writes are decided for', () => {
+  it('every write carries it, so the writer can refuse another account', async () => {
+    await healCommunityState(WS, deps());
+    expect(written.every((w) => w.expectedUserId === 'carol')).toBe(true);
+  });
+
+  it('no signed-in account: nothing is read, nothing is sealed', async () => {
+    user = null;
+    expect(await healCommunityState(WS, deps())).toMatchObject({ stoppedBecause: 'retry-later' });
+    expect(written).toEqual([]);
   });
 });

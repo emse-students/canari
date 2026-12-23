@@ -36,7 +36,12 @@ import {
 import { isGraineReady, requireGraineRuntime } from './runtime';
 import { pendingStateIntents } from './stateIntentJournal';
 import { stateChannelIdOf, type StateScope } from './stateScope';
-import { writeStateRecord, type StateWriteOutcome, type StateWriteRequest } from './stateWriter';
+import {
+  setStateIntentEndedListener,
+  writeStateRecord,
+  type StateWriteOutcome,
+  type StateWriteRequest,
+} from './stateWriter';
 
 /** What the heal needs from outside; the default wiring is {@link defaultStateHealDeps}. */
 export interface StateHealDeps {
@@ -181,6 +186,10 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
   // THE ACCOUNT IS CAPTURED ONCE: every write below resolves the writer's runtime on its own, so a
   // switch of account in the middle of the run would otherwise sign the next scope as the OTHER user.
   const user = deps.currentUser();
+  if (user === null) {
+    console.info('[STATE_HEAL] no signed-in account: nothing is sealed');
+    return { ...EMPTY_REPORT, stoppedBecause: 'retry-later' };
+  }
   const before = await deps.api.getStateRecords(workspaceId);
   if (!before.writerEnabled) {
     console.info('[STATE_HEAL] the server writer switch is off: nothing is sealed');
@@ -227,6 +236,7 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
       content,
       basedOnPlainRev: rev,
       origin: 'mirrored',
+      expectedUserId: user,
     });
     console.info(`[STATE_HEAL] ${label} (${stateChannelIdOf(scope).slice(0, 24)}): ${outcome}`);
     if (outcome === 'confirmed' || outcome === 'won-by-a-lost-response') {
@@ -254,39 +264,79 @@ async function healOnce(workspaceId: string, deps: StateHealDeps): Promise<State
 
 /** Communities this account already walked this app session, by `userId|workspaceId`. */
 const walked = new Set<string>();
-/** Communities a listing found the viewer manages, waiting for the walk to settle. */
+/** Communities a listing found the viewer manages, by `userId|workspaceId`, waiting for the walk to settle. */
 const queued = new Set<string>();
-let draining: Promise<void> | null = null;
+let drainRunning = false;
+let drainPromise: Promise<void> = Promise.resolve();
 
-/** Says a community the viewer MANAGES was listed; the heal starts when {@link drainAutoHeals} runs. */
+// A write the resume of the journal ENDED frees its community for the next listing: the walk mark was
+// kept only so the resume could own that retry, and the community's other scopes still need a walk.
+setStateIntentEndedListener((userId, workspaceId) => {
+  if (walked.delete(`${userId}|${workspaceId.toLowerCase()}`)) {
+    console.info(
+      `[STATE_HEAL] ${workspaceId.slice(0, 8)}: the resume ended its write, the next listing walks the community again`
+    );
+  }
+});
+
+/**
+ * Says a community the viewer MANAGES was listed; the heal starts when {@link drainAutoHeals} runs.
+ * The entry belongs to the CURRENT account: entries of another account are dropped here (a sign-out
+ * does not need to clear anything), and the drain refuses one that is not current any more.
+ */
 export function queueAutoHeal(workspaceId: string): void {
-  queued.add(workspaceId.toLowerCase());
+  if (!isGraineReady()) {
+    console.debug('[STATE_HEAL] no Graine runtime: the community is not queued');
+    return;
+  }
+  const userId = requireGraineRuntime('queue the sealed state heal').userId;
+  for (const entry of queued) {
+    if (!entry.startsWith(`${userId}|`)) {
+      console.warn('[STATE_HEAL] a queued community of another account is dropped');
+      queued.delete(entry);
+    }
+  }
+  queued.add(`${userId}|${workspaceId.toLowerCase()}`);
 }
 
 /**
  * Runs the queued communities ONE AFTER THE OTHER, device-wide: a single flight however many
  * communities the boot walk listed, started by the caller once the walk has settled so that no heal
- * competes with the boot reads. Never throws.
+ * competes with the boot reads. The loop re-reads the queue and clears its own flag in the SAME
+ * synchronous step, so a community queued while it runs is taken by it, and one queued after it
+ * ended starts a new flight instead of joining a finished one. Never throws.
  */
 export function drainAutoHeals(deps?: StateHealDeps): Promise<void> {
-  if (draining) return draining;
-  const run = (async () => {
-    while (queued.size > 0) {
-      const next = queued.values().next().value as string;
-      queued.delete(next);
+  if (drainRunning) return drainPromise;
+  drainRunning = true;
+  drainPromise = (async () => {
+    for (;;) {
+      const entry = queued.values().next().value as string | undefined;
+      if (entry === undefined) {
+        drainRunning = false;
+        return;
+      }
+      queued.delete(entry);
+      const sep = entry.lastIndexOf('|');
+      const userId = entry.slice(0, sep);
+      const workspaceId = entry.slice(sep + 1);
+      const current = isGraineReady() ? requireGraineRuntime('drain the heal').userId : null;
+      if (current !== userId) {
+        console.error(
+          `[STATE_HEAL] ACCUSATION: ${workspaceId.slice(0, 8)} was queued by another account than the current one: skipped`
+        );
+        continue;
+      }
       try {
-        await autoHealCommunityState(next, deps);
+        await autoHealCommunityState(workspaceId, deps);
       } catch (e) {
         console.error(
-          `[STATE_HEAL] the automatic heal of ${next.slice(0, 8)} failed: ${String(e)}`
+          `[STATE_HEAL] the automatic heal of ${workspaceId.slice(0, 8)} failed: ${String(e)}`
         );
       }
     }
-  })().finally(() => {
-    if (draining === run) draining = null;
-  });
-  draining = run;
-  return run;
+  })();
+  return drainPromise;
 }
 
 /**

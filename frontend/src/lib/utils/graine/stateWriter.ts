@@ -74,6 +74,11 @@ export interface StateWriteRequest {
   basedOnPlainRev: number;
   /** Default `authored`. `mirrored` is the heal: the server's plaintext re-sealed, never over a record already held. */
   origin?: 'authored' | 'mirrored';
+  /**
+   * The account the caller decided for. The writer resolves its runtime later, inside its serialized
+   * section: a different account there is refused (`refused`, logged), never signed as the other user.
+   */
+  expectedUserId?: string;
 }
 
 /** How a write ended, for the log and the tests. */
@@ -165,6 +170,12 @@ export function writeStateRecord(
   return serialize(key, async () => {
     try {
       const d = deps ?? defaultStateWriterDeps();
+      if (request.expectedUserId !== undefined && d.userId !== request.expectedUserId) {
+        console.error(
+          `[STATE] ACCUSATION: a write decided for another account than the current one: refused, nothing is sealed`
+        );
+        return 'refused';
+      }
       const first = await writeOne(request, d, 0);
       if (!isTombstoneStale(first)) return first;
       // A TOMBSTONE'S COUNTER FLOOR: a record erased with its minter keeps a counter no row shows, so
@@ -628,12 +639,22 @@ async function resumeAll(d: StateWriterDeps): Promise<number> {
         }
         return resumeIntent(d, workspaceId, stateChannelId, fresh);
       });
+      if (!stateIntentOf(d.userId, workspaceId, stateChannelId))
+        intentEnded?.(d.userId, workspaceId);
     }
     return intents.length;
   } catch (e) {
     console.error(`[STATE] the resume of the state writes failed: ${String(e)}`);
     return 0;
   }
+}
+
+type IntentEndedListener = (userId: string, workspaceId: string) => void;
+let intentEnded: IntentEndedListener | null = null;
+
+/** The heal asks to be told when the resume ENDS a write of a community (it frees the community's walk). */
+export function setStateIntentEndedListener(listener: IntentEndedListener | null): void {
+  intentEnded = listener;
 }
 
 let resumeInstalled = false;
