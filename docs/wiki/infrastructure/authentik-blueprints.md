@@ -54,6 +54,22 @@ release. Users, groups' members and client secrets are not in it.
   applier, because the worker's own discovery applies a file whenever its hash changes, concurrently.
 - **`ak apply_blueprint` exits 0 when a blueprint fails**; `apply-blueprints.py` checks the importer's
   return value, exits non-zero and prints authentik's log lines.
+- **A failed blueprint prints WHY, one `REASON` line per entry** (2026-12-23): the model, the identifiers,
+  authentik's error text, and a second validation that raises at the first invalid entry (or says it passed
+  again: the failure did not reproduce). The line is unindented, so `ak_redact_blueprint_output` keeps it in
+  the public deploy log; secret field values are scrubbed and the line capped at 400 characters. The cause of
+  the old silence: `Importer.validate()` returns its own `authentik.events.logs.capture_logs` list, and
+  nesting `structlog.testing.capture_logs` around it swapped the processor chain, so only the bare
+  "Blueprint validation failed" survived. Asserted by `.github/scripts/tests/blueprint-failure-reason.py`
+  (the pure helpers, without authentik); the end-to-end failure still needs the rig of `test-blueprints.sh`.
+- **The 2026-12-23 transient, UNPROVEN.** The production deploy failed `30-sources.yaml` twice (13:55 and about
+  13:59 UTC) with only "Blueprint validation failed"; a dry run 15 minutes later, same files, same instance,
+  read `0 change(s)`. Leading hypothesis: validation of the `cas-emse` OAuth source is the one network-dependent
+  entry - authentik's `OAuthSourceSerializer.validate` fetches `oidc_well_known_url` and `oidc_jwks_url`
+  (the school CAS) and turns any failure into a validation error; a CAS blip fails the file, and the next run
+  passes. The SAML source and the signing certificate are inline (no fetch). Not excluded: a save that lost a
+  race with the worker (`_save_with_retry` returns None without logging). The next failure's `REASON` lines
+  settle it; no retry is added, the report is the fix.
 - **`!Find`, `!Env` and `!File` resolve to null and carry on**: the applier refuses any `!Find`/`!Env`
   that resolves to nothing before it commits, and every `!Env` before anything applies
   (`UNRESOLVED <file> attrs.<field>`). The brand CSS is inline for that reason.

@@ -172,6 +172,22 @@ eq "  the object and field of a change are kept" "$(grep -cxF '[miconnect-bluepr
 eq "  its values are not" "$(grep -c 'secret.example' <<<"$redacted")" 0
 eq "  validation lines and foreign lines are withheld and counted" "$(grep -c 'private-thing' <<<"$redacted")/$(grep -c '2 other line(s) withheld' <<<"$redacted")" 0/1
 eq "  the change count still reaches the verdict" "$(ak_blueprint_drift_verdict <<<"$redacted")" drift:1
+reason="$(printf '%s\n' \
+  '[miconnect-blueprints] REASON 30-sources.yaml warning: Entry invalid: Serializer errors | entry authentik_sources_oauth.oauthsource {slug: cas-emse}' \
+  '[miconnect-blueprints]   an indented line stays withheld' | ak_redact_blueprint_output)"
+eq "  a REASON line (why an entry failed) reaches the public log" "$(grep -c 'REASON 30-sources.yaml.*cas-emse' <<<"$reason")" 1
+eq "  an indented validation line next to it is still withheld" "$(grep -c 'indented line' <<<"$reason")" 0
+echo "apply-blueprints.py reports WHY an entry failed, and never a secret (pure helpers, run without authentik):"
+PYTHON_BIN="$(command -v python3 || command -v python)"
+if [ -n "$PYTHON_BIN" ] && "$PYTHON_BIN" -c 'import sys' >/dev/null 2>&1; then
+  if "$PYTHON_BIN" "$root/.github/scripts/tests/blueprint-failure-reason.py" "$root/infrastructure/authentik/apply-blueprints.py"; then
+    pass "the failure reason is printed per entry, scrubbed and bounded"
+  else
+    fail "the failure reason helpers"
+  fi
+else
+  echo "  (no python here: covered in CI)"
+fi
 
 echo "the blueprint drift verdict reads the dry run's change count:"
 eq "0 changes: clean" "$(printf '[miconnect-blueprints] applied 50-providers.yaml\n[miconnect-blueprints] 0 change(s)\n' | ak_blueprint_drift_verdict)" clean
