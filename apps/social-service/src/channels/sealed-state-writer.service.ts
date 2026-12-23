@@ -53,6 +53,8 @@ export const SEALED_STATE_COUNTER_JUMP = 'sealed_state_counter_jump';
 export const SEALED_STATE_NOT_PENDING = 'sealed_state_not_pending';
 export const SEALED_STATE_PLAIN_MOVED = 'sealed_state_plain_moved';
 export const SEALED_STATE_BAD_REQUEST = 'sealed_state_bad_request';
+/** A `mirrored` record refused because an `authored` one (current or pending) holds the scope. */
+export const SEALED_STATE_MIRRORED_OVER_AUTHORED = 'sealed_state_mirrored_over_authored';
 
 const NONCE_BYTES = 12;
 const SIGNATURE_BYTES = 64;
@@ -125,6 +127,13 @@ export class SealedStateWriterService {
     // THE FLOOR is the highest counter ever served for the record: the current row's, or the
     // tombstone an erasure left (never reset to 0 by the sweep).
     const current = `(SELECT MAX("counter") FROM sealed_state_records WHERE ${shape.scope} AND "status" IN ('current', 'erased'))`;
+    // A `mirrored` record (the heal's: the server's plaintext re-sealed by a holder) NEVER takes the
+    // place of an `authored` one, current or pending, by REFUSAL: it would bring an older name back
+    // at E3. Decided in the SAME statement, twice: the NOT EXISTS below refuses it against what the
+    // statement's snapshot sees, and the guard of the DO UPDATE refuses it against a row an
+    // authored PUT inserted and committed while this one waited on the unique index (READ COMMITTED:
+    // the NOT EXISTS cannot see an uncommitted insert, the conflict re-reads the row once it commits).
+    const authoredHolding = `SELECT 1 FROM sealed_state_records WHERE ${shape.scope} AND "status" IN ('current', 'pending') AND "originHint" = 'authored'`;
     const rows: { id: string }[] = await this.records.manager.query(
       `INSERT INTO sealed_state_records
          ("kind", "workspaceId", "channelId", "counter", "sessionId", "minterUserId",
@@ -133,12 +142,14 @@ export class SealedStateWriterService {
               $9::bytea, $10::bytea, $11::bytea, 'pending', now()
         WHERE $4::bigint > COALESCE(${current}, 0)
           AND $4::bigint <= COALESCE(${current}, 0) + ${SEALED_STATE_MAX_COUNTER_STEP}
+          AND ($8::text <> 'mirrored' OR NOT EXISTS (${authoredHolding}))
        ${shape.conflict}
        DO UPDATE SET "counter" = EXCLUDED."counter", "sessionId" = EXCLUDED."sessionId",
          "minterUserId" = EXCLUDED."minterUserId", "basedOnPlainRev" = EXCLUDED."basedOnPlainRev",
          "originHint" = EXCLUDED."originHint", "nonce" = EXCLUDED."nonce",
          "ciphertext" = EXCLUDED."ciphertext", "signature" = EXCLUDED."signature",
          "minterErasedAt" = NULL, "updatedAt" = now()
+       WHERE NOT (EXCLUDED."originHint" = 'mirrored' AND sealed_state_records."originHint" = 'authored')
        RETURNING "id"`,
       [
         workspaceId,
@@ -155,6 +166,16 @@ export class SealedStateWriterService {
       ]
     );
     if (rows.length === 0) {
+      if (body.originHint === 'mirrored' && (await this.authoredHolds(workspaceId, body))) {
+        this.logger.warn(
+          `[STATE] put REFUSED mirrored over authored workspace=${workspaceId.slice(0, 8)} kind=${body.kind} counter=${body.counter}`
+        );
+        throw new ConflictException({
+          statusCode: 409,
+          code: SEALED_STATE_MIRRORED_OVER_AUTHORED,
+          message: 'An authored record holds this scope: a mirrored one never replaces it.',
+        });
+      }
       const currentCounter = await this.floorCounter(
         this.records.manager,
         workspaceId,
@@ -252,6 +273,17 @@ export class SealedStateWriterService {
         // commit, which would otherwise roll the delete back).
         await em.getRepository(SealedStateRecord).delete({ id: pending.id });
         return { staleAgainst: floor, pendingCounter: Number(pending.counter) };
+      }
+      if (pending.originHint === 'mirrored' && current?.originHint === 'authored') {
+        // Defence in depth: the PUT refuses it, and an authored record promoted since must win.
+        this.logger.warn(
+          `[STATE] confirm REFUSED mirrored over authored workspace=${workspaceId.slice(0, 8)} kind=${kind}`
+        );
+        throw new ConflictException({
+          statusCode: 409,
+          code: SEALED_STATE_MIRRORED_OVER_AUTHORED,
+          message: 'An authored record holds this scope: a mirrored one never replaces it.',
+        });
       }
       if (plainRev > Number(pending.basedOnPlainRev)) {
         this.logger.warn(
@@ -531,12 +563,6 @@ export class SealedStateWriterService {
     if (dto.originHint !== 'authored' && dto.originHint !== 'mirrored') {
       throw this.bad('unknown originHint');
     }
-    // E1b writes only `authored` records: a `mirrored` one is the heal's (protocol section 10),
-    // which does not exist yet, so none is accepted until that step is built. The DTO still carries
-    // the field (the column and the sealed body already name it).
-    if (dto.originHint === 'mirrored') {
-      throw this.bad('a mirrored record is refused until the heal step exists');
-    }
     return {
       kind,
       channelId,
@@ -615,6 +641,32 @@ export class SealedStateWriterService {
         )
       );
     }
+  }
+
+  /**
+   * Whether an `authored` record, current or pending, holds the scope a PUT names, read AFTER the
+   * statement returned no row: it classifies that refusal (mirrored over authored, against a stale or
+   * jumping counter) and decides nothing, so the log never claims more than this read saw. An
+   * authored row that vanished in between falls through to the counter answer.
+   */
+  private async authoredHolds(
+    workspaceId: string,
+    body: { kind: SealedStateKind; channelId: string | null }
+  ): Promise<boolean> {
+    const status = In(['current', 'pending']);
+    const rows = await this.records.find({
+      where:
+        body.kind === 'salon'
+          ? { channelId: body.channelId!, kind: body.kind, originHint: 'authored', status }
+          : {
+              workspaceId,
+              kind: body.kind,
+              channelId: IsNull(),
+              originHint: 'authored',
+              status,
+            },
+    });
+    return rows.length > 0;
   }
 
   /** The record's counter floor: the highest counter of its current row or its erased tombstone, or 0. */

@@ -46,9 +46,9 @@ describe('the five copies of the call relays', () => {
     expect(quotedValues(source, /export const CALL_RELAYS[^=]*= \[([^\]]*)\]/)).toEqual(expected);
   });
 
-  it('the admin page offers CALL_RELAYS and labels every one', () => {
-    const page = read('frontend/src/routes/admin/platform/+page.svelte');
-    expect(page).toContain('CALL_RELAYS.map(');
+  it('the platform options offer CALL_RELAYS and labels every one', () => {
+    const page = read('frontend/src/lib/admin/platformOptions.ts');
+    expect(page).toContain('CALL_RELAYS,');
     for (const relay of expected) {
       const key = relay.includes('-') ? `'${relay}'` : relay;
       expect(page).toContain(`${key}: m.admin_platform_call_relay_`);

@@ -14,7 +14,7 @@ refused paste keeps the previous value.
 
 ## The decisions (owner, all final)
 
-1. **ONE screen, platform admins only** (Admin > Plateforme, `LydiaCredentialsPanel`): the Provider pair
+1. **ONE screen, platform admins only** (Admin > Plateforme > Paiements > Identifiants, the `payments/credentials` entry of `platformSections.ts`, component `CredentialsSection`; the Paiements sub-hub row says "Refusées par Lydia : N" or "Tout est vérifié"): the Provider pair
    AND the Business key of EVERY association Lydia account - Canari-enrolled and historical, active and
    bridge standby alike (migrations 167/168). Associations manage nothing: "je prefere que ce soient les
    admin plateforme qui gerent, comme ca on a la main sur tout". The association-level paste route is

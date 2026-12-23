@@ -77,6 +77,8 @@ LEADER tab only (the heal of 31 records on a 199-seat group is about 3 MB of que
 parallel tabs or admins would multiply it), never over an authored record. Until it runs, the
 plaintext stays the reader's authority whenever its revision is newer than the record's.
 
+**Built 2026-12-23: [the mirrored heal](sealed-names-mirrored-heal.md)** (a button in the admin panel, never over an authored record, with the measured proof owed before E4).
+
 ### 7. Size and traffic (against the measured 199-seat key group)
 
 - A write: a community record under 1 KB, a salon's about 300 bytes (the photo is out). The seed is

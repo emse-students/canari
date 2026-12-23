@@ -285,13 +285,140 @@ maybe('the sealed state writer against PostgreSQL', () => {
     });
   });
 
-  it('refuses a mirrored record until the heal step exists (protocol section 10), typed 400', async () => {
-    // MUTATION: accepting it lets a client plant a record that would replace an authored one.
-    expect(
-      await outcome(writer.put(ws, 'adm', body({ originHint: 'mirrored', sessionId: 'm1' })))
-    ).toMatchObject({ status: 400, code: 'sealed_state_bad_request' });
-    expect(await rows()).toEqual([]);
-    warned(1);
+  describe('the mirrored heal (sealed-names, the record of what already exists)', () => {
+    const put = (over: Record<string, unknown>, who = 'adm') => writer.put(ws, who, body(over));
+    const confirm = (sessionId: string, channelId?: string) =>
+      writer.confirm(ws, 'adm', { kind: channelId ? 'salon' : 'community', channelId, sessionId });
+
+    it('accepts a mirrored record on a scope with none, stores it labelled mirrored, serves it once confirmed', async () => {
+      // MUTATION: the old 400 for a mirrored hint fails this first PUT.
+      expect(await outcome(put({ originHint: 'mirrored', sessionId: 'm1' }))).toMatchObject({
+        status: 200,
+      });
+      await confirm('m1');
+      const stored = await q(
+        `SELECT "originHint", status FROM sealed_state_records WHERE "sessionId" = 'm1'`
+      );
+      expect(stored).toEqual([{ originHint: 'mirrored', status: 'current' }]);
+    });
+
+    it('refuses a mirrored record over a CURRENT authored one, typed 409, and keeps the authored row', async () => {
+      // MUTATION: dropping the NOT EXISTS clause of the insert lets the mirrored row in as pending.
+      await put({ sessionId: 'a1' });
+      await confirm('a1');
+      const refused = await outcome(put({ counter: 2, originHint: 'mirrored', sessionId: 'm1' }));
+      expect(refused).toMatchObject({ status: 409, code: 'sealed_state_mirrored_over_authored' });
+      expect(await rows()).toMatchObject([{ sessionId: 'a1', status: 'current' }]);
+      warned(1);
+    });
+
+    it('refuses a mirrored record over a PENDING authored one', async () => {
+      await put({ sessionId: 'a1' });
+      const refused = await outcome(put({ originHint: 'mirrored', sessionId: 'm1' }));
+      expect(refused).toMatchObject({ status: 409, code: 'sealed_state_mirrored_over_authored' });
+      expect(await rows()).toMatchObject([{ sessionId: 'a1', status: 'pending' }]);
+      warned(1);
+    });
+
+    it('refuses it on a salon scope too, and leaves another salon alone', async () => {
+      await writer.put(ws, 'adm', salonBody(publicSalon, { sessionId: 'a1' }));
+      await confirm('a1', publicSalon);
+      expect(
+        await outcome(
+          writer.put(
+            ws,
+            'adm',
+            salonBody(publicSalon, { counter: 2, originHint: 'mirrored', sessionId: 'm1' })
+          )
+        )
+      ).toMatchObject({ status: 409, code: 'sealed_state_mirrored_over_authored' });
+      expect(
+        await outcome(
+          writer.put(
+            ws,
+            'adm',
+            salonBody(privateSalon, { originHint: 'mirrored', sessionId: 'm2' })
+          )
+        )
+      ).toMatchObject({ status: 200 });
+      warned(1);
+    });
+
+    it('lets an authored record replace a mirrored one (the heal never outranks a deliberate write)', async () => {
+      await put({ originHint: 'mirrored', sessionId: 'm1' });
+      await confirm('m1');
+      await put({ counter: 2, sessionId: 'a1' });
+      await confirm('a1');
+      expect(await rows()).toMatchObject([{ sessionId: 'a1', status: 'current' }]);
+    });
+
+    it('a mirrored confirm finds an authored current row: refused, never promoted (defence in depth)', async () => {
+      // The PUT guards leave no way to this state, so the row is planted as an unguarded path would.
+      // MUTATION: removing the confirm check promotes the mirrored row over the authored one.
+      await put({ sessionId: 'a1' });
+      await confirm('a1');
+      await q(
+        `INSERT INTO sealed_state_records ("kind", "workspaceId", "counter", "sessionId", "minterUserId",
+           "basedOnPlainRev", "originHint", "nonce", "ciphertext", "signature", "status", "updatedAt")
+         VALUES ('community', $1, 5, 'm9', 'adm', 0, 'mirrored', $2, $3, $4, 'pending', now())`,
+        [ws, Buffer.alloc(12, 1), Buffer.alloc(40, 1), Buffer.alloc(64, 1)]
+      );
+      expect(await outcome(confirm('m9'))).toMatchObject({
+        status: 409,
+        code: 'sealed_state_mirrored_over_authored',
+      });
+      expect(await rows("status = 'current'")).toMatchObject([{ sessionId: 'a1' }]);
+      warned(1);
+    });
+
+    it('a mirrored PUT racing an UNCOMMITTED authored PUT waits, then is refused: the authored row survives', async () => {
+      // READ COMMITTED: the NOT EXISTS cannot see the uncommitted row, the insert waits on the unique
+      // index, and the DO UPDATE then meets the committed authored row.
+      // MUTATION: dropping the WHERE of the DO UPDATE rewrites the authored pending row as mirrored.
+      const tx = new Client({ connectionString: URL, options: `-c search_path=${schema},public` });
+      await tx.connect();
+      try {
+        await tx.query('BEGIN');
+        await tx.query(
+          `INSERT INTO sealed_state_records ("kind", "workspaceId", "counter", "sessionId", "minterUserId",
+             "basedOnPlainRev", "originHint", "nonce", "ciphertext", "signature", "status", "updatedAt")
+           VALUES ('community', $1, 1, 'a-race', 'adm', 0, 'authored', $2, $3, $4, 'pending', now())`,
+          [ws, Buffer.alloc(12, 1), Buffer.alloc(40, 1), Buffer.alloc(64, 1)]
+        );
+        const racing = outcome(put({ originHint: 'mirrored', sessionId: 'm-race' }));
+        // The PUT is parked on the uncommitted insert: wait until the database says it is waiting.
+        let parked = false;
+        for (let i = 0; i < 400 && !parked; i++) {
+          const waiting = await admin.query(
+            `SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND application_name = $1`,
+            [schema]
+          );
+          parked = (waiting.rowCount ?? 0) > 0;
+          if (!parked) await new Promise((r) => setImmediate(r));
+        }
+        expect(parked).toBe(true);
+        await tx.query('COMMIT');
+        expect(await racing).toMatchObject({
+          status: 409,
+          code: 'sealed_state_mirrored_over_authored',
+        });
+      } finally {
+        await tx.end();
+      }
+      expect(await rows()).toMatchObject([{ sessionId: 'a-race', status: 'pending' }]);
+      warned(1);
+    });
+
+    it('two heals of one empty scope: the second finds the record in place, exactly one row stays current', async () => {
+      await put({ originHint: 'mirrored', sessionId: 'm1' });
+      await confirm('m1');
+      expect(await outcome(put({ originHint: 'mirrored', sessionId: 'm2' }))).toMatchObject({
+        status: 409,
+        code: 'sealed_state_counter_stale',
+      });
+      expect(await rows("status = 'current'")).toHaveLength(1);
+      warned(1);
+    });
   });
 
   it('reads the caller roles only from the community: a role id of another community grants nothing', async () => {

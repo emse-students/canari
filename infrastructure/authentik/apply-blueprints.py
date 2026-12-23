@@ -20,16 +20,17 @@
 # reverts an edit made by hand in the admin UI.
 import hashlib
 import json
+import re
 import sys
 
 from django.apps import apps
 from django.db import transaction
-from structlog.testing import capture_logs
 
-from authentik.blueprints.v1.common import BlueprintEntry, Env, Find
+from authentik.blueprints.v1.common import BlueprintEntry, EntryInvalidError, Env, Find
 from authentik.blueprints.v1.importer import Importer
 from authentik.brands.models import Brand
 from authentik.core.models import PropertyMapping
+from authentik.events.logs import capture_logs
 from authentik.flows.models import Flow, FlowStageBinding
 from authentik.policies.models import PolicyBinding, PolicyBindingModel
 
@@ -45,6 +46,154 @@ class Rollback(Exception):
 
 def log(message):
     print(f"[miconnect-blueprints] {message}", flush=True)
+
+
+# WHY A FAILURE USED TO SAY NOTHING (read in authentik 2026.11.1, 2026-12-23): `Importer.validate()`
+# returns its OWN log list, collected by authentik.events.logs.capture_logs (a contextvar the
+# project's structlog processor appends to). Wrapping it in structlog.testing.capture_logs swaps
+# the processor chain, so the importer's per-entry warning ("Entry invalid: ..." with the entry and
+# the error) did not reach the report and only the bare "Blueprint validation failed" survived.
+# So: ONE capture, authentik's own, and the reason is read from its LogEvents and, as a second
+# witness, from a validation that RAISES at the first invalid entry.
+#
+# TWO AUDIENCES. The deploy log is PUBLIC and withholds every value (ak_redact_blueprint_output), so
+# a `REASON` line (unindented, kept) is built from an ALLOWLIST: the file, the entry's model, the
+# identifier KEYS, the failing field NAMES with the DRF error CODES, and exception CLASS names - never
+# a message, an identifier value or a field value (stock DRF/DB messages echo the input). The full
+# text goes on INDENTED `DETAIL` lines, which the public filter withholds: read them on the host with
+# `apply-blueprints.sh dry-run`, run by hand.
+REASON_PREFIX = "REASON"
+REASON_MAX = 400
+_NAME = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
+# Stock DRF/Django error codes: anything else is printed as `invalid` (a custom code can carry text).
+STOCK_CODES = frozenset(
+    "required invalid unique does_not_exist null blank max_length min_length max_value min_value "
+    "invalid_choice incorrect_type incorrect_match not_a_list not_a_dict empty max_string_length "
+    "max_digits max_decimal_places max_whole_digits date datetime time overflow no_name "
+    "invalid_image unique_together".split()
+)
+# The only event texts (up to the first colon) printed publicly: authentik's own importer warnings.
+KNOWN_EVENT_HEADS = frozenset({"Entry invalid", "Blueprint validation failed", "Invalid blueprint version",
+                               "App or Model does not exist", "Integrity error persists on retry",
+                               "Entry invalid on retry"})
+_SECRET_VALUE = re.compile(
+    r"(?i)(" + "|".join(sorted(SECRETS)) + r")(['\"]?\s*[:=]\s*)(\[[^\]]*\]|\{[^}]*\}|'[^']*'|\"[^\"]*\"|[^\s,}]+)"
+)
+
+
+def safe_name(value):
+    """A schema name (model, field, identifier key) as is; anything else, however it got here, not."""
+    return value if isinstance(value, str) and _NAME.fullmatch(value) else "<redacted>"
+
+
+def scrub(text):
+    """Host-only DETAIL text: one line, a secret field's value removed, bounded."""
+    text = _SECRET_VALUE.sub(lambda m: f"{m.group(1)}{m.group(2)}<hidden>", " ".join(str(text).split()))
+    return text[: REASON_MAX * 3]
+
+
+def error_codes(detail, prefix="", depth=0):
+    """`field=code,code` for every failing DRF field: names and stock codes only, never a message.
+    Top-level field names come from the model and are shape-checked; a key BELOW them is a key of a
+    JSON field's own content (user data), so it prints as `<redacted>`."""
+    out = []
+    if isinstance(detail, dict):
+        for field, sub in detail.items():
+            name = safe_name(str(field)) if depth == 0 else "<redacted>"
+            out += error_codes(sub, f"{prefix}{name}.", depth + 1)
+    elif isinstance(detail, (list, tuple)):
+        codes = []
+        for item in detail:
+            if isinstance(item, (dict, list, tuple)):
+                out += error_codes(item, prefix, depth)
+                continue
+            code = getattr(item, "code", None)
+            codes.append(code if isinstance(code, str) and code in STOCK_CODES else "invalid")
+        if codes:
+            out.append(f"{prefix.rstrip('.') or '_'}={','.join(sorted(set(codes)))}")
+    return out
+
+
+def entry_label(entry):
+    """`model [identifier keys]` of an entry given as the object or as its sanitized dict: no values."""
+    get = entry.get if isinstance(entry, dict) else lambda key, default=None: getattr(entry, key, default)
+    model, identifiers = get("model"), get("identifiers")
+    if not model:
+        return ""
+    # Identifier keys are written by the repository's own blueprints (public), shape-checked anyway.
+    keys = sorted(safe_name(str(k)) for k in identifiers) if isinstance(identifiers, dict) else []
+    return f"{safe_name(str(model))} keys={','.join(keys)}"
+
+
+def reason_lines(file_name, events, raised=None):
+    """The PUBLIC reasons of a failed validation: one `REASON` line per warning, allowlisted fields only.
+
+    `events` are the importer's LogEvents (or dicts); `raised` the EntryInvalidError a second,
+    raising validation produced, or None. The event text is cut at its first colon (what follows is
+    the exception message, which can echo a value) and kept only if it is a known authentik importer message.
+    """
+    lines = []
+    for ev in events:
+        get = ev.get if isinstance(ev, dict) else lambda key, default=None, ev=ev: getattr(ev, key, default)
+        attrs = get("attributes", None) or {}
+        level = str(get("log_level", "") or "").lower()
+        if level not in ("warning", "error", "critical"):
+            continue
+        head = str(get("event", "")).split(":", 1)[0].strip()
+        parts = [f"{safe_name(file_name)} {level}: {head if head in KNOWN_EVENT_HEADS else '<event>'}"]
+        label = entry_label(attrs["entry"]) if attrs.get("entry") is not None else ""
+        if label:
+            parts.append(f"entry {label}")
+        error = attrs.get("error")
+        if error is not None and not isinstance(error, (str, dict)):
+            parts.append(f"error={type(error).__name__}")
+            codes = error_codes(getattr(getattr(error, "validation_error", None), "detail", None))
+            if codes:
+                parts.append("fields " + " ".join(codes))
+        lines.append(f"{REASON_PREFIX} " + " | ".join(parts))
+    if raised is not None:
+        codes = error_codes(getattr(getattr(raised, "validation_error", None), "detail", None))
+        lines.append(
+            f"{REASON_PREFIX} {safe_name(file_name)} raising validation: {type(raised).__name__} "
+            f"model={safe_name(str(raised.entry_model))}" + (" fields " + " ".join(codes) if codes else "")
+        )
+    if not lines:
+        lines.append(
+            f"{REASON_PREFIX} {safe_name(file_name)} validation returned False with no entry warning and no raising entry: "
+            "a path of the importer that logs nothing (a save that lost a race, or a model it cannot resolve)"
+        )
+    return [line[:REASON_MAX] for line in lines]
+
+
+def explain_failure(file_name, importer, events, valid):
+    """Print why `file_name` did not apply. `valid` says whether the FIRST validation passed (then the
+    failure was at apply time). A second, RAISING validation names the first invalid entry; if it
+    passes, the failure did not reproduce, which is itself evidence (a transient)."""
+    log(f"explain_failure {safe_name(file_name)}: valid={valid}, {len(events)} log event(s)")
+    raised, recheck, host_detail = None, "not run", ""
+    try:
+        valid_again, _ = importer.validate(raise_validation_errors=True)
+        if valid:
+            recheck = "validation passed twice: the failure was at apply time"
+        elif valid_again:
+            recheck = "passed again: the failure did not reproduce, so it depends on something outside the files"
+        else:
+            recheck = "failed again with no raising entry"
+    except EntryInvalidError as exc:
+        raised, recheck, host_detail = exc, "failed again", f"{exc} detail={getattr(exc.validation_error, 'detail', None)}"
+    except Exception as exc:  # noqa: BLE001 - reported below with its class, never swallowed
+        recheck, host_detail = f"raised {type(exc).__name__}", str(exc)
+    for line in reason_lines(file_name, events, raised):
+        log(line)
+    log(f"{REASON_PREFIX} {safe_name(file_name)} second validation: {recheck}")
+    log(f"{REASON_PREFIX} {safe_name(file_name)} full text is withheld here: run apply-blueprints.sh dry-run on the host")
+    for ev in events:
+        text = ev.get("event") if isinstance(ev, dict) else getattr(ev, "event", "")
+        attrs = (ev.get("attributes") if isinstance(ev, dict) else getattr(ev, "attributes", None)) or {}
+        error = attrs.get("error", "")
+        log(f"  DETAIL {scrub(f'{text} {error}')}")
+    if host_detail:
+        log(f"  DETAIL {scrub(host_detail)}")
 
 
 def concrete(obj):
@@ -327,13 +476,12 @@ def run():
             refuse_unresolved(finds=False)
             before = snapshot()
             for file_name, importer in importers():
-                with capture_logs() as logs:
-                    valid, validation_logs = importer.validate()
+                valid, validation_logs = importer.validate()
+                with capture_logs() as apply_logs:
                     applied = valid and importer.apply()
                 if not applied:
                     log(f"FAILED to apply {file_name}")
-                    for line in list(validation_logs) + list(logs):
-                        log(f"  {line}")
+                    explain_failure(file_name, importer, list(validation_logs) + list(apply_logs), valid)
                     raise RuntimeError(f"{file_name} did not apply")
                 log(f"applied {file_name}")
             refuse_unresolved(finds=True)

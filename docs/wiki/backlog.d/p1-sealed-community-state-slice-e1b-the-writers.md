@@ -11,7 +11,7 @@ The write path of the sealed community state ([the design](../protocols/sealed-n
 What is still owed:
 
 - **The slug of a community is never edited after creation today** (`updateWorkspaceColumns` writes only the image and the history rule), so `plain_rev_state` has no bump site; the day a community rename exists it must bump it and write a record.
-- **A write from a follower tab is skipped** (logged `not the leader`): a seal mints and distributes with the leader's MLS state. The mirrored heal (its own step between E2 and E3) covers what an old client or a follower wrote.
+- **A write from a follower tab is skipped** (logged `not the leader`): a seal mints and distributes with the leader's MLS state. The mirrored heal ([built 2026-12-23](../protocols/sealed-names-mirrored-heal.md), its own step before E3) covers the scopes that have no record at all; what a follower tab or an old client wrote over a held record is not covered by it.
 - **An old client's rename over an authored record**: a mirrored record never replaces an authored one by REFUSAL (it would bring the OLD name back at E3); the old client's plaintext write bumps the kind's revision, the record's `based_on_plain_rev` falls behind, and the plaintext stays the readers' authority while it is newer. How the divergence is settled (the mirrored heal, labelled `mirrored`, sequential, from the leader tab only) is its own step between [E2](p1-sealed-community-state-e2-the-readers-move-to-the-device.md) and E3, and E4 stays blocked on a measured proof that each record is current and was opened by a device other than its writer.
 
 Principle 1 of [Nos principes](../../principes.md) is why it stays P1.

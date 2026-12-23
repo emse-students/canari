@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { m } from '$lib/paraglide/messages';
-import { settleUntilStable } from '../../../test/flush';
+import { settleUntilStable } from '../../../../test/flush';
 import type { LydiaCredentialsOverview } from '$lib/admin/lydiaCredentials';
 
 const state = vi.hoisted(() => ({ fetch: vi.fn(), save: vi.fn(), check: vi.fn() }));
@@ -20,7 +20,7 @@ vi.mock('$lib/admin/lydiaCredentials', async (importOriginal) => ({
 }));
 
 import { LydiaCredentialRefused } from '$lib/admin/lydiaCredentials';
-import LydiaCredentialsPanel from './LydiaCredentialsPanel.svelte';
+import CredentialsSection from './CredentialsSection.svelte';
 
 const overview: LydiaCredentialsOverview = {
   environment: 'homologation',
@@ -116,13 +116,13 @@ async function render() {
   state.fetch.mockResolvedValue(structuredClone(overview));
   const target = document.createElement('div');
   document.body.appendChild(target);
-  const component = mount(LydiaCredentialsPanel, { target });
+  const component = mount(CredentialsSection, { target });
   mounted.push(() => unmount(component));
   await settleUntilStable(() => target.textContent);
   return target;
 }
 
-describe('LydiaCredentialsPanel', () => {
+describe('CredentialsSection', () => {
   it('draws a refused key red, counts it, and shows only last 4 characters', async () => {
     const target = await render();
     const rows = target.querySelectorAll('[data-testid="lydia-cred-business"]');
