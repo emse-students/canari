@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * A local HTTPS proxy that lets a browser change its source address in the middle of a CAS sign-in,
- * for `browser-run.mjs --variant ip`. Chrome is started with `--proxy-server=http://127.0.0.1:<port>`;
+ * for `pin-series.mjs --variants ip`. Chrome is started with `--proxy-server=http://127.0.0.1:<port>`;
  * every CONNECT goes out directly until the control port flips the route to a SOCKS5 tunnel (an
  * `ssh -N -D` to another network), at which point the proxy closes the tunnels already open to the
  * CAS host so the browser's next request opens a new one through the new route.
