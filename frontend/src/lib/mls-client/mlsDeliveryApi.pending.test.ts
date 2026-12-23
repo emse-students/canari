@@ -7,6 +7,8 @@ import {
 } from './mlsDeliveryApi';
 import { ADDRESSED_HISTORY_CAPABILITY } from './frameDelivery';
 import { StalledRequestError } from './progressDeadline';
+import { installMlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
+import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
 
 /**
  * The pending pull is the catch-up path of a device that fell behind, so what these tests pin is
@@ -14,6 +16,9 @@ import { StalledRequestError } from './progressDeadline';
  * which a large enough backlog can never meet - and since nothing was ingested until the pull
  * returned, the queue grew forever.
  */
+// The service asks its document for reachability and toasts: this file is about the PAGE's answers.
+beforeEach(() => installMlsServiceEnvironment(pageServiceEnvironment));
+
 describe('MlsDeliveryApi.pullPendingMessagesJson', () => {
   const page = (n: number, at: string) =>
     Array.from({ length: n }, (_, i) => ({ id: `${at}-${i}`, createdAt: at }));

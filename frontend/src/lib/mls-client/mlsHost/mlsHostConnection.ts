@@ -7,6 +7,7 @@ import {
   type HostToTab,
   type MlsHostOp,
   type MlsHostRefusal,
+  type MlsHostEffect,
   type MlsHostSignal,
   type MlsHostSnapshot,
   type TabToHost,
@@ -80,6 +81,7 @@ export class MlsHostConnection {
   >();
   private readonly listeners = new Set<(snapshot: MlsHostSnapshot) => void>();
   private readonly signalListeners = new Set<(signal: MlsHostSignal) => void>();
+  private readonly effectListeners = new Set<(effect: MlsHostEffect) => void>();
   private welcome: ((message: Extract<HostToTab, { kind: 'welcome' }>) => void) | null = null;
   private refuse: ((error: Error) => void) | null = null;
   private readonly aliveWatch = new AbortController();
@@ -164,6 +166,16 @@ export class MlsHostConnection {
   onSignal(listener: (signal: MlsHostSignal) => void): () => void {
     this.signalListeners.add(listener);
     return () => this.signalListeners.delete(listener);
+  }
+
+  /**
+   * Called for every UI effect the worker's service asked for (a toast, a reachability note, a
+   * group label refresh): what the service did itself in a page, the tab draws in the worker model.
+   * Returns the unsubscribe.
+   */
+  onEffect(listener: (effect: MlsHostEffect) => void): () => void {
+    this.effectListeners.add(listener);
+    return () => this.effectListeners.delete(listener);
   }
 
   /** The calls sent and not answered, in order: what a waiting gesture shows the member. */
@@ -306,6 +318,9 @@ export class MlsHostConnection {
       case 'signal':
         this.deliverSignal(message.signal);
         return;
+      case 'effect':
+        this.deliverEffect(message.effect);
+        return;
       case 'update':
         this.applyUpdate(message);
         return;
@@ -383,6 +398,19 @@ export class MlsHostConnection {
         listener(signal);
       } catch (error) {
         this.deps.log(`[MLS-HOST] ERROR a signal listener threw: ${String(error)}`);
+      }
+    }
+  }
+
+  private deliverEffect(effect: MlsHostEffect): void {
+    this.deps.log(
+      `[MLS-HOST] effect ${effect.kind} from the worker (${this.effectListeners.size} listener(s))`
+    );
+    for (const listener of this.effectListeners) {
+      try {
+        listener(effect);
+      } catch (error) {
+        this.deps.log(`[MLS-HOST] ERROR an effect listener threw: ${String(error)}`);
       }
     }
   }

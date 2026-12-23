@@ -15,7 +15,18 @@ vi.mock('$lib/utils/openExternal', () => ({ isTauriRuntime: () => false }));
 vi.mock('$lib/utils/sessionLog', () => ({ appendLog: vi.fn() }));
 vi.spyOn(console, 'error').mockImplementation(() => {});
 
+const toast = vi.hoisted(() => ({ showToast: vi.fn(() => 3) }));
+const reach = vi.hoisted(() => ({
+  connectivity: { isOffline: true, notifyServerReachable: vi.fn() },
+}));
+const tree = vi.hoisted(() => ({ noteGroupTreeChanged: vi.fn() }));
+vi.mock('$lib/stores/toast.svelte', () => toast);
+vi.mock('$lib/stores/connectivity.svelte', () => reach);
+vi.mock('$lib/utils/chat/groupTreeMembers', () => tree);
+
 const { createMlsService } = await import('./mlsService');
+const { mlsServiceEnvironment, resetMlsServiceEnvironmentForTests } =
+  await import('$lib/mls-client/mlsServiceEnvironment');
 const { mlsHostServiceOf } = await import('$lib/mls-client/mlsHost/mlsHostIdentity');
 
 /**
@@ -29,6 +40,17 @@ describe('createMlsService', () => {
     expect(inner).not.toBe(svc);
     expect(inner).toBeInstanceOf(StubMlsService);
     expect(svc.getEpoch('abc')).toBe(3);
+  });
+
+  it("installs the PAGE's service environment before the service exists: the real stores answer", () => {
+    resetMlsServiceEnvironmentForTests();
+    createMlsService();
+    const env = mlsServiceEnvironment();
+    expect(env.showToast('hello', 'error', { pinned: true })).toBe(3);
+    expect(toast.showToast).toHaveBeenCalledWith('hello', 'error', { pinned: true });
+    expect(env.connectivity.isOffline).toBe(true);
+    env.groupTreeChanged('g1', 'why');
+    expect(tree.noteGroupTreeChanged).toHaveBeenCalledWith('g1', 'why');
   });
 
   it('accuses a client lacking a required member, and leaves it absent', () => {

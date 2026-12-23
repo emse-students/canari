@@ -6,7 +6,7 @@ vi.mock('$lib/services/WebMlsService', () => ({ WebMlsService: class {} }));
 // The IndexedDB path of the version guard, never the native file.
 vi.mock('$lib/utils/tauriRuntime', () => ({ isTauriRuntime: () => false }));
 
-vi.mock('$lib/utils/chat/history', () => ({
+vi.mock('$lib/utils/chat/historySeenLedger', () => ({
   forgetSeenCipherCaches: vi.fn(),
   stagePendingHistoryMarks: vi.fn(() => 0),
   noteFrameConsumed: vi.fn(),

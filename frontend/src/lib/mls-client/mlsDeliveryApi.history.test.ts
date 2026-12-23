@@ -1,5 +1,10 @@
 import { HISTORY_BATCH_MAX_GROUPS, MlsDeliveryApi } from './mlsDeliveryApi';
 import { isTransportFailure, TransportFailureError } from '$lib/utils/transportFailure';
+import { installMlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
+import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
+
+// The service asks its document for reachability and toasts: this file is about the PAGE's answers.
+beforeEach(() => installMlsServiceEnvironment(pageServiceEnvironment));
 
 describe('MlsDeliveryApi.fetchHistoryBatch', () => {
   it('maps batch response histories to a Map', async () => {

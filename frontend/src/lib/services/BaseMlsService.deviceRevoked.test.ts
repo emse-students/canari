@@ -19,6 +19,8 @@ import { DeviceRevokedByOwnerError, DeviceRevokedError } from '$lib/mls-client/m
 import { MlsStateWriteRefusedError, type MlsStateWriteLatch } from '$lib/utils/hex';
 import { dismissToast, toastStore } from '$lib/stores/toast.svelte';
 import { m } from '$lib/paraglide/messages';
+import { installMlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
+import { pageServiceEnvironment } from '$lib/mls-client/pageServiceEnvironment';
 
 /**
  * Guards the recovery from a server-side revocation.
@@ -68,6 +70,9 @@ const generateKeyPackage = (ctx: unknown): Promise<Uint8Array> =>
       generateKeyPackage(k: string): Promise<Uint8Array>;
     }
   ).generateKeyPackage.call(ctx, 'key-b64');
+
+// The service asks its document for reachability and toasts: this file is about the PAGE's answers.
+beforeEach(() => installMlsServiceEnvironment(pageServiceEnvironment));
 
 describe('BaseMlsService.generateKeyPackage on a revoked device', () => {
   beforeEach(() => localStorage.clear());

@@ -11,7 +11,7 @@ vi.mock('$lib/mls-client/stateAuthority', async (original) => ({
 }));
 
 const stagePendingHistoryMarks = vi.hoisted(() => vi.fn(() => 0));
-vi.mock('$lib/utils/chat/history', () => ({
+vi.mock('$lib/utils/chat/historySeenLedger', () => ({
   stagePendingHistoryMarks,
   forgetSeenCipherCaches: vi.fn(),
   noteFrameConsumed: vi.fn(),

@@ -1,4 +1,6 @@
 /**
+ * (The body is `trackedFetchCore.ts`; this file binds the PAGE's connectivity store to it.)
+ *
  * `fetch` that keeps the connectivity store honest AND lives under a deadline - the ONE place both
  * are done, so `apiFetch` and the MLS delivery POST cannot drift apart on either.
  *
@@ -24,124 +26,24 @@
  */
 
 import { connectivity } from '$lib/stores/connectivity.svelte';
-import { TransportFailureError, stackOfAnswer } from '$lib/utils/transportFailure';
-import { assertJsonLeafBudget } from '$lib/utils/jsonLeafBudget';
-import { markIfSuspended, noteAnswerAfterEdge, suspensionStamp } from '$lib/utils/suspensionEpoch';
-import { NotFromApiError, responseOrigin } from '$lib/utils/apiJson';
-import { speaksJsonOnly } from '$lib/utils/jsonRoutes';
-import { loggedRequestPath } from '$lib/utils/requestPath';
-import { raiseIfSuspended } from '$lib/utils/suspensionRefusal';
-import { AccountSuspendedError } from '$lib/stores/authErrors';
-import {
-  bodyByteLength,
-  classOfMethod,
-  deadlineFor,
-  fetchUnderDeadline,
-  type RequestClass,
-} from '$lib/utils/requestDeadline';
+import { createTrackedFetch, trackRequestOutcomeWith } from './trackedFetchCore';
+
+export type { TrackedFetchOptions } from './trackedFetchCore';
+
+/** `fetch` counted by the page's connectivity store, under a deadline. See the file header. */
+export const trackedFetch = createTrackedFetch(() => connectivity);
 
 /**
- * Whether `status` is a success no layer of OURS writes with a non-JSON body: a 2xx (a redirect the
- * engine followed lands here) that is not a body-less 204/205. A 401, 403 or 413 with an HTML body is
- * nginx's own (`auth_request` and the body limit have no JSON `error_page` for every status): a STATUS
- * CODE IS AN ANSWER, so it proves the server is there and moves nothing.
+ * Counts ONE request with the page's connectivity store and settles it from its outcome - the half
+ * of {@link trackedFetch} that is not the deadline, shared with the upload transport (`fetchUpload`,
+ * `media.ts`). See `trackRequestOutcomeWith`.
  */
-function isForeignSuccess(status: number): boolean {
-  return status >= 200 && status < 300 && status !== 204 && status !== 205;
-}
-
-/** Bodies above this are mostly upload time, so their head latency says nothing about the link's RTT. */
-const LATENCY_BODY_CEILING_BYTES = 16 * 1024;
-
-export interface TrackedFetchOptions {
-  /** Defaults to `read` for GET/HEAD and `write` for everything else. */
-  requestClass?: RequestClass;
-  /** Overrides the class deadline; `0` disables it. */
-  deadlineMs?: number;
-  /**
-   * The caller reads the `403 ACCOUNT_SUSPENDED` answer ITSELF (the refresh, which carries the date and
-   * the reason): the answer is returned instead of thrown as {@link AccountSuspendedError}.
-   */
-  readsSuspension?: boolean;
-}
-
-/** See the file header. `fetchImpl` is `globalThis.fetch` on web and `plugin-http`'s on Tauri. */
-export async function trackedFetch(
-  fetchImpl: typeof fetch,
-  url: string,
-  init: RequestInit,
-  opts: TrackedFetchOptions = {}
-): Promise<Response> {
-  // The edge WAF refuses a JSON body of over 1000 leaves with a 403 no retry changes: refuse it here, typed.
-  assertJsonLeafBudget(init.method ?? 'GET', url, init.body);
-  const requestClass = opts.requestClass ?? classOfMethod(init.method ?? 'GET');
-  const bytes = bodyByteLength(init.body);
-  const deadlineMs = deadlineFor(requestClass, bytes, opts.deadlineMs);
-  return trackRequestOutcome(
-    init.method ?? 'GET',
-    url,
-    bytes,
-    () => fetchUnderDeadline(fetchImpl, url, init, requestClass, deadlineMs),
-    opts.readsSuspension === true
-  );
-}
-
-/**
- * Counts ONE request with the connectivity store and settles it from its outcome - the half of
- * {@link trackedFetch} that is not the deadline, shared with the upload transport (`fetchUpload`,
- * `media.ts`), whose XHR has its own bounds. Without it a link lost mid-upload told the store
- * nothing, so `isOffline` stayed false and nothing was owed to the reconnect (review of #2944).
- *
- * A bare `TypeError` from the transport is re-raised as {@link TransportFailureError}: by contract it
- * means "no answer", and a consumer asks for THAT type rather than for a programming bug's.
- *
- * A `403 ACCOUNT_SUSPENDED` is the server's ANSWER (reachability is credited) and leaves as an
- * {@link AccountSuspendedError}, unless the caller reads it itself (`readsSuspension`): this is the
- * lowest seam every first-party request passes, so no reader of a 403 can mistake it for a membership
- * or a session verdict (`suspensionRefusal.ts`).
- */
-export async function trackRequestOutcome(
+export function trackRequestOutcome(
   method: string,
   url: string,
   bytes: number,
   send: () => Promise<Response>,
   readsSuspension = false
 ): Promise<Response> {
-  const tracked = connectivity.trackRequest({ transfer: bytes >= LATENCY_BODY_CEILING_BYTES });
-  const stamp = suspensionStamp();
-  try {
-    const res = await send();
-    if (responseOrigin(res) === 'gateway') {
-      noteAnswerAfterEdge();
-      tracked.answered(bytes < LATENCY_BODY_CEILING_BYTES, stackOfAnswer(res));
-    } else if (speaksJsonOnly(url) && isForeignSuccess(res.status)) {
-      // A FOREIGN SUCCESS ON A JSON-ONLY ROUTE IS NO ANSWER: the server is not there, a portal is.
-      const path = loggedRequestPath(url);
-      const type = res.headers.get('content-type');
-      console.debug(
-        `[CONNECTIVITY] ${method} ${path} answered ${res.status} with ${type ?? 'no content type'} on a JSON-only route - the server is behind something else`
-      );
-      tracked.failed(new NotFromApiError(`${method} ${path}`, res.status, type));
-    } else {
-      // The PATH only, as a log may name it (requestPath.ts): a query can carry what no log may (a
-      // sender's address hash, a search), and this line reaches the uploaded log (review of #4323).
-      tracked.unproven(
-        `${method} ${loggedRequestPath(url)} answered ${res.status} with ${res.headers.get('content-type') ?? 'no content type'}`
-      );
-    }
-    return readsSuspension ? res : await raiseIfSuspended(res);
-  } catch (e) {
-    // An ANSWER, not a failure: the connectivity store was already told the server is there.
-    if (e instanceof AccountSuspendedError) throw e;
-    const failure =
-      e instanceof TypeError && !(e instanceof TransportFailureError)
-        ? new TransportFailureError(e)
-        : e;
-    if (markIfSuspended(stamp, failure)) {
-      tracked.suspended();
-      throw failure;
-    }
-    tracked.failed(failure);
-    throw failure;
-  }
+  return trackRequestOutcomeWith(() => connectivity, method, url, bytes, send, readsSuspension);
 }

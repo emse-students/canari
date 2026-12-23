@@ -16,6 +16,7 @@ import {
   type MlsHostSnapshot,
   type MlsHostMlsCall,
   type MlsHostOutcome,
+  type MlsHostEffect,
   type MlsHostSignal,
   type TabToHost,
 } from './mlsHostProtocol';
@@ -464,6 +465,26 @@ export class MlsHostCore {
       } catch (error) {
         this.deps.log(
           `[MLS-HOST] ERROR signal ${signal.kind} could not be posted: ${String(error)}`
+        );
+      }
+    }
+  }
+
+  /**
+   * Hands one UI EFFECT the service asked its environment for (`mlsServiceEnvironment.ts`) to every
+   * attached tab: the worker has no screen, so a toast, a reachability note or a group label refresh
+   * is told to the tabs, over the same ordered port as the updates. Unversioned, carrying no state;
+   * one port that cannot take it never starves the others, and with no tab attached it is dropped
+   * with a line (nobody is there to draw it).
+   */
+  broadcastEffect(effect: MlsHostEffect): void {
+    this.deps.log(`[MLS-HOST] effect ${effect.kind} to ${this.ports.size} tab(s)`);
+    for (const port of this.ports) {
+      try {
+        this.post(port, { kind: 'effect', effect });
+      } catch (error) {
+        this.deps.log(
+          `[MLS-HOST] ERROR effect ${effect.kind} could not be posted: ${String(error)}`
         );
       }
     }

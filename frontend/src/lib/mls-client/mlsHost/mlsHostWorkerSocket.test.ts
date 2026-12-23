@@ -14,6 +14,7 @@ import {
 } from '../tabLeaderDocuments.test-helper';
 import { MlsHostConnection } from './mlsHostConnection';
 import { MlsHostCore } from './mlsHostCore';
+import { createWorkerServiceEnvironment } from './workerServiceEnvironment';
 import { createMlsHostServiceRunner } from './mlsHostService';
 import {
   MLS_HOST_CHANNEL,
@@ -827,5 +828,55 @@ describe('the gateway signals reach every attached tab over the ports', () => {
     for (let i = 0; i < 3; i++) await settle();
     expect(heard).toEqual([{ kind: 'gateway-open' }]);
     expect(logs.some((l) => l.includes('ERROR a signal listener threw'))).toBe(true);
+  });
+});
+
+describe('the service environment effects reach every attached tab over the ports (pull request 4a)', () => {
+  it('reports a toast, a reachability change and a group label refresh to each tab, unversioned', async () => {
+    const { core, connection, attach } = await boot({ destroy: () => undefined });
+    const second = await attach(TAB_B, 'tab-2');
+    const heardA: unknown[] = [];
+    const heardB: unknown[] = [];
+    connection.onEffect((e) => heardA.push(e));
+    second.onEffect((e) => heardB.push(e));
+    const version = core.currentSnapshot().version;
+    const env = createWorkerServiceEnvironment(
+      (effect) => core.broadcastEffect(effect),
+      () => undefined
+    );
+    actAs(WORKER, () => {
+      env.showToast('page ended', 'error', {
+        pinned: true,
+        action: { label: 'Reload', run: () => {} },
+      });
+      env.connectivity.notifyServerUnreachable('transport failure: TypeError');
+      env.groupTreeChanged('g1', 'a commit of this device');
+    });
+    for (let i = 0; i < 3; i++) await settle();
+    const expected = [
+      { kind: 'toast', message: 'page ended', type: 'error', pinned: true, actionLabel: 'Reload' },
+      { kind: 'reachability', reachable: false, evidence: 'transport failure: TypeError' },
+      { kind: 'group-tree-changed', groupId: 'g1', why: 'a commit of this device' },
+    ];
+    expect(heardA).toEqual(expected);
+    expect(heardB).toEqual(expected);
+    // An effect is not a snapshot change: no version moved and no view needs a resync.
+    expect(core.currentSnapshot().version).toBe(version);
+    expect(connection.snapshot()?.version).toBe(version);
+  });
+
+  it('one effect listener that throws never starves the next', async () => {
+    const { core, connection, logs } = await boot({ destroy: () => undefined });
+    const heard: unknown[] = [];
+    connection.onEffect(() => {
+      throw new Error('boom');
+    });
+    connection.onEffect((e) => heard.push(e));
+    actAs(WORKER, () =>
+      core.broadcastEffect({ kind: 'group-tree-changed', groupId: 'g', why: 'w' })
+    );
+    for (let i = 0; i < 3; i++) await settle();
+    expect(heard).toEqual([{ kind: 'group-tree-changed', groupId: 'g', why: 'w' }]);
+    expect(logs.some((l) => l.includes('ERROR an effect listener threw'))).toBe(true);
   });
 });

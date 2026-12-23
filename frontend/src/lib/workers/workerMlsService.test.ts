@@ -4,16 +4,15 @@
  * no `localStorage`. Proven by bundling fixtures that build them and running those in a
  * `node:worker_threads` thread, as `workerScope.test.ts` does for the bare load.
  *
- * WHAT IS PROVEN, AND WHAT IS A KNOWN GAP (pull request 3 found it, 2026-12-17):
+ * WHAT IS PROVEN (the service part closed by pull request 4a, 2026-12-23; pull request 3 had pinned it
+ * as a known gap, `rune_outside_svelte`):
  * - the PERSISTER runs: dirty state is written by one flush, a clean flush writes nothing, and the
  *   page's lifecycle installer (which needs a `document`) installs nothing and throws nothing;
- * - the SERVICE does NOT run yet. `workerScope.test.ts` loaded the worker entry, whose service chunk is
- *   imported lazily, so the service's module graph was never evaluated there. Evaluated here, it dies
- *   at load with `rune_outside_svelte`: the service reaches Svelte rune stores (`*.svelte.ts`) that the
- *   worker pass does not compile, and, through the `$lib/mls-client` barrel, the page's own
- *   pipeline. The reach is pinned below as an inventory, so a new page store joining the service's
- *   graph fails this file, and the failure is pinned BY ITS REASON (`rune_outside_svelte`): the day pull
- *   request 4a cleans the graph that test fails and the skipped gate-7 run takes its place.
+ * - the SERVICE runs. `workerScope.test.ts` loads the worker entry, whose service chunk is imported
+ *   lazily, so the service's module graph is evaluated HERE: built, connected, paused, destroyed, in
+ *   a thread with no window, document or localStorage. Its reach into the page is an inventory
+ *   ({@link EXPECTED_REACH}) read off the bundle's own module graph, so a Svelte rune store or a
+ *   page pipeline module joining the service's graph fails this file by name.
  *
  * The same stand-in plugin as the worker's links the fixtures (`workerStandIns({ entries })`).
  */
@@ -31,35 +30,15 @@ import type { PersisterRunReport } from './fixtures/persisterInWorker.fixture';
 import type { WorkerRunReport } from './fixtures/mlsServiceInWorker.fixture';
 
 /**
- * The page modules the service's graph reaches today: pull request 4's work list. Through the
- * `$lib/mls-client` barrel (the pipeline, the connection and the tab leader) and straight from
- * `BaseMlsService` (toast, connectivity, the display-name and pin stores, the token identity).
+ * The page modules the service's graph may reach: ONE, and it is not a store. `tabLeader.ts` is the
+ * election's reader (`getTabLeadership`, `leaderLockReleasedForUnload`): plain TypeScript that
+ * loads in a worker scope and answers `undecided` there (the worker's own locks are the election,
+ * `MlsHostCore`). Every Svelte rune store (`*.svelte.ts`) and the page's pipeline (`setupMessageHandler`,
+ * `initializeConnection`) is OUT since pull request 4a: the toast, the reachability and the group
+ * label are asked of the service environment (`mlsServiceEnvironment.ts`), the barrel is not
+ * imported, the seen-ciphertext ledger and the no-holder parsers are modules of their own.
  */
-const EXPECTED_REACH: string[] = [
-  'admin/adminQueueCounts.svelte.ts',
-  'localCopies/localCopyStore.svelte.ts',
-  'mls-client/initializeConnection.ts',
-  'mls-client/messagePipeline/setupMessageHandler.ts',
-  'mls-client/tabLeader.ts',
-  'stores/appVersionCheck.svelte.ts',
-  'stores/connectivity.svelte.ts',
-  'stores/notificationPreferences.svelte.ts',
-  'stores/pinStore.svelte.ts',
-  'stores/pollStore.svelte.ts',
-  'stores/reactionStore.svelte.ts',
-  'stores/settingsStore.svelte.ts',
-  'stores/toast.svelte.ts',
-  'stores/tokenIdentity.svelte.ts',
-  'stores/typingStore.svelte.ts',
-  'stores/userState.svelte.ts',
-  'utils/chat/controlRefusals.svelte.ts',
-  'utils/chat/newPersonAsk.svelte.ts',
-  'utils/chat/noHolder.svelte.ts',
-  'utils/chat/outboxActivity.svelte.ts',
-  'utils/chat/salonTailLedger.svelte.ts',
-  'utils/chat/uploadProgress.svelte.ts',
-  'utils/users/conversationNicknames.svelte.ts',
-];
+const EXPECTED_REACH: string[] = ['mls-client/tabLeader.ts'];
 
 const FRONTEND = resolvePath(import.meta.dirname, '../../..');
 const SERVICE_FIXTURE = 'src/lib/workers/fixtures/mlsServiceInWorker.fixture.ts';
@@ -132,6 +111,8 @@ function runInWorkerThread<T>(url: string): Promise<Verdict<T>> {
   const bootstrap = `
     const { parentPort, workerData } = require('node:worker_threads');
     globalThis.self = globalThis;
+    // A worker scope has a WorkerLocation (self.location); a node thread has none. A URL has the same members the service reads.
+    globalThis.location = new URL('https://canari.test/_app/immutable/workers/mls.js');
     globalThis.__socketsOpened = 0;
     globalThis.WebSocket = class {
       static OPEN = 1;
@@ -226,24 +207,13 @@ describe('the checkpoint persister in a real worker scope', () => {
   }, 60_000);
 });
 
-describe('WebMlsService in a real worker scope (gate 7: a KNOWN GAP, pinned)', () => {
-  it('reaches exactly these page modules (the work list of pull request 4); a new one fails here', () => {
+describe('WebMlsService in a real worker scope (gate 7)', () => {
+  it('reaches no rune store and none of the page pipeline; a page module joining its graph fails here', () => {
     expect(bundleError).toBeNull();
     expect(serviceReach).toEqual(EXPECTED_REACH);
   });
 
-  // THE GAP, PINNED BY ITS REASON: the service dies at load because a rune store is evaluated in a
-  // pass that does not compile runes. A failure for ANY OTHER reason (a missing global, a new page
-  // module) is not this gap and fails here. The day pull request 4a cleans the graph this test FAILS
-  // (the run succeeds): flip it to the gate-7 run - the report below is what it must then say.
-  it('dies at load with rune_outside_svelte today, and for no other reason', async () => {
-    const verdict = await runInWorkerThread<WorkerRunReport>(urlOf('service'));
-    expect(verdict.ok).toBe(false);
-    expect((verdict as { error: string }).error).toContain('rune_outside_svelte');
-  }, 60_000);
-
-  /** What the gate-7 run must report once the graph is clean (pull request 4a): kept so the flip is a rename. */
-  it.skip('loads, opens and pauses a socket, and is destroyed, with no window, document or localStorage', async () => {
+  it('loads, opens and pauses a socket, and is destroyed, with no window, document or localStorage', async () => {
     const verdict = await runInWorkerThread<WorkerRunReport>(urlOf('service'));
     expect(verdict.ok ? null : verdict.error).toBeNull();
     expect((verdict as { report: WorkerRunReport }).report).toEqual({

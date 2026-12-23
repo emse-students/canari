@@ -8,6 +8,8 @@ import {
   settleWorkerLeadHolds,
 } from '$lib/mls-client/mlsHost/mlsHostCheckpoint';
 import { setTabSignalTransport } from '$lib/mls-client/tabSignalRelay';
+import { installMlsServiceEnvironment } from '$lib/mls-client/mlsServiceEnvironment';
+import { createWorkerServiceEnvironment } from '$lib/mls-client/mlsHost/workerServiceEnvironment';
 import { readServedVersion } from '$lib/utils/staleBuild';
 import {
   MLS_HOST_CHANNEL,
@@ -100,6 +102,14 @@ function hostCore(): MlsHostCore | null {
     // A worker is told of no signal: it is their source.
     listen: () => undefined,
   });
+  // THE SERVICE ASKS ITS DOCUMENT for a toast, the reachability and a group label refresh (it imports
+  // no page store): here each is reported to the attached tabs, and reachability is the worker's own.
+  installMlsServiceEnvironment(
+    createWorkerServiceEnvironment(
+      (effect) => host.broadcastEffect(effect),
+      (line) => console.log(line)
+    )
+  );
   // Back online is a fact worth asking the hand-over again on: a read that failed offline is retaken.
   scope.addEventListener('online', () => host.nudge('online'));
   return core;

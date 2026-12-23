@@ -38,12 +38,14 @@ import {
   migrateLegacyMlsStateBlob,
   wasmGraineSignatureEngine,
   wasmHistorySealEngine,
-  detectRuntimeDeviceOs,
+} from '$lib/mls-client/mlsWasmLoader';
+import { detectRuntimeDeviceOs } from '$lib/mls-client/mlsPlatform';
+import {
   SavedStateUnopenedError,
   recoveryOfStateLoadFailure,
   VaultOwnerUnprovenError,
   type MlsInitOptions,
-} from '$lib/mls-client';
+} from '$lib/mls-client/IMlsService';
 import {
   heldLastResortKeyPackage,
   KeyPackageRoundNotWrittenError,

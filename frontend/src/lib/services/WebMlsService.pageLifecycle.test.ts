@@ -22,7 +22,7 @@
  * socket that really is gone, and that reconnect must happen.
  */
 vi.mock('../workers/mlsKeyPackage.worker?worker', () => ({ default: class {} }));
-vi.mock('$lib/mls-client', async (importOriginal) => ({
+vi.mock('$lib/mls-client/mlsWasmLoader', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   loadAndInitWasm: vi.fn().mockResolvedValue({ tag: 'wasm-client' }),
 }));

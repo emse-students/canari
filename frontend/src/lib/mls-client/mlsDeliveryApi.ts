@@ -20,7 +20,7 @@ import type {
   InvitationReportOutcome,
   UserGroupRow,
 } from './IMlsService';
-import { parseSeat } from '$lib/utils/chat/noHolder.svelte';
+import { parseSeat } from '$lib/utils/chat/noHolderFacts';
 import type { DatedKeyPackage } from './keyPackages';
 import type {
   DeviceKeyPackageAnswer,
@@ -28,7 +28,7 @@ import type {
   UserDeviceEntry,
 } from './deviceKeyPackage';
 import { toBase64, fromBase64 } from '$lib/utils/hex';
-import { trackedFetch } from '$lib/utils/trackedFetch';
+import { createTrackedFetch } from '$lib/utils/trackedFetchCore';
 import { sanitizeForLog } from '$lib/utils/logSanitize';
 import { routineFailure, swallowed } from '$lib/utils/swallowed';
 import { readJsonBody } from '$lib/utils/readJsonBody';
@@ -43,7 +43,13 @@ import {
   markDeadlineIfSuspended,
   suspensionStamp,
 } from '$lib/utils/suspensionEpoch';
-import { connectivity } from '$lib/stores/connectivity.svelte';
+import { mlsServiceEnvironment } from './mlsServiceEnvironment';
+
+/**
+ * The delivery API counts its requests with the SERVICE's environment, read at each request, never
+ * with the page's connectivity store directly (a rune store the browser-wide worker cannot load).
+ */
+const trackedFetch = createTrackedFetch(() => mlsServiceEnvironment().connectivity);
 import { ApiRefusalError, responseOrigin, type ResponseOrigin } from '$lib/utils/apiRefusal';
 import { refusingSuspension } from '$lib/utils/suspensionRefusal';
 import { noteServerTime } from '$lib/utils/chat/serverClock';
@@ -1642,7 +1648,8 @@ export class MlsDeliveryApi {
       // `SendServerError` carries) and never a transport failure - only a 2xx that is not the API's
       // JSON is (`NotFromApiError`, thrown above), because only that one could be misread as data.
       // A 2xx page reaching this line is the gateway's by construction.
-      if (page.ok || page.origin === 'gateway') connectivity.notifyServerReachable();
+      if (page.ok || page.origin === 'gateway')
+        mlsServiceEnvironment().connectivity.notifyServerReachable();
       // THE 401 RULE, OUTSIDE THE LADDER: whatever the renewal or the resend throws (a dead cookie, a
       // refresh nobody answered, a renewed token refused) is thrown as itself, never read as a page
       // too big, and the resend has its own stall timer.
@@ -3192,7 +3199,8 @@ export class MlsDeliveryApi {
       // `trackedFetch`). WHO ANSWERED is read from the head first: a captive portal's 2xx HTML page
       // is an answer from the wrong party, and clearing `isOffline` on it would un-hold every barrier
       // while the server is still out of reach.
-      if (responseOrigin(res) === 'gateway') connectivity.notifyServerReachable();
+      if (responseOrigin(res) === 'gateway')
+        mlsServiceEnvironment().connectivity.notifyServerReachable();
       const contentType = res.headers.get('content-type') ?? '';
       if (!res.ok || !contentType.toLowerCase().includes('application/json')) {
         console.error(
@@ -3215,7 +3223,7 @@ export class MlsDeliveryApi {
       // is a slow moment (`STALLS_BEFORE_UNREACHABLE` counts those where they are tracked).
       // NOT a request the app's suspension cut: the OS stopped it, the server did not fail it.
       if (e instanceof TransportFailureError && !isSuspendedFailure(e))
-        connectivity.notifyServerUnreachable(transportFailureEvidence(e));
+        mlsServiceEnvironment().connectivity.notifyServerUnreachable(transportFailureEvidence(e));
       if (isTransportFailure(e)) throw e;
       console.error(`[History] batch of ${chunk.length} group(s) could not be sent:`, e);
     }

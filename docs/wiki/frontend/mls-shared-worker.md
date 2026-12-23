@@ -1,8 +1,10 @@
 # The browser-wide MLS worker
 
-**Status (2026-12-17): designed, feasibility measured, slice 1 built, the worker hosts the MLS
-service interface (slice 3, pull requests 1, 2 and 3: the close discipline of a worker that holds a
-socket and a persister, the gateway signals over the ports), behind a compiled switch that is OFF.** The entry and its plan: [backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab).
+**Status (2026-12-23): designed, feasibility measured, slice 1 built, the worker hosts the MLS
+service interface (slice 3, pull requests 1, 2, 3 and 4a: the close discipline of a worker that
+holds a socket and a persister, the gateway signals over the ports, and `WebMlsService` RUNNING in a
+worker scope through a service environment), behind a compiled switch that is OFF. Pull request 4b
+(the boot) is next.** The entry and its plan: [backlog](../backlog.d/mls-state-ownership-native-checkpoint-and-resume.md#p2---a-browser-wide-worker-holds-the-mls-state-instead-of-a-leader-tab).
 The model it replaces: [multi-tab leadership](../protocols/mls-protocol.md#multi-tab-leadership) and
 [chat](modules/chat-outbox-leader.md).
 
@@ -450,12 +452,14 @@ Each is a draft pull request of its own, adversarially reviewed as MLS code.
       what the worker does with a socket and a persister it holds, and the gateway signals over the
       ports. What it could NOT do - run the service in a real worker scope - is pinned, with its work
       list, for pull request 4.
-   4. **The boot is wired**, with the gate review's three items: "a gesture" is any `pointerdown` or
+   4a. **The service runs in a worker scope** (built 2026-12-23, [its page](mls-shared-worker-service-environment.md)):
+      the page-module reaches are cut (a service environment, the barrel narrowed, the seen-ciphertext
+      ledger and the no-holder parsers in modules of their own), effects travel over the ports
+      (protocol 5), and gate 7 is the passing run of `workerMlsService.test.ts`.
+   4. **The boot is wired** (4b: what 4a leaves), with the gate review's three items: "a gesture" is any `pointerdown` or
       `keydown`; an immediate re-attach once the dead worker PROVED progress; an `onConnection` hook.
-      **Plus what pull request 3 hands it:** the 23 page modules the service's graph reaches
-      ([the work list](#pull-request-3-the-socket-and-the-persister-in-the-worker-2026-12-17), the facts
-      handed over, the UI effects reported, the barrel narrowed) so that the service RUNS in a worker
-      scope and the pinned load failure of `workerMlsService.test.ts` flips into the gate-7 run; `connect` with a mirrored fence and the
+      **Plus** (the 23 page modules were 4a's, DONE: [4a](mls-shared-worker-service-environment.md)) the tabs
+      APPLYING the effects the worker reports; `connect` with a mirrored fence and the
       token; the reconnect owner and the registrations as worker events; the typed-error allowlist (gate
       5); the tab installing `portSignalTransport` at each attach; the flush at "every tab hidden"; and the
       `hello` or call that makes a worker out of the race re-elect (a call from a single tab is the
