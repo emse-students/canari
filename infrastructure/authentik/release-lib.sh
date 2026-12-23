@@ -535,8 +535,9 @@ ak_redact_blueprint_output() {
     }
     # A HELD blueprint is named by apply-blueprints.sh with its file name alone: kept, it is a notice.
     /^::warning title=MiConnect blueprint HELD::held\/[A-Za-z0-9._-]+ is NOT applied/ { print; next }
-    # A REASON line is the applier report of why an entry failed (entry label, error text,
-    # secret values already scrubbed and the line bounded there): kept, capped again here.
+    # A REASON line is the applier report of why an entry failed, built from an allowlist (model,
+    # identifier KEYS, field names, error codes, class names - no message, no value): kept, capped again.
+    # Its full text is on the indented DETAIL lines, withheld below, readable on the host.
     /^\[miconnect-blueprints\] REASON / { print substr($0, 1, 500); next }
     /^\[miconnect-blueprints\]   / { withheld++; next }
     /^\[miconnect-blueprints\] / { print; next }

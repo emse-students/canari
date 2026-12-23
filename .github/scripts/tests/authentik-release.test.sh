@@ -172,16 +172,20 @@ eq "  the object and field of a change are kept" "$(grep -cxF '[miconnect-bluepr
 eq "  its values are not" "$(grep -c 'secret.example' <<<"$redacted")" 0
 eq "  validation lines and foreign lines are withheld and counted" "$(grep -c 'private-thing' <<<"$redacted")/$(grep -c '2 other line(s) withheld' <<<"$redacted")" 0/1
 eq "  the change count still reaches the verdict" "$(ak_blueprint_drift_verdict <<<"$redacted")" drift:1
-reason="$(printf '%s\n' \
-  '[miconnect-blueprints] REASON 30-sources.yaml warning: Entry invalid: Serializer errors | entry authentik_sources_oauth.oauthsource {slug: cas-emse}' \
-  '[miconnect-blueprints]   an indented line stays withheld' | ak_redact_blueprint_output)"
-eq "  a REASON line (why an entry failed) reaches the public log" "$(grep -c 'REASON 30-sources.yaml.*cas-emse' <<<"$reason")" 1
-eq "  an indented validation line next to it is still withheld" "$(grep -c 'indented line' <<<"$reason")" 0
 echo "apply-blueprints.py reports WHY an entry failed, and never a secret (pure helpers, run without authentik):"
 PYTHON_BIN="$(command -v python3 || command -v python)"
 if [ -n "$PYTHON_BIN" ] && "$PYTHON_BIN" -c 'import sys' >/dev/null 2>&1; then
   if "$PYTHON_BIN" "$root/.github/scripts/tests/blueprint-failure-reason.py" "$root/infrastructure/authentik/apply-blueprints.py"; then
     pass "the failure reason is printed per entry, scrubbed and bounded"
+    dump="$("$PYTHON_BIN" "$root/.github/scripts/tests/blueprint-failure-reason.py" "$root/infrastructure/authentik/apply-blueprints.py" --dump | tr -d '\r')"
+    public="$(ak_redact_blueprint_output <<<"$dump")"
+    eq "  through the real public filter, the REASON lines stay" "$(grep -c '^\[miconnect-blueprints\] REASON .*oauthsource keys=name,password,slug' <<<"$public")" 1
+    leaked=0
+    for v in "pa'ss-word" "abc def ghi" "def ghi" "hunter2-token" "callback.example" "Object-Named-Zed" "slug-value-77" "key-data-material" "p@ss=w0rd"; do
+      grep -qF -- "$v" <<<"$public" && { leaked=$((leaked + 1)); echo "    leaked: $v"; }
+    done
+    eq "  no adversarial value survives the filter" "$leaked" 0
+    eq "  the indented DETAIL lines are withheld and counted" "$(grep -c 'DETAIL' <<<"$public")/$(grep -c 'other line(s) withheld' <<<"$public")" 0/1
   else
     fail "the failure reason helpers"
   fi
