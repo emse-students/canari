@@ -19,7 +19,21 @@ On the CAS: `cas.authn.oauth.session-replication.cookie.pin-to-session=false` (t
 - The school applied its own setting on its side and it was not seen: another setting could produce the same numbers, so ask which one before quoting it.
 - Count callbacks of browsers in the identity provider's reverse-proxy log. **Never count a callback whose user-agent is the CAS's own HTTP client** (single logout calls our callback from the CAS side and raises the same warning). `docker logs` of the identity provider's server can stop at a NUL byte in its JSON log file: read the file as root with NUL bytes stripped before concluding a day has no lines.
 - The share of bare callbacks was about 14 % before the school tightened its sign-in and about 4 % after; the cause of the drop is not established (a mandatory second factor was reported, and the redirect-to-callback time doubled). Do not attribute it without re-running the table on the production CAS, which needs one second-factor validation by a person.
-- The measurement scripts are not kept in the repository.
+- The measurement is now a tool, [`tools/cas-pin-probe/`](../../../tools/cas-pin-probe/README.md): a series in a real Chrome, one variable per run, beside a control and a deliberate refusal (`drop`, which deletes the pending request and must end bare); a series with no passing control or no failing `drop` gives no verdict.
+- **Only the login-page path can be measured.** With a CAS session already open, the CAS answers `oidcAuthorize` with a code at once and never reads the pending request back, so a run that starts signed in proves nothing; each run forgets the CAS session and signs in again. For the MiConnect client the production CAS asks its second factor at the first sign-in of a browser and then trusts the device (`MFATRUSTED`). A run with no browser at all is not possible either: the CAS shows its login form to a TGC sent without the same browser's `XSRF-TOKEN` cookie.
+
+## Measured again on 2026-12-23: the setting is in force
+
+The school reported `pin-to-session=false` on both production nodes, and the probe confirmed it on the production CAS, every run counted only when the change was seen at the return hop (the user-agent in the request headers; the address by the egress proxy routing the CAS's connections through a tunnel to another network):
+
+| Variant | Runs | Code | Bare |
+| --- | --- | --- | --- |
+| control | 3 | 3 | 0 |
+| user-agent changed | 3 | 3 | 0 |
+| address changed | 3 | 3 | 0 |
+| `drop` (must end bare) | 3 | 0 | 3 |
+
+Before the setting the same two changes failed 15 of 15 and 8 of 8. Some phones still fail, on another error at the CAS: after the CAS's major version upgrade the school saw `Invalid cookie TGC. Required fields are missing` for them, and reads it as a single-sign-on cookie of the old version left in the browser (its advice: clear the site data of the CAS in that browser; not confirmed when this was written). On MiConnect's side such a browser is sent to the CAS and never comes back, or comes back bare; the bare share stayed near 8 % on the two days before the setting.
 
 ## Closed: no change on our side
 
